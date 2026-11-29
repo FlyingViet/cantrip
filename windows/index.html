@@ -138,6 +138,7 @@
               Whether each CLI is installed and signed in on this PC, and its quota. Checks make no
               model calls and use no quota.
             </p>
+            <p id="backends-message" class="backend-status" role="status" aria-live="polite"></p>
             <p id="backends-error" class="settings-error hidden" role="alert"></p>
             <div id="backends-list" class="backends-list"></div>
           </section>
@@ -157,6 +158,13 @@
                 <small>Keep Cantrip available in the tray</small>
               </span>
               <input id="settings-launch-at-login" type="checkbox" />
+            </label>
+            <label class="settings-check">
+              <span>
+                <strong>Keep the CLIs up to date</strong>
+                <small>Every 6 hours between 9 AM and 9 PM, Cantrip runs each CLI's own update while that backend has no run going and checks it afterwards. Settings › Backends shows what changed.</small>
+              </span>
+              <input id="settings-backend-auto-update" type="checkbox" checked />
             </label>
             <label class="settings-field">
               <span class="range-label">

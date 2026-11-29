@@ -433,6 +433,38 @@ and Codex sign in with their device flow, whose link and code every client
 shows; Claude Code and Antigravity sign in only on the Mac, so Sign In opens
 Terminal there. Tokens and keys never leave the Mac.
 
+### Keeping the CLIs up to date
+
+With **Keep the CLIs up to date** on (Settings › Tools & sign-ins › Command-line
+tools, or Settings › Backends; on by default), Cantrip runs each CLI's own
+update (`copilot update`, `claude update`, `codex update`, `agy update`) every 6
+hours between 9 AM and 9 PM, never within 20 minutes of a Home task's run. A run
+that fails because its CLI is too old for its service ("no longer supported",
+"upgrade required") updates that CLI at once, and **Update now** does it on
+request at any hour. A backend with a run going waits for it; Copilot doesn't,
+because it downloads new versions beside the one that's running.
+
+After an update Cantrip reads `--version` and runs the backend's check above.
+If the new version doesn't answer, or loses a sign-in that worked before,
+Cantrip goes back to the old version: Claude Code's `~/.local/bin/claude` link
+to its `versions/` folder and Codex's `standalone/current` link to its
+`releases/` folder are pointed back, and Antigravity's single binary is restored
+from a copy (an APFS clone in `~/.cache/Cantrip/backend-updates/`) taken before
+it updated. It alerts like a sign-out does, and tries that backend again a day
+later. Copilot keeps its own versions, so a Copilot version that fails its check
+is reported but stays. Results are kept in `~/.cache/Cantrip/backend-updates.json`,
+each attempt is logged in Cantrip.log (`backend-update:`), and Home's Upcoming
+lists the next check. Cantrip for Windows does the same for the CLIs on its PC,
+without going back.
+
+Each backend in `GET /api/v1/backends` has `update`: `state` (`idle`, `waiting`
+or `updating`), `message` (what the last update did, "Updated 2.1.322 →
+2.1.332", or what it waits for), `at` (when it finished), `outcome` (`updated`,
+`upToDate`, `rolledBack` or `failed`), `auto` and `canUpdate`; the reply also
+has `autoUpdate` and `updateInterval` (seconds). `{"action": "update", "id"}`
+starts or queues an update and answers with a `message`. Older Macs leave these
+out, and clients then show no Update now.
+
 ## Start fresh
 
 **Start Fresh**, next to **Model Settings** in the same menus, keeps a tab and

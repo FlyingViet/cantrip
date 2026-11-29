@@ -417,6 +417,11 @@ final class AppSettings: ObservableObject {
     @Published var linkPreviewsEnabled: Bool {
         didSet { d.set(linkPreviewsEnabled, forKey: "linkPreviewsEnabled") }
     }
+    /// Keeps the backends' CLIs (Copilot, Claude Code, Codex, Antigravity) current with their own
+    /// `update` commands, checking each one afterwards (`BackendUpdater`).
+    @Published var backendAutoUpdate: Bool {
+        didSet { d.set(backendAutoUpdate, forKey: "backendAutoUpdate") }
+    }
     /// Publishes the voice API to signed Apple Watch requests on the internet (Tailscale Funnel,
     /// port 10000). Off by default: watches then reach the Mac through the iPhone's Tailscale.
     @Published var watchInternetRouteEnabled: Bool {
@@ -909,6 +914,7 @@ final class AppSettings: ObservableObject {
             "buildQueueEnabled": buildQueueEnabled,
             "buildQueueSlots": buildQueueSlots,
             "linkPreviewsEnabled": linkPreviewsEnabled,
+            "backendAutoUpdate": backendAutoUpdate,
             "watchInternetRouteEnabled": watchInternetRouteEnabled,
             "copilotIdleReleaseMinutes": copilotIdleReleaseMinutes,
             "storageUpkeepEnabled": storageUpkeepEnabled,
@@ -1057,6 +1063,7 @@ final class AppSettings: ObservableObject {
         bool("buildQueueEnabled") { self.buildQueueEnabled = $0 }
         int("buildQueueSlots", 1...BuildQueue.maximumSlots) { self.buildQueueSlots = $0 }
         bool("linkPreviewsEnabled") { self.linkPreviewsEnabled = $0 }
+        bool("backendAutoUpdate") { self.backendAutoUpdate = $0 }
         bool("watchInternetRouteEnabled") { self.watchInternetRouteEnabled = $0 }
         int("cantripHomeParallelRuns", 1...CantripHomeBackgroundRunner.maximumParallelLimit) {
             self.cantripHomeParallelRuns = $0
@@ -1275,6 +1282,8 @@ final class AppSettings: ObservableObject {
             ? true : d.bool(forKey: "copilotMCPApps")
         linkPreviewsEnabled = d.object(forKey: "linkPreviewsEnabled") == nil
             ? true : d.bool(forKey: "linkPreviewsEnabled")
+        backendAutoUpdate = d.object(forKey: "backendAutoUpdate") == nil
+            ? true : d.bool(forKey: "backendAutoUpdate")
         watchInternetRouteEnabled = d.bool(forKey: "watchInternetRouteEnabled")
         copilotIdleReleaseMinutes = d.object(forKey: "copilotIdleReleaseMinutes") as? Int ?? 30
         copilotAvailableModels = d.stringArray(forKey: "copilotAvailableModels") ?? []

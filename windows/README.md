@@ -83,8 +83,8 @@ and persist across restarts:
 | GitHub Copilot | Entitled or custom model ID via `--model` | `--reasoning-effort` | Default or `long_context` via `--context` |
 | OpenAI Codex | Custom model ID via `--model` | `model_reasoning_effort` config override | Model-managed |
 
-The same panel controls agent actions, panel opacity, launch at login, and
-shows the active global shortcut. Model availability still depends on the
+The same panel controls agent actions, panel opacity, launch at login,
+automatic CLI updates (**Keep the CLIs up to date**), and shows the active global shortcut. Model availability still depends on the
 installed CLI and your provider account.
 
 ### Backends
@@ -110,6 +110,16 @@ another says when it's back. **Sign in** runs `copilot login --device-code` or
 `codex login --device-auth` in the background and shows the link and code
 (**Open link**, **Copy code**, **Cancel**); Claude Code (`claude auth login`)
 and Antigravity (`agy`) open a terminal window to finish signing in.
+
+**Update now** runs that CLI's own update (`copilot update`, `claude update`,
+`codex update` or `agy update`), one CLI at a time and once its backend has no
+run going, then checks it like **Check now**; each row says what the last update
+did. With **Keep the CLIs up to date** on (Settings › General, on by default),
+Cantrip does the same for each installed CLI every 6 hours between 9 AM and 9 PM.
+A new version that fails its check (it doesn't answer `--version`, or it signed
+you out) raises a notification and isn't tried again on schedule for a day;
+unlike the Mac, Cantrip for Windows can't go back to the old version. Each
+attempt is logged in `Cantrip.log` (`backend-update:`).
 
 ## Screen context
 

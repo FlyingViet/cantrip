@@ -5,6 +5,7 @@ import SwiftUI
 /// and last real run, with Check Now and Sign In. Remote clients show the same rows.
 struct BackendsStatusView: View {
     @ObservedObject var monitor: BackendStatusMonitor
+    @ObservedObject private var settings = AppSettings.shared
     @State private var message: String?
 
     init(monitor: BackendStatusMonitor? = nil) {
@@ -25,6 +26,11 @@ struct BackendsStatusView: View {
                 .accessibilityLabel("Check every backend now")
             }
             Text("Cantrip checks each agent CLI on launch, every 30 minutes and after a sign-in error. A signed-out backend is skipped and its backups run instead.")
+                .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle("Keep the CLIs up to date", isOn: $settings.backendAutoUpdate)
+                .font(.caption)
+                .onChange(of: settings.backendAutoUpdate) { _, _ in monitor.refresh() }
+            Text("Every 6 hours between 9 AM and 9 PM, and when a run fails because a CLI is too old, Cantrip runs each CLI's own update while that backend has no run going, checks it and goes back to the old version if the check fails.")
                 .font(.caption2).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let message {
                 Text(message).font(.caption2).foregroundStyle(.secondary)
@@ -96,6 +102,10 @@ struct BackendStatusRow: View {
             Button("Check Now") { monitor.check([backend]) }
                 .disabled(status.checking)
                 .accessibilityLabel("Check \(status.name) now")
+            if let update = status.update, update.canUpdate {
+                Button("Update Now") { report(BackendUpdater.shared.request(backend, .manual)) }
+                    .accessibilityLabel("Update \(status.name) now")
+            }
             if status.signIn.code != nil {
                 Button("Cancel") { monitor.cancelSignIn(backend) }
                     .accessibilityLabel("Cancel the \(status.name) sign-in")
@@ -189,9 +199,22 @@ enum BackendStatusText {
         if status.state == .unknown, let problem = status.problem, problem != status.summary {
             lines.append(Line(text: problem, warning: true))
         }
+        if let update = status.update.flatMap({ updateLine($0, now: now) }) { lines.append(update) }
         lines.append(Line(text: status.checking ? "Checking now…"
                           : time(status.checkedAt, now: now).map { "Checked \($0)" } ?? "Not checked yet"))
         return lines
+    }
+
+    /// What keeping the CLI current did last, or is waiting for.
+    static func updateLine(_ update: BackendStatus.Update, now: Date = Date()) -> Line? {
+        switch update.state {
+        case "updating": return Line(text: "Updating the CLI now…")
+        case "waiting": return update.message.map { Line(text: $0) }
+        default:
+            guard let message = update.message else { return update.auto ? nil : Line(text: "Automatic updates are off") }
+            return Line(text: "Last update: \(message)" + (time(update.at, now: now).map { " (\($0))" } ?? ""),
+                        warning: update.outcome == "rolledBack" || update.outcome == "failed")
+        }
     }
 
     static func time(_ iso: String?, now: Date = Date()) -> String? {

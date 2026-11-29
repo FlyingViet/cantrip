@@ -357,6 +357,7 @@ final class HomeUpcoming {
         }
 
         if let reminder = MuseLoginWatcher.shared.upcomingItem(now: date) { items.append(reminder) }
+        if let updates = BackendUpdater.shared.upcomingItem(now: date) { items.append(updates) }
 
         let mac = macJobs()
         for job in mac.jobs {

@@ -137,6 +137,10 @@ On Mac, if it works in Terminal but is not detected in Cantrip, use
 `command -v` to find its executable and fill in the backend path in Settings.
 Do not paste a login token into the path or model field.
 
+Cantrip keeps the CLIs up to date by itself and shows each one's last update in
+Settings › Backends, with **Update now** for a CLI that says it's too old (see
+[Keeping the CLIs up to date](remote-control.md#keeping-the-clis-up-to-date)).
+
 ## macOS 26 and 27 support
 
 Cantrip's deployment target is **macOS 14.0 or later**, not macOS 14 only.

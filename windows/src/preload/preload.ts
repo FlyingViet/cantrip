@@ -72,6 +72,13 @@ const api: CantripApi = {
       ok: boolean;
       error?: string;
     }>,
+  getBackendAutoUpdate: () =>
+    ipcRenderer.invoke("settings:backend-auto-update:get") as Promise<boolean>,
+  setBackendAutoUpdate: (enabled: boolean) =>
+    ipcRenderer.invoke("settings:backend-auto-update:set", enabled) as Promise<{
+      ok: boolean;
+      error?: string;
+    }>,
   getUpdateState: () =>
     ipcRenderer.invoke("updates:state") as Promise<UpdateState>,
   checkForUpdates: () =>

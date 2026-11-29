@@ -79,6 +79,25 @@ export interface BackendHealth {
   unavailable: boolean;
   problem?: string;
   signIn: BackendSignIn;
+  /** Keeping the CLI current with its own `update` command. */
+  update?: BackendUpdate;
+}
+
+export type BackendUpdateOutcome = "updated" | "upToDate" | "rolledBack" | "failed";
+
+/** What the last update of a CLI did, or what it's waiting for (the Mac host's `BackendStatus.update`). */
+export interface BackendUpdate {
+  state: "idle" | "waiting" | "updating";
+  /** The last result ("Updated 2.1.322 → 2.1.332"), or while waiting, what for. */
+  message?: string;
+  /** When the last update finished; absent while waiting or updating. */
+  at?: string;
+  /** Cantrip for Windows never goes back to an old version, so never `rolledBack`. */
+  outcome?: BackendUpdateOutcome;
+  /** Automatic updates are on. */
+  auto: boolean;
+  /** Offer Update now: installed and not already updating. */
+  canUpdate: boolean;
 }
 
 export interface BackendsSnapshot {
@@ -86,14 +105,19 @@ export interface BackendsSnapshot {
   /** Seconds between scheduled checks. */
   checkInterval: number;
   revision: number;
-  /** What a signIn or cancelSignIn did. */
+  /** What a signIn, cancelSignIn or update did. */
   message?: string;
+  /** Settings › Keep the CLIs up to date. */
+  autoUpdate?: boolean;
+  /** Seconds between automatic update checks. */
+  updateInterval?: number;
 }
 
 export type BackendsAction =
   | { action: "check"; id?: BackendId }
   | { action: "signIn"; id: BackendId }
-  | { action: "cancelSignIn"; id: BackendId };
+  | { action: "cancelSignIn"; id: BackendId }
+  | { action: "update"; id: BackendId };
 
 export interface ShortcutStatus {
   accelerator: string | null;
@@ -184,6 +208,9 @@ export interface CantripApi {
   cancelRun(runId: string): Promise<boolean>;
   getLaunchAtLogin(): Promise<boolean>;
   setLaunchAtLogin(enabled: boolean): Promise<{ ok: boolean; error?: string }>;
+  /** Settings › Keep the CLIs up to date (`backendAutoUpdate`, on by default). */
+  getBackendAutoUpdate(): Promise<boolean>;
+  setBackendAutoUpdate(enabled: boolean): Promise<{ ok: boolean; error?: string }>;
   getUpdateState(): Promise<UpdateState>;
   checkForUpdates(): Promise<UpdateState>;
   downloadUpdate(): Promise<UpdateState>;

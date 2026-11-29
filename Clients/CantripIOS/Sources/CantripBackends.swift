@@ -11,8 +11,10 @@ import AppKit
 struct CantripBackendsSnapshot: Decodable, Equatable {
     var backends: [CantripBackendStatus]
     var checkInterval: Int?
-    /// What a Sign In or Cancel did ("Finish signing in in Terminal on the Mac.").
+    /// What a Sign In, Cancel or Update Now did ("Finish signing in in Terminal on the Mac.", "Updating Codex…").
     var message: String?
+    /// Whether the Mac updates the CLIs by itself (Macs from 1.1.23).
+    var autoUpdate: Bool?
     /// The Mac's GitHub CLI sign-in; absent from Macs before it was reported.
     var github: CantripGitHubAuth?
 }
@@ -91,6 +93,18 @@ struct CantripBackendStatus: Decodable, Equatable, Identifiable {
         var at: String
     }
 
+    /// Keeping its CLI current (Macs from 1.1.23); nil from older Macs.
+    struct Update: Decodable, Equatable {
+        /// `idle`, `waiting` or `updating`.
+        var state: String
+        var message: String?
+        var at: String?
+        /// `updated`, `upToDate`, `rolledBack` or `failed`.
+        var outcome: String?
+        var auto: Bool
+        var canUpdate: Bool
+    }
+
     struct SignIn: Decodable, Equatable {
         /// `deviceCode` (a link and a code any device can finish) or `terminal` (only on the Mac).
         var mode: String
@@ -122,8 +136,10 @@ struct CantripBackendStatus: Decodable, Equatable, Identifiable {
     var unavailable: Bool?
     var problem: String?
     var signIn: SignIn
+    var update: Update?
 
     var isChecking: Bool { checking == true }
+    var isUpdating: Bool { update?.state == "updating" }
     var isSigningIn: Bool { signIn.code != nil }
 }
 
@@ -189,9 +205,22 @@ enum CantripBackendText {
         if status.state == "unknown", let problem = status.problem, problem != status.summary {
             lines.append(Line(text: problem, warning: true))
         }
+        if let update = status.update.flatMap({ updateLine($0, now: now) }) { lines.append(update) }
         lines.append(Line(text: status.isChecking ? "Checking now…"
                           : time(status.checkedAt, now: now).map { "Checked \($0)" } ?? "Not checked yet"))
         return lines
+    }
+
+    /// What keeping the CLI current did last, or is waiting for.
+    static func updateLine(_ update: CantripBackendStatus.Update, now: Date = Date()) -> Line? {
+        switch update.state {
+        case "updating": return Line(text: "Updating the CLI now…")
+        case "waiting": return update.message.map { Line(text: $0) }
+        default:
+            guard let message = update.message else { return update.auto ? nil : Line(text: "Automatic updates are off") }
+            return Line(text: "Last update: \(message)" + (time(update.at, now: now).map { " (\($0))" } ?? ""),
+                        warning: update.outcome == "rolledBack" || update.outcome == "failed")
+        }
     }
 
     static func time(_ iso: String?, now: Date = Date()) -> String? {
@@ -229,7 +258,7 @@ final class CantripBackendsStore: ObservableObject {
     func status(_ id: String) -> CantripBackendStatus? { snapshot?.backends.first { $0.id == id } }
 
     var isBusy: Bool {
-        (snapshot?.backends.contains { $0.isChecking || $0.isSigningIn } ?? false) || snapshot?.github?.checking == true
+        (snapshot?.backends.contains { $0.isChecking || $0.isSigningIn || $0.isUpdating } ?? false) || snapshot?.github?.checking == true
     }
 
     func load() async {
@@ -248,7 +277,7 @@ final class CantripBackendsStore: ObservableObject {
         }
     }
 
-    /// Check now (one backend, or all with `id` nil), Sign In or Cancel.
+    /// Check now (one backend, or all with `id` nil), Sign In, Cancel or Update Now.
     func act(_ action: String, id: String? = nil) {
         working = action
         if action == "check" { message = "Checking…" }
@@ -260,7 +289,7 @@ final class CantripBackendsStore: ObservableObject {
                 snapshot = updated
                 error = nil
                 // A sign-in's next step shows in its row (the code, or where to finish).
-                message = action == "check" ? "Checking…" : nil
+                message = action == "check" ? "Checking…" : action == "update" ? updated.message : nil
             } else {
                 error = remote.errorMessage ?? "That didn't go through."
             }
@@ -401,6 +430,12 @@ struct CantripBackendDetail: View {
                     Button("Check Now") { store.act("check", id: id) }
                         .disabled(store.working != nil || status.isChecking)
                         .accessibilityLabel("Check \(status.name) now")
+                    if status.update?.canUpdate == true {
+                        Button("Update Now") { store.act("update", id: id) }
+                            .disabled(store.working != nil)
+                            .accessibilityLabel("Update \(status.name) now")
+                            .accessibilityIdentifier("backends.update.\(status.id)")
+                    }
                 }
             }
             if let message = store.message {
@@ -485,6 +520,12 @@ struct CantripBackendRow: View {
                     .disabled(store.working != nil || status.isChecking)
                     .accessibilityLabel("Check \(status.name) now")
                     .fixedSize()
+                if status.update?.canUpdate == true {
+                    Button("Update Now") { store.act("update", id: status.id) }
+                        .disabled(store.working != nil)
+                        .accessibilityLabel("Update \(status.name) now")
+                        .fixedSize()
+                }
             }
             VStack(alignment: .leading, spacing: 1) {
                 ForEach(CantripBackendText.lines(status), id: \.self) { line in

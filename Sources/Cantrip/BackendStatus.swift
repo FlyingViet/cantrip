@@ -93,6 +93,22 @@ struct BackendStatus: Codable, Equatable, Identifiable {
         let at: String
     }
 
+    /// Keeping its CLI current (`BackendUpdater`).
+    struct Update: Codable, Equatable {
+        /// `idle`, `waiting` (asked for, or due, until a run finishes or it's day) or `updating`.
+        var state: String
+        /// What the last update did ("Updated 2.1.322 → 2.1.332", "Up to date at 0.172.0"), or why it's waiting.
+        var message: String?
+        /// When the last update finished.
+        var at: String?
+        /// The last update's outcome: `updated`, `upToDate`, `rolledBack` or `failed`.
+        var outcome: String?
+        /// Whether Cantrip updates it by itself (Settings › Keep the CLIs up to date).
+        var auto: Bool
+        /// Whether Update now can start (it's installed and not updating).
+        var canUpdate: Bool
+    }
+
     struct SignIn: Codable, Equatable {
         /// `deviceCode` or `terminal` (see `MonitoredBackend.signInMode`).
         let mode: String
@@ -127,6 +143,7 @@ struct BackendStatus: Codable, Equatable, Identifiable {
     var unavailable = false
     var problem: String?
     var signIn: SignIn
+    var update: Update?
 }
 
 /// The checks themselves: cheap CLI commands that never call a model, each with a time limit so a
@@ -542,8 +559,12 @@ final class BackendStatusMonitor: ObservableObject {
         }
     }
 
-    /// A run failed: a sign-in error is remembered and checked right away (at most every two minutes).
+    /// A run failed: a sign-in error is remembered and checked right away (at most every two minutes);
+    /// a CLI too old for its service is updated (`BackendUpdater`).
     func runFailed(_ kind: BackendKind, message: String) {
+        if checksEnabled, self === Self.shared, let backend = MonitoredBackend(kind: kind), BackendUpdater.saysOutdated(message) {
+            onMain { BackendUpdater.shared.request(backend, .outdated) }
+        }
         guard let backend = MonitoredBackend(kind: kind),
               ConsolidationBackend.isAuthenticationFailure(message) || BackendProbes.saysSignedOut(message) else { return }
         onMain {
@@ -703,11 +724,30 @@ final class BackendStatusMonitor: ObservableObject {
             guard let data = try? encoder.encode(status) else { return nil }
             return try? JSONSerialization.jsonObject(with: data)
         }
-        return ["backends": backends, "checkInterval": Int(Self.checkInterval), "revision": revision]
+        return ["backends": backends, "checkInterval": Int(Self.checkInterval), "revision": revision,
+                "autoUpdate": AppSettings.shared.backendAutoUpdate, "updateInterval": Int(BackendUpdater.interval)]
     }
 
     func status(_ backend: MonitoredBackend) -> BackendStatus? {
         statuses.first { $0.id == backend.rawValue }
+    }
+
+    /// The updater started, is waiting or finished: show it, and once it finished check the CLI again.
+    func updaterChanged(_ backend: MonitoredBackend, finished: Bool) {
+        onMain {
+            self.publish()
+            if finished { self.check([backend]) }
+        }
+    }
+
+    /// Recomposes every row (a setting they show changed).
+    func refresh() {
+        onMain { self.publish() }
+    }
+
+    /// An alert from the updater, sent like this monitor's own.
+    func notify(title: String, body: String) {
+        onMain { self.alert(title: title, body: body) }
     }
 
     private func publish() {
@@ -760,7 +800,8 @@ final class BackendStatusMonitor: ObservableObject {
             plan: probe?.plan ?? plan.flatMap { $0.isEmpty ? nil : $0.capitalized }, quota: quota,
             limitedUntil: limited.map(ISODate.string(from:)), lastSuccessAt: saved.lastSuccessAt[id],
             lastAuthError: saved.lastAuthError[id], checkedAt: saved.checkedAt[id], checking: checking.contains(backend),
-            unavailable: false, problem: probe?.problem, signIn: signInState[backend] ?? signInBase(backend))
+            unavailable: false, problem: probe?.problem, signIn: signInState[backend] ?? signInBase(backend),
+            update: BackendUpdater.shared.status(backend, installed: probe?.installed == true))
         // A sign-in error from a run newer than the last check counts until a check says otherwise.
         let authErrorIsNewer = saved.lastAuthError[id].flatMap { ISODate.date(from: $0.at) }.map { error in
             saved.checkedAt[id].flatMap({ ISODate.date(from: $0) }).map { error > $0 } ?? true

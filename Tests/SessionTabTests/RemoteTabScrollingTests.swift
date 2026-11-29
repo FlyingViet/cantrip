@@ -201,6 +201,7 @@ extension SessionTabTests {
         try await testAutomaticHistoryNavigation(webView: webView)
         try await testHomeInputs(webView: webView)
         try await testHomeTasks(webView: webView)
+        try await testRemoteBackendUpdates(webView: webView)
         print("Remote tabs (\(sidebar ? "Mac sidebar" : "browser strip")): WebKit scrolling, progress, polling, selection, focus, and controls passed at 320-1100pt widths and 340-700pt heights")
     }
 
@@ -480,6 +481,37 @@ extension SessionTabTests {
     /// The Tasks panel: task list, grouped workspace sections with live counts, remembered
     /// collapse state, search and record details.
     @MainActor
+    /// Settings › Backends in the browser: the Mac's last CLI update (a warning when it went back), what one is waiting
+    /// for, Update now posting `update` with the backend's id and showing the Mac's answer, and nothing from an older Mac.
+    private static func testRemoteBackendUpdates(webView: WKWebView) async throws {
+        _ = try await webView.callAsyncJavaScript("""
+        const originalAPI=api;const settle=()=>new Promise(resolve=>setTimeout(resolve,60));
+        const signIn={mode:"terminal",command:"claude auth login",hint:"Sign in on the Mac."};
+        const row=(id,name,update)=>({id,name,state:"ready",summary:"Signed in",signedIn:true,checkedAt:"2026-11-29T20:15:00Z",signIn,...(update?{update}:{})});
+        const state={backends:[
+          row("claude","Claude Code",{state:"idle",message:"Updated 2.1.322 → 2.1.332",at:"2026-11-29T20:12:00Z",outcome:"updated",auto:true,canUpdate:true}),
+          row("codex","Codex",{state:"idle",message:"0.2.0 failed its check (it's signed out), so Cantrip went back to 0.1.0.",at:"2026-11-29T20:12:00Z",outcome:"rolledBack",auto:true,canUpdate:true}),
+          row("antigravity","Antigravity",{state:"waiting",message:"Updates once a tab's Antigravity run finishes",auto:true,canUpdate:true}),
+          row("copilot","Copilot CLI",null)]};
+        try{
+          $("backendsEditor").showModal();backendsState=state;renderBackends();
+          const rows=[...$("backendsList").children],text=r=>r.textContent,lines=r=>[...r.querySelectorAll(".backend-lines span")];
+          check(rows.length===4,"one row per backend");
+          const claude=lines(rows[0]).find(l=>l.textContent.startsWith("Last update: Updated 2.1.322 → 2.1.332 ("));
+          check(claude&&!claude.classList.contains("mcp-warn"),`the last update shows with its time: ${text(rows[0])}`);
+          check(lines(rows[1]).some(l=>l.textContent.startsWith("Last update: 0.2.0 failed its check")&&l.classList.contains("mcp-warn")),"going back is a warning");
+          check(text(rows[2]).includes("Updates once a tab's Antigravity run finishes"),"waiting says for what");
+          check(!text(rows[3]).includes("Last update")&&![...rows[3].querySelectorAll("button")].some(b=>b.textContent==="Update now"),"an older Mac shows no update line or button");
+          let posted=null;api=async(path,options)=>{posted=JSON.parse(options.body);return {...state,message:"Updating Claude Code…"}};
+          const update=[...rows[0].querySelectorAll("button")].find(b=>b.textContent==="Update now");
+          check(update&&update.getAttribute("aria-label")==="Update Claude Code now","Update now has its label");
+          update.click();await settle();
+          check(posted?.action==="update"&&posted?.id==="claude","Update now posts the backend's id");
+          check($("backendsStatus").textContent==="Updating Claude Code…","the Mac's answer shows");
+        }finally{api=originalAPI;clearTimeout(backendsTimer);backendsState=null;$("backendsEditor").close();$("backendsList").replaceChildren();$("backendsStatus").textContent=""}
+        """, arguments: [:], in: nil, contentWorld: .page)
+    }
+
     private static func testHomeTasks(webView: WKWebView) async throws {
         _ = try await webView.callAsyncJavaScript("""
         const originalAPI=api,originalToken=token;

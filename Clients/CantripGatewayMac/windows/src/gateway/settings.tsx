@@ -61,7 +61,7 @@ interface SettingsBridge {
   openLog(): Promise<void>;
   /** GET or POST /api/v1/mcp through the main process, which checks the request and adds the token. */
   mcp(request: { method: "GET" } | { method: "POST"; body: Record<string, unknown> }): Promise<HostReply>;
-  /** GET or POST /api/v1/backends the same way (check, signIn, cancelSignIn). */
+  /** GET or POST /api/v1/backends the same way (check, signIn, cancelSignIn, update). */
   backends(request: { method: "GET" } | { method: "POST"; body: BackendsAction }): Promise<HostReply>;
   /** GET or POST /api/v1/settings the same way. A replaced pairing token is saved by the app and never comes here. */
   settings(request: { method: "GET" } | { method: "POST"; body: SettingsRequest }): Promise<HostReply>;

@@ -145,7 +145,9 @@ so everything you send runs on the Mac, the same as the iPhone and Mac apps.
   so no quota is spent). A signed-out backend's summary says routing skips it. **Check now** checks
   one again (**Check all** checks every one), and **Sign in** starts that CLI's sign-in: Copilot and
   Codex show a link and a code here (**Open link**, **Copy code**, **Cancel**), while Claude Code and
-  Antigravity can only finish in Terminal on the Mac, which the row explains. Older Macs say to
+  Antigravity can only finish in Terminal on the Mac, which the row explains. Each row also says
+  what the Mac's last update of that CLI did (or that it's updating, or what it waits for), and
+  **Update now** runs the CLI's own update on the Mac right away. Older Macs say to
   update Cantrip. **GitHub on your Mac** says who the Mac's GitHub CLI is signed in as (**Sign In
   Again…**), or offers **Sign In…**, which runs GitHub's device sign-in in Cantrip Home, whose chat
   shows the code (it used to be in a tab's actions). Then Settings lists the MCP servers Cantrip on the Mac shares with every
@@ -245,7 +247,7 @@ checks that Electron's TLS library completes a real TLS-PSK request.
 | --- | --- |
 | `src/main/main.ts` | Windows, the private `cantrip-host://mac/` scheme (serves the bundled interface and carries API calls to the Mac, adding the token), Settings IPC |
 | `src/main/mcpBridge.ts` | The only MCP requests the Settings window may send (the list and its actions) |
-| `src/main/backendsBridge.ts` | The only backend status requests the Settings window may send (the status, Check now, Sign in, Cancel) |
+| `src/main/backendsBridge.ts` | The only backend status requests the Settings window may send (the status, Check now, Sign in, Cancel, Update now) |
 | `src/main/settingsBridge.ts` | The only Mac settings requests the Settings window may send (the list, changes, buttons, Keep, Undo), and keeping a replaced pairing token |
 | `src/main/transport.ts` | HTTP over TLS-PSK (`ECDHE-PSK-CHACHA20-POLY1305`, identity `cantrip-remote-v1`, key SHA-256 of the token) and over HTTPS |
 | `src/main/router.ts` | Route order and fallback; a send that may have reached the Mac is never repeated |

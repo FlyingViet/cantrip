@@ -17,6 +17,7 @@ import type {
   BackendSignIn,
   BackendsAction,
   BackendsSnapshot,
+  BackendUpdate,
 } from "../shared/types";
 import { ansiPattern, commandSpec, type CommandSpec } from "./backends";
 
@@ -55,8 +56,13 @@ export function killTree(child: { pid?: number; kill(signal?: NodeJS.Signals): b
   });
 }
 
+export interface RunOptions {
+  /** Ends its stdin at once, so a CLI that asks a question gets no answer instead of waiting. */
+  closeStdin?: boolean;
+}
+
 /** Runs `spec` with `args` (no shell); after `timeoutMs` it and its children are killed. Never rejects. */
-export function runCommand(spec: CommandSpec, args: string[], timeoutMs: number): Promise<CommandResult> {
+export function runCommand(spec: CommandSpec, args: string[], timeoutMs: number, options: RunOptions = {}): Promise<CommandResult> {
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
@@ -93,6 +99,7 @@ export function runCommand(spec: CommandSpec, args: string[], timeoutMs: number)
           });
         },
       );
+      if (options.closeStdin) child.stdin?.end();
       limit = setTimeout(() => {
         timedOut = true;
         killTree(child, "SIGKILL");
@@ -476,6 +483,16 @@ export function openTerminalWindow(command: string, args: string[]): Promise<voi
 
 // MARK: The monitor
 
+/** Keeping the CLIs up to date (backendUpdates.ts), as each row and Update now see it. */
+export interface BackendUpdateSource {
+  status(id: BackendId, installed: boolean): BackendUpdate;
+  /** Update now: what happens next. */
+  request(id: BackendId): string;
+  readonly autoUpdate: boolean;
+  /** Seconds between automatic updates. */
+  readonly updateInterval: number;
+}
+
 export interface MonitorOptions {
   /** The JSON cache in userData. */
   storePath: string;
@@ -487,6 +504,7 @@ export interface MonitorOptions {
   openTerminal?(command: string, args: string[]): Promise<void>;
   now?(): number;
   confirmDelayMs?: number;
+  updates?: BackendUpdateSource;
 }
 
 interface Saved {
@@ -516,6 +534,7 @@ export class BackendHealthMonitor {
   private statuses: BackendHealth[] = [];
   private revision = 0;
   private readonly checking = new Set<BackendId>();
+  private readonly inFlight = new Map<BackendId, Promise<void>>();
   private readonly lastRecheck = new Map<BackendId, number>();
   private readonly pendingRecheck = new Map<BackendId, ReturnType<typeof setTimeout>>();
   private readonly signIns = new Map<BackendId, SignInProcess>();
@@ -559,7 +578,12 @@ export class BackendHealthMonitor {
   }
 
   snapshot(): BackendsSnapshot {
-    return { backends: this.statuses, checkInterval: CHECK_INTERVAL_MS / 1000, revision: this.revision };
+    const snapshot: BackendsSnapshot = { backends: this.statuses, checkInterval: CHECK_INTERVAL_MS / 1000, revision: this.revision };
+    if (this.options.updates) {
+      snapshot.autoUpdate = this.options.updates.autoUpdate;
+      snapshot.updateInterval = this.options.updates.updateInterval;
+    }
+    return snapshot;
   }
 
   /** Checks `ids` (every backend by default); one already being checked isn't started twice. */
@@ -568,13 +592,39 @@ export class BackendHealthMonitor {
     if (!wanted.length) return;
     for (const id of wanted) this.checking.add(id);
     this.publish();
-    await Promise.all(wanted.map((id) => this.runProbe(id)));
+    await Promise.all(
+      wanted.map((id) => {
+        const run: Promise<void> = this.runProbe(id).finally(() => {
+          if (this.inFlight.get(id) === run) this.inFlight.delete(id);
+        });
+        this.inFlight.set(id, run);
+        return run;
+      }),
+    );
+  }
+
+  /** A fresh check of `id` (after any check already running) and what it found: how an updated CLI is checked. */
+  async checkNow(id: BackendId): Promise<BackendProbe | undefined> {
+    while (this.inFlight.has(id)) await this.inFlight.get(id);
+    await this.check([id]);
+    return this.saved.probes[id];
+  }
+
+  /** What the last check found. */
+  lastProbe(id: BackendId): BackendProbe | undefined {
+    return this.saved.probes[id];
+  }
+
+  /** Redraws the rows (an update started, waits or finished). */
+  refresh(): void {
+    this.publish();
   }
 
   async perform(action: BackendsAction): Promise<BackendsSnapshot> {
     let message: string | undefined;
     if (action.action === "check") void this.check(action.id ? [action.id] : undefined);
     else if (action.action === "signIn") message = await this.signIn(action.id);
+    else if (action.action === "update") message = this.options.updates?.request(action.id) ?? "Updates aren't available.";
     else message = this.cancelSignIn(action.id);
     return message ? { ...this.snapshot(), message } : this.snapshot();
   }
@@ -747,6 +797,7 @@ export class BackendHealthMonitor {
       unavailable: false,
       signIn: this.signInState.get(id) ?? signInBase(id),
     };
+    if (this.options.updates) status.update = this.options.updates.status(id, probe?.installed === true);
     const optional: Partial<BackendHealth> = {
       path: probe?.path,
       version: probe?.version,

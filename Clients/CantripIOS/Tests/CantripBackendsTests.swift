@@ -116,6 +116,35 @@ final class CantripBackendsTests: XCTestCase {
         XCTAssertTrue(CantripBackendText.lines(agy, now: now).map(\.text).contains("Install Antigravity on the Mac to use it."))
     }
 
+    /// Keeping the CLIs current: the Mac's last update (a warning when it went back), what it's waiting for, an
+    /// update running, automatic updates off, and nothing from a Mac before it reported updates.
+    func testUpdateLines() throws {
+        let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-29T20:20:00Z"))
+        func status(_ update: String?) throws -> CantripBackendStatus {
+            let json = """
+            {"id": "claude", "name": "Claude Code", "state": "ready", "summary": "Signed in", "checkedAt": "2026-11-29T20:15:00Z",
+             "signIn": {"mode": "terminal", "command": "claude auth login", "hint": ""}\(update.map { ", \"update\": \($0)" } ?? "")}
+            """
+            return try JSONDecoder().decode(CantripBackendStatus.self, from: Data(json.utf8))
+        }
+        let updated = try status(#"{"state": "idle", "message": "Updated 2.1.322 → 2.1.332", "at": "2026-11-29T20:12:00Z", "outcome": "updated", "auto": true, "canUpdate": true}"#)
+        let line = try XCTUnwrap(CantripBackendText.lines(updated, now: now).first { $0.text.hasPrefix("Last update:") })
+        XCTAssertTrue(line.text.hasPrefix("Last update: Updated 2.1.322 → 2.1.332 (") && !line.warning, line.text)
+        XCTAssertEqual(CantripBackendText.lines(updated, now: now).last?.text.hasPrefix("Checked "), true, "the update line comes before Checked")
+        let back = try status(#"{"state": "idle", "message": "2.1.335 failed its check (it's signed out), so Cantrip went back to 2.1.332. It tries again in a day.", "at": "2026-11-29T20:12:00Z", "outcome": "rolledBack", "auto": true, "canUpdate": true}"#)
+        XCTAssertEqual(CantripBackendText.updateLine(try XCTUnwrap(back.update), now: now)?.warning, true)
+        let waiting = try status(#"{"state": "waiting", "message": "Updates once a tab's Claude Code run finishes", "auto": true, "canUpdate": true}"#)
+        XCTAssertEqual(CantripBackendText.updateLine(try XCTUnwrap(waiting.update))?.text, "Updates once a tab's Claude Code run finishes")
+        let running = try status(#"{"state": "updating", "message": "Updating…", "auto": true, "canUpdate": false}"#)
+        XCTAssertTrue(running.isUpdating)
+        XCTAssertEqual(CantripBackendText.updateLine(try XCTUnwrap(running.update))?.text, "Updating the CLI now…")
+        let off = try status(#"{"state": "idle", "auto": false, "canUpdate": true}"#)
+        XCTAssertEqual(CantripBackendText.updateLine(try XCTUnwrap(off.update))?.text, "Automatic updates are off")
+        let older = try status(nil)
+        XCTAssertNil(older.update)
+        XCTAssertFalse(CantripBackendText.lines(older, now: now).contains { $0.text.hasPrefix("Last update") })
+    }
+
     func testAPIReadsAndReportsOlderMacs() async throws {
         var seen: [(String, String, [String: Any]?)] = []
         BackendsRequestProtocol.handler = { request in

@@ -1400,9 +1400,10 @@ export function backendSignInLine(backend: Pick<BackendHealth, "state" | "signed
   return signIn.mode === "terminal" && signIn.hint && backendOffersSignIn(backend) ? signIn.hint : null;
 }
 
-/** Every 1.5 s while a check or a device sign-in runs, otherwise every 8 s. */
+/** Every 1.5 s while a check, a device sign-in or a CLI update runs, otherwise every 8 s. */
 export function backendsPollDelay(snapshot: Pick<BackendsSnapshot, "backends" | "github"> | null | undefined): number {
-  const busy = (snapshot?.backends.some((backend) => backend.checking === true || backendSignInPending(backend)) ?? false)
+  const busy = (snapshot?.backends.some((backend) =>
+    backend.checking === true || backendSignInPending(backend) || backend.update?.state === "updating") ?? false)
     || snapshot?.github?.checking === true;
   return busy ? 1500 : 8000;
 }
@@ -1498,7 +1499,22 @@ export function backendLines(backend: BackendHealth, where: string, now = Date.n
   if (backend.state === "unknown" && backend.problem && backend.problem !== backend.summary) {
     lines.push({ key: "problem", text: backend.problem, tone: "warning" });
   }
+  const update = backendUpdateLine(backend.update, now, locale);
+  if (update) lines.push(update);
   return lines;
+}
+
+/** What keeping the CLI current did last, or is waiting for; null for Macs before CLI updates. */
+export function backendUpdateLine(update: BackendHealth["update"], now = Date.now(), locale?: string): BackendLine | null {
+  if (!update) return null;
+  if (update.state === "updating") return { key: "update", text: "Updating the CLI now…" };
+  if (update.state === "waiting") return update.message ? { key: "update", text: update.message } : null;
+  if (update.message) {
+    const at = backendTime(update.at, now, locale);
+    const warning = update.outcome === "rolledBack" || update.outcome === "failed";
+    return { key: "update", text: `Last update: ${update.message}${at ? ` (${at})` : ""}`, ...(warning ? { tone: "warning" as const } : {}) };
+  }
+  return update.auto === false ? { key: "update", text: "Automatic updates are off" } : null;
 }
 
 /** The row's live status line: "Checking…", "Checked 8:41 PM" or "Not checked yet". */

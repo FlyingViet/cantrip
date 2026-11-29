@@ -193,6 +193,8 @@ export function codexMcpArguments(snapshot: PluginMcpSnapshot): string[] {
 
 export class RunManager {
   private readonly processes = new Map<string, ChildProcessWithoutNullStreams>();
+  /** The backend of each AI run going (shell runs have none). */
+  private readonly runBackends = new Map<string, BackendId>();
   private readonly specs = new Map<BackendId, CommandSpec | null>();
   private readonly attachmentDirectories = new Map<string, string>();
   private mcpProvider: (() => PluginMcpSnapshot | null) | null = null;
@@ -280,6 +282,7 @@ export class RunManager {
     }
 
     this.processes.set(request.runId, child);
+    if (request.mode === "ai") this.runBackends.set(request.runId, request.backend);
     const stdoutDecoder = new StringDecoder("utf8");
     const stderrDecoder = new StringDecoder("utf8");
     let spawnError: string | undefined;
@@ -301,6 +304,7 @@ export class RunManager {
       if (stdoutTail) onChunk({ runId: request.runId, stream: "stdout", text: stdoutTail });
       if (stderrTail) onChunk({ runId: request.runId, stream: "stderr", text: stderrTail });
       this.processes.delete(request.runId);
+      this.runBackends.delete(request.runId);
       if (attachmentDirectory) {
         void rm(attachmentDirectory, { recursive: true, force: true });
         this.attachmentDirectories.delete(request.runId);
@@ -317,9 +321,15 @@ export class RunManager {
     return child.kill();
   }
 
+  /** Whether an AI run on `id` is going (its CLI isn't updated under it). */
+  isRunning(id: BackendId): boolean {
+    return [...this.runBackends.values()].includes(id);
+  }
+
   cancelAll(): void {
     for (const child of this.processes.values()) child.kill();
     this.processes.clear();
+    this.runBackends.clear();
     for (const directory of this.attachmentDirectories.values()) {
       void rm(directory, { recursive: true, force: true });
     }

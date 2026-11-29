@@ -19,9 +19,10 @@ import type { OpenDialogOptions } from "electron";
 import { AppCatalog } from "./appCatalog";
 import { RunManager } from "./backends";
 import { BackendHealthMonitor, githubCliSignedIn, probeBackend, runCommand } from "./backendHealth";
+import { BackendUpdater } from "./backendUpdates";
 import { UpdateManager } from "./updateManager";
 import { PluginRegistry } from "./plugins";
-import { parseBackendsAction, withHealth } from "../shared/backendHealth";
+import { BACKEND_NAMES, parseBackendsAction, withHealth } from "../shared/backendHealth";
 import type { RunRequest, ShortcutStatus, UpdateState } from "../shared/types";
 import { registerWeatherIPC } from "./weather";
 import { openHomeWindow, registerHomeIPC } from "./homeWindow";
@@ -33,6 +34,7 @@ let tray: Tray | null = null;
 let updateManager: UpdateManager | null = null;
 let pluginRegistry: PluginRegistry | null = null;
 let backendHealth: BackendHealthMonitor | null = null;
+let backendUpdates: BackendUpdater | null = null;
 // Shown notifications stay referenced so a click still reaches its handler.
 const backendNotifications = new Set<Notification>();
 let shortcutStatus: ShortcutStatus = {
@@ -203,6 +205,39 @@ function openBackendsSettings(): void {
   launcher?.webContents.send("backends:open");
 }
 
+function writeLog(line: string): void {
+  const file = path.join(app.getPath("userData"), "Cantrip.log");
+  void appendFile(file, `[${new Date().toISOString()}] ${line}\n`, "utf8").catch(() => {});
+}
+
+/** A Windows notification that opens Settings › Backends when clicked. */
+function notifyBackends(title: string, body: string): void {
+  if (!Notification.isSupported()) return;
+  const notification = new Notification({ title, body });
+  backendNotifications.add(notification);
+  notification.on("click", () => {
+    backendNotifications.delete(notification);
+    openBackendsSettings();
+  });
+  notification.on("close", () => backendNotifications.delete(notification));
+  notification.show();
+}
+
+function createBackendUpdates(): BackendUpdater {
+  return new BackendUpdater({
+    storePath: path.join(app.getPath("userData"), "backend-updates.json"),
+    resolve: (id) => runManager.refresh(id),
+    run: runCommand,
+    probe: async (id) => backendHealth?.checkNow(id),
+    installed: (id) => backendHealth?.lastProbe(id)?.installed === true,
+    signedIn: (id) => backendHealth?.lastProbe(id)?.signedIn,
+    busy: (id) => (runManager.isRunning(id) ? `a ${BACKEND_NAMES[id]} run` : null),
+    notify: notifyBackends,
+    log: writeLog,
+    onChange: () => backendHealth?.refresh(),
+  });
+}
+
 function createBackendHealth(): BackendHealthMonitor {
   return new BackendHealthMonitor({
     storePath: path.join(app.getPath("userData"), "backend-status.json"),
@@ -215,18 +250,9 @@ function createBackendHealth(): BackendHealthMonitor {
         env: process.env,
         githubCliSignedIn,
       }),
-    notify: (title, body) => {
-      if (!Notification.isSupported()) return;
-      const notification = new Notification({ title, body });
-      backendNotifications.add(notification);
-      notification.on("click", () => {
-        backendNotifications.delete(notification);
-        openBackendsSettings();
-      });
-      notification.on("close", () => backendNotifications.delete(notification));
-      notification.show();
-    },
+    notify: notifyBackends,
     onChange: (snapshot) => launcher?.webContents.send("backends:health", snapshot),
+    updates: backendUpdates ?? undefined,
   });
 }
 
@@ -383,6 +409,8 @@ function registerIpc(): void {
       },
       (exit) => {
         if (run.mode === "ai") backendHealth?.runFinished(run.backend, exit.exitCode, exit.error, tail);
+        // An update waiting for this run can start now.
+        backendUpdates?.tick(false);
         launcher?.webContents.send("run:exit", exit);
       },
     );
@@ -410,6 +438,13 @@ function registerIpc(): void {
       };
     }
   });
+  ipcMain.handle("settings:backend-auto-update:get", () => backendUpdates?.autoUpdate ?? true);
+  ipcMain.handle("settings:backend-auto-update:set", (_event, enabled: unknown) => {
+    if (typeof enabled !== "boolean") return { ok: false, error: "Invalid automatic update setting." };
+    if (!backendUpdates) return { ok: false, error: "Backend updates aren't ready yet." };
+    backendUpdates.setAutoUpdate(enabled);
+    return { ok: true };
+  });
   ipcMain.on("settings:opacity", (_event, opacity: unknown) => {
     if (!launcher || typeof opacity !== "number" || !Number.isFinite(opacity)) return;
     launcher.setOpacity(Math.min(1, Math.max(0.85, opacity)));
@@ -436,6 +471,7 @@ if (!instanceLock) {
   app.whenReady().then(async () => {
     app.setAppUserModelId("dev.flyingviet.cantrip.windows");
     await runManager.cleanupStaleAttachments();
+    backendUpdates = createBackendUpdates();
     backendHealth = createBackendHealth();
     createLauncher();
     registerShortcut();
@@ -443,6 +479,7 @@ if (!instanceLock) {
     createTray();
     registerIpc();
     backendHealth.start();
+    backendUpdates.start();
     updateManager.initialize();
     const pluginRoot =
       process.env.CANTRIP_PLUGIN_DIR ??
@@ -478,6 +515,7 @@ app.on("will-quit", () => {
   quitting = true;
   runManager.cancelAll();
   backendHealth?.stop();
+  backendUpdates?.stop();
   pluginRegistry?.dispose();
   globalShortcut.unregisterAll();
 });

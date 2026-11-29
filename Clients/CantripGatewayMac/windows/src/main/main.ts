@@ -609,7 +609,7 @@ function registerIPC(): void {
     fromSettings(event);
     return settingsHostRequest("/api/v1/mcp", mcpBridgeRequest(input));
   });
-  // Settings > Tools & sign-ins: only the backend status and its actions (check, sign in, cancel).
+  // Settings > Tools & sign-ins: only the backend status and its actions (check, sign in, cancel, update).
   ipcMain.handle("gateway:backends", (event, input: unknown) => {
     fromSettings(event);
     return settingsHostRequest("/api/v1/backends", backendsBridgeRequest(input));

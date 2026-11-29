@@ -84,6 +84,7 @@ final class HostServices {
         }
         CantripHomeStore.shared.attach(manager: manager)
         HomeUpcoming.shared.start(manager: manager)
+        BackendUpdater.shared.start(manager: manager)
         AppSettings.shared.$cantripHomeEnabled
             .removeDuplicates()
             .receive(on: DispatchQueue.main)

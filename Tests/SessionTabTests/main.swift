@@ -117,6 +117,10 @@ struct SessionTabTests {
             try testCopilotRuntimeActivity()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "backend-updates" {
+            try await testBackendUpdates()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "upcoming-waits" {
             try await testUpcomingWaits()
             return
@@ -384,6 +388,7 @@ struct SessionTabTests {
         try testCLIPathRepair()
         try await testSettingsManifest()
         try await testBackendStatus()
+        try await testBackendUpdates()
         try await testOpenAIEndpoint()
         try await testStopPausesTheQueue()
         try await testMCPSharing()

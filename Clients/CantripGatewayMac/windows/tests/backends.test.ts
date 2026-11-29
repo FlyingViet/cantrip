@@ -15,7 +15,7 @@ import type { BackendHealth, BackendsAction } from "../src/gateway/api/types";
 import { BackendRow } from "../src/gateway/ui/sheets/BackendStatusList";
 import {
   BACKENDS_UNSUPPORTED, backendCheckLine, backendLines, backendOffersSignIn, backendSignInLine, backendSignInPending, backendStatus,
-  backendsErrorText, backendsPollDelay, backendTime, INVALID_RESPONSE, normalizeBackends,
+  backendsErrorText, backendsPollDelay, backendTime, backendUpdateLine, INVALID_RESPONSE, normalizeBackends,
   githubPresentation, githubSignInWaiting,
 } from "../src/gateway/ui/sheets/sheetLogic";
 
@@ -289,6 +289,11 @@ describe("backend status rows", () => {
     expect(backendsPollDelay({ backends: [READY, DEVICE_PENDING] })).toBe(1500);
   });
 
+  it("polls fast while a CLI update runs", () => {
+    expect(backendsPollDelay({ backends: [{ ...READY, update: { state: "updating", auto: true, canUpdate: false } }] })).toBe(1500);
+    expect(backendsPollDelay({ backends: [{ ...READY, update: { state: "waiting", message: "Updates once a tab's Copilot CLI run finishes", auto: true, canUpdate: true } }] })).toBe(8000);
+  });
+
   it("asks an older Mac to update and refuses a payload without backends", () => {
     expect(backendsErrorText(Object.assign(new Error("Not found"), { status: 404 }))).toBe(BACKENDS_UNSUPPORTED);
     expect(backendsErrorText(Object.assign(new Error("Method not allowed"), { status: 405 }))).toBe(BACKENDS_UNSUPPORTED);
@@ -296,6 +301,73 @@ describe("backend status rows", () => {
     expect(backendsErrorText(Object.assign(new Error("Can't reach your Mac."), { status: 502 }))).toBe("Can't reach your Mac.");
     expect(() => normalizeBackends({ servers: [] })).toThrow(INVALID_RESPONSE);
     expect(normalizeBackends({ backends: [READY, { id: 3 }], revision: 12, message: "ok" })).toEqual({ backends: [READY], revision: 12, message: "ok" });
+  });
+});
+
+describe("keeping the CLIs up to date", () => {
+  const AT = "2026-11-01T19:50:00Z";
+  const update = (more: Partial<NonNullable<BackendHealth["update"]>>): NonNullable<BackendHealth["update"]> =>
+    ({ state: "idle", auto: true, canUpdate: true, ...more });
+  const lines = (backend: BackendHealth) => backendLines(backend, "on the Mac", NOW, "en-US");
+
+  it("says what the last update did, warning when it went back or failed", () => {
+    const at = backendTime(AT, NOW, "en-US");
+    expect(backendUpdateLine(update({ message: "Updated 2.1.322 → 2.1.332", at: AT, outcome: "updated" }), NOW, "en-US"))
+      .toEqual({ key: "update", text: `Last update: Updated 2.1.322 → 2.1.332 (${at})` });
+    expect(backendUpdateLine(update({ message: "Up to date at 0.172.0", at: AT, outcome: "upToDate" }), NOW, "en-US"))
+      .toEqual({ key: "update", text: `Last update: Up to date at 0.172.0 (${at})` });
+    const back = "0.2.0 failed its check (it's signed out), so Cantrip went back to 0.1.0. It tries again in a day.";
+    expect(backendUpdateLine(update({ message: back, at: AT, outcome: "rolledBack" }), NOW, "en-US"))
+      .toEqual({ key: "update", text: `Last update: ${back} (${at})`, tone: "warning" });
+    expect(backendUpdateLine(update({ message: "The update didn't finish", outcome: "failed" }), NOW, "en-US"))
+      .toEqual({ key: "update", text: "Last update: The update didn't finish", tone: "warning" });
+  });
+
+  it("says when it's updating or what it waits for, and when automatic updates are off", () => {
+    expect(backendUpdateLine(update({ state: "updating", message: "Updating…", canUpdate: false }))?.text).toBe("Updating the CLI now…");
+    expect(backendUpdateLine(update({ state: "waiting", message: "Updates once a tab's Codex run finishes" }))?.text)
+      .toBe("Updates once a tab's Codex run finishes");
+    expect(backendUpdateLine(update({ state: "waiting", message: "Next update check once it's between 9 AM and 9 PM" }))?.text)
+      .toBe("Next update check once it's between 9 AM and 9 PM");
+    expect(backendUpdateLine(update({ auto: false }))).toEqual({ key: "update", text: "Automatic updates are off" });
+    expect(backendUpdateLine(update({}))).toBeNull();
+    expect(backendUpdateLine(undefined)).toBeNull();
+  });
+
+  it("puts the update line after the problem line and before Checked …", () => {
+    const backend = { ...UNKNOWN, checking: false, summary: "Couldn't check the sign-in", update: update({ state: "updating", canUpdate: false }) };
+    expect(lines(backend).map((line) => line.key).slice(-2)).toEqual(["problem", "update"]);
+    const { nodes } = row({ ...READY, update: update({ message: "Up to date at 1.0.105", at: AT, outcome: "upToDate" }) });
+    const shown = elements(nodes).filter((node) => String(node.props.class).includes("be-line"));
+    expect(text([shown.at(-1)!])).toBe(`Last update: Up to date at 1.0.105 (${backendTime(AT, NOW, "en-US")})`);
+    expect(shown.at(-1)?.props.class).toContain("sh-secondary");
+    const warned = render(BackendRow({
+      backend: { ...READY, update: update({ message: "0.2.0 failed its check", outcome: "rolledBack" }) }, where: "on the Mac",
+      busy: false, checking: false, now: NOW, locale: "en-US", onAct: () => {}, onOpen: () => {}, onCopy: () => {},
+    }));
+    const warning = elements(warned).filter((node) => String(node.props.class).includes("be-line")).at(-1);
+    expect(warning?.props.class).toContain("sh-warning");
+    expect(text([checkLine(nodes)!])).toBe(`Checked ${backendTime("2026-11-01T19:58:00Z", NOW, "en-US")}`);
+  });
+
+  it("offers Update now beside Check now and sends the update", () => {
+    const { nodes, acts } = row({ ...SIGNED_OUT, update: update({}) });
+    expect(buttons(nodes)).toEqual(["Check Claude Code now", "Update Claude Code now", "Sign in to Claude Code"]);
+    expect(text([labelled(nodes, "Update Claude Code now")])).toBe("Update now");
+    click(nodes, "Update Claude Code now");
+    expect(acts).toEqual([{ action: "update", id: "claude" }]);
+    const busy = row({ ...READY, update: update({}) }, { busy: true });
+    expect(labelled(busy.nodes, "Update Copilot CLI now").props["aria-disabled"]).toBe(true);
+    click(busy.nodes, "Update Copilot CLI now");
+    expect(busy.acts).toEqual([]);
+    expect(buttons(row({ ...READY, update: update({ state: "updating", canUpdate: false }) }).nodes)).toEqual(["Check Copilot CLI now"]);
+  });
+
+  it("shows no update line or Update now for a Mac before CLI updates", () => {
+    const { nodes } = row(READY);
+    expect(lines(READY).some((line) => line.key === "update")).toBe(false);
+    expect(text(nodes)).not.toMatch(/Last update|Updating|Automatic updates/);
+    expect(buttons(nodes)).toEqual(["Check Copilot CLI now"]);
   });
 });
 
@@ -309,6 +381,8 @@ describe("Settings' backends bridge", () => {
       .toEqual({ method: "POST", body: JSON.stringify({ action: "signIn", id: "codex" }) });
     expect(backendsBridgeRequest({ method: "POST", body: { action: "cancelSignIn", id: "antigravity" } })).toHaveProperty("method", "POST");
     expect(backendsBridgeRequest({ method: "POST", body: { action: "check", id: "copilot" } })).toHaveProperty("method", "POST");
+    expect(backendsBridgeRequest({ method: "POST", body: { action: "update", id: "claude" } }))
+      .toEqual({ method: "POST", body: JSON.stringify({ action: "update", id: "claude" }) });
   });
 
   it("refuses anything else", () => {
@@ -324,6 +398,9 @@ describe("Settings' backends bridge", () => {
     expect(backendsBridgeRequest({ method: "POST", body: { action: "check", id: "" } })).toHaveProperty("error");
     expect(backendsBridgeRequest({ method: "POST", body: { action: "check", id: "claude", path: "/api/v1/sessions" } })).toHaveProperty("error");
     expect(backendsBridgeRequest({ method: "POST", body: { action: "signIn", id: "codex", token: "x" } })).toHaveProperty("error");
+    expect(backendsBridgeRequest({ method: "POST", body: { action: "update" } })).toHaveProperty("error");
+    expect(backendsBridgeRequest({ method: "POST", body: { action: "update", id: "gemini" } })).toHaveProperty("error");
+    expect(backendsBridgeRequest({ method: "POST", body: { action: "update", id: "codex", version: "1.0" } })).toHaveProperty("error");
   });
 });
 

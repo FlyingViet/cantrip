@@ -2698,6 +2698,22 @@ export interface BackendHealth {
   unavailable?: boolean;
   problem?: string;
   signIn?: BackendSignIn;
+  /** Keeping the CLI current (`BackendUpdater`); absent on Macs before CLI updates: no line, no Update now. */
+  update?: BackendUpdate;
+}
+
+/** What the Mac's last update of a CLI (its own `update` subcommand) did, or what it's waiting for. */
+export interface BackendUpdate {
+  state: "idle" | "waiting" | "updating" | string;
+  /** The last result ("Updated 2.1.322 → 2.1.332"), or while waiting, what for. */
+  message?: string;
+  /** When the last update finished; absent while waiting or updating. */
+  at?: string;
+  outcome?: "updated" | "upToDate" | "rolledBack" | "failed" | string;
+  /** Automatic updates are on. */
+  auto: boolean;
+  /** Offer Update now: installed and not already updating. */
+  canUpdate: boolean;
 }
 
 export interface BackendsSnapshot {
@@ -2705,10 +2721,14 @@ export interface BackendsSnapshot {
   /** Seconds between the Mac's own checks. */
   checkInterval?: number;
   revision?: number;
-  /** What a signIn or cancelSignIn did. */
+  /** What a signIn, cancelSignIn or update did. */
   message?: string;
   /** The Mac's GitHub CLI sign-in; absent from Macs before it was reported. */
   github?: GitHubAuth;
+  /** Automatic CLI updates are on; absent on Macs before CLI updates. */
+  autoUpdate?: boolean;
+  /** Seconds between automatic update checks. */
+  updateInterval?: number;
 }
 
 /** The Mac's GitHub CLI (gh) sign-in on github.com (`GitHubAuthMonitor`): who's signed in, whether that's
@@ -2727,7 +2747,8 @@ export interface GitHubAuth {
 export type BackendsAction =
   | { action: "check"; id?: BackendID }
   | { action: "signIn"; id: BackendID }
-  | { action: "cancelSignIn"; id: BackendID };
+  | { action: "cancelSignIn"; id: BackendID }
+  | { action: "update"; id: BackendID };
 
 /** GET/POST /api/v1/skills: the one skills library Cantrip gives every backend, the folder rules it
  * mirrors and their drift. Mac-wide (not per tab); older Macs answer 404. */

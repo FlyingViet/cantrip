@@ -1,7 +1,8 @@
 // Backends (BackendStatus.swift): each agent CLI on the Mac with its install, sign-in (account and method,
 // never a token), quota used and reset times, last good run, last sign-in error and last check, with
 // Check now and Sign in (a device link and code shown here, or Terminal on the Mac) and Cancel. Checks
-// make no model calls. Rows reuse the MCP servers' StatusRow; the rows are plain props so tests render them.
+// make no model calls. Update now runs the CLI's own update on the Mac (BackendUpdater.swift). Rows reuse the
+// MCP servers' StatusRow; the rows are plain props so tests render them.
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { BACKEND_IDS, type BackendHealth, type BackendID, type BackendsAction, type BackendsSnapshot } from "../../api/types";
@@ -26,8 +27,10 @@ export function BackendStatusList(props: { transport: BackendsTransport; onSnaps
   const [snapshot, setSnapshot] = useState<BackendsSnapshot | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState<BackendsAction | null>(null);
-  /** "Code copied." per backend. Action replies' messages aren't shown: each row's sign-in state says what's next. */
+  /** "Code copied." per backend. Sign-in replies' messages aren't shown: each row's sign-in state says what's next. */
   const [copyNotes, setCopyNotes] = useState<Record<string, string>>({});
+  /** What Update now's reply said ("Updating Claude Code…"), until that update finishes. */
+  const [updateNote, setUpdateNote] = useState<{ id: string; message: string; started: boolean } | null>(null);
   const alive = useRef(true);
   const latest = useRef<BackendsSnapshot | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -36,6 +39,14 @@ export function BackendStatusList(props: { transport: BackendsTransport; onSnaps
     latest.current = value;
     setSnapshot(value);
     setError("");
+    setUpdateNote((shown) => {
+      if (!shown) return shown;
+      const state = value.backends.find((backend) => backend.id === shown.id)?.update?.state;
+      const running = state === "updating" || state === "waiting";
+      // Once the row's update line takes over (it finished), the reply's message goes.
+      if (running) return shown.started ? shown : { ...shown, started: true };
+      return shown.started ? null : shown;
+    });
     // The same poll answers Settings' GitHub row (the Mac's gh sign-in rides along as `github`).
     props.onSnapshot?.(value);
   }
@@ -83,9 +94,11 @@ export function BackendStatusList(props: { transport: BackendsTransport; onSnaps
     if (busy) return;
     setBusy(body);
     if (body.id) note(body.id, "");
+    if (body.action === "update") setUpdateNote(null);
     try {
       const value = normalizeBackends(await transport.act(body));
       if (!alive.current) return;
+      if (body.action === "update" && value.message) setUpdateNote({ id: body.id, message: value.message, started: false });
       show(value);
     } catch (failure) {
       if (alive.current) fail(failure);
@@ -118,6 +131,7 @@ export function BackendStatusList(props: { transport: BackendsTransport; onSnaps
               onClick={() => void act({ action: "check" })}>Check all</button>
           )}
         </div>
+        <p class="sh-caption be-status" role="status" aria-live="polite">{updateNote?.message}</p>
         {error && <p role="alert" class="sh-warning">{error}</p>}
         {!snapshot && !error && <div class="sh-label sh-loading" role="status"><Spinner size="small" /><span>Loading backends…</span></div>}
         {snapshot?.backends.map((backend) => (
@@ -159,6 +173,10 @@ export function BackendRow(props: {
     <>
       <button type="button" class="btn be-button" aria-label={`Check ${name} now`} aria-disabled={busy || checking}
         onClick={() => { if (!busy && !checking) props.onAct({ action: "check", id }); }}>Check now</button>
+      {backend.update?.canUpdate === true && (
+        <button type="button" class="btn be-button" aria-label={`Update ${name} now`} aria-disabled={busy}
+          onClick={() => { if (!busy) props.onAct({ action: "update", id }); }}>Update now</button>
+      )}
       {(pending || offersSignIn) && (
         <button type="button" class={`btn be-button${pending ? "" : " primary"}`} aria-disabled={busy}
           aria-label={pending ? `Cancel ${name} sign-in` : `Sign in to ${name}`} aria-describedby={!pending && signInLine ? signInID : undefined}

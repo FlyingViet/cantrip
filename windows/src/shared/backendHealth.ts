@@ -1,6 +1,6 @@
 // Pure rules behind Settings › Backends and backend routing, shared by the main process and the
 // renderer. They mirror Cantrip Gateway's rows for the Mac host's GET /api/v1/backends.
-import type { BackendHealth, BackendId, BackendState, BackendStatus, BackendsAction } from "./types";
+import type { BackendHealth, BackendId, BackendState, BackendStatus, BackendsAction, BackendUpdate } from "./types";
 
 export const BACKEND_IDS: BackendId[] = ["claude", "copilot", "codex", "agy"];
 
@@ -28,7 +28,7 @@ export function parseBackendsAction(input: unknown): BackendsAction | null {
   const { action, id } = fields;
   if (action === "check" && keys === "action") return { action: "check" };
   if (keys !== "action,id" || !BACKEND_IDS.includes(id as BackendId)) return null;
-  if (action === "check" || action === "signIn" || action === "cancelSignIn") {
+  if (action === "check" || action === "signIn" || action === "cancelSignIn" || action === "update") {
     return { action, id: id as BackendId };
   }
   return null;
@@ -141,7 +141,23 @@ export function backendLines(backend: BackendHealth, where: string, now = Date.n
   if (backend.state === "unknown" && backend.problem && backend.problem !== backend.summary) {
     lines.push({ key: "problem", text: backend.problem, tone: "warning" });
   }
+  const update = backendUpdateLine(backend.update, now, locale);
+  if (update) lines.push(update);
   return lines;
+}
+
+/** What keeping the CLI current did last, or is waiting for (as on the Mac and in Cantrip Gateway). */
+export function backendUpdateLine(update: BackendUpdate | undefined, now = Date.now(), locale?: string): BackendLine | null {
+  if (!update) return null;
+  if (update.state === "updating") return { key: "update", text: "Updating the CLI now…" };
+  if (update.state === "waiting") return update.message ? { key: "update", text: update.message } : null;
+  if (update.message) {
+    const at = backendTime(update.at, now, locale);
+    const line: BackendLine = { key: "update", text: `Last update: ${update.message}${at ? ` (${at})` : ""}` };
+    if (update.outcome === "rolledBack" || update.outcome === "failed") line.tone = "warning";
+    return line;
+  }
+  return update.auto ? null : { key: "update", text: "Automatic updates are off" };
 }
 
 /** The row's live status line: "Checking…", "Checked 8:41 PM" or "Not checked yet". */

@@ -71,6 +71,7 @@ const settingsContextHelp = requiredElement<HTMLElement>("settings-context-help"
 const settingsResetBackend = requiredElement<HTMLButtonElement>("settings-reset-backend");
 const settingsAllowActions = requiredElement<HTMLInputElement>("settings-allow-actions");
 const settingsLaunchAtLogin = requiredElement<HTMLInputElement>("settings-launch-at-login");
+const settingsBackendAutoUpdate = requiredElement<HTMLInputElement>("settings-backend-auto-update");
 const settingsLocationShare = requiredElement<HTMLInputElement>("settings-location-share");
 const settingsLocationPrecise = requiredElement<HTMLInputElement>("settings-location-precise");
 const settingsLocationStatus = requiredElement<HTMLElement>("settings-location-status");
@@ -92,6 +93,7 @@ const settingsBackendsSection = requiredElement<HTMLElement>("settings-backends-
 const backendsList = requiredElement<HTMLElement>("backends-list");
 const backendsCheckAll = requiredElement<HTMLButtonElement>("backends-check-all");
 const backendsError = requiredElement<HTMLElement>("backends-error");
+const backendsMessage = requiredElement<HTMLElement>("backends-message");
 
 interface BackendControls {
   models: string[];
@@ -185,6 +187,8 @@ let backendHealth: BackendsSnapshot | null = null;
 let backendActionBusy = false;
 /** Backends whose Check now is on its way to the main process ("Checking…" at once). */
 const backendCheckPending = new Set<BackendId>();
+/** What Update now's reply said ("Updating Codex…"), until that update has run. */
+let backendUpdateNote: { id: BackendId; started: boolean } | null = null;
 interface BackendRow {
   card: HTMLElement;
   body: HTMLElement;
@@ -579,6 +583,17 @@ function backendRowActions(backend: BackendHealth): HTMLElement[] {
       { disabled: backendActionBusy || backend.checking },
     ),
   ];
+  if (backend.update?.canUpdate) {
+    buttons.push(
+      backendButton(
+        "Update now",
+        `Update ${backend.name} now`,
+        `${id}:update`,
+        () => void runBackendAction({ action: "update", id }),
+        { disabled: backendActionBusy },
+      ),
+    );
+  }
   const signInLine = backendSignInLine(backend);
   if (pending || backendOffersSignIn(backend)) {
     buttons.push(
@@ -668,17 +683,37 @@ function renderBackendHealth(): void {
   }
 }
 
+/** Update now's reply goes once the row's own update line takes over (the update has run). */
+function settleBackendUpdateNote(snapshot: BackendsSnapshot): void {
+  if (!backendUpdateNote) return;
+  const state = snapshot.backends.find((backend) => backend.id === backendUpdateNote?.id)?.update?.state;
+  if (state === "updating" || state === "waiting") backendUpdateNote.started = true;
+  else if (backendUpdateNote.started) {
+    backendUpdateNote = null;
+    backendsMessage.textContent = "";
+  }
+}
+
 function applyBackendHealth(snapshot: BackendsSnapshot): void {
   backendHealth = snapshot;
+  settleBackendUpdateNote(snapshot);
+  if (typeof snapshot.autoUpdate === "boolean") settingsBackendAutoUpdate.checked = snapshot.autoUpdate;
   renderBackendHealth();
   void window.cantrip.getBackendStatus().then(applyBackendStatuses);
 }
 
-/** The reply's `message` isn't shown: each row's sign-in state says what's next (as on the Mac and iPhone). */
+/**
+ * A sign-in reply's `message` isn't shown: each row's sign-in state says what's next (as on the Mac and
+ * iPhone). Update now's is, above the rows.
+ */
 async function runBackendAction(action: BackendsAction): Promise<void> {
   if (backendActionBusy) return;
   backendActionBusy = true;
   backendsError.classList.add("hidden");
+  if (action.action === "update") {
+    backendUpdateNote = null;
+    backendsMessage.textContent = "";
+  }
   if (action.action === "check") {
     for (const id of action.id ? [action.id] : BACKEND_IDS) backendCheckPending.add(id);
   }
@@ -687,6 +722,10 @@ async function runBackendAction(action: BackendsAction): Promise<void> {
     const snapshot = await window.cantrip.backendAction(action);
     backendActionBusy = false;
     backendCheckPending.clear();
+    if (action.action === "update" && snapshot.message) {
+      backendUpdateNote = { id: action.id, started: false };
+      backendsMessage.textContent = snapshot.message;
+    }
     applyBackendHealth(snapshot);
   } catch (error) {
     backendsError.textContent = error instanceof Error ? error.message : String(error);
@@ -1030,6 +1069,15 @@ settingsResetBackend.addEventListener("click", () => {
 settingsAllowActions.addEventListener("change", () =>
   setAllowActions(settingsAllowActions.checked),
 );
+settingsBackendAutoUpdate.addEventListener("change", async () => {
+  settingsError.classList.add("hidden");
+  const result = await window.cantrip.setBackendAutoUpdate(settingsBackendAutoUpdate.checked);
+  if (!result.ok) {
+    settingsBackendAutoUpdate.checked = !settingsBackendAutoUpdate.checked;
+    settingsError.textContent = result.error ?? "Could not change automatic CLI updates.";
+    settingsError.classList.remove("hidden");
+  }
+});
 settingsLaunchAtLogin.addEventListener("change", async () => {
   settingsError.classList.add("hidden");
   const result = await window.cantrip.setLaunchAtLogin(settingsLaunchAtLogin.checked);
@@ -1198,6 +1246,7 @@ async function initialize(): Promise<void> {
   settingsOpacityValue.value = `${opacity}%`;
   window.cantrip.setWindowOpacity(opacity / 100);
   settingsLaunchAtLogin.checked = await window.cantrip.getLaunchAtLogin();
+  settingsBackendAutoUpdate.checked = await window.cantrip.getBackendAutoUpdate();
   renderUpdateState(await window.cantrip.getUpdateState());
   plugins = await window.cantrip.listPlugins();
   renderPlugins();

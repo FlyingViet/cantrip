@@ -313,7 +313,7 @@ final class RemoteControlServer {
             guard request.body.count <= 1024,
                   let body = (try? JSONSerialization.jsonObject(with: request.body)) as? [String: Any],
                   let action = body["action"] as? String else {
-                sendError(400, "Send an action: check (optionally with an id), signIn or cancelSignIn (with an id).", on: connection)
+                sendError(400, "Send an action: check (optionally with an id), signIn, cancelSignIn or update (with an id).", on: connection)
                 return
             }
             let checksGitHub = action == "check" && (body["id"] == nil || body["id"] as? String == "github")
@@ -328,6 +328,14 @@ final class RemoteControlServer {
                 if checksGitHub { GitHubAuthMonitor.shared.check() }
                 if body["id"] as? String != "github" { monitor.check(backend.map { [$0] }) }
                 payload = monitor.remotePayload()
+            case "update":
+                guard let backend else {
+                    sendError(400, "update needs the backend's id.", on: connection)
+                    return
+                }
+                let message = BackendUpdater.shared.request(backend, .manual)
+                payload = monitor.remotePayload()
+                payload["message"] = message
             case "signIn", "cancelSignIn":
                 guard let backend else {
                     sendError(400, "\(action) needs the backend's id.", on: connection)
@@ -5208,8 +5216,8 @@ private extension RemoteControlServer {
     $("backendsDone").onclick=()=>$("backendsEditor").close();$("backendsEditor").addEventListener("close",()=>{clearTimeout(backendsTimer);backendsState=null});
     $("backendsCheck").onclick=()=>backendsAction({action:"check"});
     async function loadBackends(){clearTimeout(backendsTimer);if(!$("backendsEditor").open)return;try{backendsState=await api("/api/v1/backends");$("backendsError").textContent="";renderBackends()}catch(e){$("backendsError").textContent=e.status===404?"Update Cantrip on the Mac to see backend status.":(e.message||"Backend status isn't available.")}
-      const busy=(backendsState?.backends||[]).some(b=>b.checking||b.signIn?.code);backendsTimer=setTimeout(loadBackends,busy?1500:8000)}
-    async function backendsAction(body){try{backendsState=await api("/api/v1/backends",{method:"POST",body:JSON.stringify(body)});$("backendsError").textContent="";$("backendsStatus").textContent=body.action==="check"?"Checking…":"";renderBackends();clearTimeout(backendsTimer);backendsTimer=setTimeout(loadBackends,800)}catch(e){$("backendsError").textContent=e.message||"That didn't work."}}
+      const busy=(backendsState?.backends||[]).some(b=>b.checking||b.signIn?.code||b.update?.state==="updating");backendsTimer=setTimeout(loadBackends,busy?1500:8000)}
+    async function backendsAction(body){try{backendsState=await api("/api/v1/backends",{method:"POST",body:JSON.stringify(body)});$("backendsError").textContent="";$("backendsStatus").textContent=body.action==="check"?"Checking…":body.action==="update"?(backendsState.message||""):"";renderBackends();clearTimeout(backendsTimer);backendsTimer=setTimeout(loadBackends,800)}catch(e){$("backendsError").textContent=e.message||"That didn't work."}}
     const backendStates={ready:["Ready",""],signedOut:["Signed out","warn"],outOfQuota:["Out of quota","warn"],notInstalled:["Not installed",""],unknown:["Unknown","attn"]};
     function backendTime(iso){const d=iso?new Date(iso):null;return d&&!isNaN(d)?d.toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"}):""}
     function renderBackends(){const list=$("backendsList");list.replaceChildren();
@@ -5217,7 +5225,7 @@ private extension RemoteControlServer {
         row.setAttribute("role","group");row.setAttribute("aria-label",`${b.name}: ${label}`);
         head.append(el("strong","",b.name),el("span",`mcp-status ${cls}`,b.checking?"Checking…":label));
         const button=(text,action,aria,primary)=>{const x=el("button",`control${primary?" primary":""}`,text);x.type="button";x.setAttribute("aria-label",aria);x.onclick=()=>backendsAction({action,id:b.id});return x};
-        head.append(button("Check now","check",`Check ${b.name} now`));
+        head.append(button("Check now","check",`Check ${b.name} now`));if(b.update?.canUpdate)head.append(button("Update now","update",`Update ${b.name} now`));
         const pending=!!b.signIn?.code;if(pending)head.append(button("Cancel","cancelSignIn",`Cancel the ${b.name} sign-in`));
         else if(b.state!=="notInstalled"&&(b.state==="signedOut"||b.signedIn!==true))head.append(button("Sign in","signIn",`Sign in to ${b.name}`,true));
         row.append(head);const lines=el("div","backend-lines");const line=(text,c="muted")=>{if(text)lines.append(el("span",c,text))};
@@ -5225,7 +5233,8 @@ private extension RemoteControlServer {
         if(b.path)line(`Installed: ${b.path}${b.version?` · ${b.version}`:""}`);if(b.account||b.authMethod||b.plan)line(`Account: ${[b.account,b.authMethod,b.plan].filter(Boolean).join(" · ")}`);
         for(const q of b.quota||[])line(`${q.name}: ${q.usedPercent==null?"usage unknown":`${Math.round(q.usedPercent)}% used`}${q.resetsAt?` · resets ${backendTime(q.resetsAt)}`:""}`);
         if(b.lastSuccessAt)line(`Last successful run: ${backendTime(b.lastSuccessAt)}`);if(b.lastAuthError)line(`Last sign-in error: ${b.lastAuthError.message} (${backendTime(b.lastAuthError.at)})`,"mcp-warn");
-        if(b.problem&&b.state==="unknown")line(b.problem,"mcp-warn");line(b.checking?"Checking now…":b.checkedAt?`Checked ${backendTime(b.checkedAt)}`:"Not checked yet");row.append(lines);
+        if(b.problem&&b.state==="unknown")line(b.problem,"mcp-warn");const u=b.update;
+        if(u?.state==="updating")line("Updating the CLI now…");else if(u?.state==="waiting")line(u.message);else if(u?.message)line(`Last update: ${u.message}${u.at?` (${backendTime(u.at)})`:""}`,u.outcome==="rolledBack"||u.outcome==="failed"?"mcp-warn":"muted");else if(u&&!u.auto)line("Automatic updates are off");line(b.checking?"Checking now…":b.checkedAt?`Checked ${backendTime(b.checkedAt)}`:"Not checked yet");row.append(lines);
         const s=b.signIn||{};if(pending){const page=el("div","mcp-page");page.append(el("p","muted",s.message||"Open the link on any device and enter the code."),el("div","backend-code",s.code));
           const acts=el("div","tab-actions");if(s.url){const a=el("a","control primary backend-link","Open link");a.href=s.url;a.target="_blank";a.rel="noopener";a.setAttribute("aria-label",`Open the ${b.name} sign-in page`);acts.append(a)}
           const copy=el("button","control","Copy code");copy.type="button";copy.setAttribute("aria-label",`Copy the ${b.name} sign-in code`);copy.onclick=()=>navigator.clipboard?.writeText(s.code).then(()=>{$("backendsStatus").textContent="Code copied."});acts.append(copy);page.append(acts);row.append(page)}
