@@ -270,6 +270,9 @@ final class ChildTabCoordinator {
         return .starting(child)
     }
 
+    /// A child tab is being set up for queued item `itemID` (the button, auto-fork or Home asked).
+    func isForking(_ itemID: UUID) -> Bool { forking[itemID] != nil }
+
     /// A child tab Home asked for is still being set up.
     func isStartingHomeRequest(_ childID: UUID) -> Bool {
         homeRequests.values.contains { $0.id == childID }

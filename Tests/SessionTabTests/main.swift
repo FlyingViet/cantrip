@@ -208,6 +208,10 @@ struct SessionTabTests {
             try await testHandoffReport()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "pause-delivery" {
+            try await testQueuedHandoffAtPause()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-progress" {
             try await testChildTabProgress()
             return
@@ -454,6 +458,7 @@ struct SessionTabTests {
         try await testReplyWorkSplit()
         try await testSubagentMonitor()
         try await testBackgroundWatcherContinuation()
+        try await testQueuedHandoffAtPause()
         try await testBackgroundRuntimeWake()
         try await testQueueSendNow()
         try await testParallelRequestRouting()

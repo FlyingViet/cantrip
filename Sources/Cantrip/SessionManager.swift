@@ -141,6 +141,7 @@ final class SessionManager: ObservableObject {
         tabAsks = TabAskCoordinator(manager: self)
         tabAsks.attach()
         ChatSession.tabContextProvider = { [weak self] session, prompt in self?.tabContextNotes(for: session, prompt: prompt) }
+        ChatSession.queuedItemClaimedElsewhere = { [weak self] id in self?.childTabs.isForking(id) ?? false }
     }
 
     /// What `session`'s model hears about other tabs with its next message `prompt`: its child

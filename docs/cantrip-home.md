@@ -71,7 +71,11 @@ card, and **Run in this tab instead** puts the handoff back in the parent's
 queue with its request. Only removing the queued message itself reads as
 stopped. A handoff to a busy tab starts in a child tab on its own (auto-fork)
 when its plan rates it independent and a slot is free, even after a relaunch;
-otherwise it waits in the queue with the reason on its row. Home sets
+otherwise it waits in the queue with the reason on its row. A queued handoff
+doesn't need the tab to go idle: at the tab's next pause, when its turn's own
+work is done and only background tasks such as watchers remain, it joins that
+turn as a new request (see
+[Handoffs at a pause](sessions-and-council.md#handoffs-at-a-pause)). Home sets
 `dependsOn` in the brief only for a real dependency (it needs another item in
 that tab finished first); the prompt then carries *Depends on: …* and the
 handoff runs in order instead. A handoff that depends on work already running

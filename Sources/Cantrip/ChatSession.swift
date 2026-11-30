@@ -315,7 +315,12 @@ final class ChatSession: ObservableObject {
     @Published private(set) var deliveryStatus: String?
     /// Suggested plans for queued messages while this tab works (`QueuePlanning.swift`).
     @Published private(set) var queuePlans: [UUID: QueuePlan] = [:] {
-        didSet { if queuePlans != oldValue { remoteQueueRevision = UUID() } }
+        didSet {
+            guard queuePlans != oldValue else { return }
+            remoteQueueRevision = UUID()
+            // A plan may free a handoff to join the turn at its pause (or leave it to auto-fork).
+            scheduleDeliveryAtPause()
+        }
     }
     private var planningTask: Task<Void, Never>?
     private var plannedKey = ""
@@ -339,6 +344,18 @@ final class ChatSession: ObservableObject {
     private var routingRevision = 0
     private var injectionTask: Task<Void, Never>?
     private var pendingInjections: Set<UUID> = []
+    /// Queued handoffs already offered to the turn during this pause (`deliverQueuedAtPause`); a
+    /// new pause clears it, so one the backend refused is tried again then, not in a loop.
+    private var pauseDeliveryAttempted: Set<UUID> = []
+    private var pauseDeliveryScheduled = false
+    /// A handoff joined the turn at this pause; the next one waits for the turn to resume and pause again.
+    private var pauseDeliveryAwaitingResume = false
+    /// Queue planning is running (`scheduleQueuePlanning`); auto-fork may still claim a handoff.
+    private var planningRound = 0
+    private var planningInFlight = false
+    /// Whether another part of Cantrip is moving a queued item right now (a child tab being set up
+    /// for it), so it isn't delivered here meanwhile.
+    static var queuedItemClaimedElsewhere: ((UUID) -> Bool)?
     /// Which queued messages run together next, decided while the current turn works.
     private struct QueueGroupingPlan {
         let candidates: [QueuedPrompt]
@@ -1293,6 +1310,7 @@ final class ChatSession: ObservableObject {
         )
         queued.append(item)
         recordQueueEvent(.queueAdded, item: item)
+        scheduleDeliveryAtPause()
         return item
     }
 
@@ -1420,6 +1438,9 @@ final class ChatSession: ObservableObject {
         guard key != plannedKey else { return }
         plannedKey = key
         planningTask?.cancel()
+        planningRound += 1
+        let round = planningRound
+        planningInFlight = true
         let currentTask = currentRunPrompt ?? ""
         let recent = messages.filter { ($0.role == .user || $0.role == .assistant) && !$0.text.isEmpty }
             .suffix(4).map { MessageRoutingSnapshot.Turn(role: $0.role.rawValue, text: $0.text) }
@@ -1440,6 +1461,13 @@ final class ChatSession: ObservableObject {
                 childTabs: children.enumerated().map { .init(number: $0.offset + 1, title: $0.element.title, touches: $0.element.touches) },
                 messages: items.enumerated().map { .init(number: $0.offset + 1, text: $0.element.text) }
             )
+            defer {
+                Task { @MainActor [weak self] in
+                    guard let self, self.planningRound == round else { return }
+                    self.planningInFlight = false
+                    self.scheduleDeliveryAtPause()
+                }
+            }
             do {
                 let decision = try await MessageRouter.planQueue(snapshot, provider: provider)
                 guard let self, !Task.isCancelled else { return }
@@ -2139,7 +2167,56 @@ final class ChatSession: ObservableObject {
         }
     }
 
-    private func injectQueued(_ item: QueuedPrompt, parallel: Bool = false, sendNow: Bool = false) {
+    /// A queued Cantrip Home handoff this tab can take at a pause in its current turn: one that
+    /// doesn't depend on other work (`dependsOn`, or a plan to run after an earlier queued message
+    /// or a child tab), that no child tab is being set up for, and that auto-fork isn't about to
+    /// start in a child tab. The user's own queued messages wait for the turn to end, as before.
+    func isDeliverableAtPause(_ item: QueuedPrompt) -> Bool {
+        let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard CantripHomeHandoffBrief.isIndependentHandoff(text), !pendingInjections.contains(item.id),
+              routingItemID != item.id, Self.queuedItemClaimedElsewhere?(item.id) != true else { return false }
+        let plan = queuePlans[item.id]
+        if plan?.after != nil || plan?.afterChild != nil { return false }
+        if AppSettings.shared.childTabsAutoFork, supportsChildTabs, isAutoForkCandidate(item) {
+            // Auto-fork takes an independent one the planner sends to a child tab; wait for its plan.
+            if plan?.kind == .fork { return false }
+            if plan == nil, planningInFlight { return false }
+        }
+        return true
+    }
+
+    /// What the turn reads before a handoff delivered at a pause (the transcript keeps the handoff as written).
+    static let pauseDeliveryPreface = "(Cantrip: a new request from Cantrip Home was queued for this tab while you worked. "
+        + "It's delivered now, at a pause in your current task; your background tasks keep running. Finish or schedule "
+        + "your current step first if it needs you, then take this request, and say so when you start it.)"
+
+    private func scheduleDeliveryAtPause() {
+        guard isStreaming, isWaitingOnBackgroundWatchers, !pauseDeliveryScheduled, !pauseDeliveryAwaitingResume,
+              !queued.isEmpty else { return }
+        pauseDeliveryScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.pauseDeliveryScheduled = false
+            self.deliverQueuedAtPause()
+        }
+    }
+
+    /// While the turn waits only on background tasks (watch-*, side-* or other detached work), its
+    /// first deliverable queued handoff joins it, so a tab that chains watcher wake-ups for hours
+    /// still takes new work. One per pause, in queue order; the item is claimed before it's sent
+    /// (`injectQueued`), so it's never delivered twice, and one the turn can't take goes back in
+    /// its place and waits for the next pause or the turn's end.
+    private func deliverQueuedAtPause() {
+        guard isStreaming, isWaitingOnBackgroundWatchers, !pauseDeliveryAwaitingResume, pendingInjections.isEmpty, pendingInputs.isEmpty,
+              !queuePaused, currentRunMode == .single, !councilRunning, preparationTask == nil,
+              journalError == nil, !isCantripHome, activeBackend.supportsMidTurnInjection,
+              let item = queued.first(where: { !pauseDeliveryAttempted.contains($0.id) && isDeliverableAtPause($0) }) else { return }
+        pauseDeliveryAttempted.insert(item.id)
+        Log.write("queue: delivering a queued handoff at a pause in the current turn (background tasks keep running)")
+        injectQueued(item, atPause: true)
+    }
+
+    private func injectQueued(_ item: QueuedPrompt, parallel: Bool = false, sendNow: Bool = false, atPause: Bool = false) {
         guard activeBackend.supportsMidTurnInjection, currentRunMode == .single else {
             deliveryStatus = "Queued: the backend's live input channel is unavailable."
             return
@@ -2149,13 +2226,14 @@ final class ChatSession: ObservableObject {
         let predecessor = injectionTask
         let wasWaiting = isWaitingOnBackgroundWatchers
         pendingInjections.insert(item.id)
-        deliveryStatus = sendNow ? "Sending now..."
+        deliveryStatus = sendNow ? "Sending now..." : atPause ? "Delivering a queued handoff at a pause..."
             : parallel ? "Saving your request before starting it..." : "Saving context before delivery..."
         injectionTask = Task { [weak self] in
             await predecessor?.value
             guard let self else { return }
             var claimed = false
             var dispatched = false
+            var claimedMessages: [UUID] = []
             var queueIndex = 0
             defer {
                 self.pendingInjections.remove(item.id)
@@ -2181,21 +2259,23 @@ final class ChatSession: ObservableObject {
                 // boundary. Recovery keeps the context, but cannot blindly send it twice.
                 queueIndex = self.queued.firstIndex(where: { $0.id == item.id }) ?? 0
                 claimed = true
-                self.appendRunMessage(ChatMessage(role: .user, text: item.text), queueItemID: item.id)
-                self.appendRunMessage(ChatMessage(role: .assistant, text: ""))
+                claimedMessages = [self.appendRunMessage(ChatMessage(role: .user, text: item.text), queueItemID: item.id),
+                                   self.appendRunMessage(ChatMessage(role: .assistant, text: ""))]
                 self.removeQueued(item)
                 self.recordInjection(item, status: "submitting")
                 try await self.flushJournal()
                 guard !Task.isCancelled, self.streamGeneration == generation,
                       self.isPrivate == privacy, self.isStreaming else { return }
-                self.deliveryStatus = sendNow ? "Sending now..."
+                self.deliveryStatus = sendNow ? "Sending now..." : atPause ? "Delivering a queued handoff at a pause..."
                     : parallel ? "Handing your request to a background agent..."
                     : "Sending context to the current task..."
                 dispatched = true
                 // The root takes the message now, so new messages no longer bypass the queue.
-                if sendNow { self.isWaitingOnBackgroundWatchers = false }
+                if sendNow || atPause { self.isWaitingOnBackgroundWatchers = false }
+                if atPause { self.pauseDeliveryAwaitingResume = true }
                 let delivered = self.withClientContext(item.text)
-                let text = parallel ? MessageRoutingPolicy.parallelDelivery(delivered) : delivered
+                let text = parallel ? MessageRoutingPolicy.parallelDelivery(delivered)
+                    : atPause ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered
                 let result = await withCheckedContinuation { continuation in
                     let resume = { (result: MidTurnDelivery) in continuation.resume(returning: result) }
                     sendNow ? self.activeBackend.sendNowMidTurn(text, completion: resume)
@@ -2207,6 +2287,7 @@ final class ChatSession: ObservableObject {
                     self.recordInjection(item, status: "accepted", nativeMessageID: messageID)
                     self.deliveryStatus = sendNow
                         ? self.sentNowStatus(rootWasIdle: wasWaiting)
+                        : atPause ? "Delivered a queued handoff at a pause; background work keeps running."
                         : parallel ? "Running in parallel; the reply will appear in this chat."
                         : "Context accepted; it will be applied at the next opportunity."
                 case .notSent:
@@ -2214,9 +2295,15 @@ final class ChatSession: ObservableObject {
                     // A message sent now runs next once the task ends.
                     self.queued.insert(item, at: sendNow ? 0 : min(queueIndex, self.queued.count))
                     self.recordQueueEvent(.queueAdded, item: item)
-                    if sendNow, wasWaiting, self.isStreaming { self.isWaitingOnBackgroundWatchers = true }
+                    if sendNow || atPause, wasWaiting, self.isStreaming { self.isWaitingOnBackgroundWatchers = true }
+                    if atPause {
+                        self.pauseDeliveryAwaitingResume = false
+                        // Nothing reached the turn: the handoff shows only in the queue, where it waits.
+                        self.messages.removeAll { claimedMessages.contains($0.id) && ($0.role == .user || $0.text.isEmpty) }
+                    }
                     self.deliveryStatus = sendNow
                         ? "Queued: the task changed before your message could be sent; it runs next."
+                        : atPause ? "Queued: the task couldn't take the handoff at this pause; it's tried at the next one."
                         : parallel ? "Queued: the task finished before the request could start in parallel."
                         : "Queued: the task finished before context could be sent."
                 case .uncertain(let message):
@@ -3906,6 +3993,7 @@ final class ChatSession: ObservableObject {
             receiveInput(request)
         case .textDelta(var delta):
             Log.write("ui: textDelta(\(delta.count) chars)")
+            pauseDeliveryAwaitingResume = false
             if let idx = messages.lastIndex(where: { $0.role == .assistant }) {
                 // Text after a tool call starts its own paragraph, so notes and the answer
                 // never share one (`workSplit` splits at paragraphs).
@@ -3935,11 +4023,16 @@ final class ChatSession: ObservableObject {
         case .status(let status):
             statusText = status
             if BackgroundWaitStatus.isWaiting(status) {
+                // A new pause: the turn's own work is done and only background tasks remain.
+                if !isWaitingOnBackgroundWatchers { pauseDeliveryAttempted.removeAll() }
                 isWaitingOnBackgroundWatchers = true
+                scheduleDeliveryAtPause()
             } else if BackgroundWaitStatus.isResuming(status) {
+                pauseDeliveryAwaitingResume = false
                 isWaitingOnBackgroundWatchers = false
             }
         case .activity(let activity):
+            pauseDeliveryAwaitingResume = false
             updateActivity(activity)
             shell.mirror(activity)
             if let message = messages.last(where: { $0.activities.contains { $0.id == activity.id } }) {

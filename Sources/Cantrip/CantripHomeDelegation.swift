@@ -1323,7 +1323,9 @@ final class CantripHomeDelegations {
         projects exists for that part; a tab whose recent requests discuss the same feature is
         the strongest match. If several tabs fit equally, pick the most recently discussed one.
         Busy tabs are fine: an independent handoff starts in its own child tab of that tab when
-        one is free, and otherwise waits in its queue. To start independent work in a new child
+        one is free, and otherwise waits in its queue until the tab's next pause (its turn's own
+        work done, only background watchers left), where it joins that turn as a new request, or
+        until the tab is free. To start independent work in a new child
         tab of a busy tab right away (its own branch, run in parallel, merged back when done), add
         "childTab":true. Cantrip makes the same checks as the Run in Child Tab button
         (\(ChildTabCoordinator.perParentLimit) child tabs per tab, \(ChildTabCoordinator.overallLimit) in all, no private tabs), and its

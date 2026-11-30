@@ -218,6 +218,32 @@ it was blocked on (a long command or a synchronous agent) to the background and
 keeps background agents running. Commands, councils and backends without live
 input redirect instead. See [Send now details](remote-control.md#see-queued-prompts-in-cantrip-agent).
 
+### Handoffs at a pause
+
+A tab can stay in one turn for hours when it keeps starting background watchers
+(`watch-*`) and is woken by them. A Cantrip Home handoff queued to such a tab
+doesn't wait for the turn to end: when the turn's own work stops and only
+background tasks remain (the status reads *Background watcher running* or
+similar), the first queued handoff joins the turn, the way Send now does, but
+without moving any step to the background. The turn reads it after a short
+note from Cantrip saying it's a new request delivered at a pause, so the agent
+finishes or schedules its current step first; the transcript and Home show the
+handoff as written, and Home's card follows it as running. Background tasks
+keep running.
+
+- One handoff per pause, in queue order: the next one waits until the turn has
+  resumed and paused again.
+- It's claimed from the queue before it's sent, so it's never delivered twice.
+  If the turn can't take it, it goes back to its place (and out of the
+  transcript) and is tried at the next pause, or runs when the turn ends.
+- What still waits for the turn to end: a handoff with `dependsOn` or one the
+  queue planner says needs an earlier queued message or a running child tab,
+  your own queued messages, a paused queue, and Private Local tabs. A handoff a
+  child tab is being set up for (Run in Child Tab, `childTab`) or that auto-fork
+  will start in a child tab goes there instead, as before.
+- Copilot and Claude Code report these pauses; Codex and backends without live
+  input keep the old behavior.
+
 ### Child tabs
 
 A queued message that doesn't depend on the current task can run in parallel
