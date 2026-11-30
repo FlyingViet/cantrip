@@ -168,6 +168,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
         return line + "]"
     }
 
+    /// The most a child's live line (its digest) takes in the parent's context.
+    static let liveLineLimit = 700
+
     /// States the parent's model hears about with every message while they last.
     var isLive: Bool { [.working, .needsInput, .finished, .merging, .conflict].contains(state) }
 
@@ -180,7 +183,8 @@ struct ChildTab: Codable, Equatable, Identifiable {
 
     /// The parent's live line for this child: its state, what it's doing or asking, and the files
     /// it has touched so far. Nil once it has an outcome (`contextLine` tells that once).
-    func liveStatusLine(activity: String? = nil, question: String? = nil, touched: [String] = []) -> String? {
+    func liveStatusLine(activity: String? = nil, question: String? = nil, touched: [String] = [],
+                        progress: ChildTabProgress? = nil, lastNote: String? = nil) -> String? {
         guard isLive else { return nil }
         let base = remote == nil ? (baseBranch ?? "your branch") : target
         func clean(_ text: String, _ limit: Int) -> String {
@@ -193,6 +197,7 @@ struct ChildTab: Codable, Equatable, Identifiable {
         case .working:
             line += "working"
             if let activity, !activity.isEmpty { line += " · now: \(clean(activity, 80))" }
+            if let lastNote, !lastNote.isEmpty { line += " · latest note: “\(clean(lastNote, 160))”" }
         case .needsInput:
             line += "needs the user's answer"
             if let question, !question.isEmpty { line += ": \(clean(question, 160))" }
@@ -212,12 +217,31 @@ struct ChildTab: Codable, Equatable, Identifiable {
         default:
             return nil
         }
-        let paths = touched.isEmpty ? files.map(\.path) : touched
-        if !paths.isEmpty {
-            let shown = paths.prefix(5).joined(separator: ", ")
-            line += " · files so far: \(shown)" + (paths.count > 5 ? " (+\(paths.count - 5) more)" : "")
+        if let progress, !progress.files.isEmpty || !progress.untracked.isEmpty {
+            // Its checkout against where it started: committed and uncommitted work.
+            let added = progress.files.reduce(0) { $0 + $1.added }, removed = progress.files.reduce(0) { $0 + $1.removed }
+            let count = progress.files.count + progress.untracked.count
+            let shown = progress.files.prefix(6).map { "\(clean($0.path, 70)) +\($0.added) −\($0.removed)" }
+                + progress.untracked.prefix(max(0, 6 - progress.files.count)).map { "\(clean($0, 70)) (new)" }
+            line += " · changed vs \(base): \(count) \(count == 1 ? "file" : "files") +\(added) −\(removed): "
+                + shown.joined(separator: ", ") + (count > shown.count ? " (+\(count - shown.count) more)" : "")
+        } else {
+            let paths = touched.isEmpty ? files.map(\.path) : touched
+            if !paths.isEmpty {
+                let shown = paths.prefix(5).joined(separator: ", ")
+                line += " · files so far: \(shown)" + (paths.count > 5 ? " (+\(paths.count - 5) more)" : "")
+            }
         }
-        return line
+        if let progress, progress.commitCount > 0 {
+            let shown = progress.commits.suffix(3).map { clean($0, 70) }
+            line += " · \(progress.commitCount) \(progress.commitCount == 1 ? "commit" : "commits")"
+                + (progress.commitCount > shown.count ? ", latest" : "") + ": " + shown.joined(separator: "; ")
+        }
+        if let progress, !progress.overlaps.isEmpty {
+            line += " · ALSO CHANGED IN YOUR CHECKOUT SINCE IT STARTED: \(progress.overlaps.prefix(5).joined(separator: ", "))"
+                + (progress.overlaps.count > 5 ? " (+\(progress.overlaps.count - 5) more)" : "")
+        }
+        return line.count > Self.liveLineLimit ? String(line.prefix(Self.liveLineLimit - 1)) + "…" : line
     }
 
     var snapshot: [String: Any] {
@@ -240,6 +264,22 @@ struct ChildTab: Codable, Equatable, Identifiable {
         result["finishedAt"] = finishedAt?.timeIntervalSince1970
         return result
     }
+}
+
+/// A running child's work so far, read from its own checkout (read-only, `ChildTabGit.progress`)
+/// for its parent's digest: changes against where it started, its commits, and the paths its
+/// parent's checkout also changed since then.
+struct ChildTabProgress: Equatable {
+    var head: String?
+    /// Committed and uncommitted changes to tracked files, against its base commit.
+    var files: [ChildTab.FileChange] = []
+    var untracked: [String] = []
+    /// "abc1234 Subject", oldest first (at most `ChildTabGit.progressCommitLimit`).
+    var commits: [String] = []
+    var commitCount = 0
+    var overlaps: [String] = []
+
+    var paths: [String] { files.map(\.path) + untracked }
 }
 
 /// What became of Cantrip Home's request to run a queued handoff in a child tab
@@ -533,6 +573,44 @@ enum ChildTabGit {
             guard fields.count == 3 else { return nil }
             return .init(path: String(fields[2]), added: Int(fields[0]) ?? 0, removed: Int(fields[1]) ?? 0)
         }
+    }
+
+    static let progressCommitLimit = 20
+
+    /// A child's work so far in its own `worktree`, against `base`. Read-only: no command takes
+    /// the worktree's optional locks or rewrites its index.
+    static func progress(worktree: String, base: String) -> ChildTabProgress? {
+        func read(_ arguments: [String]) -> String? {
+            guard let result = run(worktree, ["--no-optional-locks"] + arguments, timeout: 30), result.succeeded else { return nil }
+            return result.output
+        }
+        guard FileManager.default.fileExists(atPath: worktree), let head = read(["rev-parse", "HEAD"]) else { return nil }
+        var progress = ChildTabProgress(head: head)
+        progress.files = (read(["diff", "--numstat", "--no-renames", base]) ?? "").split(separator: "\n").compactMap { line in
+            let fields = line.split(separator: "\t", maxSplits: 2)
+            guard fields.count == 3 else { return nil }
+            return .init(path: String(fields[2]), added: Int(fields[0]) ?? 0, removed: Int(fields[1]) ?? 0)
+        }
+        progress.untracked = (read(["ls-files", "--others", "--exclude-standard"]) ?? "").split(separator: "\n").map(String.init)
+        progress.commitCount = Int(read(["rev-list", "--count", "\(base)..HEAD"]) ?? "") ?? 0
+        if progress.commitCount > 0 {
+            progress.commits = (read(["log", "--reverse", "--no-merges", "-n", "\(progressCommitLimit)", "--format=%h %s", "\(base)..HEAD"]) ?? "")
+                .split(separator: "\n").map { String($0.prefix(100)) }
+        }
+        return progress
+    }
+
+    /// Paths the parent's checkout changed since `base`: uncommitted and untracked, plus (with
+    /// `committed`) what it committed since then, its merged siblings included. Read-only.
+    static func changedSince(repo: String, base: String, committed: Bool) -> Set<String> {
+        var paths = Set<String>()
+        var commands = [["diff", "--name-only", "--no-renames", "HEAD"], ["ls-files", "--others", "--exclude-standard"]]
+        if committed { commands.append(["diff", "--name-only", "--no-renames", base, "HEAD"]) }
+        for arguments in commands {
+            guard let result = run(repo, ["--no-optional-locks"] + arguments, timeout: 30), result.succeeded else { continue }
+            for line in result.output.split(separator: "\n") { paths.insert(String(line)) }
+        }
+        return paths
     }
 
     /// Paths staged in the index (differing from HEAD).

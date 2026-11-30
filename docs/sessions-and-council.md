@@ -373,14 +373,33 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   turn can't take a message (it's waiting on a background task, say), and for
   merges at an idle point, the parent's next message says the same, commits
   included.
-- **What the parent's model sees:** with each of its messages, a short line per
-  child that is working, needs an answer, waits to merge or has a conflict:
-  *"Write the notes file" (ID): working · now: Edit notes.txt · files so far:
-  notes.txt, a.swift*. Each outcome (merged, no changes, unmerged, failed,
-  stopped, discarded) is told once: its title, request, state, summary and
-  files. The lines carry each child's ID; the model reads a child's
+- **What the parent's model sees:** with each of its messages, a digest line
+  per child that is working, needs an answer, waits to merge or has a conflict:
+  its state, the step it's on, its latest line of prose, its changes against
+  where it started (committed and uncommitted, with line counts, up to 6 files)
+  and its commits (the latest 3), plus any files the parent's checkout also
+  changed since then: *"Write the parser" (ID): working · now: Edit
+  Parser.swift · latest note: "I'm reading the header list now." · changed vs
+  main: 3 files +2 −0: Parser.swift +1 −0, a.txt +1 −0, notes.md (new) · 2
+  commits: 1a2b3c4 Add the parser; 5d6e7f8 Handle comments*. Each line is
+  capped at 700 characters and all of them at 2,800; the rest are counted. The
+  instructions above the lines ask the model to check them (or `tab read` the
+  child) before starting work that may overlap a running child. Each outcome
+  (merged, no changes, unmerged, failed, stopped, discarded) is told once: its
+  title, request, state, summary, files and commits. The model reads a child's
   conversation only when it needs the details (`tab read`) and can ask or steer
   a child (`tab ask`, below). Nothing more of the child is pasted in.
+- **Progress while the parent works:** Cantrip reads each running child's
+  checkout every 45 seconds, read-only (`git --no-optional-locks`: diff against
+  its start, untracked files, commits; nothing in the child's worktree is
+  written). When a child makes a new commit, the parent's running turn gets
+  that child's digest line, at most once every 3 minutes per child, not on
+  every step. When a child changes a file the parent's checkout also changed
+  since the child started (uncommitted, or committed by the parent or a merged
+  sibling), both tabs are warned once per file, naming the files and how to
+  ask the other tab. Both go through the same channel as merge notes; a turn
+  that can't take a message hears it with the next one. Private tabs are
+  never read or described.
 - **Guardrails:** the caps above (3 per tab and 4 overall by default). Children run
   with the attended guardrail. Simulator runs (`xcodebuild test`, `simctl`)
   take turns across children and wait for any other Simulator build or test on

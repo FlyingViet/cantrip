@@ -48,6 +48,7 @@ extension SessionTabTests {
         try await testHomeHandoffChildTabs()
         try await testHomeRequestedChildTabs()
         try await testChildTabBusyMerge()
+        try await testChildTabProgress()
         try await testTabInsight()
         print("Child tab plan, resource, merge, conflict, API and auto-fork tests passed")
     }

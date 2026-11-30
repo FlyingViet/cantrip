@@ -208,6 +208,10 @@ struct SessionTabTests {
             try await testHandoffReport()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-progress" {
+            try await testChildTabProgress()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-busy-merge" {
             try await testChildTabBusyMerge()
             return
