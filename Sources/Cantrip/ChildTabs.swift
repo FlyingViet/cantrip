@@ -66,6 +66,8 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var reportedState: State?
     /// true: started by auto-fork; false: by Run in Child Tab (optional: older records lack it).
     var autoStarted: Bool?
+    /// Cantrip Home asked for it (`"childTab": true` on a handoff, or `cantrip handoffs fork`).
+    var requestedByHome: Bool?
     /// Queued requests that depend on this one, moved from the parent's queue to run after it here.
     var followUps: [String]?
     /// Dependency folders cloned from the parent's checkout into the worktree (optional: older records lack it).
@@ -218,6 +220,19 @@ struct ChildTab: Codable, Equatable, Identifiable {
         result["finishedAt"] = finishedAt?.timeIntervalSince1970
         return result
     }
+}
+
+/// What became of Cantrip Home's request to run a queued handoff in a child tab
+/// (`ChildTabCoordinator.requestChildTab`).
+enum HomeChildTabRequest: Equatable {
+    struct Child: Equatable {
+        let id: UUID
+        let title: String
+    }
+    /// Its child tab is being set up (a git worktree), with this ID.
+    case starting(Child)
+    /// It stays queued, for this reason.
+    case refused(String)
 }
 
 enum ChildTabError: LocalizedError, Equatable {

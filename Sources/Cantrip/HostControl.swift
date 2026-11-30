@@ -34,8 +34,13 @@ final class HostControl {
         case "schedule":
             return HomeUpcoming.shared.handle(request)
         case "handoffs":
-            return HandoffReport.snapshot(manager: manager, days: request["days"] as? Int ?? HandoffReport.defaultDays,
-                                          notes: request["notes"] as? Bool ?? false)
+            switch request["action"] as? String {
+            case "fork": return forkHandoff(request)
+            case "fork-status": return forkStatus(request)
+            default:
+                return HandoffReport.snapshot(manager: manager, days: request["days"] as? Int ?? HandoffReport.defaultDays,
+                                              notes: request["notes"] as? Bool ?? false)
+            }
         case "mcp":
             return mcp(request)
         case "api":
@@ -263,6 +268,56 @@ final class HostControl {
     }
 
     // MARK: - mcp
+
+    /// `cantrip handoffs fork ID`: Cantrip Home (or the user, from a terminal) starts a queued
+    /// handoff in a new child tab of its tab now, with the Run in Child Tab button's checks.
+    private func forkHandoff(_ request: [String: Any]) -> [String: Any] {
+        guard let id = (request["id"] as? String).flatMap({ UUID(uuidString: $0) }) else {
+            return ["error": "Give the handoff's full ID: Home's list of recent handoffs and `cantrip handoffs` show it for queued ones."]
+        }
+        if let from = (request["from"] as? String).flatMap({ UUID(uuidString: $0) }), !SessionManager.isCantripHomeReserved(from) {
+            return ["error": "Only Cantrip Home, or you from a terminal, can start a handoff in a child tab. "
+                    + "A tab can ask Home, or use Run in Child Tab on the queued message."]
+        }
+        let outcome = CantripHomeDelegations.shared.startInChildTab(id)
+        return forkReply(id, outcome)
+    }
+
+    /// Whether the child tab `forkHandoff` started is open yet (the CLI waits for it).
+    private func forkStatus(_ request: [String: Any]) -> [String: Any] {
+        guard let id = (request["id"] as? String).flatMap({ UUID(uuidString: $0) }),
+              let childID = (request["childID"] as? String).flatMap({ UUID(uuidString: $0) }) else {
+            return ["error": "fork-status needs the handoff's id and childID."]
+        }
+        if let record = ChildTabStore.shared.record(childID) {
+            return ["state": "started", "handoffID": id.uuidString, "childID": childID.uuidString,
+                    "title": record.title, "parentTitle": record.parentTitle, "childState": record.state.rawValue]
+        }
+        if manager.childTabs.isStartingHomeRequest(childID) {
+            return ["state": "starting", "handoffID": id.uuidString, "childID": childID.uuidString]
+        }
+        let note = CantripHomeDelegations.shared.allHandoffs.first { $0.id == id }?.childTabRequest
+        let prefix = CantripHomeDelegations.keptQueuedPrefix
+        return ["state": "queued", "handoffID": id.uuidString,
+                "reason": note.map { $0.hasPrefix(prefix) ? String($0.dropFirst(prefix.count)) : $0 }
+                    ?? "Its child tab didn't start."]
+    }
+
+    private func forkReply(_ id: UUID, _ outcome: HomeChildTabRequest) -> [String: Any] {
+        let handoff = CantripHomeDelegations.shared.allHandoffs.first { $0.id == id }
+        var reply: [String: Any] = ["handoffID": id.uuidString]
+        reply["parentTitle"] = handoff.map { $0.parentTabTitle ?? $0.tabTitle }
+        switch outcome {
+        case .starting(let child):
+            reply["state"] = "starting"
+            reply["childID"] = child.id.uuidString
+            reply["title"] = child.title
+        case .refused(let reason):
+            reply["state"] = "queued"
+            reply["reason"] = reason
+        }
+        return reply
+    }
 
     private func mcp(_ request: [String: Any]) -> [String: Any] {
         let hub = MCPServerHub.shared

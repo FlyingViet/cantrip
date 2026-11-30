@@ -101,28 +101,41 @@ final class ChildTabCoordinator {
 
     /// Queued items whose child tab is being set up (git runs off the main actor meanwhile).
     private var forking: [UUID: UUID] = [:]
+    /// Queued items Cantrip Home asked to run in a child tab, with the child each one becomes.
+    private var homeRequests: [UUID: HomeChildTabRequest.Child] = [:]
 
     /// Moves queued item `itemID` out of `parent`'s queue into a new child tab and starts it. The
     /// worktree is created off the main actor; the message stays queued until the tab is ready.
-    @discardableResult
     /// `followers`: queued items that depend on this one; they move into the child's queue.
-    func fork(parentID: UUID, itemID: UUID, automatically: Bool = false, followers: [UUID] = []) async throws -> ChatSession {
+    /// `homeRequest`: the child's ID when `requestChildTab` already checked and counted it.
+    @discardableResult
+    func fork(parentID: UUID, itemID: UUID, automatically: Bool = false, followers: [UUID] = [],
+              homeRequest: UUID? = nil) async throws -> ChatSession {
+        defer {
+            if homeRequest != nil {
+                forking[itemID] = nil
+                homeRequests[itemID] = nil
+            }
+        }
         guard let manager, let parent = manager.sessions.first(where: { $0.id == parentID }) else {
             throw ChildTabError.unavailable
         }
-        if let reason = forkUnavailableReason(parent) { throw ChildTabError.limit(reason) }
-        guard forking[itemID] == nil else { throw ChildTabError.notAllowed("This message's child tab is already starting.") }
+        if homeRequest == nil {
+            if let reason = forkUnavailableReason(parent) { throw ChildTabError.limit(reason) }
+            guard forking[itemID] == nil else { throw ChildTabError.notAllowed("This message's child tab is already starting.") }
+        }
         guard let item = parent.queued.first(where: { $0.id == itemID }) else {
             throw ChildTabError.notAllowed("This message is no longer queued. It may have started or been removed on another device.")
         }
         let plan = parent.queuePlans[itemID]
-        let title = plan?.title.nilIfBlank ?? Self.title(from: item.text)
-        let childID = UUID()
+        let title = homeRequests[itemID]?.title ?? plan?.title.nilIfBlank ?? Self.title(from: item.text)
+        let childID = homeRequest ?? UUID()
         var record = ChildTab(id: childID, parentID: parent.id, queueItemID: item.id, title: title, prompt: item.text,
                               parentTitle: parent.title, touches: plan?.touches ?? [], createdAt: Date(),
                               updatedAt: Date())
         // false: Run in Child Tab (records from before this have neither).
         record.autoStarted = automatically
+        if homeRequest != nil { record.requestedByHome = true }
         let parentWorkdir = parent.workdir
         let planRepo = plan?.repo
         let activity = ChildTabRepositories.recentActivityTexts(in: parent)
@@ -184,7 +197,7 @@ final class ChildTabCoordinator {
         observeParent(parent)
         observeChild(child, record: record)
         updateCard(record, in: parent)
-        Log.write("child-tabs: \(automatically ? "auto-forked" : "forked") \"\(title)\" from \(parent.id.uuidString.prefix(8))"
+        Log.write("child-tabs: \(automatically ? "auto-forked" : homeRequest != nil ? "forked at Cantrip Home's request" : "forked") \"\(title)\" from \(parent.id.uuidString.prefix(8))"
                   + (record.branch.map { " on \($0)" } ?? " (no repository)")
                   + (created.map { record.remote != nil ? "; from and to \(record.target) (\($0.landing))" : "; merges locally (\($0.landing))" } ?? "")
                   + (record.seededFolders.map { "; cloned \($0.joined(separator: ", "))" } ?? ""))
@@ -197,6 +210,51 @@ final class ChildTabCoordinator {
             Log.write("child-tabs: \(following.count) dependent queued request(s) follow \"\(title)\" into its tab")
         }
         return child
+    }
+
+    /// Cantrip Home asks to run queued item `itemID` of `parentID` in a new child tab now, as Run in
+    /// Child Tab does: the same caps and tab checks, made at once so the answer is immediate, plus
+    /// a refusal for a handoff that depends on other work. A refused item stays queued. The child
+    /// is counted toward the caps from now and set up in the background; `onFailure` hears why, if
+    /// setting it up fails (the item then stays queued). `label`: Home's name for the work, the
+    /// child's title when the queue planner hasn't named it yet.
+    func requestChildTab(parentID: UUID, itemID: UUID, label: String? = nil,
+                         onFailure: @escaping @MainActor (String) -> Void = { _ in }) -> HomeChildTabRequest {
+        guard let manager, let parent = manager.sessions.first(where: { $0.id == parentID }) else {
+            return .refused("Its tab isn't open.")
+        }
+        if let child = homeRequests[itemID] { return .starting(child) }
+        if let reason = forkUnavailableReason(parent) { return .refused(reason) }
+        guard forking[itemID] == nil else { return .refused("Its child tab is already starting.") }
+        guard let item = parent.queued.first(where: { $0.id == itemID }) else {
+            return .refused("It's no longer queued in “\(parent.title)”: it started there or was removed.")
+        }
+        guard !parent.isDeliveringQueued(itemID) else { return .refused("It's starting in “\(parent.title)” now.") }
+        if item.text.contains("\n\n" + CantripHomeHandoffBrief.dependsOnLabel) {
+            return .refused("It depends on other work (dependsOn), so it runs in order in “\(parent.title)”.")
+        }
+        let child = HomeChildTabRequest.Child(
+            id: UUID(), title: parent.queuePlans[itemID]?.title.nilIfBlank ?? label?.nilIfBlank.map(Self.title(from:))
+                ?? Self.title(from: item.text))
+        forking[itemID] = parentID
+        homeRequests[itemID] = child
+        Log.write("child-tabs: Cantrip Home asked to start \"\(child.title)\" from \(parentID.uuidString.prefix(8)) in a child tab")
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.fork(parentID: parentID, itemID: itemID, homeRequest: child.id)
+            } catch {
+                let reason = error.localizedDescription
+                Log.write("child-tabs: Cantrip Home's child tab for \"\(child.title)\" didn't start: \(reason)")
+                onFailure(reason)
+            }
+        }
+        return .starting(child)
+    }
+
+    /// A child tab Home asked for is still being set up.
+    func isStartingHomeRequest(_ childID: UUID) -> Bool {
+        homeRequests.values.contains { $0.id == childID }
     }
 
     nonisolated static func title(from text: String) -> String {

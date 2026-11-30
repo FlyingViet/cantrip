@@ -282,7 +282,9 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   parent's conversation when it needs context), not the parent's history.
 - **Home handoffs:** when the queued message is a Cantrip Home handoff, Home
   follows it into the child tab, whether it started there with Run in Child
-  Tab or by auto-fork. Home's card shows it working in the child, reports the
+  Tab, by auto-fork, or because Home asked (`"childTab": true` in its handoff,
+  or `cantrip handoffs fork HANDOFF_ID`; same checks as the button, and a
+  handoff with `dependsOn` stays queued). Home's card shows it working in the child, reports the
   child's reply when it finishes, then adds the merge outcome. If you discard
   the child or close it before it finishes, the card says so, and Run in this
   tab instead puts the handoff back in the parent's queue. See
@@ -438,7 +440,19 @@ such as Opsboard. It's read-only and answers in a few milliseconds.
   how many messages it has queued.
 - **Child tabs** from that time, open or closed, with their parent, state and
   status line, and why each exists: a Home handoff, auto-fork, or Run in Child
-  Tab (`unknown` for child tabs started before Cantrip recorded it).
+  Tab (`unknown` for child tabs started before Cantrip recorded it). `startedBy`
+  says what moved it there even for a Home handoff: `homeRequest` (Home asked),
+  `autoFork` or `runInChildTab`.
+
+Each handoff also has `childTabRequest`: what came of Home asking for a child
+tab (the child it started in, or why it stays queued). The text list shows it,
+and the ID of each queued handoff for
+`cantrip handoffs fork HANDOFF_ID [--wait SECONDS] [--json]`, which starts that
+handoff in a new child tab of its busy tab now, with the Run in Child Tab
+button's checks; a handoff with `dependsOn` stays queued. It waits for the
+child tab to open (60 seconds by default) and exits 1 with the reason when the
+handoff stays queued. Only Cantrip Home and a terminal can run it. See
+[Cantrip Home](cantrip-home.md).
 
 It shows titles, Home's labels and states only: never prompts, replies,
 outcomes or questions. The Done when checker's notes (what it found missing)

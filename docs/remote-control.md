@@ -1726,6 +1726,12 @@ of `detail`). The browser Remote labels these cards *Working in child tab* /
 *Done in child tab*; Cantrip Agent, Cantrip Gateway Mac and Cantrip Gateway for
 Windows show the child's title and `detail` with their usual labels.
 
+When Home asked for the child tab (`"childTab": true` in its handoff, or
+`cantrip handoffs fork`), the entry also has `childTabRequest`: the child it
+started in, or *Kept queued: …* with the reason it stays in the queue. A queued
+entry's `latestStatus` includes the reason on its queue row (for example that
+only Run in Child Tab starts it before the tab is free).
+
 ## Add access away from home
 
 Use **Tailscale Serve**, not Funnel and not a router port-forward.

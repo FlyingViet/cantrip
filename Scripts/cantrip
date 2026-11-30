@@ -266,7 +266,7 @@ COMMAND_ACTIONS = {
     "muse": {"feeds", "log", "requests", "send", "status", "help"},
     "sim": {"acquire", "release", "list", "adopt", "tidy", "help"},
     "api": {"key", "help"},
-    "handoffs": {"help"},
+    "handoffs": {"fork", "help"},
     "build-queue": {"run", "status", "list", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
 }

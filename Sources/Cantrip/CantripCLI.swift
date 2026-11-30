@@ -155,6 +155,11 @@ enum CantripCLI {
                                   and incident handoffs with the tab, child tab and status of each, open tabs, and
                                   recent child tabs. Read-only; titles and states only (no prompts or replies), and
                                   private tabs are never shown. --notes adds the Done when checker's notes
+      cantrip handoffs fork HANDOFF_ID [--wait SECONDS] [--json]
+                                  Start a queued handoff in a new child tab of its busy tab now, with the Run in
+                                  Child Tab button's checks (child tab limits, private tabs, the tab's queue); one
+                                  that depends on other work stays queued. Waits up to 60 s for the child to open;
+                                  exit 1 when it stays queued (prints why). For Cantrip Home and the terminal
       cantrip "question"          Ask the active backend (pipe input: cat log | cantrip "why?")
     """
 
@@ -398,10 +403,68 @@ enum CantripCLI {
     }
 
     static func handoffs(_ arguments: [String]) throws -> Int32 {
+        if arguments.first == "fork" { return try forkHandoff(Array(arguments.dropFirst())) }
         let options = try parseHandoffs(arguments)
         let reply = try request(["command": "handoffs", "days": options.days, "notes": options.notes])
         if options.json { printJSON(reply) } else { print(HandoffReport.text(reply)) }
         return 0
+    }
+
+    /// `cantrip handoffs fork HANDOFF_ID [--wait SECONDS] [--json]`.
+    static func parseHandoffFork(_ arguments: [String]) throws -> (id: String, wait: Int, json: Bool) {
+        let usage = Failure(message: "Usage: cantrip handoffs fork HANDOFF_ID [--wait SECONDS] [--json] (SECONDS from 0 to 600).", code: 2)
+        var id: String?, wait = 60, json = false
+        var index = 0
+        while index < arguments.count {
+            switch arguments[index] {
+            case "--json": json = true
+            case "--wait":
+                index += 1
+                guard index < arguments.count, let value = Int(arguments[index]), (0...600).contains(value) else { throw usage }
+                wait = value
+            case let value where id == nil && UUID(uuidString: value) != nil: id = value
+            default: throw usage
+            }
+            index += 1
+        }
+        guard let id else { throw usage }
+        return (id, wait, json)
+    }
+
+    /// Starts a queued handoff in a new child tab of its tab now, like Run in Child Tab, and
+    /// waits up to `--wait` seconds for the child to open. Exit 1: it stays queued (the reason).
+    static func forkHandoff(_ arguments: [String]) throws -> Int32 {
+        let options = try parseHandoffFork(arguments)
+        var payload: [String: Any] = ["command": "handoffs", "action": "fork", "id": options.id]
+        payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+        var reply = try request(payload)
+        guard reply["state"] is String else {
+            throw Failure(message: "The running Cantrip is an older build without `cantrip handoffs fork`. Restart it to use the current one.")
+        }
+        let parent = reply["parentTitle"] as? String ?? "its tab"
+        if reply["state"] as? String == "starting", let childID = reply["childID"] as? String {
+            if !options.json { FileHandle.standardError.write(Data("· Setting up a child tab of “\(parent)”…\n".utf8)) }
+            let title = reply["title"]
+            let deadline = Date().addingTimeInterval(TimeInterval(options.wait))
+            while reply["state"] as? String == "starting", Date() < deadline {
+                Thread.sleep(forTimeInterval: 0.5)
+                reply = try request(["command": "handoffs", "action": "fork-status", "id": options.id, "childID": childID])
+            }
+            reply["parentTitle"] = reply["parentTitle"] ?? parent
+            reply["title"] = reply["title"] ?? title
+            reply["childID"] = childID
+        }
+        if options.json {
+            printJSON(reply)
+        } else {
+            let child = "“\(reply["title"] as? String ?? "")” (\(reply["childID"] as? String ?? ""))"
+            switch reply["state"] as? String {
+            case "started": print("Started in child tab \(child) of “\(parent)”.")
+            case "starting": print("Child tab \(child) of “\(parent)” is still being set up; it starts on its own.")
+            default: print("Kept queued in “\(parent)”: \(reply["reason"] as? String ?? "")")
+            }
+        }
+        return reply["state"] as? String == "queued" ? 1 : 0
     }
 
     /// Polls an ask until its tab answers or `wait` seconds pass. Progress goes to stderr; the

@@ -280,6 +280,195 @@ extension SessionTabTests {
         print("Home handoffs in child tabs passed")
     }
 
+    /// Cantrip Home starts a handoff in a child tab of a busy tab right away: `"childTab": true` in
+    /// its block, or `cantrip handoffs fork ID` for one already queued. Both make the button's
+    /// checks; a refused one (dependsOn, the child tab limit, a non-Home caller) stays queued with
+    /// its reason in Home's confirmation, and a free tab simply runs it.
+    @MainActor
+    static func testHomeRequestedChildTabs() async throws {
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork,
+                     settings.attachScreen, settings.childTabsPerParentLimit)
+        settings.backend = .copilot
+        settings.memoryEnabled = false
+        settings.voiceMode = false
+        settings.attachScreen = false
+        settings.childTabsAutoFork = false
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork,
+             settings.attachScreen, settings.childTabsPerParentLimit) = saved
+        }
+        let files = FileManager.default
+        let repoURL = files.homeDirectoryForCurrentUser.appendingPathComponent("Coding/home-child-request-demo", isDirectory: true)
+        let scratch = files.temporaryDirectory.appendingPathComponent("cantrip-home-child-\(UUID().uuidString)", isDirectory: true)
+        try? files.removeItem(at: repoURL)
+        try files.createDirectory(at: repoURL, withIntermediateDirectories: true)
+        try files.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer {
+            try? files.removeItem(at: repoURL)
+            try? files.removeItem(at: scratch)
+            ChildTabRepositories.invalidate()
+        }
+        let repo = repoURL.path
+        for arguments in [["init", "-q", "-b", "main"], ["config", "user.name", "Home Child Test"],
+                          ["config", "user.email", "home-child@example.com"]] {
+            precondition(ChildTabGit.run(repo, arguments, timeout: 30)?.succeeded == true)
+        }
+        try "one\n".write(toFile: repo + "/a.txt", atomically: true, encoding: .utf8)
+        precondition(ChildTabGit.run(repo, ["add", "-A"], timeout: 30)?.succeeded == true)
+        precondition(ChildTabGit.run(repo, ["commit", "-q", "-m", "Start"], timeout: 30)?.succeeded == true)
+
+        let homeChat = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: CantripHomeBackendFixture(),
+                                   makeJournal: { _ in try RunJournal(sessionID: UUID()) })
+        homeChat.messages = []
+        let manager = SessionManager(
+            homeSession: homeChat,
+            homeBackgroundSession: ChatSession(
+                id: ChatSession.cantripHomeBackgroundID, copilotBackend: CantripHomeBackendFixture(),
+                makeJournal: { _ in try RunJournal(sessionID: UUID()) }
+            )
+        )
+        let store = ChildTabStore.shared
+        let coordinator: ChildTabCoordinator = manager.childTabs
+        var backends: [UUID: HandoffChildFixtureBackend] = [:]
+        coordinator.makeSession = { id in
+            let backend = HandoffChildFixtureBackend()
+            backends[id] = backend
+            return ChatSession(id: id, copilotBackend: backend)
+        }
+        coordinator.worktreesRoot = scratch.appendingPathComponent("worktrees", isDirectory: true)
+        coordinator.sampleResources = { _ in .idle }
+        let parentBackend = HandoffChildFixtureBackend()
+        let parent = ChatSession(copilotBackend: parentBackend)
+        parent.workdir = repo
+        try parent.updateTab(name: "Cantrip")
+        let idleBackend = HandoffChildFixtureBackend()
+        let idle = ChatSession(copilotBackend: idleBackend)
+        idle.workdir = repo
+        try idle.updateTab(name: "Docs")
+        manager.sessions = [parent, idle]
+        manager.select(parent.id)
+        let delegations = CantripHomeDelegations.shared
+        delegations.attach(manager: manager)
+        let control = HostControl(manager: manager)
+        defer {
+            homeChat.cancel()
+            for session in manager.sessions { session.cancel() }
+        }
+        parent.submitRemote("Refactor the parser", mode: .queue)
+        try await waitForJournalTest { parentBackend.prompts.count == 1 }
+
+        /// Home replies with one handoff block; returns the reply's text (with Cantrip's confirmation).
+        func homeHands(_ tab: ChatSession, _ summary: String, _ extra: String = "") -> (text: String, handoff: CantripHomeDelegation?) {
+            homeChat.messages.append(ChatMessage(role: .user, text: "Please \(summary.lowercased())"))
+            let block = "```cantrip-delegate\n{\"tabID\":\"\(tab.id.uuidString)\",\"summary\":\"\(summary)\","
+                + "\"goal\":\"\(summary) in the parser project, then run its tests\"\(extra)}\n```"
+            let reply = ChatMessage(role: .assistant, text: "\(tab.title) is taking it.\n\n" + block)
+            homeChat.messages.append(reply)
+            homeChat.processCantripHomeBlocks()
+            let message = homeChat.messages.first { $0.id == reply.id }
+            return (message?.text ?? "", message?.delegations.first)
+        }
+        func current(_ id: UUID) throws -> CantripHomeDelegation {
+            delegations.refresh()
+            return try requireHandoffChild(delegations.allHandoffs.first { $0.id == id })
+        }
+        func childID(in notice: String) throws -> UUID {
+            let range = try requireHandoffChild(notice.range(of: #"\(([0-9A-F-]{36})\)\.$"#, options: .regularExpression))
+            return try requireHandoffChild(UUID(uuidString: String(notice[range].dropFirst().dropLast(2))))
+        }
+
+        // 1. A block with childTab starts in a child tab while the parent keeps working.
+        let docs = homeHands(parent, "Add a docs page", ",\"childTab\":true")
+        let docsHandoff = try requireHandoffChild(docs.handoff)
+        precondition(docs.text.contains("Started **Add a docs page** in a new child tab of **Cantrip**: “Add a docs page” ("),
+                     "named for Home's label, not the prompt's first line: \(docs.text)")
+        let docsChildID = try childID(in: docs.text)
+        let docsNote = try current(docsHandoff.id).childTabRequest
+        precondition(docsNote?.hasPrefix("Started in child tab") == true, docsNote ?? "")
+        try await waitForJournalTest { backends[docsChildID]?.prompts.count == 1 }
+        precondition(parent.isStreaming && parentBackend.prompts.count == 1, "the parent's run is untouched")
+        let docsRecord = try requireHandoffChild(store.record(docsChildID))
+        precondition(docsRecord.requestedByHome == true && docsRecord.autoStarted == false && docsRecord.parentID == parent.id)
+        var now = try current(docsHandoff.id)
+        precondition(now.tabID == docsChildID && now.parentTabID == parent.id && now.status == .running, "\(now)")
+        let report = control.handle(["command": "handoffs", "days": 1])
+        let reported = (report["childTabs"] as? [[String: Any]])?.first { $0["id"] as? String == docsChildID.uuidString }
+        precondition(reported?["startedBy"] as? String == "homeRequest", "\(reported ?? [:])")
+
+        // 2. With dependsOn it stays queued, and Home's confirmation and tab data say why.
+        let ship = homeHands(parent, "Ship the parser", ",\"dependsOn\":\"the parser refactor\",\"childTab\":true")
+        let shipHandoff = try requireHandoffChild(ship.handoff)
+        precondition(ship.text.contains("Kept **Ship the parser** queued in **Cantrip**, not in a child tab: It depends on other work"),
+                     ship.text)
+        now = try current(shipHandoff.id)
+        precondition(now.status == .queued && !now.isInChildTab && parent.queued.contains { $0.text == now.prompt }
+                     && now.childTabRequest?.hasPrefix("Kept queued: It depends on other work") == true, "\(now)")
+        precondition(delegations.homeTabsData.contains("child tab request: Kept queued: It depends")
+                     && delegations.homeTabsData.contains("handoff ID \(shipHandoff.id.uuidString)"), delegations.homeTabsData)
+
+        // 3. `cantrip handoffs fork` moves a queued handoff, as Run in Child Tab does; only Home
+        // and the terminal may. A queued one says why it waits (its queue plan).
+        let lint = try delegations.dispatch(.init(tabID: parent.id, summary: "Fix the lint warnings",
+                                                  prompt: "(Handed off by Cantrip Home.)\n\nGoal: Fix the lint warnings"))
+        homeChat.messages[homeChat.messages.count - 1].delegations.append(lint)
+        let lintItem = try requireHandoffChild(parent.queued.first { $0.text == lint.prompt })
+        parent.applyQueuePlans([lintItem.id: QueuePlan(kind: .fork, reason: ChildTabCoordinator.manualReason,
+                                                       title: "Fix lint", repo: nil, touches: [])])
+        let lintStatus = try current(lint.id).latestStatus
+        precondition(lintStatus?.hasSuffix(ChildTabCoordinator.manualReason) == true, lintStatus ?? "")
+        let fromTab = control.handle(["command": "handoffs", "action": "fork", "id": lint.id.uuidString,
+                                      "from": idle.id.uuidString])
+        precondition((fromTab["error"] as? String)?.hasPrefix("Only Cantrip Home") == true && parent.queued.contains(lintItem))
+        let forked = control.handle(["command": "handoffs", "action": "fork", "id": lint.id.uuidString,
+                                     "from": ChatSession.cantripHomeID.uuidString])
+        let lintChildID = try requireHandoffChild((forked["childID"] as? String).flatMap(UUID.init(uuidString:)))
+        precondition(forked["state"] as? String == "starting" && forked["title"] as? String == "Fix lint"
+                     && forked["parentTitle"] as? String == "Cantrip", "\(forked)")
+        let again = control.handle(["command": "handoffs", "action": "fork", "id": lint.id.uuidString])
+        precondition(again["childID"] as? String == lintChildID.uuidString, "asking twice names the same child: \(again)")
+        try await waitForJournalTest {
+            control.handle(["command": "handoffs", "action": "fork-status", "id": lint.id.uuidString,
+                            "childID": lintChildID.uuidString])["state"] as? String == "started"
+        }
+        try await waitForJournalTest { backends[lintChildID]?.prompts.count == 1 }
+        precondition(store.record(lintChildID)?.requestedByHome == true && !parent.queued.contains(lintItem))
+        now = try current(lint.id)
+        precondition(now.tabID == lintChildID && now.status == .running, "\(now)")
+
+        // 4. At the child tab limit it stays queued with the limit as its reason.
+        settings.childTabsPerParentLimit = 2
+        let icons = homeHands(parent, "Redraw the tab icons", ",\"childTab\":true")
+        let iconsHandoff = try requireHandoffChild(icons.handoff)
+        precondition(icons.text.contains("not in a child tab: This tab already has 2 child tabs running"), icons.text)
+        precondition(parent.queued.contains { $0.text == iconsHandoff.prompt })
+        let full = control.handle(["command": "handoffs", "action": "fork", "id": iconsHandoff.id.uuidString])
+        precondition(full["state"] as? String == "queued"
+                     && (full["reason"] as? String)?.hasPrefix("This tab already has 2 child tabs running") == true, "\(full)")
+        let iconsNote = try current(iconsHandoff.id).childTabRequest
+        precondition(iconsNote?.contains("already has 2 child tabs") == true, iconsNote ?? "")
+        settings.childTabsPerParentLimit = saved.5
+
+        // 5. A free tab runs it at once instead.
+        let free = homeHands(idle, "Proofread the docs", ",\"childTab\":true")
+        precondition(free.text.contains("**Docs** was free, so **Proofread the docs** started there, not in a child tab."), free.text)
+        precondition(free.handoff?.status == .running && free.handoff?.childTabRequest?.hasPrefix("Not needed") == true)
+        try await waitForJournalTest { idleBackend.prompts.count == 1 }
+
+        // The children finish without changes and settle once the parent is idle.
+        backends[docsChildID]?.finish("Nothing to add.\n\nSummary: The docs were current.")
+        backends[lintChildID]?.finish("No warnings.\n\nSummary: Nothing to fix.")
+        idleBackend.finish("Proofread.")
+        for item in parent.queued { parent.removeQueued(id: item.id) }
+        parentBackend.finish("The parser is refactored.")
+        let deadline = Date().addingTimeInterval(60)
+        while ![docsChildID, lintChildID].allSatisfy({ store.record($0)?.state.isSettled == true }), Date() < deadline {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        precondition([docsChildID, lintChildID].allSatisfy { store.record($0)?.state.isSettled == true })
+        print("Home-requested child tabs passed")
+    }
+
     /// The rule that moves a handoff into a child tab (and back), and how one reads once the
     /// child has left the tab list.
     @MainActor

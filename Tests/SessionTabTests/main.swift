@@ -208,6 +208,10 @@ struct SessionTabTests {
             try await testHandoffReport()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "home-child-tabs" {
+            try await testHomeRequestedChildTabs()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-tabs" {
             try await testChildTabs()
             return

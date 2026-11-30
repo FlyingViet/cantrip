@@ -78,6 +78,33 @@ handoff runs in order instead. A handoff that depends on work already running
 in a child tab joins that child's queue, and its card follows it there. See
 [Child tabs](sessions-and-council.md#child-tabs).
 
+Home can also start independent work in a child tab of a busy tab right away,
+instead of leaving it to auto-fork or your tap:
+
+- **In the handoff:** `"childTab": true` in the `cantrip-delegate` block. If
+  the tab is busy, Cantrip queues the handoff and moves it into a new child tab
+  at once, with the same checks as **Run in Child Tab**: the child tab caps (3
+  per tab and 4 in all by default), no private, Muse or Home tabs, no child tab
+  of a child tab, and the request must still be queued. Unlike the button, a
+  handoff with `dependsOn` is refused. Home's confirmation under its reply names
+  the child tab and its ID (*Started … in a new child tab of **Cantrip**: “Fix
+  lint” (ID)*), or says why the handoff stays queued (*Kept … queued in
+  **Cantrip**, not in a child tab: This tab already has 3 child tabs
+  running…*). A free tab runs the handoff itself, and the confirmation says so.
+  The parent's current run is never interrupted or steered, and the child gets
+  the same brief and its own worktree as with the button.
+- **For a handoff already queued:** `cantrip handoffs fork HANDOFF_ID` makes the
+  same request. Home's list of recent handoffs shows the ID of each queued one,
+  and its status says why it waits (the queue row's reason). The command waits
+  up to 60 seconds (`--wait`) for the child tab to open and prints its ID, or
+  exits 1 with the reason it stays queued. Only Home and a terminal may run it;
+  other tabs get an error.
+
+Either way, the outcome is saved on the handoff (`childTabRequest` in the
+remote API and `cantrip handoffs --json`), and the child tab's record says Home
+asked for it (`startedBy: homeRequest`). A refused handoff is never dropped: it
+stays in the queue and runs when the tab is free.
+
 ### Open a new tab
 
 Ask Home for a new tab ("make a tab for the new app under Apps", "do this in

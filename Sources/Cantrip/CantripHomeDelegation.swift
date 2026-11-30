@@ -52,6 +52,9 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var doneWhenCheckedThrough: UUID?
     /// Each check's result, oldest first (`CantripHomeDoneWhen.historyLimit`).
     var doneWhenHistory: [CantripHomeDoneWhen.HistoryEntry]?
+    /// What came of Home asking to run it in a child tab (`"childTab": true` or `cantrip handoffs
+    /// fork`): the child it started in, or why it stays queued.
+    var childTabRequest: String?
 
     var isActive: Bool { status == .queued || status == .running }
     var isInChildTab: Bool { parentTabID != nil }
@@ -71,6 +74,7 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
         item["result"] = result
         item["outcome"] = outcome
         item["error"] = error
+        item["childTabRequest"] = childTabRequest
         if let parentTabID {
             var child: [String: Any] = ["parentTabID": parentTabID.uuidString]
             child["parentTabTitle"] = parentTabTitle
@@ -266,6 +270,8 @@ struct CantripHomeDelegationProposal: Decodable {
     var constraints: [String]?
     var doneWhen: String?
     var dependsOn: String?
+    /// Start it now in a new child tab of a busy `tabID` instead of waiting in its queue.
+    var childTab: Bool?
 
     init(tabID: UUID, summary: String?, prompt: String?) {
         self.tabID = tabID
@@ -274,7 +280,7 @@ struct CantripHomeDelegationProposal: Decodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabID, newTab, summary, prompt, goal, context, constraints, doneWhen, dependsOn
+        case tabID, newTab, summary, prompt, goal, context, constraints, doneWhen, dependsOn, childTab
     }
 
     init(from decoder: Decoder) throws {
@@ -297,6 +303,12 @@ struct CantripHomeDelegationProposal: Decodable {
         doneWhen = try container.decodeIfPresent(String.self, forKey: .doneWhen)
         // A model may write a list of what it waits for.
         dependsOn = try Self.list(container, .dependsOn)?.joined(separator: "; ")
+        // With `dependsOn` too, the handoff is still queued; the child tab is refused with the reason.
+        if let flag = try? container.decodeIfPresent(Bool.self, forKey: .childTab) {
+            childTab = flag
+        } else if let text = try? container.decodeIfPresent(String.self, forKey: .childTab) {
+            childTab = text.lowercased() == "true"
+        }
     }
 
     /// Lists may arrive as one string from models that ignore the array form.
@@ -601,6 +613,62 @@ final class CantripHomeDelegations {
         let needle = marker.lowercased()
         return allHandoffs.last {
             $0.isActive && ($0.tabID == tabID || $0.parentTabID == tabID) && $0.prompt.lowercased().contains(needle)
+        }
+    }
+
+    nonisolated static let keptQueuedPrefix = "Kept queued: "
+
+    /// Starts queued handoff `id` in a new child tab of its tab now (`"childTab": true`, or
+    /// `cantrip handoffs fork`), with the Run in Child Tab button's checks. One that can't start
+    /// there stays queued. Either way the outcome is saved on the handoff for Home.
+    @discardableResult
+    func startInChildTab(_ id: UUID) -> HomeChildTabRequest {
+        let outcome = childTabOutcome(id)
+        let parent = allHandoffs.first { $0.id == id }.map { $0.parentTabTitle ?? $0.tabTitle } ?? "its tab"
+        switch outcome {
+        case .starting(let child):
+            update(id) { $0.childTabRequest = "Started in child tab “\(child.title)” (\(child.id.uuidString)) of “\(parent)”." }
+        case .refused(let reason):
+            update(id) { $0.childTabRequest = Self.keptQueuedPrefix + reason }
+            Log.write("home: handoff \(id.uuidString.prefix(8)) stays queued instead of a child tab: \(reason)")
+        }
+        return outcome
+    }
+
+    private func childTabOutcome(_ id: UUID) -> HomeChildTabRequest {
+        guard let manager else { return .refused("Cantrip isn't ready yet.") }
+        guard let handoff = allHandoffs.first(where: { $0.id == id }) else {
+            return .refused("There's no handoff with that ID.")
+        }
+        if handoff.isInChildTab { return .refused("It already runs in child tab “\(handoff.tabTitle)”.") }
+        guard handoff.status == .queued, handoff.tabMessageID == nil else {
+            return .refused(handoff.isActive ? "It already started in “\(handoff.tabTitle)”."
+                            : "It already ended (\(handoff.status.rawValue)).")
+        }
+        guard let target = manager.sessions.first(where: { $0.id == handoff.tabID }),
+              let item = target.queued.first(where: { $0.text == handoff.prompt }) else {
+            return .refused("It's no longer queued in “\(handoff.tabTitle)”.")
+        }
+        return manager.childTabs.requestChildTab(parentID: target.id, itemID: item.id, label: handoff.summary) { [weak self] reason in
+            self?.update(id) { $0.childTabRequest = Self.keptQueuedPrefix + "its child tab didn't start (\(reason))." }
+        }
+    }
+
+    /// Changes handoff `id` where it's kept: in Home's chat, or on its background run's entry.
+    private func update(_ id: UUID, _ change: (inout CantripHomeDelegation) -> Void) {
+        guard let home = manager?.homeSession else { return }
+        for messageIndex in home.messages.indices {
+            guard let index = home.messages[messageIndex].delegations.firstIndex(where: { $0.id == id }) else { continue }
+            change(&home.messages[messageIndex].delegations[index])
+            home.persistTranscript()
+            return
+        }
+        let store = CantripHomeStore.shared
+        for run in store.backgroundRuns {
+            guard var handoffs = run.handoffs, let index = handoffs.firstIndex(where: { $0.id == id }) else { continue }
+            change(&handoffs[index])
+            store.updateHandoffs(runID: run.id, handoffs)
+            return
         }
     }
 
@@ -1083,10 +1151,13 @@ final class CantripHomeDelegations {
         let messages = target.messages
         guard let span = span(of: next, in: messages, waitsForAnswer: waitsForAnswer) else {
             if next.tabMessageID == nil,
-               target.queued.contains(where: { $0.text == next.prompt }) {
+               let item = target.queued.first(where: { $0.text == next.prompt }) {
                 next.status = .queued
-                next.latestStatus = target.deliveryStatus
-                    ?? "Waiting for the tab to be free."
+                // Why it waits: the queue planner's or auto-fork's reason (e.g. that only Run in
+                // Child Tab or `cantrip handoffs fork` starts it before the tab is free).
+                next.latestStatus = [target.deliveryStatus ?? "Waiting for the tab to be free.",
+                                     target.queuePlans[item.id]?.reason]
+                    .compactMap { $0 }.joined(separator: " ")
             } else {
                 finish(.cancelled, error: next.tabMessageID == nil
                        ? "The tab removed this request before it ran."
@@ -1246,17 +1317,26 @@ final class CantripHomeDelegations {
         projects exists for that part; a tab whose recent requests discuss the same feature is
         the strongest match. If several tabs fit equally, pick the most recently discussed one.
         Busy tabs are fine: an independent handoff starts in its own child tab of that tab when
-        one is free, and otherwise waits in its queue. Set dependsOn only when the work truly needs
-        another item in that tab finished first (its result, or the same code); never just to
-        order work ("queue after X"). Reply with one short sentence naming the tab that is taking
-        it, then end the reply with one fenced `cantrip-delegate` JSON object per tab (at most 3).
+        one is free, and otherwise waits in its queue. To start independent work in a new child
+        tab of a busy tab right away (its own branch, run in parallel, merged back when done), add
+        "childTab":true. Cantrip makes the same checks as the Run in Child Tab button
+        (\(ChildTabCoordinator.perParentLimit) child tabs per tab, \(ChildTabCoordinator.overallLimit) in all, no private tabs), and its
+        confirmation names the child tab's ID or says why the handoff stays queued instead. Never
+        set childTab with dependsOn or for work that needs the tab's current run. A queued handoff
+        listed below with its handoff ID can be started the same way with
+        `\(TabInsight.command) handoffs fork <handoff ID>`. Set dependsOn only when the work truly
+        needs another item in that tab finished first (its result, or the same code); never just
+        to order work ("queue after X"). Reply with one short sentence naming the tab that is
+        taking it, then end the reply with one fenced `cantrip-delegate` JSON object per tab (at
+        most 3).
         Write it as a brief: Cantrip turns it into the tab's prompt and adds the user's own message.
         {"tabID":"tab UUID from the list","summary":"short label under 80 characters",
         "goal":"the outcome the user wants from that tab",
         "context":["each relevant fact from this conversation: names, paths, IDs, errors, findings, decisions"],
         "constraints":["limits the user stated or that clearly apply"],
         "doneWhen":"what finished and verified looks like",
-        "dependsOn":"the queued or running work it must wait for, or null","prompt":"extra instructions or null"}
+        "dependsOn":"the queued or running work it must wait for, or null","prompt":"extra instructions or null",
+        "childTab":true only to start it now in a child tab of a busy tab (independent work), else null}
         Stay in Home and answer directly, without this block, when the user only mentions,
         references, asks about, compares, or wants status, metrics, explanations or analysis of a
         project, or explicitly asks you to handle it here. If checking something reveals that a
@@ -1354,8 +1434,11 @@ final class CantripHomeDelegations {
                 let detail = outcome.isEmpty ? "" : ": "
                     + Self.excerpt(outcome, limit: 240).replacingOccurrences(of: "\n", with: " ")
                 let merge = handoff.isInChildTab ? handoff.childStatus.map { " · child tab: \($0.prefix(120))" } ?? "" : ""
+                let request = handoff.childTabRequest.map { " · child tab request: \(Self.excerpt($0, limit: 200))" } ?? ""
+                // A queued one can still be started in a child tab (`handoffs fork`).
+                let id = handoff.status == .queued && !handoff.isInChildTab ? " · handoff ID \(handoff.id.uuidString)" : ""
                 return "- \(Self.handoffTabLabel(handoff)) · \(handoff.summary.prefix(100)) · "
-                    + "\(handoff.status.rawValue)\(detail)\(merge)"
+                    + "\(handoff.status.rawValue)\(detail)\(merge)\(request)\(id)"
             }.joined(separator: "\n")
         let sections = (manager?.tabSections ?? []).map { String($0.name.prefix(60)) }
         return """
@@ -1793,9 +1876,14 @@ extension ChatSession {
                 if let tabID = proposal.tabID, let existing = CantripHomeDelegations.shared.activeHandoff(
                     to: tabID, containing: marker
                 ) {
-                    notices.append(
-                        "Already \(existing.status.rawValue) in **\(existing.tabTitle)**; not handed off again."
-                    )
+                    if proposal.childTab == true, existing.status == .queued, !existing.isInChildTab {
+                        // Asked again with childTab: the queued one moves instead.
+                        notices.append(childTabNotice(existing))
+                    } else {
+                        notices.append(
+                            "Already \(existing.status.rawValue) in **\(existing.tabTitle)**; not handed off again."
+                        )
+                    }
                     continue
                 }
                 let label = [proposal.summary, proposal.goal, proposal.prompt]
@@ -1814,15 +1902,24 @@ extension ChatSession {
                 } else {
                     throw CantripHomeError(422, "Name the tab: `tabID` from the list, or `newTab`.")
                 }
-                let delegation = try CantripHomeDelegations.shared.dispatch(
+                var delegation = try CantripHomeDelegations.shared.dispatch(
                     .init(tabID: tabID, summary: label, prompt: prompt)
                 )
+                if proposal.childTab == true, delegation.status != .queued {
+                    delegation.childTabRequest = "Not needed: “\(delegation.tabTitle)” was free, so it started there."
+                }
                 if isCantripHomeRun {
                     // Background run handoffs show on its Background list entry, not in a chat.
                     CantripHomeStore.shared.recordRunHandoff(sessionID: id, delegation)
                     notices.append("Handed to **\(delegation.tabTitle)**: \(delegation.summary)")
                 } else {
                     messages[index].delegations.append(delegation)
+                }
+                if proposal.childTab == true {
+                    // Home's confirmation says where it went: a child tab, the free tab itself, or why it waits.
+                    notices.append(delegation.status == .queued
+                                   ? childTabNotice(delegation)
+                                   : "**\(delegation.tabTitle)** was free, so **\(delegation.summary)** started there, not in a child tab.")
                 }
                 handed += 1
             } catch {
@@ -1836,5 +1933,15 @@ extension ChatSession {
             }
         }
         return (notices, failures)
+    }
+
+    /// Starts queued `handoff` in a child tab of its tab, and says how that went.
+    private func childTabNotice(_ handoff: CantripHomeDelegation) -> String {
+        switch CantripHomeDelegations.shared.startInChildTab(handoff.id) {
+        case .starting(let child):
+            return "Started **\(handoff.summary)** in a new child tab of **\(handoff.tabTitle)**: “\(child.title)” (\(child.id.uuidString))."
+        case .refused(let reason):
+            return "Kept **\(handoff.summary)** queued in **\(handoff.tabTitle)**, not in a child tab: \(reason)"
+        }
     }
 }

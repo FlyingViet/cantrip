@@ -46,6 +46,7 @@ class CLIRoutingTests(unittest.TestCase):
     def test_documented_commands_reach_the_app(self):
         for args in [["privacy", "report"], ["privacy", "report", "--days", "14"], ["privacy", "test", "hello"],
                      ["muse", "feeds"], ["muse", "log", "5"], ["handoffs", "--days", "7"], ["handoffs"],
+                     ["handoffs", "fork", "8C1E3F7A-0B7E-4C4B-9F0E-2D7B6A1C5E90"],
                      ["sim", "acquire", "--device", "iPhone"], ["sim", "release"], ["api", "key", "new"], ["api", "--json"],
                      ["weather", "Portland, OR"], ["build-queue", "run"], ["seed-worktree", "/tmp/x"],
                      ["tab", "list"], ["mcp", "list"], ["status"], ["doctor"],

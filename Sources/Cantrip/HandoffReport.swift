@@ -239,7 +239,7 @@ enum HandoffReport {
             source["runID"] = record.source.runID?.uuidString ?? NSNull()
             source["taskID"] = record.source.taskID?.uuidString ?? NSNull()
             source["incidentID"] = record.source.incidentID?.uuidString ?? NSNull()
-            handoffs.append([
+            var entry: [String: Any] = [
                 "id": record.id.uuidString, "summary": record.summary, "status": status,
                 "needsInput": status == "running" && record.needsInput,
                 "doneWhen": CantripHomeDoneWhen.label(record.doneWhen, waiting: record.doneWhenWaiting) ?? NSNull(),
@@ -251,7 +251,9 @@ enum HandoffReport {
                 },
                 "createdAt": ISODate.string(from: record.createdAt), "finishedAt": iso(record.finishedAt),
                 "source": source, "target": target, "child": child, "current": current, "queuePosition": position,
-            ])
+            ]
+            entry["childTabRequest"] = delegations[record.id]?.childTabRequest ?? NSNull()
+            handoffs.append(entry)
         }
 
         let tabs: [[String: Any]] = manager.sessions.filter(TabInsight.isReadable).map { tab in
@@ -278,15 +280,20 @@ enum HandoffReport {
                 "createdAt": ISODate.string(from: child.createdAt), "finishedAt": iso(child.finishedAt),
                 "handoffID": NSNull(),
             ]
-            if let handoff = startedBy[child.id] {
-                item["origin"] = "handoff"
-                item["handoffID"] = handoff.uuidString
-            } else {
-                item["origin"] = switch child.autoStarted {
+            // What moved its request into a child tab: Home asking, auto-fork, or the Run in Child Tab button.
+            let how = if child.requestedByHome == true { "homeRequest" } else {
+                switch child.autoStarted {
                 case true?: "autoFork"
                 case false?: "runInChildTab"
                 case nil: "unknown"
                 }
+            }
+            item["startedBy"] = how
+            if let handoff = startedBy[child.id] {
+                item["origin"] = "handoff"
+                item["handoffID"] = handoff.uuidString
+            } else {
+                item["origin"] = how
             }
             children.append(item)
         }
@@ -318,8 +325,14 @@ enum HandoffReport {
             if handoff["needsInput"] as? Bool == true { status += ", needs your answer" }
             if let position = handoff["queuePosition"] as? Int { status += ", #\(position) in the queue" }
             if let check = handoff["doneWhen"] as? String { status += ", Done when \(check)" }
-            lines.append("- \(handoff["createdAt"] as? String ?? "") \(status) · “\(handoff["summary"] as? String ?? "")” · "
-                         + path.joined(separator: " → "))
+            var line = "- \(handoff["createdAt"] as? String ?? "") \(status) · “\(handoff["summary"] as? String ?? "")” · "
+                + path.joined(separator: " → ")
+            if let request = handoff["childTabRequest"] as? String { line += " · child tab request: \(request)" }
+            // What `handoffs fork` takes.
+            if handoff["status"] as? String == "queued", handoff["child"] is NSNull || handoff["child"] == nil {
+                line += " · ID \(handoff["id"] as? String ?? "")"
+            }
+            lines.append(line)
         }
         if handoffs.isEmpty { lines.append("- none") }
         let busy = tabs.filter { $0["state"] as? String != "idle" }.count
