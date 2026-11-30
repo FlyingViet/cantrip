@@ -233,6 +233,8 @@ enum HomeChildTabRequest: Equatable {
     case starting(Child)
     /// It stays queued, for this reason.
     case refused(String)
+    /// It isn't queued (it already runs in its tab or a child tab, or ended), so there's nothing to move.
+    case notQueued(String)
 }
 
 enum ChildTabError: LocalizedError, Equatable {

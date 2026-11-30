@@ -435,6 +435,12 @@ extension SessionTabTests {
         precondition(store.record(lintChildID)?.requestedByHome == true && !parent.queued.contains(lintItem))
         now = try current(lint.id)
         precondition(now.tabID == lintChildID && now.status == .running, "\(now)")
+        // Once it runs in its child tab there's nothing to move, and its note says where it went.
+        let moved = control.handle(["command": "handoffs", "action": "fork", "id": lint.id.uuidString])
+        precondition(moved["state"] as? String == "notQueued"
+                     && moved["reason"] as? String == "It already runs in child tab “Fix lint”.", "\(moved)")
+        let lintNote = try current(lint.id).childTabRequest
+        precondition(lintNote?.hasPrefix("Started in child tab “Fix lint”") == true, lintNote ?? "")
 
         // 4. At the child tab limit it stays queued with the limit as its reason.
         settings.childTabsPerParentLimit = 2

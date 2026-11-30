@@ -221,13 +221,13 @@ final class ChildTabCoordinator {
     func requestChildTab(parentID: UUID, itemID: UUID, label: String? = nil,
                          onFailure: @escaping @MainActor (String) -> Void = { _ in }) -> HomeChildTabRequest {
         guard let manager, let parent = manager.sessions.first(where: { $0.id == parentID }) else {
-            return .refused("Its tab isn't open.")
+            return .notQueued("Its tab isn't open.")
         }
         if let child = homeRequests[itemID] { return .starting(child) }
         if let reason = forkUnavailableReason(parent) { return .refused(reason) }
         guard forking[itemID] == nil else { return .refused("Its child tab is already starting.") }
         guard let item = parent.queued.first(where: { $0.id == itemID }) else {
-            return .refused("It's no longer queued in “\(parent.title)”: it started there or was removed.")
+            return .notQueued("It's no longer queued in “\(parent.title)”: it started there or was removed.")
         }
         guard !parent.isDeliveringQueued(itemID) else { return .refused("It's starting in “\(parent.title)” now.") }
         if item.text.contains("\n\n" + CantripHomeHandoffBrief.dependsOnLabel) {

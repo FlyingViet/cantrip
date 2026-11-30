@@ -97,8 +97,9 @@ instead of leaving it to auto-fork or your tap:
   same request. Home's list of recent handoffs shows the ID of each queued one,
   and its status says why it waits (the queue row's reason). The command waits
   up to 60 seconds (`--wait`) for the child tab to open and prints its ID, or
-  exits 1 with the reason it stays queued. Only Home and a terminal may run it;
-  other tabs get an error.
+  exits 1 with the reason it stays queued (or that it isn't queued any more:
+  it already runs in its tab or a child tab, or ended; nothing is changed
+  then). Only Home and a terminal may run it; other tabs get an error.
 
 Either way, the outcome is saved on the handoff (`childTabRequest` in the
 remote API and `cantrip handoffs --json`), and the child tab's record says Home

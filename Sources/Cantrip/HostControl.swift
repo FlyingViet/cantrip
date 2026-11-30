@@ -315,6 +315,9 @@ final class HostControl {
         case .refused(let reason):
             reply["state"] = "queued"
             reply["reason"] = reason
+        case .notQueued(let reason):
+            reply["state"] = "notQueued"
+            reply["reason"] = reason
         }
         return reply
     }

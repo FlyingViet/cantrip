@@ -631,23 +631,29 @@ final class CantripHomeDelegations {
         case .refused(let reason):
             update(id) { $0.childTabRequest = Self.keptQueuedPrefix + reason }
             Log.write("home: handoff \(id.uuidString.prefix(8)) stays queued instead of a child tab: \(reason)")
+        case .notQueued:
+            // Nothing moved, and what it does now is already on the handoff.
+            break
         }
         return outcome
     }
 
     private func childTabOutcome(_ id: UUID) -> HomeChildTabRequest {
-        guard let manager else { return .refused("Cantrip isn't ready yet.") }
+        guard let manager else { return .notQueued("Cantrip isn't ready yet.") }
         guard let handoff = allHandoffs.first(where: { $0.id == id }) else {
-            return .refused("There's no handoff with that ID.")
+            return .notQueued("There's no handoff with that ID.")
         }
-        if handoff.isInChildTab { return .refused("It already runs in child tab “\(handoff.tabTitle)”.") }
+        if handoff.isInChildTab {
+            return .notQueued(handoff.isActive ? "It already runs in child tab “\(handoff.tabTitle)”."
+                              : "It already ran in child tab “\(handoff.tabTitle)” (\(handoff.status.rawValue)).")
+        }
         guard handoff.status == .queued, handoff.tabMessageID == nil else {
-            return .refused(handoff.isActive ? "It already started in “\(handoff.tabTitle)”."
-                            : "It already ended (\(handoff.status.rawValue)).")
+            return .notQueued(handoff.isActive ? "It already started in “\(handoff.tabTitle)”."
+                              : "It already ended (\(handoff.status.rawValue)).")
         }
         guard let target = manager.sessions.first(where: { $0.id == handoff.tabID }),
               let item = target.queued.first(where: { $0.text == handoff.prompt }) else {
-            return .refused("It's no longer queued in “\(handoff.tabTitle)”.")
+            return .notQueued("It's no longer queued in “\(handoff.tabTitle)”.")
         }
         return manager.childTabs.requestChildTab(parentID: target.id, itemID: item.id, label: handoff.summary) { [weak self] reason in
             self?.update(id) { $0.childTabRequest = Self.keptQueuedPrefix + "its child tab didn't start (\(reason))." }
@@ -1942,6 +1948,8 @@ extension ChatSession {
             return "Started **\(handoff.summary)** in a new child tab of **\(handoff.tabTitle)**: “\(child.title)” (\(child.id.uuidString))."
         case .refused(let reason):
             return "Kept **\(handoff.summary)** queued in **\(handoff.tabTitle)**, not in a child tab: \(reason)"
+        case .notQueued(let reason):
+            return "Didn't start **\(handoff.summary)** in a child tab: \(reason)"
         }
     }
 }

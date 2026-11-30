@@ -451,7 +451,8 @@ and the ID of each queued handoff for
 handoff in a new child tab of its busy tab now, with the Run in Child Tab
 button's checks; a handoff with `dependsOn` stays queued. It waits for the
 child tab to open (60 seconds by default) and exits 1 with the reason when the
-handoff stays queued. Only Cantrip Home and a terminal can run it. See
+handoff stays queued or isn't queued any more (`--json` `state`: `started`,
+`starting`, `queued` or `notQueued`). Only Cantrip Home and a terminal can run it. See
 [Cantrip Home](cantrip-home.md).
 
 It shows titles, Home's labels and states only: never prompts, replies,

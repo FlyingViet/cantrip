@@ -159,7 +159,8 @@ enum CantripCLI {
                                   Start a queued handoff in a new child tab of its busy tab now, with the Run in
                                   Child Tab button's checks (child tab limits, private tabs, the tab's queue); one
                                   that depends on other work stays queued. Waits up to 60 s for the child to open;
-                                  exit 1 when it stays queued (prints why). For Cantrip Home and the terminal
+                                  exit 1 when it stays queued or isn't queued any more (prints why). For Cantrip
+                                  Home and the terminal
       cantrip "question"          Ask the active backend (pipe input: cat log | cantrip "why?")
     """
 
@@ -461,10 +462,11 @@ enum CantripCLI {
             switch reply["state"] as? String {
             case "started": print("Started in child tab \(child) of “\(parent)”.")
             case "starting": print("Child tab \(child) of “\(parent)” is still being set up; it starts on its own.")
+            case "notQueued": print("Nothing to start in a child tab: \(reply["reason"] as? String ?? "")")
             default: print("Kept queued in “\(parent)”: \(reply["reason"] as? String ?? "")")
             }
         }
-        return reply["state"] as? String == "queued" ? 1 : 0
+        return ["queued", "notQueued"].contains(reply["state"] as? String ?? "") ? 1 : 0
     }
 
     /// Polls an ask until its tab answers or `wait` seconds pass. Progress goes to stderr; the
