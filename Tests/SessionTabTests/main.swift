@@ -208,6 +208,10 @@ struct SessionTabTests {
             try await testHandoffReport()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-busy-merge" {
+            try await testChildTabBusyMerge()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "home-child-tabs" {
             try await testHomeRequestedChildTabs()
             return
@@ -723,5 +727,12 @@ struct SessionTabTests {
         editTab(tab);$("tabLocked").checked=false;$("tabForm").onsubmit({preventDefault(){}});
         """)
         precondition(context.evaluateScript("calls[1].body.isLocked === false && !('customTitle' in calls[1].body)")!.toBool())
+        precondition(context.evaluateScript("!('mergeChildTabsWhenIdle' in calls[0].body) && !('mergeChildTabsWhenIdle' in calls[1].body)")!.toBool(),
+                     "only a tab that has child tabs sends it, and only when it changed")
+        context.evaluateScript("""
+        const parentTab={id:"p",title:"Engine",customTitle:"",isLocked:false,supportsChildTabs:true,mergeChildTabsWhenIdle:false};
+        editTab(parentTab);$("tabMergeIdle").checked=true;$("tabForm").onsubmit({preventDefault(){}});
+        """)
+        precondition(context.evaluateScript("calls[2].path === '/api/v1/sessions/p/metadata' && calls[2].body.mergeChildTabsWhenIdle === true && Object.keys(calls[2].body).length === 1")!.toBool())
     }
 }

@@ -47,6 +47,7 @@ extension SessionTabTests {
         try await testChildTabAutoFork()
         try await testHomeHandoffChildTabs()
         try await testHomeRequestedChildTabs()
+        try await testChildTabBusyMerge()
         try await testTabInsight()
         print("Child tab plan, resource, merge, conflict, API and auto-fork tests passed")
     }
@@ -245,7 +246,10 @@ extension SessionTabTests {
         precondition(record.displaySummary == ChildTab.autoStartedNote)
         record.autoStarted = nil
         record.state = .finished
-        precondition(record.actions == ["open"] && record.statusLine == "Done; merges into the parent's branch when the parent tab is idle")
+        precondition(record.actions == ["open"] && record.statusLine == "Done; waiting to merge into the parent's branch")
+        record.mergesWhenIdle = true
+        precondition(record.statusLine == "Done; merges into the parent's branch when the parent tab is idle")
+        record.mergesWhenIdle = nil
         record.note = "Waiting: uncommitted changes."
         precondition(record.actions == ["retry", "discard", "open"] && record.statusLine == "Waiting: uncommitted changes.")
         record.note = nil
@@ -436,6 +440,9 @@ extension SessionTabTests {
             return (session, backend)
         }
         let (parent, parentBackend) = try addParent("Tab list", workdir: repo)
+        // These steps cover merging at the parent's idle points, the fallback and a tab's own choice
+        // (ChildTabBusyMergeTests covers merging while it works).
+        try parent.setMergesChildTabsWhenIdle(true)
         manager.select(parent.id)
         defer { for session in manager.sessions { session.cancel() } }
         func fork(_ text: String, from parent: ChatSession) async throws -> (ChatSession, ChildTabFixtureBackend, String) {
@@ -1067,9 +1074,10 @@ extension SessionTabTests {
         git("commit", "-q", "-m", "Add notes", in: notesTree)
         let tipBefore = originTip()
         notesBackend.finish("Summary: Added notes.")
-        try await waitForJournalTest { store.record(notes.id)?.state == .finished }
-        freshBackend.finish("Worked on it.")
+        // A clean local merge lands while the parent still works.
         try await waitForJournalTest { store.record(notes.id)?.state == .merged }
+        precondition(freshParent.isStreaming)
+        freshBackend.finish("Worked on it.")
         current = try record(notes)
         precondition(current.statusLine == "Merged into main · 1 file +1 −0" && read(fresh + "/notes.txt") == "notes\n"
                      && git("log", "-1", "--format=%s", in: fresh) == "Merge child tab: Add notes" && originTip() == tipBefore,

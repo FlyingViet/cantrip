@@ -1515,9 +1515,12 @@ Update and reopen the host to enable these controls; updated Cantrip Agent
 checks the `supportsTabMetadata` capability before editing.
 
 Authenticated session snapshots include `customTitle` (empty for automatic
-naming), `isLocked`, and `supportsTabMetadata`. To edit, use
-`POST /api/v1/sessions/{sessionID}/metadata` with `customTitle` (string),
-`isLocked` (boolean), or both. Omitted fields are unchanged. Whitespace in
+naming), `isLocked`, `mergeChildTabsWhenIdle` and `supportsTabMetadata`. To
+edit, use `POST /api/v1/sessions/{sessionID}/metadata` with `customTitle`
+(string), `isLocked` (boolean), `mergeChildTabsWhenIdle` (boolean: the tab's
+finished child tabs merge only while it's idle, instead of as soon as they're
+clean; see [Child tabs](sessions-and-council.md#child-tabs)), or any of them.
+Omitted fields are unchanged. Whitespace in
 names is normalized; blank restores automatic naming, and names over 80
 characters are rejected without applying any part of the update.
 

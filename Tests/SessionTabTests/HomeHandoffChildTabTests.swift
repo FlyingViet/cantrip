@@ -88,6 +88,8 @@ extension SessionTabTests {
         let parent = ChatSession(copilotBackend: parentBackend)
         parent.workdir = repo
         try parent.updateTab(name: "Cantrip")
+        // The merge outcome reaches Home after the parent's turn; merging mid-turn has its own test.
+        try parent.setMergesChildTabsWhenIdle(true)
         manager.sessions = [parent]
         manager.select(parent.id)
         let delegations = CantripHomeDelegations.shared

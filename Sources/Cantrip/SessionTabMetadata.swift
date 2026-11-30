@@ -29,6 +29,10 @@ struct SessionTabMetadata: Equatable {
     var sectionID: UUID?
     /// The backend this tab runs on; nil follows the Mac's (Settings › Backend).
     var backend: BackendKind?
+    /// Its finished child tabs merge into its checkout only while it's idle (the behavior before
+    /// 2026-11-30), for projects whose merges must wait for a safe point. Off: a clean merge that
+    /// touches none of its uncommitted files lands right away, even mid-turn.
+    var mergeChildTabsWhenIdle = false
 
     mutating func rename(_ name: String) throws {
         let normalized = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -57,6 +61,7 @@ struct SessionTabMetadata: Equatable {
         result.codexModelSettings = selection("codexModelSettings")
         result.backend = (value["backend"] as? String).flatMap(BackendKind.init(rawValue:))
             .flatMap { AppSettings.tabBackends.contains($0) ? $0 : nil }
+        result.mergeChildTabsWhenIdle = value["mergeChildTabsWhenIdle"] as? Bool ?? false
         return result
     }
 
@@ -83,6 +88,7 @@ struct SessionTabMetadata: Equatable {
         if let customTitle { value["customTitle"] = customTitle }
         if let sectionID { value["sectionID"] = sectionID.uuidString }
         if let backend { value["backend"] = backend.rawValue }
+        if mergeChildTabsWhenIdle { value["mergeChildTabsWhenIdle"] = true }
         for (key, selection) in [("modelSettings", modelSettings), ("claudeModelSettings", claudeModelSettings),
                                  ("antigravityModelSettings", antigravityModelSettings),
                                  ("codexModelSettings", codexModelSettings)] {

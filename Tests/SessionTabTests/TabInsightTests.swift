@@ -52,7 +52,10 @@ extension SessionTabTests {
         line = record.liveStatusLine(question: "Which port?\nPick one.")
         precondition(line == prefix + "needs the user's answer: Which port? Pick one.", line ?? "nil")
         record.state = .finished
+        precondition(record.liveStatusLine() == prefix + "done, waiting to merge into main (Cantrip merges it as soon as it's clean and touches none of your uncommitted files, even while you work, and tells you)")
+        record.mergesWhenIdle = true
         precondition(record.liveStatusLine() == prefix + "done, waiting to merge into main (Cantrip merges it when this tab is idle)")
+        record.mergesWhenIdle = nil
         record.note = "Waiting: uncommitted changes in Cantrip touch the same files."
         precondition(record.liveStatusLine() == prefix + "done; Waiting: uncommitted changes in Cantrip touch the same files.")
         record.note = nil

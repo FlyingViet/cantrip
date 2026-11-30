@@ -766,6 +766,16 @@ final class ChatSession: ObservableObject {
         Log.write("transcript: restored \(messages.count) messages (\(id.uuidString.prefix(8)))")
     }
 
+    /// Finished child tabs merge only while this tab is idle (`SessionTabMetadata.mergeChildTabsWhenIdle`).
+    var mergesChildTabsWhenIdle: Bool { tabMetadata.mergeChildTabsWhenIdle }
+
+    func setMergesChildTabsWhenIdle(_ value: Bool) throws {
+        guard value != tabMetadata.mergeChildTabsWhenIdle else { return }
+        var updated = tabMetadata
+        updated.mergeChildTabsWhenIdle = value
+        try saveTabMetadata(updated)
+    }
+
     func updateTab(name: String? = nil, isLocked: Bool? = nil) throws {
         if isLocalPrivate, isLocked == false {
             throw SessionModelSettingsError(409, "Private Local is a permanent tab and cannot be unlocked or closed.")
@@ -2225,6 +2235,21 @@ final class ChatSession: ObservableObject {
                 }
                 self.reportJournalFailure(error)
                 self.deliveryStatus = "Context delivery paused: run history could not be saved."
+            }
+        }
+    }
+
+    /// Puts a note from Cantrip (not the user's words) into the running turn when its backend can
+    /// take a message now; `completion(false)` otherwise, and the caller tells it with the next
+    /// message instead. Nothing is added to the transcript.
+    func steerCantripNote(_ text: String, completion: @escaping (Bool) -> Void) {
+        guard isStreaming, !isWaitingOnBackgroundWatchers, !isPrivate, !isLocalPrivate,
+              currentRunMode == .single, activeBackend.supportsMidTurnInjection else { return completion(false) }
+        let generation = streamGeneration
+        activeBackend.injectMidTurn(text) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, self.streamGeneration == generation, case .accepted = result else { return completion(false) }
+                completion(true)
             }
         }
     }

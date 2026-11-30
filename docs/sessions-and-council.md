@@ -316,13 +316,36 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   too, with `tab ask --steer` (see [Look into other tabs](#look-into-other-tabs)).
   It can't start children of its own and can't be moved away from its parent.
 - **Merge back:** when the child finishes, Cantrip commits anything it left
-  uncommitted, then waits until the parent is idle (never mid-turn, and before
-  the parent's next queued message). It checks the merge with
-  `git merge-tree` first, which touches nothing, then runs
-  `git merge --no-ff` into the parent's branch and removes the worktree and
-  branch. A merged child closes; its card still opens the conversation. The
-  card moves to the end of the parent when the child reaches an outcome, and stays
-  in place after that, also when Cantrip restarts.
+  uncommitted and merges it right away, even while the parent is mid-turn, so
+  branches land while they're fresh. A merge into a busy parent's checkout runs
+  only when all of these hold, checked just before it:
+  - nothing is staged in the parent's checkout, no git command holds its index
+    (`index.lock`), and no merge, rebase, cherry-pick or revert is unfinished;
+  - `git merge-tree`, which touches nothing, finds no conflict;
+  - none of the files the merge changes has uncommitted or untracked changes
+    of the parent's.
+
+  Then it runs `git merge --no-ff` into the parent's branch (git itself refuses,
+  changing nothing, if a file changed in between) and removes the worktree and
+  branch. The parent's uncommitted and untracked files are never touched,
+  stashed or committed. Otherwise the child stays **Done** and the card says why
+  (*Waiting: the parent tab has uncommitted changes to README.md, which this
+  merge changes*); Cantrip checks the checkout every 30 seconds and tries
+  again once it changed (a commit, a file edited, added or unstaged), and again
+  when the parent's turn ends, as before. A merge that would conflict changes
+  nothing while the parent works; at the parent's idle point the card asks how
+  to merge it (below). A build the parent is running in its checkout may see
+  the new files; the parent is told (below).
+- **Merge only when idle:** a tab whose project needs merges at a safe point
+  can keep the old behavior: **Merge Child Tabs Only When Idle** in the tab's
+  menu on the Mac, the same checkbox in the browser Remote's tab settings, or
+  `mergeChildTabsWhenIdle` in `POST /api/v1/sessions/{id}/metadata`. Its
+  finished children wait until its turn ends (and before its next queued
+  message), and their cards read *Done; merges into main when the parent tab
+  is idle*. Children that push to a remote branch (above) never wait. A merged
+  child closes; its card still opens the conversation. The card moves to the
+  end of the parent when the child reaches an outcome, and stays in place after
+  that, also when Cantrip restarts.
 - **Conflicts:** nothing is written. The card asks: **Keep both, then run the
   tests (Recommended)** queues a merge request in the parent tab, which resolves
   it and commits; **Keep main's version** or **Keep the child's version** merge
@@ -343,6 +366,13 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   title", a tag with the request that expands to the request, the child's
   replies and its files with line counts, the summary, and its state (Working,
   Needs your answer, Merged into main · 4 files +169 −9, Merge conflict, …).
+- **Told about every merge:** a merge that lands while the parent works is
+  steered into its running turn (Copilot, Claude Code, Codex): the child's
+  title and ID, the merge commit, the child's commits and the files that
+  changed under it, with a reminder to re-read them before editing. When the
+  turn can't take a message (it's waiting on a background task, say), and for
+  merges at an idle point, the parent's next message says the same, commits
+  included.
 - **What the parent's model sees:** with each of its messages, a short line per
   child that is working, needs an answer, waits to merge or has a conflict:
   *"Write the notes file" (ID): working · now: Edit notes.txt · files so far:
@@ -360,8 +390,7 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   start child tabs.
 
 Records live in `~/.cache/Cantrip/child-tabs.json`; after a relaunch, running
-children resume like any tab and finished ones merge at the parent's next idle
-point.
+children resume like any tab and finished ones merge as above.
 
 ### Look into other tabs
 

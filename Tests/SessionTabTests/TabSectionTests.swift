@@ -162,6 +162,15 @@ extension SessionTabTests {
         precondition(status5 == 400)
         let cleared = try await call(metadata, method: "POST", body: ["sectionID": NSNull()]).0
         precondition(cleared == 200 && manager.sectionID(of: b) == nil)
+        // When its finished child tabs merge: as soon as they're clean (default), or only while it's idle.
+        let idleMerges = try await call(metadata, method: "POST", body: ["mergeChildTabsWhenIdle": true])
+        precondition(idleMerges.0 == 200 && b.mergesChildTabsWhenIdle
+                     && (idleMerges.1["session"] as? [String: Any])?["mergeChildTabsWhenIdle"] as? Bool == true, "\(idleMerges)")
+        precondition(SessionTabMetadata.load(id: b.id).mergeChildTabsWhenIdle, "saved with the tab")
+        let status9 = try await call(metadata, method: "POST", body: ["mergeChildTabsWhenIdle": "yes"]).0
+        precondition(status9 == 400 && b.mergesChildTabsWhenIdle)
+        let busyMerges = try await call(metadata, method: "POST", body: ["mergeChildTabsWhenIdle": false]).0
+        precondition(busyMerges == 200 && !b.mergesChildTabsWhenIdle && !SessionTabMetadata.load(id: b.id).mergeChildTabsWhenIdle)
 
         let newTab = try await call("/api/v1/sessions", method: "POST", body: ["sectionID": clientsID!])
         let newID = (newTab.1["session"] as? [String: Any])?["id"] as? String ?? newTab.1["id"] as? String

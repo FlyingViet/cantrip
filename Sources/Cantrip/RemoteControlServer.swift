@@ -2101,14 +2101,14 @@ final class RemoteControlServer {
         case "metadata":
             guard let body = json,
                   !body.isEmpty,
-                  Set(body.keys).isSubset(of: ["customTitle", "isLocked", "sectionID"]),
+                  Set(body.keys).isSubset(of: ["customTitle", "isLocked", "sectionID", "mergeChildTabsWhenIdle"]),
                   body["customTitle"] == nil || body["customTitle"] is String,
-                  body["isLocked"] == nil || (body["isLocked"] as? NSNumber).map({
-                      CFGetTypeID($0) == CFBooleanGetTypeID()
-                  }) == true,
+                  ["isLocked", "mergeChildTabsWhenIdle"].allSatisfy({ key in
+                      body[key] == nil || (body[key] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true
+                  }),
                   body["sectionID"] == nil || body["sectionID"] is NSNull
                     || (body["sectionID"] as? String).flatMap(UUID.init(uuidString:)) != nil else {
-                sendError(400, "Provide customTitle (string), isLocked (boolean) and/or sectionID (UUID or null).", on: connection)
+                sendError(400, "Provide customTitle (string), isLocked (boolean), mergeChildTabsWhenIdle (boolean) and/or sectionID (UUID or null).", on: connection)
                 return
             }
             do {
@@ -2117,6 +2117,7 @@ final class RemoteControlServer {
                 }
                 try session.updateTab(name: body["customTitle"] as? String,
                                       isLocked: body["isLocked"] as? Bool)
+                if let whenIdle = body["mergeChildTabsWhenIdle"] as? Bool { try session.setMergesChildTabsWhenIdle(whenIdle) }
                 sendSession(session, recentExchanges: recentExchanges, on: connection)
             } catch let error as SessionTabError {
                 sendError(400, error.localizedDescription, on: connection)
@@ -3135,6 +3136,7 @@ final class RemoteControlServer {
             // Child tabs: queued messages can move into child tabs (POST …/queue/{id}/fork), and
             // queue items carry a suggested plan.
             "supportsChildTabs": session.supportsChildTabs,
+            "mergeChildTabsWhenIdle": session.mergesChildTabsWhenIdle,
             "supportsQueuePlans": true,
             "supportsModelSettings": !session.isLocalPrivate && !session.isCantripHomeBackground && !session.isMuseTab,
             "isMuse": session.isMuseTab,
@@ -4235,6 +4237,7 @@ private extension RemoteControlServer {
     <strong id="tabEditorTitle">Tab settings</strong><label>Tab name<input id="tabName" autocomplete="off"></label>
     <span class="muted">Up to 80 characters. Leave blank for the automatic name.</span>
     <label><input id="tabLocked" type="checkbox"> Lock tab against closing or clearing</label>
+    <label id="tabMergeIdleLabel"><input id="tabMergeIdle" type="checkbox"> Merge child tabs only when this tab is idle</label>
     <label id="tabSectionLabel" class="hidden">Section<select id="tabSection"></select></label><input id="tabNewSection" class="hidden" maxlength="40" autocomplete="off" placeholder="New section name" aria-label="New section name">
     <button id="tabModelSettings" type="button" class="control">Model Settings</button><button id="tabStartFresh" type="button" class="control" title="Keep this tab's messages, but don't send them to the model">Start Fresh</button><button id="tabMacAccess" type="button" class="control">Mac Permissions &amp; View Mac</button><button id="tabMCP" type="button" class="control">MCP Servers</button><button id="tabBackends" type="button" class="control">Backends</button><button id="tabPolicy" type="button" class="control">Agent Policy</button><button id="tabSkills" type="button" class="control">Skills &amp; Rules</button><button id="tabSecrets" type="button" class="control">Secrets</button><button id="tabMacSettings" type="button" class="control hidden" aria-haspopup="dialog">Mac Settings</button>
     <div id="tabMoveControls" class="tab-actions hidden"><button id="tabMoveEarlier" type="button" class="control">Move earlier</button><button id="tabMoveLater" type="button" class="control">Move later</button></div>
@@ -4910,7 +4913,7 @@ private extension RemoteControlServer {
       catch(error){if(modelEditorState===state){state.error=`${error.message} The change may have reached Cantrip. Reload settings before retrying.`;state.needsReload=true}}
       finally{if(modelEditorState===state){state.saving=false;renderModelSettings()}}};
     let editingTab=null,tabSaving=false;
-    function editTab(item){editingTab=item;$("tabName").value=item.customTitle||item.title;$("tabLocked").checked=Boolean(item.isLocked);$("tabLocked").disabled=Boolean(item.isLocalPrivate||item.isMuse);$("tabModelSettings").textContent=item.isLocalPrivate?"Private Local Settings":"Model Settings";$("tabModelSettings").classList.toggle("hidden",Boolean(item.isMuse));$("tabStartFresh").classList.toggle("hidden",!item.supportsStartFresh);$("tabStartFresh").disabled=Boolean(item.isStreaming||item.queuedCount);$("tabError").textContent=item.isLocalPrivate?"Permanent self-hosted-model tab. History is saved and available remotely.":item.isMuse?"Your Muse chat. What you send here goes to your Muse; the tab stays while Muse is on.":"";updateTabMoveControls();
+    function editTab(item){editingTab=item;$("tabName").value=item.customTitle||item.title;$("tabLocked").checked=Boolean(item.isLocked);$("tabLocked").disabled=Boolean(item.isLocalPrivate||item.isMuse);$("tabMergeIdle").checked=Boolean(item.mergeChildTabsWhenIdle);$("tabMergeIdleLabel").classList.toggle("hidden",!item.supportsChildTabs);$("tabModelSettings").textContent=item.isLocalPrivate?"Private Local Settings":"Model Settings";$("tabModelSettings").classList.toggle("hidden",Boolean(item.isMuse));$("tabStartFresh").classList.toggle("hidden",!item.supportsStartFresh);$("tabStartFresh").disabled=Boolean(item.isStreaming||item.queuedCount);$("tabError").textContent=item.isLocalPrivate?"Permanent self-hosted-model tab. History is saved and available remotely.":item.isMuse?"Your Muse chat. What you send here goes to your Muse; the tab stays while Muse is on.":"";updateTabMoveControls();
       const picker=$("tabSection"),choices=[["","Tabs"],...tabSections.map(section=>[section.id,section.name]),["new","New section…"]];picker.replaceChildren(...choices.map(([value,label])=>{const option=document.createElement("option");option.value=value;option.textContent=label;return option}));
       picker.value=tabSections.some(section=>section.id===item.sectionID)?item.sectionID:"";$("tabNewSection").value="";$("tabNewSection").classList.add("hidden");$("tabSectionLabel").classList.toggle("hidden",!(sectionsSupported&&item.supportsTabSections));$("tabEditor").showModal();$("tabName").focus();$("tabName").select()}
     function updateTabMoveControls(){const index=sessionItems.findIndex(s=>s.id===editingTab?.id);
@@ -4949,6 +4952,7 @@ private extension RemoteControlServer {
     $("tabForm").onsubmit=async event=>{event.preventDefault();if(!editingTab||tabSaving||movingTab)return;const item=editingTab,body={};
       if($("tabName").value!==(item.customTitle||item.title))body.customTitle=$("tabName").value;
       if($("tabLocked").checked!==Boolean(item.isLocked))body.isLocked=$("tabLocked").checked;
+      if(item.supportsChildTabs&&$("tabMergeIdle").checked!==Boolean(item.mergeChildTabsWhenIdle))body.mergeChildTabsWhenIdle=$("tabMergeIdle").checked;
       const pickedSection=$("tabSectionLabel").classList.contains("hidden")?null:$("tabSection").value,currentSection=tabSections.some(section=>section.id===item.sectionID)?item.sectionID:"";
       if(pickedSection!==null&&pickedSection!=="new"&&pickedSection!==currentSection)body.sectionID=pickedSection||null;
       const newSectionName=pickedSection==="new"?$("tabNewSection").value:null;

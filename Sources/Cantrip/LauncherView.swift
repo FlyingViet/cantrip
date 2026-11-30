@@ -989,6 +989,15 @@ struct LauncherView: View {
                 catch { manager.tabActionError = error.localizedDescription }
             }
             .disabled(chat.isLocalPrivate || chat.isMuseTab)
+            if chat.supportsChildTabs {
+                Toggle("Merge Child Tabs Only When Idle", isOn: Binding(
+                    get: { chat.mergesChildTabsWhenIdle },
+                    set: { value in
+                        do { try chat.setMergesChildTabsWhenIdle(value) }
+                        catch { manager.tabActionError = error.localizedDescription }
+                    }))
+                    .help("On: a finished child tab merges only once this tab's turn ends. Off: it merges as soon as it's clean and touches none of this tab's uncommitted files.")
+            }
             if let parentID = manager.parentID(ofChild: chat.id) {
                 Button("Open Parent Tab") { manager.select(parentID) }
             }

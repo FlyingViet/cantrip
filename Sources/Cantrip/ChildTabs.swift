@@ -72,6 +72,18 @@ struct ChildTab: Codable, Equatable, Identifiable {
     var followUps: [String]?
     /// Dependency folders cloned from the parent's checkout into the worktree (optional: older records lack it).
     var seededFolders: [String]?
+    /// Its parent merges children only while idle (`ChatSession.mergesChildTabsWhenIdle`), so it
+    /// waits for that. Nil or false: it merges as soon as it can, even while the parent works.
+    var mergesWhenIdle: Bool?
+    /// Its commits ("abc1234 Subject", oldest first, at most `ChildTabMerge.commitLimit`), read
+    /// before it merges, for the note its parent gets.
+    var commits: [String]?
+    /// The parent's checkout as it was when a merge into the busy parent was held
+    /// (`ChildTabGit.checkoutSignature`): it's tried again once that changes (a commit, a file
+    /// edited or added) or the parent is idle.
+    var heldSignature: String?
+    /// Merged while its parent was working (its running turn was told, or its next message is).
+    var mergedWhileParentWorked: Bool?
     let createdAt: Date
     var updatedAt: Date
     var finishedAt: Date?
@@ -108,7 +120,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
         case .working: return "Working"
         case .needsInput: return "Needs your answer"
         case .finished:
-            return note ?? (pushes ? "Done; pushes to \(base)" : "Done; merges into \(base) when the parent tab is idle")
+            return note ?? (pushes ? "Done; pushes to \(base)"
+                            : mergesWhenIdle == true ? "Done; merges into \(base) when the parent tab is idle"
+                            : "Done; waiting to merge into \(base)")
         case .merging:
             return resolveRequested ? "The parent tab is resolving the merge" : (pushes ? "Pushing to \(base)" : "Merging into \(base)")
         case .merged:
@@ -146,7 +160,11 @@ struct ChildTab: Codable, Equatable, Identifiable {
             line += " It's on \(target) on the remote; \(repoName)'s own checkout wasn't changed."
         }
         if !summary.isEmpty { line += " \(summary.prefix(400))" }
-        if !files.isEmpty { line += " Files: \(files)." }
+        if !files.isEmpty { line += " Files: \(files)\(self.files.count > 6 ? " and \(self.files.count - 6) more" : "")." }
+        if state == .merged, let commits, !commits.isEmpty {
+            line += " Commits: \(commits.joined(separator: "; "))."
+            if let mergeCommit, remote == nil { line += " Merge commit \(mergeCommit.prefix(9))." }
+        }
         return line + "]"
     }
 
@@ -182,7 +200,9 @@ struct ChildTab: Codable, Equatable, Identifiable {
             line += note.map { "done; \(clean($0, 160))" }
                 ?? (remote != nil
                     ? "done, waiting to push to \(base) (Cantrip rebases and pushes it; your checkout isn't changed)"
-                    : "done, waiting to merge into \(base) (Cantrip merges it when this tab is idle)")
+                    : mergesWhenIdle == true
+                    ? "done, waiting to merge into \(base) (Cantrip merges it when this tab is idle)"
+                    : "done, waiting to merge into \(base) (Cantrip merges it as soon as it's clean and touches none of your uncommitted files, even while you work, and tells you)")
         case .merging:
             line += resolveRequested ? "you were asked to resolve its merge conflict"
                 : (remote != nil ? "pushing to \(base)" : "merging into \(base)")
@@ -513,6 +533,58 @@ enum ChildTabGit {
             guard fields.count == 3 else { return nil }
             return .init(path: String(fields[2]), added: Int(fields[0]) ?? 0, removed: Int(fields[1]) ?? 0)
         }
+    }
+
+    /// Paths staged in the index (differing from HEAD).
+    static func stagedFiles(_ repo: String) -> [String]? {
+        guard let result = run(repo, ["diff", "--cached", "--name-only", "--no-renames"], timeout: 30), result.succeeded else { return nil }
+        return result.output.split(separator: "\n").map(String.init)
+    }
+
+    /// Whether a git command holds the checkout's index (`index.lock`).
+    static func indexLocked(_ repo: String) -> Bool {
+        guard let path = run(repo, ["rev-parse", "--git-path", "index.lock"], timeout: 10)?.output, !path.isEmpty else { return false }
+        return FileManager.default.fileExists(atPath: path.hasPrefix("/") ? path : (repo as NSString).appendingPathComponent(path))
+    }
+
+    /// What a merge-tree of HEAD and `branch` gives: the merged tree, or the conflicted paths.
+    enum MergeTree: Equatable {
+        case clean(tree: String)
+        case conflict(files: [String])
+        case failed(String)
+    }
+
+    static func mergeTree(repo: String, branch: String) -> MergeTree {
+        guard let result = run(repo, ["merge-tree", "--write-tree", "--name-only", "HEAD", branch], timeout: 120) else {
+            return .failed("Git didn't finish checking the merge.")
+        }
+        let lines = result.output.components(separatedBy: "\n")
+        if result.succeeded, let tree = lines.first, !tree.isEmpty { return .clean(tree: tree) }
+        guard result.status == 1 else { return .failed(result.error.isEmpty ? result.output : result.error) }
+        return .conflict(files: Array(lines.dropFirst().prefix { !$0.isEmpty }))
+    }
+
+    /// Paths that differ between `from` and `to` (commits or trees), renames as both paths.
+    static func changedPaths(_ repo: String, from: String, to: String) -> [String]? {
+        guard let result = run(repo, ["diff-tree", "-r", "--name-only", "--no-renames", from, to], timeout: 60),
+              result.succeeded else { return nil }
+        return result.output.split(separator: "\n").map(String.init)
+    }
+
+    /// `base..branch`'s commits as "abc1234 Subject", oldest first.
+    static func commitLines(_ repo: String, base: String, branch: String, limit: Int) -> [String] {
+        guard let result = run(repo, ["log", "--reverse", "--no-merges", "--format=%h %s", "\(base)..\(branch)"], timeout: 30),
+              result.succeeded else { return [] }
+        let lines = result.output.split(separator: "\n").map { String($0.prefix(100)) }
+        return lines.count > limit ? Array(lines.prefix(limit - 1)) + ["… and \(lines.count - limit + 1) more"] : lines
+    }
+
+    /// The checkout's HEAD, the branch's tip, and its uncommitted and staged paths: what a held
+    /// merge depends on, so it's checked again only once one of them changes.
+    static func checkoutSignature(_ repo: String, branch: String) -> String? {
+        guard let head = head(repo), let tip = commit(repo, branch), let staged = stagedFiles(repo) else { return nil }
+        let dirty = changedFiles(repo, limit: 100_000)
+        return ([head, tip, "staged"] + staged + ["changed"] + dirty.sorted()).joined(separator: "\n")
     }
 
     static func isMerged(repo: String, branch: String) -> Bool {
