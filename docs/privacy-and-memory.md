@@ -490,8 +490,12 @@ updates `MEMORY.md` and `USER.md` within their caps, merges overlapping notes,
 and deletes session logs older than 30 days.
 
 - **Which agent:** Claude Code with its Haiku model. If the Claude Code CLI is
-  missing or can't sign in, the GitHub Copilot CLI runs it instead, with the
-  newest Haiku model it offers.
+  missing, can't sign in, or can't run on its plan (its subscription can't be
+  used, for example a past-due payment, or a usage or billing limit), the
+  GitHub Copilot CLI runs it instead, with the newest Haiku model it offers.
+  The log names the agent that succeeded (`consolidator: succeeded via
+  Copilot`). Any other failure isn't retried on another agent, because the
+  first one may already have edited notes.
 - **Permissions:** the same for both. With **Allow actions** on, the agent
   can use any tool. Otherwise it can only edit files: no commands, so old
   session logs stay until you allow actions.
@@ -502,7 +506,10 @@ and deletes session logs older than 30 days.
   stopped and counted as a failure.
 - **Failures:** Cantrip Home's **Tasks** shows a warning with the error and
   the next retry until a run succeeds. Each attempt is also logged in
-  `Cantrip.log` as a `consolidator:` line.
+  `Cantrip.log` as a `consolidator:` line. Claude Code's notices about
+  permission rules whose meaning changed (*Permission allow rule "Write(\*)"
+  lets Write run without asking only in the working directories…*) aren't
+  errors, so they're left out of the warning, the log and the run's summary.
 
 ## Hand secrets to scripts, jobs and MCP servers
 

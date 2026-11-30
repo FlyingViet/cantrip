@@ -43,6 +43,16 @@ struct ConsolidationState: Equatable {
         nextRetry = now.addingTimeInterval(Self.backoff(afterFailures: failures))
     }
 
+    /// Older builds recorded Claude Code's permission-rule notice as the error (its real error came
+    /// after it) and backed off for up to 12 hours. Clears that wait once, so the next check runs.
+    mutating func retrySoonAfterPermissionNotice() -> Bool {
+        let prefix = "Claude Code: "
+        guard failures > 0, nextRetry != nil, let lastError, lastError.hasPrefix(prefix),
+              ConsolidationBackend.isClaudePermissionNotice(lastError.dropFirst(prefix.count)) else { return false }
+        nextRetry = nil
+        return true
+    }
+
     /// The warning Cantrip Home shows above its tasks while consolidation keeps failing.
     func warning(memoryEnabled: Bool, timeZone: TimeZone = .current) -> String? {
         guard memoryEnabled, failures > 0, let lastError else { return nil }
@@ -211,6 +221,45 @@ enum ConsolidationBackend: Equatable {
         }
     }
 
+    /// Whether a failed run means this CLI can't run for this account right now, so the next
+    /// backend should run instead: it can't sign in, or its subscription, billing or usage limit
+    /// stops it (Claude Code: "can't use your Claude subscription, usually because a payment is
+    /// past due").
+    static func isUnavailableFailure(_ output: String) -> Bool {
+        isAuthenticationFailure(output) || isAccountFailure(output)
+    }
+
+    /// The account's plan can't be used: subscription or billing, or a usage limit. Kept apart
+    /// from `isAuthenticationFailure`, which Backends also reads as "signed out".
+    static func isAccountFailure(_ output: String) -> Bool {
+        let text = output.lowercased()
+        return [
+            "can't use your claude subscription", "can’t use your claude subscription", "payment is past due",
+            "/settings/billing", "billing_error", "oauth_org_not_allowed", "credit balance is too low",
+            "no active subscription", "subscription has expired", "subscription expired",
+            "usage limit", "hit your limit", "session limit", "weekly limit", "5-hour limit", "monthly limit",
+            "out of extra usage", "premium request", "hit a rate limit", "user_weekly_rate_limited",
+            "quota exceeded", "exceeded your quota", "insufficient_quota", "resource_exhausted", "usage_limit_reached",
+        ].contains { text.contains($0) }
+    }
+
+    /// Claude Code prints one informational line per allow/ask/deny rule whose meaning changed
+    /// (`Write(*)` now means the working directories only), before any answer or error. They
+    /// aren't errors, so they're dropped from what a run reports.
+    static func isClaudePermissionNotice(_ line: some StringProtocol) -> Bool {
+        let line = line.trimmingCharacters(in: .whitespaces)
+        return ["Permission allow rule \"", "Permission ask rule \"", "Permission deny rule \""].contains { line.hasPrefix($0) }
+            && (line.contains("only in the working directories") || line.contains("Older versions of Claude Code treat"))
+    }
+
+    /// What a run printed, without the lines that aren't its answer or error.
+    func meaningfulOutput(_ output: String) -> String {
+        guard case .claude = self else { return output }
+        return output.split(separator: "\n", omittingEmptySubsequences: false)
+            .filter { !Self.isClaudePermissionNotice($0) }
+            .joined(separator: "\n")
+    }
+
     /// Whether a failed run means this CLI can't sign in, so the next backend should run instead.
     static func isAuthenticationFailure(_ output: String) -> Bool {
         let text = output.lowercased()
@@ -241,8 +290,9 @@ enum ConsolidationAttempt {
         var succeeded: Bool { launchError == nil && status == 0 }
     }
 
-    /// Runs the candidates in order. A backend that can't start or can't sign in hands over to the
-    /// next one; any other failure ends the attempt (it may have edited notes already).
+    /// Runs the candidates in order. A backend that can't start, can't sign in, or whose
+    /// subscription or usage limit stops it hands over to the next one; any other failure ends the
+    /// attempt (it may have edited notes already).
     static func execute(_ candidates: [ConsolidationBackend],
                         run: (ConsolidationBackend) -> RunResult) -> ConsolidationOutcome {
         guard !candidates.isEmpty else {
@@ -254,13 +304,13 @@ enum ConsolidationAttempt {
         var problems: [String] = []
         for (index, backend) in candidates.enumerated() {
             let result = run(backend)
-            let output = result.output.trimmingCharacters(in: .whitespacesAndNewlines)
+            let output = backend.meaningfulOutput(result.output).trimmingCharacters(in: .whitespacesAndNewlines)
             if result.succeeded {
                 return ConsolidationOutcome(succeeded: true, backend: backend.name, summary: output, error: nil)
             }
             let detail = result.launchError
                 ?? (output.isEmpty ? "exited with status \(result.status)" : ConsolidationState.clipped(output, to: 200))
-            let unavailable = result.launchError != nil || isUnavailable(result)
+            let unavailable = result.launchError != nil || ConsolidationBackend.isUnavailableFailure(output)
             guard unavailable, index < candidates.count - 1 else {
                 problems.append("\(backend.name): \(detail)")
                 if unavailable, case .claude = backend {
@@ -272,9 +322,5 @@ enum ConsolidationAttempt {
         }
         return ConsolidationOutcome(succeeded: false, backend: nil, summary: "",
                                     error: problems.joined(separator: "; ") + ".")
-    }
-
-    private static func isUnavailable(_ result: RunResult) -> Bool {
-        ConsolidationBackend.isAuthenticationFailure(result.output)
     }
 }

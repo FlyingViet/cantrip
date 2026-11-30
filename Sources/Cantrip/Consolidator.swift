@@ -2,8 +2,8 @@ import Foundation
 
 /// Background memory consolidation (Hermes-style reflection): about once a day a cheap headless
 /// run distills recent session logs into MEMORY.md / USER.md / procedure notes and prunes stale
-/// content. Claude Code (Haiku) runs it; when Claude is missing or can't sign in, the Copilot CLI
-/// does. Only a successful run moves the daily stamp; failures retry with backoff and show above
+/// content. Claude Code (Haiku) runs it; when Claude is missing, can't sign in, or its subscription
+/// or usage limit stops it, the Copilot CLI does. Only a successful run moves the daily stamp; failures retry with backoff and show above
 /// Cantrip Home's tasks (see `ConsolidationState`).
 enum Consolidator {
     /// How often the host checks whether a run (or a retry) is due.
@@ -28,6 +28,13 @@ enum Consolidator {
             state.lastError = nil
             state.nextRetry = nil
             state.save(to: .standard)
+        }
+        // Older builds showed Claude Code's permission-rule notice as the error and backed off for
+        // up to 12 hours; this build falls back past the real error, so try again soon.
+        state = ConsolidationState.load(from: .standard)
+        if state.retrySoonAfterPermissionNotice() {
+            state.save(to: .standard)
+            Log.write("consolidator: retrying soon; the last error shown was Claude Code's permission notice, not the failure")
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 15) { runIfDue() }
         timer?.invalidate()
@@ -128,7 +135,8 @@ enum Consolidator {
         var text = String(decoding: result.output, as: UTF8.self)
         if result.timedOut { text += "\nTimed out after \(Int(timeout / 60)) minutes." }
         let status = result.status
-        Log.write("consolidator: \(backend.name) exit \(status) — \(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(300))")
+        let shown = backend.meaningfulOutput(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        Log.write("consolidator: \(backend.name) exit \(status) — \(shown.prefix(300))")
         return .init(status: result.timedOut && status == 0 ? -1 : status, output: text)
     }
 }

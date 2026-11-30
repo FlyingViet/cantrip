@@ -153,6 +153,79 @@ do {
     expect(!timedOut.succeeded && timedOut.error?.hasPrefix("Claude Code:") == true, "a timeout fails without falling back")
 }
 
+// MARK: Claude Code's subscription error behind its permission-rule notices
+
+do {
+    // Exactly what `claude -p <prompt> --model haiku --permission-mode acceptEdits` prints (stdout and
+    // stderr merged, as the consolidator reads it) with Claude Code 2.1.332 and `Write(*)`/`Edit(*)`
+    // allow rules, when the signed-in account's subscription can't be used.
+    let noticeWrite = #"Permission allow rule "Write(*)" lets Write run without asking only in the working directories. "Write" alone allows every path. Older versions of Claude Code treat "Write(*)" as "Write", and this version will too if Anthropic turns this change off."#
+    let noticeEdit = #"Permission allow rule "Edit(*)" lets Edit run without asking only in the working directories. "Edit" alone allows every path. Older versions of Claude Code treat "Edit(*)" as "Edit", and this version will too if Anthropic turns this change off."#
+    let subscription = "Claude Code can't use your Claude subscription, usually because a payment is past due · Pay or renew at https://claude.ai/settings/billing (if you just paid, try again shortly), or use an Anthropic API key instead"
+    let reproduced = noticeWrite + "\n" + noticeEdit + "\n" + subscription + "\n"
+    let claude = ConsolidationBackend.claude(path: "/c/claude")
+    let copilot = ConsolidationBackend.copilot(path: "/c/copilot", model: "claude-haiku-5.5")
+
+    expect(ConsolidationBackend.isClaudePermissionNotice(noticeWrite) && ConsolidationBackend.isClaudePermissionNotice(noticeEdit),
+           "both notices are recognized")
+    expect(!ConsolidationBackend.isClaudePermissionNotice(subscription)
+            && !ConsolidationBackend.isClaudePermissionNotice("Permission denied: MEMORY.md"),
+           "errors aren't notices")
+    expect(claude.meaningfulOutput(reproduced).trimmingCharacters(in: .whitespacesAndNewlines) == subscription,
+           "only the error is left: \(claude.meaningfulOutput(reproduced))")
+    expect(copilot.meaningfulOutput(reproduced) == reproduced, "other CLIs' output is kept as printed")
+    expect(ConsolidationBackend.isUnavailableFailure(subscription) && !ConsolidationBackend.isAuthenticationFailure(subscription),
+           "a subscription it can't use hands over, without reading as signed out")
+    for limit in ["Claude AI usage limit reached|1800000000", "You've hit your limit · resets 3pm",
+                  "Error: quota exceeded for premium requests", "Your credit balance is too low to access the Anthropic API"] {
+        expect(ConsolidationBackend.isUnavailableFailure(limit), "a usage or billing limit hands over: \(limit)")
+    }
+    expect(!ConsolidationBackend.isUnavailableFailure("Error: model overloaded, try again"), "other failures still don't")
+
+    typealias Result = ConsolidationAttempt.RunResult
+    var ran: [String] = []
+    let fellBack = ConsolidationAttempt.execute([claude, copilot]) { backend in
+        ran.append(backend.name)
+        return backend == claude ? Result(status: 1, output: reproduced) : Result(status: 0, output: "Merged 2 notes.\n")
+    }
+    expect(ran == ["Claude Code", "Copilot"], "the reproduced Claude failure moves on to Copilot: \(ran)")
+    expect(fellBack == ConsolidationOutcome(succeeded: true, backend: "Copilot", summary: "Merged 2 notes.", error: nil),
+           "and Copilot's success is the run's: \(fellBack)")
+
+    // Both fail: the banner names the subscription error, never the notice.
+    let bothFailed = ConsolidationAttempt.execute([claude, copilot]) { backend in
+        backend == claude ? Result(status: 1, output: reproduced) : Result(status: 1, output: "Error: model overloaded")
+    }
+    var state = ConsolidationState()
+    state.recordFailure(bothFailed.error ?? "", at: start)
+    let banner = state.warning(memoryEnabled: true, timeZone: TimeZone(identifier: "UTC")!) ?? ""
+    expect(banner.hasPrefix("Memory consolidation failed (1 attempt): Claude Code can't run (Claude Code can't use your Claude subscription, usually because a payment is past due")
+            && banner.contains("Copilot: Error: model overloaded") && !banner.contains("Permission allow rule"),
+           "the banner shows the real error: \(banner)")
+    let alone = ConsolidationAttempt.execute([claude]) { _ in Result(status: 1, output: reproduced) }
+    expect(alone.error?.hasPrefix("Claude Code: Claude Code can't use your Claude subscription") == true
+            && alone.error?.contains("Copilot CLI wasn't found to fall back to") == true && alone.error?.contains("Permission") == false,
+           "without Copilot, the error is still the real one: \(alone.error ?? "")")
+
+    // A successful Claude run's summary is its reply, not a notice.
+    let succeeded = ConsolidationAttempt.execute([claude, copilot]) { _ in Result(status: 0, output: noticeWrite + "\n" + noticeEdit + "\nUpdated MEMORY.md.\n") }
+    expect(succeeded.summary == "Updated MEMORY.md." && succeeded.backend == "Claude Code", "summary: \(succeeded.summary)")
+
+    // The state an older build left (the notice as the error, 12-hour backoff) retries at the next check, once.
+    var stuck = ConsolidationState()
+    for attempt in 0..<7 {
+        stuck.recordFailure("Claude Code: " + ConsolidationState.clipped(noticeWrite + "\n" + noticeEdit + "\n" + subscription, to: 200) + ".",
+                            at: start.addingTimeInterval(Double(attempt) * hour))
+    }
+    expect(!stuck.isDue(now: start.addingTimeInterval(7 * hour)), "backed off before the update")
+    expect(stuck.retrySoonAfterPermissionNotice() && stuck.isDue(now: start.addingTimeInterval(7 * hour)) && stuck.failures == 7,
+           "the update retries at the next check and keeps the count")
+    expect(!stuck.retrySoonAfterPermissionNotice(), "only once")
+    var real = ConsolidationState()
+    real.recordFailure(alone.error ?? "", at: start)
+    expect(!real.retrySoonAfterPermissionNotice() && !real.isDue(now: start.addingTimeInterval(60)), "a real error keeps its backoff")
+}
+
 // MARK: Same permission policy for either CLI
 
 do {
