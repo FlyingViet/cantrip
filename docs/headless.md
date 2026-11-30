@@ -126,7 +126,14 @@ Run `cantrip config` for the full list.
   at the screen with Screen Recording allowed; voice and Mac notifications are
   off. macOS permission prompts can't be answered remotely, so grant them at the
   Mac first if a task needs them.
-- **Updates:** `make app` stages a new build; `cantrip daemon restart` installs it.
+- **Updates:** `make app` stages a new build; Cantrip installs it once no tab, queue, shell
+  command or Home job is running (checked twice, 30 seconds apart), or `cantrip daemon restart`
+  installs it now. Installing restarts Cantrip, which stops each running turn's background agents
+  and shells, so an update waits for them. Once one has waited 20 minutes, `cantrip status` and
+  the log name the tabs holding it and why ("working", "waiting for your answer", "2 background
+  tasks running"), and each running turn is told once per build to finish at its next natural
+  stop: remaining waits go to `cantrip schedule wait` (which survives the restart) and the turn
+  ends. Nothing is interrupted to install.
 - **Switching back to the app:** `cantrip daemon stop`, then open Cantrip. If the
   service is running, the app explains that and quits.
 - **Troubleshooting:** `cantrip doctor`, `cantrip daemon logs`, and launchd's

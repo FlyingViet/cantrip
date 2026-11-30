@@ -202,6 +202,89 @@ extension SessionTabTests {
         print("Queued handoffs at a turn's pause passed")
     }
 
+    /// A staged update that running tabs have held for `UpdateHold.noticeDelay` names what holds
+    /// it, and each running turn hears once per build that the update waits on it: while it works,
+    /// or at a pause (which the note wakes, like a handoff delivered there). A refused note is
+    /// tried at the next check; none is sent before the delay, twice, or once nothing waits.
+    @MainActor
+    static func testUpdateHoldNotice() async throws {
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork, settings.attachScreen)
+        let savedRouter = settings.copilotPath
+        let router = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-hold-router-\(UUID().uuidString)")
+        try "#!/bin/sh\nexit 9\n".write(to: router, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: router.path)
+        settings.copilotPath = router.path
+        (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork, settings.attachScreen)
+            = (.copilot, false, false, false, false)
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork, settings.attachScreen) = saved
+            settings.copilotPath = savedRouter
+            try? FileManager.default.removeItem(at: router)
+        }
+        let backend = PauseFixtureBackend()
+        let tab = ChatSession(copilotBackend: backend)
+        try tab.updateTab(name: "Game port")
+        let idleTab = ChatSession(copilotBackend: PauseFixtureBackend())
+        try idleTab.updateTab(name: "Notes")
+        defer { tab.cancel() }
+        tab.submitRemote("Run the trace and fix each stop", mode: .queue)
+        try await waitForJournalTest { backend.prompts.count == 1 }
+        func settle() async throws { try await Task.sleep(nanoseconds: 150_000_000) }
+
+        let hold = UpdateHold()
+        let start = Date()
+        let minute: TimeInterval = 60
+        func check(_ build: String?, after minutes: Double, jobs: Int = 0) {
+            hold.check(build: build, sessions: [tab, idleTab], homeJobs: jobs,
+                       now: start.addingTimeInterval(minutes * minute))
+        }
+        check("v1.2-8", after: 0, jobs: 1)
+        precondition(hold.holders == ["“Game port” (working)", "Cantrip Home (1 background job)"], "\(hold.holders)")
+        check("v1.2-8", after: UpdateHold.noticeDelay / minute - 1)
+        try await settle()
+        precondition(backend.injected.isEmpty, "nothing before the delay")
+
+        // 1. Past the delay: the working turn hears once; later checks don't repeat it.
+        check("v1.2-8", after: UpdateHold.noticeDelay / minute)
+        try await settle()
+        precondition(backend.injected == [ChatSession.updateWaitingNote(build: "v1.2-8")], "\(backend.injected)")
+        precondition(backend.injected[0].contains("schedule wait") && backend.injected[0].contains("end the turn"))
+        precondition(hold.snapshot?["heldBy"] as? [String] == ["“Game port” (working)"])
+        backend.pause()
+        try await waitForJournalTest { tab.isWaitingOnBackgroundWatchers }
+        check("v1.2-8", after: 40)
+        try await settle()
+        precondition(backend.injected.count == 1 && tab.isWaitingOnBackgroundWatchers, "once per build")
+        precondition(hold.holders == ["“Game port” (background watcher running)"], "\(hold.holders)")
+
+        // 2. A newer build waits from its own start, then reaches the paused turn and wakes it;
+        // a note the turn refuses is tried at the next check.
+        backend.acceptsMessages = false
+        check("v1.2-9", after: 41)
+        check("v1.2-9", after: 41 + UpdateHold.noticeDelay / minute)
+        try await settle()
+        precondition(backend.injected.count == 1 && tab.isWaitingOnBackgroundWatchers, "refused: still paused")
+        backend.acceptsMessages = true
+        check("v1.2-9", after: 42 + UpdateHold.noticeDelay / minute)
+        try await settle()
+        precondition(backend.injected.last == ChatSession.updateWaitingNote(build: "v1.2-9") && backend.injected.count == 2,
+                     "\(backend.injected)")
+        precondition(!tab.isWaitingOnBackgroundWatchers, "the note wakes the paused turn")
+        precondition(!tab.messages.contains { $0.text.contains("is staged and installs") }, "not in the transcript")
+
+        // 3. Nothing staged, or nothing running: no holders and nothing to say.
+        check(nil, after: 90)
+        precondition(hold.holders.isEmpty && hold.snapshot == nil)
+        backend.finish("The trace is running again.")
+        try await waitForJournalTest { !tab.isStreaming }
+        check("v1.2-10", after: 91)
+        check("v1.2-10", after: 91 + UpdateHold.noticeDelay / minute)
+        try await settle()
+        precondition(hold.holders.isEmpty && hold.snapshot == nil && backend.injected.count == 2)
+        print("Update hold notice passed")
+    }
+
     private static func requirePause<T>(_ value: T?, line: UInt = #line) throws -> T {
         guard let value else { preconditionFailure("missing value at line \(line)") }
         return value

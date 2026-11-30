@@ -150,7 +150,7 @@ final class HostControl {
         var endpoint: [String: Any] = ["enabled": settings.openAIEndpointEnabled, "port": settings.openAIEndpointPort]
         if let port = settings.openAIEndpointListeningPort { endpoint["listening"] = port }
         if let error = settings.openAIEndpointError { endpoint["error"] = error }
-        return [
+        var status: [String: Any] = [
             "openAIEndpoint": endpoint,
             "host": HostMode.isEngine ? "engine" : HostMode.isHeadless ? "headless" : "app",
             "pid": Int(getpid()),
@@ -162,6 +162,8 @@ final class HostControl {
             "cantripHome": settings.cantripHomeEnabled,
             "remote": remote,
         ]
+        if let update = HostServices.running?.updateHold.snapshot { status["updateWaiting"] = update }
+        return status
     }
 
     /// `cantrip api`: the OpenAI-compatible endpoint's state and calls per consumer, or a new key.

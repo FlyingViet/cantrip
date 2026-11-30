@@ -25,6 +25,9 @@ final class HostServices {
         self.manager = manager
     }
 
+    /// A staged update waiting on running tabs (`Headless.watchForUpdates`).
+    let updateHold = UpdateHold()
+
     /// Work a restart would interrupt: tabs streaming, queued or running a shell command, and
     /// Cantrip Home's background jobs.
     var busyWork: Int {

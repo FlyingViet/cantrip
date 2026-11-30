@@ -938,6 +938,10 @@ enum CantripCLI {
             if let port = endpoint["listening"] { print("OpenAI-compatible API: http://127.0.0.1:\(port)/v1") }
             if let error = endpoint["error"] as? String { print("API problem: \(error)") }
         }
+        if let update = reply["updateWaiting"] as? [String: Any], let heldBy = update["heldBy"] as? [String] {
+            print("Update \(update["build"] ?? "?") has waited since \(update["since"] ?? "?") to install (it installs once nothing runs)."
+                  + " Held by: \(heldBy.joined(separator: ", ")).")
+        }
     }
 
     // MARK: - api

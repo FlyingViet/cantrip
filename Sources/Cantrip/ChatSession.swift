@@ -350,6 +350,8 @@ final class ChatSession: ObservableObject {
     private var pauseDeliveryScheduled = false
     /// A handoff joined the turn at this pause; the next one waits for the turn to resume and pause again.
     private var pauseDeliveryAwaitingResume = false
+    /// Staged builds this tab's turns were told are waiting on them (`noteUpdateWaiting`).
+    private var updateNotedBuilds: Set<String> = []
     /// Queue planning is running (`scheduleQueuePlanning`); auto-fork may still claim a handoff.
     private var planningRound = 0
     private var planningInFlight = false
@@ -2322,6 +2324,46 @@ final class ChatSession: ObservableObject {
                 }
                 self.reportJournalFailure(error)
                 self.deliveryStatus = "Context delivery paused: run history could not be saved."
+            }
+        }
+    }
+
+    /// What a turn holding a staged update reads (`UpdateHold`).
+    static func updateWaitingNote(build: String) -> String {
+        "(Cantrip: update \(build) is staged and installs only once no tab is running; this turn is holding it. "
+            + "Installing restarts Cantrip: this turn's watch-* agents, other background agents and background shells "
+            + "stop (external jobs they watch keep running), and the turn resumes from its saved session. At your next "
+            + "natural stop, let running subagents finish their work, hand any remaining wait to `\(TabInsight.command) "
+            + "schedule wait` (it survives the restart and wakes this tab when its condition holds), stop the watchers "
+            + "and monitor shells it replaces, and end the turn. Don't stop or restart external jobs for this, and "
+            + "don't cut unfinished work short.)"
+    }
+
+    /// Tells the running turn, once per build, that a staged update is waiting on it. At a pause the
+    /// note wakes the turn like a handoff delivered there; while it works, it's taken at the next
+    /// step. Not while a question waits for the user, another delivery is in flight, or in private
+    /// tabs; one the backend refuses is tried at the next check. Nothing is added to the transcript.
+    func noteUpdateWaiting(build: String) {
+        guard isStreaming, !updateNotedBuilds.contains(build), pendingInputs.isEmpty, pendingInjections.isEmpty,
+              !pauseDeliveryAwaitingResume, !isPrivate, !isLocalPrivate, !isCantripHome, !isCantripHomeBackground,
+              currentRunMode == .single, !councilRunning, journalError == nil,
+              activeBackend.supportsMidTurnInjection else { return }
+        updateNotedBuilds.insert(build)
+        let atPause = isWaitingOnBackgroundWatchers
+        let generation = streamGeneration
+        if atPause {
+            isWaitingOnBackgroundWatchers = false
+            pauseDeliveryAwaitingResume = true
+        }
+        Log.write("engine: told \(atPause ? "a paused" : "a running") turn that update \(build) is waiting on it")
+        activeBackend.injectMidTurn(Self.updateWaitingNote(build: build)) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self, self.streamGeneration == generation, case .notSent = result else { return }
+                self.updateNotedBuilds.remove(build)
+                if atPause, self.isStreaming {
+                    self.pauseDeliveryAwaitingResume = false
+                    self.isWaitingOnBackgroundWatchers = true
+                }
             }
         }
     }

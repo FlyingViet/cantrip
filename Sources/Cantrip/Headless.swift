@@ -50,7 +50,11 @@ enum HeadlessHost {
         timer.setEventHandler {
             MainActor.assumeIsolated {
                 let replaced = PendingUpdate.launchedExecutableReplaced()
-                guard replaced || PendingUpdate.stagedBuild(for: app) != nil else {
+                let staged = PendingUpdate.stagedBuild(for: app)
+                services.updateHold.check(build: replaced ? "a new Cantrip.app" : staged?.identity,
+                                          sessions: services.manager.sessions,
+                                          homeJobs: CantripHomeStore.shared.runner.jobs.count)
+                guard replaced || staged != nil else {
                     idleChecks = 0
                     return
                 }
