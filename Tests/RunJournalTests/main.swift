@@ -519,6 +519,112 @@ do {
     fputs("FAIL: unexpected error in deletion: \(error)\n", stderr)
 }
 
+// A subagent's steps: delta records merge on replay; an unfinished run whose activity is
+// rewritten in full on every step compacts while it runs (one record per activity); and a
+// large journal is read in chunks, folded and rewritten when it opens.
+do {
+    let sessionID = UUID()
+    let runID = UUID()
+    let reply = UUID()
+    func step(_ n: Int, _ state: String = "succeeded") -> RunJournal.Activity {
+        RunJournal.Activity(id: "step-\(n)", title: "Step \(n)", toolName: "bash", state: state,
+                            input: String(repeating: "i", count: 200), output: "out \(n)", fileChanges: [],
+                            terminalCommand: nil, children: [])
+    }
+    func agent(_ children: [RunJournal.Activity], delta: Bool = false) -> RunJournal.Activity {
+        RunJournal.Activity(id: "agent", title: "Extend the translator", toolName: "task", state: "running",
+                            input: "brief", output: nil, fileChanges: [], terminalCommand: nil,
+                            children: children, childrenDelta: delta ? true : nil)
+    }
+    func size(_ url: URL) -> Int { (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int) ?? -1 }
+    func agentNow(_ journal: RunJournal) -> RunJournal.Activity? {
+        journal.recoveryState()?.activeRun?.messages.first { $0.id == reply }?.activities.first { $0.id == "agent" }
+    }
+
+    // 1. Deltas: a changed step is replaced, a new one appended, the others kept.
+    let deltas = try RunJournal(sessionID: sessionID, directory: directory, compactionThreshold: 64 << 10)
+    func add(_ journal: RunJournal, _ kind: RunJournal.EventKind, _ edit: (inout RunJournal.Event) -> Void = { _ in }) throws {
+        var event = RunJournal.Event(sessionID: sessionID, runID: runID, kind: kind)
+        edit(&event)
+        try journal.append(event)
+    }
+    try add(deltas, .turnStarted) { $0.prompt = "Port the game" }
+    try add(deltas, .messageStarted) { $0.messageID = reply; $0.role = "assistant"; $0.text = "" }
+    try add(deltas, .toolActivity) { $0.messageID = reply; $0.activity = agent([step(1, "running"), step(2, "running")]) }
+    try add(deltas, .toolActivity) { $0.messageID = reply; $0.activity = agent([step(1), step(3, "running")], delta: true) }
+    let merged = agentNow(deltas)
+    expect(merged?.children.map(\.id) == ["step-1", "step-2", "step-3"], "delta steps merge by ID: \(merged?.children.map(\.id) ?? [])")
+    expect(merged?.children.first?.state == "succeeded" && merged?.children[1].state == "running"
+           && merged?.childrenDelta == nil, "the changed step is replaced and the others kept")
+
+    // 2. Full snapshots of a growing subagent (the old writer): 300 steps would write about
+    // 15 MB; compaction while the run is still unfinished keeps it near one snapshot.
+    let fullID = UUID()
+    let full = try RunJournal(sessionID: fullID, directory: directory, compactionThreshold: 64 << 10)
+    func addFull(_ kind: RunJournal.EventKind, _ edit: (inout RunJournal.Event) -> Void = { _ in }) throws {
+        var event = RunJournal.Event(sessionID: fullID, runID: runID, kind: kind)
+        edit(&event)
+        try full.append(event)
+    }
+    let queued = RunJournal.QueueItem(id: UUID(), text: "Then write the report", includesAmbientContext: false)
+    try addFull(.turnStarted) { $0.prompt = "Port the game" }
+    try addFull(.messageStarted) { $0.messageID = reply; $0.role = "assistant"; $0.text = "Working" }
+    try addFull(.queueAdded) { $0.queueItem = queued }
+    var steps: [RunJournal.Activity] = []
+    for n in 1...300 {
+        steps.append(step(n))
+        try addFull(.toolActivity) { $0.messageID = reply; $0.activity = agent(steps) }
+        if n % 50 == 0 { try addFull(.output) { $0.messageID = reply; $0.text = " \(n)" } }
+    }
+    try addFull(.output) { $0.messageID = reply; $0.text = " done" }
+    let fullState = full.recoveryState()
+    let fullAgent = fullState?.activeRun?.messages.first?.activities.first
+    expect(fullAgent?.children.count == 300, "the unfinished run still has every step: \(fullAgent?.children.count ?? -1)")
+    expect(fullState?.activeRun?.messages.first?.text == "Working 50 100 150 200 250 300 done", "its text is intact")
+    expect(fullState?.queued == [queued], "the queued item survives in-run compaction")
+    expect(size(full.fileURL) < 1_000_000, "the journal compacts while the run is unfinished: \(size(full.fileURL)) bytes")
+    try addFull(.output) { $0.messageID = reply; $0.text = "!" }
+    expect(full.recoveryState()?.activeRun?.messages.first?.text.hasSuffix("done!") == true, "appends continue after it")
+
+    // 3. A large uncompacted journal (written with compaction off) is read in chunks, folded and
+    // rewritten when it opens; its sequence numbers keep rising.
+    let bigID = UUID()
+    let big = try RunJournal(sessionID: bigID, directory: directory, compactionThreshold: .max)
+    for kind in [RunJournal.EventKind.turnStarted, .messageStarted] {
+        var event = RunJournal.Event(sessionID: bigID, runID: runID, kind: kind)
+        if kind == .messageStarted { event.messageID = reply; event.role = "assistant"; event.text = "" }
+        try big.append(event)
+    }
+    steps = []
+    for n in 1...120 {
+        steps.append(step(n))
+        var event = RunJournal.Event(sessionID: bigID, runID: runID, kind: .toolActivity)
+        event.messageID = reply
+        event.activity = agent(steps)
+        try big.append(event)
+    }
+    let bigBefore = big.recoveryState()
+    let bigSize = size(big.fileURL)
+    let highest = RunJournal.loadEvents(from: big.fileURL).map(\.sequence).max() ?? 0
+    let savedCollapse = RunJournal.collapseOnLoadBytes
+    RunJournal.collapseOnLoadBytes = 64 << 10
+    let loaded = RunJournal.load(from: big.fileURL)
+    expect(loaded.folded == 119 && loaded.maxSequence == highest, "reading folds the superseded snapshots: \(loaded.folded)")
+    expect(RunJournal.recoveryState(from: loaded.events) == bigBefore, "folding keeps the recovery state")
+    let reopened = try RunJournal(sessionID: bigID, directory: directory, compactionThreshold: 64 << 10)
+    RunJournal.collapseOnLoadBytes = savedCollapse
+    expect(size(reopened.fileURL) < bigSize / 20, "opening rewrites it: \(bigSize) -> \(size(reopened.fileURL)) bytes")
+    expect(reopened.recoveryState() == bigBefore, "the reopened journal recovers the same run")
+    var after = RunJournal.Event(sessionID: bigID, runID: runID, kind: .output)
+    after.messageID = reply
+    after.text = "next"
+    try reopened.append(after)
+    expect((RunJournal.loadEvents(from: reopened.fileURL).last?.sequence ?? 0) > highest, "new records continue the sequence")
+} catch {
+    failures += 1
+    fputs("FAIL: unexpected error in journal growth: \(error)\n", stderr)
+}
+
 if failures == 0 {
     print("Run journal tests passed")
 } else {

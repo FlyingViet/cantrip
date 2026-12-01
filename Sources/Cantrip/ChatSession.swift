@@ -446,6 +446,8 @@ final class ChatSession: ObservableObject {
     /// The prompt whose line shows this run's context and token use.
     private var promptUsageMessageID: UUID?
     private var activityStartedAt: [String: Date] = [:]
+    /// Each journaled activity's child steps as last written (`journalRecord`), for this run.
+    private var journaledChildren: [String: [String: Int]] = [:]
     private var recordedArtifacts: Set<String> = []
     private var journal: RunJournal?
     private let makeJournal: (UUID) throws -> RunJournal
@@ -1023,6 +1025,7 @@ final class ChatSession: ObservableObject {
         currentAttempt = 1
         promptUsageMessageID = nil
         activityStartedAt.removeAll()
+        journaledChildren.removeAll()
         recordedArtifacts.removeAll()
 
         var event = RunJournal.Event(
@@ -1135,7 +1138,7 @@ final class ChatSession: ObservableObject {
             kind: .toolActivity
         )
         event.messageID = messageID
-        event.activity = journalActivity(activity)
+        event.activity = journalRecord(for: activity)
         if activity.state != .running, let started = activityStartedAt.removeValue(
             forKey: activity.id
         ) {
@@ -1285,6 +1288,7 @@ final class ChatSession: ObservableObject {
         currentAttempt = 0
         runningBackendKind = nil
         activityStartedAt.removeAll()
+        journaledChildren.removeAll()
         recordedArtifacts.removeAll()
         currentRunPrompt = nil
         canResume = false
@@ -1765,6 +1769,20 @@ final class ChatSession: ObservableObject {
             "run-journal: restored \(run.mode.rawValue) run \(run.id.uuidString.prefix(8))"
                 + " with \(run.messages.count) messages and \(queued.count) queued"
         )
+    }
+
+    /// What the journal records for this update of `activity`. A subagent's activity carries every
+    /// step it has run, and each new step resends all of them: after the first record, only the
+    /// steps that changed are written (`childrenDelta`), so the journal grows with the steps rather
+    /// than with their square (one 8-hour turn wrote 24.5 GB). Replay merges them back.
+    private func journalRecord(for activity: ToolActivity) -> RunJournal.Activity {
+        let full = journalActivity(activity)
+        guard !full.children.isEmpty else { return full }
+        var prints: [String: Int] = [:]
+        for child in full.children { prints[child.id] = child.hashValue }
+        let previous = journaledChildren.updateValue(prints, forKey: activity.id)
+        guard let previous else { return full }
+        return full.withChildren(full.children.filter { previous[$0.id] != prints[$0.id] }, delta: true)
     }
 
     private func journalActivity(_ activity: ToolActivity) -> RunJournal.Activity {

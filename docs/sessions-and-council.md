@@ -653,6 +653,19 @@ privacy deletion retain synchronous ordering barriers; deletion cannot be undone
 by an older queued write. This change does not move every other app persistence
 operation off MainActor.
 
+A journal stays small even when a tab's turn runs for hours:
+
+- A subagent's activity carries every step it has run, and each new step resends
+  all of them. After its first record, the journal writes only the steps that
+  changed; replay merges them back by step.
+- Once a journal passes 4 MB it's compacted when a run ends, and also while one
+  is still running, each time it doubles in size again: an unfinished run keeps one
+  record per activity (its latest state) plus everything else replay needs.
+- Journals are read a chunk at a time. One over 64 MB folds its superseded
+  activity records as it's read, so even a multi-GB journal opens in bounded
+  memory and is rewritten small. Before this, an 8-hour turn's 24.5 GB journal
+  needed several times that much memory to open, and Cantrip couldn't start.
+
 For a text timeline in Terminal:
 
 ```sh

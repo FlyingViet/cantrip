@@ -38,13 +38,13 @@ final class RunJournal {
         var waitNotice: WaitNotice? = nil
     }
 
-    struct FileChange: Codable, Equatable {
+    struct FileChange: Codable, Hashable {
         let id: String
         let path: String
         let diff: String
     }
 
-    struct Activity: Codable, Equatable {
+    struct Activity: Codable, Hashable {
         let id: String
         let title: String
         let toolName: String
@@ -54,6 +54,32 @@ final class RunJournal {
         let fileChanges: [FileChange]
         let terminalCommand: String?
         let children: [Activity]
+        /// `children` holds only the steps that changed since this activity was last journaled
+        /// (a subagent with hundreds of steps otherwise rewrote all of them on every step).
+        /// Replay merges them into the earlier record by ID.
+        var childrenDelta: Bool? = nil
+
+        /// This record with `children` replaced (by ID, new ones appended) over `previous`'s.
+        func merged(over previous: Activity) -> Activity {
+            var children = previous.children
+            var positions = Dictionary(children.enumerated().map { ($0.element.id, $0.offset) },
+                                       uniquingKeysWith: { _, last in last })
+            for child in self.children {
+                if let index = positions[child.id] {
+                    children[index] = child
+                } else {
+                    positions[child.id] = children.count
+                    children.append(child)
+                }
+            }
+            return withChildren(children, delta: false)
+        }
+
+        func withChildren(_ children: [Activity], delta: Bool) -> Activity {
+            Activity(id: id, title: title, toolName: toolName, state: state, input: input, output: output,
+                     fileChanges: fileChanges, terminalCommand: terminalCommand, children: children,
+                     childrenDelta: delta ? true : nil)
+        }
     }
 
     struct Artifact: Codable, Equatable {
@@ -196,6 +222,9 @@ final class RunJournal {
     private var failure: Error?
     private var lastSynchronization: UInt64 = 0
     private var needsSynchronization = false
+    /// The size past which a write schedules compaction again (`compactIfNeeded` sets it).
+    private var nextCompactionSize: UInt64 = 0
+    private var compactionScheduled = false
     private let synchronize: (FileHandle) throws -> Void
 
     init(sessionID: UUID, directory: URL = RunJournal.defaultDirectory,
@@ -237,19 +266,17 @@ final class RunJournal {
             )
         }
 
-        let events = Self.loadEvents(from: fileURL)
-        nextSequence = (events.map(\.sequence).max() ?? 0) + 1
+        let loaded = Self.load(from: fileURL)
+        nextSequence = loaded.maxSequence + 1
         handle = try FileHandle(forWritingTo: fileURL)
         // A crashed partial line must not absorb the next complete event.
         // Discard only the incomplete tail, retaining all complete records.
-        let data = try Data(contentsOf: fileURL)
-        if !data.isEmpty, data.last != 0x0A {
-            let end = data.lastIndex(of: 0x0A).map { $0 + 1 } ?? 0
-            try handle?.truncate(atOffset: UInt64(end))
+        if loaded.size > loaded.completeBytes {
+            try handle?.truncate(atOffset: loaded.completeBytes)
             needsSynchronization = true
         }
         try handle?.seekToEnd()
-        compactIfNeeded(loaded: events)
+        compactIfNeeded(loaded: loaded)
     }
 
     deinit {
@@ -286,15 +313,27 @@ final class RunJournal {
         if Self.terminalKinds.contains(event.kind) {
             // Queued after this write so its acknowledgement is not delayed.
             Self.writer.async { self.compactIfNeeded() }
+        } else if !compactionScheduled, let size = try? handle?.offset(),
+                  size > max(compactionThreshold, nextCompactionSize) {
+            // A run that never ends would otherwise grow its journal until launch can't read it.
+            compactionScheduled = true
+            Self.writer.async {
+                self.compactionScheduled = false
+                self.compactIfNeeded()
+            }
         }
     }
 
     /// Atomically rewrites an oversized journal to the events replay needs.
     /// Any failure before the swap leaves the original journal untouched.
-    private func compactIfNeeded(loaded: [Event]? = nil) {
+    private func compactIfNeeded(loaded: Loaded? = nil) {
         guard failure == nil, let handle,
               let size = try? handle.offset(), size > compactionThreshold else { return }
-        guard let kept = Self.compacted(loaded ?? Self.loadEvents(from: fileURL)) else { return }
+        // A run whose own state is large isn't rescanned until its journal doubles again.
+        defer { nextCompactionSize = max(compactionThreshold, (try? self.handle?.offset()) ?? size) * 2 }
+        let loaded = loaded ?? Self.load(from: fileURL)
+        // Loading a large journal already folded its superseded records: write that out.
+        guard let kept = Self.compacted(loaded.events) ?? (loaded.folded > 0 ? loaded.events : nil) else { return }
         do {
             var data = Data()
             for event in kept {
@@ -420,9 +459,45 @@ final class RunJournal {
                 })
             }
         }
-        guard keep.count < events.count else { return nil }
-        let kept = keep.sorted().map { events[$0] }
+        guard keep.count < events.count || state?.activeRun != nil else { return nil }
+        var kept = keep.sorted().map { events[$0] }
+        if state?.activeRun != nil {
+            // An unfinished run keeps one record per activity: the later snapshots fold into it.
+            var collapse = ActivityCollapse()
+            var folded: [Event] = []
+            for event in kept { collapse.add(event, to: &folded) }
+            if collapse.folded > 0 {
+                // The newest record stays as written, so the highest sequence number survives.
+                if let last = events.last, folded.last != last { folded.append(last) }
+                kept = folded
+            }
+        }
+        guard kept.count < events.count else { return nil }
         return recoveryState(from: kept) == state ? kept : nil
+    }
+
+    /// Folds a run's later tool-activity records into its first one for the same activity (merging
+    /// child-step deltas), so replay finds one record per activity in its original place. Records
+    /// never fold across a turn start.
+    struct ActivityCollapse {
+        private var slots: [String: Int] = [:]
+        private(set) var folded = 0
+
+        mutating func add(_ event: Event, to events: inout [Event]) {
+            if event.kind == .turnStarted { slots.removeAll() }
+            guard event.kind == .toolActivity, let activity = event.activity, let message = event.messageID else {
+                events.append(event)
+                return
+            }
+            let key = "\(event.runID.uuidString)|\(message.uuidString)|\(activity.id)"
+            if let index = slots[key], let previous = events[index].activity {
+                events[index].activity = activity.childrenDelta == true ? activity.merged(over: previous) : activity
+                folded += 1
+            } else {
+                slots[key] = events.count
+                events.append(event)
+            }
+        }
     }
 
     /// For each still-queued item: the add that set its position and the add
@@ -528,12 +603,62 @@ final class RunJournal {
     }
 
     static func loadEvents(from url: URL) -> [Event] {
-        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return [] }
+        load(from: url).events
+    }
+
+    /// A journal as read from disk.
+    struct Loaded {
+        var events: [Event] = []
+        /// The highest sequence number of any record, including folded ones.
+        var maxSequence = 0
+        /// Records folded into earlier ones while reading (`collapseOnLoadBytes`).
+        var folded = 0
+        var size: UInt64 = 0
+        /// Bytes up to and including the last newline: anything after is a partial record.
+        var completeBytes: UInt64 = 0
+    }
+
+    /// Journals larger than this fold superseded activity records while they're read, so even a
+    /// multi-GB journal opens in bounded memory.
+    static var collapseOnLoadBytes: UInt64 = 64 << 20
+
+    /// Reads the journal a chunk at a time, never the whole file into memory at once.
+    static func load(from url: URL) -> Loaded {
+        var loaded = Loaded()
+        guard let reader = try? FileHandle(forReadingFrom: url) else { return loaded }
+        defer { try? reader.close() }
+        loaded.size = (try? reader.seekToEnd()) ?? 0
+        guard loaded.size > 0, (try? reader.seek(toOffset: 0)) != nil else { return loaded }
+        let collapses = loaded.size > collapseOnLoadBytes
+        var collapse = ActivityCollapse()
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return data.split(separator: 0x0A).compactMap { line in
-            try? decoder.decode(Event.self, from: Data(line))
+        func take(_ line: Data) {
+            guard !line.isEmpty, let event = try? decoder.decode(Event.self, from: line) else { return }
+            loaded.maxSequence = max(loaded.maxSequence, event.sequence)
+            if collapses { collapse.add(event, to: &loaded.events) } else { loaded.events.append(event) }
         }
+        var pending = Data()
+        var offset: UInt64 = 0
+        while true {
+            let more: Bool = autoreleasepool {
+                guard let chunk = try? reader.read(upToCount: 8 << 20), !chunk.isEmpty else { return false }
+                pending.append(chunk)
+                var start = pending.startIndex
+                while let newline = pending[start...].firstIndex(of: 0x0A) {
+                    take(Data(pending[start..<newline]))
+                    loaded.completeBytes = offset + UInt64(newline - pending.startIndex + 1)
+                    start = newline + 1
+                }
+                offset += UInt64(start - pending.startIndex)
+                pending = Data(pending[start...])
+                return true
+            }
+            if !more { break }
+        }
+        take(pending)
+        loaded.folded = collapse.folded
+        return loaded
     }
 
     static func recoveryState(from events: [Event]) -> RecoveryState? {
@@ -646,9 +771,12 @@ final class RunJournal {
                 if let activityIndex = recovered.messages[index].activities.firstIndex(
                     where: { $0.id == activity.id }
                 ) {
-                    recovered.messages[index].activities[activityIndex] = activity
+                    let previous = recovered.messages[index].activities[activityIndex]
+                    recovered.messages[index].activities[activityIndex] =
+                        activity.childrenDelta == true ? activity.merged(over: previous) : activity
                 } else {
-                    recovered.messages[index].activities.append(activity)
+                    recovered.messages[index].activities.append(
+                        activity.childrenDelta == true ? activity.withChildren(activity.children, delta: false) : activity)
                 }
             case .attempt:
                 recovered.attemptNumber = max(
