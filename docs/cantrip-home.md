@@ -317,6 +317,24 @@ output. A waiter that schedules its own follow-up with `cantrip schedule add` is
 message, a cancelled wait wakes nobody, and one still running five minutes past `--until` is
 stopped and its tab told. A wait that ended while Cantrip wasn't running is reported at the next
 launch. Cantrip.log has a line for each registration, end and delivery (`upcoming: …`).
+
+A tab that's still in a turn when one of its waits ends doesn't get a queue of notices to work
+through afterwards. Cantrip tags each notice it writes and applies these rules, using only that tag
+(so the user's messages, handoffs, scheduled steps and child-tab results are never touched, even
+when they read like a notice):
+
+1. **Same title, newest wins.** A queued notice from an earlier wait with the same title is replaced
+   by the new one, which lists when each earlier wait ended and where its output is.
+2. **It joins the running turn.** When the turn's backend can take a message now, the notice joins
+   the turn at its next step, or at a pause (which it wakes), after a note saying it may already be
+   handled, instead of starting a turn of its own later. A question waiting for you, a turn still
+   starting, a council or a backend without a live input channel leave it queued; a queued notice
+   joins the turn at its next pause.
+3. **Read means handled.** A queued notice is dropped once a tool step of the turn names the
+   waiter's wait ID or its output or status file (`~/.cache/Cantrip/home/waits/…`).
+
+Anything left still runs after the turn, as before. The log says which rule applied (`queue: … joins
+the running turn`, `… folded into the newest`, `dropped the notice for wait …`).
 Background jobs a tab's Copilot shell started without registering still show, by their script's
 name and the tab that started them, so nothing runs out of sight. Every tab's instructions say to
 use these commands rather than detached `sleep` scripts. Steps, waits and Mac job names are kept in

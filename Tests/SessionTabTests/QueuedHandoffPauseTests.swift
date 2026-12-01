@@ -285,6 +285,125 @@ extension SessionTabTests {
         print("Update hold notice passed")
     }
 
+    /// Waiter notices (`ChatSession.receiveWaitNotice`) while a turn runs: one joins the turn,
+    /// working or paused, instead of starting its own turn later; one the turn can't take queues,
+    /// a later one from a wait with the same title replaces it (listing the earlier end), and it's
+    /// dropped once a tool step reads the waiter's output. An unread notice still runs after the
+    /// turn. Messages that only look like notices, handoffs and scheduled steps are never touched.
+    @MainActor
+    static func testWaitNoticesDuringTurn() async throws {
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork, settings.attachScreen)
+        let savedRouter = (settings.copilotPath, ChatSession.queueGroupingDelay)
+        let router = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-notice-router-\(UUID().uuidString)")
+        try "#!/bin/sh\nexit 9\n".write(to: router, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: router.path)
+        settings.copilotPath = router.path
+        ChatSession.queueGroupingDelay = 50_000_000
+        (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork, settings.attachScreen)
+            = (.copilot, false, false, false, false)
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork, settings.attachScreen) = saved
+            (settings.copilotPath, ChatSession.queueGroupingDelay) = savedRouter
+            try? FileManager.default.removeItem(at: router)
+        }
+        let backend = PauseFixtureBackend()
+        let tab = ChatSession(copilotBackend: backend)
+        try tab.updateTab(name: "Game port")
+        defer { tab.cancel() }
+
+        struct Ended { let text: String; let output: String; let notice: WaitNotice }
+        func ended(_ title: String, pid: Int) -> Ended {
+            let file = UUID().uuidString
+            let output = "/Users/someone/.cache/Cantrip/home/waits/\(file).log"
+            let how = "process \(pid) exited with status 0 after 4 min"
+            let text = "(Automated: your wait “\(title)” ended: \(how).)\n\nIts last output (\(output)):\n```\nrun finished\n```"
+                + "\n\nDo the step it was waiting for now, or say why not."
+            return Ended(text: text, output: output, notice: WaitNotice(
+                waitID: UUID(), title: title, ended: how + ", at 19:41",
+                files: [output, "/Users/someone/.cache/Cantrip/home/waits/\(file).status"]))
+        }
+        func notices() -> [QueuedPrompt] { tab.queued.filter { $0.waitNotice != nil } }
+        func texts() -> [String] { tab.queued.map(\.text) }
+
+        tab.submitRemote("Run the trace and fix each stop", mode: .queue)
+        try await waitForJournalTest { backend.prompts.count == 1 }
+        precondition(tab.isStreaming)
+
+        // 1. While the turn works, a notice joins it, marked as possibly handled; nothing queues.
+        let run31 = ended("Waits for discovery run 31", pid: 101)
+        tab.receiveWaitNotice(run31.text, notice: run31.notice)
+        try await waitForJournalTest { backend.injected.count == 1 }
+        precondition(backend.injected[0] == ChatSession.waitNoticePreface + "\n\n" + run31.text, backend.injected[0])
+        precondition(tab.queued.isEmpty && tab.messages.filter { $0.text == run31.text }.count == 1)
+
+        // 2. At a pause, a notice joins the turn and wakes it.
+        backend.pause()
+        try await waitForJournalTest { tab.isWaitingOnBackgroundWatchers }
+        let trace = ended("Waits for the trace to stop", pid: 102)
+        tab.receiveWaitNotice(trace.text, notice: trace.notice)
+        try await waitForJournalTest { backend.injected.count == 2 }
+        precondition(backend.injected[1].hasSuffix(trace.text) && !tab.isWaitingOnBackgroundWatchers && tab.queued.isEmpty)
+        backend.resume("Handling the trace stop.")
+
+        // 3. Queued while it works: a message that reads like a notice (same title, naming the
+        // output file the turn reads later), a handoff and a scheduled step. None is a notice.
+        let first32 = ended("Waits for discovery run 32", pid: 201)
+        let second32 = ended("Waits for discovery run 32", pid: 202)
+        let lookalike = "(Automated: your wait “Waits for discovery run 32” ended: process 9 exited with status 0 after 1 min.)"
+            + "\n\nI pasted this; also compare \(second32.output)"
+        let handoff = "(Handed off by Cantrip Home.)\n\nGoal: Ship the build after the run 32 review"
+        let step = "(Automated: the step you scheduled for 19:00 is due: Check run 32.)\n\nRead \(second32.output)"
+        for text in [lookalike, handoff, step] { tab.submitRemote(text, mode: .queue) }
+        precondition(texts() == [lookalike, handoff, step] && notices().isEmpty)
+
+        // 4. The turn can't take messages: the notice queues (not in the transcript); a later one
+        // from a wait with the same title replaces it and lists it; another title queues too.
+        backend.acceptsMessages = false
+        let refused = "Queued: the current turn couldn't take the waiter notice"
+        tab.receiveWaitNotice(first32.text, notice: first32.notice)
+        try await waitForJournalTest { tab.deliveryStatus?.hasPrefix(refused) == true }
+        precondition(notices().map(\.waitNotice?.waitID) == [first32.notice.waitID])
+        precondition(!tab.messages.contains { $0.text == first32.text }, "a notice the turn didn't take shows only in the queue")
+        tab.receiveWaitNotice(second32.text, notice: second32.notice)
+        try await waitForJournalTest { tab.deliveryStatus?.hasPrefix(refused) == true }
+        let folded = try requirePause(notices().first)
+        precondition(notices().count == 1 && folded.waitNotice?.waitID == second32.notice.waitID, "\(notices().map(\.text))")
+        precondition(folded.waitNotice?.earlier == [first32.notice.ended + " (output: \(first32.output))"])
+        precondition(folded.text.hasPrefix(second32.text) && folded.text.contains("replaces 1 earlier one")
+                     && folded.text.contains(first32.notice.ended) && folded.text.contains(first32.output), folded.text)
+        let shaders = ended("Waits for the shader translation to finish", pid: 301)
+        tab.receiveWaitNotice(shaders.text, notice: shaders.notice)
+        try await waitForJournalTest { notices().count == 2 && tab.deliveryStatus?.hasPrefix(refused) == true }
+        precondition(Array(texts().prefix(3)) == [lookalike, handoff, step], "\(texts())")
+
+        // 5. The turn reads run 32's output: that notice goes; the others stay, including the two
+        // messages that name the same file.
+        let waitsFile = (second32.output as NSString).lastPathComponent
+        backend.sink?(.activity(ToolActivityFactory.start(
+            id: "read-run-32", toolName: "bash", arguments: ["command": "tail -20 ~/.cache/Cantrip/home/waits/\(waitsFile)"])))
+        try await waitForJournalTest { notices().count == 1 }
+        precondition(notices()[0].waitNotice?.waitID == shaders.notice.waitID)
+        precondition(texts() == [lookalike, handoff, step, shaders.text], "\(texts())")
+
+        // 6. The turn ends: the unread notice and every other queued message run after it; no
+        // notice the turn took or read starts a turn.
+        backend.acceptsMessages = true
+        backend.finish("The trace is running again.")
+        var turns = 1
+        while tab.isStreaming || !tab.queued.isEmpty {
+            try await waitForJournalTest(timeout: 30) { backend.prompts.count > turns || (!tab.isStreaming && tab.queued.isEmpty) }
+            turns = backend.prompts.count
+            if tab.isStreaming { backend.finish("Done with that.") }
+        }
+        let later = backend.prompts.dropFirst().joined(separator: "\n")
+        for text in [shaders.text, lookalike, handoff, step] { precondition(later.contains(text), "still delivered: \(text.prefix(60))") }
+        for text in [run31.text, trace.text, first32.text, second32.text] {
+            precondition(!later.contains(text), "handled, so no turn of its own: \(text.prefix(60))")
+        }
+        print("Waiter notices during a turn passed")
+    }
+
     private static func requirePause<T>(_ value: T?, line: UInt = #line) throws -> T {
         guard let value else { preconditionFailure("missing value at line \(line)") }
         return value

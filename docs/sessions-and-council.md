@@ -243,6 +243,9 @@ keep running.
   will start in a child tab goes there instead, as before.
 - Copilot and Claude Code report these pauses; Codex and backends without live
   input keep the old behavior.
+- The end of a `cantrip schedule wait` waiter joins a running turn the same
+  way, and needn't wait for a pause: see [Cantrip Home](cantrip-home.md) for
+  the rules that keep these notices from piling up in a busy tab's queue.
 
 ### Child tabs
 

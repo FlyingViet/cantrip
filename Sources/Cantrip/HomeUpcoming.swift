@@ -201,13 +201,18 @@ final class HomeUpcoming {
         }
         text += "\n\nDo the step it was waiting for now, or say why not."
         let session: ChatSession
+        var notice: WaitNotice?
         if let tab = manager.managedSession(id: tabID), !manager.homeRuns.contains(where: { $0.id == tab.id }) {
             session = tab
+            notice = WaitNotice(waitID: wait.id, title: wait.title, ended: "\(how), at \(Self.clock(now()))",
+                                files: [wait.outputPath, wait.statusPath].compactMap { $0 })
         } else {
             session = manager.homeSession
             text += "\n\n(The tab that started this wait was closed, so it came to Home.)"
         }
-        session.submitRemote(text, mode: .queue)
+        // A tab that's still working may take it in the running turn, fold it into an earlier
+        // notice from the same waiter or drop it once the turn reads the result (`receiveWaitNotice`).
+        if let notice { session.receiveWaitNotice(text, notice: notice) } else { session.submitRemote(text, mode: .queue) }
         Log.write("upcoming: delivered the end of wait \(id) to \(session.id == manager.homeSession.id ? "Home" : "its tab")")
     }
 
@@ -631,6 +636,7 @@ final class HomeUpcoming {
         --until +48h -- /bin/bash waiter.sh`, or list one that's already running with `--pid PID`. \
         A waiter only has to exit once its condition holds: Cantrip then wakes this tab with its exit \
         status and last output (unless the waiter scheduled its own step), and stops it past --until. \
+        If this tab is still working when it ends, the notice joins the running turn instead. \
         Titles say what it will do in plain words, without commands, paths or secrets. Everything \
         shows in Home's Upcoming list (Tasks) with when and who set it up, where the user can \
         cancel it; `\(command) schedule list` and `\(command) schedule cancel ID` do the same here.

@@ -35,6 +35,7 @@ final class RunJournal {
         let id: UUID
         let text: String
         let includesAmbientContext: Bool
+        var waitNotice: WaitNotice? = nil
     }
 
     struct FileChange: Codable, Equatable {
@@ -702,4 +703,22 @@ final class RunJournal {
         return encoder
     }()
 
+}
+
+/// The end of a waiter a tab started (`HomeUpcoming.wake`), carried with its queued
+/// notice and saved with it in the run journal.
+struct WaitNotice: Codable, Equatable {
+    let waitID: UUID
+    let title: String
+    /// "process 123 exited with status 0 after 4 min, at 19:41".
+    let ended: String
+    /// The waiter's own output and status files.
+    let files: [String]
+    /// Earlier notices from waits with the same title that this one replaced, oldest first.
+    var earlier: [String] = []
+
+    /// What a tool step names when it reads this waiter's result: its wait ID or one of its files.
+    var readMarkers: [String] {
+        [waitID.uuidString.lowercased()] + files.map { ($0 as NSString).lastPathComponent.lowercased() }
+    }
 }

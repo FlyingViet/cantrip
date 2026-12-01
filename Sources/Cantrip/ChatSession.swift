@@ -261,11 +261,15 @@ struct QueuedPrompt: Identifiable, Equatable {
     let id: UUID
     let text: String
     let includesAmbientContext: Bool
+    /// Set only on the notice Cantrip writes when a `cantrip schedule wait` waiter ends
+    /// (`ChatSession.receiveWaitNotice`); the text alone never makes a message one.
+    var waitNotice: WaitNotice?
 
-    init(id: UUID = UUID(), text: String, includesAmbientContext: Bool) {
+    init(id: UUID = UUID(), text: String, includesAmbientContext: Bool, waitNotice: WaitNotice? = nil) {
         self.id = id
         self.text = text
         self.includesAmbientContext = includesAmbientContext
+        self.waitNotice = waitNotice
     }
 }
 
@@ -1306,14 +1310,101 @@ final class ChatSession: ObservableObject {
 
     @discardableResult
     private func enqueue(_ text: String, includesAmbientContext: Bool) -> QueuedPrompt {
-        let item = QueuedPrompt(
+        var item = QueuedPrompt(
             text: text,
-            includesAmbientContext: includesAmbientContext
+            includesAmbientContext: includesAmbientContext,
+            waitNotice: incomingWaitNotice
         )
+        incomingWaitNotice = nil
+        if item.waitNotice != nil { item = replacingEarlierWaitNotices(with: item) }
         queued.append(item)
         recordQueueEvent(.queueAdded, item: item)
-        scheduleDeliveryAtPause()
+        if item.waitNotice != nil {
+            deliverWaitNoticeIntoTurn(item)
+        } else {
+            scheduleDeliveryAtPause()
+        }
         return item
+    }
+
+    // MARK: - Waiter notices
+
+    /// The notice being received (`receiveWaitNotice`): `enqueue` tags the item it makes with it.
+    private var incomingWaitNotice: WaitNotice?
+
+    /// The end of a `cantrip schedule wait` waiter this tab started (`HomeUpcoming.wake`). An idle
+    /// tab takes it as before. While a turn runs, these rules decide, using only the notice's tag
+    /// (never its text, so the user's messages, handoffs, scheduled steps and child-tab results are
+    /// never touched):
+    /// 1. A queued notice from an earlier wait with the same title is replaced by this one, which
+    ///    lists when each earlier wait ended and where its output is.
+    /// 2. The notice joins the running turn when its backend takes messages now (at its next step,
+    ///    or at a pause, which it wakes), marked as possibly handled already, instead of starting
+    ///    its own turn later. A question waiting for the user, a turn still starting, a council or a
+    ///    backend without live input leave it queued; a queued one joins the turn at its next pause.
+    /// 3. A queued notice is dropped once a tool step of the turn names the waiter's wait ID or one
+    ///    of its output or status files: the turn read its result.
+    /// What's left runs after the turn, as before.
+    func receiveWaitNotice(_ text: String, notice: WaitNotice) {
+        incomingWaitNotice = notice
+        defer { incomingWaitNotice = nil }
+        submitRemote(text, mode: .queue)
+    }
+
+    /// What the turn reads before a waiter notice delivered into it (the transcript keeps the notice as written).
+    static let waitNoticePreface = "(Cantrip: one of your waits ended while this turn was still running, so its notice "
+        + "joins this turn instead of starting a new one after it. If you already handled its result, carry on "
+        + "without redoing it; otherwise handle it when your current step allows.)"
+
+    private static let maximumFoldedWaitNotices = 12
+
+    /// Rule 1: `item` with each queued notice from an earlier wait with the same title folded in.
+    private func replacingEarlierWaitNotices(with item: QueuedPrompt) -> QueuedPrompt {
+        guard var notice = item.waitNotice else { return item }
+        let earlier = queued.filter {
+            $0.waitNotice?.title == notice.title && !pendingInjections.contains($0.id) && routingItemID != $0.id
+        }
+        guard !earlier.isEmpty else { return item }
+        for old in earlier {
+            guard let previous = old.waitNotice else { continue }
+            let output = previous.files.first.map { " (output: \($0))" } ?? ""
+            notice.earlier += previous.earlier + [previous.ended + output]
+            removeQueued(old)
+        }
+        notice.earlier = Array(notice.earlier.suffix(Self.maximumFoldedWaitNotices))
+        Log.write("queue: \(earlier.count) earlier notice\(earlier.count == 1 ? "" : "s") from waits titled "
+                  + "“\(notice.title.prefix(60))” folded into the newest")
+        let count = notice.earlier.count
+        let text = item.text + "\n\n(This notice replaces \(count) earlier one\(count == 1 ? "" : "s") from waits with "
+            + "the same title that ended while you worked: " + notice.earlier.joined(separator: "; ") + ".)"
+        return QueuedPrompt(id: item.id, text: text, includesAmbientContext: item.includesAmbientContext, waitNotice: notice)
+    }
+
+    /// Rule 2: a just-queued notice joins the running turn when it can take a message now.
+    private func deliverWaitNoticeIntoTurn(_ item: QueuedPrompt) {
+        guard isStreaming, pendingInputs.isEmpty, !queuePaused, currentRunMode == .single, !councilRunning,
+              preparationTask == nil, journalError == nil, !autoResumePending, !isCantripHome, !isCantripHomeBackground,
+              activeBackend.supportsMidTurnInjection else { return }
+        let atPause = isWaitingOnBackgroundWatchers && !pauseDeliveryAwaitingResume
+        Log.write("queue: the end of wait \(item.waitNotice.map { String($0.waitID.uuidString.prefix(8)) } ?? "?") "
+                  + "joins the running turn\(atPause ? " at its pause" : "")")
+        injectQueued(item, atPause: atPause)
+    }
+
+    /// Rule 3: drops queued notices whose result this tool step reads.
+    private func dropWaitNoticesRead(by activity: ToolActivity) {
+        guard queued.contains(where: { $0.waitNotice != nil }) else { return }
+        func texts(_ activity: ToolActivity) -> [String] {
+            [activity.input, activity.terminalCommand].compactMap { $0?.lowercased() } + activity.children.flatMap(texts)
+        }
+        let steps = texts(activity)
+        guard !steps.isEmpty else { return }
+        for item in queued where !pendingInjections.contains(item.id) {
+            guard let notice = item.waitNotice,
+                  notice.readMarkers.contains(where: { marker in steps.contains { $0.contains(marker) } }) else { continue }
+            removeQueued(item)
+            Log.write("queue: dropped the notice for wait \(notice.waitID.uuidString.prefix(8)): the running turn read its result")
+        }
     }
 
     @discardableResult
@@ -1598,7 +1689,8 @@ final class ChatSession: ObservableObject {
         event.queueItem = RunJournal.QueueItem(
             id: item.id,
             text: item.text,
-            includesAmbientContext: item.includesAmbientContext
+            includesAmbientContext: item.includesAmbientContext,
+            waitNotice: item.waitNotice
         )
         appendRunEvent(event, durable: true)
     }
@@ -1609,7 +1701,8 @@ final class ChatSession: ObservableObject {
             QueuedPrompt(
                 id: $0.id,
                 text: $0.text,
-                includesAmbientContext: $0.includesAmbientContext
+                includesAmbientContext: $0.includesAmbientContext,
+                waitNotice: $0.waitNotice
             )
         }
         lastJournalRunID = state.lastRunID
@@ -2172,10 +2265,11 @@ final class ChatSession: ObservableObject {
     /// A queued Cantrip Home handoff this tab can take at a pause in its current turn: one that
     /// doesn't depend on other work (`dependsOn`, or a plan to run after an earlier queued message
     /// or a child tab), that no child tab is being set up for, and that auto-fork isn't about to
-    /// start in a child tab. The user's own queued messages wait for the turn to end, as before.
+    /// start in a child tab. So may a waiter notice that couldn't join the turn when it arrived
+    /// (`receiveWaitNotice`). The user's own queued messages wait for the turn to end, as before.
     func isDeliverableAtPause(_ item: QueuedPrompt) -> Bool {
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard CantripHomeHandoffBrief.isIndependentHandoff(text), !pendingInjections.contains(item.id),
+        guard item.waitNotice != nil || CantripHomeHandoffBrief.isIndependentHandoff(text), !pendingInjections.contains(item.id),
               routingItemID != item.id, Self.queuedItemClaimedElsewhere?(item.id) != true else { return false }
         let plan = queuePlans[item.id]
         if plan?.after != nil || plan?.afterChild != nil { return false }
@@ -2214,7 +2308,7 @@ final class ChatSession: ObservableObject {
               journalError == nil, !isCantripHome, activeBackend.supportsMidTurnInjection,
               let item = queued.first(where: { !pauseDeliveryAttempted.contains($0.id) && isDeliverableAtPause($0) }) else { return }
         pauseDeliveryAttempted.insert(item.id)
-        Log.write("queue: delivering a queued handoff at a pause in the current turn (background tasks keep running)")
+        Log.write("queue: delivering a queued \(item.waitNotice == nil ? "handoff" : "waiter notice") at a pause in the current turn (background tasks keep running)")
         injectQueued(item, atPause: true)
     }
 
@@ -2227,8 +2321,10 @@ final class ChatSession: ObservableObject {
         let privacy = isPrivate
         let predecessor = injectionTask
         let wasWaiting = isWaitingOnBackgroundWatchers
+        let waitNotice = item.waitNotice != nil
         pendingInjections.insert(item.id)
-        deliveryStatus = sendNow ? "Sending now..." : atPause ? "Delivering a queued handoff at a pause..."
+        deliveryStatus = sendNow ? "Sending now..." : waitNotice ? "Delivering a waiter notice into the current turn..."
+            : atPause ? "Delivering a queued handoff at a pause..."
             : parallel ? "Saving your request before starting it..." : "Saving context before delivery..."
         injectionTask = Task { [weak self] in
             await predecessor?.value
@@ -2268,7 +2364,8 @@ final class ChatSession: ObservableObject {
                 try await self.flushJournal()
                 guard !Task.isCancelled, self.streamGeneration == generation,
                       self.isPrivate == privacy, self.isStreaming else { return }
-                self.deliveryStatus = sendNow ? "Sending now..." : atPause ? "Delivering a queued handoff at a pause..."
+                self.deliveryStatus = sendNow ? "Sending now..." : waitNotice ? "Delivering a waiter notice into the current turn..."
+                    : atPause ? "Delivering a queued handoff at a pause..."
                     : parallel ? "Handing your request to a background agent..."
                     : "Sending context to the current task..."
                 dispatched = true
@@ -2277,6 +2374,7 @@ final class ChatSession: ObservableObject {
                 if atPause { self.pauseDeliveryAwaitingResume = true }
                 let delivered = self.withClientContext(item.text)
                 let text = parallel ? MessageRoutingPolicy.parallelDelivery(delivered)
+                    : waitNotice && !sendNow ? Self.waitNoticePreface + "\n\n" + delivered
                     : atPause ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered
                 let result = await withCheckedContinuation { continuation in
                     let resume = { (result: MidTurnDelivery) in continuation.resume(returning: result) }
@@ -2289,6 +2387,7 @@ final class ChatSession: ObservableObject {
                     self.recordInjection(item, status: "accepted", nativeMessageID: messageID)
                     self.deliveryStatus = sendNow
                         ? self.sentNowStatus(rootWasIdle: wasWaiting)
+                        : waitNotice ? "A wait ended; its notice joined the current turn instead of waiting for it to end."
                         : atPause ? "Delivered a queued handoff at a pause; background work keeps running."
                         : parallel ? "Running in parallel; the reply will appear in this chat."
                         : "Context accepted; it will be applied at the next opportunity."
@@ -2298,13 +2397,14 @@ final class ChatSession: ObservableObject {
                     self.queued.insert(item, at: sendNow ? 0 : min(queueIndex, self.queued.count))
                     self.recordQueueEvent(.queueAdded, item: item)
                     if sendNow || atPause, wasWaiting, self.isStreaming { self.isWaitingOnBackgroundWatchers = true }
-                    if atPause {
-                        self.pauseDeliveryAwaitingResume = false
-                        // Nothing reached the turn: the handoff shows only in the queue, where it waits.
+                    if atPause { self.pauseDeliveryAwaitingResume = false }
+                    if atPause || waitNotice {
+                        // Nothing reached the turn: it shows only in the queue, where it waits.
                         self.messages.removeAll { claimedMessages.contains($0.id) && ($0.role == .user || $0.text.isEmpty) }
                     }
                     self.deliveryStatus = sendNow
                         ? "Queued: the task changed before your message could be sent; it runs next."
+                        : waitNotice ? "Queued: the current turn couldn't take the waiter notice; it's tried at its next pause."
                         : atPause ? "Queued: the task couldn't take the handoff at this pause; it's tried at the next one."
                         : parallel ? "Queued: the task finished before the request could start in parallel."
                         : "Queued: the task finished before context could be sent."
@@ -4076,6 +4176,7 @@ final class ChatSession: ObservableObject {
         case .activity(let activity):
             pauseDeliveryAwaitingResume = false
             updateActivity(activity)
+            dropWaitNoticesRead(by: activity)
             shell.mirror(activity)
             if let message = messages.last(where: { $0.activities.contains { $0.id == activity.id } }) {
                 recordActivity(activity, messageID: message.id)

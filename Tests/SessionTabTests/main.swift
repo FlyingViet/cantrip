@@ -216,6 +216,10 @@ struct SessionTabTests {
             try await testUpdateHoldNotice()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "wait-notices" {
+            try await testWaitNoticesDuringTurn()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-progress" {
             try await testChildTabProgress()
             return
@@ -464,6 +468,7 @@ struct SessionTabTests {
         try await testBackgroundWatcherContinuation()
         try await testQueuedHandoffAtPause()
         try await testUpdateHoldNotice()
+        try await testWaitNoticesDuringTurn()
         try await testBackgroundRuntimeWake()
         try await testQueueSendNow()
         try await testParallelRequestRouting()
