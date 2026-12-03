@@ -4591,6 +4591,25 @@ final class ChatSession: ObservableObject {
         interruptionAwaitsResume && !runsUnattended
     }
 
+    /// Why this tab's queue won't start by itself once the current work ends (nil when it will): the
+    /// user stopped it, a failed run holds it for Continue, or it waits for the network. Its items are
+    /// in the run journal and the hold is saved too, so a restart keeps both as they are.
+    var queueHoldReason: String? {
+        guard !queued.isEmpty else { return nil }
+        if queuePaused { return "queue stopped" }
+        if queueHeldByFailedRun { return "queue waiting for Continue" }
+        if drainWaitsForNetwork { return "queue waiting for the network" }
+        return nil
+    }
+
+    /// Work a restart would interrupt or lose, so a staged update waits for it: a running turn or
+    /// shell command, or a queue that will start by itself. A held queue (`queueHoldReason`) doesn't
+    /// count, since it could wait indefinitely and a restart keeps it. A queue waiting because run
+    /// history can't be saved does: its items aren't in the journal yet (it goes once that recovers).
+    var holdsRestart: Bool {
+        isStreaming || shell.isRunning || (!queued.isEmpty && queueHoldReason == nil)
+    }
+
     /// Whether the interrupted run got anywhere (tool steps or partial
     /// text). A run that died before doing anything isn't "resumable" —
     /// there are no previous steps to pick up from.

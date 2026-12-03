@@ -162,3 +162,81 @@ extension SessionTabTests {
         return value
     }
 }
+
+extension SessionTabTests {
+    /// A staged update waits only for work a restart would interrupt or lose. A queue the user
+    /// stopped could wait forever and comes back after a restart, so it doesn't hold the update; it
+    /// holds again once resumed. A queue waiting because run history can't be saved does hold it
+    /// (its items aren't in the journal), and the hold says why.
+    @MainActor
+    static func testHeldQueueDoesNotHoldUpdate() async throws {
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.attachScreen, settings.childTabsAutoFork)
+        let savedRouter = (settings.copilotPath, ChatSession.queueGroupingDelay, ChatSession.journalRetryDelays)
+        let router = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-hold-q-router-\(UUID().uuidString)")
+        try "#!/bin/sh\nexit 9\n".write(to: router, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: router.path)
+        (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.attachScreen, settings.childTabsAutoFork)
+            = (.copilot, false, false, false, false)
+        (settings.copilotPath, ChatSession.queueGroupingDelay, ChatSession.journalRetryDelays) = (router.path, 50_000_000, [600])
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.attachScreen, settings.childTabsAutoFork) = saved
+            (settings.copilotPath, ChatSession.queueGroupingDelay, ChatSession.journalRetryDelays) = savedRouter
+            try? FileManager.default.removeItem(at: router)
+        }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-hold-q-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: directory) }
+        final class Disk: @unchecked Sendable { var full = false }
+        let disk = Disk()
+        let stoppedBackend = SubagentFixtureBackend()
+        let stopped = ChatSession(copilotBackend: stoppedBackend, makeJournal: { try RunJournal(sessionID: $0, directory: directory) })
+        try stopped.updateTab(name: "Trace")
+        let failedBackend = SubagentFixtureBackend()
+        let failed = ChatSession(copilotBackend: failedBackend, makeJournal: {
+            try RunJournal(sessionID: $0, directory: directory, writeData: { handle, data in
+                if disk.full { throw CocoaError(.fileWriteOutOfSpace) }
+                try handle.write(contentsOf: data)
+            })
+        })
+        try failed.updateTab(name: "Port")
+        defer { stopped.cancel(); failed.cancel() }
+
+        // The user stops a turn with a message queued: the queue pauses and the tab is idle.
+        stopped.submitRemote("Run the trace", mode: .queue)
+        try await waitForJournalTest { stoppedBackend.prompts.count == 1 }
+        stopped.submitRemote("Then write the report", mode: .queue)
+        stopped.stop()
+        try await waitForJournalTest { !stopped.isStreaming }
+        precondition(stopped.queued.count == 1 && stopped.queueHoldReason == "queue stopped" && !stopped.holdsRestart,
+                     "a stopped queue doesn't hold a restart")
+
+        // Run history stops saving mid-turn; the turn ends and its queue waits for the journal.
+        failed.submitRemote("Port the game", mode: .queue)
+        try await waitForJournalTest { failedBackend.prompts.count == 1 }
+        disk.full = true
+        failedBackend.sink?(.textDelta("Working"))
+        try await waitForJournalTest { failed.journalError != nil }
+        failed.submitRemote("Then archive the traces", mode: .queue)
+        let sink = failedBackend.sink
+        failedBackend.sink = nil
+        sink?(.done)
+        try await waitForJournalTest { !failed.isStreaming }
+        try await Task.sleep(nanoseconds: 200_000_000)
+        precondition(failed.queued.count == 1 && failed.queueHoldReason == nil && failed.holdsRestart,
+                     "a queue waiting for run history holds a restart: its items aren't saved")
+
+        let hold = UpdateHold()
+        let start = Date()
+        hold.check(build: "v1.2-12", sessions: [stopped, failed], homeJobs: 0, now: start)
+        precondition(hold.holders == ["“Port” (messages queued until run history can be saved again)"], "\(hold.holders)")
+
+        // Resumed, the stopped queue runs and holds the update again while it works.
+        stopped.resumeQueue()
+        try await waitForJournalTest { stoppedBackend.prompts.count == 2 }
+        precondition(stopped.holdsRestart)
+        hold.check(build: "v1.2-12", sessions: [stopped, failed], homeJobs: 0, now: start.addingTimeInterval(60))
+        precondition(hold.holders == ["“Trace” (working)", "“Port” (messages queued until run history can be saved again)"],
+                     "\(hold.holders)")
+        print("Held queues and staged updates passed")
+    }
+}

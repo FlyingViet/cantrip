@@ -24,7 +24,7 @@ final class UpdateHold {
             return
         }
         if build != self.build { (self.build, since, loggedSummary) = (build, now, nil) }
-        let busy = sessions.filter { $0.isStreaming || !$0.queued.isEmpty || $0.shell.isRunning }
+        let busy = sessions.filter(\.holdsRestart)
         holders = busy.map(Self.describe)
             + (homeJobs > 0 ? ["Cantrip Home (\(homeJobs) background job\(homeJobs == 1 ? "" : "s"))"] : [])
         guard let since, now.timeIntervalSince(since) >= Self.noticeDelay, !holders.isEmpty else { return }
@@ -45,7 +45,8 @@ final class UpdateHold {
         let name = session.isPrivate || session.isLocalPrivate ? "a private tab" : "“\(session.notificationTitle)”"
         let why: String
         if !session.isStreaming {
-            why = session.shell.isRunning ? "running a shell command" : "messages queued"
+            why = session.shell.isRunning ? "running a shell command"
+                : session.journalError != nil ? "messages queued until run history can be saved again" : "messages queued"
         } else if !session.pendingInputs.isEmpty {
             why = "waiting for your answer"
         } else if session.isWaitingOnBackgroundWatchers {

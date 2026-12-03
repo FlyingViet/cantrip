@@ -134,6 +134,11 @@ Run `cantrip config` for the full list.
   tasks running"), and each running turn is told once per build to finish at its next natural
   stop: remaining waits go to `cantrip schedule wait` (which survives the restart) and the turn
   ends. Nothing is interrupted to install.
+  A queue that won't start by itself doesn't hold an update: one you stopped, one held for Continue
+  after a failed run, or one waiting for the network. Its messages and the hold come back after the
+  restart. A queue waiting because run history can't be saved does hold it ("messages queued until
+  run history can be saved again"), since its messages aren't saved yet; it continues, and the
+  update installs, once the journal recovers.
 - **Switching back to the app:** `cantrip daemon stop`, then open Cantrip. If the
   service is running, the app explains that and quits.
 - **Troubleshooting:** `cantrip doctor`, `cantrip daemon logs`, and launchd's

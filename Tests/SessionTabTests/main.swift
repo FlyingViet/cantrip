@@ -228,6 +228,10 @@ struct SessionTabTests {
             try await testJournalRecoversAfterDiskFull()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "held-queue" {
+            try await testHeldQueueDoesNotHoldUpdate()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-progress" {
             try await testChildTabProgress()
             return
@@ -479,6 +483,7 @@ struct SessionTabTests {
         try await testWaitNoticesDuringTurn()
         try await testSubagentJournalDeltas()
         try await testJournalRecoversAfterDiskFull()
+        try await testHeldQueueDoesNotHoldUpdate()
         try await testBackgroundRuntimeWake()
         try await testQueueSendNow()
         try await testParallelRequestRouting()

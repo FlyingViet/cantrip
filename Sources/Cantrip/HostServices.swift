@@ -28,11 +28,10 @@ final class HostServices {
     /// A staged update waiting on running tabs (`Headless.watchForUpdates`).
     let updateHold = UpdateHold()
 
-    /// Work a restart would interrupt: tabs streaming, queued or running a shell command, and
-    /// Cantrip Home's background jobs.
+    /// Work a restart would interrupt or lose: tabs streaming, running a shell command or with a
+    /// queue that will start by itself (`ChatSession.holdsRestart`), and Cantrip Home's background jobs.
     var busyWork: Int {
-        manager.sessions.filter { $0.isStreaming || !$0.queued.isEmpty || $0.shell.isRunning }.count
-            + CantripHomeStore.shared.runner.jobs.count
+        manager.sessions.filter(\.holdsRestart).count + CantripHomeStore.shared.runner.jobs.count
     }
 
     /// A finished run's notification (shown when it isn't on screen).
