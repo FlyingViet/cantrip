@@ -348,6 +348,11 @@ final class ChatSession: ObservableObject {
     private var routingRevision = 0
     private var injectionTask: Task<Void, Never>?
     private var pendingInjections: Set<UUID> = []
+    /// Tool steps `dropWaitNoticesRead` already checked, by activity ID: the UTF-8 sizes of what
+    /// the step ran (a step's command only grows while it streams in) and the waits it was checked
+    /// against. A running command sends many updates with the same command, so only new steps,
+    /// changed commands or new notices need another look.
+    private var waitReadChecks: [String: (input: Int?, command: Int?, waits: Set<UUID>)] = [:]
     /// Queued handoffs already offered to the turn during this pause (`deliverQueuedAtPause`); a
     /// new pause clears it, so one the backend refused is tried again then, not in a loop.
     private var pauseDeliveryAttempted: Set<UUID> = []
@@ -1397,17 +1402,43 @@ final class ChatSession: ObservableObject {
 
     /// Rule 3: drops queued notices whose result this tool step reads.
     private func dropWaitNoticesRead(by activity: ToolActivity) {
-        guard queued.contains(where: { $0.waitNotice != nil }) else { return }
-        func texts(_ activity: ToolActivity) -> [String] {
-            [activity.input, activity.terminalCommand].compactMap { $0?.lowercased() } + activity.children.flatMap(texts)
+        let notices = queued.filter { $0.waitNotice != nil && !pendingInjections.contains($0.id) }
+        guard !notices.isEmpty else {
+            waitReadChecks.removeAll()
+            return
         }
-        let steps = texts(activity)
+        let waits = Set(notices.compactMap { $0.waitNotice?.waitID })
+        var steps: [String] = []
+        func collect(_ activity: ToolActivity) {
+            let input = activity.input?.utf8.count, command = activity.terminalCommand?.utf8.count
+            if let checked = waitReadChecks[activity.id], checked.input == input, checked.command == command,
+               checked.waits.isSuperset(of: waits) {
+                // Already checked against every queued notice.
+            } else {
+                steps += [activity.input, activity.terminalCommand].compactMap { $0?.lowercased() }
+                waitReadChecks[activity.id] = (input, command, waits)
+            }
+            activity.children.forEach(collect)
+        }
+        collect(activity)
         guard !steps.isEmpty else { return }
-        for item in queued where !pendingInjections.contains(item.id) {
+        for item in notices {
             guard let notice = item.waitNotice,
-                  notice.readMarkers.contains(where: { marker in steps.contains { $0.contains(marker) } }) else { continue }
+                  notice.readMarkers.contains(where: { marker in steps.contains { Self.contains($0, marker) } }) else { continue }
             removeQueued(item)
             Log.write("queue: dropped the notice for wait \(notice.waitID.uuidString.prefix(8)): the running turn read its result")
+        }
+    }
+
+    /// Whether `text` holds `marker`, comparing UTF-8 bytes: a tool step's command can be long,
+    /// and the generic `String.contains` walks it character by character for every offset.
+    private static func contains(_ text: String, _ marker: String) -> Bool {
+        var text = text, marker = marker
+        return text.withUTF8 { haystack in
+            marker.withUTF8 { needle in
+                !needle.isEmpty && haystack.count >= needle.count
+                    && memmem(haystack.baseAddress, haystack.count, needle.baseAddress, needle.count) != nil
+            }
         }
     }
 

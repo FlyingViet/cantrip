@@ -377,7 +377,34 @@ extension SessionTabTests {
         try await waitForJournalTest { notices().count == 2 && tab.deliveryStatus?.hasPrefix(refused) == true }
         precondition(Array(texts().prefix(3)) == [lookalike, handoff, step], "\(texts())")
 
-        // 5. The turn reads run 32's output: that notice goes; the others stay, including the two
+        // 5. A long command streams many updates while notices wait: none is read, so all stay, and
+        // the updates don't search the command again each time (each search blocked the app's
+        // main thread). A notice that queues later is still checked against the same running command.
+        let bake = ended("Waits for the asset bake", pid: 401)
+        let long = "python3 - <<'EOF'\n" + String(repeating: "print('étape de cuisson')  # padding\n", count: 30_000)
+            + "EOF\ncat \(bake.output)"
+        func streamLong(_ line: Int) {
+            var step = ToolActivityFactory.start(id: "long-step", toolName: "bash", arguments: ["command": long])
+            step.output = "line \(line)"
+            backend.sink?(.activity(step))
+        }
+        func longOutput() -> String? {
+            tab.messages.last { $0.activities.contains { $0.id == "long-step" } }?.activities.first { $0.id == "long-step" }?.output
+        }
+        let started = ContinuousClock.now
+        for line in 0..<150 { streamLong(line) }
+        try await waitForJournalTest(timeout: 60) { longOutput() == "line 149" }
+        let elapsed = ContinuousClock.now - started
+        precondition(elapsed < .seconds(5), "150 updates of a long command took \(elapsed)")
+        precondition(notices().count == 2, "\(notices().map(\.text))")
+        tab.receiveWaitNotice(bake.text, notice: bake.notice)
+        precondition(tab.deliveryStatus?.hasPrefix(refused) != true, tab.deliveryStatus ?? "")
+        try await waitForJournalTest { notices().count == 3 && tab.deliveryStatus?.hasPrefix(refused) == true }
+        streamLong(150)
+        try await waitForJournalTest { notices().count == 2 }
+        precondition(!notices().contains { $0.waitNotice?.waitID == bake.notice.waitID })
+
+        // 6. The turn reads run 32's output: that notice goes; the others stay, including the two
         // messages that name the same file.
         let waitsFile = (second32.output as NSString).lastPathComponent
         backend.sink?(.activity(ToolActivityFactory.start(
@@ -386,7 +413,7 @@ extension SessionTabTests {
         precondition(notices()[0].waitNotice?.waitID == shaders.notice.waitID)
         precondition(texts() == [lookalike, handoff, step, shaders.text], "\(texts())")
 
-        // 6. The turn ends: the unread notice and every other queued message run after it; no
+        // 7. The turn ends: the unread notice and every other queued message run after it; no
         // notice the turn took or read starts a turn.
         backend.acceptsMessages = true
         backend.finish("The trace is running again.")
@@ -398,7 +425,7 @@ extension SessionTabTests {
         }
         let later = backend.prompts.dropFirst().joined(separator: "\n")
         for text in [shaders.text, lookalike, handoff, step] { precondition(later.contains(text), "still delivered: \(text.prefix(60))") }
-        for text in [run31.text, trace.text, first32.text, second32.text] {
+        for text in [run31.text, trace.text, first32.text, second32.text, bake.text] {
             precondition(!later.contains(text), "handled, so no turn of its own: \(text.prefix(60))")
         }
         print("Waiter notices during a turn passed")
