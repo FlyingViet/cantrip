@@ -22,6 +22,8 @@ final class RunJournal {
         case cancelled
         case result
         case conversationReset = "conversation_reset"
+        /// Events between a failed write and the journal's recovery were lost (`recover`).
+        case historyGap = "history_gap"
     }
 
     enum Mode: String, Codable {
@@ -178,6 +180,8 @@ final class RunJournal {
         var launchResumes = 0
         /// The run failed and was waiting for Continue (not cut off by Cantrip exiting).
         var stoppedOnFailure = false
+        /// Why some of this run's events are missing (a write failed and the journal recovered later).
+        var missingHistory: String? = nil
 
         var hasProgress: Bool {
             messages.contains {
@@ -226,14 +230,17 @@ final class RunJournal {
     private var nextCompactionSize: UInt64 = 0
     private var compactionScheduled = false
     private let synchronize: (FileHandle) throws -> Void
+    private let writeData: (FileHandle, Data) throws -> Void
 
     init(sessionID: UUID, directory: URL = RunJournal.defaultDirectory,
          compactionThreshold: UInt64 = RunJournal.defaultCompactionThreshold,
-         synchronize: @escaping (FileHandle) throws -> Void = { try $0.synchronize() }) throws {
+         synchronize: @escaping (FileHandle) throws -> Void = { try $0.synchronize() },
+         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }) throws {
         self.sessionID = sessionID
         fileURL = directory.appendingPathComponent("\(sessionID.uuidString).jsonl")
         self.compactionThreshold = compactionThreshold
         self.synchronize = synchronize
+        self.writeData = writeData
         try Self.writer.sync {
             try open(directory: directory)
             Self.openJournals.removeAll { $0.value == nil }
@@ -538,7 +545,7 @@ final class RunJournal {
         // Secret values a command or model printed never reach the journal (names stay).
         var data = SecretRedaction.redact(try Self.encoder.encode(stamped))
         data.append(0x0A)
-        try handle.write(contentsOf: data)
+        try writeData(handle, data)
         needsSynchronization = true
         nextSequence += 1
         let now = DispatchTime.now().uptimeNanoseconds
@@ -567,6 +574,51 @@ final class RunJournal {
             try synchronize(handle)
             needsSynchronization = false
             lastSynchronization = DispatchTime.now().uptimeNanoseconds
+        } catch {
+            failure = error
+            throw error
+        }
+    }
+
+    /// Whether a write or sync has failed; every later write fails too until `recover` succeeds.
+    var hasFailed: Bool { Self.writer.sync { failure != nil } }
+
+    /// After a failed write (the disk was full, say), reopens the journal and appends `events`, given
+    /// what replay restores from the file as it is now: a partial record a failed write left behind is
+    /// cut off first. The failure clears only once every event is written and synced; otherwise it
+    /// stays, with the new error. Nothing happens to a journal that hasn't failed.
+    func recover(_ events: @escaping (RecoveryState?) -> [Event],
+                 completion: @escaping (Result<Bool, Error>) -> Void) {
+        Self.writer.async {
+            completion(Result { try self.recoverOnWriter(events) })
+        }
+    }
+
+    private func recoverOnWriter(_ events: (RecoveryState?) -> [Event]) throws -> Bool {
+        guard let previous = failure else { return false }
+        try? handle?.close()
+        handle = nil
+        do {
+            if !FileManager.default.fileExists(atPath: fileURL.path) {
+                guard FileManager.default.createFile(atPath: fileURL.path, contents: nil,
+                                                     attributes: [.posixPermissions: 0o600]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+            }
+            let loaded = Self.load(from: fileURL)
+            let reopened = try FileHandle(forWritingTo: fileURL)
+            if loaded.size > loaded.completeBytes { try reopened.truncate(atOffset: loaded.completeBytes) }
+            try reopened.seekToEnd()
+            handle = reopened
+            nextSequence = max(nextSequence, loaded.maxSequence + 1)
+            failure = nil
+            for event in events(Self.recoveryState(from: loaded.events)) {
+                try writeRecord(event, durable: false)
+            }
+            needsSynchronization = true
+            try flushOnWriter()
+            NSLog("run-journal: recovered after a failed write (code %ld)", (previous as NSError).code)
+            return true
         } catch {
             failure = error
             throw error
@@ -788,6 +840,8 @@ final class RunJournal {
             case .interruption:
                 recovered.lastInterruptionReason = event.reason
                 if event.reason != Self.exitInterruptionReason { recovered.stoppedOnFailure = true }
+            case .historyGap:
+                recovered.missingHistory = event.reason ?? "Some of this run's history wasn't saved."
             default:
                 break
             }

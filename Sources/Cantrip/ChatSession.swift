@@ -553,11 +553,13 @@ final class ChatSession: ObservableObject {
                 cancelInputs()
                 deleteTranscript()   // scrub anything already written
                 journalError = nil
+                journalRetryTask?.cancel()
                 Log.write("session \(id.uuidString.prefix(8)): private mode ON")
             } else {
                 do {
                     journal = try makeJournal(id)
                     journalError = nil
+                    journalRetryTask?.cancel()
                 } catch {
                     reportJournalFailure(error)
                 }
@@ -985,9 +987,156 @@ final class ChatSession: ObservableObject {
     private func reportJournalFailure(_ error: Error) {
         guard journalError == nil else { return }
         Log.write("run-journal: write failed code=\((error as NSError).code)")
-        let message = "Run history could not be saved on the Mac. Recovery may be incomplete; queued work will not start automatically."
+        let message = "Run history could not be saved on the Mac. Recovery may be incomplete; queued work waits until it can be saved again."
         journalError = message
-        messages.append(ChatMessage(role: .error, text: message))
+        journalFailedAt = Date()
+        let notice = ChatMessage(role: .error, text: message)
+        journalErrorMessageID = notice.id
+        messages.append(notice)
+        scheduleJournalRetry(attempt: 0)
+    }
+
+    // MARK: - Run history recovery
+
+    /// Waits between attempts to save run history again after a write failed (a full disk usually
+    /// frees up within minutes); the last one repeats.
+    static var journalRetryDelays: [TimeInterval] = [30, 60, 120, 300]
+    private var journalRetryTask: Task<Void, Never>?
+    private var journalFailedAt: Date?
+    private var journalErrorMessageID: UUID?
+
+    private func scheduleJournalRetry(attempt: Int) {
+        journalRetryTask?.cancel()
+        let delays = Self.journalRetryDelays
+        let delay = delays.isEmpty ? 300 : delays[min(attempt, delays.count - 1)]
+        journalRetryTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(max(delay, 0.01) * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            await self?.retryJournal(attempt: attempt)
+        }
+    }
+
+    /// Tries to save run history again: the journal is reopened (or made again) and brought up to
+    /// date with what replay needs, since the events written while it failed are lost: a note that
+    /// history is missing, the end of a run that finished meanwhile, the current run's messages and
+    /// steps as they are now, and the queue. Once that's saved the tab works normally again and its
+    /// queue continues; otherwise it tries again later.
+    private func retryJournal(attempt: Int) async {
+        guard journalError != nil, !isPrivate, privateStorageError == nil else { return }
+        let journal: RunJournal
+        if let current = self.journal {
+            journal = current
+        } else {
+            do { journal = try makeJournal(id) } catch {
+                Log.write("run-journal: still can't be opened (code \((error as NSError).code)); retrying later")
+                return scheduleJournalRetry(attempt: attempt + 1)
+            }
+            self.journal = journal
+        }
+        let resync = journalResyncEvents()
+        let result: Result<Bool, Error> = await withCheckedContinuation { continuation in
+            journal.recover(resync) { continuation.resume(returning: $0) }
+        }
+        guard self.journal === journal, journalError != nil, !isPrivate else { return }
+        switch result {
+        case .failure(let error):
+            Log.write("run-journal: still can't be saved (code \((error as NSError).code)); retrying later")
+            scheduleJournalRetry(attempt: attempt + 1)
+        case .success:
+            journalRecovered()
+        }
+    }
+
+    /// What the journal needs, written right after it recovers (`retryJournal`).
+    private func journalResyncEvents() -> (RunJournal.RecoveryState?) -> [RunJournal.Event] {
+        let sessionID = id
+        let runID = currentRunID
+        let since = journalFailedAt.map { Self.clockTime($0) } ?? "earlier"
+        let gapReason = "Run history couldn't be saved on the Mac from \(since) to \(Self.clockTime(Date())), so events "
+            + "from that time are missing here; the conversation has the messages."
+        var start: RunJournal.Event?
+        var runEvents: [RunJournal.Event] = []
+        if let runID {
+            var event = RunJournal.Event(sessionID: sessionID, runID: runID, kind: .turnStarted)
+            event.prompt = currentRunPrompt ?? ""
+            event.mode = currentRunMode ?? .single
+            event.backend = currentRunBackend?.rawValue
+            event.backends = currentRunBackend.map { [$0.rawValue] } ?? []
+            event.workdir = workdir
+            event.includesAmbientContext = currentRunIncludesAmbientContext
+            start = event
+            for message in messages where message.runID == runID {
+                var started = RunJournal.Event(sessionID: sessionID, runID: runID, kind: .messageStarted)
+                started.messageID = message.id
+                started.role = message.role.rawValue
+                started.text = message.text
+                started.author = message.author
+                started.threadID = message.threadID
+                runEvents.append(started)
+                for activity in message.activities {
+                    var step = RunJournal.Event(sessionID: sessionID, runID: runID, kind: .toolActivity)
+                    step.messageID = message.id
+                    step.activity = journalActivity(activity)
+                    runEvents.append(step)
+                }
+            }
+            if interruptionAwaitsResume {
+                var stopped = RunJournal.Event(sessionID: sessionID, runID: runID, kind: .interruption)
+                stopped.attemptNumber = currentAttempt
+                stopped.reason = "The run stopped on an error and waits for Continue."
+                runEvents.append(stopped)
+            }
+        }
+        let queueRunID = runID ?? lastJournalRunID ?? UUID()
+        let queueEvents = [RunJournal.Event(sessionID: sessionID, runID: queueRunID, kind: .queueCleared)]
+            + queued.map { item in
+                var added = RunJournal.Event(sessionID: sessionID, runID: queueRunID, kind: .queueAdded)
+                added.queueItem = RunJournal.QueueItem(id: item.id, text: item.text,
+                                                       includesAmbientContext: item.includesAmbientContext,
+                                                       waitNotice: item.waitNotice)
+                return added
+            }
+        return { state in
+            var events: [RunJournal.Event] = []
+            // A run the journal still shows as running ended while it couldn't be saved.
+            if let stale = state?.activeRun, stale.id != runID {
+                var ended = RunJournal.Event(sessionID: sessionID, runID: stale.id, kind: .result)
+                ended.status = "unknown"
+                ended.reason = "Ended while run history couldn't be saved; the conversation shows how."
+                events.append(ended)
+            }
+            if let start, state?.activeRun?.id != runID { events.append(start) }
+            var gap = RunJournal.Event(sessionID: sessionID, runID: runID ?? state?.activeRun?.id ?? queueRunID,
+                                       kind: .historyGap)
+            gap.reason = gapReason
+            events.append(gap)
+            return events + runEvents + queueEvents
+        }
+    }
+
+    private func journalRecovered() {
+        let message = journalError
+        journalError = nil
+        journalRetryTask = nil
+        // Later updates of a step are written in full first, then as changes (`journalRecord`).
+        journaledChildren.removeAll()
+        let since = journalFailedAt.map { Self.clockTime($0) } ?? "earlier"
+        journalFailedAt = nil
+        Log.write("run-journal: saving again (failed since \(since)); \(queued.count) queued, run \(currentRunID == nil ? "none" : "in progress")")
+        if let index = messages.firstIndex(where: { $0.id == journalErrorMessageID }) {
+            messages[index].text = "Run history couldn't be saved on the Mac from \(since) to \(Self.clockTime(Date())). "
+                + "It's saving again; steps from that time are missing from the run history, but the conversation has them."
+            persistTranscript()
+        }
+        journalErrorMessageID = nil
+        if deliveryStatus == message { deliveryStatus = nil }
+        if !isStreaming { drainQueue() }
+    }
+
+    private static func clockTime(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = Calendar.current.isDateInToday(date) ? "h:mm a" : "MMM d, h:mm a"
+        return formatter.string(from: date)
     }
 
     func flushJournal() async throws {
@@ -1759,8 +1908,15 @@ final class ChatSession: ObservableObject {
         for recovered in run.messages {
             let activities = recovered.activities.map(restoredActivity)
             if let index = messages.firstIndex(where: { $0.id == recovered.id }) {
-                messages[index].text = recovered.text
-                messages[index].activities = activities
+                // The saved conversation is newer when it carries on from the journal's text: the
+                // journal stopped saving (a full disk) while the conversation didn't.
+                let saved = messages[index]
+                let transcriptIsNewer = saved.text.count > recovered.text.count && saved.text.hasPrefix(recovered.text)
+                    && Set(activities.map(\.id)).isSubset(of: saved.activities.map(\.id))
+                if !transcriptIsNewer {
+                    messages[index].text = recovered.text
+                    messages[index].activities = activities
+                }
                 messages[index].author = recovered.author
                 messages[index].runID = run.id
                 messages[index].threadID = messages[index].threadID ?? recovered.threadID
@@ -1780,7 +1936,10 @@ final class ChatSession: ObservableObject {
             messages.append(ChatMessage(role: .user, text: run.prompt, runID: run.id))
         }
 
-        let interruptionMessage = "Run interrupted when Cantrip exited. Its partial output, completed steps, and queue were restored."
+        var interruptionMessage = "Run interrupted when Cantrip exited. Its partial output, completed steps, and queue were restored."
+        if let missing = run.missingHistory {
+            interruptionMessage += " " + missing + " Check what already happened before repeating anything."
+        }
         for message in messages where message.runID == run.id {
             for activity in message.activities {
                 recordActivity(activity, messageID: message.id)

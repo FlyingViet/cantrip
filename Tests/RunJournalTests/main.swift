@@ -625,6 +625,91 @@ do {
     fputs("FAIL: unexpected error in journal growth: \(error)\n", stderr)
 }
 
+// Out of space: a write that fails (code 640) leaves a partial record and fails every later write;
+// recovery while the disk is still full fails too; once there's space, recovery cuts off the partial
+// record, writes what the caller says replay needs (given the file's state) and the journal works again.
+do {
+    let sessionID = UUID()
+    let runID = UUID()
+    let reply = UUID()
+    final class Disk: @unchecked Sendable { var full = false; var partial = false }
+    let disk = Disk()
+    let journal = try RunJournal(sessionID: sessionID, directory: directory, writeData: { handle, data in
+        if disk.full {
+            if disk.partial {
+                disk.partial = false
+                try handle.write(contentsOf: data.prefix(data.count / 2))
+            }
+            throw CocoaError(.fileWriteOutOfSpace)
+        }
+        try handle.write(contentsOf: data)
+    })
+    func event(_ kind: RunJournal.EventKind, _ edit: (inout RunJournal.Event) -> Void = { _ in }) -> RunJournal.Event {
+        var event = RunJournal.Event(sessionID: sessionID, runID: runID, kind: kind)
+        edit(&event)
+        return event
+    }
+    func recover(_ events: @escaping (RunJournal.RecoveryState?) -> [RunJournal.Event]) -> Result<Bool, Error> {
+        let done = DispatchSemaphore(value: 0)
+        var result: Result<Bool, Error> = .success(false)
+        journal.recover(events) { result = $0; done.signal() }
+        done.wait()
+        return result
+    }
+    let first = RunJournal.QueueItem(id: UUID(), text: "Then write the report", includesAmbientContext: false)
+    let second = RunJournal.QueueItem(id: UUID(), text: "And archive the traces", includesAmbientContext: false)
+    try journal.append(event(.turnStarted) { $0.prompt = "Port the game" })
+    try journal.append(event(.messageStarted) { $0.messageID = reply; $0.role = "assistant"; $0.text = "Working" })
+    try journal.append(event(.queueAdded) { $0.queueItem = first })
+
+    disk.full = true
+    disk.partial = true
+    var code = 0
+    do { try journal.append(event(.output) { $0.messageID = reply; $0.text = " and more" }) }
+    catch { code = (error as NSError).code }
+    expect(code == 640 && journal.hasFailed, "an out-of-space write fails the journal (code \(code))")
+    expect((try? Data(contentsOf: journal.fileURL))?.last != 0x0A, "the failed write left a partial record")
+    disk.full = false
+    var sticky = false
+    do { try journal.append(event(.queueAdded) { $0.queueItem = second }) } catch { sticky = true }
+    expect(sticky, "later writes fail until the journal recovers, even with space again")
+    disk.full = true
+    if case .success = recover({ _ in [event(.historyGap) { $0.reason = "too early" }] }) {
+        expect(false, "recovery while the disk is still full fails")
+    }
+    expect(journal.hasFailed, "it stays failed")
+
+    disk.full = false
+    var seen: RunJournal.RecoveryState?
+    let gap = "Run history couldn't be saved from 2:56 AM to 2:58 AM."
+    let recovered = recover { state in
+        seen = state
+        return [event(.historyGap) { $0.reason = gap },
+                event(.messageStarted) { $0.messageID = reply; $0.role = "assistant"; $0.text = "Working and done" },
+                event(.queueCleared),
+                event(.queueAdded) { $0.queueItem = first },
+                event(.queueAdded) { $0.queueItem = second }]
+    }
+    expect((try? recovered.get()) == true && !journal.hasFailed, "recovery succeeds once there's space")
+    expect(seen?.activeRun?.id == runID && seen?.queued == [first], "it was given the file's state")
+    let data = (try? Data(contentsOf: journal.fileURL)) ?? Data()
+    let lines = data.split(separator: 0x0A)
+    let events = RunJournal.loadEvents(from: journal.fileURL)
+    expect(data.last == 0x0A && events.count == lines.count && events.count == 8, "the partial record is gone: \(events.count) of \(lines.count)")
+    expect(events.map(\.sequence) == Array(1...8), "sequence numbers continue: \(events.map(\.sequence))")
+    let state = journal.recoveryState()
+    expect(state?.activeRun?.missingHistory == gap, "replay is told history is missing")
+    expect(state?.activeRun?.messages.first?.text == "Working and done" && state?.queued == [first, second],
+           "replay gets the current text and queue")
+    try journal.append(event(.output) { $0.messageID = reply; $0.text = "!" })
+    expect(journal.recoveryState()?.activeRun?.messages.first?.text == "Working and done!", "writes continue")
+    expect((try? recover({ _ in [event(.historyGap)] }).get()) == false, "a healthy journal ignores recover")
+    expect(RunJournal.loadEvents(from: journal.fileURL).count == 9, "and writes nothing")
+} catch {
+    failures += 1
+    fputs("FAIL: unexpected error in out-of-space recovery: \(error)\n", stderr)
+}
+
 if failures == 0 {
     print("Run journal tests passed")
 } else {

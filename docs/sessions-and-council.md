@@ -646,6 +646,22 @@ Write/encoding/synchronization errors stop further writes to that journal,
 surface a visible run-history error, suppress success notification and automatic
 queue advancement, and make affected Remote mutations report uncertainty rather
 than success. The CLI also waits for durable terminal events before `done`.
+
+Such a failure is usually a full disk, so Cantrip tries to save again after 30 s,
+1, 2 and then every 5 minutes. A retry reopens the journal, cuts off any record a
+failed write left half-written, and writes what replay needs, since the events from
+the failure onward are lost:
+
+- a `history_gap` note, so a run restored later says some of its history is
+  missing;
+- the end of a run that finished in the meantime;
+- the current run's messages and steps as they are now;
+- the queue.
+
+Once that's saved, the error message changes to say when history stopped and
+resumed, and the queue continues. If Cantrip restarts before then, a restored
+message keeps the saved conversation's text when it carries on from the journal's,
+because the conversation kept saving while the journal didn't.
 Unacknowledged output still queued in memory can be lost in a crash; replay
 retains complete records and repairs a truncated tail before appending again.
 Normal exit drains pending journal writes. Opening/restoring journals and
