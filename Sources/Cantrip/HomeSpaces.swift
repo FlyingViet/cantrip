@@ -909,17 +909,30 @@ final class HomeSpaces {
     "initialState":{},"data":{"src":SOURCE},"actions":[{"id":"slug","kind":"ask|runTask|open|refresh",
     "label":"Button label","prompt":"...","taskID":"...","url":"..."}],
     "refresh":{"everyMinutes":30,"afterTasks":["task UUID"]}}
-    Spaces run inside an offline sandboxed WebView with Cantrip's built-in iOS kit already loaded \
-    (classes: .stack, .row, .card, .btn, .btn-primary, .pill, .input, .list, .muted, .kpi; CSS vars \
-    --bg, --surface, --text, --muted, --accent, --border, --radius) and `window.cantrip`:
+    Spaces run inside an offline sandboxed WebView with Cantrip's built-in iOS & iPhone Duo kit already loaded \
+    (classes: .stack, .row, .between, .grid, .duo-split, .duo-split.sidebar, .stage, .table-wrap, .card, \
+    .btn, .btn-primary, .pill, .input, .list, .muted, .kpi; CSS vars --bg, --surface, --text, --muted, \
+    --accent, --border, --radius, --viewport-w, --viewport-h, --fold-w, --fold-h, --pane-a-size, --pane-b-size) \
+    and `window.cantrip`:
     - `cantrip.state.get()` returns the persistent JSON state; `cantrip.state.set(patch)` merges keys \
     and saves them on the Mac; `cantrip.state.replace(obj)` replaces all state; `cantrip.state.onChange(fn)` \
     runs when background updates arrive.
     - `cantrip.data.get(name)` returns `{rows, root, fetchedAt, error}` for a declared `data` source; \
     `cantrip.data.refresh()` refreshes tool sources.
+    - `cantrip.viewport.get()` returns `{width, height, device, posture, orientation, layout, isDuo, \
+    isFolded, isUnfolded, fold, safeArea}` and `cantrip.viewport.onChange(fn)` fires live on fold/unfold/rotate; \
+    `<html>` also mirrors `data-device`, `data-posture` (`compact|folded|unfolded|book|tabletop`), \
+    `data-orientation`, and `data-layout` (`single|wide|split-horizontal|split-vertical`).
     - `cantrip.action.run(id, input?)` asks the user to confirm a declared action natively before it runs.
     - `cantrip.chat.ask(prompt)` opens a confirmation to message Familiar with a prompt.
     - `cantrip.haptics.impact('light'|'medium'|'heavy')` and `cantrip.toast(msg)`.
+    Auto-scaling & iPhone Duo layout rules: Familiar runs on standard iPhones AND iPhone Duo (folded outer \
+    screen ~382 px wide beside the vertical rail, unfolded inner screen ~867×669 px landscape or ~605×951 px \
+    upright, plus bent book and tabletop poses). NEVER hardcode fixed pixel widths that overflow narrow screens; \
+    always use fluid widths (`100%`, `fr`, `clamp()`, `min(..., 100%)`), `.grid` for cards, `.duo-split` for \
+    two-pane tools (automatically stacks when folded, widens side-by-side when unfolded, and splits cleanly \
+    around the physical hinge crease in book/tabletop poses), `.stage` for full-viewport tools/games, and \
+    `.table-wrap` around wide tables.
     No external network requests or CDN links work inside Spaces (strict offline CSP): write clean \
     self-contained vanilla HTML/CSS/JS. Edit a Space by sending its `id` with updated fields (the phone \
     hot-reloads in place); update only state with `{"id":"…","statePatch":{…}}`; pin with \

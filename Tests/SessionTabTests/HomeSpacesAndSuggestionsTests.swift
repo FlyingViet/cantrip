@@ -262,5 +262,9 @@ extension SessionTabTests {
         // 7. Accept marks accepted and removes from active list.
         let accepted = try store.accept(allowedAgain.suggestion!.id, now: wakeAt.addingTimeInterval(300))
         try check(accepted.status == .accepted, "Accepted status persisted")
+
+        // 8. Space protocol guidance includes Duo responsive & auto-scaling rules.
+        try check(HomeSpaces.protocolGuidance.contains("cantrip.viewport"), "Space guidance documents cantrip.viewport")
+        try check(HomeSpaces.protocolGuidance.contains(".duo-split"), "Space guidance documents .duo-split")
     }
 }

@@ -148,6 +148,7 @@ struct FamiliarSettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .presentationSizing(.page)
     }
 
     private func hourLabel(_ hour: Int) -> String {

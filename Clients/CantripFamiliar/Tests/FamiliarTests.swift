@@ -1,3 +1,4 @@
+import WebKit
 import XCTest
 @testable import Hermes
 
@@ -104,13 +105,209 @@ final class FamiliarTests: XCTestCase {
     @MainActor
     func testFamiliarStoreSpacePromptAndToastLifecycle() {
         let store = FamiliarStore()
+        XCTAssertEqual(FamiliarTab.allCases.first, .chat)
+        XCTAssertEqual(store.selectedTab, .chat)
+
         store.requestNewSpace(description: "a daily water tracker")
         XCTAssertEqual(store.selectedTab, .chat)
         XCTAssertNil(store.activeSpaceID)
         XCTAssertTrue(store.pendingChatPrompt?.contains("cantrip-space") == true)
         XCTAssertTrue(store.pendingChatPrompt?.contains("daily water tracker") == true)
+        XCTAssertTrue(store.pendingChatPrompt?.contains("iPhone Duo") == true)
 
         store.showToast("Saved")
         XCTAssertEqual(store.toastMessage, "Saved")
+    }
+
+    func testDuoLayoutMetricsAcrossPoses() {
+        let regularPhone = ChatDisplayTraits()
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: regularPhone, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: regularPhone))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: regularPhone, horizontalSizeClass: .compact, isPad: false))
+
+        let foldedDuo = ChatDisplayTraits(hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false)
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: foldedDuo, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: foldedDuo))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: foldedDuo, horizontalSizeClass: .compact, isPad: false))
+
+        let unfoldedLandscape = ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: unfoldedLandscape, horizontalSizeClass: .regular, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedLandscape, horizontalSizeClass: .regular, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 867))
+
+        let unfoldedUpright = ChatDisplayTraits(hasVerticalBar: false, isLandscape: false, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
+        XCTAssertTrue(unfoldedUpright.usesAppRail)
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedUpright, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 605))
+
+        // Cold-launching a remembered Duo upright before onHingeChange fires should still show the app rail.
+        let coldUpright = FamiliarDuoLayoutMetrics.effectiveTraits(
+            displayTraits: ChatDisplayTraits(),
+            hingeStatus: .unknown,
+            windowSize: CGSize(width: 669, height: 951),
+            isPad: false
+        )
+        XCTAssertTrue(coldUpright.isUnfoldedDuo)
+        XCTAssertTrue(coldUpright.usesAppRail)
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: coldUpright, horizontalSizeClass: .compact, isPad: false))
+    }
+
+    func testSpaceViewportResolutionAcrossDuoPostures() {
+        let foldedTraits = ChatDisplayTraits(hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false)
+        let folded = FamiliarSpaceViewport.resolve(
+            size: CGSize(width: 382, height: 678),
+            traits: foldedTraits,
+            hinge: .closed
+        )
+        XCTAssertEqual(folded.device, "duo")
+        XCTAssertEqual(folded.posture, .folded)
+        XCTAssertEqual(folded.layoutMode, "single")
+        XCTAssertEqual(folded.orientation, "portrait")
+
+        let unfoldedTraits = ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
+        let unfolded = FamiliarSpaceViewport.resolve(
+            size: CGSize(width: 867, height: 669),
+            traits: unfoldedTraits,
+            hinge: .open
+        )
+        XCTAssertEqual(unfolded.posture, .unfolded)
+        XCTAssertEqual(unfolded.layoutMode, "wide")
+
+        let book = FamiliarSpaceViewport.resolve(
+            size: CGSize(width: 867, height: 669),
+            traits: unfoldedTraits,
+            hinge: .partial,
+            foldRect: CGRect(x: 420, y: 0, width: 28, height: 669)
+        )
+        XCTAssertEqual(book.posture, .book)
+        XCTAssertEqual(book.layoutMode, "split-horizontal")
+        XCTAssertEqual(book.foldAxis, "vertical")
+        XCTAssertEqual(book.paneASize, 420)
+        XCTAssertEqual(book.paneBSize, 419)
+
+        let uprightTraits = ChatDisplayTraits(hasVerticalBar: false, isLandscape: false, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
+        let tabletop = FamiliarSpaceViewport.resolve(
+            size: CGSize(width: 605, height: 951),
+            traits: uprightTraits,
+            hinge: .partial,
+            foldRect: CGRect(x: 0, y: 460, width: 605, height: 28)
+        )
+        XCTAssertEqual(tabletop.posture, .tabletop)
+        XCTAssertEqual(tabletop.layoutMode, "split-vertical")
+        XCTAssertEqual(tabletop.foldAxis, "horizontal")
+        XCTAssertEqual(tabletop.paneASize, 460)
+        XCTAssertEqual(tabletop.paneBSize, 463)
+    }
+
+    @MainActor
+    func testSpaceWebViewAutoScalesOverflowOnFoldedDuoAndRestoresWhenUnfolded() async throws {
+        let summary = CantripSpaceSummary(
+            id: "22222222-2222-4222-8222-222222222222",
+            name: "Wide Board",
+            accent: "#4C9DFF",
+            bundleRevision: "r1",
+            stateRevision: "s1"
+        )
+        let detail = CantripSpaceDetail(
+            space: summary,
+            bundle: .init(
+                html: """
+                <div id="wide-box" style="width:640px;height:80px;">Wide fixed widget</div>
+                <table id="wide-table" style="white-space:nowrap;"><tr><td>2026-12-05</td><td>SFO-NRT</td><td>Confirmed</td><td>$1,240.00</td><td>Gate-G14</td><td>Seat-12A</td></tr></table>
+                """,
+                css: "",
+                js: "",
+                revision: "r1"
+            ),
+            state: [:],
+            stateRevision: "s1",
+            data: [:],
+            actions: [],
+            refreshAfter: 15
+        )
+        let foldedViewport = FamiliarSpaceViewport.resolve(
+            size: CGSize(width: 382, height: 600),
+            traits: ChatDisplayTraits(hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false),
+            hinge: .closed
+        )
+        let html = FamiliarSpaceKit.buildHTML(detail: detail, viewport: foldedViewport)
+        XCTAssertTrue(html.contains("-webkit-text-size-adjust: 100%"))
+        XCTAssertTrue(html.contains(".duo-split"))
+        XCTAssertTrue(html.contains("data-posture=\"folded\""))
+
+        let handler = FamiliarSpaceSchemeHandler(token: "testduo", html: html)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(handler, forURLScheme: FamiliarSpaceKit.scheme)
+
+        let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 382, height: 600), configuration: config)
+        let loaded = expectation(description: "Space loaded")
+        final class NavDelegate: NSObject, WKNavigationDelegate {
+            let onFinish: () -> Void
+            init(onFinish: @escaping () -> Void) { self.onFinish = onFinish }
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { onFinish() }
+        }
+        let nav = NavDelegate { loaded.fulfill() }
+        webView.navigationDelegate = nav
+        webView.load(URLRequest(url: handler.entryURL))
+        await fulfillment(of: [loaded], timeout: 10)
+
+        // Trigger auto-fit synchronously and verify folded Duo fits with zero overflow.
+        let foldedMetrics = try await webView.evaluateJavaScript("""
+        (function() {
+          window.__cantripAutoFit();
+          const t = document.getElementById("wide-table");
+          return {
+            posture: cantrip.viewport.get().posture,
+            layout: document.documentElement.dataset.layout,
+            zoom: document.body.style.zoom || "",
+            wrapped: !!(t && t.parentElement && t.parentElement.classList.contains("table-wrap")),
+            scrollWidth: Math.round(document.documentElement.scrollWidth),
+            innerWidth: Math.round(window.innerWidth)
+          };
+        })()
+        """) as? [String: Any]
+        XCTAssertEqual(foldedMetrics?["posture"] as? String, "folded")
+        XCTAssertEqual(foldedMetrics?["layout"] as? String, "single")
+        XCTAssertEqual(foldedMetrics?["wrapped"] as? Bool, true)
+        XCTAssertFalse((foldedMetrics?["zoom"] as? String ?? "").isEmpty, "Fixed 640px widget should auto-scale down on 382px folded Duo")
+        if let sw = foldedMetrics?["scrollWidth"] as? Int, let iw = foldedMetrics?["innerWidth"] as? Int {
+            XCTAssertLessThanOrEqual(sw, iw + 2, "Auto-scaled folded Space must not horizontally overflow")
+        } else {
+            XCTFail("Expected scrollWidth and innerWidth metrics")
+        }
+
+        // Resize to unfolded Duo landscape (867x669) and verify zoom resets cleanly to native 100%.
+        webView.frame = CGRect(x: 0, y: 0, width: 867, height: 669)
+        let unfoldedViewport = FamiliarSpaceViewport.resolve(
+            size: CGSize(width: 867, height: 669),
+            traits: ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true),
+            hinge: .open
+        )
+        let vpJSON = FamiliarSpaceKit.encodeJSONObject(unfoldedViewport.jsonDictionary)
+        let unfoldedMetrics = try await webView.evaluateJavaScript("""
+        (function() {
+          window.__cantripReceiveViewport(\(vpJSON));
+          window.__cantripAutoFit();
+          return {
+            posture: cantrip.viewport.get().posture,
+            layout: document.documentElement.dataset.layout,
+            zoom: document.body.style.zoom || ""
+          };
+        })()
+        """) as? [String: Any]
+        XCTAssertEqual(unfoldedMetrics?["posture"] as? String, "unfolded")
+        XCTAssertEqual(unfoldedMetrics?["layout"] as? String, "wide")
+        XCTAssertEqual(unfoldedMetrics?["zoom"] as? String, "", "Unfolded Duo should restore native 100% scale")
+
+        // Verify a wide scrollable table inside a .duo-split card does not shrink body zoom on unfolded Duo.
+        let cardTableZoom = try await webView.evaluateJavaScript("""
+        (function() {
+          document.body.innerHTML = '<div class="duo-split sidebar"><div class="card">Left</div><div class="card"><table style="white-space:nowrap;"><tr><td>07:30</td><td>Fushimi Inari</td><td>JR Nara Line</td><td>Confirmed #482910</td><td>$140.00</td><td>Extra Column Data</td></tr></table></div></div>';
+          window.__cantripAutoFit();
+          return document.body.style.zoom || "";
+        })()
+        """) as? String
+        XCTAssertEqual(cardTableZoom, "", "Wrapped scrollable table should stay locally scrollable without shrinking page zoom")
     }
 }

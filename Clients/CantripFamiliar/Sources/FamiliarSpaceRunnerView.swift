@@ -5,19 +5,38 @@ import UIKit
 import WebKit
 
 /// Full-screen sandboxed runner for an agent-built Space, with native confirmation sheets,
-/// top-left Back navigation, live hot-reload when the agent edits the Space, and `window.cantrip` bridge.
+/// top-left Back navigation, live hot-reload when the agent edits the Space, live iPhone Duo
+/// posture/fold viewport injection, and `window.cantrip` bridge.
 struct FamiliarSpaceRunnerView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     let spaceID: String
+    @Binding var showingEditSheet: Bool
+    @Binding var showingDeleteConfirm: Bool
+
+    @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.familiarHingeStatus) private var hingeStatus
+    @Environment(\.simulatedFamiliarFold) private var simulatedFold
 
     @State private var pendingAction: PendingSpaceAction?
     @State private var pendingChatAsk: PendingChatAsk?
-    @State private var showingDeleteConfirm = false
-    @State private var showingEditSheet = false
     @State private var editRequestText = ""
     @State private var isRefreshingData = false
     @State private var bridgeEvents = SpaceBridgeCoordinator()
+
+    init(
+        store: FamiliarStore,
+        remote: CantripRemoteModel,
+        spaceID: String,
+        showingEditSheet: Binding<Bool> = .constant(false),
+        showingDeleteConfirm: Binding<Bool> = .constant(false)
+    ) {
+        self.store = store
+        self.remote = remote
+        self.spaceID = spaceID
+        _showingEditSheet = showingEditSheet
+        _showingDeleteConfirm = showingDeleteConfirm
+    }
 
     private struct PendingSpaceAction: Identifiable {
         let id = UUID()
@@ -48,7 +67,9 @@ struct FamiliarSpaceRunnerView: View {
         }
         .preferredColorScheme(.dark)
         .task(id: spaceID) {
-            await store.reloadActiveSpace(id: spaceID, silent: false)
+            if store.activeSpaceDetail?.space.id != spaceID && !store.isLoadingSpace {
+                await store.reloadActiveSpace(id: spaceID, silent: false)
+            }
         }
         .alert(
             pendingAction?.action.confirmTitle ?? "Confirm action?",
@@ -142,114 +163,132 @@ struct FamiliarSpaceRunnerView: View {
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 6) {
-                Button {
-                    editRequestText = ""
-                    showingEditSheet = true
-                } label: {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .accessibilityLabel("Edit Space with Familiar")
-                .accessibilityIdentifier("space.edit")
-
-                Menu {
+            if !displayTraits.hasDuoBar {
+                HStack(spacing: 6) {
                     Button {
-                        Task {
-                            isRefreshingData = true
-                            _ = await store.refreshActiveSpaceSources()
-                            isRefreshingData = false
+                        editRequestText = ""
+                        showingEditSheet = true
+                    } label: {
+                        Image(systemName: "wand.and.stars")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.08), in: Circle())
+                    }
+                    .accessibilityLabel("Edit Space with Familiar")
+                    .accessibilityIdentifier("space.edit")
+
+                    Menu {
+                        Button {
+                            Task {
+                                isRefreshingData = true
+                                _ = await store.refreshActiveSpaceSources()
+                                isRefreshingData = false
+                            }
+                        } label: {
+                            Label("Refresh Data", systemImage: "arrow.clockwise")
+                        }
+
+                        Button {
+                            Task { await store.togglePinSpace(id: spaceID) }
+                        } label: {
+                            Label(
+                                summary?.pinned == true ? "Unpin from Today" : "Pin to Today",
+                                systemImage: summary?.pinned == true ? "pin.slash" : "pin"
+                            )
+                        }
+
+                        Divider()
+
+                        Button(role: .destructive) {
+                            showingDeleteConfirm = true
+                        } label: {
+                            Label("Delete Space", systemImage: "trash")
                         }
                     } label: {
-                        Label("Refresh Data", systemImage: "arrow.clockwise")
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(Color.white.opacity(0.08), in: Circle())
                     }
-
-                    Button {
-                        Task { await store.togglePinSpace(id: spaceID) }
-                    } label: {
-                        Label(
-                            summary?.pinned == true ? "Unpin from Today" : "Pin to Today",
-                            systemImage: summary?.pinned == true ? "pin.slash" : "pin"
-                        )
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        showingDeleteConfirm = true
-                    } label: {
-                        Label("Delete Space", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08), in: Circle())
+                    .accessibilityLabel("Space options")
+                    .accessibilityIdentifier("space.menu")
                 }
-                .accessibilityLabel("Space options")
-                .accessibilityIdentifier("space.menu")
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 10)
+        .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
         .background(Color(red: 0.07, green: 0.078, blue: 0.115))
     }
 
     @ViewBuilder
     private var contentArea: some View {
         if let detail = store.activeSpaceDetail, detail.space.id == spaceID {
-            FamiliarSpaceWebView(
-                detail: detail,
-                bridge: bridgeEvents,
-                onStatePatch: { reqID, patch in
-                    Task {
-                        do {
-                            let resp = try await store.saveSpaceState(id: spaceID, patch: patch, replace: nil)
-                            bridgeEvents.resolve(reqID, ok: true, value: resp.state.mapValues(\.any))
-                        } catch {
-                            bridgeEvents.resolve(reqID, ok: false, value: error.localizedDescription)
+            GeometryReader { geo in
+                let isPad = UIDevice.current.userInterfaceIdiom == .pad
+                let fold = FamiliarDivisionReader.activeFold(in: geo, simulated: simulatedFold)
+                // SwiftUI already insets top/leading/trailing (including the Duo's 84 pt vertical bar),
+                // so only the bottom home-indicator inset needs to be passed into the WebView's CSS padding.
+                let webSafeArea = EdgeInsets(top: 0, leading: 0, bottom: geo.safeAreaInsets.bottom, trailing: 0)
+                let viewport = FamiliarSpaceViewport.resolve(
+                    size: geo.size,
+                    safeArea: webSafeArea,
+                    traits: displayTraits,
+                    hinge: hingeStatus,
+                    foldRect: fold,
+                    isPad: isPad
+                )
+                FamiliarSpaceWebView(
+                    detail: detail,
+                    viewport: viewport,
+                    bridge: bridgeEvents,
+                    onStatePatch: { reqID, patch in
+                        Task {
+                            do {
+                                let resp = try await store.saveSpaceState(id: spaceID, patch: patch, replace: nil)
+                                bridgeEvents.resolve(reqID, ok: true, value: resp.state.mapValues(\.any))
+                            } catch {
+                                bridgeEvents.resolve(reqID, ok: false, value: error.localizedDescription)
+                            }
                         }
-                    }
-                },
-                onStateReplace: { reqID, state in
-                    Task {
-                        do {
-                            let resp = try await store.saveSpaceState(id: spaceID, patch: nil, replace: state)
-                            bridgeEvents.resolve(reqID, ok: true, value: resp.state.mapValues(\.any))
-                        } catch {
-                            bridgeEvents.resolve(reqID, ok: false, value: error.localizedDescription)
+                    },
+                    onStateReplace: { reqID, state in
+                        Task {
+                            do {
+                                let resp = try await store.saveSpaceState(id: spaceID, patch: nil, replace: state)
+                                bridgeEvents.resolve(reqID, ok: true, value: resp.state.mapValues(\.any))
+                            } catch {
+                                bridgeEvents.resolve(reqID, ok: false, value: error.localizedDescription)
+                            }
                         }
-                    }
-                },
-                onDataRefresh: { reqID in
-                    Task {
-                        if let refreshed = await store.refreshActiveSpaceSources() {
-                            let dataMap = refreshed.data.mapValues(\.any)
-                            bridgeEvents.pushData(dataMap)
-                            bridgeEvents.resolve(reqID, ok: true, value: dataMap)
-                        } else {
-                            bridgeEvents.resolve(reqID, ok: false, value: "Could not refresh data")
+                    },
+                    onDataRefresh: { reqID in
+                        Task {
+                            if let refreshed = await store.refreshActiveSpaceSources() {
+                                let dataMap = refreshed.data.mapValues(\.any)
+                                bridgeEvents.pushData(dataMap)
+                                bridgeEvents.resolve(reqID, ok: true, value: dataMap)
+                            } else {
+                                bridgeEvents.resolve(reqID, ok: false, value: "Could not refresh data")
+                            }
                         }
+                    },
+                    onActionRequest: { reqID, actionID, input in
+                        guard let action = detail.actions.first(where: { $0.id == actionID }) else {
+                            bridgeEvents.resolve(reqID, ok: false, value: "Unknown action \(actionID)")
+                            return
+                        }
+                        pendingAction = PendingSpaceAction(action: action, input: input, requestID: reqID)
+                    },
+                    onChatAsk: { reqID, prompt in
+                        pendingChatAsk = PendingChatAsk(prompt: prompt, requestID: reqID)
+                    },
+                    onToast: { msg in
+                        store.showToast(msg)
                     }
-                },
-                onActionRequest: { reqID, actionID, input in
-                    guard let action = detail.actions.first(where: { $0.id == actionID }) else {
-                        bridgeEvents.resolve(reqID, ok: false, value: "Unknown action \(actionID)")
-                        return
-                    }
-                    pendingAction = PendingSpaceAction(action: action, input: input, requestID: reqID)
-                },
-                onChatAsk: { reqID, prompt in
-                    pendingChatAsk = PendingChatAsk(prompt: prompt, requestID: reqID)
-                },
-                onToast: { msg in
-                    store.showToast(msg)
-                }
-            )
+                )
+            }
             .ignoresSafeArea(.container, edges: .bottom)
         } else if store.isLoadingSpace {
             VStack(spacing: 12) {
@@ -384,11 +423,18 @@ final class SpaceBridgeCoordinator {
         let json = FamiliarSpaceKit.encodeJSONObject(data)
         webView.evaluateJavaScript("window.__cantripReceiveData && window.__cantripReceiveData(\(json));", completionHandler: nil)
     }
+
+    func pushViewport(_ viewport: FamiliarSpaceViewport) {
+        guard let webView else { return }
+        let json = FamiliarSpaceKit.encodeJSONObject(viewport.jsonDictionary)
+        webView.evaluateJavaScript("window.__cantripReceiveViewport && window.__cantripReceiveViewport(\(json));", completionHandler: nil)
+    }
 }
 
 #if canImport(UIKit)
 private struct FamiliarSpaceWebView: UIViewRepresentable {
     let detail: CantripSpaceDetail
+    let viewport: FamiliarSpaceViewport
     let bridge: SpaceBridgeCoordinator
     let onStatePatch: (String, [String: CantripAnyJSON]) -> Void
     let onStateReplace: (String, [String: CantripAnyJSON]) -> Void
@@ -403,7 +449,7 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         let token = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
-        let html = FamiliarSpaceKit.buildHTML(detail: detail)
+        let html = FamiliarSpaceKit.buildHTML(detail: detail, viewport: viewport)
         let handler = FamiliarSpaceSchemeHandler(token: token, html: html)
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
@@ -415,10 +461,14 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         webView.isOpaque = false
         webView.backgroundColor = UIColor(red: 0.05, green: 0.055, blue: 0.08, alpha: 1)
         webView.scrollView.backgroundColor = webView.backgroundColor
+        // Avoid WebKit adding a mismatched bottom/side safe-area band on Duo; we inject exact insets via CSS vars.
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        webView.scrollView.bouncesZoom = false
         webView.navigationDelegate = context.coordinator
         context.coordinator.schemeHandler = handler
         context.coordinator.loadedBundleRevision = detail.bundle.revision
         context.coordinator.loadedStateRevision = detail.stateRevision
+        context.coordinator.lastViewport = viewport
         bridge.webView = webView
         webView.load(URLRequest(url: handler.entryURL))
         return webView
@@ -430,15 +480,22 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         if context.coordinator.loadedBundleRevision != detail.bundle.revision {
             context.coordinator.loadedBundleRevision = detail.bundle.revision
             context.coordinator.loadedStateRevision = detail.stateRevision
-            let html = FamiliarSpaceKit.buildHTML(detail: detail)
+            context.coordinator.lastViewport = viewport
+            let html = FamiliarSpaceKit.buildHTML(detail: detail, viewport: viewport)
             context.coordinator.schemeHandler?.update(html: html)
             if let url = context.coordinator.schemeHandler?.entryURL {
                 webView.load(URLRequest(url: url))
             }
-        } else if context.coordinator.loadedStateRevision != detail.stateRevision {
-            context.coordinator.loadedStateRevision = detail.stateRevision
-            bridge.pushState(detail.state.mapValues(\.any))
-            bridge.pushData(detail.data.mapValues(\.any))
+        } else {
+            if context.coordinator.loadedStateRevision != detail.stateRevision {
+                context.coordinator.loadedStateRevision = detail.stateRevision
+                bridge.pushState(detail.state.mapValues(\.any))
+                bridge.pushData(detail.data.mapValues(\.any))
+            }
+            if context.coordinator.lastViewport != viewport {
+                context.coordinator.lastViewport = viewport
+                bridge.pushViewport(viewport)
+            }
         }
     }
 
@@ -451,9 +508,16 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         var schemeHandler: FamiliarSpaceSchemeHandler?
         var loadedBundleRevision: String = ""
         var loadedStateRevision: String = ""
+        var lastViewport: FamiliarSpaceViewport?
 
         init(parent: FamiliarSpaceWebView) {
             self.parent = parent
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            if let lastViewport {
+                parent.bridge.pushViewport(lastViewport)
+            }
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

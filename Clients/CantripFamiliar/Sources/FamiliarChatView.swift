@@ -6,6 +6,7 @@ import SwiftUI
 struct FamiliarChatView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
+    @Environment(\.chatDisplayTraits) private var displayTraits
 
     @State private var draft = ""
     @State private var isSending = false
@@ -71,19 +72,21 @@ struct FamiliarChatView: View {
             }
             .accessibilityLabel("Create a Space")
 
-            Button {
-                store.showingSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08), in: Circle())
+            if !displayTraits.hasDuoBar {
+                Button {
+                    store.showingSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Settings")
             }
-            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
     }
 
     private var transcript: some View {
@@ -105,7 +108,7 @@ struct FamiliarChatView: View {
                     }
                     Color.clear.frame(height: 8).id("chat-bottom")
                 }
-                .frame(maxWidth: 780, alignment: .leading)
+                .frame(maxWidth: 860, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
