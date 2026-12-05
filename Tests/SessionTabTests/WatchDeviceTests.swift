@@ -19,6 +19,7 @@ extension SessionTabTests {
         precondition(WatchInternetRoute.funnel(in: serveStatus, port: 10_000) == ("http://127.0.0.1:53421", false))
         precondition(WatchInternetRoute.funnel(in: "not json", port: 10_000) == (nil, false))
         precondition(WatchInternetRoute.dnsName(in: #"{"Self":{"DNSName":"mac.example.ts.net."}}"#) == "mac.example.ts.net")
+        precondition(WatchInternetRoute.cliEnvironment(from: ["PATH": "/usr/bin"])["TAILSCALE_BE_CLI"] == "1")
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("watch-route-\(UUID())")
         defer { try? FileManager.default.removeItem(at: folder) }

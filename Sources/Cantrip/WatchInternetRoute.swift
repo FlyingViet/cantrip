@@ -51,11 +51,17 @@ final class WatchInternetRoute: ObservableObject {
             server?.stopVoiceListener()
             server?.internetVoiceURL = nil
             url = nil
+            Log.write("watch-internet-route: stopped listener on 127.0.0.1:\(localPort) (switched=\(switched))")
             if switched {
                 let result = await run(["funnel", "--yes", "--https=\(Self.publicPort)", "off"])
-                status = result.ok || result.output.lowercased().contains("not found")
-                    ? "Off. Port \(Self.publicPort) is no longer published."
-                    : "Couldn't turn off the Funnel: \(Self.firstLine(result.output)). Run `tailscale funnel --https=\(Self.publicPort) off`."
+                if result.ok || result.output.lowercased().contains("not found") {
+                    status = "Off. Port \(Self.publicPort) is no longer published."
+                    Log.write("watch-internet-route: turned off Funnel on port \(Self.publicPort)")
+                } else {
+                    let detail = Self.firstLine(result.output)
+                    status = "Couldn't turn off the Funnel: \(detail). Run `tailscale funnel --https=\(Self.publicPort) off`."
+                    Log.write("watch-internet-route: failed to turn off Funnel on port \(Self.publicPort): \(detail)")
+                }
             } else {
                 status = nil
             }
@@ -65,24 +71,36 @@ final class WatchInternetRoute: ObservableObject {
             try server?.startVoiceListener(port: localPort)
         } catch {
             status = "Couldn't listen on 127.0.0.1:\(localPort): \(error.localizedDescription)"
+            Log.write("watch-internet-route: failed to bind 127.0.0.1:\(localPort): \(error.localizedDescription)")
             return
         }
         let state = await run(["serve", "status", "--json"])
+        if !state.ok {
+            Log.write("watch-internet-route: tailscale serve status failed: \(Self.firstLine(state.output))")
+        }
         let target = "http://127.0.0.1:\(localPort)"
         let current = Self.funnel(in: state.output, port: Self.publicPort)
         var replaced: String?
         if current.proxy != target || !current.funnel {
             replaced = current.proxy.flatMap { $0 == target ? nil : $0 }
+            Log.write("watch-internet-route: publishing port \(Self.publicPort) -> \(target) via tailscale funnel (previous=\(current.proxy ?? "none"), funnel=\(current.funnel), switched=\(switched))")
             let result = await run(["funnel", "--bg", "--yes", "--https=\(Self.publicPort)", target])
             guard result.ok else {
+                let detail = Self.firstLine(result.output)
                 server?.stopVoiceListener()
-                status = "Couldn't publish port \(Self.publicPort) with Tailscale Funnel: \(Self.firstLine(result.output)). "
+                server?.internetVoiceURL = nil
+                url = nil
+                status = "Couldn't publish port \(Self.publicPort) with Tailscale Funnel: \(detail). "
                     + "Funnel must be allowed for this Mac in your tailnet's policy."
+                Log.write("watch-internet-route: tailscale funnel failed (\(detail)); stopped listener on 127.0.0.1:\(localPort)")
                 return
             }
         }
-        guard let host = Self.dnsName(in: (await run(["status", "--json"])).output) else {
+        let dnsResult = await run(["status", "--json"])
+        guard let host = Self.dnsName(in: dnsResult.output) else {
+            let detail = dnsResult.ok ? "missing Self.DNSName" : Self.firstLine(dnsResult.output)
             status = "Funnel is on, but Cantrip couldn't read this Mac's Tailscale name."
+            Log.write("watch-internet-route: Funnel is active on port \(Self.publicPort), but tailscale status failed to provide DNSName (\(detail))")
             return
         }
         let address = "https://\(host):\(Self.publicPort)"
@@ -90,6 +108,7 @@ final class WatchInternetRoute: ObservableObject {
         server?.internetVoiceURL = address
         status = "On: \(address) answers signed requests from your watches only."
             + (replaced.map { " It replaced the earlier Serve on that port (\($0))." } ?? "")
+        Log.write("watch-internet-route: active at \(address) -> \(target)")
     }
 
     /// The proxy target served at `/` on `port`, and whether Funnel publishes it, from
@@ -116,8 +135,19 @@ final class WatchInternetRoute: ObservableObject {
         return line.isEmpty ? "no answer" : String(line.prefix(200))
     }
 
-    static let cliCandidates = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale",
-                                "/usr/local/bin/tailscale"]
+    nonisolated static let cliCandidates = ["/Applications/Tailscale.app/Contents/MacOS/Tailscale", "/opt/homebrew/bin/tailscale",
+                                            "/usr/local/bin/tailscale"]
+
+    /// `/Applications/Tailscale.app/Contents/MacOS/Tailscale` is a dual GUI/CLI binary: without
+    /// `SHLVL` (e.g. when spawned from a launchd agent or Finder) it starts in GUI mode and hangs
+    /// forever unless `TAILSCALE_BE_CLI=1` is set.
+    nonisolated static func cliEnvironment(
+        from base: [String: String] = ProcessInfo.processInfo.environment
+    ) -> [String: String] {
+        var env = base
+        env["TAILSCALE_BE_CLI"] = "1"
+        return env
+    }
 
     static let tailscale: (_ arguments: [String]) async -> (ok: Bool, output: String) = { arguments in
         await Task.detached {
@@ -125,7 +155,16 @@ final class WatchInternetRoute: ObservableObject {
                 return (false, "Tailscale isn't installed on this Mac")
             }
             do {
-                let result = try ProcessRunner.run(cli, arguments, errorOutput: .merge, timeout: 30)
+                let result = try ProcessRunner.run(
+                    cli,
+                    arguments,
+                    environment: cliEnvironment(),
+                    errorOutput: .merge,
+                    timeout: 30
+                )
+                if result.timedOut {
+                    return (false, "timed out after 30 s")
+                }
                 return (result.succeeded, result.text)
             } catch {
                 return (false, error.localizedDescription)

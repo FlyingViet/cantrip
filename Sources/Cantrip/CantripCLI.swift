@@ -1572,7 +1572,12 @@ enum Tailscale {
     /// The HTTPS address Tailscale Serve uses for a local port, e.g. https://host.tailnet.ts.net.
     static func serveURL(forPort port: Int) -> String? {
         guard let executable,
-              let output = ProcessRunner.output(executable, ["serve", "status", "--json"]),
+              let output = ProcessRunner.output(
+                executable,
+                ["serve", "status", "--json"],
+                environment: WatchInternetRoute.cliEnvironment(),
+                timeout: 10
+              ),
               let json = try? JSONSerialization.jsonObject(with: Data(output.utf8)) as? [String: Any],
               let web = json["Web"] as? [String: Any] else { return nil }
         return serveURL(web: web, port: port)
