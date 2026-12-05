@@ -94,6 +94,26 @@ extension SessionTabTests {
         try duplexCheck(sentences[1] == "Check this doc at 3.5 meters.", "sanitized markdown/link cleanly: \(sentences[1])")
         try duplexCheck(delegations == ["Inspect the project build logs and report errors"], "extracted delegation prompt: \(delegations)")
         try duplexCheck(!tail.visibleTranscript.contains("DELEGATE"), "final transcript excludes delegation syntax")
+
+        // Regression test: stopping and releasing CopilotDuplexVoiceBrain must never resurrect `self` in `deinit`.
+        var brain: CopilotDuplexVoiceBrain? = CopilotDuplexVoiceBrain(
+            config: .init(
+                copilotCommand: "/nonexistent/copilot",
+                workdir: "/tmp",
+                model: "claude-haiku-5.5",
+                effort: "low",
+                delegationKind: "home",
+                systemPrompt: "Test"
+            )
+        )
+        weak var weakBrain = brain
+        brain?.stop()
+        brain = nil
+        let deadline = Date().addingTimeInterval(2.0)
+        while weakBrain != nil && Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        try duplexCheck(weakBrain == nil, "CopilotDuplexVoiceBrain deallocated cleanly after stop()")
     }
 
     @MainActor

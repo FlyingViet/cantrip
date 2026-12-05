@@ -245,6 +245,8 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     private let queue = DispatchQueue(label: "com.cantrip.duplex-brain")
     private var process: Process?
     private var stdinHandle: FileHandle?
+    private var stdoutHandle: FileHandle?
+    private var stderrHandle: FileHandle?
     private var readBuffer = Data()
     private var stopped = false
     private var warmed = false
@@ -284,7 +286,13 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     }
 
     deinit {
-        stop()
+        // Never enqueue async work capturing `self` from `deinit` (object resurrection -> SIGABRT).
+        stdoutHandle?.readabilityHandler = nil
+        stderrHandle?.readabilityHandler = nil
+        stdinHandle?.closeFile()
+        if let proc = process, proc.isRunning {
+            proc.terminate()
+        }
     }
 
     func warmUp() {
@@ -351,6 +359,10 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             activeCallback = nil
             cb?(.cancelled)
             _ = try? sendBridgeCommandLocked(["kind": "stop"])
+            stdoutHandle?.readabilityHandler = nil
+            stdoutHandle = nil
+            stderrHandle?.readabilityHandler = nil
+            stderrHandle = nil
             stdinHandle?.closeFile()
             stdinHandle = nil
             if let proc = process {
@@ -429,13 +441,16 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
 
         outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let chunk = handle.availableData
-            guard let self else { return }
+            guard let self else {
+                handle.readabilityHandler = nil
+                return
+            }
             if chunk.isEmpty {
                 handle.readabilityHandler = nil
                 return
             }
-            self.queue.async {
-                self.consumeStdoutLocked(chunk)
+            self.queue.async { [weak self] in
+                self?.consumeStdoutLocked(chunk)
             }
         }
         errPipe.fileHandleForReading.readabilityHandler = { handle in
@@ -454,6 +469,10 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
                 guard let self, self.process === terminated else { return }
                 self.process = nil
                 self.stdinHandle = nil
+                self.stdoutHandle?.readabilityHandler = nil
+                self.stdoutHandle = nil
+                self.stderrHandle?.readabilityHandler = nil
+                self.stderrHandle = nil
                 self.warmed = false
                 if let cb = self.activeCallback {
                     self.activeTurnID = nil
@@ -466,6 +485,8 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         try proc.run()
         self.process = proc
         self.stdinHandle = inPipe.fileHandleForWriting
+        self.stdoutHandle = outPipe.fileHandleForReading
+        self.stderrHandle = errPipe.fileHandleForReading
     }
 
     private func sendBridgeCommandLocked(_ obj: [String: Any]) throws {
