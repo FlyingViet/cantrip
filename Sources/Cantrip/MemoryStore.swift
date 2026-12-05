@@ -99,8 +99,23 @@ final class MemoryStore {
         try? fm.createDirectory(at: sessionsURL, withIntermediateDirectories: true)
     }
 
+    /// Read-only snapshot of core memory (`MEMORY.md` + `USER.md`) for prompts that only need
+    /// background context without vault seeding or cap-consolidation directives (e.g. fast voice).
+    static func coreMemorySnapshot(path: String = AppSettings.shared.memoryPath) -> String? {
+        let trimmed = (path as NSString).expandingTildeInPath
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let dir = URL(fileURLWithPath: trimmed)
+        let memory = (try? String(contentsOf: dir.appendingPathComponent("MEMORY.md"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let user = (try? String(contentsOf: dir.appendingPathComponent("USER.md"), encoding: .utf8))?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !memory.isEmpty || !user.isEmpty else { return nil }
+        return MemoryStore(directory: dir).coreMemoryBlock(includeCapWarning: false)
+    }
+
     /// Core memory (always injected): MEMORY.md + USER.md with cap status.
-    func coreMemoryBlock() -> String {
+    func coreMemoryBlock(includeCapWarning: Bool = true) -> String {
         let memory = (try? String(contentsOf: dirURL.appendingPathComponent("MEMORY.md"),
                                   encoding: .utf8)) ?? "(empty)"
         let user = (try? String(contentsOf: dirURL.appendingPathComponent("USER.md"),
@@ -112,10 +127,24 @@ final class MemoryStore {
         USER.md (model of the user — cap \(Self.userCap) chars, now \(user.count)):
         \(user)
         """
-        if memory.count > Self.memoryCap || user.count > Self.userCap {
+        if includeCapWarning, memory.count > Self.memoryCap || user.count > Self.userCap {
             block += "\n\nWARNING: a core memory file is over its cap. Consolidate it now (merge duplicates, drop stale entries) — do not just append."
         }
         return block
+    }
+
+    /// Appends a completed exchange to the daily markdown session log at `path` (defaulting to
+    /// `AppSettings.shared.memoryPath` via `MemoryStore.shared`).
+    static func logExchange(user: String, assistant: String, backend: String, at path: String? = nil) {
+        if let path {
+            let trimmed = (path as NSString).expandingTildeInPath
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            MemoryStore(directory: URL(fileURLWithPath: trimmed))
+                .logExchange(user: user, assistant: assistant, backend: backend)
+        } else {
+            shared.logExchange(user: user, assistant: assistant, backend: backend)
+        }
     }
 
     private static let clock: DateFormatter = {

@@ -25,8 +25,9 @@ extension SessionTabTests {
         try await testDuplexGatewayEndToEndWithMockWorker()
         try await testDualBrainSpeechIOPipeline()
         try await testDualBrainMultiTurnAndPriorContextPropagation()
+        try await testDualBrainCoreMemoryAndDailySessionLogging()
         try await testWatchSignedDuplexAndVoiceOnlyListener()
-        print("Duplex voice gateway: URL policy, WebSocket codec, stream parser, multi-turn & prior-conversation context isolation, offline fallback, live relay, Dual-Brain Speech I/O + delegation + barge-in, and Watch P-256 auth passed")
+        print("Duplex voice gateway: URL policy, WebSocket codec, stream parser, multi-turn & prior-conversation context isolation, core memory injection & direct voice session logging, offline fallback, live relay, Dual-Brain Speech I/O + delegation + barge-in, and Watch P-256 auth passed")
     }
 
     private static func testDuplexURLPolicy() throws {
@@ -181,6 +182,7 @@ extension SessionTabTests {
         let savedBrain = gateway.brainFactory
         let savedSessionProvider = gateway.sessionProvider
         let savedLocationProvider = gateway.locationLabelProvider
+        let savedReadMemory = gateway.readMemoryConfig
         let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
         var memEnabled = false
         var memWorkerURL = ""
@@ -188,6 +190,7 @@ extension SessionTabTests {
         gateway.readConfig = { (memEnabled, memWorkerURL) }
         gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
         gateway.locationLabelProvider = { nil }
+        gateway.readMemoryConfig = { (false, "") }
         AppSettings.shared.cantripHomeEnabled = true
         defer {
             gateway.resetForTests()
@@ -197,6 +200,7 @@ extension SessionTabTests {
             gateway.brainFactory = savedBrain
             gateway.sessionProvider = savedSessionProvider
             gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedReadMemory
             AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
         }
 
@@ -328,6 +332,187 @@ extension SessionTabTests {
         }
     }
 
+    @MainActor
+    private static func testDualBrainCoreMemoryAndDailySessionLogging() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedReadMemory = gateway.readMemoryConfig
+        let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
+        AppSettings.shared.cantripHomeEnabled = true
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedReadMemory
+            AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
+        }
+
+        let tmpVault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("duplex-session-tab-memory-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpVault) }
+        try "# MEMORY\n- Control plane on Mac mini; Studio builds.\n"
+            .write(to: tmpVault.appendingPathComponent("MEMORY.md"), atomically: true, encoding: .utf8)
+        try "# USER\n- Alex Rivera prefers concise spoken answers.\n"
+            .write(to: tmpVault.appendingPathComponent("USER.md"), atomically: true, encoding: .utf8)
+
+        let memoryFlag = LockedBox<Bool>(true)
+        gateway.readMemoryConfig = { (memoryFlag.get(), tmpVault.path) }
+
+        let mockWorker = LocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let manager = SessionManager()
+        manager.homeSession.messages = []
+        manager.familiarSession.messages = []
+        let token = "duplex-mem-tab-token-123456789012345"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+
+        gateway.delegationExecutor = { req, _ in
+            DuplexHomeDelegationBridge.ResultPayload(
+                callID: req.callID,
+                ok: true,
+                spoken: "Saved your preference to USER.md.",
+                summary: "Saved your preference to USER.md.",
+                error: nil
+            )
+        }
+
+        let capturedSeeds = LockedBox<[DuplexVoiceBrainSeed]>([])
+        let capturedPrompts = LockedBox<[String]>([])
+        gateway.brainFactory = { seed in
+            var s = capturedSeeds.get(); s.append(seed); capturedSeeds.set(s)
+            return ContextRecordingMockBrain(capturedPrompts: capturedPrompts)
+        }
+
+        let todayLogURL = tmpVault
+            .appendingPathComponent("sessions")
+            .appendingPathComponent("\(ISODate.localDay(Date())).md")
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let wsSession = URLSession(configuration: .ephemeral)
+
+        // 1. Non-private Home session: injects MEMORY.md + USER.md, logs direct voice turn, skips delegated turn.
+        do {
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"mem-tab-home","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+            _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+            let seeds = capturedSeeds.get()
+            try duplexCheck(seeds.count == 1, "Home session seeded")
+            try duplexCheck(seeds[0].coreMemory?.contains("Control plane on Mac mini") == true, "coreMemory loaded MEMORY.md")
+            try duplexCheck(seeds[0].coreMemory?.contains("Alex Rivera prefers concise") == true, "coreMemory loaded USER.md")
+            let prompt = CopilotDuplexVoiceBrain.buildSystemPrompt(seed: seeds[0])
+            try duplexCheck(prompt.contains("READ-ONLY background context") && prompt.contains("~/Cantrip Memory/*.md"),
+                            "system prompt guides fast brain to treat core memory as background context and delegate deeper reads/writes")
+
+            // Delegated turn must NOT log from DuplexVoiceRelaySession.
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"DELEGATE_TEST update my preferences","epoch":0}"#))
+            _ = try await receiveTextEvent(ws, matching: "delegate.result")
+            try await Task.sleep(for: .milliseconds(150))
+            try duplexCheck(!FileManager.default.fileExists(atPath: todayLogURL.path),
+                            "delegated turn must not create duplicate session log entry")
+
+            // Direct voice turn MUST log cleanly to daily session markdown log.
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"What about Montreal next weekend?","epoch":0}"#))
+            _ = try await receiveAssistantFinal(ws, containing: "Montreal")
+
+            let deadline = Date().addingTimeInterval(2.0)
+            while !FileManager.default.fileExists(atPath: todayLogURL.path), Date() < deadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let logText = try String(contentsOf: todayLogURL, encoding: .utf8)
+            try duplexCheck(logText.contains("· Copilot Voice (Home)"), "logged under Copilot Voice (Home): \(logText)")
+            try duplexCheck(logText.contains("**User:** What about Montreal next weekend?"), "logged clean user utterance")
+            try duplexCheck(logText.contains("**Assistant:** Montreal next weekend looks crisp"), "logged assistant reply")
+            try duplexCheck(!logText.contains("DELEGATE_TEST"), "delegated prompt absent from relay session log")
+
+            try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+
+        // 2. Private Familiar session suppresses both coreMemory injection and session logging.
+        manager.familiarSession.isPrivate = true
+        let logBeforeSuppressed = try String(contentsOf: todayLogURL, encoding: .utf8)
+        do {
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"mem-tab-fam-priv","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
+            _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+            let seeds = capturedSeeds.get()
+            try duplexCheck(seeds.count == 2 && seeds[1].coreMemory == nil, "private Familiar suppresses coreMemory")
+
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"What about Montreal next weekend?","epoch":0}"#))
+            _ = try await receiveAssistantFinal(ws, containing: "Montreal")
+            try await Task.sleep(for: .milliseconds(150))
+            let logAfter = try String(contentsOf: todayLogURL, encoding: .utf8)
+            try duplexCheck(logAfter == logBeforeSuppressed, "private Familiar must not append to daily session log")
+
+            try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+
+        // 3. Local-private target session suppresses both coreMemory injection and direct voice logging.
+        manager.familiarSession.isPrivate = false
+        let localPrivateSession = ChatSession(id: ChatSession.privateLocalID)
+        let savedLiveProvider = gateway.sessionProvider
+        gateway.sessionProvider = { kind in kind == "familiar" ? localPrivateSession : manager.homeSession }
+        try duplexCheck(gateway.buildBrainSeed(for: "familiar").seed.coreMemory == nil, "local-private target suppresses coreMemory")
+        try duplexCheck(!gateway.logDirectVoiceTurn(user: "Local private voice", assistant: "Should not log", targetKind: "familiar"),
+                        "local-private target suppresses direct voice logging")
+        gateway.sessionProvider = savedLiveProvider
+
+        // 4. Memory disabled suppresses both coreMemory injection and session logging.
+        memoryFlag.set(false)
+        do {
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"mem-tab-fam-off","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
+            _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+            let seeds = capturedSeeds.get()
+            try duplexCheck(seeds.count == 3 && seeds[2].coreMemory == nil, "disabled memory suppresses coreMemory")
+
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"What about Montreal next weekend?","epoch":0}"#))
+            _ = try await receiveAssistantFinal(ws, containing: "Montreal")
+            try await Task.sleep(for: .milliseconds(150))
+            let logAfter = try String(contentsOf: todayLogURL, encoding: .utf8)
+            try duplexCheck(logAfter == logBeforeSuppressed, "disabled memory must not append to daily session log")
+
+            try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+    }
+
     private static func receiveAssistantFinal(_ ws: URLSessionWebSocketTask, containing needle: String) async throws -> String {
         for _ in 0..<30 {
             let msg = try await ws.receive()
@@ -353,12 +538,14 @@ extension SessionTabTests {
         let savedBrain = gateway.brainFactory
         let savedSessionProvider = gateway.sessionProvider
         let savedLocationProvider = gateway.locationLabelProvider
+        let savedReadMemory = gateway.readMemoryConfig
         var memEnabled = false
         var memWorkerURL = ""
         gateway.resetForTests()
         gateway.readConfig = { (memEnabled, memWorkerURL) }
         gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
         gateway.locationLabelProvider = { nil }
+        gateway.readMemoryConfig = { (false, "") }
         defer {
             gateway.resetForTests()
             gateway.readConfig = savedRead
@@ -367,6 +554,7 @@ extension SessionTabTests {
             gateway.brainFactory = savedBrain
             gateway.sessionProvider = savedSessionProvider
             gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedReadMemory
         }
 
         let mockWorker = LocalMockSpeechIOWorker()
@@ -1047,12 +1235,13 @@ private final class ContextRecordingMockBrain: DuplexVoiceBrain, @unchecked Send
         list.append(utterance)
         capturedPrompts.set(list)
 
+        let current = utterance.components(separatedBy: "\nUser says: ").last ?? utterance
         DispatchQueue.global().async {
-            if utterance.contains("DELEGATE_TEST") {
+            if current.contains("DELEGATE_TEST") {
                 onEvent(.delta("On it, I'm having Copilot build that travel Space now. [[DELEGATE: Build a travel Space for the week]]"))
-            } else if utterance.contains("Montreal") {
+            } else if current.contains("Montreal") {
                 onEvent(.delta("Montreal next weekend looks crisp around 28 degrees with light snow."))
-            } else if utterance.contains("Toronto") && utterance.contains("for the week") {
+            } else if utterance.contains("Toronto") && current.contains("for the week") {
                 onEvent(.delta("Toronto weekly forecast shows highs in the mid 30s and lows in the mid 20s."))
             } else {
                 onEvent(.delta("Got it."))

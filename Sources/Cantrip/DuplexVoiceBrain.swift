@@ -219,6 +219,7 @@ struct DuplexVoiceBrainSeed: Equatable, Sendable {
     var delegationKind: String
     var priorTurns: [DuplexVoiceTurn] = []
     var locationLabel: String? = nil
+    var coreMemory: String? = nil
 }
 
 /// Bounded in-memory rolling voice history, strictly isolated per target (`"home"` vs `"familiar"`).
@@ -866,6 +867,11 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let nowText = formatter.string(from: Date())
         let assistantName = seed.delegationKind == "familiar" ? "Familiar" : "Cantrip"
         let mainName = seed.delegationKind == "familiar" ? "Familiar's main Copilot agent" : "Cantrip Home's main Copilot agent"
+        let coreMemory = seed.coreMemory?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasCoreMemory = coreMemory.map { !$0.isEmpty } ?? false
+        let memoryDelegationRule = hasCoreMemory
+            ? "\n  4. Reading deeper Cantrip Memory notes (~/Cantrip Memory/*.md) or past session logs, or updating persistent memory (MEMORY.md, USER.md, or notes — e.g. \"remember this\", preferences, or procedures)."
+            : ""
 
         var sections: [String] = [
             """
@@ -887,12 +893,19 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             - Delegate to \(mainName) whenever the user asks for:
               1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, sending messages, scheduling tasks, git/deploy/publishing).
               2. Coding, debugging, reading/editing repositories, running commands, or checking builds/CI.
-              3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.
+              3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
             - When delegating, speak ONE brief, natural acknowledgment sentence right away (e.g. "On it, I'm having Copilot look into that now—feel free to keep talking while it works.") and put this directive at the very end of your reply:
               [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]
             - Never mention the bracket syntax aloud. Only delegate when the request genuinely needs actions, code, or deep work—handle normal conversation and quick lookups yourself right away.
             """
         ]
+
+        if let coreMemory, !coreMemory.isEmpty {
+            sections.append("""
+            Persistent core memory (READ-ONLY background context from Cantrip Memory — use MEMORY.md and USER.md naturally to recognize people, devices, preferences, and conventions without mentioning the vault unless asked; you have no local file tools, so delegate deeper note lookups in ~/Cantrip Memory/*.md or any updates to MEMORY.md, USER.md, or notes to \(mainName) via [[DELEGATE: ...]]):
+            \(coreMemory)
+            """)
+        }
 
         if let location = seed.locationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
             sections.append("Approximate current local area (only when the user asks about local weather/places without naming another city): \(location)")

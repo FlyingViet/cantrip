@@ -407,6 +407,304 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertEqual(homeTurns.count, 1)
     }
 
+    func testCoreMemoryInjectionPrivacySuppressionAndPromptGuidance() throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedReadMemory = gateway.readMemoryConfig
+        gateway.resetForTests()
+        gateway.locationLabelProvider = { nil }
+        defer {
+            gateway.resetForTests()
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedReadMemory
+        }
+
+        let tmpVault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("duplex-core-mem-xctest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpVault) }
+
+        try "# MEMORY\n- Mac mini control plane; Studio M5 Max builds.\n"
+            .write(to: tmpVault.appendingPathComponent("MEMORY.md"), atomically: true, encoding: .utf8)
+        try "# USER\n- Alex prefers concise spoken replies and aisle seats.\n"
+            .write(to: tmpVault.appendingPathComponent("USER.md"), atomically: true, encoding: .utf8)
+
+        let manager = SessionManager()
+        manager.homeSession.messages = []
+        manager.familiarSession.messages = []
+        gateway.sessionProvider = { kind in
+            kind == "familiar" ? manager.familiarSession : manager.homeSession
+        }
+        gateway.readMemoryConfig = { (true, tmpVault.path) }
+
+        // 1. Enabled, non-private session loads MEMORY.md + USER.md and guides fast brain to delegate deeper reads/writes.
+        let homeSeed = gateway.buildBrainSeed(for: "home").seed
+        let coreMemory = try XCTUnwrap(homeSeed.coreMemory)
+        XCTAssertTrue(coreMemory.contains("Mac mini control plane"))
+        XCTAssertTrue(coreMemory.contains("Alex prefers concise spoken replies"))
+
+        let homePrompt = CopilotDuplexVoiceBrain.buildSystemPrompt(seed: homeSeed)
+        XCTAssertTrue(homePrompt.contains("MEMORY.md"))
+        XCTAssertTrue(homePrompt.contains("USER.md"))
+        XCTAssertTrue(homePrompt.contains("Mac mini control plane"))
+        XCTAssertTrue(homePrompt.contains("aisle seats"))
+        XCTAssertTrue(homePrompt.contains("READ-ONLY background context"))
+        XCTAssertTrue(homePrompt.contains("~/Cantrip Memory/*.md"))
+        XCTAssertTrue(homePrompt.contains("[[DELEGATE:"))
+
+        // Fast voice brain must still exclude local file/shell tools and keep heavy/write MCPs disabled.
+        for forbidden in ["view", "grep", "glob", "bash", "edit", "create"] {
+            XCTAssertTrue(CopilotDuplexVoiceBrain.excludedTools.contains(forbidden), "\(forbidden) must stay excluded")
+        }
+        XCTAssertTrue(CopilotDuplexVoiceBrain.disabledMCPServers.contains("bitwarden"))
+        XCTAssertTrue(CopilotDuplexVoiceBrain.disabledMCPServers.contains("xcode"))
+
+        // 2. Memory disabled -> coreMemory is nil and system prompt contains none of MEMORY.md/USER.md.
+        gateway.readMemoryConfig = { (false, tmpVault.path) }
+        let disabledSeed = gateway.buildBrainSeed(for: "home").seed
+        XCTAssertNil(disabledSeed.coreMemory)
+        let disabledPrompt = CopilotDuplexVoiceBrain.buildSystemPrompt(seed: disabledSeed)
+        XCTAssertFalse(disabledPrompt.contains("Mac mini control plane"))
+        XCTAssertFalse(disabledPrompt.contains("aisle seats"))
+        XCTAssertFalse(disabledPrompt.contains("MEMORY.md"))
+        XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Secret question", assistant: "Secret answer", targetKind: "home"))
+
+        // 3. Private session suppresses coreMemory & logging while preserving Home vs Familiar isolation.
+        gateway.readMemoryConfig = { (true, tmpVault.path) }
+        manager.homeSession.isPrivate = true
+        let privateHomeSeed = gateway.buildBrainSeed(for: "home").seed
+        XCTAssertNil(privateHomeSeed.coreMemory)
+        XCTAssertFalse(CopilotDuplexVoiceBrain.buildSystemPrompt(seed: privateHomeSeed).contains("Mac mini control plane"))
+        XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Private home question", assistant: "Private home answer", targetKind: "home"))
+
+        // Familiar (non-private) still loads core memory independently from private Home!
+        let familiarSeed = gateway.buildBrainSeed(for: "familiar").seed
+        XCTAssertNotNil(familiarSeed.coreMemory)
+        XCTAssertTrue(CopilotDuplexVoiceBrain.buildSystemPrompt(seed: familiarSeed).contains("aisle seats"))
+
+        // 4. Local-private session suppresses coreMemory & logging as well.
+        manager.homeSession.isPrivate = false
+        let localPrivateSession = ChatSession(id: ChatSession.privateLocalID)
+        XCTAssertTrue(localPrivateSession.isLocalPrivate)
+        gateway.sessionProvider = { kind in
+            kind == "familiar" ? localPrivateSession : manager.homeSession
+        }
+        let localPrivateFamSeed = gateway.buildBrainSeed(for: "familiar").seed
+        XCTAssertNil(localPrivateFamSeed.coreMemory)
+        XCTAssertFalse(CopilotDuplexVoiceBrain.buildSystemPrompt(seed: localPrivateFamSeed).contains("aisle seats"))
+        XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Local private prompt", assistant: "Local private reply", targetKind: "familiar"))
+
+        // Confirm zero session files were written during any suppressed attempt.
+        let sessionsDir = tmpVault.appendingPathComponent("sessions")
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: sessionsDir.path)) ?? []
+        XCTAssertTrue(files.isEmpty, "Suppressed sessions must not create session log files: \(files)")
+    }
+
+    func testDualBrainDirectVoiceTurnsLogToDailySessionWithoutDuplicatingDelegations() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedReadMemory = gateway.readMemoryConfig
+        let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
+        AppSettings.shared.cantripHomeEnabled = true
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedReadMemory
+            AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
+        }
+
+        let tmpVault = FileManager.default.temporaryDirectory
+            .appendingPathComponent("duplex-session-log-xctest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpVault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpVault) }
+        try "# MEMORY\n- Homelab NAS at .34\n"
+            .write(to: tmpVault.appendingPathComponent("MEMORY.md"), atomically: true, encoding: .utf8)
+        try "# USER\n- Alex Rivera\n"
+            .write(to: tmpVault.appendingPathComponent("USER.md"), atomically: true, encoding: .utf8)
+
+        let memoryFlag = XCTLockedBox<Bool>(true)
+        gateway.readMemoryConfig = { (memoryFlag.get(), tmpVault.path) }
+
+        let mockWorker = XCTLocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let manager = SessionManager()
+        manager.homeSession.messages = []
+        manager.familiarSession.messages = []
+        let token = "duplex-memory-log-token-1234567890123"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+
+        let delegationCount = XCTLockedBox<Int>(0)
+        gateway.delegationExecutor = { req, _ in
+            delegationCount.set(delegationCount.get() + 1)
+            return DuplexHomeDelegationBridge.ResultPayload(
+                callID: req.callID,
+                ok: true,
+                spoken: "Updated USER.md with your window seat preference.",
+                summary: "Updated USER.md with your window seat preference.",
+                error: nil
+            )
+        }
+
+        let capturedSeeds = XCTLockedBox<[DuplexVoiceBrainSeed]>([])
+        gateway.brainFactory = { seed in
+            var s = capturedSeeds.get(); s.append(seed); capturedSeeds.set(s)
+            return XCTMemoryLoggingMockBrain()
+        }
+
+        let todayLogURL = tmpVault
+            .appendingPathComponent("sessions")
+            .appendingPathComponent("\(ISODate.localDay(Date())).md")
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let wsSession = URLSession(configuration: .ephemeral)
+
+        // Session 1 (Familiar, non-private, memory enabled):
+        // - Turn 1: delegated turn -> must NOT log ack, result, or announcement from DuplexVoiceRelaySession.
+        // - Turn 2: direct voice turn -> MUST append once with clean user utterance and Copilot Voice (Familiar).
+        // - Turn 3: interrupted barge-in turn -> must NOT append to daily session log.
+        do {
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"mem-fam-1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
+            _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+            let seeds = capturedSeeds.get()
+            XCTAssertEqual(seeds.count, 1)
+            XCTAssertTrue(seeds[0].coreMemory?.contains("Homelab NAS") == true)
+            XCTAssertTrue(seeds[0].coreMemory?.contains("Alex Rivera") == true)
+
+            // Turn 1: Delegated turn (triggers [[DELEGATE: ...]] -> delegate.result -> spoken summary).
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"DELEGATE_MEMORY remember I like window seats","epoch":0}"#))
+            var sawDelegateResult = false
+            var sawAnnouncement = false
+            for _ in 0..<40 {
+                let msg = try await ws.receive()
+                if case .string(let text) = msg,
+                   let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any] {
+                    if obj["type"] as? String == "delegate.result" { sawDelegateResult = true }
+                    if obj["type"] as? String == "transcript.delta",
+                       obj["role"] as? String == "assistant",
+                       obj["final"] as? Bool == true,
+                       let body = obj["text"] as? String,
+                       body.contains("window seat preference") {
+                        sawAnnouncement = true
+                    }
+                    if sawDelegateResult && sawAnnouncement { break }
+                }
+            }
+            XCTAssertTrue(sawDelegateResult)
+            XCTAssertTrue(sawAnnouncement)
+            XCTAssertEqual(delegationCount.get(), 1)
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertFalse(FileManager.default.fileExists(atPath: todayLogURL.path),
+                           "Delegated turn (ack + delegate.result + announcement) must not double-log from DuplexVoiceRelaySession")
+
+            // Turn 2: Direct voice turn (source == .voice, no delegation) -> MUST log cleanly.
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"What is on my schedule tomorrow morning?","epoch":0}"#))
+            _ = try await receiveAssistantFinalText(ws, containing: "design review at 10 AM")
+
+            let logDeadline = Date().addingTimeInterval(2.0)
+            while !FileManager.default.fileExists(atPath: todayLogURL.path), Date() < logDeadline {
+                try await Task.sleep(for: .milliseconds(25))
+            }
+            let logAfterDirect = try String(contentsOf: todayLogURL, encoding: .utf8)
+            XCTAssertTrue(logAfterDirect.contains("· Copilot Voice (Familiar)"))
+            XCTAssertTrue(logAfterDirect.contains("**User:** What is on my schedule tomorrow morning?"))
+            XCTAssertTrue(logAfterDirect.contains("**Assistant:** You have a design review at 10 AM tomorrow."))
+            XCTAssertFalse(logAfterDirect.contains("[Conversation continuity"), "Logged user text must not include internal continuity wrapper")
+            XCTAssertFalse(logAfterDirect.contains("DELEGATE_MEMORY"))
+            XCTAssertFalse(logAfterDirect.contains("window seat preference"))
+            let entryCountAfterDirect = logAfterDirect.components(separatedBy: "\n## ").count - 1
+            XCTAssertEqual(entryCountAfterDirect, 1, "Expected exactly 1 logged entry after 1 delegated + 1 direct turn")
+
+            // Turn 3: Barge-in mid-reply -> must NOT append interrupted fragment to daily session log.
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"SLOW_BARGE_IN tell me a long story","epoch":0}"#))
+            try await Task.sleep(for: .milliseconds(80))
+            try await ws.send(.string(#"{"type":"barge_in","epoch":1}"#))
+            try await Task.sleep(for: .milliseconds(150))
+            let logAfterBargeIn = try String(contentsOf: todayLogURL, encoding: .utf8)
+            XCTAssertEqual(logAfterBargeIn, logAfterDirect, "Interrupted barge-in turn must not write to daily session log")
+
+            try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+
+        // Session 2 (Home, private mode ON): direct voice turn must NOT seed coreMemory or append to daily log.
+        manager.homeSession.isPrivate = true
+        let logBeforePrivate = try String(contentsOf: todayLogURL, encoding: .utf8)
+        do {
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"mem-home-priv","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+            _ = try await receiveTextEvent(ws, matching: "session.ready")
+            let seeds = capturedSeeds.get()
+            XCTAssertEqual(seeds.count, 2)
+            XCTAssertNil(seeds[1].coreMemory, "Private Home session must skip coreMemory injection")
+
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"Private medical appointment check","epoch":0}"#))
+            _ = try await receiveAssistantFinalText(ws, containing: "Got it")
+            try await Task.sleep(for: .milliseconds(150))
+            let logAfterPrivate = try String(contentsOf: todayLogURL, encoding: .utf8)
+            XCTAssertEqual(logAfterPrivate, logBeforePrivate, "Private session must not append to daily session log")
+
+            try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+
+        // Session 3 (Home, non-private, memory disabled): must NOT seed coreMemory or append to daily log.
+        manager.homeSession.isPrivate = false
+        memoryFlag.set(false)
+        do {
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"mem-home-off","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+            _ = try await receiveTextEvent(ws, matching: "session.ready")
+            let seeds = capturedSeeds.get()
+            XCTAssertEqual(seeds.count, 3)
+            XCTAssertNil(seeds[2].coreMemory, "Disabled memory must skip coreMemory injection")
+
+            try await ws.send(.string(#"{"type":"test.emit_stt","text":"Disabled memory question","epoch":0}"#))
+            _ = try await receiveAssistantFinalText(ws, containing: "Got it")
+            try await Task.sleep(for: .milliseconds(150))
+            let logAfterDisabled = try String(contentsOf: todayLogURL, encoding: .utf8)
+            XCTAssertEqual(logAfterDisabled, logBeforePrivate, "Disabled memory must not append to daily session log")
+
+            try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+    }
+
     func testFamiliarSessionIsSeparateFromCantripHomeAndServedOverHTTP() async throws {
         let manager = SessionManager()
         XCTAssertNotEqual(manager.familiarSession.id, manager.homeSession.id)
@@ -525,6 +823,23 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         }
         XCTFail("Did not receive expected event \(type)")
         return [:]
+    }
+
+    private func receiveAssistantFinalText(_ ws: URLSessionWebSocketTask, containing needle: String) async throws -> String {
+        for _ in 0..<30 {
+            let msg = try await ws.receive()
+            if case .string(let text) = msg,
+               let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+               obj["type"] as? String == "transcript.delta",
+               obj["role"] as? String == "assistant",
+               obj["final"] as? Bool == true,
+               let body = obj["text"] as? String,
+               body.contains(needle) {
+                return body
+            }
+        }
+        XCTFail("Did not receive assistant transcript containing '\(needle)'")
+        return ""
     }
 
     private func receiveBinary(_ ws: URLSessionWebSocketTask) async throws -> Data {
@@ -710,6 +1025,201 @@ private final class XCTLocalMockDuplexWorker: @unchecked Sendable {
             if let callID = obj["callId"] as? String {
                 lock.lock(); _receivedDelegateResults.append(callID); lock.unlock()
             }
+        default:
+            break
+        }
+    }
+}
+
+private final class XCTLockedBox<T>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: T
+    init(_ value: T) { self.value = value }
+    func get() -> T { lock.lock(); defer { lock.unlock() }; return value }
+    func set(_ newValue: T) { lock.lock(); value = newValue; lock.unlock() }
+}
+
+private final class XCTMemoryLoggingMockBrain: DuplexVoiceBrain, @unchecked Sendable {
+    var modelLabel: String { "Copilot · mock-memory" }
+    private let aborted = XCTLockedBox<Bool>(false)
+
+    func warmUp() {}
+
+    func respond(
+        utterance: String,
+        epoch: Int,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        aborted.set(false)
+        let current = utterance.components(separatedBy: "\nUser says: ").last ?? utterance
+        DispatchQueue.global().async { [aborted] in
+            if current.contains("DELEGATE_MEMORY") {
+                onEvent(.delta("On it, I'm having Copilot save that to your memory now. [[DELEGATE: Update USER.md with window seat preference]]"))
+                onEvent(.finished)
+            } else if current.contains("SLOW_BARGE_IN") {
+                onEvent(.delta("Once upon a time there was a very long story "))
+                Thread.sleep(forTimeInterval: 0.4)
+                if !aborted.get() {
+                    onEvent(.delta("that finished cleanly."))
+                    onEvent(.finished)
+                }
+            } else if current.contains("schedule tomorrow") {
+                onEvent(.delta("You have a design review at 10 AM tomorrow."))
+                onEvent(.finished)
+            } else {
+                onEvent(.delta("Got it."))
+                onEvent(.finished)
+            }
+        }
+    }
+
+    func summarizeDelegation(
+        prompt: String,
+        ok: Bool,
+        spoken: String,
+        summary: String,
+        epoch: Int,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        DispatchQueue.global().async {
+            onEvent(.delta(summary.isEmpty ? spoken : summary))
+            onEvent(.finished)
+        }
+    }
+
+    func abortCurrentTurn() {
+        aborted.set(true)
+    }
+
+    func stop() {}
+}
+
+private final class XCTLocalMockSpeechIOWorker: @unchecked Sendable {
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "cantrip.xctest.mock-speech-io-worker")
+    private var sockets: [NWConnection] = []
+
+    func start() async throws -> Int {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: params)
+        self.listener = listener
+        return try await withCheckedThrowingContinuation { cont in
+            let gate = OneShotGate()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    guard gate.claim() else { return }
+                    cont.resume(returning: Int(listener.port?.rawValue ?? 0))
+                case .failed(let err):
+                    guard gate.claim() else { return }
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            for s in sockets { s.cancel() }
+            sockets.removeAll()
+        }
+    }
+
+    private func handle(_ conn: NWConnection) {
+        sockets.append(conn)
+        conn.start(queue: queue)
+        readHTTP(conn, buffer: Data())
+    }
+
+    private func readHTTP(_ conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, err in
+            guard let self else { return }
+            var next = buffer
+            if let data { next.append(data) }
+            if let req = HTTPRequest.parse(next) {
+                if req.path == "/health" {
+                    let body = Data(#"{"ok":true,"protocolVersion":1,"model":"parakeet-kokoro","capabilities":{"codecs":["pcm16"],"sampleRates":[24000],"fullDuplex":true,"bargeIn":true,"toolDelegation":true,"speechIO":true}}"#.utf8)
+                    let resp = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
+                    conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
+                    return
+                }
+                if req.path == "/v1/duplex", let handshake = try? WebSocketCodec.handshakeResponse(for: req) {
+                    conn.send(content: handshake, completion: .contentProcessed { [weak self] err in
+                        guard err == nil else { conn.cancel(); return }
+                        self?.readWS(conn, parser: WebSocketFrameParser(requireMasked: true))
+                    })
+                    return
+                }
+                conn.send(content: Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".utf8),
+                          completion: .contentProcessed { _ in conn.cancel() })
+            } else if isComplete || err != nil {
+                conn.cancel()
+            } else {
+                self.readHTTP(conn, buffer: next)
+            }
+        }
+    }
+
+    private func readWS(_ conn: NWConnection, parser initialParser: WebSocketFrameParser) {
+        var parser = initialParser
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, err in
+            guard let self else { return }
+            if let data, !data.isEmpty, let frames = try? parser.append(data) {
+                for frame in frames {
+                    if frame.opcode == .text {
+                        self.handleJSON(frame.payload, on: conn)
+                    } else if frame.opcode == .close {
+                        conn.cancel()
+                        return
+                    }
+                }
+            }
+            if isComplete || err != nil { conn.cancel(); return }
+            self.readWS(conn, parser: parser)
+        }
+    }
+
+    private func handleJSON(_ payload: Data, on conn: NWConnection) {
+        guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let type = obj["type"] as? String else { return }
+        func send(_ dict: [String: Any]) {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: dict) else { return }
+            let encoded = WebSocketCodec.encode(WebSocketFrame(opcode: .text, payload: bytes), masked: false)
+            conn.send(content: encoded, completion: .contentProcessed { _ in })
+        }
+        switch type {
+        case "session.start":
+            send([
+                "type": "session.ready",
+                "sessionId": obj["sessionId"] as? String ?? "dual-s1",
+                "model": "parakeet-kokoro",
+                "codec": "pcm16",
+                "sampleRate": 24_000,
+                "epoch": 0,
+                "speechIO": true,
+            ])
+        case "test.emit_stt":
+            send([
+                "type": "stt.final",
+                "text": obj["text"] as? String ?? "hello",
+                "epoch": obj["epoch"] as? Int ?? 0,
+            ])
+        case "tts.speak":
+            let ep = obj["epoch"] as? Int ?? 0
+            send(["type": "assistant.state", "state": "speaking", "epoch": ep])
+            if (obj["final"] as? Bool) == true {
+                send(["type": "assistant.state", "state": "listening", "epoch": ep])
+                send(["type": "tts.done", "epoch": ep])
+            }
+        case "barge_in":
+            send(["type": "assistant.state", "state": "listening", "epoch": obj["epoch"] as? Int ?? 1])
         default:
             break
         }

@@ -409,7 +409,12 @@ the network.
 | `MEMORY.md` | Environment and conventions; target cap 2,200 characters |
 | `USER.md` | Preferences and facts about you; target cap 1,375 characters |
 | Other `.md` notes | Procedures and reference material |
-| `sessions/` | Saved daily conversation logs |
+| `sessions/` | Saved daily conversation logs (including completed direct Dual-Brain voice turns when memory is on and the target session is not private) |
+
+When **Memory vault** is on and the target Home or Familiar session is not
+private, Dual-Brain full-duplex voice also loads `MEMORY.md` and `USER.md` as
+read-only background context in the fast voice brain while delegating deeper
+note lookups and memory edits to the main Copilot session.
 
 Keep the two core files concise; consolidate old entries rather than
 continually appending. Detailed instructions belong in separate notes.
