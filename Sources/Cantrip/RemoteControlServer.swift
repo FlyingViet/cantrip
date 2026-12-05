@@ -2580,6 +2580,9 @@ final class RemoteControlServer {
                 let extraInput = (json?["input"] as? String)?
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                     .prefix(1_000)
+                let target = (json?["target"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .lowercased()
                 let resolved: (action: HomeSpaceAction, shown: HomeSpaceResolvedAction)
                 do {
                     resolved = try spaces.action(spaceID: id, actionID: String(parts[6]), confirmed: confirmed)
@@ -2597,6 +2600,7 @@ final class RemoteControlServer {
                 try performSpaceAction(
                     resolved.action, spaceID: id,
                     extraInput: extraInput.map(String.init),
+                    target: target,
                     manager: manager, on: connection
                 )
             default:
@@ -2612,6 +2616,7 @@ final class RemoteControlServer {
 
     @MainActor
     private func performSpaceAction(_ action: HomeSpaceAction, spaceID: UUID, extraInput: String?,
+                                    target: String? = nil,
                                     manager: SessionManager, on connection: RemoteRequestConnection) throws {
         let spaces = HomeSpaces.shared
         switch action.kind {
@@ -2642,8 +2647,13 @@ final class RemoteControlServer {
             } else {
                 prompt = "\(base)\n\n(From Space “\(spaceName)” [\(spaceID.uuidString)])"
             }
-            manager.familiarSession.submitRemote(prompt, mode: .queue)
-            sendJSON(["result": "sent", "message": "Sent to Familiar."], on: connection)
+            if target == "home" {
+                manager.homeSession.submitRemote(prompt, mode: .queue)
+                sendJSON(["result": "sent", "message": "Sent to Cantrip Home."], on: connection)
+            } else {
+                manager.familiarSession.submitRemote(prompt, mode: .queue)
+                sendJSON(["result": "sent", "message": "Sent to Familiar."], on: connection)
+            }
         default:
             throw CantripHomeError(400, "Unsupported Space action.")
         }

@@ -419,43 +419,6 @@ struct FamiliarSpaceRunnerView: View {
     }
 }
 
-/// Bridges Swift async completions and live background state pushes into the mounted WKWebView.
-@MainActor
-final class SpaceBridgeCoordinator {
-    weak var webView: WKWebView?
-
-    func resolve(_ requestID: String, ok: Bool, value: Any) {
-        guard let webView else { return }
-        let idLit = FamiliarSpaceKit.jsStringLiteral(requestID)
-        let valJSON: String
-        if let str = value as? String {
-            valJSON = FamiliarSpaceKit.jsStringLiteral(str)
-        } else {
-            valJSON = FamiliarSpaceKit.encodeJSONAny(value, fallback: "null")
-        }
-        let js = "window.__cantripResolve && window.__cantripResolve(\(idLit), \(ok ? "true" : "false"), \(valJSON));"
-        webView.evaluateJavaScript(js, completionHandler: nil)
-    }
-
-    func pushState(_ state: [String: Any]) {
-        guard let webView else { return }
-        let json = FamiliarSpaceKit.encodeJSONObject(state)
-        webView.evaluateJavaScript("window.__cantripReceiveState && window.__cantripReceiveState(\(json));", completionHandler: nil)
-    }
-
-    func pushData(_ data: [String: Any]) {
-        guard let webView else { return }
-        let json = FamiliarSpaceKit.encodeJSONObject(data)
-        webView.evaluateJavaScript("window.__cantripReceiveData && window.__cantripReceiveData(\(json));", completionHandler: nil)
-    }
-
-    func pushViewport(_ viewport: FamiliarSpaceViewport) {
-        guard let webView else { return }
-        let json = FamiliarSpaceKit.encodeJSONObject(viewport.jsonDictionary)
-        webView.evaluateJavaScript("window.__cantripReceiveViewport && window.__cantripReceiveViewport(\(json));", completionHandler: nil)
-    }
-}
-
 #if canImport(UIKit)
 private struct FamiliarSpaceWebView: UIViewRepresentable {
     let detail: CantripSpaceDetail

@@ -3647,6 +3647,11 @@ final class CantripRemoteModel: ObservableObject {
     @Published private(set) var homeViewsSupported = false
     /// Why the views list couldn't be read (the last list stays shown).
     @Published private(set) var homeViewsError: String?
+    /// Home's interactive Spaces (pinned first), served by `/api/v1/home/spaces`.
+    @Published private(set) var homeSpaces: [CantripSpaceSummary] = []
+    @Published private(set) var homeSpacesSupported = true
+    @Published private(set) var homeSpacesError: String?
+    @Published private(set) var isLoadingHomeSpaces = false
     /// Each listed view's resolved card for its thumbnail, by view ID (a view's screen keeps it current too).
     @Published private(set) var homeViewThumbnails: [String: CantripHomeViewDetail] = [:]
     /// Tasks → Upcoming: everything set to run later, in the Mac's groups and order.
@@ -3814,6 +3819,8 @@ final class CantripRemoteModel: ObservableObject {
     private var homeArtifactsFetched: (revision: String, artifacts: [CantripHomeArtifact])?
     private var homeViewsFetched: (revision: String, views: [CantripHomeViewSummary])?
     private var homeViewsRefreshInFlight = false
+    private var homeSpacesFetched: (revision: String, spaces: [CantripSpaceSummary])?
+    private var homeSpacesRefreshInFlight = false
     private var homeLiveCardsRefreshInFlight = false
     private var homeViewThumbnailsFetchedAt: [String: Date] = [:]
     private var homeViewThumbnailsInFlight = false
@@ -4282,6 +4289,11 @@ final class CantripRemoteModel: ObservableObject {
             homeViewsSupported = false
             homeViewsError = nil
             homeViewsFetched = nil
+            homeSpaces = []
+            homeSpacesSupported = true
+            homeSpacesError = nil
+            homeSpacesFetched = nil
+            isLoadingHomeSpaces = false
             homeViewThumbnails = [:]
             homeViewThumbnailsFetchedAt = [:]
             resetHomeUpcoming()
@@ -4365,6 +4377,11 @@ final class CantripRemoteModel: ObservableObject {
             homeViewsSupported = false
             homeViewsError = nil
             homeViewsFetched = nil
+            homeSpaces = []
+            homeSpacesSupported = true
+            homeSpacesError = nil
+            homeSpacesFetched = nil
+            isLoadingHomeSpaces = false
             homeViewThumbnails = [:]
             homeViewThumbnailsFetchedAt = [:]
             resetHomeUpcoming()
@@ -4846,6 +4863,7 @@ final class CantripRemoteModel: ObservableObject {
                 homeArtifactsFetched = (snapshot.revision, snapshot.artifacts)
             }
             if let views { await views.value } else if homeViewsSupported { await refreshHomeViews() }
+            if homeSpacesSupported { await refreshHomeSpaces() }
             if let upcoming { await upcoming.value } else if homeUpcomingViewers > 0 { await refreshHomeUpcoming() }
             if let liveCards {
                 await liveCards.value
@@ -4903,6 +4921,52 @@ final class CantripRemoteModel: ObservableObject {
             let message = error.localizedDescription
             if homeViewsError != message { homeViewsError = message }
         }
+    }
+
+    /// Home's interactive Spaces list, sent with its revision while the shown list matches.
+    func refreshHomeSpaces() async {
+        guard (isHomeSelected || isFamiliarSelected), isConfigured, !homeSpacesRefreshInFlight else { return }
+        homeSpacesRefreshInFlight = true
+        let showLoading = homeSpaces.isEmpty && homeSpacesFetched == nil
+        if showLoading { isLoadingHomeSpaces = true }
+        defer {
+            homeSpacesRefreshInFlight = false
+            if showLoading { isLoadingHomeSpaces = false }
+        }
+        let revision = homeSpacesFetched.flatMap { $0.spaces == homeSpaces ? $0.revision : nil }
+        do {
+            let snapshot = try await performHistoryRead { try await $0.homeSpaces(ifChangedFrom: revision) }
+            guard isHomeSelected || isFamiliarSelected else { return }
+            if !homeSpacesSupported { homeSpacesSupported = true }
+            if homeSpacesError != nil { homeSpacesError = nil }
+            guard let snapshot else { return }
+            let ordered = snapshot.spaces.filter(\.pinned) + snapshot.spaces.filter { !$0.pinned }
+            if homeSpaces != ordered { homeSpaces = ordered }
+            homeSpacesFetched = (snapshot.revision, ordered)
+        } catch is CancellationError {
+            return
+        } catch CantripRemoteError.http(404, _) {
+            guard isHomeSelected || isFamiliarSelected else { return }
+            homeSpacesSupported = false
+            homeSpaces = []
+            homeSpacesFetched = nil
+            homeSpacesError = nil
+        } catch {
+            guard isHomeSelected || isFamiliarSelected else { return }
+            let message = error.localizedDescription
+            if homeSpacesError != message { homeSpacesError = message }
+        }
+    }
+
+    func replaceCachedHomeSpace(_ summary: CantripSpaceSummary) {
+        if let index = homeSpaces.firstIndex(where: { $0.id == summary.id }) {
+            homeSpaces[index] = summary
+            homeSpaces = homeSpaces.filter(\.pinned) + homeSpaces.filter { !$0.pinned }
+        }
+    }
+
+    func removeCachedHomeSpace(id: String) {
+        homeSpaces.removeAll { $0.id == id }
     }
 
     /// A Tasks screen appeared or went away. The first one reads Upcoming at once; the poll keeps it

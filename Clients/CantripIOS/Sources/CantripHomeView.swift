@@ -25,6 +25,7 @@ enum CantripHomeChatAvailability: Equatable {
 enum CantripHomeSection: String, CaseIterable, Identifiable {
     case chat
     case tasks
+    case spaces
     case artifacts
     #if os(iOS)
     /// The Mac's over-the-air install page; installing is iPhone-only, so Gateway Mac has no tab.
@@ -37,6 +38,7 @@ enum CantripHomeSection: String, CaseIterable, Identifiable {
         switch self {
         case .chat: "bubble.left.and.bubble.right"
         case .tasks: "checklist"
+        case .spaces: "sparkles.rectangle.stack"
         case .artifacts: "square.grid.2x2"
         #if os(iOS)
         case .builds: "arrow.down.app"
@@ -90,7 +92,7 @@ enum CantripHomeBadgeTone: Equatable {
     }
 }
 
-struct CantripHomeTabs<ChatContent: View, TasksContent: View, ArtifactsContent: View, BuildsContent: View>: View {
+struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: View, ArtifactsContent: View, BuildsContent: View>: View {
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Binding var selection: CantripHomeSection
     let runningTasks: Int
@@ -98,6 +100,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, ArtifactsContent: 
     var chatTopClearance: CGFloat = 0
     private let chat: ChatContent
     private let tasks: TasksContent
+    private let spaces: SpacesContent
     private let artifacts: ArtifactsContent
     private let builds: BuildsContent
 
@@ -107,6 +110,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, ArtifactsContent: 
         chatTopClearance: CGFloat = 0,
         @ViewBuilder chat: () -> ChatContent,
         @ViewBuilder tasks: () -> TasksContent,
+        @ViewBuilder spaces: () -> SpacesContent,
         @ViewBuilder artifacts: () -> ArtifactsContent,
         @ViewBuilder builds: () -> BuildsContent
     ) {
@@ -115,8 +119,30 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, ArtifactsContent: 
         self.chatTopClearance = chatTopClearance
         self.chat = chat()
         self.tasks = tasks()
+        self.spaces = spaces()
         self.artifacts = artifacts()
         self.builds = builds()
+    }
+
+    init(
+        selection: Binding<CantripHomeSection>,
+        runningTasks: Int,
+        chatTopClearance: CGFloat = 0,
+        @ViewBuilder chat: () -> ChatContent,
+        @ViewBuilder tasks: () -> TasksContent,
+        @ViewBuilder artifacts: () -> ArtifactsContent,
+        @ViewBuilder builds: () -> BuildsContent
+    ) where SpacesContent == EmptyView {
+        self.init(
+            selection: selection,
+            runningTasks: runningTasks,
+            chatTopClearance: chatTopClearance,
+            chat: chat,
+            tasks: tasks,
+            spaces: { EmptyView() },
+            artifacts: artifacts,
+            builds: builds
+        )
     }
 
     var body: some View {
@@ -137,6 +163,13 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, ArtifactsContent: 
                 tabContent(tasks)
             }
             .badge(runningTasks)
+            Tab(
+                CantripHomeSection.spaces.title,
+                systemImage: CantripHomeSection.spaces.systemImage,
+                value: CantripHomeSection.spaces
+            ) {
+                tabContent(spaces)
+            }
             Tab(
                 CantripHomeSection.artifacts.title,
                 systemImage: CantripHomeSection.artifacts.systemImage,

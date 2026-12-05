@@ -146,6 +146,33 @@ struct CantripSpaceSummary: Decodable, Equatable, Identifiable, Sendable {
         if let icon, CantripCardStyle.symbolExists(icon) { return icon }
         return "sparkles.rectangle.stack"
     }
+
+    /// Its subtitle, else when it was last refreshed/updated ("Updated 5 minutes ago").
+    var detailLine: String? {
+        if let subtitle, !subtitle.isEmpty { return subtitle }
+        guard let date = refreshedAt ?? updatedAt else { return nil }
+        return "Updated \(date.formatted(.relative(presentation: .named)))"
+    }
+
+    var spokenLabel: String {
+        var parts = [name]
+        if pinned { parts.append("Pinned") }
+        if isPrivate { parts.append("Private") }
+        if let detailLine { parts.append(detailLine) }
+        if refreshing { parts.append("Refreshing") }
+        if !problems.isEmpty { parts.append(problems.count == 1 ? "1 problem" : "\(problems.count) problems") }
+        return parts.joined(separator: ", ")
+    }
+
+    /// Detects Cantrip's Space confirmation lines ("Space ready: **Name**" / "Space updated: **Name**")
+    /// and matches them to live Spaces so chat replies show one-tap Launch cards.
+    static func mentioned(in messageText: String, spaces: [CantripSpaceSummary]) -> [CantripSpaceSummary] {
+        let lower = messageText.lowercased()
+        guard lower.contains("space ready:") || lower.contains("space updated:") else { return [] }
+        return spaces.filter { space in
+            messageText.localizedCaseInsensitiveContains("**\(space.name)**")
+        }
+    }
 }
 
 struct CantripSpaceBundle: Decodable, Equatable, Sendable {
@@ -460,9 +487,10 @@ extension CantripRemoteAPI {
         guard response.deleted else { throw CantripRemoteError.invalidResponse }
     }
 
-    func runHomeSpaceAction(spaceID: String, actionID: String, input: String?) async throws -> CantripSpaceActionResult {
+    func runHomeSpaceAction(spaceID: String, actionID: String, input: String?, target: String? = nil) async throws -> CantripSpaceActionResult {
         var payload: [String: Any] = ["confirmed": true]
         if let input, !input.isEmpty { payload["input"] = input }
+        if let target, !target.isEmpty { payload["target"] = target }
         let body = try JSONSerialization.data(withJSONObject: payload)
         return try await request(
             path: try Self.homeSpacePath(spaceID, "actions", actionID),
@@ -608,15 +636,19 @@ extension CantripRemoteModel {
     }
 
     func setHomeSpacePinned(id: String, pinned: Bool) async throws -> CantripSpaceSummary {
-        try await performIndependentWrite { try await $0.pinHomeSpace(id: id, pinned: pinned) }
+        let updated = try await performIndependentWrite { try await $0.pinHomeSpace(id: id, pinned: pinned) }
+        replaceCachedHomeSpace(updated)
+        await refreshHomeSpaces()
+        return updated
     }
 
     func deleteHomeSpace(id: String) async throws {
         try await performIndependentWrite { try await $0.deleteHomeSpace(id: id) }
+        removeCachedHomeSpace(id: id)
     }
 
-    func runHomeSpaceAction(spaceID: String, actionID: String, input: String?) async throws -> CantripSpaceActionResult {
-        try await performIndependentWrite { try await $0.runHomeSpaceAction(spaceID: spaceID, actionID: actionID, input: input) }
+    func runHomeSpaceAction(spaceID: String, actionID: String, input: String?, target: String? = nil) async throws -> CantripSpaceActionResult {
+        try await performIndependentWrite { try await $0.runHomeSpaceAction(spaceID: spaceID, actionID: actionID, input: input, target: target) }
     }
 
     func fetchHomeSuggestions(ifChangedFrom revision: String?) async throws -> CantripSuggestionsSnapshot? {

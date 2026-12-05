@@ -7,6 +7,7 @@ final class MacHomeNavigation: ObservableObject {
     static let windowID = "home"
 
     @Published var section: CantripHomeSection = .chat
+    @Published var launchedSpaceID: String?
     @Published var showingBackground = false
     @Published var sheet: MacHomeSheet?
     /// Text to place in the composer when switching to Chat (from Tasks/Artifacts "+").
@@ -137,6 +138,23 @@ final class MacHomeNavigation: ObservableObject {
         showHome(.chat)
         if let prefill { composerPrefill = prefill }
         composerFocusRequest += 1
+    }
+
+    func sendToHomeChat(_ prompt: String) {
+        showHome(.chat)
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        if let chat {
+            chat.send(trimmed)
+        } else {
+            composerPrefill = trimmed
+            composerFocusRequest += 1
+        }
+    }
+
+    func openSpace(_ id: String) {
+        showHome(.spaces)
+        launchedSpaceID = id
     }
 
     /// Shows a waiting background run's request in Home's Background list.

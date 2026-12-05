@@ -153,6 +153,7 @@ struct MacHomeChatView: View {
                     onApproval: { vm.approveRun($0, for: turn.id) },
                     // Handoff cards open the tab right here, in the sidebar's Tabs section.
                     onOpenTab: { navigation.openTab($0) },
+                    onOpenSpace: isTab ? nil : { navigation.openSpace($0) },
                     threadLine: message.flatMap { threadLines[$0.id] }
                 )
                 .equatable()

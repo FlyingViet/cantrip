@@ -161,6 +161,15 @@ struct MacHomeWindow: View {
                 openRun: { navigation.openRun($0, remote: remote) },
                 showChat: { navigation.showHome(.chat) }
             )
+        case .spaces:
+            NavigationStack {
+                CantripHomeSpacesView(
+                    remote: remote,
+                    openChat: { navigation.openChat(prefill: $0) },
+                    sendToChat: { navigation.sendToHomeChat($0) },
+                    launchedSpaceID: $navigation.launchedSpaceID
+                )
+            }
         case .artifacts:
             CantripHomeArtifactsView(remote: remote, openChat: { navigation.openChat(prefill: $0) })
         }

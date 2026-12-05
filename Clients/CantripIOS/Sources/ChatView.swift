@@ -1201,6 +1201,7 @@ struct ChatView: View {
     @State private var homeSnapshotsAllowedFrom = Date.distantFuture
     @State private var showCopilotUsage = false
     @State private var homeSection = CantripHomeSection.chat
+    @State private var launchedSpaceID: String?
     @State private var renamingRemoteSession: CantripRemoteSession?
     @State private var showRenameLocalTab = false
     @State private var tabName = ""
@@ -1267,6 +1268,13 @@ struct ChatView: View {
                     } tasks: {
                         CantripHomeTasksView(remote: remote, openChat: openHomeChat, openRun: openHomeRun,
                                              showChat: { homeSection = .chat })
+                    } spaces: {
+                        CantripHomeSpacesView(
+                            remote: remote,
+                            openChat: openHomeChat,
+                            sendToChat: sendToHomeChat,
+                            launchedSpaceID: $launchedSpaceID
+                        )
                     } artifacts: {
                         CantripHomeArtifactsView(remote: remote, openChat: openHomeChat)
                     } builds: {
@@ -2155,6 +2163,20 @@ struct ChatView: View {
         }
     }
 
+    private func sendToHomeChat(_ prompt: String) {
+        homeSection = .chat
+        composerFocused = false
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        vm.send(trimmed)
+    }
+
+    private func openHomeSpace(_ id: String) {
+        composerFocused = false
+        homeSection = .spaces
+        launchedSpaceID = id
+    }
+
     private var transcriptList: some View {
         ChatTranscriptScrollView(
             scrollRequest: vm.scrollToLatestRequest,
@@ -2190,6 +2212,7 @@ struct ChatView: View {
                     onApproval: CantripSwipeTaps.tap { vm.approveRun($0, for: turn.id) },
                     // Home's handoff cards and a parent tab's child-tab cards open tabs.
                     onOpenTab: vm.activeLane.usesCantripRemote ? CantripSwipeTaps.tap { openTab($0) } : nil,
+                    onOpenSpace: vm.activeLane == .home ? CantripSwipeTaps.tap { openHomeSpace($0) } : nil,
                     threadLine: remoteMessage.flatMap { threadLines[$0.id] }
                 )
                 .equatable()
@@ -3839,6 +3862,7 @@ struct TurnView: View, Equatable {
     var onAction: (ChatAction) -> Void = { _ in }
     var onApproval: (String) -> Void = { _ in }
     var onOpenTab: ((String) -> Void)? = nil
+    var onOpenSpace: ((String) -> Void)? = nil
     /// Cantrip Home: this row's place on a quoted reply's thread line.
     var threadLine: CantripThreadLine? = nil
 
@@ -3952,6 +3976,16 @@ struct TurnView: View, Equatable {
                                                  links: remoteMessage?.linkPreviews ?? turn.linkPreviews)
                 if !cards.isEmpty, turn.isLocalPrivate != true {
                     CantripCardStack(cards: cards, remote: remote)
+                }
+                if let onOpenSpace, turn.role == .assistant {
+                    let lower = turn.text.lowercased()
+                    if lower.contains("space ready:") || lower.contains("space updated:") {
+                        CantripLiveChatSpaceLaunchCards(
+                            messageText: turn.text,
+                            remote: remote,
+                            onOpenSpace: onOpenSpace
+                        )
+                    }
                 }
                 if let handoffs = remoteMessage?.delegations, !handoffs.isEmpty {
                     CantripHandoffStack(handoffs: handoffs, onOpenTab: onOpenTab)

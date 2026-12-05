@@ -45,7 +45,7 @@ final class CantripHomeTests: XCTestCase {
         XCTAssertEqual(ExecutionLane.home.systemImage, "house.fill")
         XCTAssertTrue(ExecutionLane.home.usesCantripRemote)
         XCTAssertFalse(ExecutionLane.home.isPrivate)
-        XCTAssertEqual(CantripHomeSection.allCases, [.chat, .tasks, .artifacts, .builds])
+        XCTAssertEqual(CantripHomeSection.allCases, [.chat, .tasks, .spaces, .artifacts, .builds])
     }
 
     func testHomeBadgeTonesUseHiringLifecycleSemantics() {
@@ -72,6 +72,104 @@ final class CantripHomeTests: XCTestCase {
         XCTAssertEqual(vm.activeLane, .home)
         XCTAssertEqual(vm.tabTitle, "Cantrip Home")
         XCTAssertTrue(vm.isTabLocked)
+    }
+
+    func testHomeSpacesRefreshOrderingLaunchCardsAndKitSecurity() async throws {
+        // 1. Offline CSP + script/style neutralization + Mac & Duo viewports.
+        let summary = CantripSpaceSummary(
+            id: "11111111-1111-4111-8111-111111111111",
+            name: "Trip <Board>",
+            subtitle: "Kyoto",
+            icon: "airplane",
+            accent: "#4C9DFF",
+            pinned: true,
+            bundleRevision: "b1",
+            stateRevision: "s1"
+        )
+        let detail = CantripSpaceDetail(
+            space: summary,
+            bundle: .init(html: "<h1>Trip</h1>", css: "</style><script>alert(1)</script>", js: "</script>", revision: "b1")
+        )
+        let macVP = CantripSpaceViewport.resolve(size: CGSize(width: 960, height: 720), traits: ChatDisplayTraits(), isMac: true)
+        XCTAssertEqual(macVP.device, "mac")
+        XCTAssertEqual(macVP.layoutMode, "wide")
+        let html = CantripSpaceKit.buildHTML(detail: detail, viewport: macVP)
+        XCTAssertTrue(html.contains("<title>Trip &lt;Board&gt;</title>"))
+        XCTAssertFalse(html.contains("</style><script>alert(1)"))
+        XCTAssertTrue(CantripSpaceKit.contentSecurityPolicy.contains("connect-src 'none'"))
+
+        // 2. Inline chat Space launch detection matches Space confirmation lines only.
+        let unpinned = CantripSpaceSummary(id: "22222222-2222-4222-8222-222222222222", name: "Water Log", pinned: false)
+        XCTAssertEqual(
+            CantripSpaceSummary.mentioned(in: "Space ready: **Water Log** — tap to open!", spaces: [summary, unpinned]).map(\.id),
+            [unpinned.id]
+        )
+        XCTAssertTrue(CantripSpaceSummary.mentioned(in: "Here is **Water Log** in prose.", spaces: [summary, unpinned]).isEmpty)
+
+        // 3. Remote refresh sorts pinned Spaces first and records action target="home" cleanly.
+        let client = client()
+        let model = CantripRemoteModel(urlSession: client)
+        var capturedActionBody: [String: Any]?
+        CantripHomeRequestProtocol.handler = { request in
+            let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            switch path {
+            case "/api/v1/home":
+                return (200, self.homeSessionPayload())
+            case "/api/v1/home/tasks":
+                return (200, self.tasksPayload(enabled: true))
+            case "/api/v1/home/artifacts":
+                return (200, self.artifactsPayload())
+            case "/api/v1/home/spaces":
+                return (200, Data("""
+                {"revision":"sp-1","supportsSpaceActions":true,"spaces":[
+                  {"id":"22222222-2222-4222-8222-222222222222","name":"Water Log","pinned":false,"private":false,"sources":[],"actionCount":0,"bundleRevision":"b1","stateRevision":"s1","refreshing":false,"problems":[]},
+                  {"id":"11111111-1111-4111-8111-111111111111","name":"Trip Board","pinned":true,"private":false,"sources":["records"],"actionCount":1,"bundleRevision":"b2","stateRevision":"s2","refreshing":false,"problems":[]}
+                ]}
+                """.utf8))
+            case "/api/v1/home/spaces/11111111-1111-4111-8111-111111111111/actions/ask-1":
+                if let body = request.httpBody,
+                   let json = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    capturedActionBody = json
+                } else if let stream = request.httpBodyStream {
+                    stream.open()
+                    defer { stream.close() }
+                    var data = Data()
+                    var buf = [UInt8](repeating: 0, count: 1024)
+                    while stream.hasBytesAvailable {
+                        let n = stream.read(&buf, maxLength: buf.count)
+                        if n <= 0 { break }
+                        data.append(buf, count: n)
+                    }
+                    capturedActionBody = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                }
+                return (200, Data(#"{"result":"sent","message":"Sent to Cantrip Home."}"#.utf8))
+            default:
+                return (200, Data(#"{"sessions":[]}"#.utf8))
+            }
+        }
+        addTeardownBlock { @MainActor in
+            model.setAppActive(false)
+            model.clearConfiguration()
+            client.invalidateAndCancel()
+            CantripHomeRequestProtocol.handler = nil
+        }
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "spaces-token", tailscaleOnly: true)
+        XCTAssertTrue(configured)
+        await model.selectHome()
+        await model.refreshHomeSpaces()
+
+        XCTAssertTrue(model.homeSpacesSupported)
+        XCTAssertEqual(model.homeSpaces.map(\.name), ["Trip Board", "Water Log"])
+
+        let actionRes = try await model.runHomeSpaceAction(
+            spaceID: "11111111-1111-4111-8111-111111111111",
+            actionID: "ask-1",
+            input: "Check trains",
+            target: "home"
+        )
+        XCTAssertEqual(actionRes.result, "sent")
+        XCTAssertEqual(capturedActionBody?["target"] as? String, "home")
+        XCTAssertEqual(capturedActionBody?["confirmed"] as? Bool, true)
     }
 
     func testHomeEmptyChatDistinguishesReadyOpeningAndUnavailable() {
@@ -184,7 +282,7 @@ final class CantripHomeTests: XCTestCase {
         controller.view.layoutIfNeeded()
 
         let tabBar: UITabBar = try XCTUnwrap(firstSubview(in: controller.view))
-        XCTAssertEqual(tabBar.items?.compactMap(\.title), ["Chat", "Tasks", "Artifacts", "Builds"])
+        XCTAssertEqual(tabBar.items?.compactMap(\.title), ["Chat", "Tasks", "Spaces", "Artifacts", "Builds"])
         XCTAssertEqual(tabBar.selectedItem?.title, "Tasks")
         XCTAssertEqual(tabBar.selectedItem?.badgeValue, "2")
         let tabBarFrame = tabBar.convert(tabBar.bounds, to: window)
@@ -221,6 +319,7 @@ final class CantripHomeTests: XCTestCase {
             for size: DynamicTypeSize in [.large, .accessibility5] {
                 var chatFrame = CGRect.zero
                 var tasksFrame = CGRect.zero
+                var spacesFrame = CGRect.zero
                 var artifactsFrame = CGRect.zero
                 var buildsFrame = CGRect.zero
                 let controller = UIHostingController(rootView:
@@ -228,6 +327,8 @@ final class CantripHomeTests: XCTestCase {
                         bottomContentProbe(frame: { chatFrame = $0 })
                     } tasks: {
                         bottomContentProbe(frame: { tasksFrame = $0 })
+                    } spaces: {
+                        bottomContentProbe(frame: { spacesFrame = $0 })
                     } artifacts: {
                         bottomContentProbe(frame: { artifactsFrame = $0 })
                     } builds: {
@@ -252,6 +353,7 @@ final class CantripHomeTests: XCTestCase {
                 let contentFrame = switch section {
                 case .chat: chatFrame
                 case .tasks: tasksFrame
+                case .spaces: spacesFrame
                 case .artifacts: artifactsFrame
                 case .builds: buildsFrame
                 }

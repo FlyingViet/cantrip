@@ -322,6 +322,7 @@ struct MacHomeSidebar: View {
         switch section {
         case .chat: home?.isCantripHome == true ? home?.pendingInputCount ?? 0 : 0
         case .tasks: remote.homeTasks.filter { $0.state == "running" }.count
+        case .spaces: 0
         case .artifacts: 0
         }
     }
