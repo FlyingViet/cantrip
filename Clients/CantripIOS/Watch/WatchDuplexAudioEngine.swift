@@ -11,6 +11,7 @@ import OSLog
 final class WatchDuplexAudioEngine {
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
+    private static let maxQueuedPlaybackBuffers = 20
 
     var onCapturedFrame: ((Data, Float) -> Void)?
     var onPlaybackLevel: ((Float) -> Void)?
@@ -20,12 +21,12 @@ final class WatchDuplexAudioEngine {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "duplex-audio")
 
     private let audioQueue = DispatchQueue(label: "com.cantrip.watch.duplex-audio", qos: .userInteractive)
+    private let pcmResampler: DuplexPCMResampler
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
-    private var converter: AVAudioConverter?
-    private var targetFormat: AVAudioFormat?
     private var captureAccumulator = Data()
     private var bargeInDetector = DuplexBargeInDetector()
+    private var queuedPlaybackBuffers = 0
 
     private let stateLock = NSLock()
     private var _isRunning = false
@@ -37,6 +38,10 @@ final class WatchDuplexAudioEngine {
 
     private var routeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+
+    init() {
+        self.pcmResampler = DuplexPCMResampler(targetSampleRate: Double(DuplexVoiceAudioPacket.defaultSampleRate))
+    }
 
     var isRunning: Bool {
         stateLock.lock(); defer { stateLock.unlock() }; return _isRunning
@@ -65,9 +70,9 @@ final class WatchDuplexAudioEngine {
         bargeInDetector.reset()
         stateLock.unlock()
 
-        installSessionObservers()
         do {
             try configureAndStartEngine()
+            installSessionObservers()
         } catch {
             stop()
             throw error
@@ -79,11 +84,27 @@ final class WatchDuplexAudioEngine {
         let level = DuplexPCMHelper.rms(ofPCM16: pcm16Data)
         onPlaybackLevel?(level)
         let rate = Double(incomingRate > 0 ? incomingRate : DuplexVoiceAudioPacket.defaultSampleRate)
-        guard let buffer = DuplexPCMHelper.pcmBuffer(fromPCM16: pcm16Data, sampleRate: rate) else { return }
+        guard let buffer = DuplexPCMResampler.playbackBuffer(
+            fromPCM16: pcm16Data,
+            sourceSampleRate: rate,
+            targetSampleRate: sampleRate
+        ) else { return }
         audioQueue.async { [weak self] in
-            guard let self, let player = self.playerNode, self.isRunning, !self._isInterrupted else { return }
+            guard let self, let engine = self.engine, engine.isRunning,
+                  let player = self.playerNode, self.isRunning, !self._isInterrupted else { return }
+            if self.queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers {
+                player.stop()
+                player.reset()
+                self.queuedPlaybackBuffers = 0
+            }
             if !player.isPlaying { player.play() }
-            player.scheduleBuffer(buffer, completionHandler: nil)
+            self.queuedPlaybackBuffers += 1
+            player.scheduleBuffer(buffer) { [weak self] in
+                self?.audioQueue.async {
+                    guard let self else { return }
+                    self.queuedPlaybackBuffers = max(0, self.queuedPlaybackBuffers - 1)
+                }
+            }
         }
     }
 
@@ -92,7 +113,8 @@ final class WatchDuplexAudioEngine {
             guard let self, let player = self.playerNode, self.isRunning else { return }
             player.stop()
             player.reset()
-            if !self._isInterrupted { player.play() }
+            self.queuedPlaybackBuffers = 0
+            if self.engine?.isRunning == true, !self._isInterrupted { player.play() }
             self.onPlaybackLevel?(0)
         }
     }
@@ -139,12 +161,7 @@ final class WatchDuplexAudioEngine {
             Self.log.notice("watchOS voice processing unavailable on route; continuing degraded: \(error.localizedDescription, privacy: .public)")
         }
 
-        guard let targetPCM16 = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: sampleRate,
-            channels: 1,
-            interleaved: true
-        ), let playFloat = AVAudioFormat(
+        guard let playFloat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: sampleRate,
             channels: 1,
@@ -160,15 +177,14 @@ final class WatchDuplexAudioEngine {
         guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
             throw CantripWatchError.recordingFailed
         }
-        let conv = AVAudioConverter(from: inputFormat, to: targetPCM16)
         self.engine = engine
         self.playerNode = player
-        self.converter = conv
-        self.targetFormat = targetPCM16
+        self.pcmResampler.reset()
         self.captureAccumulator.removeAll(keepingCapacity: true)
+        self.queuedPlaybackBuffers = 0
 
         let tapFrames = AVAudioFrameCount(max(256, Int(inputFormat.sampleRate * 0.02)))
-        input.installTap(onBus: 0, bufferSize: tapFrames, format: inputFormat) { [weak self] buffer, _ in
+        input.installTap(onBus: 0, bufferSize: tapFrames, format: nil) { [weak self] buffer, _ in
             self?.handleCaptured(buffer: buffer)
         }
 
@@ -183,8 +199,9 @@ final class WatchDuplexAudioEngine {
         engine?.stop()
         engine = nil
         playerNode = nil
-        converter = nil
+        pcmResampler.reset()
         captureAccumulator.removeAll(keepingCapacity: false)
+        queuedPlaybackBuffers = 0
     }
 
     private func installSessionObservers() {
@@ -257,27 +274,8 @@ final class WatchDuplexAudioEngine {
     }
 
     private func handleCaptured(buffer: AVAudioPCMBuffer) {
-        guard isRunning, let targetFormat, let converter else { return }
-        let ratio = targetFormat.sampleRate / max(1, buffer.format.sampleRate)
-        let estimatedFrames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 16
-        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: estimatedFrames) else { return }
-
-        var consumed = false
-        var convError: NSError?
-        converter.convert(to: outBuffer, error: &convError) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .noDataNow
-                return nil
-            }
-            consumed = true
-            outStatus.pointee = .haveData
-            return buffer
-        }
-        guard convError == nil, outBuffer.frameLength > 0,
-              let int16Ptr = outBuffer.int16ChannelData?[0] else { return }
-
-        let byteCount = Int(outBuffer.frameLength) * MemoryLayout<Int16>.size
-        let chunk = Data(bytes: int16Ptr, count: byteCount)
+        guard isRunning else { return }
+        guard let chunk = pcmResampler.convertCaptureToPCM16(buffer), !chunk.isEmpty else { return }
 
         audioQueue.async { [weak self] in
             guard let self, self.isRunning, !self._isInterrupted else { return }

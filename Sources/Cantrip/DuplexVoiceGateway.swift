@@ -379,6 +379,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var closed = false
     private var currentEpoch: Int = 0
     private var bridge: DuplexHomeDelegationBridge?
+    private var clientAudioFrames: Int = 0
+    private var upstreamAudioFrames: Int = 0
+    private var clientAudioBytes: Int = 0
+    private var upstreamAudioBytes: Int = 0
 
     init(
         clientSocket: NWConnection,
@@ -406,13 +410,16 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             }
             self.clientSocket.send(content: handshakeResponse, completion: .contentProcessed { [weak self] error in
                 guard let self else { return }
-                if let error {
-                    Log.write("duplex-voice: handshake send failed: \(error.localizedDescription)")
-                    self.close(code: 1011, reason: "handshake error")
-                    return
+                self.queue.async {
+                    guard !self.closed else { return }
+                    if let error {
+                        Log.write("duplex-voice: handshake send failed: \(error.localizedDescription)")
+                        self.closeOnQueue(code: 1011, reason: "handshake error")
+                        return
+                    }
+                    self.connectUpstream()
+                    self.receiveFromClient()
                 }
-                self.connectUpstream()
-                self.receiveFromClient()
             })
         }
     }
@@ -431,30 +438,34 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private func receiveFromClient() {
         clientSocket.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
             guard let self else { return }
-            if let data, !data.isEmpty {
-                do {
-                    let frames = try self.parser.append(data)
-                    for frame in frames {
-                        self.handleClientFrame(frame)
+            self.queue.async {
+                guard !self.closed else { return }
+                if let data, !data.isEmpty {
+                    do {
+                        let frames = try self.parser.append(data)
+                        for frame in frames {
+                            self.handleClientFrame(frame)
+                            if self.closed { return }
+                        }
+                    } catch {
+                        Log.write("duplex-voice: client frame error: \(error.localizedDescription)")
+                        self.sendClientJSON([
+                            "type": "session.error",
+                            "code": "frame_error",
+                            "message": error.localizedDescription,
+                            "recoverable": false,
+                        ])
+                        self.closeOnQueue(code: 1002, reason: "protocol error")
+                        return
                     }
-                } catch {
-                    Log.write("duplex-voice: client frame error: \(error.localizedDescription)")
-                    self.sendClientJSON([
-                        "type": "session.error",
-                        "code": "frame_error",
-                        "message": error.localizedDescription,
-                        "recoverable": false,
-                    ])
-                    self.close(code: 1002, reason: "protocol error")
+                }
+                if isComplete || error != nil {
+                    self.closeOnQueue(code: 1000, reason: "client disconnected")
                     return
                 }
-            }
-            if isComplete || error != nil {
-                self.close(code: 1000, reason: "client disconnected")
-                return
-            }
-            if !self.closed {
-                self.receiveFromClient()
+                if !self.closed {
+                    self.receiveFromClient()
+                }
             }
         }
     }
@@ -462,10 +473,14 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private func handleClientFrame(_ frame: WebSocketFrame) {
         switch frame.opcode {
         case .binary:
+            clientAudioFrames += 1
+            clientAudioBytes += frame.payload.count
             // Stream binary PCM/Opus audio frames directly to Studio worker without main-actor hops.
             upstreamTask?.send(.data(frame.payload)) { [weak self] error in
                 if let error {
-                    self?.handleUpstreamFailure("Studio worker audio send failed: \(error.localizedDescription)")
+                    self?.queue.async {
+                        self?.handleUpstreamFailure("Studio worker audio send failed: \(error.localizedDescription)")
+                    }
                 }
             }
         case .text:
@@ -477,7 +492,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     currentEpoch = max(currentEpoch + 1, nextEpoch)
                 } else if type == "session.stop" {
                     upstreamTask?.send(.string(text)) { _ in }
-                    close(code: 1000, reason: "session stopped")
+                    closeOnQueue(code: 1000, reason: "session stopped")
                     return
                 } else if type == "ping" {
                     sendClientJSON(["type": "pong", "ts": obj["ts"] ?? Int(Date().timeIntervalSince1970)])
@@ -485,7 +500,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             }
             upstreamTask?.send(.string(text)) { [weak self] error in
                 if let error {
-                    self?.handleUpstreamFailure("Studio worker control send failed: \(error.localizedDescription)")
+                    self?.queue.async {
+                        self?.handleUpstreamFailure("Studio worker control send failed: \(error.localizedDescription)")
+                    }
                 }
             }
         case .ping:
@@ -493,7 +510,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         case .pong:
             break
         case .close:
-            close(code: 1000, reason: "client close")
+            closeOnQueue(code: 1000, reason: "client close")
         case .continuation:
             break
         }
@@ -506,7 +523,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 switch message {
                 case .data(let data):
                     queue.async { [weak self] in
-                        self?.sendToClient(WebSocketFrame(opcode: .binary, payload: data))
+                        guard let self, !self.closed else { return }
+                        self.upstreamAudioFrames += 1
+                        self.upstreamAudioBytes += data.count
+                        self.sendToClient(WebSocketFrame(opcode: .binary, payload: data))
                     }
                 case .string(let text):
                     handleWorkerText(text)
@@ -583,28 +603,33 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             "recoverable": false,
             "fallbackToOnDevice": true,
         ])
-        close(code: 1011, reason: "worker offline")
+        closeOnQueue(code: 1011, reason: "worker offline")
     }
 
     func close(code: UInt16 = 1000, reason: String = "") {
         queue.async { [self] in
-            guard !self.closed else { return }
-            self.closed = true
-            self.upstreamReceiveTask?.cancel()
-            self.upstreamReceiveTask = nil
-            self.upstreamTask?.cancel(with: .normalClosure, reason: nil)
-            self.upstreamTask = nil
-            let closeBytes = WebSocketCodec.closeFrame(code: code, reason: reason, masked: false)
-            self.clientSocket.send(content: closeBytes, completion: .contentProcessed { _ in
-                self.clientSocket.cancel()
-            })
-            let id = self.id
-            Task { @MainActor [weak self] in
-                self?.bridge?.cancelAll()
-                self?.bridge = nil
-            }
-            self.onClosed(id)
+            self.closeOnQueue(code: code, reason: reason)
         }
+    }
+
+    private func closeOnQueue(code: UInt16, reason: String) {
+        guard !closed else { return }
+        closed = true
+        Log.write("duplex-voice: closed session \(id.uuidString) (reason=\(reason), clientFrames=\(clientAudioFrames), upstreamFrames=\(upstreamAudioFrames), clientBytes=\(clientAudioBytes), upstreamBytes=\(upstreamAudioBytes))")
+        upstreamReceiveTask?.cancel()
+        upstreamReceiveTask = nil
+        upstreamTask?.cancel(with: .normalClosure, reason: nil)
+        upstreamTask = nil
+        let closeBytes = WebSocketCodec.closeFrame(code: code, reason: reason, masked: false)
+        clientSocket.send(content: closeBytes, completion: .contentProcessed { _ in
+            self.clientSocket.cancel()
+        })
+        let id = self.id
+        Task { @MainActor [weak self] in
+            self?.bridge?.cancelAll()
+            self?.bridge = nil
+        }
+        onClosed(id)
     }
 }
 

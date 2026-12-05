@@ -72,13 +72,66 @@ final class WatchDuplexController: ObservableObject {
     var requestBuilder: (() async throws -> URLRequest)?
     var skipAudioEngineForTests = false
 
+    private final class WatchAudioSendTransport {
+        private let lock = NSLock()
+        private var socket: URLSessionWebSocketTask?
+        private var sequence: UInt32 = 0
+        private var lastLevelReportTime: CFAbsoluteTime = 0
+
+        func attach(_ task: URLSessionWebSocketTask) {
+            lock.lock()
+            socket = task
+            sequence = 0
+            lastLevelReportTime = 0
+            lock.unlock()
+        }
+
+        func detach() {
+            lock.lock()
+            socket = nil
+            lock.unlock()
+        }
+
+        func sendPCM16Frame(_ pcmData: Data) -> Bool {
+            lock.lock()
+            guard let ws = socket else {
+                lock.unlock()
+                return false
+            }
+            sequence &+= 1
+            let seq = sequence
+            lock.unlock()
+
+            let packet = DuplexVoiceAudioPacket(
+                codec: .pcm16,
+                sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
+                sequence: seq,
+                payload: pcmData
+            )
+            ws.send(.data(packet.encode())) { _ in }
+            return true
+        }
+
+        func shouldReportLevel(now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if now - lastLevelReportTime >= 0.05 {
+                lastLevelReportTime = now
+                return true
+            }
+            return false
+        }
+    }
+
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "watch-duplex")
     private let audioEngine = WatchDuplexAudioEngine()
+    private let audioTransport = WatchAudioSendTransport()
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
-    private var sendSequence: UInt32 = 0
     private var epoch: Int = 0
+    private var workerControlsAssistantState = false
+    private var bargeInSuppressUntil: Date?
     private var sessionID = UUID().uuidString
     private var onFallbackCallback: ((String) -> Void)?
 
@@ -93,11 +146,14 @@ final class WatchDuplexController: ObservableObject {
     }
 
     private func wireAudioCallbacks() {
+        let transport = audioTransport
         audioEngine.onCapturedFrame = { [weak self] pcmData, rms in
-            Task { @MainActor [weak self] in
-                guard let self, self.mode.isLive else { return }
-                self.level = min(1, rms * 5)
-                self.sendAudioFrame(pcmData)
+            guard transport.sendPCM16Frame(pcmData) else { return }
+            if transport.shouldReportLevel() {
+                Task { @MainActor [weak self] in
+                    guard let self, self.mode.isLive else { return }
+                    self.level = min(1, rms * 5)
+                }
             }
         }
         audioEngine.onPlaybackLevel = { [weak self] rms in
@@ -171,8 +227,9 @@ final class WatchDuplexController: ObservableObject {
         }
 
         sessionID = UUID().uuidString
-        sendSequence = 0
         epoch = 0
+        workerControlsAssistantState = false
+        bargeInSuppressUntil = nil
 
         let task = wsSession.webSocketTask(with: wsRequest)
         webSocket = task
@@ -194,12 +251,15 @@ final class WatchDuplexController: ObservableObject {
             return false
         }
 
+        audioTransport.attach(task)
+
         if !skipAudioEngineForTests {
             do {
                 try audioEngine.start()
                 hardwareAECActive = audioEngine.hardwareAECEnabled
                 routeDegraded = audioEngine.voiceProcessingDegraded
             } catch {
+                audioTransport.detach()
                 task.cancel(with: .goingAway, reason: nil)
                 webSocket = nil
                 activateFallback("Watch duplex audio failed to start")
@@ -227,6 +287,7 @@ final class WatchDuplexController: ObservableObject {
         guard mode.isLive else { return }
         epoch += 1
         bargeInCount += 1
+        bargeInSuppressUntil = Date().addingTimeInterval(0.35)
         assistantState = .listening
         audioEngine.isAssistantSpeaking = false
         audioEngine.flushPlayback()
@@ -236,6 +297,7 @@ final class WatchDuplexController: ObservableObject {
     func stop(clearFallback: Bool = true) {
         receiveTask?.cancel()
         receiveTask = nil
+        audioTransport.detach()
         if let ws = webSocket {
             let stopText = DuplexVoiceControlEvent.sessionStopJSON()
             ws.send(.string(stopText)) { _ in
@@ -246,6 +308,8 @@ final class WatchDuplexController: ObservableObject {
         audioEngine.stop()
         hardwareAECActive = false
         routeDegraded = false
+        workerControlsAssistantState = false
+        bargeInSuppressUntil = nil
         level = 0
         isMuted = false
         assistantState = .listening
@@ -264,18 +328,6 @@ final class WatchDuplexController: ObservableObject {
         mode = .fallback(reason: reason)
         onFallbackCallback = nil
         cb?(reason)
-    }
-
-    private func sendAudioFrame(_ pcmData: Data) {
-        guard let ws = webSocket, mode.isLive else { return }
-        sendSequence &+= 1
-        let packet = DuplexVoiceAudioPacket(
-            codec: .pcm16,
-            sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
-            sequence: sendSequence,
-            payload: pcmData
-        )
-        ws.send(.data(packet.encode())) { _ in }
     }
 
     private func sendControl(_ json: String) {
@@ -304,12 +356,20 @@ final class WatchDuplexController: ObservableObject {
         }
     }
 
-    private func handleIncomingAudio(_ data: Data) {
+    func handleIncomingAudio(_ data: Data) {
         guard let packet = DuplexVoiceAudioPacket.decode(data),
               packet.codec == .pcm16 else { return }
-        if assistantState != .speaking {
+        if let until = bargeInSuppressUntil {
+            if Date() < until { return }
+            bargeInSuppressUntil = nil
+        }
+        let rms = DuplexPCMHelper.rms(ofPCM16: packet.payload)
+        if !workerControlsAssistantState, rms >= DuplexPCMHelper.speechActivityRMSThreshold, assistantState != .speaking {
             assistantState = .speaking
             audioEngine.isAssistantSpeaking = true
+        }
+        if assistantState != .speaking, rms < DuplexPCMHelper.idleSilenceRMSThreshold {
+            return
         }
         if !skipAudioEngineForTests {
             audioEngine.enqueuePlayback(pcm16Data: packet.payload, sampleRate: packet.sampleRate)
@@ -330,7 +390,9 @@ final class WatchDuplexController: ObservableObject {
                 assistantTranscript = CantripWatchText.plain(cleaned)
             }
         case .assistantState(let rawState, let stateEpoch):
+            workerControlsAssistantState = true
             if stateEpoch >= epoch, let parsed = AssistantState(rawValue: rawState) {
+                bargeInSuppressUntil = nil
                 assistantState = parsed
                 audioEngine.isAssistantSpeaking = (parsed == .speaking)
             }

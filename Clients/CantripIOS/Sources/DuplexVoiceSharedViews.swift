@@ -90,7 +90,10 @@ struct DuplexVoiceLiveSurface: View {
         switch duplex.assistantState {
         case .speaking: return "Speaking — talk anytime to interrupt"
         case .thinking: return "Thinking…"
-        case .listening: return "Listening (full duplex)"
+        case .listening:
+            return duplex.micLevel >= DuplexPCMHelper.speechActivityRMSThreshold
+                ? "Hearing you…"
+                : "Listening (full duplex)"
         }
     }
 
@@ -151,15 +154,24 @@ struct DuplexVoiceLiveSurface: View {
             ? (duplex.lastDelegationSummary ?? "")
             : duplex.assistantTranscript
         if !content.isEmpty {
-            ScrollView {
-                Markdown(content)
-                    .markdownTextStyle { ForegroundColor(.white.opacity(0.93)) }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(18)
+            VStack(spacing: 10) {
+                DuplexCompactActivityBar(
+                    micLevel: duplex.micLevel,
+                    playbackLevel: duplex.playbackLevel,
+                    tint: levelColor,
+                    isMuted: duplex.isMuted,
+                    statusText: statusText
+                )
+                ScrollView {
+                    Markdown(content)
+                        .markdownTextStyle { ForegroundColor(.white.opacity(0.93)) }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(18)
+                }
+                .defaultScrollAnchor(.bottom)
+                .environment(\.colorScheme, .dark)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
             }
-            .defaultScrollAnchor(.bottom)
-            .environment(\.colorScheme, .dark)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         } else {
             VStack(spacing: 14) {
                 DuplexAudioLevelOrb(
@@ -221,6 +233,41 @@ struct DuplexVoiceLiveSurface: View {
     }
 }
 
+private struct DuplexCompactActivityBar: View {
+    let micLevel: Float
+    let playbackLevel: Float
+    let tint: Color
+    let isMuted: Bool
+    let statusText: String
+
+    private var energy: CGFloat {
+        isMuted ? 0 : CGFloat(min(1, max(micLevel, playbackLevel) * 6.0))
+    }
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ZStack {
+                Circle()
+                    .fill(tint.opacity(0.22))
+                    .frame(width: 24 + energy * 10, height: 24 + energy * 10)
+                Circle()
+                    .fill(tint)
+                    .frame(width: 10, height: 10)
+            }
+            .frame(width: 34, height: 34)
+            Text(statusText)
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1)
+            Spacer()
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.08), in: Capsule())
+        .animation(.easeOut(duration: 0.08), value: energy)
+    }
+}
+
 private struct DuplexAudioLevelOrb: View {
     let micLevel: Float
     let playbackLevel: Float
@@ -228,7 +275,7 @@ private struct DuplexAudioLevelOrb: View {
     let isMuted: Bool
 
     private var energy: CGFloat {
-        isMuted ? 0 : CGFloat(min(1, max(micLevel, playbackLevel) * 4.5))
+        isMuted ? 0 : CGFloat(min(1, max(micLevel, playbackLevel) * 6.0))
     }
 
     var body: some View {
