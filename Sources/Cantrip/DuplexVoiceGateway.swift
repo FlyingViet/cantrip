@@ -389,7 +389,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private let urlSession: URLSession
     private let onClosed: (UUID) -> Void
     private let delegationExecutor: DuplexHomeDelegationBridge.Executor?
-    private let brainFactory: (@MainActor (_ delegationKind: String) -> any DuplexVoiceBrain)?
+    private let brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)?
 
     private var parser = WebSocketFrameParser(requireMasked: true)
     private var upstreamTask: URLSessionWebSocketTask?
@@ -405,11 +405,16 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     // Dual-Brain Speech I/O orchestration state (queue-isolated)
     private var speechIOMode = false
     private var delegationKind = "home"
+    private var targetFreshStartCount = 0
+    private var seededPriorTurns: [DuplexVoiceTurn] = []
+    private var sessionTurns: [DuplexVoiceTurn] = []
     private var brain: (any DuplexVoiceBrain)?
     private var brainBusy = false
     private var userSpeaking = false
     private var assistantSpeaking = false
     private var activeTurnToken: UUID?
+    private var activeTurnUserUtterance: String?
+    private var activeTurnIsDelegationAnnouncement = false
     private var activeTurnParser = DuplexVoiceStreamParser()
     private var activeTurnTTSSeq = 0
     private var activeToolBannerID: String?
@@ -421,7 +426,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         workerURL: URL,
         urlSession: URLSession,
         delegationExecutor: DuplexHomeDelegationBridge.Executor? = nil,
-        brainFactory: (@MainActor (_ delegationKind: String) -> any DuplexVoiceBrain)? = nil,
+        brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)? = nil,
         onClosed: @escaping (UUID) -> Void
     ) {
         self.clientSocket = clientSocket
@@ -611,14 +616,19 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             var readyPayload = obj
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let created: any DuplexVoiceBrain = factory?(kind) ?? CopilotDuplexVoiceBrain.makeDefault(delegationKind: kind)
+                let seedAndFreshStarts = DuplexVoiceGateway.shared.buildBrainSeed(for: kind)
+                let seed = seedAndFreshStarts.seed
+                let freshStarts = seedAndFreshStarts.freshStartCount
+                let created: any DuplexVoiceBrain = factory?(seed) ?? CopilotDuplexVoiceBrain.makeDefault(seed: seed)
                 created.warmUp()
                 readyPayload["model"] = created.modelLabel
                 self.queue.async { [weak self] in
                     guard let self, !self.closed else { return }
+                    self.targetFreshStartCount = freshStarts
+                    self.seededPriorTurns = seed.priorTurns
                     self.brain = created
                     self.sendClientJSON(readyPayload)
-                    Log.write("duplex-voice: Dual-Brain Speech I/O active [\(self.id.uuidString.prefix(8))] model=\(created.modelLabel) target=\(kind)")
+                    Log.write("duplex-voice: Dual-Brain Speech I/O active [\(self.id.uuidString.prefix(8))] model=\(created.modelLabel) target=\(kind) seededTurns=\(seed.priorTurns.count)")
                 }
             }
             return
@@ -701,8 +711,53 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
 
     // MARK: - Dual-Brain Turn & Delegation Orchestration (queue-isolated)
 
+    private func recordTurnLocked(_ turn: DuplexVoiceTurn) {
+        let user = turn.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        let assistant = turn.assistant.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty || !assistant.isEmpty else { return }
+        let clipped = DuplexVoiceTurn(
+            user: DuplexVoiceConversationContext.clip(user, to: 260),
+            assistant: DuplexVoiceConversationContext.clip(assistant, to: 420),
+            source: turn.source,
+            timestamp: turn.timestamp
+        )
+        sessionTurns.append(clipped)
+        if sessionTurns.count > DuplexVoiceHistoryStore.maximumTurnsPerTarget {
+            sessionTurns = Array(sessionTurns.suffix(DuplexVoiceHistoryStore.maximumTurnsPerTarget))
+        }
+        DuplexVoiceHistoryStore.shared.record(
+            clipped,
+            for: delegationKind,
+            freshStartCount: targetFreshStartCount
+        )
+    }
+
+    private func recordInterruptedTurnIfNeededLocked() {
+        guard !activeTurnIsDelegationAnnouncement,
+              let rawUser = activeTurnUserUtterance?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !rawUser.isEmpty else {
+            return
+        }
+        let partial = activeTurnParser.visibleTranscript
+        let assistantText = partial.isEmpty ? "[Interrupted before reply]" : "\(partial) [interrupted]"
+        activeTurnUserUtterance = nil
+        recordTurnLocked(DuplexVoiceTurn(user: rawUser, assistant: assistantText, source: .voice))
+    }
+
+    private func recentContextTurnsLocked() -> [DuplexVoiceTurn] {
+        Array((seededPriorTurns + sessionTurns).suffix(DuplexVoiceConversationContext.maxTurnContextTurns))
+    }
+
+    private func recentVoiceOnlyTurnsLocked() -> [DuplexVoiceTurn] {
+        let priorVoice = seededPriorTurns.filter { $0.source != .chat }
+        return Array((priorVoice + sessionTurns).suffix(DuplexVoiceConversationContext.maxDelegationContextTurns))
+    }
+
     private func abortBrainTurnLocked() {
+        recordInterruptedTurnIfNeededLocked()
         activeTurnToken = nil
+        activeTurnUserUtterance = nil
+        activeTurnIsDelegationAnnouncement = false
         brainBusy = false
         activeTurnParser = DuplexVoiceStreamParser()
         activeTurnTTSSeq = 0
@@ -721,13 +776,20 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             ])
             return
         }
+        let rawUtterance = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        let contextualized = DuplexVoiceConversationContext.composeTurnPrompt(
+            utterance: rawUtterance,
+            recentTurns: recentContextTurnsLocked()
+        )
         let token = UUID()
         activeTurnToken = token
+        activeTurnUserUtterance = rawUtterance
+        activeTurnIsDelegationAnnouncement = false
         brainBusy = true
         activeTurnParser = DuplexVoiceStreamParser()
         activeTurnTTSSeq = 0
 
-        brain.respond(utterance: utterance, epoch: epoch) { [weak self] event in
+        brain.respond(utterance: contextualized, epoch: epoch) { [weak self] event in
             self?.queue.async {
                 self?.handleBrainEventLocked(event, token: token, epoch: epoch, allowDelegation: true)
             }
@@ -754,6 +816,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         }
         let token = UUID()
         activeTurnToken = token
+        activeTurnUserUtterance = nil
+        activeTurnIsDelegationAnnouncement = true
         brainBusy = true
         activeTurnParser = DuplexVoiceStreamParser()
         activeTurnTTSSeq = 0
@@ -877,17 +941,28 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     ])
                 }
             }
+            if !activeTurnIsDelegationAnnouncement,
+               let rawUser = activeTurnUserUtterance?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawUser.isEmpty {
+                activeTurnUserUtterance = nil
+                recordTurnLocked(DuplexVoiceTurn(user: rawUser, assistant: transcript, source: .voice))
+            }
             activeTurnToken = nil
+            activeTurnIsDelegationAnnouncement = false
             brainBusy = false
             if !assistantSpeaking {
                 maybeAnnouncePendingDelegationLocked()
             }
         case .cancelled:
             activeTurnToken = nil
+            activeTurnUserUtterance = nil
+            activeTurnIsDelegationAnnouncement = false
             brainBusy = false
         case .failed(let message):
             Log.write("duplex-voice: brain turn failed: \(message)")
             activeTurnToken = nil
+            activeTurnUserUtterance = nil
+            activeTurnIsDelegationAnnouncement = false
             brainBusy = false
             let spoken = "Sorry, I hit a quick snag talking to Copilot. Try saying that again."
             sendClientJSON([
@@ -914,6 +989,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         let callID = "voice-\(UUID().uuidString.prefix(8))"
         let kind = delegationKind
         delegationPrompts[callID] = trimmed
+        let enrichedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
+            prompt: trimmed,
+            recentVoiceTurns: recentVoiceOnlyTurnsLocked()
+        )
         sendClientJSON([
             "type": "delegate.request",
             "callId": callID,
@@ -921,7 +1000,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             "kind": kind,
             "ackSpoken": "Working in \(kind == "familiar" ? "Familiar" : "Cantrip Home"): \(String(trimmed.prefix(80)))",
         ])
-        launchDelegationLocked(callID: callID, prompt: trimmed, kind: kind)
+        launchDelegationLocked(callID: callID, prompt: enrichedPrompt, kind: kind)
     }
 
     private func launchDelegationLocked(callID: String, prompt: String, kind: String) {
@@ -950,6 +1029,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     let ok = (event["ok"] as? Bool) ?? false
                     let spoken = (event["spoken"] as? String) ?? ""
                     let summary = (event["summary"] as? String) ?? ""
+                    let resultText = summary.isEmpty ? spoken : summary
+                    self.recordTurnLocked(
+                        DuplexVoiceTurn(user: prompt, assistant: resultText, source: .delegation)
+                    )
                     self.pendingAnnouncements.append(
                         PendingDelegationAnnouncement(prompt: prompt, ok: ok, spoken: spoken, summary: summary)
                     )
@@ -1044,12 +1127,20 @@ final class DuplexVoiceGateway {
     private let probeSession: URLSession
     private let relaySession: URLSession
 
-    /// Resolves the live target session (`"home"` or `"familiar"`) for async voice delegation.
+    /// Resolves the live target session (`"home"` or `"familiar"`) for async voice delegation and context seeding.
     var sessionProvider: (@MainActor (_ kind: String) -> ChatSession?)?
     /// Tests swap this to verify async delegation without launching a real backend CLI.
     var delegationExecutor: DuplexHomeDelegationBridge.Executor?
     /// Tests swap this to verify Dual-Brain Speech I/O orchestration without calling live Copilot.
-    var brainFactory: (@MainActor (_ delegationKind: String) -> any DuplexVoiceBrain)?
+    var brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)?
+    /// Resolves an optional approximate city/region label when location sharing is enabled.
+    var locationLabelProvider: (@MainActor () -> String?)? = {
+        guard AppSettings.shared.shareLocation else { return nil }
+        if LocationProvider.shared.placeName == nil {
+            LocationProvider.shared.refresh()
+        }
+        return LocationProvider.shared.placeName
+    }
     /// Tests override settings reads/writes when isolated from UserDefaults.
     var readConfig: () -> (enabled: Bool, workerURL: String) = {
         (AppSettings.shared.duplexVoiceEnabled, AppSettings.shared.duplexVoiceWorkerURL)
@@ -1073,12 +1164,49 @@ final class DuplexVoiceGateway {
 
     var activeSessionCount: Int { activeSessions.count }
 
+    /// Builds a bounded, strictly target-isolated seed (`"home"` vs `"familiar"`) from the target
+    /// `ChatSession`'s recent messages (post-`freshStart`) and recent voice turns for that same target.
+    func buildBrainSeed(for targetKind: String) -> (seed: DuplexVoiceBrainSeed, freshStartCount: Int) {
+        let normalizedKind = targetKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "familiar"
+            ? "familiar"
+            : "home"
+        var chatTurns: [DuplexVoiceTurn] = []
+        var freshStarts = 0
+        if let session = sessionProvider?(normalizedKind),
+           !session.isPrivate,
+           !session.isLocalPrivate {
+            freshStarts = DuplexVoiceConversationContext.freshStartCount(in: session.messages)
+            chatTurns = DuplexVoiceConversationContext.extractChatTurns(
+                from: session.messages,
+                limit: DuplexVoiceConversationContext.maxSeedChatTurns
+            )
+        }
+        let voiceTurns = DuplexVoiceHistoryStore.shared.recentTurns(
+            for: normalizedKind,
+            freshStartCount: freshStarts,
+            limit: DuplexVoiceConversationContext.maxSeedVoiceTurns
+        )
+        let merged = DuplexVoiceConversationContext.mergeSeedTurns(
+            chatTurns: chatTurns,
+            voiceTurns: voiceTurns,
+            limit: DuplexVoiceConversationContext.maxSeedTotalTurns
+        )
+        let seed = DuplexVoiceBrainSeed(
+            delegationKind: normalizedKind,
+            priorTurns: merged,
+            locationLabel: locationLabelProvider?()
+        )
+        return (seed, freshStarts)
+    }
+
     func resetForTests() {
         for session in activeSessions.values { session.close() }
         activeSessions.removeAll()
         cachedStatus = nil
         delegationExecutor = nil
         brainFactory = nil
+        sessionProvider = nil
+        DuplexVoiceHistoryStore.shared.resetForTests()
     }
 
     func updateConfiguration(enabled: Bool?, workerURL: String?) async throws -> DuplexVoiceStatus {

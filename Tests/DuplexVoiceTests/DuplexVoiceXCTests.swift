@@ -355,6 +355,58 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         }
     }
 
+    func testMultiTurnVoiceContextFollowUpAndHomeFamiliarIsolation() {
+        let store = DuplexVoiceHistoryStore()
+        let homeMessages = [
+            ChatMessage(role: .user, text: "Check home router firmware"),
+            ChatMessage(role: .assistant, text: "Router firmware is current."),
+        ]
+        let familiarMessages = [
+            ChatMessage(role: .user, text: "Old forgotten Paris chat"),
+            ChatMessage(role: .assistant, text: "Old Paris reply."),
+            ChatMessage(role: .freshStart, text: ChatSession.freshStartCaption),
+            ChatMessage(role: .user, text: "What's the weather in Toronto?"),
+            ChatMessage(role: .assistant, text: "Toronto is 34°F and cloudy today."),
+        ]
+
+        let famTurns = DuplexVoiceConversationContext.extractChatTurns(from: familiarMessages, limit: 4)
+        XCTAssertEqual(famTurns.count, 1)
+        XCTAssertTrue(famTurns[0].user.contains("Toronto"))
+        XCTAssertFalse(famTurns.contains { $0.user.contains("Paris") })
+
+        let followUpPrompt = DuplexVoiceConversationContext.composeTurnPrompt(
+            utterance: "for the week",
+            recentTurns: famTurns
+        )
+        XCTAssertTrue(followUpPrompt.contains("Immediately preceding turn"))
+        XCTAssertTrue(followUpPrompt.contains("What's the weather in Toronto?"))
+        XCTAssertTrue(followUpPrompt.contains("User says: for the week"))
+
+        let delegatedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
+            prompt: "Build a forecast Space for the week",
+            recentVoiceTurns: [
+                DuplexVoiceTurn(user: "What's the weather in Toronto?", assistant: "Toronto is 34 degrees today.", source: .voice),
+            ]
+        )
+        XCTAssertTrue(delegatedPrompt.contains("What's the weather in Toronto?"))
+        XCTAssertTrue(delegatedPrompt.contains("Voice request: Build a forecast Space for the week"))
+        XCTAssertLessThanOrEqual(delegatedPrompt.count, DuplexHomeDelegationBridge.maximumPromptLength)
+
+        store.record(DuplexVoiceTurn(user: "Home status", assistant: "All healthy.", source: .voice), for: "home", freshStartCount: 0)
+        store.record(DuplexVoiceTurn(user: "Toronto weather", assistant: "34 degrees.", source: .voice), for: "familiar", freshStartCount: 1)
+        XCTAssertEqual(store.recentTurns(for: "home", freshStartCount: 0).map(\.user), ["Home status"])
+        XCTAssertEqual(store.recentTurns(for: "familiar", freshStartCount: 1).map(\.user), ["Toronto weather"])
+        XCTAssertTrue(store.recentTurns(for: "familiar", freshStartCount: 2).isEmpty)
+
+        let homeTurns = DuplexVoiceConversationContext.extractChatTurns(from: homeMessages, limit: 4)
+        let famSystemPrompt = CopilotDuplexVoiceBrain.buildSystemPrompt(
+            seed: DuplexVoiceBrainSeed(delegationKind: "familiar", priorTurns: famTurns, locationLabel: "Santa Clara, CA")
+        )
+        XCTAssertTrue(famSystemPrompt.contains("What's the weather in Toronto?"))
+        XCTAssertFalse(famSystemPrompt.contains("router firmware"))
+        XCTAssertEqual(homeTurns.count, 1)
+    }
+
     func testFamiliarSessionIsSeparateFromCantripHomeAndServedOverHTTP() async throws {
         let manager = SessionManager()
         XCTAssertNotEqual(manager.familiarSession.id, manager.homeSession.id)

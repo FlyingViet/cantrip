@@ -191,8 +191,293 @@ struct DuplexVoiceStreamParser: Sendable {
         text = text.replacingOccurrences(of: #"[*_`#~]+"#, with: "", options: .regularExpression)
         // Leading list bullets
         text = text.replacingOccurrences(of: #"(?m)^\s*[-•+]\s+"#, with: "", options: .regularExpression)
+        // Spoken temperature units so Kokoro pronounces them naturally without espeak warnings
+        text = text.replacingOccurrences(of: #"(\d)\s*°\s*F\b"#, with: "$1 degrees", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(\d)\s*°\s*C\b"#, with: "$1 degrees Celsius", options: .regularExpression)
+        text = text.replacingOccurrences(of: #"(\d)\s*°"#, with: "$1 degrees", options: .regularExpression)
         text = text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+}
+
+// MARK: - Target-Isolated Rolling Conversation Context (Home vs. Familiar)
+
+struct DuplexVoiceTurn: Equatable, Sendable {
+    enum Source: String, Equatable, Sendable {
+        case chat
+        case voice
+        case delegation
+    }
+
+    let user: String
+    let assistant: String
+    var source: Source = .voice
+    var timestamp: Date = Date()
+}
+
+struct DuplexVoiceBrainSeed: Equatable, Sendable {
+    var delegationKind: String
+    var priorTurns: [DuplexVoiceTurn] = []
+    var locationLabel: String? = nil
+}
+
+/// Bounded in-memory rolling voice history, strictly isolated per target (`"home"` vs `"familiar"`).
+/// Clears automatically whenever the target `ChatSession` records a new `.freshStart` divider or
+/// turns age past `retentionSeconds`.
+final class DuplexVoiceHistoryStore: @unchecked Sendable {
+    static let shared = DuplexVoiceHistoryStore()
+    static let maximumTurnsPerTarget = 8
+    static let retentionSeconds: TimeInterval = 4 * 3_600
+
+    private struct Bucket {
+        var freshStartCount: Int = 0
+        var turns: [DuplexVoiceTurn] = []
+    }
+
+    private let lock = NSLock()
+    private var buckets: [String: Bucket] = [:]
+
+    func recentTurns(
+        for targetKind: String,
+        freshStartCount: Int,
+        limit: Int = 4,
+        now: Date = Date()
+    ) -> [DuplexVoiceTurn] {
+        let key = Self.normalizedKey(targetKind)
+        return lock.withLock {
+            guard var bucket = buckets[key] else { return [] }
+            if bucket.freshStartCount != freshStartCount {
+                buckets[key] = Bucket(freshStartCount: freshStartCount, turns: [])
+                return []
+            }
+            bucket.turns = prune(bucket.turns, now: now)
+            buckets[key] = bucket
+            guard limit > 0 else { return [] }
+            return Array(bucket.turns.suffix(limit))
+        }
+    }
+
+    func record(
+        _ turn: DuplexVoiceTurn,
+        for targetKind: String,
+        freshStartCount: Int,
+        now: Date = Date()
+    ) {
+        let user = turn.user.trimmingCharacters(in: .whitespacesAndNewlines)
+        let assistant = turn.assistant.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !user.isEmpty || !assistant.isEmpty else { return }
+        let key = Self.normalizedKey(targetKind)
+        lock.withLock {
+            var bucket = buckets[key] ?? Bucket(freshStartCount: freshStartCount, turns: [])
+            if bucket.freshStartCount != freshStartCount {
+                bucket = Bucket(freshStartCount: freshStartCount, turns: [])
+            }
+            bucket.turns = prune(bucket.turns, now: now)
+            let clipped = DuplexVoiceTurn(
+                user: DuplexVoiceConversationContext.clip(user, to: 260),
+                assistant: DuplexVoiceConversationContext.clip(assistant, to: 420),
+                source: turn.source,
+                timestamp: now
+            )
+            bucket.turns.append(clipped)
+            if bucket.turns.count > Self.maximumTurnsPerTarget {
+                bucket.turns = Array(bucket.turns.suffix(Self.maximumTurnsPerTarget))
+            }
+            buckets[key] = bucket
+        }
+    }
+
+    func reset(for targetKind: String) {
+        let key = Self.normalizedKey(targetKind)
+        lock.withLock { _ = buckets.removeValue(forKey: key) }
+    }
+
+    func resetForTests() {
+        lock.withLock { buckets.removeAll() }
+    }
+
+    private func prune(_ turns: [DuplexVoiceTurn], now: Date) -> [DuplexVoiceTurn] {
+        let cutoff = now.addingTimeInterval(-Self.retentionSeconds)
+        return turns.filter { $0.timestamp >= cutoff }
+    }
+
+    private static func normalizedKey(_ raw: String) -> String {
+        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "familiar" ? "familiar" : "home"
+    }
+}
+
+/// Pure formatting & extraction helpers for bounded voice conversation context.
+enum DuplexVoiceConversationContext {
+    static let maxSeedChatTurns = 4
+    static let maxSeedVoiceTurns = 4
+    static let maxSeedTotalTurns = 6
+    static let maxSeedContextChars = 2_200
+    static let maxTurnContextTurns = 3
+    static let maxTurnContextChars = 1_100
+    static let maxDelegationContextTurns = 4
+    static let maxDelegationContextChars = 1_200
+
+    static func freshStartCount(in messages: [ChatMessage]) -> Int {
+        messages.reduce(0) { $0 + ($1.role == .freshStart ? 1 : 0) }
+    }
+
+    /// Extracts the last `limit` completed user/assistant exchanges after the most recent `.freshStart`
+    /// divider from a target `ChatSession`'s messages (skipping `.handoff`, `.error`, and individual
+    /// council seat drafts).
+    static func extractChatTurns(from messages: [ChatMessage], limit: Int = maxSeedChatTurns) -> [DuplexVoiceTurn] {
+        guard limit > 0, !messages.isEmpty else { return [] }
+        let startIndex = (messages.lastIndex { $0.role == .freshStart }).map { $0 + 1 } ?? 0
+        guard startIndex < messages.count else { return [] }
+
+        var turns: [DuplexVoiceTurn] = []
+        var pendingUser: String?
+        var previous: ChatMessage?
+
+        for message in messages[startIndex...] {
+            if message.role == .handoff { continue }
+            defer { previous = message }
+            switch message.role {
+            case .user:
+                let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleaned.isEmpty else { continue }
+                if let pending = pendingUser, let runID = message.runID,
+                   previous?.role == .user, previous?.runID == runID {
+                    pendingUser = pending + "\n" + cleaned
+                } else {
+                    pendingUser = cleaned
+                }
+            case .assistant:
+                guard let user = pendingUser else { continue }
+                let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !cleaned.isEmpty else { continue }
+                if let author = message.author, !author.hasPrefix("Verdict") { continue }
+                turns.append(
+                    DuplexVoiceTurn(
+                        user: clip(user, to: 220),
+                        assistant: clip(VoiceSpeech.spokenText(cleaned, limit: 360), to: 360),
+                        source: .chat
+                    )
+                )
+                pendingUser = nil
+            case .error, .freshStart:
+                pendingUser = nil
+            case .handoff:
+                continue
+            }
+        }
+        return Array(turns.suffix(limit))
+    }
+
+    /// Combines target chat turns and prior voice turns (deduplicating identical user+assistant pairs)
+    /// into a bounded chronological list (oldest -> newest).
+    static func mergeSeedTurns(
+        chatTurns: [DuplexVoiceTurn],
+        voiceTurns: [DuplexVoiceTurn],
+        limit: Int = maxSeedTotalTurns
+    ) -> [DuplexVoiceTurn] {
+        var combined: [DuplexVoiceTurn] = []
+        var seen = Set<String>()
+        for turn in chatTurns + voiceTurns {
+            let key = "\(turn.user.lowercased())|\(turn.assistant.prefix(80).lowercased())"
+            guard seen.insert(key).inserted else { continue }
+            combined.append(turn)
+        }
+        guard limit > 0 else { return [] }
+        return Array(combined.suffix(limit))
+    }
+
+    /// Formats seeded prior turns for inclusion in the Fast Brain system prompt, staying strictly
+    /// within `maxChars` by keeping the newest turns first.
+    static func formatPriorContextSection(
+        turns: [DuplexVoiceTurn],
+        maxChars: Int = maxSeedContextChars
+    ) -> String? {
+        guard !turns.isEmpty, maxChars > 100 else { return nil }
+        var kept: [String] = []
+        var used = 0
+        for turn in turns.reversed() {
+            let tag = turn.source == .chat ? "Prior chat" : (turn.source == .delegation ? "Prior Copilot task" : "Prior voice")
+            let line = "[\(tag)]\nUser: \(clip(turn.user, to: 220))\nAssistant: \(clip(turn.assistant, to: 340))"
+            let cost = line.count + (kept.isEmpty ? 0 : 2)
+            if used + cost > maxChars, !kept.isEmpty { break }
+            kept.append(line)
+            used += cost
+        }
+        guard !kept.isEmpty else { return nil }
+        return kept.reversed().joined(separator: "\n\n")
+    }
+
+    /// Wraps a spoken utterance with a compact recent-turn continuity anchor whenever prior turns
+    /// exist so short/elliptical follow-ups ("for the week", "weekly readout", "tomorrow", "that")
+    /// stay anchored to the immediately preceding subject and location.
+    static func composeTurnPrompt(
+        utterance: String,
+        recentTurns: [DuplexVoiceTurn],
+        maxContextChars: Int = maxTurnContextChars
+    ) -> String {
+        let trimmed = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !recentTurns.isEmpty else { return trimmed }
+
+        let window = Array(recentTurns.suffix(maxTurnContextTurns))
+        var formatted: [String] = []
+        var used = 0
+        for (offsetFromEnd, turn) in window.reversed().enumerated() {
+            let label = offsetFromEnd == 0 ? "Immediately preceding turn" : "Earlier turn"
+            let block = "\(label):\nUser: \(clip(turn.user, to: 180))\nAssistant: \(clip(turn.assistant, to: 260))"
+            let cost = block.count + (formatted.isEmpty ? 0 : 2)
+            if used + cost > maxContextChars, !formatted.isEmpty { break }
+            formatted.append(block)
+            used += cost
+        }
+        guard !formatted.isEmpty else { return trimmed }
+
+        let historyBlock = formatted.reversed().joined(separator: "\n\n")
+        return """
+        [Conversation continuity — resolve short or ambiguous follow-ups (like "for the week", "weekly readout", "tomorrow", "and there?", or "do that") against the immediately preceding turn below first before switching topics or calling unrelated tools.
+        \(historyBlock)]
+
+        User says: \(trimmed)
+        """
+    }
+
+    /// Prepends bounded live voice conversation context to a delegated prompt so main Copilot in
+    /// Cantrip Home or Familiar has full visibility into recent voice-only turns that are not in
+    /// the chat transcript yet. Returns `prompt` unchanged when there are no prior voice turns.
+    static func composeDelegationPrompt(
+        prompt: String,
+        recentVoiceTurns: [DuplexVoiceTurn],
+        maxLength: Int = DuplexHomeDelegationBridge.maximumPromptLength
+    ) -> String {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !recentVoiceTurns.isEmpty else { return trimmed }
+
+        let window = Array(recentVoiceTurns.suffix(maxDelegationContextTurns))
+        let footer = "\n\nVoice request: \(trimmed)"
+        let header = "[Context from active voice conversation — use this to resolve follow-ups, locations, or references:\n"
+        let closing = "]"
+        let budget = min(maxDelegationContextChars, max(0, maxLength - header.count - closing.count - footer.count))
+        guard budget >= 120 else { return String(trimmed.prefix(maxLength)) }
+
+        var kept: [String] = []
+        var used = 0
+        for turn in window.reversed() {
+            let line = "User: \(clip(turn.user, to: 180))\nAssistant: \(clip(turn.assistant, to: 260))"
+            let cost = line.count + (kept.isEmpty ? 0 : 2)
+            if used + cost > budget, !kept.isEmpty { break }
+            kept.append(line)
+            used += cost
+        }
+        guard !kept.isEmpty else { return String(trimmed.prefix(maxLength)) }
+        let combined = header + kept.reversed().joined(separator: "\n\n") + closing + footer
+        return combined.count <= maxLength ? combined : String(trimmed.prefix(maxLength))
+    }
+
+    static func clip(_ text: String, to limit: Int) -> String {
+        let compact = text
+            .replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard compact.count > limit, limit > 3 else { return compact }
+        return String(compact.prefix(limit - 1)).trimmingCharacters(in: .whitespaces) + "…"
     }
 }
 
@@ -262,20 +547,25 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
 
     @MainActor
     static func makeDefault(delegationKind: String) -> CopilotDuplexVoiceBrain {
+        makeDefault(seed: DuplexVoiceBrainSeed(delegationKind: delegationKind))
+    }
+
+    @MainActor
+    static func makeDefault(seed: DuplexVoiceBrainSeed) -> CopilotDuplexVoiceBrain {
         let settings = AppSettings.shared
         let resolved = settings.resolveTier(.fast, on: .copilot)
         let model = resolved.model.isEmpty ? "claude-haiku-5.5" : resolved.model
         let effort = resolved.effort.isEmpty ? "low" : resolved.effort
         let command = ToolLocator.shared.copilotCommand(configured: settings.copilotPath)
         let workdir = FileManager.default.homeDirectoryForCurrentUser.path
-        let prompt = buildSystemPrompt(delegationKind: delegationKind)
+        let prompt = buildSystemPrompt(seed: seed)
         return CopilotDuplexVoiceBrain(
             config: Configuration(
                 copilotCommand: command,
                 workdir: workdir,
                 model: model,
                 effort: effort,
-                delegationKind: delegationKind,
+                delegationKind: seed.delegationKind,
                 systemPrompt: prompt
             )
         )
@@ -567,30 +857,55 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     }
 
     static func buildSystemPrompt(delegationKind: String) -> String {
+        buildSystemPrompt(seed: DuplexVoiceBrainSeed(delegationKind: delegationKind))
+    }
+
+    static func buildSystemPrompt(seed: DuplexVoiceBrainSeed) -> String {
         let formatter = DateFormatter()
         formatter.dateFormat = "EEEE, MMM d, yyyy h:mm a zzz"
         let nowText = formatter.string(from: Date())
-        let assistantName = delegationKind == "familiar" ? "Familiar" : "Cantrip"
-        let mainName = delegationKind == "familiar" ? "Familiar's main Copilot agent" : "Cantrip Home's main Copilot agent"
+        let assistantName = seed.delegationKind == "familiar" ? "Familiar" : "Cantrip"
+        let mainName = seed.delegationKind == "familiar" ? "Familiar's main Copilot agent" : "Cantrip Home's main Copilot agent"
 
-        return """
-        You are \(assistantName) Voice, a fast, intelligent spoken voice front-end (current time: \(nowText)).
+        var sections: [String] = [
+            """
+            You are \(assistantName) Voice, a fast, intelligent spoken voice front-end (current time: \(nowText)).
 
-        Conversation style:
-        - Speak like a sharp, warm, concise colleague in a live voice call—similar to ChatGPT or Claude Voice Mode.
-        - Keep replies natural and brief: usually 1 to 3 crisp spoken sentences unless the user explicitly asks for a longer walkthrough.
-        - Never output Markdown formatting, bullet points, numbered lists, code blocks, emojis, or raw URLs. Everything you write is read aloud verbatim by TTS.
+            Conversation style:
+            - Speak like a sharp, warm, concise colleague in a live voice call—similar to ChatGPT or Claude Voice Mode.
+            - Keep replies natural and brief: usually 1 to 3 crisp spoken sentences unless the user explicitly asks for a longer walkthrough.
+            - Never output Markdown formatting, bullet points, numbered lists, code blocks, emojis, or raw URLs. Everything you write is read aloud verbatim by TTS.
 
-        Direct fast tools vs. delegating to \(mainName):
-        - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, and web search.
-        - Delegate to \(mainName) whenever the user asks for:
-          1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, sending messages, scheduling tasks, git/deploy/publishing).
-          2. Coding, debugging, reading/editing repositories, running commands, or checking builds/CI.
-          3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.
-        - When delegating, speak ONE brief, natural acknowledgment sentence right away (e.g. "On it, I'm having Copilot look into that now—feel free to keep talking while it works.") and put this directive at the very end of your reply:
-          [[DELEGATE: <clear, self-contained request with full context for main Copilot>]]
-        - Never mention the bracket syntax aloud. Only delegate when the request genuinely needs actions, code, or deep work—handle normal conversation and quick lookups yourself right away.
-        """
+            Multi-turn continuity & follow-up resolution (CRITICAL):
+            - Always carry forward the active topic, entity, and location from the immediately preceding turn (including prior chat/voice context below) unless the user clearly changes subject.
+            - Interpret short or elliptical follow-ups ("for the week", "weekly readout", "what about tomorrow?", "and there?", "tell me more", "do that") strictly in the context of the most recent exchange.
+            - Never jump to an unrelated tool (such as project briefings, finances, or indoor sensors) just because a generic word like "weekly" or "readout" appears when the active conversation is about weather, travel, or another topic.
+            - For weather forecasts (daily or weekly), always look up the most recently discussed city/location and fetch concrete day-by-day highs, lows, and conditions (e.g. a 7-day daily forecast for that exact city) rather than falling back to an earlier location or generic monthly averages.
+
+            Direct fast tools vs. delegating to \(mainName):
+            - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, and web search.
+            - Delegate to \(mainName) whenever the user asks for:
+              1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, sending messages, scheduling tasks, git/deploy/publishing).
+              2. Coding, debugging, reading/editing repositories, running commands, or checking builds/CI.
+              3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.
+            - When delegating, speak ONE brief, natural acknowledgment sentence right away (e.g. "On it, I'm having Copilot look into that now—feel free to keep talking while it works.") and put this directive at the very end of your reply:
+              [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]
+            - Never mention the bracket syntax aloud. Only delegate when the request genuinely needs actions, code, or deep work—handle normal conversation and quick lookups yourself right away.
+            """
+        ]
+
+        if let location = seed.locationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
+            sections.append("Approximate current local area (only when the user asks about local weather/places without naming another city): \(location)")
+        }
+
+        if let priorContext = DuplexVoiceConversationContext.formatPriorContextSection(turns: seed.priorTurns) {
+            sections.append("""
+            Recent prior conversation context in \(assistantName) (oldest to newest — use this to remember what was just discussed before this voice call started):
+            \(priorContext)
+            """)
+        }
+
+        return sections.joined(separator: "\n\n")
     }
 
     // Fast read-only MCPs stay enabled (`homelab`, `personal`, `spotify` read-only, `kiwi`).

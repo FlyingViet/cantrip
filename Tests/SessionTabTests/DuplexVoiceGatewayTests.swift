@@ -21,10 +21,12 @@ extension SessionTabTests {
         try testDuplexURLPolicy()
         try testWebSocketCodecAndAudioPackets()
         try testDuplexVoiceStreamParser()
+        try testDuplexVoiceConversationContextAndIsolation()
         try await testDuplexGatewayEndToEndWithMockWorker()
         try await testDualBrainSpeechIOPipeline()
+        try await testDualBrainMultiTurnAndPriorContextPropagation()
         try await testWatchSignedDuplexAndVoiceOnlyListener()
-        print("Duplex voice gateway: URL policy, WebSocket codec, stream parser, offline fallback, live relay, Dual-Brain Speech I/O + delegation + barge-in, and Watch P-256 auth passed")
+        print("Duplex voice gateway: URL policy, WebSocket codec, stream parser, multi-turn & prior-conversation context isolation, offline fallback, live relay, Dual-Brain Speech I/O + delegation + barge-in, and Watch P-256 auth passed")
     }
 
     private static func testDuplexURLPolicy() throws {
@@ -114,6 +116,232 @@ extension SessionTabTests {
             Thread.sleep(forTimeInterval: 0.01)
         }
         try duplexCheck(weakBrain == nil, "CopilotDuplexVoiceBrain deallocated cleanly after stop()")
+        try duplexCheck(
+            DuplexVoiceStreamParser.sanitizeForSpeech("It is 71°F inside and 18°C outside.") == "It is 71 degrees inside and 18 degrees Celsius outside.",
+            "temperature units sanitized for TTS"
+        )
+    }
+
+    private static func testDuplexVoiceConversationContextAndIsolation() throws {
+        // 1. Extracting chat turns respects `.freshStart` and skips `.handoff` / `.error`.
+        let messages: [ChatMessage] = [
+            ChatMessage(role: .user, text: "Old topic before fresh start"),
+            ChatMessage(role: .assistant, text: "Old answer before fresh start"),
+            ChatMessage(role: .freshStart, text: ChatSession.freshStartCaption),
+            ChatMessage(role: .user, text: "What is the weather in Toronto?"),
+            ChatMessage(role: .handoff, text: "Internal handoff card"),
+            ChatMessage(role: .assistant, text: "Toronto is 34°F and cloudy today."),
+        ]
+        try duplexCheck(DuplexVoiceConversationContext.freshStartCount(in: messages) == 1, "counted freshStart divider")
+        let extracted = DuplexVoiceConversationContext.extractChatTurns(from: messages, limit: 4)
+        try duplexCheck(extracted.count == 1, "ignored turns above freshStart and skipped handoff")
+        try duplexCheck(extracted[0].user.contains("Toronto") && extracted[0].assistant.contains("34"), "extracted Toronto weather turn")
+
+        // 2. Follow-up turn prompt anchors "for the week" against the immediately preceding Toronto turn.
+        let followUp = DuplexVoiceConversationContext.composeTurnPrompt(
+            utterance: "for the week",
+            recentTurns: extracted
+        )
+        try duplexCheck(followUp.contains("Immediately preceding turn"), "follow-up includes preceding turn anchor")
+        try duplexCheck(followUp.contains("What is the weather in Toronto?"), "follow-up carries Toronto question")
+        try duplexCheck(followUp.contains("User says: for the week"), "follow-up preserves raw user utterance")
+
+        // 3. Delegation prompt stays unchanged with no prior voice turns, and prepends bounded voice turns when present.
+        try duplexCheck(
+            DuplexVoiceConversationContext.composeDelegationPrompt(prompt: "Check build", recentVoiceTurns: []) == "Check build",
+            "empty voice turns leaves delegated prompt untouched"
+        )
+        let delegatedWithContext = DuplexVoiceConversationContext.composeDelegationPrompt(
+            prompt: "Build a forecast Space for the week",
+            recentVoiceTurns: [
+                DuplexVoiceTurn(user: "What's the weather in Toronto?", assistant: "Toronto is 34 degrees today.", source: .voice),
+            ]
+        )
+        try duplexCheck(delegatedWithContext.contains("What's the weather in Toronto?"), "delegated prompt includes live voice context")
+        try duplexCheck(delegatedWithContext.contains("Voice request: Build a forecast Space for the week"), "delegated prompt includes voice request")
+        try duplexCheck(delegatedWithContext.count <= DuplexHomeDelegationBridge.maximumPromptLength, "delegated prompt bounded")
+
+        // 4. Rolling history store strictly isolates Home vs Familiar and clears on freshStart bump.
+        let store = DuplexVoiceHistoryStore()
+        store.record(DuplexVoiceTurn(user: "Home server status", assistant: "All healthy.", source: .voice), for: "home", freshStartCount: 0)
+        store.record(DuplexVoiceTurn(user: "Toronto weather", assistant: "34 degrees.", source: .voice), for: "familiar", freshStartCount: 1)
+        let homeTurns = store.recentTurns(for: "home", freshStartCount: 0)
+        let famTurns = store.recentTurns(for: "familiar", freshStartCount: 1)
+        try duplexCheck(homeTurns.count == 1 && homeTurns[0].user == "Home server status", "Home bucket isolated")
+        try duplexCheck(famTurns.count == 1 && famTurns[0].user == "Toronto weather", "Familiar bucket isolated")
+        try duplexCheck(store.recentTurns(for: "familiar", freshStartCount: 2).isEmpty, "freshStart bump clears stale Familiar voice history")
+    }
+
+    @MainActor
+    private static func testDualBrainMultiTurnAndPriorContextPropagation() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
+        AppSettings.shared.cantripHomeEnabled = true
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
+        }
+
+        let mockWorker = LocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let manager = SessionManager()
+        manager.homeSession.messages = [
+            ChatMessage(role: .user, text: "Check home router firmware status"),
+            ChatMessage(role: .assistant, text: "Your router firmware is up to date."),
+        ]
+        manager.familiarSession.messages = [
+            ChatMessage(role: .user, text: "Forgotten pre-reset Paris question"),
+            ChatMessage(role: .assistant, text: "Old Paris answer."),
+            ChatMessage(role: .freshStart, text: ChatSession.freshStartCaption),
+            ChatMessage(role: .user, text: "What's the weather in Toronto?"),
+            ChatMessage(role: .assistant, text: "Toronto is 34 degrees and cloudy today."),
+        ]
+
+        let token = "duplex-context-token-123456789012345"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+
+        let delegatedPrompts = LockedBox<[String]>([])
+        let delegatedKinds = LockedBox<[String]>([])
+        gateway.delegationExecutor = { req, _ in
+            var p = delegatedPrompts.get(); p.append(req.prompt); delegatedPrompts.set(p)
+            var k = delegatedKinds.get(); k.append(req.kind); delegatedKinds.set(k)
+            return DuplexHomeDelegationBridge.ResultPayload(
+                callID: req.callID,
+                ok: true,
+                spoken: "Created the Toronto weekly weather Space.",
+                summary: "Created the Toronto weekly weather Space.",
+                error: nil
+            )
+        }
+
+        let capturedSeeds = LockedBox<[DuplexVoiceBrainSeed]>([])
+        let capturedPrompts = LockedBox<[String]>([])
+        gateway.brainFactory = { seed in
+            var s = capturedSeeds.get(); s.append(seed); capturedSeeds.set(s)
+            return ContextRecordingMockBrain(capturedPrompts: capturedPrompts)
+        }
+
+        // Session 1 (Familiar): seeded from Familiar chat (Toronto weather) — isolated from Home chat and pre-freshStart messages.
+        var famReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        famReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let wsSession = URLSession(configuration: .ephemeral)
+        do {
+            let ws1 = wsSession.webSocketTask(with: famReq)
+            ws1.resume()
+            defer { ws1.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws1.send(.string(#"{"type":"session.start","sessionId":"ctx-fam-1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
+            _ = try await receiveTextEvent(ws1, matching: "session.ready")
+
+            let seeds1 = capturedSeeds.get()
+            try duplexCheck(seeds1.count == 1, "Familiar session 1 seeded brain")
+            try duplexCheck(seeds1[0].delegationKind == "familiar", "Familiar session kind")
+            try duplexCheck(seeds1[0].priorTurns.contains(where: { $0.user.contains("Toronto") }), "Familiar seeded with Toronto chat turn")
+            try duplexCheck(!seeds1[0].priorTurns.contains(where: { $0.user.contains("router") }), "Familiar isolated from Home chat")
+            try duplexCheck(!seeds1[0].priorTurns.contains(where: { $0.user.contains("Paris") }), "Familiar respected freshStart divider")
+
+            // Turn 1: elliptical follow-up "for the week" resolves against seeded Toronto turn.
+            try await ws1.send(.string(#"{"type":"test.emit_stt","text":"for the week","epoch":0}"#))
+            _ = try await receiveAssistantFinal(ws1, containing: "Toronto weekly forecast")
+
+            // Turn 2: direct voice turn introducing a new follow-up detail, then Turn 3 delegates to Familiar.
+            try await ws1.send(.string(#"{"type":"test.emit_stt","text":"What about Montreal next weekend?","epoch":0}"#))
+            _ = try await receiveAssistantFinal(ws1, containing: "Montreal")
+
+            try await ws1.send(.string(#"{"type":"test.emit_stt","text":"DELEGATE_TEST build a travel Space for the week","epoch":0}"#))
+            _ = try await receiveTextEvent(ws1, matching: "delegate.result")
+
+            let prompts = capturedPrompts.get()
+            try duplexCheck(prompts.count >= 3, "recorded 3 brain turns (got \(prompts.count))")
+            try duplexCheck(prompts[0].contains("What's the weather in Toronto?") && prompts[0].contains("User says: for the week"),
+                            "Turn 1 'for the week' carried Toronto prior context: \(prompts[0])")
+            try duplexCheck(prompts[1].contains("for the week") && prompts[1].contains("Toronto weekly forecast"),
+                            "Turn 2 carried Turn 1 voice exchange: \(prompts[1])")
+
+            let delPrompts = delegatedPrompts.get()
+            try duplexCheck(delPrompts.count == 1, "delegated Turn 3 once")
+            try duplexCheck(delegatedKinds.get() == ["familiar"], "delegation stayed in Familiar")
+            try duplexCheck(delPrompts[0].contains("Montreal next weekend"), "delegated prompt carried live voice turns into main Copilot: \(delPrompts[0])")
+
+            try await ws1.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+
+        // Session 2 (Familiar reopen): remembers live voice turns from Session 1 across reconnect!
+        do {
+            let ws2 = wsSession.webSocketTask(with: famReq)
+            ws2.resume()
+            defer { ws2.cancel(with: .normalClosure, reason: nil) }
+            try await ws2.send(.string(#"{"type":"session.start","sessionId":"ctx-fam-2","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
+            _ = try await receiveTextEvent(ws2, matching: "session.ready")
+
+            let seeds2 = capturedSeeds.get()
+            try duplexCheck(seeds2.count == 2, "Familiar session 2 seeded brain")
+            try duplexCheck(seeds2[1].priorTurns.contains(where: { $0.user.contains("Montreal next weekend") }),
+                            "reopened Familiar voice session retained prior voice turns: \(seeds2[1].priorTurns)")
+            try duplexCheck(!seeds2[1].priorTurns.contains(where: { $0.user.contains("router") }),
+                            "reopened Familiar voice session still isolated from Home")
+            try await ws2.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+
+        // Session 3 (Cantrip Home): sees ONLY Home chat turns, ZERO Familiar voice/chat turns!
+        do {
+            let ws3 = wsSession.webSocketTask(with: famReq)
+            ws3.resume()
+            defer { ws3.cancel(with: .normalClosure, reason: nil) }
+            try await ws3.send(.string(#"{"type":"session.start","sessionId":"ctx-home-1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+            _ = try await receiveTextEvent(ws3, matching: "session.ready")
+
+            let seeds3 = capturedSeeds.get()
+            try duplexCheck(seeds3.count == 3, "Home session seeded brain")
+            try duplexCheck(seeds3[2].delegationKind == "home", "Home session kind")
+            try duplexCheck(seeds3[2].priorTurns.contains(where: { $0.user.contains("router") }), "Home seeded with Home chat turn")
+            try duplexCheck(!seeds3[2].priorTurns.contains(where: { $0.user.contains("Toronto") || $0.user.contains("Montreal") }),
+                            "Home strictly isolated from Familiar chat and voice turns: \(seeds3[2].priorTurns)")
+            try await ws3.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+        }
+    }
+
+    private static func receiveAssistantFinal(_ ws: URLSessionWebSocketTask, containing needle: String) async throws -> String {
+        for _ in 0..<30 {
+            let msg = try await ws.receive()
+            if case .string(let text) = msg,
+               let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+               obj["type"] as? String == "transcript.delta",
+               obj["role"] as? String == "assistant",
+               obj["final"] as? Bool == true,
+               let body = obj["text"] as? String,
+               body.contains(needle) {
+                return body
+            }
+        }
+        throw DuplexTestError(message: "Did not receive assistant transcript containing '\(needle)'")
     }
 
     @MainActor
@@ -123,17 +351,22 @@ extension SessionTabTests {
         let savedWrite = gateway.writeConfig
         let savedExec = gateway.delegationExecutor
         let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
         var memEnabled = false
         var memWorkerURL = ""
         gateway.resetForTests()
         gateway.readConfig = { (memEnabled, memWorkerURL) }
         gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
         defer {
             gateway.resetForTests()
             gateway.readConfig = savedRead
             gateway.writeConfig = savedWrite
             gateway.delegationExecutor = savedExec
             gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
         }
 
         let mockWorker = LocalMockSpeechIOWorker()
@@ -170,8 +403,8 @@ extension SessionTabTests {
         }
 
         let mockBrain = MockDuplexVoiceBrain()
-        gateway.brainFactory = { kind in
-            mockBrain.lastTargetKind.set(kind)
+        gateway.brainFactory = { seed in
+            mockBrain.lastTargetKind.set(seed.delegationKind)
             return mockBrain
         }
 
@@ -792,6 +1025,57 @@ private final class MockDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable 
         abortCount.set(abortCount.get() + 1)
     }
 
+    func stop() {}
+}
+
+private final class ContextRecordingMockBrain: DuplexVoiceBrain, @unchecked Sendable {
+    var modelLabel: String { "Copilot · mock-context" }
+    let capturedPrompts: LockedBox<[String]>
+
+    init(capturedPrompts: LockedBox<[String]>) {
+        self.capturedPrompts = capturedPrompts
+    }
+
+    func warmUp() {}
+
+    func respond(
+        utterance: String,
+        epoch: Int,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        var list = capturedPrompts.get()
+        list.append(utterance)
+        capturedPrompts.set(list)
+
+        DispatchQueue.global().async {
+            if utterance.contains("DELEGATE_TEST") {
+                onEvent(.delta("On it, I'm having Copilot build that travel Space now. [[DELEGATE: Build a travel Space for the week]]"))
+            } else if utterance.contains("Montreal") {
+                onEvent(.delta("Montreal next weekend looks crisp around 28 degrees with light snow."))
+            } else if utterance.contains("Toronto") && utterance.contains("for the week") {
+                onEvent(.delta("Toronto weekly forecast shows highs in the mid 30s and lows in the mid 20s."))
+            } else {
+                onEvent(.delta("Got it."))
+            }
+            onEvent(.finished)
+        }
+    }
+
+    func summarizeDelegation(
+        prompt: String,
+        ok: Bool,
+        spoken: String,
+        summary: String,
+        epoch: Int,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        DispatchQueue.global().async {
+            onEvent(.delta(summary.isEmpty ? spoken : summary))
+            onEvent(.finished)
+        }
+    }
+
+    func abortCurrentTurn() {}
     func stop() {}
 }
 
