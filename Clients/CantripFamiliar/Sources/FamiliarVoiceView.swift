@@ -1,4 +1,3 @@
-import MarkdownUI
 import SwiftUI
 
 /// Full-screen voice mode for Familiar using the shared DuplexVoiceController (.voiceChat hardware
@@ -97,10 +96,12 @@ struct FamiliarVoiceView: View {
             }
 
             VoiceConversationLayout {
-                if let reply = latestAssistantMessage?.text, !reply.isEmpty {
+                if let reply = latestAssistantMessage?.presentedText, !reply.isEmpty {
+                    let images = (latestAssistantMessage?.images ?? []).map {
+                        remote.selectedSessionID.map($0.inSession) ?? $0
+                    }
                     ScrollView {
-                        Markdown(reply)
-                            .markdownTextStyle { ForegroundColor(.white.opacity(0.92)) }
+                        ChatAssistantText(text: reply, images: images, remote: remote)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(18)
                     }

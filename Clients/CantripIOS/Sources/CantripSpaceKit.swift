@@ -214,6 +214,40 @@ struct CantripSpaceViewport: Equatable, Sendable {
 enum CantripSpaceKit {
     static let scheme = "cantrip-space"
 
+    /// Validates an external link clicked inside a Space before handing it to the OS browser/handler.
+    /// Allows plain http(s) (no embedded credentials), mailto:, and tel:; blocks everything else.
+    static func externalLinkURL(_ url: URL?) -> URL? {
+        guard let url, let scheme = url.scheme?.lowercased() else { return nil }
+        switch scheme {
+        case "http", "https":
+            guard let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+            return url
+        case "mailto":
+            guard !url.absoluteString.dropFirst("mailto:".count).trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return url
+        case "tel":
+            let body = String(url.absoluteString.dropFirst("tel:".count))
+            let allowed = CharacterSet(charactersIn: "0123456789+*#-,;() ")
+            guard !body.isEmpty,
+                  body.unicodeScalars.allSatisfy(allowed.contains),
+                  body.contains(where: \.isNumber) else { return nil }
+            return url
+        default:
+            return nil
+        }
+    }
+
+    @MainActor
+    static func openExternalLink(_ url: URL) {
+        #if os(iOS)
+        UIApplication.shared.open(url)
+        #elseif os(macOS)
+        NSWorkspace.shared.open(url)
+        #endif
+    }
+
     /// Strict offline Content-Security-Policy: zero external network requests possible.
     static let contentSecurityPolicy = [
         "default-src 'none'",
@@ -315,6 +349,8 @@ enum CantripSpaceKit {
         }
         img, svg, canvas, video { max-width: 100%; height: auto; }
         pre, code { max-width: 100%; overflow-x: auto; }
+        a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+        a:active { opacity: 0.72; }
         h1, h2, h3, p { margin: 0; overflow-wrap: anywhere; }
         h1 { font-size: clamp(19px, 3.2vw, 24px); font-weight: 700; letter-spacing: -0.02em; }
         h2 { font-size: clamp(15.5px, 2.4vw, 18px); font-weight: 600; letter-spacing: -0.01em; }
@@ -418,7 +454,7 @@ enum CantripSpaceKit {
         .pill.danger { background: rgba(255,91,105,0.18); color: var(--danger); }
         .btn {
           appearance: none; border: 1px solid var(--border);
-          background: var(--surface-2); color: var(--text);
+          background: var(--surface-2); color: var(--text); text-decoration: none;
           border-radius: var(--radius-sm);
           padding: 10px 14px; font-size: 14px; font-weight: 600;
           font-family: inherit; cursor: pointer; min-height: 40px; max-width: 100%;
@@ -861,7 +897,7 @@ final class CantripSpaceBridgeCoordinator {
 }
 
 /// Shared WebKit coordinator for both iOS and macOS Space runners.
-final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
     var schemeHandler: CantripSpaceSchemeHandler?
     var loadedBundleRevision: String = ""
     var loadedStateRevision: String = ""
@@ -920,6 +956,7 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
         webView.setValue(false, forKey: "drawsBackground")
         #endif
         webView.navigationDelegate = self
+        webView.uiDelegate = self
         schemeHandler = handler
         loadedBundleRevision = detail.bundle.revision
         loadedStateRevision = detail.stateRevision
@@ -965,14 +1002,28 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
 
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        // Only allow loading the Space's own isolated origin; block all external navigations.
+        // Only allow loading the Space's own isolated origin inside the WebView;
+        // explicit user clicks on safe external links open in the OS browser/handler.
         if let url = navigationAction.request.url,
            url.scheme == CantripSpaceKit.scheme,
            url.host == schemeHandler?.host {
             decisionHandler(.allow)
-        } else {
-            decisionHandler(.cancel)
+            return
         }
+        if navigationAction.navigationType == .linkActivated,
+           let external = CantripSpaceKit.externalLinkURL(navigationAction.request.url) {
+            Task { @MainActor in CantripSpaceKit.openExternalLink(external) }
+        }
+        decisionHandler(.cancel)
+    }
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        if navigationAction.navigationType == .linkActivated,
+           let external = CantripSpaceKit.externalLinkURL(navigationAction.request.url) {
+            Task { @MainActor in CantripSpaceKit.openExternalLink(external) }
+        }
+        return nil
     }
 
     func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

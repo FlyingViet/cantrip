@@ -87,6 +87,28 @@ final class CantripRichTextTests: XCTestCase {
         let link = CantripRichText.attributed("See [the log](https://example.com/log).", style: style)
         XCTAssertEqual(link.attribute(.link, at: (link.string as NSString).range(of: "the log").location,
                                       effectiveRange: nil) as? URL, URL(string: "https://example.com/log"))
+
+        let bare = CantripRichText.attributed(
+            "Join https://meet.google.com/abc-defg-hij or mailto:team@example.com (not `https://code.example.com` or https://u:p@secret.example.com).",
+            style: style
+        )
+        let bareNS = bare.string as NSString
+        XCTAssertEqual(
+            bare.attribute(.link, at: bareNS.range(of: "https://meet.google.com/abc-defg-hij").location, effectiveRange: nil) as? URL,
+            URL(string: "https://meet.google.com/abc-defg-hij")
+        )
+        XCTAssertEqual(
+            bare.attribute(.link, at: bareNS.range(of: "mailto:team@example.com").location, effectiveRange: nil) as? URL,
+            URL(string: "mailto:team@example.com")
+        )
+        XCTAssertNil(
+            bare.attribute(.link, at: bareNS.range(of: "https://code.example.com").location, effectiveRange: nil),
+            "Inline code URLs stay literal"
+        )
+        XCTAssertNil(
+            bare.attribute(.link, at: bareNS.range(of: "https://u:p@secret.example.com").location, effectiveRange: nil),
+            "Credentialed URLs are not auto-linked"
+        )
     }
 
     func testTopLevelTablesAreTheirOwnSegments() {

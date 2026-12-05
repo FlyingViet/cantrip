@@ -428,6 +428,40 @@ struct FamiliarTodayView: View {
     }
 }
 
+/// Turns inline markdown links and bare web/mailto URLs into clickable hyperlinks for Today cards.
+enum FamiliarLinkedText {
+    static func attributed(_ text: String) -> AttributedString {
+        let parsed = (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
+        var result = parsed
+
+        var offset = 0
+        for run in parsed.runs {
+            let slice = String(parsed[run.range].characters)
+            let length = slice.count
+            if run.link != nil {
+                let start = result.characters.index(result.startIndex, offsetBy: offset)
+                let end = result.characters.index(start, offsetBy: length)
+                result[start..<end].underlineStyle = .single
+            } else {
+                for item in CantripRichText.detectedWebLinks(in: slice) {
+                    guard let range = Range(item.range, in: slice) else { continue }
+                    let localStart = slice.distance(from: slice.startIndex, to: range.lowerBound)
+                    let localLength = slice.distance(from: range.lowerBound, to: range.upperBound)
+                    let start = result.characters.index(result.startIndex, offsetBy: offset + localStart)
+                    let end = result.characters.index(start, offsetBy: localLength)
+                    result[start..<end].link = item.url
+                    result[start..<end].underlineStyle = .single
+                }
+            }
+            offset += length
+        }
+        return result
+    }
+}
+
 // MARK: - Suggestion Card
 
 private struct FamiliarSuggestionCard: View {
@@ -478,9 +512,10 @@ private struct FamiliarSuggestionCard: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(suggestion.summary)
+                    Text(FamiliarLinkedText.attributed(suggestion.summary))
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.82))
+                        .tint(accentColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -518,9 +553,10 @@ private struct FamiliarSuggestionCard: View {
             }
 
             if let why = suggestion.whyNow, !why.isEmpty {
-                Text(why)
+                Text(FamiliarLinkedText.attributed(why))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .tint(accentColor)
             }
 
             HStack(spacing: 10) {

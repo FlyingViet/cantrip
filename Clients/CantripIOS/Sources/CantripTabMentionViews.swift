@@ -348,7 +348,7 @@ extension CantripTabMentions {
         for segment in segments(text) {
             switch segment {
             case .text(let run):
-                result += AttributedString(run)
+                result += linkedPlainText(run)
             case .mention(let label, let id):
                 var run = AttributedString("@" + label)
                 run.inlinePresentationIntent = .stronglyEmphasized
@@ -367,16 +367,29 @@ extension CantripTabMentions {
         }
         return result
     }
+
+    private static func linkedPlainText(_ text: String) -> AttributedString {
+        let detected = CantripRichText.detectedWebLinks(in: text)
+        guard !detected.isEmpty else { return AttributedString(text) }
+        var attributed = AttributedString(text)
+        for item in detected {
+            guard let stringRange = Range(item.range, in: text),
+                  let attrRange = Range(stringRange, in: attributed) else { continue }
+            attributed[attrRange].link = item.url
+            attributed[attrRange].underlineStyle = .single
+        }
+        return attributed
+    }
 }
 
-/// Plain message text with its mentions drawn as "@Label" (see `CantripMentionStyle`).
+/// Plain message text with its mentions drawn as "@Label" (see `CantripMentionStyle`) and bare URLs clickable.
 struct CantripMentionText: View {
     @Environment(\.cantripMentionLinks) private var links
     let text: String
     var style = CantripMentionStyle.standard
 
     var body: some View {
-        if CantripTabMentions.parse(text).isEmpty {
+        if CantripTabMentions.parse(text).isEmpty && CantripRichText.detectedWebLinks(in: text).isEmpty {
             Text(verbatim: text)
         } else {
             Text(CantripTabMentions.attributed(text, style: style, links: links))

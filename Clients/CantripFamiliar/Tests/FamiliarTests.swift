@@ -853,4 +853,60 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(state.fetchedViewThumbnails, [viewID])
         XCTAssertEqual(model.homeViewThumbnails[viewID]?.card.blocks.first?.value, "$420")
     }
+
+    func testHyperlinksAreClickableAcrossChatPromptsTodayAndSpaces() throws {
+        // Assistant markdown + bare URLs (while keeping inline code literal).
+        let style = CantripRichText.Style(size: 16)
+        let reply = CantripRichText.attributed(
+            "Open [Flight status](https://airline.example/flight) or https://maps.example/gate-b12 (skip `https://literal.example`).",
+            style: style
+        )
+        let replyNS = reply.string as NSString
+        XCTAssertEqual(
+            reply.attribute(.link, at: replyNS.range(of: "Flight status").location, effectiveRange: nil) as? URL,
+            URL(string: "https://airline.example/flight")
+        )
+        XCTAssertEqual(
+            reply.attribute(.link, at: replyNS.range(of: "https://maps.example/gate-b12").location, effectiveRange: nil) as? URL,
+            URL(string: "https://maps.example/gate-b12")
+        )
+        XCTAssertNil(reply.attribute(.link, at: replyNS.range(of: "https://literal.example").location, effectiveRange: nil))
+
+        // User / queued prompts auto-link bare URLs.
+        let prompt = CantripTabMentions.attributed("Track https://orders.example/1234 please", style: .onAccent)
+        let promptLinks = prompt.runs.compactMap(\.link)
+        XCTAssertEqual(promptLinks, [URL(string: "https://orders.example/1234")!])
+
+        // Today suggestion copy turns both Markdown links and bare URLs into links.
+        let suggestionText = FamiliarLinkedText.attributed(
+            "Join [Culture Interview](https://meet.google.com/abc-defg-hij) or check https://calendar.example/event."
+        )
+        let suggestionLinks = suggestionText.runs.compactMap(\.link)
+        XCTAssertEqual(suggestionLinks, [
+            URL(string: "https://meet.google.com/abc-defg-hij")!,
+            URL(string: "https://calendar.example/event")!,
+        ])
+
+        // Space external link allowlist permits http(s), mailto, and tel, while blocking unsafe schemes & credentials.
+        XCTAssertEqual(
+            FamiliarSpaceKit.externalLinkURL(URL(string: "https://example.com/bill")),
+            URL(string: "https://example.com/bill")
+        )
+        XCTAssertEqual(
+            FamiliarSpaceKit.externalLinkURL(URL(string: "mailto:support@example.com")),
+            URL(string: "mailto:support@example.com")
+        )
+        XCTAssertEqual(
+            FamiliarSpaceKit.externalLinkURL(URL(string: "tel:+14155551234")),
+            URL(string: "tel:+14155551234")
+        )
+        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "javascript:alert(1)")))
+        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "file:///etc/passwd")))
+        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "https://user:pass@example.com")))
+        XCTAssertNil(FamiliarSpaceKit.externalLinkURL(URL(string: "cantrip-space://abc/index.html")))
+
+        // Space base CSS gives hyperlinks accessible accent + underline styling on dark surfaces.
+        let css = FamiliarSpaceKit.kitCSS(accentHex: "#4C9DFF")
+        XCTAssertTrue(css.contains("a { color: var(--accent); text-decoration: underline;"))
+    }
 }

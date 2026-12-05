@@ -43,7 +43,8 @@ boards) that run inside a hardened offline `WKWebView`.
 
 - **Strict offline CSP:** `default-src 'none'; connect-src 'none'; form-action 'none'` served from
   a per-Space `cantrip-space://` origin. Spaces cannot make external network requests or navigate
-  away.
+  away; explicit user taps on safe `http(s)`, `mailto:`, or `tel:` `<a href>` links open externally
+  in the OS browser or handler while keeping the Space sandboxed.
 - **Code edits are attended-only:** Only attended Home chat can create, edit, pin, or delete a
   Space's HTML/CSS/JS. Unattended background runs can only send `statePatch` updates to keep an
   existing Space's data fresh while you sleep.
