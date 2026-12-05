@@ -20,9 +20,11 @@ extension SessionTabTests {
     static func testDuplexVoiceGateway() async throws {
         try testDuplexURLPolicy()
         try testWebSocketCodecAndAudioPackets()
+        try testDuplexVoiceStreamParser()
         try await testDuplexGatewayEndToEndWithMockWorker()
+        try await testDualBrainSpeechIOPipeline()
         try await testWatchSignedDuplexAndVoiceOnlyListener()
-        print("Duplex voice gateway: URL policy, WebSocket codec, offline fallback, live relay, barge-in, async Home delegation, and Watch P-256 auth + voice-only scoping passed")
+        print("Duplex voice gateway: URL policy, WebSocket codec, stream parser, offline fallback, live relay, Dual-Brain Speech I/O + delegation + barge-in, and Watch P-256 auth passed")
     }
 
     private static func testDuplexURLPolicy() throws {
@@ -69,6 +71,151 @@ extension SessionTabTests {
         let packet = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 42, payload: pcm)
         let decoded = DuplexVoiceAudioPacket.decode(packet.encode())
         try duplexCheck(decoded == packet, "8-byte audio header round-trips cleanly")
+    }
+
+    private static func testDuplexVoiceStreamParser() throws {
+        var parser = DuplexVoiceStreamParser()
+        var sentences: [String] = []
+        var delegations: [String] = []
+        let raw = "Sure thing, Dr. Smith! Check **this** [doc](https://example.com) at 3.5 meters. [[DELEGATE: Inspect the project build logs and report errors]]"
+        // Feed 1 character at a time to stress-test split markers and punctuation boundaries.
+        for ch in raw {
+            let out = parser.append(String(ch))
+            sentences += out.sentences
+            delegations += out.delegations
+            try duplexCheck(!out.visibleTranscript.contains("[[DELEGATE"), "delegate tag never leaks to visible transcript")
+        }
+        let tail = parser.finish()
+        sentences += tail.sentences
+        delegations += tail.delegations
+
+        try duplexCheck(sentences.count == 2, "split into 2 natural spoken sentences (got \(sentences))")
+        try duplexCheck(sentences[0] == "Sure thing, Dr. Smith!", "kept Dr. abbreviation intact: \(sentences[0])")
+        try duplexCheck(sentences[1] == "Check this doc at 3.5 meters.", "sanitized markdown/link cleanly: \(sentences[1])")
+        try duplexCheck(delegations == ["Inspect the project build logs and report errors"], "extracted delegation prompt: \(delegations)")
+        try duplexCheck(!tail.visibleTranscript.contains("DELEGATE"), "final transcript excludes delegation syntax")
+    }
+
+    @MainActor
+    private static func testDualBrainSpeechIOPipeline() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        let savedBrain = gateway.brainFactory
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+            gateway.brainFactory = savedBrain
+        }
+
+        let mockWorker = LocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let manager = SessionManager()
+        let token = "duplex-dual-brain-token-12345678901234"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        // Configure gateway to talk to the local Speech I/O mock worker.
+        let cfgStatus = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+        try duplexCheck(cfgStatus.reachable && cfgStatus.capabilities?.speechIO == true, "Speech I/O worker reported speechIO=true")
+
+        let delegatedPrompt = LockedBox<String?>(nil)
+        let delegatedKind = LockedBox<String?>(nil)
+        gateway.delegationExecutor = { req, onProgress in
+            delegatedPrompt.set(req.prompt)
+            delegatedKind.set(req.kind)
+            onProgress("thinking", "Analyzing in main Copilot…")
+            try? await Task.sleep(for: .milliseconds(180))
+            return DuplexHomeDelegationBridge.ResultPayload(
+                callID: req.callID,
+                ok: true,
+                spoken: "Build 100250 succeeded with zero warnings.",
+                summary: "Build 100250 succeeded with zero warnings.",
+                error: nil
+            )
+        }
+
+        let mockBrain = MockDuplexVoiceBrain()
+        gateway.brainFactory = { kind in
+            mockBrain.lastTargetKind.set(kind)
+            return mockBrain
+        }
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let wsSession = URLSession(configuration: .ephemeral)
+        let ws = wsSession.webSocketTask(with: wsReq)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+        try await ws.send(.string(#"{"type":"session.start","sessionId":"dual-s1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
+        let ready = try await receiveTextEvent(ws, matching: "session.ready")
+        try duplexCheck(ready["model"] as? String == "Copilot · mock-fast", "session.ready reports Fast Brain model label: \(ready)")
+        try duplexCheck(mockBrain.warmCount.get() == 1, "Fast Brain pre-warmed on session.ready")
+        try duplexCheck(mockBrain.lastTargetKind.get() == "familiar", "Familiar hint selects familiar delegation target")
+
+        // Trigger simulated STT final utterance from mock Studio Speech I/O worker.
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"Check the latest build for me","epoch":0}"#))
+
+        // Wait for user transcript, delegation request, delegation result, and spoken summary readout!
+        var sawUserFinal = false
+        var sawDelegateResult = false
+        var sawSummaryTranscript = false
+        for _ in 0..<40 {
+            let msg = try await ws.receive()
+            if case .string(let text) = msg,
+               let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+               let type = obj["type"] as? String {
+                if type == "transcript.delta", obj["role"] as? String == "user", obj["final"] as? Bool == true {
+                    sawUserFinal = true
+                }
+                if type == "delegate.result", obj["ok"] as? Bool == true {
+                    sawDelegateResult = true
+                }
+                if type == "transcript.delta", obj["role"] as? String == "assistant",
+                   let body = obj["text"] as? String, body.contains("Build 100250 succeeded") {
+                    sawSummaryTranscript = true
+                }
+                if sawUserFinal && sawDelegateResult && sawSummaryTranscript { break }
+            }
+        }
+        try duplexCheck(sawUserFinal, "received final user transcript from Speech I/O worker")
+        try duplexCheck(delegatedPrompt.get() == "Check latest TestFlight build status", "main Copilot received clean delegated prompt")
+        try duplexCheck(delegatedKind.get() == "familiar", "delegation routed to familiar session")
+        try duplexCheck(sawDelegateResult, "client received main Copilot delegate.result")
+        try duplexCheck(sawSummaryTranscript, "Fast Brain summarized main Copilot result aloud")
+
+        let ttsReceived = mockWorker.receivedTTSTexts
+        try duplexCheck(ttsReceived.contains(where: { $0.contains("On it, having Copilot check") }), "Studio TTS received fast ack sentence: \(ttsReceived)")
+        try duplexCheck(ttsReceived.allSatisfy { !$0.contains("[[DELEGATE") }, "Studio TTS never received raw DELEGATE tag")
+        try duplexCheck(ttsReceived.contains(where: { $0.contains("Build 100250 succeeded") }), "Studio TTS received spoken summary readout: \(ttsReceived)")
+
+        // Test barge-in aborts active Fast Brain turn and returns listening at epoch 1.
+        try await ws.send(.string(#"{"type":"barge_in","epoch":1}"#))
+        var sawListeningEpoch1 = false
+        for _ in 0..<20 {
+            let ev = try await receiveTextEvent(ws, matching: "assistant.state")
+            if ev["state"] as? String == "listening", (ev["epoch"] as? Int) == 1 {
+                sawListeningEpoch1 = true
+                break
+            }
+        }
+        try duplexCheck(sawListeningEpoch1, "barge_in returns assistant to listening at epoch 1")
+        try duplexCheck(mockBrain.abortCount.get() >= 1, "barge_in aborted Fast Brain turn")
     }
 
     @MainActor
@@ -583,3 +730,190 @@ private final class LocalMockDuplexWorker: @unchecked Sendable {
         }
     }
 }
+
+private final class MockDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
+    var modelLabel: String { "Copilot · mock-fast" }
+    let warmCount = LockedBox(0)
+    let abortCount = LockedBox(0)
+    let lastTargetKind = LockedBox("")
+
+    func warmUp() {
+        warmCount.set(warmCount.get() + 1)
+    }
+
+    func respond(
+        utterance: String,
+        epoch: Int,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        DispatchQueue.global().async {
+            onEvent(.toolActivity("Checking build status…"))
+            onEvent(.delta("On it, having Copilot check that right now. "))
+            onEvent(.delta("[[DELEGATE: Check latest TestFlight build status]]"))
+            onEvent(.finished)
+        }
+    }
+
+    func summarizeDelegation(
+        prompt: String,
+        ok: Bool,
+        spoken: String,
+        summary: String,
+        epoch: Int,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        DispatchQueue.global().async {
+            onEvent(.delta("Good news: \(summary)"))
+            onEvent(.finished)
+        }
+    }
+
+    func abortCurrentTurn() {
+        abortCount.set(abortCount.get() + 1)
+    }
+
+    func stop() {}
+}
+
+/// Deterministic mock Studio Speech I/O worker (`speechIO: true`) for testing Dual-Brain orchestration.
+private final class LocalMockSpeechIOWorker: @unchecked Sendable {
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "cantrip.test.mock-speech-io-worker")
+    private var sockets: [NWConnection] = []
+    private let lock = NSLock()
+    private var _receivedTTSTexts: [String] = []
+    var receivedTTSTexts: [String] {
+        lock.lock(); defer { lock.unlock() }; return _receivedTTSTexts
+    }
+
+    func start() async throws -> Int {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: params)
+        self.listener = listener
+        return try await withCheckedThrowingContinuation { cont in
+            var resumed = false
+            listener.stateUpdateHandler = { state in
+                guard !resumed else { return }
+                switch state {
+                case .ready:
+                    resumed = true
+                    cont.resume(returning: Int(listener.port?.rawValue ?? 0))
+                case .failed(let err):
+                    resumed = true
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            for s in sockets { s.cancel() }
+            sockets.removeAll()
+        }
+    }
+
+    private func handle(_ conn: NWConnection) {
+        sockets.append(conn)
+        conn.start(queue: queue)
+        readHTTP(conn, buffer: Data())
+    }
+
+    private func readHTTP(_ conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, err in
+            guard let self else { return }
+            var next = buffer
+            if let data { next.append(data) }
+            if let req = HTTPRequest.parse(next) {
+                if req.path == "/health" {
+                    let body = Data(#"{"ok":true,"protocolVersion":1,"model":"parakeet-kokoro","capabilities":{"codecs":["pcm16"],"sampleRates":[24000],"fullDuplex":true,"bargeIn":true,"toolDelegation":true,"speechIO":true}}"#.utf8)
+                    let resp = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
+                    conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
+                    return
+                }
+                if req.path == "/v1/duplex", let handshake = try? WebSocketCodec.handshakeResponse(for: req) {
+                    conn.send(content: handshake, completion: .contentProcessed { [weak self] err in
+                        guard err == nil else { conn.cancel(); return }
+                        self?.readWS(conn, parser: WebSocketFrameParser(requireMasked: true))
+                    })
+                    return
+                }
+                conn.send(content: Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".utf8),
+                          completion: .contentProcessed { _ in conn.cancel() })
+            } else if isComplete || err != nil {
+                conn.cancel()
+            } else {
+                self.readHTTP(conn, buffer: next)
+            }
+        }
+    }
+
+    private func readWS(_ conn: NWConnection, parser initialParser: WebSocketFrameParser) {
+        var parser = initialParser
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, err in
+            guard let self else { return }
+            if let data, !data.isEmpty, let frames = try? parser.append(data) {
+                for frame in frames {
+                    if frame.opcode == .text {
+                        self.handleJSON(frame.payload, on: conn)
+                    } else if frame.opcode == .close {
+                        conn.cancel()
+                        return
+                    }
+                }
+            }
+            if isComplete || err != nil { conn.cancel(); return }
+            self.readWS(conn, parser: parser)
+        }
+    }
+
+    private func handleJSON(_ payload: Data, on conn: NWConnection) {
+        guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let type = obj["type"] as? String else { return }
+        func send(_ dict: [String: Any]) {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: dict) else { return }
+            let encoded = WebSocketCodec.encode(WebSocketFrame(opcode: .text, payload: bytes), masked: false)
+            conn.send(content: encoded, completion: .contentProcessed { _ in })
+        }
+        switch type {
+        case "session.start":
+            send([
+                "type": "session.ready",
+                "sessionId": obj["sessionId"] as? String ?? "dual-s1",
+                "model": "parakeet-kokoro",
+                "codec": "pcm16",
+                "sampleRate": 24_000,
+                "epoch": 0,
+                "speechIO": true,
+            ])
+        case "test.emit_stt":
+            send([
+                "type": "stt.final",
+                "text": obj["text"] as? String ?? "hello",
+                "epoch": obj["epoch"] as? Int ?? 0,
+            ])
+        case "tts.speak":
+            if let text = obj["text"] as? String, !text.isEmpty {
+                lock.lock(); _receivedTTSTexts.append(text); lock.unlock()
+            }
+            let ep = obj["epoch"] as? Int ?? 0
+            send(["type": "assistant.state", "state": "speaking", "epoch": ep])
+            if (obj["final"] as? Bool) == true {
+                send(["type": "assistant.state", "state": "listening", "epoch": ep])
+                send(["type": "tts.done", "epoch": ep])
+            }
+        case "barge_in":
+            send(["type": "assistant.state", "state": "listening", "epoch": obj["epoch"] as? Int ?? 1])
+        default:
+            break
+        }
+    }
+}
+

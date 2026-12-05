@@ -3841,6 +3841,15 @@ final class RemoteControlServer {
             // Both paired clients (Bearer token) and registered Watches (P-256 cantrip-device-v1
             // over main or :8799 voice-only listener) may open a duplex voice WebSocket.
             _ = voiceTurns
+            VoiceTurns.shared.home = { [weak self] in
+                guard let self, AppSettings.shared.cantripHomeEnabled else { return nil }
+                return self.manager?.managedSession(id: ChatSession.cantripHomeID)
+            }
+            DuplexVoiceGateway.shared.sessionProvider = { [weak self] kind in
+                guard let self, AppSettings.shared.cantripHomeEnabled else { return nil }
+                let targetID = kind == "familiar" ? ChatSession.familiarID : ChatSession.cantripHomeID
+                return self.manager?.managedSession(id: targetID)
+            }
             do {
                 _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection)
             } catch let error as CantripHomeError {

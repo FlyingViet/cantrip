@@ -161,6 +161,7 @@ struct DuplexVoiceCapabilities: Codable, Equatable, Sendable {
     var fullDuplex: Bool = true
     var bargeIn: Bool = true
     var toolDelegation: Bool = true
+    var speechIO: Bool? = nil
 }
 
 struct DuplexWorkerHealthResponse: Decodable, Equatable, Sendable {
@@ -288,12 +289,16 @@ final class DuplexHomeDelegationBridge {
         inFlight.removeAll()
     }
 
-    /// Runs the prompt through Cantrip Home's existing `VoiceTurns` tracker without blocking audio.
+    /// Runs the prompt through Cantrip Home or Familiar's `VoiceTurns` tracker without blocking audio.
     static func defaultHomeExecutor(
         _ request: Request,
         _ onProgress: @escaping @MainActor (String, String) -> Void
     ) async -> ResultPayload {
-        let turns = VoiceTurns.shared
+        let targetName = request.kind == "familiar" ? "Familiar" : "Cantrip Home"
+        let turns = VoiceTurns()
+        turns.home = {
+            DuplexVoiceGateway.shared.sessionProvider?(request.kind) ?? VoiceTurns.shared.home()
+        }
         let turn: VoiceTurn
         do {
             turn = try turns.start(request.prompt)
@@ -306,7 +311,7 @@ final class DuplexHomeDelegationBridge {
                 error: error.localizedDescription
             )
         }
-        onProgress("thinking", "Working in Cantrip Home…")
+        onProgress("thinking", "Working in \(targetName)…")
         var lastStatus = turn.status
         var lastReplyLength = 0
         let deadline = Date().addingTimeInterval(min(VoiceTurns.replyLimit, 180))
@@ -316,7 +321,7 @@ final class DuplexHomeDelegationBridge {
                 return ResultPayload(
                     callID: request.callID,
                     ok: false,
-                    spoken: "The Home request was lost.",
+                    spoken: "The \(targetName) request was lost.",
                     summary: "",
                     error: "Voice turn disappeared."
                 )
@@ -332,7 +337,7 @@ final class DuplexHomeDelegationBridge {
                 )
             }
             if current.status == .failed {
-                let err = current.error ?? "Home couldn't complete that request."
+                let err = current.error ?? "\(targetName) couldn't complete that request."
                 return ResultPayload(
                     callID: request.callID,
                     ok: false,
@@ -345,16 +350,16 @@ final class DuplexHomeDelegationBridge {
                 lastStatus = current.status
                 lastReplyLength = current.reply.count
                 let snippet = current.reply.trimmingCharacters(in: .whitespacesAndNewlines)
-                let detail = snippet.isEmpty ? "Working in Cantrip Home…" : String(snippet.suffix(120))
+                let detail = snippet.isEmpty ? "Working in \(targetName)…" : String(snippet.suffix(120))
                 onProgress(current.status.rawValue, detail)
             }
         }
         return ResultPayload(
             callID: request.callID,
             ok: false,
-            spoken: "Home is still working on that—I'll leave the full reply in your chat.",
+            spoken: "\(targetName) is still working on that—I'll leave the full reply in your chat.",
             summary: "",
-            error: "Timed out waiting for Home."
+            error: "Timed out waiting for \(targetName)."
         )
     }
 }
@@ -364,7 +369,19 @@ final class DuplexHomeDelegationBridge {
 /// Bridges one paired client `NWConnection` (upgraded from `/api/v1/voice/duplex`) to the
 /// configured local/Tailscale Studio MLX duplex worker (`/v1/duplex`), intercepting
 /// `delegate.request` events for async Cantrip Home execution and `barge_in` epochs.
+///
+/// When the Studio worker advertises `speechIO: true` (Silero VAD + Parakeet STT + Kokoro TTS),
+/// this session activates Dual-Brain Streaming Voice orchestration:
+///   Studio STT (`stt.partial`/`stt.final`) -> Warm Fast Copilot Brain (`DuplexVoiceBrain`)
+///   -> Sentence-streamed Studio Kokoro TTS (`tts.speak`) + Async Main Copilot delegation.
 final class DuplexVoiceRelaySession: @unchecked Sendable {
+    private struct PendingDelegationAnnouncement {
+        let prompt: String
+        let ok: Bool
+        let spoken: String
+        let summary: String
+    }
+
     let id = UUID()
     private let clientSocket: NWConnection
     private let workerURL: URL
@@ -372,6 +389,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private let urlSession: URLSession
     private let onClosed: (UUID) -> Void
     private let delegationExecutor: DuplexHomeDelegationBridge.Executor?
+    private let brainFactory: (@MainActor (_ delegationKind: String) -> any DuplexVoiceBrain)?
 
     private var parser = WebSocketFrameParser(requireMasked: true)
     private var upstreamTask: URLSessionWebSocketTask?
@@ -384,17 +402,33 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var clientAudioBytes: Int = 0
     private var upstreamAudioBytes: Int = 0
 
+    // Dual-Brain Speech I/O orchestration state (queue-isolated)
+    private var speechIOMode = false
+    private var delegationKind = "home"
+    private var brain: (any DuplexVoiceBrain)?
+    private var brainBusy = false
+    private var userSpeaking = false
+    private var assistantSpeaking = false
+    private var activeTurnToken: UUID?
+    private var activeTurnParser = DuplexVoiceStreamParser()
+    private var activeTurnTTSSeq = 0
+    private var activeToolBannerID: String?
+    private var delegationPrompts: [String: String] = [:]
+    private var pendingAnnouncements: [PendingDelegationAnnouncement] = []
+
     init(
         clientSocket: NWConnection,
         workerURL: URL,
         urlSession: URLSession,
         delegationExecutor: DuplexHomeDelegationBridge.Executor? = nil,
+        brainFactory: (@MainActor (_ delegationKind: String) -> any DuplexVoiceBrain)? = nil,
         onClosed: @escaping (UUID) -> Void
     ) {
         self.clientSocket = clientSocket
         self.workerURL = workerURL
         self.urlSession = urlSession
         self.delegationExecutor = delegationExecutor
+        self.brainFactory = brainFactory
         self.onClosed = onClosed
     }
 
@@ -487,9 +521,20 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             guard let text = String(data: frame.payload, encoding: .utf8) else { return }
             if let obj = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any],
                let type = obj["type"] as? String {
-                if type == "barge_in" {
+                if type == "session.start" {
+                    if let hint = obj["systemHint"] as? String,
+                       hint.localizedCaseInsensitiveContains("familiar") {
+                        delegationKind = "familiar"
+                    } else {
+                        delegationKind = "home"
+                    }
+                } else if type == "barge_in" {
                     let nextEpoch = (obj["epoch"] as? Int) ?? (currentEpoch + 1)
                     currentEpoch = max(currentEpoch + 1, nextEpoch)
+                    if speechIOMode {
+                        abortBrainTurnLocked()
+                        assistantSpeaking = false
+                    }
                 } else if type == "session.stop" {
                     upstreamTask?.send(.string(text)) { _ in }
                     closeOnQueue(code: 1000, reason: "session stopped")
@@ -535,7 +580,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                         self.sendToClient(WebSocketFrame(opcode: .binary, payload: data))
                     }
                 case .string(let text):
-                    handleWorkerText(text)
+                    queue.async { [weak self] in
+                        self?.handleWorkerTextLocked(text)
+                    }
                 @unknown default:
                     break
                 }
@@ -548,44 +595,384 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         }
     }
 
-    private func handleWorkerText(_ text: String) {
+    private func handleWorkerTextLocked(_ text: String) {
+        guard !closed else { return }
         let data = Data(text.utf8)
-        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-           let type = obj["type"] as? String {
-            if type == "delegate.request",
-               let callID = obj["callId"] as? String,
-               let prompt = obj["prompt"] as? String {
-                let kind = (obj["kind"] as? String) ?? "home"
-                // Forward the request notice to the iOS client too so it can show a live delegation pill.
-                queue.async { [weak self] in
-                    self?.sendToClient(WebSocketFrame(opcode: .text, payload: data))
+        guard let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let type = obj["type"] as? String else {
+            sendToClient(WebSocketFrame(opcode: .text, payload: data))
+            return
+        }
+
+        if type == "session.ready", (obj["speechIO"] as? Bool) == true {
+            speechIOMode = true
+            let kind = delegationKind
+            let factory = brainFactory
+            var readyPayload = obj
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let created: any DuplexVoiceBrain = factory?(kind) ?? CopilotDuplexVoiceBrain.makeDefault(delegationKind: kind)
+                created.warmUp()
+                readyPayload["model"] = created.modelLabel
+                self.queue.async { [weak self] in
+                    guard let self, !self.closed else { return }
+                    self.brain = created
+                    self.sendClientJSON(readyPayload)
+                    Log.write("duplex-voice: Dual-Brain Speech I/O active [\(self.id.uuidString.prefix(8))] model=\(created.modelLabel) target=\(kind)")
                 }
-                let req = DuplexHomeDelegationBridge.Request(callID: callID, prompt: prompt, kind: kind)
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    if self.bridge == nil {
-                        self.bridge = DuplexHomeDelegationBridge(executor: self.delegationExecutor)
-                    }
-                    self.bridge?.handle(req) { [weak self] event in
-                        self?.broadcastEventToBoth(event)
-                    }
+            }
+            return
+        }
+
+        if speechIOMode {
+            switch type {
+            case "stt.speech_start":
+                userSpeaking = true
+                return
+            case "stt.partial":
+                if let partial = obj["text"] as? String, !partial.isEmpty {
+                    sendClientJSON([
+                        "type": "transcript.delta",
+                        "role": "user",
+                        "text": partial,
+                        "final": false,
+                    ])
                 }
                 return
+            case "stt.final":
+                userSpeaking = false
+                let msgEpoch = (obj["epoch"] as? Int) ?? currentEpoch
+                guard msgEpoch >= currentEpoch,
+                      let utterance = obj["text"] as? String,
+                      !utterance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                    return
+                }
+                sendClientJSON([
+                    "type": "transcript.delta",
+                    "role": "user",
+                    "text": utterance,
+                    "final": true,
+                ])
+                sendClientJSON([
+                    "type": "assistant.state",
+                    "state": "thinking",
+                    "epoch": currentEpoch,
+                ])
+                startBrainUtteranceTurnLocked(utterance, epoch: currentEpoch)
+                return
+            case "barge_in":
+                // Studio VAD detected user interrupting playback.
+                let nextEpoch = max(currentEpoch + 1, (obj["epoch"] as? Int) ?? (currentEpoch + 1))
+                currentEpoch = nextEpoch
+                abortBrainTurnLocked()
+                assistantSpeaking = false
+                sendClientJSON([
+                    "type": "assistant.state",
+                    "state": "listening",
+                    "epoch": currentEpoch,
+                ])
+                return
+            case "tts.done":
+                assistantSpeaking = false
+                maybeAnnouncePendingDelegationLocked()
+                return
+            case "assistant.state":
+                if let state = obj["state"] as? String {
+                    assistantSpeaking = (state == "speaking")
+                }
+                sendToClient(WebSocketFrame(opcode: .text, payload: data))
+                return
+            default:
+                break
             }
         }
-        queue.async { [weak self] in
-            self?.sendToClient(WebSocketFrame(opcode: .text, payload: data))
+
+        if type == "delegate.request",
+           let callID = obj["callId"] as? String,
+           let prompt = obj["prompt"] as? String {
+            let kind = (obj["kind"] as? String) ?? delegationKind
+            sendToClient(WebSocketFrame(opcode: .text, payload: data))
+            launchDelegationLocked(callID: callID, prompt: prompt, kind: kind)
+            return
+        }
+
+        sendToClient(WebSocketFrame(opcode: .text, payload: data))
+    }
+
+    // MARK: - Dual-Brain Turn & Delegation Orchestration (queue-isolated)
+
+    private func abortBrainTurnLocked() {
+        activeTurnToken = nil
+        brainBusy = false
+        activeTurnParser = DuplexVoiceStreamParser()
+        activeTurnTTSSeq = 0
+        brain?.abortCurrentTurn()
+    }
+
+    private func startBrainUtteranceTurnLocked(_ utterance: String, epoch: Int) {
+        abortBrainTurnLocked()
+        guard let brain else {
+            sendUpstreamJSON([
+                "type": "tts.speak",
+                "text": "The voice assistant is still warming up. Say that again in a second.",
+                "epoch": epoch,
+                "seq": 1,
+                "final": true,
+            ])
+            return
+        }
+        let token = UUID()
+        activeTurnToken = token
+        brainBusy = true
+        activeTurnParser = DuplexVoiceStreamParser()
+        activeTurnTTSSeq = 0
+
+        brain.respond(utterance: utterance, epoch: epoch) { [weak self] event in
+            self?.queue.async {
+                self?.handleBrainEventLocked(event, token: token, epoch: epoch, allowDelegation: true)
+            }
         }
     }
 
-    private func broadcastEventToBoth(_ event: [String: Any]) {
+    private func startDelegationAnnouncementLocked(_ announcement: PendingDelegationAnnouncement, epoch: Int) {
+        guard let brain else {
+            let fallback = announcement.spoken.isEmpty ? "Your Copilot task finished." : announcement.spoken
+            sendClientJSON([
+                "type": "transcript.delta",
+                "role": "assistant",
+                "text": fallback,
+                "final": true,
+            ])
+            sendUpstreamJSON([
+                "type": "tts.speak",
+                "text": fallback,
+                "epoch": epoch,
+                "seq": 1,
+                "final": true,
+            ])
+            return
+        }
+        let token = UUID()
+        activeTurnToken = token
+        brainBusy = true
+        activeTurnParser = DuplexVoiceStreamParser()
+        activeTurnTTSSeq = 0
+        sendClientJSON([
+            "type": "assistant.state",
+            "state": "thinking",
+            "epoch": epoch,
+        ])
+
+        brain.summarizeDelegation(
+            prompt: announcement.prompt,
+            ok: announcement.ok,
+            spoken: announcement.spoken,
+            summary: announcement.summary,
+            epoch: epoch
+        ) { [weak self] event in
+            self?.queue.async {
+                self?.handleBrainEventLocked(event, token: token, epoch: epoch, allowDelegation: false)
+            }
+        }
+    }
+
+    private func handleBrainEventLocked(
+        _ event: DuplexVoiceBrainEvent,
+        token: UUID,
+        epoch: Int,
+        allowDelegation: Bool
+    ) {
+        guard !closed, activeTurnToken == token, epoch == currentEpoch else { return }
+
+        switch event {
+        case .toolActivity(let label):
+            if activeTurnParser.visibleTranscript.isEmpty {
+                sendClientJSON([
+                    "type": "transcript.delta",
+                    "role": "assistant",
+                    "text": "*\(label)*",
+                    "final": false,
+                ])
+            }
+        case .delta(let chunk):
+            let parsed = activeTurnParser.append(chunk)
+            if !parsed.visibleTranscript.isEmpty {
+                sendClientJSON([
+                    "type": "transcript.delta",
+                    "role": "assistant",
+                    "text": parsed.visibleTranscript,
+                    "final": false,
+                ])
+            }
+            for sentence in parsed.sentences {
+                activeTurnTTSSeq += 1
+                assistantSpeaking = true
+                sendUpstreamJSON([
+                    "type": "tts.speak",
+                    "text": sentence,
+                    "epoch": epoch,
+                    "seq": activeTurnTTSSeq,
+                    "final": false,
+                ])
+            }
+            if allowDelegation {
+                for prompt in parsed.delegations {
+                    dispatchVoiceDelegationLocked(prompt: prompt)
+                }
+            }
+        case .finished:
+            let parsed = activeTurnParser.finish()
+            var emittedDelegation = false
+            if allowDelegation {
+                for prompt in parsed.delegations {
+                    emittedDelegation = true
+                    dispatchVoiceDelegationLocked(prompt: prompt)
+                }
+            }
+            var finalSentences = parsed.sentences
+            var transcript = parsed.visibleTranscript
+            if finalSentences.isEmpty, activeTurnTTSSeq == 0 {
+                if emittedDelegation || !delegationPrompts.isEmpty {
+                    let ack = "On it, I'm handing that to Copilot now."
+                    finalSentences = [ack]
+                    if transcript.isEmpty { transcript = ack }
+                }
+            }
+            if !transcript.isEmpty {
+                sendClientJSON([
+                    "type": "transcript.delta",
+                    "role": "assistant",
+                    "text": transcript,
+                    "final": true,
+                ])
+            }
+            if finalSentences.isEmpty {
+                if activeTurnTTSSeq > 0 {
+                    activeTurnTTSSeq += 1
+                    sendUpstreamJSON([
+                        "type": "tts.speak",
+                        "text": "",
+                        "epoch": epoch,
+                        "seq": activeTurnTTSSeq,
+                        "final": true,
+                    ])
+                } else {
+                    assistantSpeaking = false
+                    sendClientJSON([
+                        "type": "assistant.state",
+                        "state": "listening",
+                        "epoch": epoch,
+                    ])
+                }
+            } else {
+                for (index, sentence) in finalSentences.enumerated() {
+                    activeTurnTTSSeq += 1
+                    assistantSpeaking = true
+                    sendUpstreamJSON([
+                        "type": "tts.speak",
+                        "text": sentence,
+                        "epoch": epoch,
+                        "seq": activeTurnTTSSeq,
+                        "final": index == finalSentences.count - 1,
+                    ])
+                }
+            }
+            activeTurnToken = nil
+            brainBusy = false
+            if !assistantSpeaking {
+                maybeAnnouncePendingDelegationLocked()
+            }
+        case .cancelled:
+            activeTurnToken = nil
+            brainBusy = false
+        case .failed(let message):
+            Log.write("duplex-voice: brain turn failed: \(message)")
+            activeTurnToken = nil
+            brainBusy = false
+            let spoken = "Sorry, I hit a quick snag talking to Copilot. Try saying that again."
+            sendClientJSON([
+                "type": "transcript.delta",
+                "role": "assistant",
+                "text": spoken,
+                "final": true,
+            ])
+            activeTurnTTSSeq += 1
+            assistantSpeaking = true
+            sendUpstreamJSON([
+                "type": "tts.speak",
+                "text": spoken,
+                "epoch": epoch,
+                "seq": activeTurnTTSSeq,
+                "final": true,
+            ])
+        }
+    }
+
+    private func dispatchVoiceDelegationLocked(prompt: String) {
+        let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let callID = "voice-\(UUID().uuidString.prefix(8))"
+        let kind = delegationKind
+        delegationPrompts[callID] = trimmed
+        sendClientJSON([
+            "type": "delegate.request",
+            "callId": callID,
+            "prompt": trimmed,
+            "kind": kind,
+            "ackSpoken": "Working in \(kind == "familiar" ? "Familiar" : "Cantrip Home"): \(String(trimmed.prefix(80)))",
+        ])
+        launchDelegationLocked(callID: callID, prompt: trimmed, kind: kind)
+    }
+
+    private func launchDelegationLocked(callID: String, prompt: String, kind: String) {
+        let req = DuplexHomeDelegationBridge.Request(callID: callID, prompt: prompt, kind: kind)
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            if self.bridge == nil {
+                self.bridge = DuplexHomeDelegationBridge(executor: self.delegationExecutor)
+            }
+            self.bridge?.handle(req) { [weak self] event in
+                self?.handleDelegationBridgeEvent(event)
+            }
+        }
+    }
+
+    private func handleDelegationBridgeEvent(_ event: [String: Any]) {
         guard let data = try? JSONSerialization.data(withJSONObject: event),
               let text = String(data: data, encoding: .utf8) else { return }
         queue.async { [weak self] in
             guard let self, !self.closed else { return }
             self.sendToClient(WebSocketFrame(opcode: .text, payload: data))
-            self.upstreamTask?.send(.string(text)) { _ in }
+            if self.speechIOMode {
+                if (event["type"] as? String) == "delegate.result",
+                   let callID = event["callId"] as? String {
+                    let prompt = self.delegationPrompts.removeValue(forKey: callID) ?? "your request"
+                    let ok = (event["ok"] as? Bool) ?? false
+                    let spoken = (event["spoken"] as? String) ?? ""
+                    let summary = (event["summary"] as? String) ?? ""
+                    self.pendingAnnouncements.append(
+                        PendingDelegationAnnouncement(prompt: prompt, ok: ok, spoken: spoken, summary: summary)
+                    )
+                    self.maybeAnnouncePendingDelegationLocked()
+                }
+            } else {
+                self.upstreamTask?.send(.string(text)) { _ in }
+            }
         }
+    }
+
+    private func maybeAnnouncePendingDelegationLocked() {
+        guard speechIOMode, !closed, !userSpeaking, !brainBusy, !assistantSpeaking,
+              !pendingAnnouncements.isEmpty else { return }
+        let next = pendingAnnouncements.removeFirst()
+        startDelegationAnnouncementLocked(next, epoch: currentEpoch)
+    }
+
+    private func sendUpstreamJSON(_ event: [String: Any]) {
+        guard !closed,
+              let data = try? JSONSerialization.data(withJSONObject: event),
+              let text = String(data: data, encoding: .utf8) else { return }
+        upstreamTask?.send(.string(text)) { _ in }
     }
 
     private func sendClientJSON(_ event: [String: Any]) {
@@ -621,7 +1008,12 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private func closeOnQueue(code: UInt16, reason: String) {
         guard !closed else { return }
         closed = true
-        Log.write("duplex-voice: closed session \(id.uuidString) (reason=\(reason), clientFrames=\(clientAudioFrames), upstreamFrames=\(upstreamAudioFrames), clientBytes=\(clientAudioBytes), upstreamBytes=\(upstreamAudioBytes))")
+        Log.write("duplex-voice: closed session \(id.uuidString) (reason=\(reason), speechIO=\(speechIOMode), clientFrames=\(clientAudioFrames), upstreamFrames=\(upstreamAudioFrames), clientBytes=\(clientAudioBytes), upstreamBytes=\(upstreamAudioBytes))")
+        activeTurnToken = nil
+        brainBusy = false
+        pendingAnnouncements.removeAll()
+        brain?.stop()
+        brain = nil
         upstreamReceiveTask?.cancel()
         upstreamReceiveTask = nil
         upstreamTask?.cancel(with: .normalClosure, reason: nil)
@@ -652,8 +1044,12 @@ final class DuplexVoiceGateway {
     private let probeSession: URLSession
     private let relaySession: URLSession
 
+    /// Resolves the live target session (`"home"` or `"familiar"`) for async voice delegation.
+    var sessionProvider: (@MainActor (_ kind: String) -> ChatSession?)?
     /// Tests swap this to verify async delegation without launching a real backend CLI.
     var delegationExecutor: DuplexHomeDelegationBridge.Executor?
+    /// Tests swap this to verify Dual-Brain Speech I/O orchestration without calling live Copilot.
+    var brainFactory: (@MainActor (_ delegationKind: String) -> any DuplexVoiceBrain)?
     /// Tests override settings reads/writes when isolated from UserDefaults.
     var readConfig: () -> (enabled: Bool, workerURL: String) = {
         (AppSettings.shared.duplexVoiceEnabled, AppSettings.shared.duplexVoiceWorkerURL)
@@ -682,6 +1078,7 @@ final class DuplexVoiceGateway {
         activeSessions.removeAll()
         cachedStatus = nil
         delegationExecutor = nil
+        brainFactory = nil
     }
 
     func updateConfiguration(enabled: Bool?, workerURL: String?) async throws -> DuplexVoiceStatus {
@@ -859,6 +1256,7 @@ final class DuplexVoiceGateway {
             workerURL: validated.webSocketURL,
             urlSession: relaySession,
             delegationExecutor: delegationExecutor,
+            brainFactory: brainFactory,
             onClosed: { [weak self] closedID in
                 Task { @MainActor in
                     self?.activeSessions.removeValue(forKey: closedID)
