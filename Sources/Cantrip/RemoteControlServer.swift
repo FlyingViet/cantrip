@@ -132,8 +132,9 @@ final class RemoteControlServer {
             updateNotificationActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
             updateLiveStatusActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
             Task { @MainActor [weak self] in
-                HomeSuggestions.shared.onHighUrgencyPush = { [weak self] title, body in
-                    self?.notifyNotice(title: title, body: body, kind: "proactiveSuggestion")
+                HomeSuggestions.shared.onHighUrgencySuggestionPush = { [weak self] suggestion, title, body in
+                    self?.notifyNotice(title: title, body: body, kind: "proactiveSuggestion",
+                                       sessionID: suggestion.id, topic: RemotePushTopic.familiar, seen: false)
                 }
             }
             if servesLAN { startLANListener(token: token, pinnedPort: lanPort) }
@@ -202,9 +203,14 @@ final class RemoteControlServer {
 
     @MainActor
     func notifyCompletion(for session: ChatSession) {
-        guard !token.isEmpty, !session.isPrivate, !session.isFamiliar, !session.isStreaming, session.queued.isEmpty,
-              let completion = session.remoteCompletion else { return }
-        let seen = isOnScreen?(session.id) ?? false
+        guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate, !session.isStreaming, session.queued.isEmpty,
+              var completion = session.remoteCompletion else { return }
+        if session.isFamiliar {
+            completion.topic = RemotePushTopic.familiar
+        } else if completion.topic == nil {
+            completion.topic = RemotePushTopic.cantripAgent
+        }
+        let seen = session.isFamiliar ? false : (isOnScreen?(session.id) ?? false)
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()
@@ -234,7 +240,8 @@ final class RemoteControlServer {
 
     @MainActor
     func notifyInput(for session: ChatSession, request: InputRequestSnapshot) {
-        guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate, !session.isFamiliar else { return }
+        guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate else { return }
+        let topic = session.isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()
@@ -243,7 +250,8 @@ final class RemoteControlServer {
             guard session.pendingInputs.contains(where: { $0.id == request.id }) else { return }
             await notifications.enqueueInput(id: request.id, sessionID: session.id,
                                             expiresAt: Date(timeIntervalSince1970: request.expiresAt),
-                                            homeRun: session.isCantripHomeRun)
+                                            homeRun: session.isCantripHomeRun,
+                                            topic: topic)
             if !session.pendingInputs.contains(where: { $0.id == request.id }) {
                 await notifications.resolveInput(request.id)
             }
@@ -291,15 +299,19 @@ final class RemoteControlServer {
         notifyNotice(title: title, body: body, kind: "backendStatus")
     }
 
-    /// A one-off push to paired devices with its own words (`kind`: backendStatus, storageLow).
-    func notifyNotice(title: String, body: String, kind: String) {
+    /// A one-off push to paired devices with its own words (`kind`: backendStatus, storageLow, proactiveSuggestion).
+    func notifyNotice(title: String, body: String, kind: String,
+                      sessionID: UUID = UUID(uuid: UUID_NULL),
+                      topic: String = RemotePushTopic.cantripAgent,
+                      seen: Bool = true) {
         guard !token.isEmpty else { return }
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()
         Task {
             await activation?.value
-            await notifications.enqueueNotice(title: title, body: body, kind: kind)
+            await notifications.enqueueNotice(title: title, body: body, kind: kind,
+                                              sessionID: sessionID, topic: topic, seen: seen)
         }
     }
 
@@ -1044,20 +1056,23 @@ final class RemoteControlServer {
         if request.path == "/api/v1/notifications/opened" {
             // The device opened the app and cleared its icon badge; later pushes count only newer alerts.
             let fingerprint = RemoteLANProtocol.tokenFingerprint(token)
-            struct Opened: Decodable { let installationID: UUID; let serverID: UUID }
+            struct Opened: Decodable { let installationID: UUID; let serverID: UUID; var topic: String? = nil }
             guard request.method == "POST" else {
                 sendError(405, "method not allowed", on: connection)
                 return
             }
             guard request.body.count <= 1024,
-                  let opened = try? JSONDecoder().decode(Opened.self, from: request.body) else {
+                  let opened = try? JSONDecoder().decode(Opened.self, from: request.body),
+                  opened.topic == nil || RemotePushTopic.allowed.contains(opened.topic!) else {
                 sendError(400, "Provide installationID and serverID (UUIDs).", on: connection)
                 return
             }
             Task {
                 do {
                     let badge = try await notifications.appOpened(installationID: opened.installationID,
-                                                                  serverID: opened.serverID, fingerprint: fingerprint)
+                                                                  serverID: opened.serverID,
+                                                                  fingerprint: fingerprint,
+                                                                  topic: opened.topic)
                     sendJSON(["badge": badge], on: connection)
                 } catch let error as RemotePushError {
                     sendError(error.status, error.message, on: connection)
@@ -1077,22 +1092,35 @@ final class RemoteControlServer {
                 sendError(413, "notification registration is too large", on: connection)
                 return
             }
+            let queryTopic = request.query("topic")
+            if let queryTopic, !RemotePushTopic.allowed.contains(queryTopic) {
+                sendError(400, "Unsupported notification topic.", on: connection)
+                return
+            }
             Task {
                 do {
+                    var statusTopic = queryTopic ?? RemotePushTopic.cantripAgent
                     if request.method == "POST" {
                         let registration: RemotePushRegistration
                         do { registration = try JSONDecoder().decode(RemotePushRegistration.self, from: request.body) }
                         catch { throw RemotePushError(status: 400, message: "Invalid notification registration.") }
                         try await notifications.register(registration, fingerprint: fingerprint)
+                        statusTopic = registration.effectiveTopic
                     } else if request.method == "DELETE" {
-                        struct Removal: Decodable { let installationID: UUID; let serverID: UUID }
+                        struct Removal: Decodable { let installationID: UUID; let serverID: UUID; var topic: String? = nil }
                         let removal: Removal
                         do { removal = try JSONDecoder().decode(Removal.self, from: request.body) }
                         catch { throw RemotePushError(status: 400, message: "Invalid notification removal.") }
+                        if let topic = removal.topic, !RemotePushTopic.allowed.contains(topic) {
+                            throw RemotePushError(status: 400, message: "Invalid notification removal.")
+                        }
                         try await notifications.unregister(installationID: removal.installationID,
-                                                           serverID: removal.serverID, fingerprint: fingerprint)
+                                                           serverID: removal.serverID,
+                                                           fingerprint: fingerprint,
+                                                           topic: removal.topic)
+                        statusTopic = removal.topic ?? statusTopic
                     }
-                    let status = await notifications.status()
+                    let status = await notifications.status(topic: statusTopic)
                     sendEncoded(on: connection) { try JSONEncoder().encode(status) }
                 } catch let error as RemotePushError {
                     sendError(error.status, error.message, on: connection)
@@ -2101,9 +2129,10 @@ final class RemoteControlServer {
 
         switch parts[1] {
         case "seen":
-            // A client opened the tab: its alerts stop counting toward the app icon's badge.
+            // A client opened the tab: its alerts stop counting toward that app icon's badge.
+            let topic = session.isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
             Task {
-                let badge = await notifications.markSeen(session.id)
+                let badge = await notifications.markSeen(session.id, topic: topic)
                 sendJSON(["badge": badge], on: connection)
             }
         case "metadata":
@@ -2711,11 +2740,13 @@ final class RemoteControlServer {
             switch String(parts[5]) {
             case "accept":
                 let suggestion = try store.accept(id)
+                Task { await notifications.markSeen(suggestion.id, topic: RemotePushTopic.familiar) }
                 try performSuggestionAction(suggestion, manager: manager, on: connection)
             case "dismiss":
                 let mute = json?["muteTopic"] as? Bool == true
                 let days = json?["cooldownDays"] as? Int ?? HomeSuggestions.defaultDismissCooldownDays
                 _ = try store.dismiss(id, muteTopic: mute, cooldownDays: days)
+                Task { await notifications.markSeen(id, topic: RemotePushTopic.familiar) }
                 sendJSON(store.listPayload(), on: connection)
             case "snooze":
                 let until: Date
@@ -2726,6 +2757,7 @@ final class RemoteControlServer {
                     until = Date().addingTimeInterval(hours * 3600)
                 }
                 _ = try store.snooze(id, until: until)
+                Task { await notifications.markSeen(id, topic: RemotePushTopic.familiar) }
                 sendJSON(store.listPayload(), on: connection)
             default:
                 throw CantripHomeError(404, "not found")

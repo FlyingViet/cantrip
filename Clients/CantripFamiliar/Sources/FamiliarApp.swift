@@ -30,6 +30,7 @@ struct FamiliarApp: App {
                     remoteModel.setAppActive(scenePhase == .active)
                     env.select(.home)
                     store.attach(to: remoteModel)
+                    openNotification()
                     Task {
                         if remoteModel.isConfigured {
                             await remoteModel.selectFamiliar()
@@ -60,10 +61,26 @@ struct FamiliarApp: App {
                     if phase == .active { notifications.clearBadge() }
                     remoteModel.setAppActive(phase == .active)
                     if phase == .active {
+                        openNotification()
                         store.startPolling()
                         Task { await store.refreshAll(silent: true) }
                     } else {
                         store.stopPolling()
+                    }
+                }
+                .onChange(of: notifications.pendingTarget) { _, _ in
+                    openNotification()
+                }
+                .onChange(of: notifications.presentedTarget) { _, target in
+                    guard let target else { return }
+                    notifications.clearBadge()
+                    remoteModel.noteAlert(forSessionID: target.sessionID)
+                    Task {
+                        if target.kind == "proactiveSuggestion" {
+                            await store.refreshAll(silent: true)
+                        } else {
+                            await remoteModel.refreshNow()
+                        }
                     }
                 }
                 .onChange(of: notifications.deviceToken) { _, _ in
@@ -72,6 +89,17 @@ struct FamiliarApp: App {
                 .onOpenURL { url in
                     handleOpenURL(url)
                 }
+        }
+    }
+
+    private func openNotification() {
+        guard scenePhase == .active, let target = notifications.pendingTarget else { return }
+        notifications.consumeTarget()
+        notifications.clearBadge()
+        Task {
+            let opened = await remoteModel.openFamiliarNotification(target)
+            guard opened else { return }
+            await store.handleNotificationTarget(target)
         }
     }
 

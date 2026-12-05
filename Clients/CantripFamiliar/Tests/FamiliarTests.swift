@@ -909,4 +909,198 @@ final class FamiliarTests: XCTestCase {
         let css = FamiliarSpaceKit.kitCSS(accentHex: "#4C9DFF")
         XCTAssertTrue(css.contains("a { color: var(--accent); text-decoration: underline;"))
     }
+
+    @MainActor
+    func testFamiliarNotificationRegistrationTopicEnvironmentAndDeepLink() async throws {
+        final class FamiliarPushMockProto: URLProtocol {
+            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (Int, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                do {
+                    let (code, data) = try (Self.handler?(request) ?? (200, Data("{}".utf8)))
+                    let resp = HTTPURLResponse(
+                        url: request.url!, statusCode: code, httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            override func stopLoading() {}
+        }
+
+        // Verify Familiar's bundle resolves to Familiar's APNs topic and valid push environment.
+        XCTAssertEqual(CantripNotifications.defaultPushTopic, CantripNotifications.familiarTopic)
+        XCTAssertEqual(CantripPushEnvironmentResolver.resolve(), "development")
+
+        // Verify embedded.mobileprovision parser overrides Info.plist for both dev and prod profiles.
+        let prodProfile = Data("""
+        BIN<plist version="1.0"><dict><key>Entitlements</key><dict><key>aps-environment</key><string>production</string></dict></dict></plist>END
+        """.utf8)
+        XCTAssertEqual(CantripPushEnvironmentResolver.environment(fromMobileProvisionData: prodProfile), "production")
+
+        let suite = "FamiliarPushTests.\(UUID())"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var credentials: [String: String] = [:]
+        let credStore = ServerCredentialStore(
+            read: { credentials[$0] },
+            write: { credentials[$0] = $1 },
+            remove: { credentials[$0] = nil }
+        )
+        let servers = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: credStore)
+        let mac = try servers.add(ServerDraft(name: "Studio Mac", url: "https://familiar-mac.example",
+                                              credential: "familiar-token", tailscaleOnly: true))
+        try servers.select(mac)
+
+        let alerts = CantripNotifications(
+            defaults: defaults,
+            pushTopic: CantripNotifications.familiarTopic,
+            pushEnvironment: { "development" },
+            authorize: { true },
+            requestRegistration: {}
+        )
+        alerts.registered(Data(repeating: 0xcd, count: 32))
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [FamiliarPushMockProto.self]
+        let urlSession = URLSession(configuration: cfg)
+        let model = CantripRemoteModel(urlSession: urlSession, servers: servers, completionAlerts: alerts)
+        let store = FamiliarStore()
+        store.attach(to: model)
+        store.stopPolling()
+
+        addTeardownBlock { @MainActor in
+            store.stopPolling()
+            model.setAppActive(false)
+            urlSession.invalidateAndCancel()
+            FamiliarPushMockProto.handler = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        func readBody(_ request: URLRequest) -> [String: Any] {
+            var data = request.httpBody ?? Data()
+            if let stream = request.httpBodyStream {
+                stream.open()
+                defer { stream.close() }
+                var buf = [UInt8](repeating: 0, count: 4096)
+                while stream.hasBytesAvailable {
+                    let n = stream.read(&buf, maxLength: buf.count)
+                    guard n > 0 else { break }
+                    data.append(contentsOf: buf.prefix(n))
+                }
+            }
+            guard !data.isEmpty else { return [:] }
+            return (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+        }
+
+        // 1. Old Mac without supportsTopics must fail clearly instead of registering under wrong topic.
+        FamiliarPushMockProto.handler = { req in
+            XCTAssertEqual(req.url?.path, "/api/v1/notifications")
+            let items = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            XCTAssertTrue(items.contains(where: { $0.name == "topic" && $0.value == CantripNotifications.familiarTopic }))
+            return (200, Data(#"{"configured":true,"message":"Ready","lastDeliveryError":null}"#.utf8))
+        }
+        do {
+            try await model.setCompletionNotifications(enabled: true)
+            XCTFail("Expected old Mac host without supportsTopics to be rejected for Familiar")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("Update and reopen Cantrip"))
+        }
+        XCTAssertFalse(alerts.isEnabled(serverID: mac.id))
+
+        // 2. Updated Mac accepts Familiar registration with bundle ID topic + development environment.
+        var recorded: [(String, String, [String: Any])] = []
+        let requestID = UUID().uuidString
+        FamiliarPushMockProto.handler = { req in
+            let method = req.httpMethod ?? "GET"
+            let path = req.url?.path ?? ""
+            let body = (method == "POST" || method == "DELETE") ? readBody(req) : [:]
+            recorded.append((method, path, body))
+            if path == "/api/v1/notifications" {
+                return (200, Data(#"{"configured":true,"message":"Ready","lastDeliveryError":null,"supportsInputAlerts":true,"supportsTopics":true,"badge":0}"#.utf8))
+            }
+            if path == "/api/v1/notifications/opened" || path == "/api/v1/sessions/\(CantripFamiliarIdentity.sessionID)/seen" {
+                return (200, Data(#"{"badge":0}"#.utf8))
+            }
+            if path == "/api/v1/home/familiar" || path == "/api/v1/sessions/\(CantripFamiliarIdentity.sessionID)" {
+                return (200, Data("""
+                {"session":{"id":"\(CantripFamiliarIdentity.sessionID)","title":"Familiar","workdir":"/tmp",
+                  "isStreaming":true,"canResume":false,"councilMode":false,"queuedCount":0,
+                  "isFamiliar":true,"isCantripHome":false,"messages":[],
+                  "pendingInputCount":1,"pendingInputs":[{"id":"\(requestID)","kind":"approval","source":"bitwarden",
+                  "title":"Approve Bitwarden lookup?","detail":"bitwarden-get","choices":[],"allowsFreeform":false,
+                  "expiresAt":9999999999}]}}
+                """.utf8))
+            }
+            if path == "/api/v1/home/suggestions" {
+                return (200, Data(#"{"revision":"s1","snoozedCount":0,"scoutRunning":false,"supportsSuggestions":true,"suggestions":[],"config":{"enabled":true,"intervalMinutes":60,"quietHoursStart":22,"quietHoursEnd":8,"dailyPushLimit":3,"focusGoals":[]},"suppressedTopics":[]}"#.utf8))
+            }
+            if path == "/api/v1/home/spaces" {
+                return (200, Data(#"{"revision":"sp1","spaces":[]}"#.utf8))
+            }
+            if path == "/api/v1/home/views" {
+                return (200, Data(#"{"revision":"v1","views":[]}"#.utf8))
+            }
+            return (200, Data(#"{"sessions":[]}"#.utf8))
+        }
+
+        try await model.setCompletionNotifications(enabled: true)
+        XCTAssertTrue(alerts.isEnabled(serverID: mac.id))
+        let postReg = try XCTUnwrap(recorded.first { $0.0 == "POST" && $0.1 == "/api/v1/notifications" })
+        XCTAssertEqual(postReg.2["topic"] as? String, CantripNotifications.familiarTopic)
+        XCTAssertEqual(postReg.2["environment"] as? String, "development")
+        XCTAssertEqual(postReg.2["inputNeeded"] as? Bool, true)
+        XCTAssertEqual(postReg.2["deviceToken"] as? String, String(repeating: "cd", count: 32))
+
+        // 3. Topic isolation on incoming pushes: Familiar accepts its own topic and rejects Cantrip Agent.
+        let fp = CantripLANProtocol.tokenFingerprint("familiar-token")
+        let cantripTarget = try XCTUnwrap(CantripNotificationTarget(userInfo: [
+            "cantrip": ["eventID": UUID().uuidString, "sessionID": UUID().uuidString,
+                        "serverID": mac.id.uuidString, "fingerprint": fp,
+                        "kind": "completion", "topic": CantripNotifications.cantripAgentTopic]
+        ]))
+        XCTAssertFalse(alerts.accepts(cantripTarget))
+
+        let approvalTarget = try XCTUnwrap(CantripNotificationTarget(userInfo: [
+            "cantrip": ["eventID": requestID, "sessionID": CantripFamiliarIdentity.sessionID,
+                        "serverID": mac.id.uuidString, "fingerprint": fp,
+                        "kind": "input", "topic": CantripNotifications.familiarTopic]
+        ]))
+        XCTAssertTrue(alerts.accepts(approvalTarget))
+
+        // 4. Tapping an approval push switches to Chat, dismisses overlays, loads pending approval, and marks seen.
+        model.setAppActive(true)
+        store.selectedTab = .spaces
+        store.showingSettings = true
+        let openedApproval = await model.openFamiliarNotification(approvalTarget)
+        XCTAssertTrue(openedApproval)
+        await store.handleNotificationTarget(approvalTarget)
+        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertFalse(store.showingSettings)
+        XCTAssertTrue(model.isFamiliarSelected)
+        XCTAssertEqual(model.pendingInputRequests.first?.kind, "approval")
+        XCTAssertEqual(model.pendingInputRequests.first?.source, "bitwarden")
+
+        // 5. Tapping a proactive Scout suggestion deep-links directly to Today.
+        let suggestionTarget = try XCTUnwrap(CantripNotificationTarget(userInfo: [
+            "cantrip": ["eventID": UUID().uuidString, "sessionID": UUID().uuidString,
+                        "serverID": mac.id.uuidString, "fingerprint": fp,
+                        "kind": "proactiveSuggestion", "topic": CantripNotifications.familiarTopic]
+        ]))
+        XCTAssertTrue(alerts.accepts(suggestionTarget))
+        let openedSuggestion = await model.openFamiliarNotification(suggestionTarget)
+        XCTAssertTrue(openedSuggestion)
+        await store.handleNotificationTarget(suggestionTarget)
+        XCTAssertEqual(store.selectedTab, .today)
+
+        // 6. Unregistering sends Familiar's topic cleanly.
+        try await model.setCompletionNotifications(enabled: false)
+        XCTAssertFalse(alerts.isEnabled(serverID: mac.id))
+        let deleteReg = try XCTUnwrap(recorded.last { $0.0 == "DELETE" && $0.1 == "/api/v1/notifications" })
+        XCTAssertEqual(deleteReg.2["topic"] as? String, CantripNotifications.familiarTopic)
+    }
 }

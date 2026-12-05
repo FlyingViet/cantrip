@@ -10,6 +10,44 @@ struct CantripPushStatus: Codable {
     let message: String
     let lastDeliveryError: String?
     var supportsInputAlerts: Bool? = nil
+    var supportsTopics: Bool? = nil
+    var badge: Int? = nil
+}
+
+/// Resolves the build's effective APNs environment (`development` or `production`).
+/// Prefers `embedded.mobileprovision`'s `Entitlements.aps-environment` (authoritative for OTA
+/// and Xcode-signed installs even if re-exported under a different signing profile) and falls
+/// back to `Info.plist`'s `CantripPushEnvironment` (used on TestFlight/App Store and simulators).
+enum CantripPushEnvironmentResolver {
+    static func resolve(bundle: Bundle = .main) -> String? {
+        if let url = bundle.url(forResource: "embedded", withExtension: "mobileprovision"),
+           let data = try? Data(contentsOf: url),
+           let env = environment(fromMobileProvisionData: data) {
+            return env
+        }
+        if let env = bundle.object(forInfoDictionaryKey: "CantripPushEnvironment") as? String,
+           ["development", "production"].contains(env) {
+            return env
+        }
+        return nil
+    }
+
+    static func environment(fromMobileProvisionData data: Data) -> String? {
+        let startMarker = Data("<plist".utf8)
+        let endMarker = Data("</plist>".utf8)
+        guard let start = data.range(of: startMarker)?.lowerBound,
+              let end = data.range(of: endMarker, in: start..<data.endIndex)?.upperBound else {
+            return nil
+        }
+        let plistData = data[start..<end]
+        guard let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
+              let entitlements = plist["Entitlements"] as? [String: Any],
+              let env = entitlements["aps-environment"] as? String,
+              ["development", "production"].contains(env) else {
+            return nil
+        }
+        return env
+    }
 }
 
 struct CantripNotificationTarget: Equatable {
@@ -20,6 +58,8 @@ struct CantripNotificationTarget: Equatable {
     var kind: String?
     /// A Cantrip Home background run asked; it is answered in Home, never opened as a tab.
     var isHomeRun = false
+    /// Target app bundle ID (`com.itzhoang.hermbot` or `com.itzhoang.cantrip.familiar`); nil for legacy payloads.
+    var topic: String?
 
     init?(userInfo: [AnyHashable: Any]) {
         guard let value = userInfo["cantrip"] as? [String: String],
@@ -33,6 +73,7 @@ struct CantripNotificationTarget: Equatable {
         self.fingerprint = fingerprint
         kind = value["kind"]
         isHomeRun = value["home"] == "run"
+        topic = value["topic"]
     }
 }
 
@@ -55,6 +96,14 @@ struct CantripInstallationBinding {
 
 @MainActor
 final class CantripNotifications: NSObject, ObservableObject, UNUserNotificationCenterDelegate {
+    nonisolated static let cantripAgentTopic = "com.itzhoang.hermbot"
+    nonisolated static let familiarTopic = "com.itzhoang.cantrip.familiar"
+
+    nonisolated static var defaultPushTopic: String {
+        let id = Bundle.main.bundleIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return id == familiarTopic ? familiarTopic : cantripAgentTopic
+    }
+
     #if os(iOS)
     static let shared = CantripNotifications(installation: .keychain)
     #else
@@ -73,17 +122,31 @@ final class CantripNotifications: NSObject, ObservableObject, UNUserNotification
     private var tokenWaiters: [UUID: CheckedContinuation<String, Error>] = [:]
     private let authorize: () async throws -> Bool
     private let requestRegistration: @MainActor () -> Void
+    private let pushEnvironmentProvider: () -> String?
+    let pushTopic: String
     let installationID: UUID
     private static let installationKey = "cantrip.notifications.installation-id"
     private static let boundKey = "cantrip.notifications.installation-bound"
 
+    var appDisplayName: String {
+        pushTopic == Self.familiarTopic ? "Familiar" : "Cantrip Agent"
+    }
+
+    func resolvePushEnvironment() -> String? {
+        pushEnvironmentProvider()
+    }
+
     init(defaults: UserDefaults = .standard,
          installation: CantripInstallationBinding? = nil,
+         pushTopic: String = CantripNotifications.defaultPushTopic,
+         pushEnvironment: @escaping () -> String? = { CantripPushEnvironmentResolver.resolve() },
          authorize: @escaping () async throws -> Bool = {
              try await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge])
          },
          requestRegistration: @escaping @MainActor () -> Void = { UIApplication.shared.registerForRemoteNotifications() }) {
         self.defaults = defaults
+        self.pushTopic = pushTopic
+        self.pushEnvironmentProvider = pushEnvironment
         self.authorize = authorize
         self.requestRegistration = requestRegistration
         var enabled = defaults.dictionary(forKey: enabledKey) as? [String: String] ?? [:]
@@ -205,7 +268,7 @@ final class CantripNotifications: NSObject, ObservableObject, UNUserNotification
     func register() async throws -> String {
         let granted = try await authorize()
         guard granted else {
-            throw ServerConfigurationError(message: "Notifications are disabled for Cantrip Agent. Enable them in iOS Settings.")
+            throw ServerConfigurationError(message: "Notifications are disabled for \(appDisplayName). Enable them in iOS Settings.")
         }
         if let deviceToken { return deviceToken }
         registrationError = nil
@@ -241,7 +304,8 @@ final class CantripNotifications: NSObject, ObservableObject, UNUserNotification
     }
 
     func accepts(_ target: CantripNotificationTarget) -> Bool {
-        enabledServers[target.serverID.uuidString] == target.fingerprint
+        if let targetTopic = target.topic, targetTopic != pushTopic { return false }
+        return enabledServers[target.serverID.uuidString] == target.fingerprint
             || pendingServers[target.serverID.uuidString] == target.fingerprint
     }
 

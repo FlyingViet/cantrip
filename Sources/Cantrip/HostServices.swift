@@ -40,6 +40,11 @@ final class HostServices {
         !session.isPrivate && !session.isFamiliar
     }
 
+    /// Whether a session's completion or input alerts should be routed exclusively to Familiar APNs.
+    static func shouldPostFamiliarNotification(for session: ChatSession) -> Bool {
+        !session.isPrivate && !session.isLocalPrivate && session.isFamiliar
+    }
+
     /// A finished run's notification (shown when it isn't on screen).
     static func runFinishedNotice(_ finished: ChatSession) -> MacNotice {
         let preview = finished.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty })?.text
@@ -65,12 +70,20 @@ final class HostServices {
         }
 
         manager.onAnyRunFinished = { [weak self] finished in
-            guard Self.shouldPostCantripNotification(for: finished) else { return }
-            self?.onRunFinished?(finished)
-            self?.remoteControlServer?.notifyCompletion(for: finished)
+            if Self.shouldPostCantripNotification(for: finished) {
+                self?.onRunFinished?(finished)
+                self?.remoteControlServer?.notifyCompletion(for: finished)
+            } else if Self.shouldPostFamiliarNotification(for: finished) {
+                self?.remoteControlServer?.notifyCompletion(for: finished)
+            }
         }
         manager.onAnyInputNeeded = { [weak self] session, request in
-            guard let self, Self.shouldPostCantripNotification(for: session) else { return }
+            guard let self else { return }
+            if Self.shouldPostFamiliarNotification(for: session) {
+                remoteControlServer?.notifyInput(for: session, request: request)
+                return
+            }
+            guard Self.shouldPostCantripNotification(for: session) else { return }
             remoteControlServer?.notifyInput(for: session, request: request)
             guard postsMacNotifications else { return }
             Task { @MainActor in

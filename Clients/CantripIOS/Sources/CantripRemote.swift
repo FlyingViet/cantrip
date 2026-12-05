@@ -2066,9 +2066,14 @@ struct CantripRemoteAPI {
                           keepAs: { _ in CantripSavedCopy.Part.sessions })
     }
 
-    func completionNotifications(method: String = "GET", body: Data? = nil) async throws -> CantripPushStatus {
+    func completionNotifications(method: String = "GET", body: Data? = nil, topic: String? = nil) async throws -> CantripPushStatus {
+        var path = "/api/v1/notifications"
+        if method == "GET", let topic, topic != CantripNotifications.cantripAgentTopic,
+           let encoded = topic.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) {
+            path += "?topic=\(encoded)"
+        }
         do {
-            return try await request(path: "/api/v1/notifications", method: method, body: body)
+            return try await request(path: path, method: method, body: body)
         } catch CantripRemoteError.http(404, _) {
             throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to enable completion alerts.")
         }
@@ -4059,7 +4064,10 @@ final class CantripRemoteModel: ObservableObject {
     }
 
     func completionNotificationStatus() async throws -> CantripPushStatus {
-        try await performAuthenticated(allowFallback: true) { try await $0.completionNotifications() }
+        let topic = completionAlerts.pushTopic
+        return try await performAuthenticated(allowFallback: true) {
+            try await $0.completionNotifications(topic: topic)
+        }
     }
 
     /// The tab (or Home) on screen, nil when none is. Opening one clears its alerts from the
@@ -4086,9 +4094,12 @@ final class CantripRemoteModel: ObservableObject {
         guard appIsActive, isConfigured, let serverID = selectedServerID,
               completionAlerts.hasSubscription(serverID: serverID) else { return }
         let installationID = completionAlerts.installationID
+        let topic = completionAlerts.pushTopic
         Task { [weak self] in
             guard let self, let body = try? JSONSerialization.data(withJSONObject: [
-                "installationID": installationID.uuidString, "serverID": serverID.uuidString,
+                "installationID": installationID.uuidString,
+                "serverID": serverID.uuidString,
+                "topic": topic,
             ]) else { return }
             _ = try? await performAuthenticated(allowFallback: true) { try await $0.notificationsOpened(body: body) }
         }
@@ -4120,13 +4131,18 @@ final class CantripRemoteModel: ObservableObject {
         defer { isUpdatingNotifications = false }
         let identity = usageIdentity
         let notifications = completionAlerts
+        let topic = notifications.pushTopic
         var body: [String: Any] = ["installationID": notifications.installationID.uuidString,
-                                      "serverID": serverID.uuidString]
+                                      "serverID": serverID.uuidString,
+                                      "topic": topic]
         if enabled {
             let status = try await completionNotificationStatus()
             guard status.configured else { throw ServerConfigurationError(message: status.message) }
+            if topic != CantripNotifications.cantripAgentTopic, status.supportsTopics != true {
+                throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to enable Familiar notifications.")
+            }
             body["deviceToken"] = try await notifications.register()
-            guard let environment = Bundle.main.object(forInfoDictionaryKey: "CantripPushEnvironment") as? String,
+            guard let environment = notifications.resolvePushEnvironment(),
                   ["development", "production"].contains(environment) else {
                 throw ServerConfigurationError(message: "This build has no valid Apple push environment.")
             }
@@ -4194,6 +4210,33 @@ final class CantripRemoteModel: ObservableObject {
             notificationNavigationID = UUID()
         } catch {
             errorMessage = error.localizedDescription
+        }
+    }
+
+    /// Opens a Familiar push notification (reply completion, pending approval/input, or Scout
+    /// suggestion) against the verified paired Mac and clears Familiar's delivered notifications.
+    @discardableResult
+    func openFamiliarNotification(_ target: CantripNotificationTarget) async -> Bool {
+        do {
+            try await selectNotificationServer(target)
+            if target.kind != "proactiveSuggestion" {
+                await selectFamiliar()
+                await refreshNow()
+                if target.kind == "input" {
+                    showingMacAccess = false
+                    inputRequestsSession = nil
+                }
+            }
+            #if os(iOS)
+            completionAlerts.clearBadge()
+            completionAlerts.removeDelivered(sessionID: target.sessionID.uuidString, serverID: target.serverID)
+            #endif
+            noteAlert(forSessionID: target.sessionID)
+            notificationNavigationID = UUID()
+            return true
+        } catch {
+            errorMessage = error.localizedDescription
+            return false
         }
     }
 

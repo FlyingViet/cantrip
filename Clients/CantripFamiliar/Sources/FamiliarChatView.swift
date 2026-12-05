@@ -169,6 +169,10 @@ struct FamiliarChatView: View {
                     .preferredColorScheme(.dark)
             }
         }
+        .sheet(item: $remote.inputRequestsSession) { session in
+            CantripInputRequestsView(model: remote, session: session)
+                .preferredColorScheme(.dark)
+        }
         .onAppear {
             consumePendingPrompt()
             Task {
@@ -329,6 +333,7 @@ struct FamiliarChatView: View {
                             .id(message.id)
                         }
                     }
+                    CantripInputTranscript(model: remote)
                     Color.clear.frame(height: 8).id("chat-bottom")
                 }
                 .frame(maxWidth: 860, alignment: .leading)
@@ -343,6 +348,11 @@ struct FamiliarChatView: View {
                     proxy.scrollTo("chat-bottom", anchor: .bottom)
                 }
                 Task { await store.refreshAll(silent: true) }
+            }
+            .onChange(of: remote.pendingInputRequests.map(\.id)) { _, _ in
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+                }
             }
             .onChange(of: liveActivityScrollKey) { _, _ in
                 proxy.scrollTo("chat-bottom", anchor: .bottom)

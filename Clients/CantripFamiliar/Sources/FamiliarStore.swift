@@ -344,6 +344,22 @@ final class FamiliarStore: ObservableObject {
         pendingChatPrompt = trimmed
     }
 
+    /// Routes a tapped Familiar push notification to Today (for Scout suggestions) or Chat
+    /// (for finished replies and Bitwarden/policy approvals), dismissing overlays first.
+    func handleNotificationTarget(_ target: CantripNotificationTarget) async {
+        showingSettings = false
+        showingNewSpaceSheet = false
+        showingVoiceMode = false
+        closeSpace()
+        if target.kind == "proactiveSuggestion" {
+            selectedTab = .today
+            await refreshAll(silent: false)
+        } else {
+            selectedTab = .chat
+            remote?.setVisibleTab(CantripFamiliarIdentity.sessionID)
+        }
+    }
+
     func requestNewSpace(description: String) {
         let trimmed = description.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }

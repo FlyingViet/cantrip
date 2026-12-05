@@ -134,6 +134,13 @@ suggestion to Familiar's **For You** feed via a fenced `cantrip-suggestion` bloc
   [Privacy Gate](privacy-and-memory.md#decide-where-home-requests-run-privacy-gate) and Agent Policy
   apply automatically. Only `urgency: "high"` items outside quiet hours and within `dailyPushLimit`
   send a push notification, and `"private": true` items redact all details from APNs.
+- **Familiar APNs isolation:** Familiar registers its own APNs topic
+  (`com.itzhoang.cantrip.familiar`) via **Settings → Notifications** using the same team-wide
+  `~/.config/Cantrip/apns.json` key (routing to sandbox or production based on the build's
+  `embedded.mobileprovision` `aps-environment` / `CantripPushEnvironment`). Familiar chat replies,
+  Bitwarden/policy approval prompts, and high-urgency Scout suggestions route exclusively to
+  Familiar subscribers with an independent app badge, while Cantrip tabs and Cantrip Home push only
+  to `com.itzhoang.hermbot`.
 - Stored in `~/.cache/Cantrip/home/suggestions.json` (`0600`).
 
 ### Suggestions API

@@ -1,6 +1,12 @@
 import CryptoKit
 import Foundation
 
+enum RemotePushTopic {
+    static let cantripAgent = "com.itzhoang.hermbot"
+    static let familiar = "com.itzhoang.cantrip.familiar"
+    static let allowed: Set<String> = [cantripAgent, familiar]
+}
+
 struct RemoteCompletion: Codable, Equatable {
     let id: UUID
     let sessionID: UUID
@@ -11,6 +17,9 @@ struct RemoteCompletion: Codable, Equatable {
     var expiresAt: Date? = nil
     /// A hidden Cantrip Home background run asked; the app answers it in Home, not as a tab.
     var homeRun: Bool? = nil
+    /// Target APNs bundle ID topic; nil decodes legacy queued deliveries as Cantrip Agent.
+    var topic: String? = nil
+    var effectiveTopic: String { topic ?? RemotePushTopic.cantripAgent }
     var isAttention: Bool { kind == "input" || kind == "macAttention" || kind == "mcpSignIn" }
     /// Only updates the app icon's badge: no alert, sound or banner.
     var isBadgeUpdate: Bool { kind == "badge" }
@@ -41,6 +50,7 @@ struct RemotePushStatus: Codable {
     let message: String
     let lastDeliveryError: String?
     var supportsInputAlerts = true
+    var supportsTopics = true
     /// Tabs with an alert nobody has looked at yet (the app icon's badge).
     var badge: Int? = nil
 }
@@ -51,9 +61,14 @@ struct RemotePushRegistration: Codable, Equatable {
     let deviceToken: String
     let environment: String
     var inputNeeded: Bool? = nil
+    /// App bundle identifier for APNs `apns-topic`; nil defaults to Cantrip Agent (`com.itzhoang.hermbot`).
+    var topic: String? = nil
+
+    var effectiveTopic: String { topic ?? RemotePushTopic.cantripAgent }
 
     var isValid: Bool {
         ["development", "production"].contains(environment)
+            && (topic == nil || RemotePushTopic.allowed.contains(topic!))
             && (32...200).contains(deviceToken.utf8.count)
             && deviceToken.utf8.count.isMultiple(of: 2)
             && deviceToken.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
@@ -125,6 +140,8 @@ actor RemoteNotifications {
     private struct UnseenTab: Codable, Equatable {
         let sessionID: UUID
         var alertedAt: Date
+        var topic: String? = nil
+        var effectiveTopic: String { topic ?? RemotePushTopic.cantripAgent }
     }
     private struct Delivery: Codable {
         let id: UUID
@@ -155,9 +172,9 @@ actor RemoteNotifications {
     private var generation = 0
     private var lastDeliveryError: String?
     private var pendingInputs: Set<UUID> = []
-    /// Questions and approvals still waiting, by request ID, with their tab (Mac-attention
-    /// notices aren't a tab's, so they don't count toward the badge).
-    private var badgeInputs: [UUID: (sessionID: UUID, askedAt: Date)] = [:]
+    /// Questions and approvals still waiting, by request ID, with their tab and app topic
+    /// (Mac-attention notices aren't a tab's, so they don't count toward the badge).
+    private var badgeInputs: [UUID: (sessionID: UUID, askedAt: Date, topic: String)] = [:]
 
     init(file: URL = CantripPaths.cache("notifications/state.json"),
          configuration: @escaping () throws -> RemotePushConfiguration = RemotePushConfiguration.load,
@@ -178,13 +195,13 @@ actor RemoteNotifications {
         if fingerprint != nil { startWorker() }
     }
 
-    func status() -> RemotePushStatus {
+    func status(topic: String = RemotePushTopic.cantripAgent) -> RemotePushStatus {
         do {
             _ = try configuration()
             _ = try load()
             var status = RemotePushStatus(configured: true, message: "Apple push is configured on the Mac.",
                                           lastDeliveryError: lastDeliveryError)
-            status.badge = badge()
+            status.badge = badge(topic: topic)
             return status
         } catch {
             return RemotePushStatus(configured: false, message: error.localizedDescription,
@@ -198,14 +215,21 @@ actor RemoteNotifications {
         }
         _ = try configuration()
         var next = try load()
+        let targetTopic = registration.effectiveTopic
         let existing = next.subscribers.first {
             $0.registration.installationID == registration.installationID
-                && $0.registration.serverID == registration.serverID && $0.fingerprint == fingerprint
+                && $0.registration.serverID == registration.serverID
+                && $0.registration.effectiveTopic == targetTopic
+                && $0.fingerprint == fingerprint
         }
         let revision = existing?.registration == registration ? existing!.revision : UUID()
         next.subscribers.removeAll {
-            ($0.registration.installationID == registration.installationID && $0.registration.serverID == registration.serverID)
-                || ($0.registration.deviceToken == registration.deviceToken && $0.registration.environment == registration.environment)
+            ($0.registration.installationID == registration.installationID
+                && $0.registration.serverID == registration.serverID
+                && $0.registration.effectiveTopic == targetTopic)
+                || ($0.registration.deviceToken == registration.deviceToken
+                    && $0.registration.environment == registration.environment
+                    && $0.registration.effectiveTopic == targetTopic)
         }
         guard next.subscribers.count < 64 else {
             throw RemotePushError(status: 409, message: "This Mac has reached its notification device limit.")
@@ -220,11 +244,12 @@ actor RemoteNotifications {
         startWorker()
     }
 
-    func unregister(installationID: UUID, serverID: UUID, fingerprint: String) throws {
+    func unregister(installationID: UUID, serverID: UUID, fingerprint: String, topic: String? = nil) throws {
         var next = try load()
         next.subscribers.removeAll {
             $0.registration.installationID == installationID && $0.registration.serverID == serverID
                 && $0.fingerprint == fingerprint
+                && (topic == nil || $0.registration.effectiveTopic == topic)
         }
         let revisions = Set(next.subscribers.map(\.revision))
         next.deliveries.removeAll { !revisions.contains($0.subscriberRevision) }
@@ -240,12 +265,14 @@ actor RemoteNotifications {
             guard !next.completedIDs.contains(completion.id) else { return }
             next.completedIDs = Array((next.completedIDs + [completion.id]).suffix(512))
             next.subscribers.removeAll { $0.updatedAt < Date().addingTimeInterval(-90 * 86400) || $0.fingerprint != fingerprint }
-            if !completion.isAttention, !seen, !next.subscribers.isEmpty {
+            let targetTopic = completion.effectiveTopic
+            let matchingSubscribers = next.subscribers.filter { $0.registration.effectiveTopic == targetTopic }
+            if !completion.isAttention, !seen, !matchingSubscribers.isEmpty {
                 var unseen = next.unseenTabs ?? []
-                unseen.removeAll { $0.sessionID == completion.sessionID }
-                next.unseenTabs = Array((unseen + [UnseenTab(sessionID: completion.sessionID, alertedAt: Date())]).suffix(99))
+                unseen.removeAll { $0.sessionID == completion.sessionID && $0.effectiveTopic == targetTopic }
+                next.unseenTabs = Array((unseen + [UnseenTab(sessionID: completion.sessionID, alertedAt: Date(), topic: targetTopic)]).suffix(99))
             }
-            for subscriber in next.subscribers {
+            for subscriber in matchingSubscribers {
                 if completion.isAttention && subscriber.registration.inputNeeded != true { continue }
                 next.deliveries.append(Delivery(id: UUID(), subscriberRevision: subscriber.revision,
                                                completion: completion))
@@ -262,48 +289,68 @@ actor RemoteNotifications {
         } catch { report(error.localizedDescription) }
     }
 
-    func enqueueInput(id: UUID, sessionID: UUID, expiresAt: Date, kind: String = "input", homeRun: Bool = false) {
+    func enqueueInput(id: UUID, sessionID: UUID, expiresAt: Date, kind: String = "input",
+                      homeRun: Bool = false, topic: String = RemotePushTopic.cantripAgent) {
         guard expiresAt > Date() else { return }
         pendingInputs.insert(id)
-        if kind == "input" { badgeInputs[id] = (sessionID, Date()) }
+        if kind == "input" { badgeInputs[id] = (sessionID, Date(), topic) }
         enqueue(RemoteCompletion(id: id, sessionID: sessionID, title: "", summary: "",
                                  completedAt: Date(), kind: kind, expiresAt: expiresAt,
-                                 homeRun: homeRun ? true : nil))
+                                 homeRun: homeRun ? true : nil, topic: topic))
     }
 
-    /// A one-off alert that isn't about a tab (a backend signed out or back, the disk running low):
-    /// its own title and text, no badge. `kind` tells the app what to open.
-    func enqueueNotice(title: String, body: String, kind: String) {
-        enqueue(RemoteCompletion(id: UUID(), sessionID: UUID(uuid: UUID_NULL), title: String(title.prefix(120)),
-                                 summary: String(body.prefix(300)), completedAt: Date(), kind: kind), seen: true)
+    /// A one-off alert that isn't about a tab (a backend signed out or back, the disk running low,
+    /// or a Familiar proactive suggestion): its own title and text. `kind` tells the app what to open.
+    func enqueueNotice(title: String, body: String, kind: String,
+                       sessionID: UUID = UUID(uuid: UUID_NULL),
+                       topic: String = RemotePushTopic.cantripAgent,
+                       seen: Bool = true) {
+        enqueue(RemoteCompletion(id: UUID(), sessionID: sessionID, title: String(title.prefix(120)),
+                                 summary: String(body.prefix(300)), completedAt: Date(),
+                                 kind: kind, topic: topic), seen: seen)
     }
 
     func resolveInput(_ id: UUID) {
         pendingInputs.remove(id)
-        let before = (try? load()).map { badgeCount($0) } ?? 0
+        let resolvedTopic = badgeInputs[id]?.topic
+        let before = resolvedTopic.flatMap { topic in (try? load()).map { badgeCount($0, topic: topic) } }
         badgeInputs[id] = nil
         do {
             var next = try load()
             next.deliveries.removeAll { $0.completion.isAttention && $0.completion.id == id }
             try save(next)
             sleeper?.cancel()
-            if badgeCount(next) != before { updateBadges() }
+            if let topic = resolvedTopic, let before, badgeCount(next, topic: topic) != before {
+                updateBadges(forTopic: topic)
+            }
         } catch { report(error.localizedDescription) }
     }
 
     /// Someone opened the tab (on the Mac or any paired device): its alerts no longer count
-    /// toward the badge. Returns the badge count afterwards.
+    /// toward that app's badge. Returns the badge count afterwards.
     @discardableResult
-    func markSeen(_ sessionID: UUID) -> Int {
+    func markSeen(_ sessionID: UUID, topic: String? = nil) -> Int {
         do {
             var next = try load()
-            let before = badgeCount(next)
-            next.unseenTabs?.removeAll { $0.sessionID == sessionID }
-            badgeInputs = badgeInputs.filter { $0.value.sessionID != sessionID }
-            let after = badgeCount(next)
-            guard after != before else { return after }
+            let affectedTopics: Set<String>
+            if let topic {
+                affectedTopics = [topic]
+            } else {
+                let fromTabs = (next.unseenTabs ?? []).filter { $0.sessionID == sessionID }.map(\.effectiveTopic)
+                let fromInputs = badgeInputs.values.filter { $0.sessionID == sessionID }.map(\.topic)
+                affectedTopics = Set(fromTabs).union(fromInputs)
+            }
+            let beforeByTopic = Dictionary(uniqueKeysWithValues: affectedTopics.map { ($0, badgeCount(next, topic: $0)) })
+            next.unseenTabs?.removeAll { $0.sessionID == sessionID && (topic == nil || $0.effectiveTopic == topic) }
+            badgeInputs = badgeInputs.filter { !($0.value.sessionID == sessionID && (topic == nil || $0.value.topic == topic)) }
+            let changedTopics = affectedTopics.filter { badgeCount(next, topic: $0) != beforeByTopic[$0] }
+            let returnTopic = topic ?? (affectedTopics.count == 1 ? affectedTopics.first! : RemotePushTopic.cantripAgent)
+            let after = badgeCount(next, topic: returnTopic)
+            guard !changedTopics.isEmpty else { return after }
             try save(next)
-            updateBadges()
+            for changedTopic in changedTopics {
+                updateBadges(forTopic: changedTopic)
+            }
             return after
         } catch {
             report(error.localizedDescription)
@@ -314,40 +361,52 @@ actor RemoteNotifications {
     /// The device opened the app, which clears its icon badge: from now on its badge counts only
     /// tabs alerted after this. Other devices keep theirs. Returns the device's badge (0).
     @discardableResult
-    func appOpened(installationID: UUID, serverID: UUID, fingerprint: String) throws -> Int {
+    func appOpened(installationID: UUID, serverID: UUID, fingerprint: String, topic: String? = nil) throws -> Int {
         var next = try load()
         guard let index = next.subscribers.firstIndex(where: {
             $0.registration.installationID == installationID && $0.registration.serverID == serverID
                 && $0.fingerprint == fingerprint
+                && (topic == nil || $0.registration.effectiveTopic == topic)
         }) else { return 0 }
         let now = Date()
         next.subscribers[index].badgeClearedAt = now
         // A count still waiting to go out predates the open.
         let revision = next.subscribers[index].revision
+        let subscriberTopic = next.subscribers[index].registration.effectiveTopic
         next.deliveries.removeAll { $0.completion.isBadgeUpdate && $0.subscriberRevision == revision }
         try save(next)
-        return badgeCount(next, since: now)
+        return badgeCount(next, topic: subscriberTopic, since: now)
     }
 
-    /// The app icon's number: tabs with an alert nobody has looked at yet, finished or asking.
-    func badge() -> Int { (try? load()).map { badgeCount($0) } ?? 0 }
+    /// The app icon's number for one app topic: sessions/alerts nobody has looked at yet.
+    func badge(topic: String = RemotePushTopic.cantripAgent) -> Int {
+        (try? load()).map { badgeCount($0, topic: topic) } ?? 0
+    }
 
-    /// Tabs with an unseen alert, or only those alerted after `since` (a device's last open).
-    private func badgeCount(_ state: State, since: Date? = nil) -> Int {
-        let tabs = (state.unseenTabs ?? []).filter { since == nil || $0.alertedAt > since! }.map(\.sessionID)
-        let inputs = badgeInputs.values.filter { since == nil || $0.askedAt > since! }.map(\.sessionID)
+    /// Tabs with an unseen alert for `topic`, or only those alerted after `since` (a device's last open).
+    private func badgeCount(_ state: State, topic: String = RemotePushTopic.cantripAgent, since: Date? = nil) -> Int {
+        let tabs = (state.unseenTabs ?? [])
+            .filter { $0.effectiveTopic == topic && (since == nil || $0.alertedAt > since!) }
+            .map(\.sessionID)
+        let inputs = badgeInputs.values
+            .filter { $0.topic == topic && (since == nil || $0.askedAt > since!) }
+            .map(\.sessionID)
         return Set(tabs).union(inputs).count
     }
 
-    /// Sends every device the new count without an alert (one pending update per device).
-    private func updateBadges() {
+    /// Sends every device subscribed to `topic` the new count without an alert (one pending update per device).
+    private func updateBadges(forTopic topic: String) {
         guard let fingerprint else { return }
         do {
             var next = try load()
-            next.deliveries.removeAll { $0.completion.isBadgeUpdate }
-            for subscriber in next.subscribers where subscriber.fingerprint == fingerprint {
+            let matching = next.subscribers.filter {
+                $0.fingerprint == fingerprint && $0.registration.effectiveTopic == topic
+            }
+            let revisions = Set(matching.map(\.revision))
+            next.deliveries.removeAll { $0.completion.isBadgeUpdate && revisions.contains($0.subscriberRevision) }
+            for subscriber in matching {
                 next.deliveries.append(Delivery(id: UUID(), subscriberRevision: subscriber.revision, completion: RemoteCompletion(
-                    id: UUID(), sessionID: UUID(), title: "", summary: "", completedAt: Date(), kind: "badge")))
+                    id: UUID(), sessionID: UUID(), title: "", summary: "", completedAt: Date(), kind: "badge", topic: topic)))
             }
             try save(next)
             sleeper?.cancel()
@@ -428,7 +487,8 @@ actor RemoteNotifications {
                     let request = try Self.request(deliveryID: delivery.id, completion: delivery.completion,
                                                    registration: subscriber.registration, fingerprint: fingerprint,
                                                    authorization: authorization,
-                                                   badge: badgeCount(next, since: subscriber.badgeClearedAt))
+                                                   badge: badgeCount(next, topic: subscriber.registration.effectiveTopic,
+                                                                     since: subscriber.badgeClearedAt))
                     let (data, response) = try await send(request)
                     if response.statusCode == 200 {
                         lastDeliveryError = nil
@@ -471,18 +531,20 @@ actor RemoteNotifications {
     /// `badge`: the app icon's count when the alert is sent; nil leaves the badge as it is.
     static func request(deliveryID: UUID, completion: RemoteCompletion, registration: RemotePushRegistration,
                         fingerprint: String, authorization: String, badge: Int? = nil) throws -> URLRequest {
+        let topic = registration.effectiveTopic
+        let isFamiliar = topic == RemotePushTopic.familiar
         let host = registration.environment == "production" ? "api.push.apple.com" : "api.sandbox.push.apple.com"
         var request = URLRequest(url: URL(string: "https://\(host)/3/device/\(registration.deviceToken)")!)
         request.httpMethod = "POST"
         request.timeoutInterval = 20
         request.setValue("bearer \(authorization)", forHTTPHeaderField: "authorization")
-        request.setValue("com.itzhoang.hermbot", forHTTPHeaderField: "apns-topic")
+        request.setValue(topic, forHTTPHeaderField: "apns-topic")
         request.setValue("alert", forHTTPHeaderField: "apns-push-type")
         request.setValue(deliveryID.uuidString, forHTTPHeaderField: "apns-id")
         if completion.isBadgeUpdate {
             // Badge-only: low priority, and a newer count replaces one still waiting at Apple.
             request.setValue("5", forHTTPHeaderField: "apns-priority")
-            request.setValue("cantrip-badge", forHTTPHeaderField: "apns-collapse-id")
+            request.setValue(isFamiliar ? "familiar-badge" : "cantrip-badge", forHTTPHeaderField: "apns-collapse-id")
             request.setValue(String(Int(completion.completedAt.addingTimeInterval(3600).timeIntervalSince1970)),
                              forHTTPHeaderField: "apns-expiration")
             request.httpBody = try JSONSerialization.data(withJSONObject: ["aps": ["badge": badge ?? 0]])
@@ -493,28 +555,48 @@ actor RemoteNotifications {
         request.setValue(String(Int((completion.expiresAt ?? completion.completedAt.addingTimeInterval(3600)).timeIntervalSince1970)),
                          forHTTPHeaderField: "apns-expiration")
         let input = completion.isAttention
-        // One-off notices carry their own words: a backend signed out or back, the disk running low.
-        let notice = ["backendStatus", "storageLow"].contains(completion.kind ?? "")
-        let alert = notice ? ["title": completion.title, "body": completion.summary]
-            : completion.kind == "mcpSignIn"
-            ? ["title": "An MCP sign-in needs your OK", "body": "Open Cantrip Agent to approve it in MCP Servers."]
-            : input ? ["title": completion.kind == "macAttention" ? "Cantrip Mac needs attention"
-                                : completion.homeRun == true ? "Cantrip Home needs your input" : "Cantrip needs your input",
-                             "body": completion.homeRun == true
-                                ? "A background run is waiting. Open Cantrip Agent to answer it in Home."
-                                : "Open Cantrip Agent to review the request on your Mac."]
-            : ["title": "Cantrip finished", "subtitle": String(completion.title.prefix(80)), "body": completion.summary]
+        // One-off notices carry their own words: a backend signed out or back, the disk running low,
+        // or a Familiar proactive suggestion (already redacted when private).
+        let notice = ["backendStatus", "storageLow", "proactiveSuggestion", "muse"].contains(completion.kind ?? "")
+        let alert: [String: String]
+        if isFamiliar {
+            if notice {
+                alert = ["title": completion.title.isEmpty ? "Familiar" : completion.title,
+                         "body": completion.summary.isEmpty ? "Open Familiar to take a look." : completion.summary]
+            } else if input {
+                alert = ["title": "Familiar needs your input",
+                         "body": "Open Familiar to review the request on your Mac."]
+            } else {
+                alert = ["title": "Familiar", "body": completion.summary]
+            }
+        } else {
+            alert = notice ? ["title": completion.title, "body": completion.summary]
+                : completion.kind == "mcpSignIn"
+                ? ["title": "An MCP sign-in needs your OK", "body": "Open Cantrip Agent to approve it in MCP Servers."]
+                : input ? ["title": completion.kind == "macAttention" ? "Cantrip Mac needs attention"
+                                    : completion.homeRun == true ? "Cantrip Home needs your input" : "Cantrip needs your input",
+                                 "body": completion.homeRun == true
+                                    ? "A background run is waiting. Open Cantrip Agent to answer it in Home."
+                                    : "Open Cantrip Agent to review the request on your Mac."]
+                : ["title": "Cantrip finished", "subtitle": String(completion.title.prefix(80)), "body": completion.summary]
+        }
         var aps: [String: Any] = [
             "alert": alert,
             "sound": "default", "thread-id": "\(registration.serverID)/\(completion.sessionID)",
         ]
         if let badge { aps["badge"] = badge }
+        var cantripPayload: [String: String] = [
+            "eventID": completion.id.uuidString,
+            "sessionID": completion.sessionID.uuidString,
+            "serverID": registration.serverID.uuidString,
+            "fingerprint": fingerprint,
+            "kind": notice ? (completion.kind ?? "completion") : input ? (completion.kind ?? "input") : "completion",
+            "topic": topic,
+        ]
+        if completion.homeRun == true { cantripPayload["home"] = "run" }
         request.httpBody = try JSONSerialization.data(withJSONObject: [
             "aps": aps,
-            "cantrip": ["eventID": completion.id.uuidString, "sessionID": completion.sessionID.uuidString,
-                        "serverID": registration.serverID.uuidString, "fingerprint": fingerprint,
-                        "kind": notice ? (completion.kind ?? "completion") : input ? (completion.kind ?? "input") : "completion"]
-                .merging(completion.homeRun == true ? ["home": "run"] : [:]) { current, _ in current },
+            "cantrip": cantripPayload,
         ])
         guard request.httpBody!.count <= 4096 else {
             throw RemotePushError(status: 400, message: "The completion alert exceeds Apple's payload limit.")

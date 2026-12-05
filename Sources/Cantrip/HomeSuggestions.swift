@@ -229,6 +229,8 @@ final class HomeSuggestions {
     var spaces: () -> [HomeSpace] = { HomeSpaces.shared.all }
     /// Fires when a high-urgency suggestion clears quiet hours and the daily push budget.
     var onHighUrgencyPush: ((_ title: String, _ body: String) -> Void)?
+    /// Fires alongside `onHighUrgencyPush` with the full suggestion item so APNs can track its ID.
+    var onHighUrgencySuggestionPush: ((_ suggestion: HomeSuggestion, _ title: String, _ body: String) -> Void)?
     var onChange: (() -> Void)?
 
     struct Applied {
@@ -412,10 +414,15 @@ final class HomeSuggestions {
         try save()
         onChange?()
         if shouldPush {
-            // Never leak private mail/finance/message details through APNs.
-            let pushTitle = item.private ? "Familiar" : item.title
-            let pushBody = item.private ? "You have a private suggestion waiting in Familiar." : item.summary
+            // Never leak private mail/finance/message details or sensitive tokens through APNs.
+            let combinedScan = PrivacyDetectors.scan("\(item.title)\n\(item.summary)")
+            let hasSensitive = [PrivacyDetector.secret, .ssn, .card, .account]
+                .contains(where: { (combinedScan[$0] ?? 0) > 0 })
+            let redact = item.private || hasSensitive
+            let pushTitle = redact ? "Familiar" : item.title
+            let pushBody = redact ? "You have a private suggestion waiting in Familiar." : item.summary
             onHighUrgencyPush?(pushTitle, pushBody)
+            onHighUrgencySuggestionPush?(item, pushTitle, pushBody)
         }
         Log.write("suggestions: saved suggestion \(item.id.uuidString) topic=\(item.topicKey) urgency=\(item.urgency)")
         return Applied(suggestion: item, suppressed: false, notice: "Suggestion added: **\(item.title)**")

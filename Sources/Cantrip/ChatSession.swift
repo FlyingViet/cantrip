@@ -1392,12 +1392,14 @@ final class ChatSession: ObservableObject {
             }
         }
         // A background run's report moves to Home's background log when it finishes.
-        // Familiar chats stay separate from Cantrip Agent notifications and badges.
-        remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate && !isFamiliar
+        // Familiar completions target Familiar's own APNs topic with privacy-safe previews.
+        remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate
             ? RemoteCompletion(id: runID,
                                sessionID: isCantripHomeRun ? Self.cantripHomeBackgroundID : id,
                                title: notificationTitle,
-                               summary: RemoteCompletion.preview(summary), completedAt: finishedAt)
+                               summary: isFamiliar ? familiarCompletionPreview(summary) : RemoteCompletion.preview(summary),
+                               completedAt: finishedAt,
+                               topic: isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent)
             : nil
         var event = RunJournal.Event(
             sessionID: id,
@@ -1412,6 +1414,41 @@ final class ChatSession: ObservableObject {
         appendRunEvent(event, durable: true)
         pendingTurnCompletion = (runID, status, summary)
         clearCurrentRun()
+    }
+
+    /// Privacy-safe APNs preview for Familiar replies: redacts whenever the turn routed locally,
+    /// called a private source (Bitwarden, Mail, Messages, Firefly, Paperless, etc.), or contains
+    /// sensitive detectors, so private data never passes through Apple push.
+    func familiarCompletionPreview(_ summary: String) -> String {
+        let generic = "Your reply is ready. Open Familiar to read it."
+        if runningBackendKind == .localModel { return generic }
+        if let route = messages.last(where: { $0.role == .user })?.privacy?.route,
+           route == "local" || route == "redactApprove" {
+            return generic
+        }
+        let contentSettings = PrivacyGate.shared.settings.contentRouting
+        if let assistant = messages.last(where: { $0.role == .assistant }) {
+            func touchesPrivateSource(_ activity: ToolActivity) -> Bool {
+                if !PrivacyContentSources.sources(
+                    tool: activity.toolName,
+                    input: activity.input ?? activity.terminalCommand,
+                    settings: contentSettings
+                ).isEmpty {
+                    return true
+                }
+                return activity.children.contains(where: touchesPrivateSource)
+            }
+            if assistant.activities.contains(where: touchesPrivateSource) {
+                return generic
+            }
+        }
+        let scan = PrivacyDetectors.scan(summary)
+        if [PrivacyDetector.secret, .ssn, .card, .account].contains(where: { (scan[$0] ?? 0) > 0 }) {
+            return generic
+        }
+        let preview = RemoteCompletion.preview(summary)
+        if preview == "The response is ready. Open the tab for details." { return generic }
+        return preview
     }
 
     private func cancelRun(reason: String) {

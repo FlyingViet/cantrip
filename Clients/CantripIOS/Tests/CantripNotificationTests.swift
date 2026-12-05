@@ -120,6 +120,7 @@ final class CantripNotificationTests: XCTestCase {
                     XCTAssertEqual(body["deviceToken"] as? String, String(repeating: "ab", count: 32))
                     XCTAssertEqual(body["environment"] as? String, "development")
                     XCTAssertEqual(body["inputNeeded"] as? Bool, true)
+                    XCTAssertEqual(body["topic"] as? String, CantripNotifications.cantripAgentTopic)
                 }
             }
             return (200, self.ready)
@@ -540,5 +541,30 @@ final class CantripNotificationTests: XCTestCase {
         model.setAppActive(true)
         for _ in 0..<50 where !openedCalled { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(openedCalled, "Foregrounding the app notifies the Mac to reset this device's badge baseline")
+    }
+
+    func testPushEnvironmentResolverReadsEmbeddedMobileProvisionAndRejectsCrossTopicTarget() throws {
+        let devProvision = Data("""
+        CMS-HEADER-BYTES<?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Entitlements</key><dict><key>aps-environment</key><string>development</string></dict></dict></plist>CMS-FOOTER
+        """.utf8)
+        let prodProvision = Data("""
+        CMS-HEADER<?xml version="1.0" encoding="UTF-8"?>
+        <plist version="1.0"><dict><key>Entitlements</key><dict><key>aps-environment</key><string>production</string></dict></dict></plist>
+        """.utf8)
+        XCTAssertEqual(CantripPushEnvironmentResolver.environment(fromMobileProvisionData: devProvision), "development")
+        XCTAssertEqual(CantripPushEnvironmentResolver.environment(fromMobileProvisionData: prodProvision), "production")
+        XCTAssertNil(CantripPushEnvironmentResolver.environment(fromMobileProvisionData: Data("not-a-profile".utf8)))
+
+        let (_, alerts, a, _, _) = try fixture()
+        alerts.save(serverID: a.id, fingerprint: fingerprint("paired-a"))
+        let familiarPayload = try XCTUnwrap(CantripNotificationTarget(userInfo: [
+            "cantrip": ["eventID": UUID().uuidString, "sessionID": CantripFamiliarIdentity.sessionID,
+                        "serverID": a.id.uuidString, "fingerprint": fingerprint("paired-a"),
+                        "kind": "completion", "topic": CantripNotifications.familiarTopic]
+        ]))
+        XCTAssertFalse(alerts.accepts(familiarPayload), "Cantrip Agent must reject Familiar-topic push targets")
+        let legacyPayload = try target(server: a)
+        XCTAssertTrue(alerts.accepts(legacyPayload), "Legacy payloads without topic stay accepted by Cantrip Agent")
     }
 }

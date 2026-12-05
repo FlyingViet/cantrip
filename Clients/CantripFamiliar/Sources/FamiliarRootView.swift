@@ -115,6 +115,9 @@ struct FamiliarRootView: View {
         .onChange(of: sidebarOverlays) { _, _ in
             overlaySidebarOpen = false
         }
+        .onAppear {
+            syncVisibleTab()
+        }
         .onChange(of: store.activeSpaceID) { _, newID in
             FamiliarKeyboard.dismiss()
             if newID != nil {
@@ -124,9 +127,14 @@ struct FamiliarRootView: View {
                 showingSpaceEditSheet = false
                 showingSpaceDeleteConfirm = false
             }
+            syncVisibleTab()
         }
         .onChange(of: store.selectedTab) { _, _ in
             FamiliarKeyboard.dismiss()
+            syncVisibleTab()
+        }
+        .onChange(of: remote.isConfigured) { _, _ in
+            syncVisibleTab()
         }
         .onChange(of: showingDrawer) { _, open in
             if open { FamiliarKeyboard.dismiss() }
@@ -150,6 +158,11 @@ struct FamiliarRootView: View {
                 store.showingVoiceMode = false
             }
         }
+    }
+
+    private func syncVisibleTab() {
+        let chatVisible = remote.isConfigured && store.activeSpaceID == nil && store.selectedTab == .chat
+        remote.setVisibleTab(chatVisible ? CantripFamiliarIdentity.sessionID : nil)
     }
 
     // MARK: - Paired Adaptive Shell (Single Identity Across Fold/Unfold)

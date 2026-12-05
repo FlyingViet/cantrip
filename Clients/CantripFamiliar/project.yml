@@ -98,7 +98,9 @@ targets:
         Debug:
           APS_ENVIRONMENT: development
         Release:
-          APS_ENVIRONMENT: production
+          # Familiar ships on the owner-only OTA channel signed with its pinned Development profile
+          # (aps-environment = development); runtime registration also reads embedded.mobileprovision.
+          APS_ENVIRONMENT: development
   CantripFamiliarTests:
     type: bundle.unit-test
     platform: iOS

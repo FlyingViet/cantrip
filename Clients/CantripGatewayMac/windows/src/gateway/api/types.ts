@@ -2442,6 +2442,8 @@ export interface LiveStatusSubscriptionUpdate {
 export interface PushRemovalRequest {
   installationID: UUIDString;
   serverID: UUIDString;
+  /** Optional APNs bundle ID topic (`com.itzhoang.hermbot` or `com.itzhoang.cantrip.familiar`). */
+  topic?: string;
 }
 
 export interface LiveStatusSubscriptionStatus {
@@ -2462,6 +2464,8 @@ export interface PushRegistrationRequest {
   environment: 'development' | 'production';
   /** Also alert when a tab needs input. */
   inputNeeded?: boolean;
+  /** Target APNs bundle ID topic; defaults to `com.itzhoang.hermbot`. */
+  topic?: string;
 }
 
 /** GET/POST/DELETE /api/v1/notifications response. */
@@ -2470,6 +2474,8 @@ export interface PushStatus {
   message: string;
   lastDeliveryError?: string;
   supportsInputAlerts: boolean;
+  supportsTopics?: boolean;
+  badge?: number;
 }
 
 // MARK: - Mac access and View Mac (remote desktop)

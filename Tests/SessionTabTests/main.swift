@@ -253,6 +253,13 @@ struct SessionTabTests {
             try await testAgentPolicyRemote()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "notifications" {
+            try await testRemoteNotifications()
+            try await testRemoteBadges()
+            try await testRemoteInput()
+            try await testHomeSpacesAndSuggestions()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "memory-index" {
             try await testMemorySearchIndexRetrieval()
             try await testMemoryFollowUpQueries()

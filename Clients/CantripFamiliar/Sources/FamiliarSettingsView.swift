@@ -29,6 +29,8 @@ struct FamiliarSettingsView: View {
                     }
                 }
 
+                FamiliarNotificationSettingsSection(remote: remote)
+
                 DuplexVoiceSettingsSection(remote: remote)
 
                 Section {
@@ -162,5 +164,96 @@ struct FamiliarSettingsView: View {
         if normalized < 12 { return "\(normalized) AM" }
         if normalized == 12 { return "12 PM" }
         return "\(normalized - 12) PM"
+    }
+}
+
+/// Opt-in APNs push controls for Familiar (`com.itzhoang.cantrip.familiar`), kept strictly
+/// separate from Cantrip Agent notifications and badges.
+struct FamiliarNotificationSettingsSection: View {
+    @ObservedObject var remote: CantripRemoteModel
+    @ObservedObject private var notifications = CantripNotifications.shared
+    @State private var busy = false
+    @State private var status: String?
+
+    private var visibleStatus: String? {
+        status ?? remote.notificationStatus ?? notifications.registrationError
+    }
+
+    var body: some View {
+        Section {
+            Toggle(isOn: Binding(
+                get: { notifications.isEnabled(serverID: remote.selectedServerID) },
+                set: update
+            )) {
+                Label("Push notifications", systemImage: "bell.badge")
+            }
+            .disabled(busy || remote.isUpdatingNotifications || remote.selectedServerID == nil)
+            .accessibilityIdentifier("familiar.settings.notifications.toggle")
+
+            if busy {
+                ProgressView("Updating notifications…")
+            }
+
+            if notifications.isPending(serverID: remote.selectedServerID), !busy {
+                Text("Registration is not confirmed on the Mac yet. Retry enabling, or cancel the pending registration.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                Button("Cancel pending registration") { update(false) }
+                    .disabled(remote.isUpdatingNotifications)
+            }
+
+            if let message = visibleStatus {
+                Text(message)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("familiar.settings.notifications.status")
+            }
+
+            Button("Check notification setup") {
+                busy = true
+                Task {
+                    do {
+                        let result = try await remote.completionNotificationStatus()
+                        if result.configured && result.supportsTopics != true {
+                            status = "Update and reopen Cantrip on the Mac to enable Familiar notifications."
+                        } else {
+                            status = result.lastDeliveryError ?? result.message
+                        }
+                    } catch {
+                        status = error.localizedDescription
+                    }
+                    busy = false
+                }
+            }
+            .disabled(busy || remote.isUpdatingNotifications || remote.selectedServerID == nil)
+            .accessibilityIdentifier("familiar.settings.notifications.check")
+
+            Button("iOS notification settings") {
+                if let url = URL(string: UIApplication.openNotificationSettingsURLString) {
+                    UIApplication.shared.open(url)
+                }
+            }
+        } header: {
+            Text("Notifications")
+        } footer: {
+            Text("Alerts for finished Familiar replies, Bitwarden/policy approvals, and urgent Scout suggestions. Approvals and private replies use generic wording so secrets, prompts, mail, and finances never go through Apple push. Separate from Cantrip Agent alerts and badges.")
+        }
+        .onChange(of: remote.selectedServerID) { _, _ in status = nil }
+        .onChange(of: visibleStatus) { _, value in
+            if let value { UIAccessibility.post(notification: .announcement, argument: value) }
+        }
+    }
+
+    private func update(_ enable: Bool) {
+        busy = true
+        Task {
+            do {
+                try await remote.setCompletionNotifications(enabled: enable)
+                status = enable ? "Familiar alerts are enabled for this Mac." : "Familiar alerts are off."
+            } catch {
+                status = error.localizedDescription
+            }
+            busy = false
+        }
     }
 }
