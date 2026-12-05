@@ -1392,7 +1392,8 @@ final class ChatSession: ObservableObject {
             }
         }
         // A background run's report moves to Home's background log when it finishes.
-        remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate
+        // Familiar chats stay separate from Cantrip Agent notifications and badges.
+        remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate && !isFamiliar
             ? RemoteCompletion(id: runID,
                                sessionID: isCantripHomeRun ? Self.cantripHomeBackgroundID : id,
                                title: notificationTitle,

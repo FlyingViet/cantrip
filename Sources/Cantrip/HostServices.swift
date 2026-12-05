@@ -34,6 +34,12 @@ final class HostServices {
         manager.sessions.filter(\.holdsRestart).count + CantripHomeStore.shared.runner.jobs.count
     }
 
+    /// Whether a session's completion or input alerts should be sent to Cantrip (Mac notices +
+    /// Cantrip Agent APNs). Familiar chats stay strictly isolated from Cantrip alerts and badges.
+    static func shouldPostCantripNotification(for session: ChatSession) -> Bool {
+        !session.isPrivate && !session.isFamiliar
+    }
+
     /// A finished run's notification (shown when it isn't on screen).
     static func runFinishedNotice(_ finished: ChatSession) -> MacNotice {
         let preview = finished.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty })?.text
@@ -59,13 +65,14 @@ final class HostServices {
         }
 
         manager.onAnyRunFinished = { [weak self] finished in
+            guard Self.shouldPostCantripNotification(for: finished) else { return }
             self?.onRunFinished?(finished)
             self?.remoteControlServer?.notifyCompletion(for: finished)
         }
         manager.onAnyInputNeeded = { [weak self] session, request in
-            guard let self else { return }
+            guard let self, Self.shouldPostCantripNotification(for: session) else { return }
             remoteControlServer?.notifyInput(for: session, request: request)
-            guard postsMacNotifications, !session.isPrivate else { return }
+            guard postsMacNotifications else { return }
             Task { @MainActor in
                 // The engine's app asks for permission itself.
                 if !HostMode.isEngine {

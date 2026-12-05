@@ -8,24 +8,57 @@ import Foundation
 // feeding speaker audio back into the model, while detecting user barge-in in < 60 ms.
 
 /// Full-duplex 24 kHz mono PCM16 audio capture + streaming playback with iOS hardware AEC.
+/// Uses an `AVAudioSinkNode` connected directly to `VoiceProcessingIO`'s `inputNode` so 20 ms
+/// hardware I/O buffers flow immediately on iOS 26/27, paired with a self-healing capture watchdog
+/// that escalates to `installTap` + VPIO or `.voiceChat` RemoteIO if a route delivers zero buffers.
 final class DuplexAudioEngine {
+    enum CaptureStrategy: String, CaseIterable, Equatable, Sendable {
+        /// Primary: AVAudioSinkNode directly on VoiceProcessingIO inputNode (true 20 ms I/O pull).
+        case sinkVoiceProcessing = "sink+vpio"
+        /// Fallback 1: installTap(format: nil) on VoiceProcessingIO inputNode.
+        case tapVoiceProcessing = "tap+vpio"
+        /// Fallback 2: AVAudioSession(.playAndRecord, mode: .voiceChat) without VPIO + installTap.
+        case tapVoiceChat = "tap+voiceChat"
+
+        var nextFallback: CaptureStrategy? {
+            switch self {
+            case .sinkVoiceProcessing: return .tapVoiceProcessing
+            case .tapVoiceProcessing: return .tapVoiceChat
+            case .tapVoiceChat: return nil
+            }
+        }
+    }
+
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
     private static let maxQueuedPlaybackBuffers = 20 // ~400 ms cap to prevent latency drift
+    private static let watchdogInterval: TimeInterval = 1.6
+    private static let recoveryDelays: [TimeInterval] = [0.0, 0.15, 0.4, 1.0]
 
     var onCapturedFrame: ((Data, Float) -> Void)?
     var onPlaybackLevel: ((Float) -> Void)?
     var onBargeIn: (() -> Void)?
     var onRouteChanged: ((Bool) -> Void)?
+    var onTelemetry: ((String, String, String) -> Void)?
+    var onCaptureFailed: ((String) -> Void)?
 
     private let audioQueue = DispatchQueue(label: "com.cantrip.duplex-audio", qos: .userInteractive)
     private let pcmResampler: DuplexPCMResampler
     private var engine: AVAudioEngine?
+    private var sinkNode: AVAudioSinkNode?
     private var playerNode: AVAudioPlayerNode?
     private var playbackFormat: AVAudioFormat?
     private var captureAccumulator = Data()
     private var bargeInDetector = DuplexBargeInDetector()
     private var queuedPlaybackBuffers = 0
+    private var watchdogWorkItem: DispatchWorkItem?
+    private var recoveryWorkItem: DispatchWorkItem?
+    private var engineGeneration: Int = 0
+    private var activeStrategy: CaptureStrategy = .sinkVoiceProcessing
+    private var buffersInCurrentSegment: Int = 0
+    private var emittedFramesInCurrentSegment: Int = 0
+    private var convertDropsInCurrentSegment: Int = 0
+    private var reportedFirstFrame = false
 
     private let stateLock = NSLock()
     private var _isRunning = false
@@ -38,6 +71,7 @@ final class DuplexAudioEngine {
     #if os(iOS)
     private var routeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+    private var mediaResetObserver: NSObjectProtocol?
     #endif
 
     init() {
@@ -63,6 +97,10 @@ final class DuplexAudioEngine {
         }
     }
 
+    var currentStrategy: CaptureStrategy {
+        audioQueue.sync { activeStrategy }
+    }
+
     func start() throws {
         stateLock.lock()
         guard !_isRunning else { stateLock.unlock(); return }
@@ -71,12 +109,19 @@ final class DuplexAudioEngine {
         bargeInDetector.reset()
         stateLock.unlock()
 
-        do {
-            try configureAndStartEngine()
-            installObservers()
-        } catch {
+        var startError: Error?
+        audioQueue.sync {
+            self.activeStrategy = .sinkVoiceProcessing
+            self.reportedFirstFrame = false
+            do {
+                try self.startWithFallbackChain(startingAt: .sinkVoiceProcessing)
+            } catch {
+                startError = error
+            }
+        }
+        if let startError {
             stop()
-            throw error
+            throw startError
         }
     }
 
@@ -132,9 +177,16 @@ final class DuplexAudioEngine {
         bargeInDetector.reset()
         stateLock.unlock()
 
-        removeObservers()
-        teardownEngine()
-        hardwareAECEnabled = false
+        audioQueue.sync {
+            self.watchdogWorkItem?.cancel()
+            self.watchdogWorkItem = nil
+            self.recoveryWorkItem?.cancel()
+            self.recoveryWorkItem = nil
+            self.engineGeneration += 1
+            self.removeObservers()
+            self.teardownEngine()
+            self.hardwareAECEnabled = false
+        }
 
         #if os(iOS)
         if wasRunning {
@@ -143,10 +195,34 @@ final class DuplexAudioEngine {
         #endif
     }
 
-    // MARK: - Engine & Session lifecycle
+    // MARK: - Engine & Session lifecycle (called on audioQueue)
 
-    private func configureAndStartEngine() throws {
+    private func startWithFallbackChain(startingAt initial: CaptureStrategy) throws {
+        var candidate: CaptureStrategy? = initial
+        var lastError: Error?
+        while let strategy = candidate {
+            do {
+                try configureAndStartEngine(strategy: strategy)
+                installObservers()
+                scheduleCaptureWatchdog(generation: engineGeneration, strategy: strategy)
+                return
+            } catch {
+                lastError = error
+                onTelemetry?("start_failed", strategy.rawValue, "err=\(error.localizedDescription)")
+                candidate = strategy.nextFallback
+            }
+        }
+        throw lastError ?? NSError(domain: "DuplexAudioEngine", code: -2, userInfo: [NSLocalizedDescriptionKey: "Audio capture unavailable."])
+    }
+
+    private func configureAndStartEngine(strategy: CaptureStrategy) throws {
         teardownEngine()
+        engineGeneration += 1
+        let generation = engineGeneration
+        activeStrategy = strategy
+        buffersInCurrentSegment = 0
+        emittedFramesInCurrentSegment = 0
+        convertDropsInCurrentSegment = 0
 
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -155,7 +231,8 @@ final class DuplexAudioEngine {
             mode: .voiceChat,
             options: [.defaultToSpeaker, .allowBluetoothHFP]
         )
-        try? session.setPreferredSampleRate(sampleRate)
+        // Prefer native 48 kHz on built-in iPhone hardware (HFP negotiates 16/24 kHz automatically).
+        try? session.setPreferredSampleRate(48_000)
         try? session.setPreferredIOBufferDuration(Double(DuplexVoiceAudioPacket.defaultFrameMs) / 1000.0)
         try session.setActive(true, options: [])
         #endif
@@ -164,12 +241,18 @@ final class DuplexAudioEngine {
         let input = engine.inputNode
         let player = AVAudioPlayerNode()
 
-        // Enable Apple hardware acoustic echo cancellation (AEC) so the mic stays hot while playing.
-        do {
-            try input.setVoiceProcessingEnabled(true)
-            hardwareAECEnabled = true
-        } catch {
-            // Simulators without voice-processing audio units fall back cleanly without throwing.
+        // Enable Apple hardware acoustic echo cancellation (AEC) on the stopped engine BEFORE
+        // reading input formats or connecting graph nodes.
+        let wantsVPIO = (strategy == .sinkVoiceProcessing || strategy == .tapVoiceProcessing)
+        if wantsVPIO {
+            do {
+                try input.setVoiceProcessingEnabled(true)
+                hardwareAECEnabled = true
+            } catch {
+                hardwareAECEnabled = false
+            }
+        } else {
+            // Mode .voiceChat still provides system voice processing without VPIO node graph quirks.
             hardwareAECEnabled = false
         }
 
@@ -184,8 +267,20 @@ final class DuplexAudioEngine {
 
         engine.attach(player)
         engine.connect(player, to: engine.mainMixerNode, format: playFloat)
+        // Explicitly wire mainMixerNode -> outputNode with automatic format negotiation so VPIO
+        // input/output formats stay consistent after voice processing is toggled.
+        engine.connect(engine.mainMixerNode, to: engine.outputNode, format: nil)
 
         let inputFormat = input.outputFormat(forBus: 0)
+        let hwInputFormat = input.inputFormat(forBus: 0)
+        guard inputFormat.sampleRate > 0, inputFormat.channelCount > 0 else {
+            throw NSError(
+                domain: "DuplexAudioEngine",
+                code: -3,
+                userInfo: [NSLocalizedDescriptionKey: "Microphone input format invalid (\(inputFormat.channelCount)ch @ \(Int(inputFormat.sampleRate))Hz)."]
+            )
+        }
+
         self.engine = engine
         self.playerNode = player
         self.playbackFormat = playFloat
@@ -193,21 +288,50 @@ final class DuplexAudioEngine {
         self.captureAccumulator.removeAll(keepingCapacity: true)
         self.queuedPlaybackBuffers = 0
 
-        // Pass `format: nil` so the tap always matches the live VoiceProcessingIO bus format
-        // (including 3–9 channel iPhone VP layouts); DuplexPCMResampler extracts mono safely.
-        let tapSampleRate = inputFormat.sampleRate > 0 ? inputFormat.sampleRate : 48_000
-        let tapBufferFrames = AVAudioFrameCount(max(256, Int(tapSampleRate * 0.02)))
-        input.installTap(onBus: 0, bufferSize: tapBufferFrames, format: nil) { [weak self] buffer, _ in
-            self?.handleCaptured(buffer: buffer)
+        if strategy == .sinkVoiceProcessing {
+            let capturedFormat = inputFormat
+            let sink = AVAudioSinkNode { [weak self] _, frameCount, audioBufferList in
+                guard let self, self.isRunning else { return noErr }
+                guard let mono = DuplexPCMResampler.extractMonoFloat32(
+                    from: audioBufferList,
+                    frameCount: frameCount,
+                    format: capturedFormat
+                ) else { return noErr }
+                self.enqueueCapturedMono(mono, generation: generation)
+                return noErr
+            }
+            engine.attach(sink)
+            engine.connect(input, to: sink, format: inputFormat)
+            self.sinkNode = sink
+        } else {
+            let tapFormat: AVAudioFormat? = (strategy == .tapVoiceChat) ? inputFormat : nil
+            let tapBufferFrames = AVAudioFrameCount(max(256, Int(inputFormat.sampleRate * 0.02)))
+            input.installTap(onBus: 0, bufferSize: tapBufferFrames, format: tapFormat) { [weak self] buffer, _ in
+                guard let self, self.isRunning else { return }
+                guard let mono = DuplexPCMResampler.extractMonoFloat32(from: buffer) else { return }
+                self.enqueueCapturedMono(mono, generation: generation)
+            }
         }
 
         engine.prepare()
         try engine.start()
         player.play()
+
+        let routeDesc = currentRouteSummary()
+        onTelemetry?(
+            "started",
+            strategy.rawValue,
+            "aec=\(hardwareAECEnabled) outFmt=\(inputFormat.channelCount)ch/\(Int(inputFormat.sampleRate))Hz/cf\(inputFormat.commonFormat.rawValue)/int\(inputFormat.isInterleaved ? 1 : 0) hwFmt=\(hwInputFormat.channelCount)ch/\(Int(hwInputFormat.sampleRate))Hz route=\(routeDesc)"
+        )
     }
 
     private func teardownEngine() {
         engine?.inputNode.removeTap(onBus: 0)
+        if let sink = sinkNode, let engine {
+            engine.disconnectNodeInput(sink)
+            engine.detach(sink)
+        }
+        sinkNode = nil
         playerNode?.stop()
         engine?.stop()
         engine = nil
@@ -216,6 +340,30 @@ final class DuplexAudioEngine {
         pcmResampler.reset()
         captureAccumulator.removeAll(keepingCapacity: false)
         queuedPlaybackBuffers = 0
+    }
+
+    private func scheduleCaptureWatchdog(generation: Int, strategy: CaptureStrategy) {
+        watchdogWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning, !self._isInterrupted, self.engineGeneration == generation else { return }
+            if self.emittedFramesInCurrentSegment > 0 { return }
+            let detail = "buffers=\(self.buffersInCurrentSegment) drops=\(self.convertDropsInCurrentSegment) running=\(self.engine?.isRunning == true)"
+            self.onTelemetry?("watchdog_stall", strategy.rawValue, detail)
+            if let next = strategy.nextFallback {
+                do {
+                    try self.startWithFallbackChain(startingAt: next)
+                    self.onRouteChanged?(self.hardwareAECEnabled)
+                } catch {
+                    self.onTelemetry?("watchdog_exhausted", next.rawValue, "err=\(error.localizedDescription)")
+                    self.onCaptureFailed?("Microphone capture unavailable — switched to on-device voice.")
+                }
+            } else {
+                self.onTelemetry?("watchdog_exhausted", strategy.rawValue, detail)
+                self.onCaptureFailed?("Microphone didn't deliver audio — switched to on-device voice.")
+            }
+        }
+        watchdogWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + Self.watchdogInterval, execute: item)
     }
 
     private func installObservers() {
@@ -227,27 +375,35 @@ final class DuplexAudioEngine {
                 object: engine,
                 queue: nil
             ) { [weak self] _ in
-                self?.recoverEngineAfterRouteOrConfigChange()
+                self?.scheduleRecovery(reason: "config_change", attempt: 0)
             }
         }
         #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
         routeObserver = nc.addObserver(
             forName: AVAudioSession.routeChangeNotification,
-            object: AVAudioSession.sharedInstance(),
+            object: session,
             queue: nil
         ) { [weak self] notification in
             guard let self, self.isRunning else { return }
             let reasonRaw = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
-            guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return }
-            self.recoverEngineAfterRouteOrConfigChange()
+            guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override else { return }
+            self.scheduleRecovery(reason: "route_\(reason.rawValue)", attempt: 0)
         }
         interruptionObserver = nc.addObserver(
             forName: AVAudioSession.interruptionNotification,
-            object: AVAudioSession.sharedInstance(),
+            object: session,
             queue: nil
         ) { [weak self] notification in
             self?.handleInterruption(notification)
+        }
+        mediaResetObserver = nc.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: session,
+            queue: nil
+        ) { [weak self] _ in
+            self?.scheduleRecovery(reason: "media_reset", attempt: 0)
         }
         #endif
     }
@@ -259,20 +415,39 @@ final class DuplexAudioEngine {
         #if os(iOS)
         if let routeObserver { nc.removeObserver(routeObserver) }
         if let interruptionObserver { nc.removeObserver(interruptionObserver) }
+        if let mediaResetObserver { nc.removeObserver(mediaResetObserver) }
         routeObserver = nil
         interruptionObserver = nil
+        mediaResetObserver = nil
         #endif
     }
 
-    private func recoverEngineAfterRouteOrConfigChange() {
+    private func scheduleRecovery(reason: String, attempt: Int) {
         audioQueue.async { [weak self] in
             guard let self, self.isRunning, !self._isInterrupted else { return }
-            do {
-                try self.configureAndStartEngine()
-                self.installObservers()
-                self.onRouteChanged?(self.hardwareAECEnabled)
-            } catch {
-                // Keep session alive; next route change or user retry can recover.
+            guard attempt < Self.recoveryDelays.count else {
+                self.onTelemetry?("recovery_failed", self.activeStrategy.rawValue, "reason=\(reason)")
+                self.onCaptureFailed?("Audio route interrupted — switched to on-device voice.")
+                return
+            }
+            self.recoveryWorkItem?.cancel()
+            let delay = Self.recoveryDelays[attempt]
+            let item = DispatchWorkItem { [weak self] in
+                guard let self, self.isRunning, !self._isInterrupted else { return }
+                do {
+                    try self.startWithFallbackChain(startingAt: self.activeStrategy)
+                    self.onTelemetry?("recovered", self.activeStrategy.rawValue, "reason=\(reason) attempt=\(attempt)")
+                    self.onRouteChanged?(self.hardwareAECEnabled)
+                } catch {
+                    self.onTelemetry?("recovery_retry", self.activeStrategy.rawValue, "reason=\(reason) attempt=\(attempt) err=\(error.localizedDescription)")
+                    self.scheduleRecovery(reason: reason, attempt: attempt + 1)
+                }
+            }
+            self.recoveryWorkItem = item
+            if delay <= 0 {
+                self.audioQueue.async(execute: item)
+            } else {
+                self.audioQueue.asyncAfter(deadline: .now() + delay, execute: item)
             }
         }
     }
@@ -287,15 +462,16 @@ final class DuplexAudioEngine {
             switch type {
             case .began:
                 self._isInterrupted = true
+                self.watchdogWorkItem?.cancel()
+                self.recoveryWorkItem?.cancel()
                 self.playerNode?.pause()
                 self.engine?.pause()
+                self.onTelemetry?("interrupted", self.activeStrategy.rawValue, "began")
             case .ended:
                 self._isInterrupted = false
                 let optsRaw = (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
                 if AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume) {
-                    try? self.configureAndStartEngine()
-                    self.installObservers()
-                    self.onRouteChanged?(self.hardwareAECEnabled)
+                    self.scheduleRecovery(reason: "interruption_ended", attempt: 0)
                 }
             @unknown default:
                 break
@@ -304,18 +480,31 @@ final class DuplexAudioEngine {
     }
     #endif
 
-    private func handleCaptured(buffer: AVAudioPCMBuffer) {
-        guard isRunning else { return }
-        guard let chunk = pcmResampler.convertCaptureToPCM16(buffer), !chunk.isEmpty else { return }
-
+    private func enqueueCapturedMono(_ mono: AVAudioPCMBuffer, generation: Int) {
         audioQueue.async { [weak self] in
-            guard let self, self.isRunning, !self._isInterrupted else { return }
+            guard let self, self.isRunning, !self._isInterrupted, self.engineGeneration == generation else { return }
+            self.buffersInCurrentSegment += 1
+            guard let chunk = self.pcmResampler.convertMonoFloat32ToPCM16(mono), !chunk.isEmpty else {
+                self.convertDropsInCurrentSegment += 1
+                return
+            }
             self.captureAccumulator.append(chunk)
             while self.captureAccumulator.count >= self.frameBytes {
                 let frame = Data(self.captureAccumulator.prefix(self.frameBytes))
                 self.captureAccumulator.removeFirst(self.frameBytes)
+                self.emittedFramesInCurrentSegment += 1
                 let muted = self.isMuted
                 let rms = muted ? Float(0) : DuplexPCMHelper.rms(ofPCM16: frame)
+
+                if !self.reportedFirstFrame {
+                    self.reportedFirstFrame = true
+                    self.watchdogWorkItem?.cancel()
+                    self.onTelemetry?(
+                        "first_frame",
+                        self.activeStrategy.rawValue,
+                        "srcRate=\(Int(mono.format.sampleRate))Hz rms=\(String(format: "%.4f", rms))"
+                    )
+                }
 
                 self.stateLock.lock()
                 let triggeredBargeIn = self.bargeInDetector.evaluate(
@@ -335,5 +524,16 @@ final class DuplexAudioEngine {
                 }
             }
         }
+    }
+
+    private func currentRouteSummary() -> String {
+        #if os(iOS)
+        let route = AVAudioSession.sharedInstance().currentRoute
+        let ins = route.inputs.map(\.portType.rawValue).joined(separator: ",")
+        let outs = route.outputs.map(\.portType.rawValue).joined(separator: ",")
+        return "\(ins.isEmpty ? "none" : ins)->\(outs.isEmpty ? "none" : outs)"
+        #else
+        return "mac"
+        #endif
     }
 }

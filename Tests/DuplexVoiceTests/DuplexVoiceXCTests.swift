@@ -451,6 +451,13 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertTrue(manager.familiarSession.queued.contains { $0.text == "Hello from Familiar" })
         XCTAssertEqual(manager.homeSession.queued.count, homeQueuedBefore)
         manager.familiarSession.isStreaming = false
+
+        // Familiar chats must never generate Cantrip Agent completion alerts or Mac notices,
+        // while Cantrip Home still does.
+        XCTAssertTrue(manager.familiarSession.isFamiliar)
+        XCTAssertFalse(HostServices.shouldPostCantripNotification(for: manager.familiarSession))
+        XCTAssertTrue(HostServices.shouldPostCantripNotification(for: manager.homeSession))
+        XCTAssertNil(manager.familiarSession.remoteCompletion)
     }
 
     // MARK: - Helpers

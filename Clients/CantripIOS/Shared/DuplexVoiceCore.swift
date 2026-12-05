@@ -166,6 +166,15 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
         encodeJSON(["type": "audio.mute", "muted": muted]) ?? #"{"type":"audio.mute"}"#
     }
 
+    static func audioTelemetryJSON(event: String, strategy: String, detail: String) -> String {
+        encodeJSON([
+            "type": "audio.telemetry",
+            "event": event,
+            "strategy": strategy,
+            "detail": String(detail.prefix(240)),
+        ]) ?? #"{"type":"audio.telemetry"}"#
+    }
+
     static func sessionStopJSON(reason: String = "user_ended") -> String {
         encodeJSON(["type": "session.stop", "reason": reason]) ?? #"{"type":"session.stop"}"#
     }
@@ -467,9 +476,157 @@ final class DuplexPCMResampler {
         }
     }
 
+    /// Extracts a 1-channel Float32 buffer straight from a real-time `AVAudioSinkNode` `AudioBufferList`.
+    /// Works across planar and interleaved Float32 / Int16 / Int32 layouts, including 3–9 channel
+    /// VoiceProcessingIO layouts (selecting channel 0 uplink when present).
+    static func extractMonoFloat32(
+        from audioBufferList: UnsafePointer<AudioBufferList>,
+        frameCount: AVAudioFrameCount,
+        format: AVAudioFormat
+    ) -> AVAudioPCMBuffer? {
+        let frames = Int(frameCount)
+        let channels = Int(format.channelCount)
+        let sampleRate = format.sampleRate
+        guard frames > 0, channels > 0, sampleRate > 0 else { return nil }
+        guard let monoFormat = AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sampleRate,
+            channels: 1,
+            interleaved: false
+        ), let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: frameCount) else {
+            return nil
+        }
+        mono.frameLength = frameCount
+        guard let dst = mono.floatChannelData?[0] else { return nil }
+
+        let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: audioBufferList))
+        guard !abl.isEmpty else { return nil }
+
+        switch format.commonFormat {
+        case .pcmFormatFloat32:
+            if format.isInterleaved || abl.count == 1 {
+                guard let mData = abl[0].mData else { return nil }
+                let raw = mData.assumingMemoryBound(to: Float.self)
+                let availChannels = max(1, Int(abl[0].mNumberChannels))
+                let availFrames = Int(abl[0].mDataByteSize) / (MemoryLayout<Float>.size * availChannels)
+                let count = min(frames, availFrames)
+                guard count > 0 else { return nil }
+                mono.frameLength = AVAudioFrameCount(count)
+                if availChannels == 1 {
+                    dst.update(from: raw, count: count)
+                } else {
+                    extractBestMono(channels: availChannels, frames: count, dst: dst) { ch, idx in
+                        raw[idx * availChannels + ch]
+                    }
+                }
+            } else {
+                let availChannels = min(channels, abl.count)
+                guard availChannels > 0 else { return nil }
+                var minFrames = frames
+                var ptrs: [UnsafePointer<Float>] = []
+                ptrs.reserveCapacity(availChannels)
+                for c in 0..<availChannels {
+                    guard let mData = abl[c].mData else { return nil }
+                    let f = Int(abl[c].mDataByteSize) / MemoryLayout<Float>.size
+                    minFrames = min(minFrames, f)
+                    ptrs.append(UnsafePointer(mData.assumingMemoryBound(to: Float.self)))
+                }
+                guard minFrames > 0 else { return nil }
+                mono.frameLength = AVAudioFrameCount(minFrames)
+                if availChannels == 1 {
+                    dst.update(from: ptrs[0], count: minFrames)
+                } else {
+                    extractBestMono(channels: availChannels, frames: minFrames, dst: dst) { ch, idx in
+                        ptrs[ch][idx]
+                    }
+                }
+            }
+
+        case .pcmFormatInt16:
+            if format.isInterleaved || abl.count == 1 {
+                guard let mData = abl[0].mData else { return nil }
+                let raw = mData.assumingMemoryBound(to: Int16.self)
+                let availChannels = max(1, Int(abl[0].mNumberChannels))
+                let availFrames = Int(abl[0].mDataByteSize) / (MemoryLayout<Int16>.size * availChannels)
+                let count = min(frames, availFrames)
+                guard count > 0 else { return nil }
+                mono.frameLength = AVAudioFrameCount(count)
+                if availChannels == 1 {
+                    for i in 0..<count { dst[i] = Float(raw[i]) / 32768.0 }
+                } else {
+                    extractBestMono(channels: availChannels, frames: count, dst: dst) { ch, idx in
+                        Float(raw[idx * availChannels + ch]) / 32768.0
+                    }
+                }
+            } else {
+                let availChannels = min(channels, abl.count)
+                guard availChannels > 0 else { return nil }
+                var minFrames = frames
+                var ptrs: [UnsafePointer<Int16>] = []
+                ptrs.reserveCapacity(availChannels)
+                for c in 0..<availChannels {
+                    guard let mData = abl[c].mData else { return nil }
+                    let f = Int(abl[c].mDataByteSize) / MemoryLayout<Int16>.size
+                    minFrames = min(minFrames, f)
+                    ptrs.append(UnsafePointer(mData.assumingMemoryBound(to: Int16.self)))
+                }
+                guard minFrames > 0 else { return nil }
+                mono.frameLength = AVAudioFrameCount(minFrames)
+                if availChannels == 1 {
+                    for i in 0..<minFrames { dst[i] = Float(ptrs[0][i]) / 32768.0 }
+                } else {
+                    extractBestMono(channels: availChannels, frames: minFrames, dst: dst) { ch, idx in
+                        Float(ptrs[ch][idx]) / 32768.0
+                    }
+                }
+            }
+
+        case .pcmFormatInt32:
+            if format.isInterleaved || abl.count == 1 {
+                guard let mData = abl[0].mData else { return nil }
+                let raw = mData.assumingMemoryBound(to: Int32.self)
+                let availChannels = max(1, Int(abl[0].mNumberChannels))
+                let availFrames = Int(abl[0].mDataByteSize) / (MemoryLayout<Int32>.size * availChannels)
+                let count = min(frames, availFrames)
+                guard count > 0 else { return nil }
+                mono.frameLength = AVAudioFrameCount(count)
+                extractBestMono(channels: availChannels, frames: count, dst: dst) { ch, idx in
+                    Float(raw[idx * availChannels + ch]) / Float(Int32.max)
+                }
+            } else {
+                let availChannels = min(channels, abl.count)
+                guard availChannels > 0 else { return nil }
+                var minFrames = frames
+                var ptrs: [UnsafePointer<Int32>] = []
+                ptrs.reserveCapacity(availChannels)
+                for c in 0..<availChannels {
+                    guard let mData = abl[c].mData else { return nil }
+                    let f = Int(abl[c].mDataByteSize) / MemoryLayout<Int32>.size
+                    minFrames = min(minFrames, f)
+                    ptrs.append(UnsafePointer(mData.assumingMemoryBound(to: Int32.self)))
+                }
+                guard minFrames > 0 else { return nil }
+                mono.frameLength = AVAudioFrameCount(minFrames)
+                extractBestMono(channels: availChannels, frames: minFrames, dst: dst) { ch, idx in
+                    Float(ptrs[ch][idx]) / Float(Int32.max)
+                }
+            }
+
+        default:
+            return nil
+        }
+
+        return mono
+    }
+
     /// Converts any captured microphone `AVAudioPCMBuffer` into little-endian mono PCM16 bytes at `targetSampleRate`.
     func convertCaptureToPCM16(_ buffer: AVAudioPCMBuffer) -> Data? {
         guard let mono = Self.extractMonoFloat32(from: buffer) else { return nil }
+        return convertMonoFloat32ToPCM16(mono)
+    }
+
+    /// Converts a pre-extracted 1-channel Float32 `AVAudioPCMBuffer` into little-endian mono PCM16 bytes.
+    func convertMonoFloat32ToPCM16(_ mono: AVAudioPCMBuffer) -> Data? {
         let sourceRate = mono.format.sampleRate
         let frames = Int(mono.frameLength)
         guard frames > 0, sourceRate > 0 else { return nil }

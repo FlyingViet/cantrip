@@ -202,7 +202,7 @@ final class RemoteControlServer {
 
     @MainActor
     func notifyCompletion(for session: ChatSession) {
-        guard !token.isEmpty, !session.isPrivate, !session.isStreaming, session.queued.isEmpty,
+        guard !token.isEmpty, !session.isPrivate, !session.isFamiliar, !session.isStreaming, session.queued.isEmpty,
               let completion = session.remoteCompletion else { return }
         let seen = isOnScreen?(session.id) ?? false
         notificationLifecycleLock.lock()
@@ -234,7 +234,7 @@ final class RemoteControlServer {
 
     @MainActor
     func notifyInput(for session: ChatSession, request: InputRequestSnapshot) {
-        guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate else { return }
+        guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate, !session.isFamiliar else { return }
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()

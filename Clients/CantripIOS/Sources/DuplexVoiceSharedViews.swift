@@ -91,6 +91,9 @@ struct DuplexVoiceLiveSurface: View {
         case .speaking: return "Speaking — talk anytime to interrupt"
         case .thinking: return "Thinking…"
         case .listening:
+            if duplex.capturedFrameCount == 0 {
+                return "Starting microphone…"
+            }
             return duplex.micLevel >= DuplexPCMHelper.speechActivityRMSThreshold
                 ? "Hearing you…"
                 : "Listening (full duplex)"

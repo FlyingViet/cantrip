@@ -207,4 +207,61 @@ final class DuplexVoiceTests: XCTestCase {
         statelessController.handleIncomingAudio(loudPacket)
         XCTAssertEqual(statelessController.assistantState, .speaking)
     }
+
+    func testSinkAudioBufferListExtractionAndStrategyFallbackOrder() throws {
+        // 1. Capture strategy escalation chain ends cleanly with nil.
+        XCTAssertEqual(DuplexAudioEngine.CaptureStrategy.sinkVoiceProcessing.nextFallback, .tapVoiceProcessing)
+        XCTAssertEqual(DuplexAudioEngine.CaptureStrategy.tapVoiceProcessing.nextFallback, .tapVoiceChat)
+        XCTAssertNil(DuplexAudioEngine.CaptureStrategy.tapVoiceChat.nextFallback)
+
+        // 2. Planar 5-channel VoiceProcessingIO AudioBufferList (voice on ch 0) extracts full signal.
+        let sampleRate = 48_000.0
+        let frameCount: AVAudioFrameCount = 960
+        let layout = try XCTUnwrap(AVAudioChannelLayout(layoutTag: kAudioChannelLayoutTag_DiscreteInOrder | 5))
+        let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, interleaved: false, channelLayout: layout)
+        let pcm = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount))
+        pcm.frameLength = frameCount
+        let chData = try XCTUnwrap(pcm.floatChannelData)
+        for c in 1..<5 {
+            for i in 0..<Int(frameCount) { chData[c][i] = 0 }
+        }
+        for i in 0..<Int(frameCount) {
+            chData[0][i] = Float(sin(2.0 * .pi * 440.0 * Double(i) / sampleRate)) * 0.5
+        }
+
+        let mono = try XCTUnwrap(DuplexPCMResampler.extractMonoFloat32(
+            from: pcm.audioBufferList,
+            frameCount: frameCount,
+            format: format
+        ))
+        XCTAssertEqual(mono.format.channelCount, 1)
+        XCTAssertEqual(mono.frameLength, frameCount)
+        let resampler = DuplexPCMResampler(targetSampleRate: 24_000)
+        let out = try XCTUnwrap(resampler.convertMonoFloat32ToPCM16(mono))
+        XCTAssertGreaterThan(DuplexPCMHelper.rms(ofPCM16: out), 0.25)
+
+        // 3. Interleaved stereo Int16 AudioBufferList extracts full signal too.
+        let stereoInt16 = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: 24_000, channels: 2, interleaved: true))
+        let iBuf = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: stereoInt16, frameCapacity: 480))
+        iBuf.frameLength = 480
+        let abl = UnsafeMutableAudioBufferListPointer(iBuf.mutableAudioBufferList)
+        let raw = try XCTUnwrap(abl[0].mData?.assumingMemoryBound(to: Int16.self))
+        for i in 0..<480 {
+            let v = Int16(sin(2.0 * .pi * 440.0 * Double(i) / 24_000.0) * 16_000.0)
+            raw[i * 2] = v
+            raw[i * 2 + 1] = v
+        }
+        let monoInt16 = try XCTUnwrap(DuplexPCMResampler.extractMonoFloat32(
+            from: iBuf.audioBufferList,
+            frameCount: 480,
+            format: stereoInt16
+        ))
+        let outInt16 = try XCTUnwrap(resampler.convertMonoFloat32ToPCM16(monoInt16))
+        XCTAssertGreaterThan(DuplexPCMHelper.rms(ofPCM16: outInt16), 0.25)
+
+        // 4. Telemetry JSON encodes type/event/strategy/detail.
+        let telemetry = DuplexVoiceControlEvent.audioTelemetryJSON(event: "started", strategy: "sink+vpio", detail: "aec=true")
+        XCTAssertTrue(telemetry.contains(#""type":"audio.telemetry""#))
+        XCTAssertTrue(telemetry.contains(#""strategy":"sink+vpio""#))
+    }
 }

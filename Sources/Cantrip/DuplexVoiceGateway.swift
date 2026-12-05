@@ -496,6 +496,12 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     return
                 } else if type == "ping" {
                     sendClientJSON(["type": "pong", "ts": obj["ts"] ?? Int(Date().timeIntervalSince1970)])
+                } else if type == "audio.telemetry" {
+                    let event = (obj["event"] as? String) ?? "info"
+                    let strategy = (obj["strategy"] as? String) ?? "-"
+                    let detail = (obj["detail"] as? String) ?? ""
+                    Log.write("duplex-voice: client telemetry [\(id.uuidString.prefix(8))] event=\(event) strategy=\(strategy) \(detail)")
+                    return
                 }
             }
             upstreamTask?.send(.string(text)) { [weak self] error in

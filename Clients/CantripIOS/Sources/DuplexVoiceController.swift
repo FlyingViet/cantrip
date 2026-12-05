@@ -48,6 +48,7 @@ final class DuplexVoiceController: ObservableObject {
     @Published private(set) var lastDelegationSummary: String?
     @Published private(set) var micLevel: Float = 0
     @Published private(set) var playbackLevel: Float = 0
+    @Published private(set) var capturedFrameCount: Int = 0
     @Published private(set) var isMuted: Bool = false
     @Published private(set) var hardwareAECActive: Bool = false
     @Published private(set) var bargeInCount: Int = 0
@@ -78,11 +79,11 @@ final class DuplexVoiceController: ObservableObject {
             lock.unlock()
         }
 
-        func sendPCM16Frame(_ pcmData: Data) -> Bool {
+        func sendPCM16Frame(_ pcmData: Data, onError: @escaping (Error) -> Void) -> UInt32? {
             lock.lock()
             guard let ws = socket else {
                 lock.unlock()
-                return false
+                return nil
             }
             sequence &+= 1
             let seq = sequence
@@ -94,8 +95,17 @@ final class DuplexVoiceController: ObservableObject {
                 sequence: seq,
                 payload: pcmData
             )
-            ws.send(.data(packet.encode())) { _ in }
-            return true
+            ws.send(.data(packet.encode())) { error in
+                if let error { onError(error) }
+            }
+            return seq
+        }
+
+        func sendControlText(_ json: String) {
+            lock.lock()
+            let ws = socket
+            lock.unlock()
+            ws?.send(.string(json)) { _ in }
         }
 
         func shouldReportLevel(now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) -> Bool {
@@ -131,10 +141,19 @@ final class DuplexVoiceController: ObservableObject {
     private func wireAudioCallbacks() {
         let transport = audioTransport
         audioEngine.onCapturedFrame = { [weak self] pcmData, rms in
-            guard transport.sendPCM16Frame(pcmData) else { return }
-            if transport.shouldReportLevel() {
+            guard let seq = transport.sendPCM16Frame(pcmData, onError: { err in
+                transport.sendControlText(
+                    DuplexVoiceControlEvent.audioTelemetryJSON(
+                        event: "ws_send_error",
+                        strategy: "ws",
+                        detail: err.localizedDescription
+                    )
+                )
+            }) else { return }
+            if seq == 1 || transport.shouldReportLevel() {
                 Task { @MainActor [weak self] in
                     guard let self, self.mode.isLiveDuplex else { return }
+                    self.capturedFrameCount = Int(seq)
                     self.micLevel = rms
                 }
             }
@@ -153,6 +172,17 @@ final class DuplexVoiceController: ObservableObject {
         audioEngine.onRouteChanged = { [weak self] aecActive in
             Task { @MainActor [weak self] in
                 self?.hardwareAECActive = aecActive
+            }
+        }
+        audioEngine.onTelemetry = { event, strategy, detail in
+            transport.sendControlText(
+                DuplexVoiceControlEvent.audioTelemetryJSON(event: event, strategy: strategy, detail: detail)
+            )
+        }
+        audioEngine.onCaptureFailed = { [weak self] reason in
+            Task { @MainActor [weak self] in
+                guard let self, self.mode.isLiveDuplex else { return }
+                self.activateFallback(reason)
             }
         }
     }
@@ -296,6 +326,7 @@ final class DuplexVoiceController: ObservableObject {
         bargeInSuppressUntil = nil
         micLevel = 0
         playbackLevel = 0
+        capturedFrameCount = 0
         isMuted = false
         assistantState = .listening
         activeDelegation = nil
