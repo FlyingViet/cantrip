@@ -6,12 +6,17 @@
 with your existing Cantrip Mac host. Instead of developer tabs, terminals, and build logs, it puts
 three things front and center:
 
-1. **Chat (first tab):** A calm 1:1 conversation with Cantrip Home that opens newly created Spaces inline.
+1. **Chat (first tab):** A calm 1:1 personal conversation with Familiar featuring live previews
+   (Agent Chrome live preview cards, streaming reasoning steps, folded progress notes, pinned
+   subagents, inline MCP Apps, Mac image previews, rich cards, and Space launch cards) and queued
+   messages (queue follow-ups while Familiar works, delivery mode override, Send now, Remove, and
+   Stop-to-pause / Resume).
 2. **For You / Today (Proactive Suggestions):** Timely, grounded proposals from the built-in opt-in
    **Proactive Scout** or any scheduled Home task, with one-tap actions, snooze, dismiss cooldowns,
-   and topic muting.
+   and topic muting—alongside pinned Spaces and live-preview native View thumbnails.
 3. **Spaces (Self-Built Interactive Mini-Apps):** Custom HTML/CSS/JS views your agent builds and
-   edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update.
+   edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update—plus
+   an adaptive grid of live-preview native Cantrip View thumbnails.
 
 ### iPhone Duo Adaptation & Space Auto-Scaling
 
@@ -38,7 +43,8 @@ boards) that run inside a hardened offline `WKWebView`.
 
 - **Strict offline CSP:** `default-src 'none'; connect-src 'none'; form-action 'none'` served from
   a per-Space `cantrip-space://` origin. Spaces cannot make external network requests or navigate
-  away.
+  away; explicit user taps on safe `http(s)`, `mailto:`, or `tel:` `<a href>` links open externally
+  in the OS browser or handler while keeping the Space sandboxed.
 - **Code edits are attended-only:** Only attended Home chat can create, edit, pin, or delete a
   Space's HTML/CSS/JS. Unattended background runs can only send `statePatch` updates to keep an
   existing Space's data fresh while you sleep.

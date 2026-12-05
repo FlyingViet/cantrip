@@ -228,6 +228,54 @@ enum CantripRichText {
         }
     }
 
+    private static let linkDetector: NSDataDetector? = try? NSDataDetector(
+        types: NSTextCheckingResult.CheckingType.link.rawValue
+    )
+
+    /// Plain web/mailto URLs safe to turn into clickable links (no credentials or exotic schemes).
+    static func safeAutoLinkURL(_ url: URL?) -> URL? {
+        guard let url, let scheme = url.scheme?.lowercased() else { return nil }
+        switch scheme {
+        case "http", "https":
+            guard let host = url.host, !host.isEmpty, url.user == nil, url.password == nil else { return nil }
+            return url
+        case "mailto":
+            guard !url.absoluteString.dropFirst("mailto:".count).isEmpty else { return nil }
+            return url
+        default:
+            return nil
+        }
+    }
+
+    /// Bare web/mailto links in plain text, in order (for user prompts, queued messages, and prose runs).
+    static func detectedWebLinks(in text: String) -> [(range: NSRange, url: URL)] {
+        guard text.contains("://") || text.localizedCaseInsensitiveContains("mailto:"),
+              let detector = linkDetector else { return [] }
+        let full = NSRange(location: 0, length: (text as NSString).length)
+        return detector.matches(in: text, options: [], range: full).compactMap { match in
+            guard let url = safeAutoLinkURL(match.url) else { return nil }
+            return (match.range, url)
+        }
+    }
+
+    /// Links permitted from Markdown runs: safe http(s) without embedded credentials, mailto/tel,
+    /// and Cantrip's own internal link schemes (tabs, previews, app deep links).
+    static func allowedMarkdownLink(_ url: URL?) -> URL? {
+        guard let url, let scheme = url.scheme?.lowercased() else { return nil }
+        if let safe = safeAutoLinkURL(url) { return safe }
+        switch scheme {
+        case "tel":
+            let body = String(url.absoluteString.dropFirst("tel:".count))
+            let allowed = CharacterSet(charactersIn: "0123456789+*#-,;() ")
+            return !body.isEmpty && body.unicodeScalars.allSatisfy(allowed.contains)
+                && body.contains(where: \.isNumber) ? url : nil
+        case "cantrip-tab", "cantrip-preview", "cantripagent", "cantripfamiliar":
+            return url
+        default:
+            return nil
+        }
+    }
+
     private static func blocks(_ markdown: String, style: Style) -> [Block]? {
         let color = style.secondary ? secondaryColor : labelColor
         let options = AttributedString.MarkdownParsingOptions(
@@ -250,8 +298,14 @@ enum CantripRichText {
                             && text.range(of: #"^<br\s*/?>$"#, options: [.regularExpression, .caseInsensitive]) != nil) {
                 text = inTable ? " " : "\u{2028}"
             }
-            block.content.append(NSAttributedString(string: text, attributes: inlineAttributes(
-                inline, link: run.link, block: block, style: style, color: color)))
+            let chunk = NSMutableAttributedString(string: text, attributes: inlineAttributes(
+                inline, link: allowedMarkdownLink(run.link), block: block, style: style, color: color))
+            if run.link == nil, !block.isCode, !inline.contains(.code) {
+                for detected in detectedWebLinks(in: text) {
+                    chunk.addAttribute(.link, value: detected.url, range: detected.range)
+                }
+            }
+            block.content.append(chunk)
         }
         return blocks
     }
@@ -843,6 +897,10 @@ struct CantripSelectableText: UIViewRepresentable {
         view.textContainerInset = .zero
         view.textContainer.lineFragmentPadding = 0
         view.dataDetectorTypes = []
+        view.linkTextAttributes = [
+            .foregroundColor: UIColor.link,
+            .underlineStyle: NSUnderlineStyle.single.rawValue,
+        ]
         view.delegate = context.coordinator
         view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         view.setContentHuggingPriority(.defaultLow, for: .horizontal)

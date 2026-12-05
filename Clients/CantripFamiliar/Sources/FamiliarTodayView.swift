@@ -38,6 +38,14 @@ struct FamiliarTodayView: View {
         .refreshable {
             await store.refreshAll(silent: false)
             await remote.refreshHomeViews()
+            await remote.refreshHomeViewThumbnails()
+        }
+        .task(id: remote.homeViews.map(\.id)) {
+            guard !remote.homeViews.isEmpty else { return }
+            while !Task.isCancelled {
+                await remote.refreshHomeViewThumbnails()
+                try? await Task.sleep(for: .seconds(5))
+            }
         }
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
         .sheet(item: $openedNativeView) { summary in
@@ -303,7 +311,7 @@ struct FamiliarTodayView: View {
         }
     }
 
-    // MARK: - Native Views (Cantrip Views hybrid)
+    // MARK: - Native Views (Cantrip Views hybrid with live thumbnail previews)
 
     private var nativeViewsSection: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -312,40 +320,45 @@ struct FamiliarTodayView: View {
                 .foregroundStyle(.white.opacity(0.88))
 
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     ForEach(remote.homeViews.prefix(8)) { view in
                         Button {
+                            guard CantripSwipeTaps.allowsTap() else { return }
                             openedNativeView = view
                         } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: view.symbol)
-                                    .font(.system(size: 15, weight: .semibold))
-                                    .foregroundStyle(.blue)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(view.name)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                        .lineLimit(1)
-                                    if let detail = view.detailLine {
-                                        Text(detail)
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                            .lineLimit(1)
-                                    }
-                                }
-                            }
-                            .padding(.horizontal, 13)
-                            .padding(.vertical, 10)
-                            .background(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .fill(Color.white.opacity(0.06))
-                                    .overlay(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
-                                    )
+                            CantripHomeViewThumbnail(
+                                view: view,
+                                detail: remote.homeViewThumbnails[view.id],
+                                remote: remote,
+                                height: 176
                             )
+                            .frame(width: displayTraits.isFolded ? 220 : 252)
                         }
                         .buttonStyle(.plain)
+                        .viewThumbnailAccessibility(view)
+                        .accessibilityAction(named: view.pinned ? "Unpin" : "Pin") {
+                            Task { _ = try? await remote.setHomeViewPinned(id: view.id, pinned: !view.pinned) }
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            Menu {
+                                Button {
+                                    Task { _ = try? await remote.setHomeViewPinned(id: view.id, pinned: !view.pinned) }
+                                } label: {
+                                    Label(view.pinned ? "Unpin" : "Pin", systemImage: view.pinned ? "pin.slash" : "pin")
+                                }
+                            } label: {
+                                Image(systemName: "ellipsis")
+                                    .font(.footnote.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 32, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .menuStyle(.button)
+                            .buttonStyle(.plain)
+                            .menuIndicator(.hidden)
+                            .padding(2)
+                            .accessibilityLabel("More for \(view.name)")
+                        }
                     }
                 }
             }
@@ -415,6 +428,40 @@ struct FamiliarTodayView: View {
     }
 }
 
+/// Turns inline markdown links and bare web/mailto URLs into clickable hyperlinks for Today cards.
+enum FamiliarLinkedText {
+    static func attributed(_ text: String) -> AttributedString {
+        let parsed = (try? AttributedString(
+            markdown: text,
+            options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+        )) ?? AttributedString(text)
+        var result = parsed
+
+        var offset = 0
+        for run in parsed.runs {
+            let slice = String(parsed[run.range].characters)
+            let length = slice.count
+            if run.link != nil {
+                let start = result.characters.index(result.startIndex, offsetBy: offset)
+                let end = result.characters.index(start, offsetBy: length)
+                result[start..<end].underlineStyle = .single
+            } else {
+                for item in CantripRichText.detectedWebLinks(in: slice) {
+                    guard let range = Range(item.range, in: slice) else { continue }
+                    let localStart = slice.distance(from: slice.startIndex, to: range.lowerBound)
+                    let localLength = slice.distance(from: range.lowerBound, to: range.upperBound)
+                    let start = result.characters.index(result.startIndex, offsetBy: offset + localStart)
+                    let end = result.characters.index(start, offsetBy: localLength)
+                    result[start..<end].link = item.url
+                    result[start..<end].underlineStyle = .single
+                }
+            }
+            offset += length
+        }
+        return result
+    }
+}
+
 // MARK: - Suggestion Card
 
 private struct FamiliarSuggestionCard: View {
@@ -465,9 +512,10 @@ private struct FamiliarSuggestionCard: View {
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(.white)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(suggestion.summary)
+                    Text(FamiliarLinkedText.attributed(suggestion.summary))
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.82))
+                        .tint(accentColor)
                         .fixedSize(horizontal: false, vertical: true)
                 }
 
@@ -505,9 +553,10 @@ private struct FamiliarSuggestionCard: View {
             }
 
             if let why = suggestion.whyNow, !why.isEmpty {
-                Text(why)
+                Text(FamiliarLinkedText.attributed(why))
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                    .tint(accentColor)
             }
 
             HStack(spacing: 10) {

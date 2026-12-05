@@ -453,6 +453,7 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.scrollView.bouncesZoom = false
         webView.navigationDelegate = context.coordinator
+        webView.uiDelegate = context.coordinator
         context.coordinator.schemeHandler = handler
         context.coordinator.loadedBundleRevision = detail.bundle.revision
         context.coordinator.loadedStateRevision = detail.stateRevision
@@ -491,7 +492,7 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         webView.configuration.userContentController.removeScriptMessageHandler(forName: "cantripSpace")
     }
 
-    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var parent: FamiliarSpaceWebView
         var schemeHandler: FamiliarSpaceSchemeHandler?
         var loadedBundleRevision: String = ""
@@ -510,14 +511,28 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            // Only allow loading the Space's own isolated origin; block all external navigations.
+            // Only allow loading the Space's own isolated origin inside the WebView;
+            // explicit user clicks on safe external links open in Safari/system handler.
             if let url = navigationAction.request.url,
                url.scheme == FamiliarSpaceKit.scheme,
                url.host == schemeHandler?.host {
                 decisionHandler(.allow)
-            } else {
-                decisionHandler(.cancel)
+                return
             }
+            if navigationAction.navigationType == .linkActivated,
+               let external = FamiliarSpaceKit.externalLinkURL(navigationAction.request.url) {
+                Task { @MainActor in FamiliarSpaceKit.openExternalLink(external) }
+            }
+            decisionHandler(.cancel)
+        }
+
+        func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+            if navigationAction.navigationType == .linkActivated,
+               let external = FamiliarSpaceKit.externalLinkURL(navigationAction.request.url) {
+                Task { @MainActor in FamiliarSpaceKit.openExternalLink(external) }
+            }
+            return nil
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
