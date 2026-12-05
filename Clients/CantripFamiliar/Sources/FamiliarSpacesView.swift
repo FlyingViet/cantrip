@@ -63,50 +63,8 @@ struct FamiliarSpacesView: View {
                             Text("Cantrip Native Views")
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.secondary)
-                            LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 152, maximum: 280), spacing: 10)],
-                                spacing: 10
-                            ) {
-                                ForEach(filteredViews) { view in
-                                    Button {
-                                        openedNativeView = view
-                                    } label: {
-                                        VStack(alignment: .leading, spacing: 8) {
-                                            HStack {
-                                                Image(systemName: view.symbol)
-                                                    .font(.system(size: 16, weight: .semibold))
-                                                    .foregroundStyle(.blue)
-                                                Spacer()
-                                                if view.isPrivate {
-                                                    Image(systemName: "lock.fill")
-                                                        .font(.caption2)
-                                                        .foregroundStyle(.secondary)
-                                                }
-                                            }
-                                            Text(view.name)
-                                                .font(.system(size: 15, weight: .semibold))
-                                                .foregroundStyle(.white)
-                                                .lineLimit(2)
-                                            if let detail = view.detailLine {
-                                                Text(detail)
-                                                    .font(.caption)
-                                                    .foregroundStyle(.secondary)
-                                                    .lineLimit(1)
-                                            }
-                                        }
-                                        .padding(14)
-                                        .frame(maxWidth: .infinity, minHeight: 104, alignment: .leading)
-                                        .background(
-                                            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                .fill(Color.white.opacity(0.055))
-                                                .overlay(
-                                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                                        .strokeBorder(Color.white.opacity(0.09), lineWidth: 1)
-                                                )
-                                        )
-                                    }
-                                    .buttonStyle(.plain)
-                                }
+                            CantripHomeViewGridView(views: filteredViews, remote: remote) { viewID in
+                                openedNativeView = remote.homeViews.first(where: { $0.id == viewID })
                             }
                         }
                     }
@@ -119,9 +77,15 @@ struct FamiliarSpacesView: View {
             .padding(.bottom, 28)
         }
         .scrollDismissesKeyboard(.interactively)
+        .task {
+            if remote.isConfigured && remote.homeViews.isEmpty {
+                await remote.refreshHomeViews()
+            }
+        }
         .refreshable {
             await store.refreshAll(silent: false)
             await remote.refreshHomeViews()
+            await remote.refreshHomeViewThumbnails()
         }
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
         .sheet(item: $openedNativeView) { summary in

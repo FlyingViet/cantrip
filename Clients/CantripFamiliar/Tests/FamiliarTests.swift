@@ -1,3 +1,5 @@
+import SwiftUI
+import UIKit
 import WebKit
 import XCTest
 @testable import Hermes
@@ -486,5 +488,369 @@ final class FamiliarTests: XCTestCase {
         XCTAssertTrue(model.isHomeSelected)
         XCTAssertEqual(model.selectedSessionID, homeID)
         XCTAssertEqual(model.selectedSession?.isCantripHome, true)
+    }
+
+    func testFamiliarChatPresentationLivePreviewAndQueueGating() {
+        let userMessage = CantripRemoteMessage(
+            id: "u1", role: "user", text: "Check flights", thinking: "", author: nil,
+            activities: [], apps: nil, subagents: nil
+        )
+        let olderBrowserReply = CantripRemoteMessage(
+            id: "a1", role: "assistant", text: "Checked earlier", thinking: "", author: nil,
+            activities: [CantripRemoteActivity(id: "act1", title: "Open site", toolName: "agent_chrome-navigate", state: "succeeded", browser: true)],
+            apps: nil, subagents: nil
+        )
+        let liveReply = CantripRemoteMessage(
+            id: "a2", role: "assistant", text: "", thinking: "", author: nil,
+            activities: [], apps: nil, subagents: nil
+        )
+        let messages = [userMessage, olderBrowserReply, liveReply]
+
+        // Only the newest assistant reply is live while streaming; older browser cards stay static.
+        XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(userMessage, in: messages, isStreaming: true))
+        XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(olderBrowserReply, in: messages, isStreaming: true))
+        XCTAssertTrue(FamiliarChatPresentation.isLiveMessage(liveReply, in: messages, isStreaming: true))
+        XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(liveReply, in: messages, isStreaming: false))
+
+        XCTAssertTrue(FamiliarChatPresentation.showsBrowserPreview(for: olderBrowserReply))
+        XCTAssertFalse(FamiliarChatPresentation.showsBrowserPreview(for: liveReply))
+        XCTAssertTrue(FamiliarChatPresentation.showsThinkingIndicator(for: liveReply, isLive: true))
+        XCTAssertFalse(FamiliarChatPresentation.showsThinkingIndicator(for: olderBrowserReply, isLive: true))
+
+        // Composer remains sendable while streaming so messages can be queued.
+        XCTAssertTrue(FamiliarChatPresentation.composerCanSend(
+            draft: "Also check hotels", isSending: false, isMutating: false, isConfigured: true, acceptsText: true
+        ))
+        XCTAssertFalse(FamiliarChatPresentation.composerCanSend(
+            draft: "   ", isSending: false, isMutating: false, isConfigured: true, acceptsText: true
+        ))
+        XCTAssertEqual(
+            FamiliarChatPresentation.sendButtonAccessibilityLabel(
+                isStreaming: true, deliveryMode: .auto, hasInputRequest: false
+            ),
+            "Queue message"
+        )
+        XCTAssertEqual(
+            FamiliarChatPresentation.sendButtonAccessibilityLabel(
+                isStreaming: true, deliveryMode: .auto, hasInputRequest: true
+            ),
+            "Send reply"
+        )
+        XCTAssertEqual(
+            FamiliarChatPresentation.sendButtonAccessibilityLabel(
+                isStreaming: true, deliveryMode: .interrupt, hasInputRequest: false
+            ),
+            "Send message"
+        )
+    }
+
+    func testFamiliarHeaderStatusSubtitleReflectsQueueAndPauseStates() throws {
+        func makeSession(streaming: Bool, queuedCount: Int, paused: Bool) throws -> CantripRemoteSession {
+            try JSONDecoder().decode(CantripRemoteSession.self, from: Data("""
+            {
+              "id": "\(CantripFamiliarIdentity.sessionID)",
+              "title": "Familiar",
+              "workdir": "/tmp",
+              "isStreaming": \(streaming),
+              "canResume": false,
+              "councilMode": false,
+              "queuedCount": \(queuedCount),
+              "queuePaused": \(paused),
+              "isFamiliar": true
+            }
+            """.utf8))
+        }
+
+        XCTAssertEqual(
+            FamiliarChatPresentation.headerStatusSubtitle(
+                session: try makeSession(streaming: true, queuedCount: 2, paused: false),
+                isConnected: true, serverName: "Mac mini"
+            ),
+            "Working · 2 queued"
+        )
+        XCTAssertEqual(
+            FamiliarChatPresentation.headerStatusSubtitle(
+                session: try makeSession(streaming: false, queuedCount: 2, paused: true),
+                isConnected: true, serverName: "Mac mini"
+            ),
+            "Queue paused · 2 waiting"
+        )
+        XCTAssertEqual(
+            FamiliarChatPresentation.headerStatusSubtitle(
+                session: try makeSession(streaming: true, queuedCount: 0, paused: false),
+                isConnected: true, serverName: "Mac mini"
+            ),
+            "Thinking…"
+        )
+        XCTAssertEqual(
+            FamiliarChatPresentation.headerStatusSubtitle(
+                session: try makeSession(streaming: false, queuedCount: 0, paused: false),
+                isConnected: true, serverName: "Mac mini"
+            ),
+            "Connected to Mac mini"
+        )
+        XCTAssertFalse(FamiliarChatPresentation.showsDeliveryPicker(
+            session: try makeSession(streaming: false, queuedCount: 0, paused: false),
+            deliveryMode: .auto
+        ))
+        XCTAssertTrue(FamiliarChatPresentation.showsDeliveryPicker(
+            session: try makeSession(streaming: true, queuedCount: 0, paused: false),
+            deliveryMode: .auto
+        ))
+        XCTAssertTrue(FamiliarChatPresentation.showsDeliveryPicker(
+            session: try makeSession(streaming: false, queuedCount: 1, paused: true),
+            deliveryMode: .auto
+        ))
+        XCTAssertTrue(FamiliarChatPresentation.showsDeliveryPicker(
+            session: try makeSession(streaming: false, queuedCount: 0, paused: false),
+            deliveryMode: .queue
+        ))
+    }
+
+    @MainActor
+    func testFamiliarViewsLayoutWithLivePreviewsAndQueuedMessagesAcrossPoses() throws {
+        let store = FamiliarStore()
+        let model = CantripRemoteModel()
+        let foldedTraits = ChatDisplayTraits(
+            hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false
+        )
+        let unfoldedTraits = ChatDisplayTraits(
+            hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true
+        )
+
+        let sizes: [(CGSize, ChatDisplayTraits)] = [
+            (CGSize(width: 393, height: 852), ChatDisplayTraits()),
+            (CGSize(width: 382, height: 678), foldedTraits),
+            (CGSize(width: 867, height: 669), unfoldedTraits),
+        ]
+        for (size, traits) in sizes {
+            let chat = UIHostingController(
+                rootView: FamiliarChatView(store: store, remote: model)
+                    .environment(\.chatDisplayTraits, traits)
+            )
+            let chatFit = chat.sizeThatFits(in: size)
+            XCTAssertGreaterThan(chatFit.height, 0)
+
+            let spaces = UIHostingController(
+                rootView: FamiliarSpacesView(store: store, remote: model)
+                    .environment(\.chatDisplayTraits, traits)
+            )
+            let spacesFit = spaces.sizeThatFits(in: size)
+            XCTAssertGreaterThan(spacesFit.height, 0)
+
+            let today = UIHostingController(
+                rootView: FamiliarTodayView(store: store, remote: model)
+                    .environment(\.chatDisplayTraits, traits)
+            )
+            let todayFit = today.sizeThatFits(in: size)
+            XCTAssertGreaterThan(todayFit.height, 0)
+        }
+    }
+
+    @MainActor
+    func testFamiliarQueuedMessagesAndLiveViewThumbnailsEndToEnd() async throws {
+        final class FamiliarLiveMockProto: URLProtocol {
+            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (Int, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                do {
+                    let (code, data) = try (Self.handler?(request) ?? (200, Data("{}".utf8)))
+                    let resp = HTTPURLResponse(
+                        url: request.url!, statusCode: code, httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            override func stopLoading() {}
+        }
+
+        let familiarID = CantripFamiliarIdentity.sessionID
+        let queuedOneID = "11111111-1111-4111-8111-111111111111"
+        let queuedTwoID = "22222222-2222-4222-8222-222222222222"
+        let viewID = "33333333-3333-4333-8333-333333333333"
+
+        final class ServerState: @unchecked Sendable {
+            var isStreaming = true
+            var queuePaused = false
+            var queued: [[String: Any]] = [
+                ["id": "11111111-1111-4111-8111-111111111111", "text": "Also check weather in Tokyo"]
+            ]
+            var fetchedViewThumbnails: [String] = []
+            var recordedPaths: [String] = []
+
+            func sessionObject(id: String) -> [String: Any] {
+                [
+                    "id": id,
+                    "title": "Familiar",
+                    "workdir": "/tmp",
+                    "isStreaming": isStreaming,
+                    "canResume": false,
+                    "councilMode": false,
+                    "queuedCount": queued.count,
+                    "queuePaused": queuePaused,
+                    "queued": queued,
+                    "supportsAutoDelivery": true,
+                    "supportsQueueRemoval": true,
+                    "supportsQueueSendNow": true,
+                    "supportsQueuePause": true,
+                    "supportsPagedHistory": true,
+                    "isFamiliar": true,
+                    "isCantripHome": false,
+                    "messages": [
+                        [
+                            "id": "m1",
+                            "role": "assistant",
+                            "text": "Checking airline fares now.",
+                            "thinking": "",
+                            "activities": [
+                                ["id": "b1", "title": "Open airline site", "toolName": "agent_chrome-navigate", "state": "running", "browser": true]
+                            ]
+                        ] as [String: Any]
+                    ]
+                ]
+            }
+        }
+
+        let state = ServerState()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [FamiliarLiveMockProto.self]
+        let urlSession = URLSession(configuration: cfg)
+        let model = CantripRemoteModel(urlSession: urlSession)
+
+        FamiliarLiveMockProto.handler = { req in
+            let method = req.httpMethod ?? "GET"
+            let path = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            state.recordedPaths.append("\(method) \(path)")
+
+            if path == "/api/v1/sessions" {
+                return (200, Data(#"{"sessions":[]}"#.utf8))
+            }
+            if path == "/api/v1/home/familiar" || (method == "GET" && path == "/api/v1/sessions/\(familiarID)") {
+                return (200, try JSONSerialization.data(withJSONObject: ["session": state.sessionObject(id: familiarID)]))
+            }
+            if method == "POST" && path == "/api/v1/sessions/\(familiarID)/messages" {
+                state.queued.append(["id": queuedTwoID, "text": "Check train times too"])
+                return (202, try JSONSerialization.data(withJSONObject: ["session": state.sessionObject(id: familiarID)]))
+            }
+            if method == "POST" && path == "/api/v1/sessions/\(familiarID)/queue/\(queuedOneID)/send" {
+                state.queued.removeAll { ($0["id"] as? String) == queuedOneID }
+                return (200, try JSONSerialization.data(withJSONObject: ["session": state.sessionObject(id: familiarID)]))
+            }
+            if method == "DELETE" && path == "/api/v1/sessions/\(familiarID)/queue/\(queuedTwoID)" {
+                state.queued.removeAll { ($0["id"] as? String) == queuedTwoID }
+                return (200, try JSONSerialization.data(withJSONObject: ["session": state.sessionObject(id: familiarID)]))
+            }
+            if method == "POST" && path == "/api/v1/sessions/\(familiarID)/cancel" {
+                state.isStreaming = false
+                state.queuePaused = !state.queued.isEmpty
+                return (200, try JSONSerialization.data(withJSONObject: ["session": state.sessionObject(id: familiarID)]))
+            }
+            if method == "POST" && path == "/api/v1/sessions/\(familiarID)/resumeQueue" {
+                state.queuePaused = false
+                state.isStreaming = true
+                return (200, try JSONSerialization.data(withJSONObject: ["session": state.sessionObject(id: familiarID)]))
+            }
+            if path == "/api/v1/home/views" {
+                return (200, Data("""
+                {
+                  "revision": "v1",
+                  "supportsActions": true,
+                  "views": [
+                    {
+                      "id": "\(viewID)",
+                      "name": "Bills Overview",
+                      "subtitle": "Monthly",
+                      "icon": "creditcard",
+                      "pinned": true,
+                      "private": false,
+                      "sources": ["records"],
+                      "refreshing": false,
+                      "problems": []
+                    }
+                  ]
+                }
+                """.utf8))
+            }
+            if path == "/api/v1/home/views/\(viewID)" {
+                state.fetchedViewThumbnails.append(viewID)
+                return (200, Data("""
+                {
+                  "view": {
+                    "id": "\(viewID)",
+                    "name": "Bills Overview",
+                    "subtitle": "Monthly",
+                    "icon": "creditcard",
+                    "pinned": true,
+                    "private": false,
+                    "sources": ["records"],
+                    "refreshing": false,
+                    "problems": []
+                  },
+                  "card": {
+                    "id": "card-bills",
+                    "blocks": [
+                      { "type": "stat", "value": "$420", "label": "Due this week" }
+                    ]
+                  },
+                  "refreshAfter": 30
+                }
+                """.utf8))
+            }
+            return (200, Data("{}".utf8))
+        }
+
+        addTeardownBlock { @MainActor in
+            model.setAppActive(false)
+            model.clearConfiguration()
+            urlSession.invalidateAndCancel()
+            FamiliarLiveMockProto.handler = nil
+        }
+
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "tok", tailscaleOnly: true)
+        XCTAssertTrue(configured)
+        await model.selectFamiliar()
+
+        XCTAssertTrue(model.isFamiliarSelected)
+        XCTAssertEqual(model.selectedSession?.queuedCount, 1)
+        XCTAssertTrue(model.selectedSession?.transcript.first?.activities.first?.browser == true)
+
+        // Queue a second message while Familiar is actively streaming.
+        let queued = await model.send("Check train times too", mode: .auto, sessionID: familiarID)
+        XCTAssertTrue(queued)
+        XCTAssertEqual(model.selectedSession?.queuedCount, 2)
+
+        // Stop pauses the queue, and Resume starts it again.
+        let stopped = await model.stop(sessionID: familiarID)
+        XCTAssertTrue(stopped)
+        XCTAssertEqual(model.selectedSession?.queuePaused, true)
+        XCTAssertEqual(model.selectedSession?.queuedCount, 2)
+
+        let resumed = await model.resumeQueue(sessionID: familiarID)
+        XCTAssertTrue(resumed)
+        XCTAssertEqual(model.selectedSession?.queuePaused, false)
+
+        // Send now and Remove operate directly on Familiar's queued messages.
+        let sentNow = await model.sendQueuedPromptNow(queuedOneID, sessionID: familiarID)
+        XCTAssertTrue(sentNow)
+        XCTAssertEqual(model.selectedSession?.queuedCount, 1)
+
+        let removed = await model.removeQueuedPrompt(queuedTwoID, sessionID: familiarID)
+        XCTAssertTrue(removed)
+        XCTAssertEqual(model.selectedSession?.queuedCount, 0)
+
+        // Live View thumbnail previews load while Familiar is selected (previously gated on isHomeSelected).
+        await model.refreshHomeViews()
+        XCTAssertTrue(model.homeViewsSupported)
+        XCTAssertEqual(model.homeViews.map(\.id), [viewID])
+
+        await model.refreshHomeViewThumbnails()
+        XCTAssertEqual(state.fetchedViewThumbnails, [viewID])
+        XCTAssertEqual(model.homeViewThumbnails[viewID]?.card.blocks.first?.value, "$420")
     }
 }

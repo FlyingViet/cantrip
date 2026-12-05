@@ -1,8 +1,86 @@
-import MarkdownUI
 import SwiftUI
 
-/// Calm 1:1 personal agent conversation connected to Cantrip Home—free of dev tabs, terminals,
-/// or worktrees—with inline rich Cards and one-tap Space launch cards whenever Familiar builds a Space.
+/// Pure presentation rules shared between FamiliarChatView and unit tests.
+enum FamiliarChatPresentation {
+    /// True only for the newest assistant reply while the session is actively streaming.
+    static func isLiveMessage(
+        _ message: CantripRemoteMessage,
+        in messages: [CantripRemoteMessage],
+        isStreaming: Bool
+    ) -> Bool {
+        guard isStreaming, message.role == "assistant" else { return false }
+        return messages.last(where: { $0.role == "assistant" })?.id == message.id
+    }
+
+    /// True when the reply called the Mac's agent-only Chrome (`activity.browser`).
+    static func showsBrowserPreview(for message: CantripRemoteMessage) -> Bool {
+        message.role == "assistant" && message.activities.contains(where: { $0.browser == true })
+    }
+
+    /// True while a live reply has not yet produced text, reasoning, apps, finished subagents, or a browser preview.
+    static func showsThinkingIndicator(for message: CantripRemoteMessage, isLive: Bool) -> Bool {
+        guard isLive else { return false }
+        let hasText = !message.presentedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let hasReasoning = !CantripReasoningFormat.steps(for: message, thinking: message.thinking).isEmpty
+        let hasApps = !(message.apps ?? []).isEmpty
+        let hasFinishedSubagents = (message.subagents ?? []).contains(where: { !$0.status.isLive })
+        let hasBrowser = showsBrowserPreview(for: message)
+        return !hasText && !hasReasoning && !hasApps && !hasFinishedSubagents && !hasBrowser
+    }
+
+    /// Sending remains enabled while streaming so follow-up messages queue cleanly on the Mac.
+    static func composerCanSend(
+        draft: String,
+        isSending: Bool,
+        isMutating: Bool,
+        isConfigured: Bool,
+        acceptsText: Bool
+    ) -> Bool {
+        !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && !isSending && !isMutating && isConfigured && acceptsText
+    }
+
+    static func sendButtonAccessibilityLabel(
+        isStreaming: Bool,
+        deliveryMode: CantripDeliveryMode,
+        hasInputRequest: Bool
+    ) -> String {
+        if deliveryMode == .auto && hasInputRequest { return "Send reply" }
+        if isStreaming && (deliveryMode == .auto || deliveryMode == .queue) { return "Queue message" }
+        return "Send message"
+    }
+
+    /// Shows the delivery override picker while Familiar is working, has queued work, or has a manual override set.
+    static func showsDeliveryPicker(
+        session: CantripRemoteSession?,
+        deliveryMode: CantripDeliveryMode
+    ) -> Bool {
+        guard let session else { return false }
+        return session.isStreaming || session.queuedCount > 0 || deliveryMode != .auto
+    }
+
+    static func headerStatusSubtitle(
+        session: CantripRemoteSession?,
+        isConnected: Bool,
+        serverName: String?
+    ) -> String {
+        let queued = session?.queuedCount ?? 0
+        if session?.queuePaused == true, queued > 0 {
+            return "Queue paused · \(queued) waiting"
+        }
+        if session?.isStreaming == true {
+            return queued > 0 ? "Working · \(queued) queued" : "Thinking…"
+        }
+        if queued > 0 {
+            return "\(queued) queued"
+        }
+        return isConnected ? "Connected to \(serverName ?? "Mac")" : "Offline"
+    }
+}
+
+/// Calm 1:1 personal agent conversation connected to Familiar on your Mac—free of dev tabs,
+/// terminals, or worktrees—with live browser/reasoning/work/image previews, queued messages,
+/// rich cards, and one-tap Space launch cards.
 struct FamiliarChatView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
@@ -10,20 +88,193 @@ struct FamiliarChatView: View {
 
     @State private var draft = ""
     @State private var isSending = false
+    @State private var deliveryMode: CantripDeliveryMode = .auto
+    @State private var showQueue = false
+    @State private var chatAvailableHeight: CGFloat = 600
     @FocusState private var composerFocused: Bool
 
     private var messages: [CantripRemoteMessage] {
-        remote.selectedSession?.messages ?? []
+        remote.selectedSession?.transcript ?? []
     }
 
     private var isStreaming: Bool {
         remote.selectedSession?.isStreaming == true
     }
 
+    private var composerAcceptsText: Bool {
+        CantripInputComposer.acceptsText(for: remote.chatInputRequest, mode: deliveryMode)
+    }
+
+    private var canSend: Bool {
+        FamiliarChatPresentation.composerCanSend(
+            draft: draft,
+            isSending: isSending,
+            isMutating: remote.isMutating,
+            isConfigured: remote.isConfigured,
+            acceptsText: composerAcceptsText
+        )
+    }
+
+    private var combinedSpaces: [CantripSpaceSummary] {
+        var seen = Set(store.spaces.map(\.id))
+        var result = store.spaces
+        for space in remote.homeSpaces where seen.insert(space.id).inserted {
+            result.append(space)
+        }
+        return result
+    }
+
+    private var idleStatusText: String? {
+        guard let session = remote.selectedSession, !session.isStreaming,
+              let status = session.status, !status.isEmpty else { return nil }
+        return status
+    }
+
+    private var hasNoticeBanner: Bool {
+        !(remote.detailError ?? remote.errorMessage ?? "").isEmpty
+            || !(remote.selectedSession?.deliveryStatus ?? "").isEmpty
+            || idleStatusText != nil
+    }
+
+    private var liveActivityScrollKey: String {
+        guard let last = messages.last else { return "" }
+        let browser = FamiliarChatPresentation.showsBrowserPreview(for: last) ? 1 : 0
+        return "\(last.id):\(last.text.count):\(last.activities.count):\(last.reasoning?.count ?? 0):\(last.cards?.count ?? 0):\(browser)"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             headerBar
             Divider().overlay(Color.white.opacity(0.08))
+            if hasNoticeBanner {
+                noticeBanner
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            transcript
+            CantripPinnedSubagents(
+                remote: remote,
+                sessionID: remote.selectedSessionID,
+                subagents: CantripPinnedSubagents.liveForeground(in: messages),
+                maxHeight: max(120, chatAvailableHeight * 0.35),
+                compact: displayTraits.isFolded
+            )
+            Divider().overlay(Color.white.opacity(0.08))
+            inputArea
+        }
+        .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { chatAvailableHeight = $0 }
+        .sheet(isPresented: $showQueue) {
+            if let sessionID = remote.selectedSessionID {
+                CantripQueueView(remote: remote, sessionID: sessionID)
+                    .preferredColorScheme(.dark)
+            }
+        }
+        .onAppear {
+            consumePendingPrompt()
+            Task {
+                if remote.isConfigured && !remote.isFamiliarSelected {
+                    await remote.selectFamiliar()
+                }
+            }
+        }
+        .onChange(of: store.pendingChatPrompt) { _, _ in
+            consumePendingPrompt()
+        }
+        .onChange(of: remote.selectedSessionID) { _, _ in
+            deliveryMode = .auto
+            showQueue = false
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "sparkles")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                .frame(width: 34, height: 34)
+                .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Familiar")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(.white)
+                Text(FamiliarChatPresentation.headerStatusSubtitle(
+                    session: remote.selectedSession,
+                    isConnected: remote.isConnected,
+                    serverName: remote.servers.selected?.name
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+            }
+
+            Spacer(minLength: 4)
+
+            if FamiliarChatPresentation.showsDeliveryPicker(
+                session: remote.selectedSession,
+                deliveryMode: deliveryMode
+            ) {
+                CantripDeliveryPicker(deliveryMode: $deliveryMode, compact: true)
+                    .disabled(isSending || remote.isMutating)
+            }
+
+            if !displayTraits.hasDuoBar {
+                Button {
+                    store.showingVoiceMode = true
+                } label: {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityLabel("Start live voice mode")
+                .accessibilityIdentifier("familiar.chat.voice")
+
+                Button {
+                    store.showingNewSpaceSheet = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Create a Space")
+
+                Button {
+                    store.showingSettings = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Settings")
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
+    }
+
+    private var noticeBanner: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let status = idleStatusText {
+                Text(status)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let deliveryStatus = remote.selectedSession?.deliveryStatus, !deliveryStatus.isEmpty {
+                Text(deliveryStatus)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .accessibilityIdentifier("familiar.chat.deliveryStatus")
+            }
             if let err = remote.detailError ?? remote.errorMessage, !err.isEmpty {
                 HStack(spacing: 8) {
                     Image(systemName: "exclamationmark.triangle.fill")
@@ -43,99 +294,35 @@ struct FamiliarChatView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
                 }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Color.orange.opacity(0.14))
-            }
-            transcript
-            Divider().overlay(Color.white.opacity(0.08))
-            composer
-        }
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
-        .onAppear {
-            consumePendingPrompt()
-            Task {
-                if remote.isConfigured && !remote.isFamiliarSelected {
-                    await remote.selectFamiliar()
-                }
             }
         }
-        .onChange(of: store.pendingChatPrompt) { _, _ in
-            consumePendingPrompt()
-        }
-    }
-
-    private var headerBar: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                .frame(width: 34, height: 34)
-                .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Familiar")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(.white)
-                Text(isStreaming ? "Thinking…" : (remote.isConnected ? "Connected to \(remote.servers.selected?.name ?? "Mac")" : "Offline"))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-
-            Spacer()
-
-            if !displayTraits.hasDuoBar {
-                Button {
-                    store.showingVoiceMode = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .disabled(!remote.isConfigured)
-                .accessibilityLabel("Start live voice mode")
-                .accessibilityIdentifier("familiar.chat.voice")
-
-                Button {
-                    store.showingNewSpaceSheet = true
-                } label: {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .accessibilityLabel("Create a Space")
-
-                Button {
-                    store.showingSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 36, height: 36)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .accessibilityLabel("Settings")
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(
+            (remote.detailError ?? remote.errorMessage)?.isEmpty == false
+                ? Color.orange.opacity(0.14)
+                : Color.white.opacity(0.04)
+        )
     }
 
     private var transcript: some View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
+                    if remote.selectedSession?.hasOlderMessages == true {
+                        olderMessagesRow
+                    }
                     if messages.isEmpty {
                         chatEmptyState
                     } else {
                         ForEach(messages) { message in
                             FamiliarMessageRow(
                                 message: message,
-                                spaces: store.spaces,
+                                sessionID: remote.selectedSessionID,
+                                isLive: FamiliarChatPresentation.isLiveMessage(
+                                    message, in: messages, isStreaming: isStreaming
+                                ),
+                                spaces: combinedSpaces,
                                 remote: remote,
                                 onOpenSpace: { id in store.openSpace(id: id) }
                             )
@@ -149,6 +336,7 @@ struct FamiliarChatView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
             }
+            .environment(\.cantripStepDetails, remote.stepDetailsLoader)
             .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
@@ -156,9 +344,28 @@ struct FamiliarChatView: View {
                 }
                 Task { await store.refreshAll(silent: true) }
             }
-            .onChange(of: messages.last?.text) { _, _ in
+            .onChange(of: liveActivityScrollKey) { _, _ in
                 proxy.scrollTo("chat-bottom", anchor: .bottom)
             }
+        }
+    }
+
+    private var olderMessagesRow: some View {
+        HStack {
+            Spacer()
+            if remote.isLoadingHistory {
+                ProgressView()
+                    .controlSize(.small)
+                    .padding(.vertical, 6)
+            } else {
+                Button("Load earlier messages") {
+                    Task { await remote.loadOlderMessages() }
+                }
+                .font(.caption.weight(.medium))
+                .foregroundStyle(.secondary)
+                .padding(.vertical, 6)
+            }
+            Spacer()
         }
     }
 
@@ -180,30 +387,94 @@ struct FamiliarChatView: View {
         .padding(.top, 56)
     }
 
-    private var composer: some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            TextField("Message Familiar…", text: $draft, axis: .vertical)
-                .lineLimit(1...6)
-                .focused($composerFocused)
-                .textFieldStyle(.plain)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-                .foregroundStyle(.white)
-                .accessibilityIdentifier("familiar.chat.composer")
+    private var inputArea: some View {
+        VStack(spacing: 8) {
+            if let session = remote.selectedSession,
+               session.id == remote.selectedSessionID,
+               session.queuedCount > 0 {
+                queueButton(session)
+            }
+            CantripInputComposer(
+                model: remote,
+                deliveryMode: deliveryMode,
+                maxHeight: min(320, max(72, chatAvailableHeight * 0.45)),
+                busy: isSending || remote.isMutating
+            )
+            composerRow
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(Color(red: 0.07, green: 0.078, blue: 0.115))
+    }
 
-            if isStreaming {
-                Button {
-                    guard let id = remote.selectedSessionID else { return }
-                    Task { _ = await remote.stop(sessionID: id) }
-                } label: {
-                    Image(systemName: "stop.fill")
-                        .font(.system(size: 14, weight: .bold))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Color.red.opacity(0.85), in: Circle())
-                }
-                .accessibilityLabel("Stop response")
+    private func queueButton(_ session: CantripRemoteSession) -> some View {
+        let nextID = session.queued?.first?.id
+        return CantripQueueButton(
+            session: session,
+            sendNow: nextID.map { id in { sendQueuedPromptNow(id, sessionID: session.id) } },
+            resume: queueResume(for: session),
+            isSendingNow: remote.sendingQueuedPromptID != nil && remote.sendingQueuedPromptID == nextID,
+            canSendNow: remote.isConnected && !remote.isMutating,
+            compact: displayTraits.isFolded
+        ) {
+            composerFocused = false
+            showQueue = true
+        }
+        .accessibilityIdentifier("familiar.chat.queue")
+    }
+
+    private func queueResume(for session: CantripRemoteSession) -> (() -> Void)? {
+        guard session.queuePaused == true else { return nil }
+        let id = session.id
+        return { Task { _ = await remote.resumeQueue(sessionID: id) } }
+    }
+
+    private func sendQueuedPromptNow(_ id: String, sessionID: String) {
+        Task {
+            let sent = await remote.sendQueuedPromptNow(id, sessionID: sessionID)
+            if !sent, let error = remote.errorMessage {
+                store.showToast(error)
+            }
+        }
+    }
+
+    private var composerRow: some View {
+        HStack(alignment: .bottom, spacing: 8) {
+            TextField(
+                CantripInputComposer.placeholder(
+                    for: remote.chatInputRequest,
+                    mode: deliveryMode,
+                    recipient: "Familiar"
+                ),
+                text: $draft,
+                axis: .vertical
+            )
+            .lineLimit(1...6)
+            .focused($composerFocused)
+            .textFieldStyle(.plain)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .foregroundStyle(.white)
+            .disabled(!composerAcceptsText || isSending || !remote.isConfigured)
+            .onSubmit { submitDraft() }
+            .accessibilityIdentifier("familiar.chat.composer")
+
+            CantripStopButton(
+                session: remote.selectedSession,
+                isConnected: remote.isConnected,
+                isMutating: remote.isMutating,
+                isStopping: remote.stoppingSessionID != nil
+                    && remote.stoppingSessionID == remote.selectedSessionID,
+                iconOnly: true,
+                onStop: { id in Task { _ = await remote.stop(sessionID: id) } }
+            )
+            .disabled(isSending)
+
+            if isSending {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 40, height: 40)
             } else {
                 Button {
                     submitDraft()
@@ -213,20 +484,21 @@ struct FamiliarChatView: View {
                         .foregroundStyle(.black)
                         .frame(width: 40, height: 40)
                         .background(
-                            draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                ? Color.white.opacity(0.18)
-                                : Color(red: 0.96, green: 0.76, blue: 0.42),
+                            canSend
+                                ? Color(red: 0.96, green: 0.76, blue: 0.42)
+                                : Color.white.opacity(0.18),
                             in: Circle()
                         )
                 }
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending || !remote.isConfigured)
-                .accessibilityLabel("Send message")
+                .disabled(!canSend)
+                .accessibilityLabel(FamiliarChatPresentation.sendButtonAccessibilityLabel(
+                    isStreaming: isStreaming,
+                    deliveryMode: deliveryMode,
+                    hasInputRequest: remote.chatInputRequest != nil
+                ))
                 .accessibilityIdentifier("familiar.chat.send")
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        .background(Color(red: 0.07, green: 0.078, blue: 0.115))
         .familiarKeepKeyboardOnTap()
     }
 
@@ -245,6 +517,7 @@ struct FamiliarChatView: View {
     private func submitDraft() {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending else { return }
+        let mode = deliveryMode
         draft = ""
         isSending = true
         Task {
@@ -253,12 +526,13 @@ struct FamiliarChatView: View {
                 await remote.selectFamiliar()
             }
             let targetID = remote.selectedSession?.id ?? remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
-            let sent = await remote.send(text, mode: .auto, sessionID: targetID)
+            let sent = await remote.send(text, mode: mode, sessionID: targetID)
             if !sent {
                 if draft.isEmpty { draft = text }
                 store.showToast(remote.errorMessage ?? remote.detailError ?? "Couldn't send message")
                 return
             }
+            deliveryMode = .auto
             await store.refreshAll(silent: true)
         }
     }
@@ -266,83 +540,196 @@ struct FamiliarChatView: View {
 
 private struct FamiliarMessageRow: View {
     let message: CantripRemoteMessage
+    let sessionID: String?
+    let isLive: Bool
     let spaces: [CantripSpaceSummary]
     @ObservedObject var remote: CantripRemoteModel
     let onOpenSpace: (String) -> Void
 
     private var isUser: Bool { message.role == "user" }
 
-    /// Detects Cantrip's Space confirmation lines ("Space ready: **Name**" / "Space updated: **Name**")
-    /// and matches them to a live Space so the user gets a one-tap Launch button inline in Chat.
+    private var sessionImages: [ChatMessageImage] {
+        guard let images = message.images, !images.isEmpty else { return [] }
+        guard let sessionID else { return images }
+        return images.map { $0.inSession(sessionID) }
+    }
+
+    private var cantripReasoning: [CantripRemoteReasoningStep] {
+        guard !isUser else { return [] }
+        return CantripReasoningFormat.steps(for: message, thinking: message.thinking)
+    }
+
+    private var reasoningLoader: (() async throws -> [CantripRemoteReasoningStep])? {
+        guard message.reasoningBytes != nil, let sessionID else { return nil }
+        let live = isLive
+        let messageID = message.id
+        let remote = remote
+        return { try await remote.reasoningSteps(sessionID: sessionID, messageID: messageID, live: live) }
+    }
+
+    private var finishedSubagents: [CantripRemoteSubagent] {
+        guard !isUser else { return [] }
+        return (message.subagents ?? []).filter { !$0.status.isLive }
+    }
+
     private var mentionedSpaces: [CantripSpaceSummary] {
         guard !isUser else { return [] }
-        let lower = message.text.lowercased()
-        guard lower.contains("space ready:") || lower.contains("space updated:") else { return [] }
-        return spaces.filter { space in
-            message.text.localizedCaseInsensitiveContains("**\(space.name)**")
-        }
+        return CantripSpaceSummary.mentioned(in: message.text, spaces: spaces)
+    }
+
+    private var resolvedCards: [CantripCard] {
+        guard !isUser, message.isLocalPrivate != true else { return [] }
+        return CantripCard.forReply(
+            cards: message.cards,
+            weather: message.weatherCard,
+            places: message.placeCard,
+            links: message.linkPreviews
+        )
     }
 
     var body: some View {
-        VStack(alignment: isUser ? .trailing : .leading, spacing: 8) {
-            if isUser {
-                Text(message.text)
-                    .font(.system(size: 15))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(red: 0.24, green: 0.34, blue: 0.62), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-                    .frame(maxWidth: 540, alignment: .trailing)
-            } else {
-                VStack(alignment: .leading, spacing: 10) {
-                    if !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        Markdown(message.text)
-                            .markdownTextStyle {
-                                ForegroundColor(.white.opacity(0.93))
-                                FontSize(15)
-                            }
-                            .textSelection(.enabled)
-                    }
+        if message.isFreshStart {
+            CantripFreshStartDivider(text: message.text)
+        } else if isUser {
+            userBubble
+        } else {
+            assistantBody
+        }
+    }
 
-                    ForEach(mentionedSpaces) { space in
-                        Button {
-                            onOpenSpace(space.id)
-                        } label: {
-                            HStack(spacing: 10) {
-                                Image(systemName: space.symbol)
-                                    .font(.system(size: 16, weight: .semibold))
-                                    .foregroundStyle(Color(hex: space.accent) ?? .accentColor)
-                                    .frame(width: 34, height: 34)
-                                    .background((Color(hex: space.accent) ?? .accentColor).opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("Open \(space.name)")
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.white)
-                                    Text("Launch interactive Space")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Image(systemName: "arrow.up.forward.app")
-                                    .foregroundStyle(.secondary)
-                            }
-                            .padding(12)
-                            .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                    }
-
-                    if let cards = message.cards, !cards.isEmpty {
-                        CantripCardStack(cards: cards, remote: remote)
-                    }
+    private var userBubble: some View {
+        VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .leading, spacing: 8) {
+                if !message.presentedText.isEmpty {
+                    PromptTextView(text: message.presentedText, mentionStyle: .onAccent)
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                ChatImageGallery(images: sessionImages, remote: remote)
+            }
+            .font(.system(size: 15))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(red: 0.24, green: 0.34, blue: 0.62), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .frame(maxWidth: 540, alignment: .trailing)
+
+            if let privacy = message.privacy, privacy.isVisible {
+                CantripPrivacyBadgeView(badge: privacy)
+                    .padding(.leading, 40)
+                    .padding(.trailing, 6)
             }
         }
-        .frame(maxWidth: .infinity, alignment: isUser ? .trailing : .leading)
+        .frame(maxWidth: .infinity, alignment: .trailing)
+    }
+
+    private var assistantBody: some View {
+        let fold = message.isLocalPrivate == true
+            ? nil
+            : CantripWorkFold.make(text: message.presentedText, work: message.work, streaming: isLive)
+        let placed = CantripReplyBlocks.placed(finishedSubagents)
+        let apps = message.apps ?? []
+
+        return VStack(alignment: .leading, spacing: 10) {
+            if !cantripReasoning.isEmpty {
+                CantripReasoningSteps(steps: cantripReasoning, streaming: isLive, load: reasoningLoader)
+            }
+
+            if !apps.isEmpty {
+                CantripMCPAppStack(remote: remote, sessionID: sessionID, apps: apps)
+            }
+
+            if FamiliarChatPresentation.showsBrowserPreview(for: message) {
+                CantripBrowserPreviewCard(remote: remote, live: isLive)
+            }
+
+            if let fold {
+                let split = fold.place(placed)
+                CantripWorkNotes(fold: fold) {
+                    replyParts(fold.notes, placed: split.notes, size: .small)
+                }
+                replyParts(fold.answer, placed: split.answer)
+            } else {
+                replyParts(message.presentedText, placed: placed)
+            }
+
+            if !mentionedSpaces.isEmpty {
+                spaceLaunchCards
+            }
+
+            if !resolvedCards.isEmpty {
+                CantripCardStack(cards: resolvedCards, remote: remote)
+            }
+
+            if FamiliarChatPresentation.showsThinkingIndicator(for: message, isLive: isLive) {
+                ThinkingView(size: 22, color: .gray)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder
+    private func replyParts(
+        _ text: String,
+        placed: [(block: Int, subagents: [CantripRemoteSubagent])],
+        size: CantripRichText.Size = .body
+    ) -> some View {
+        let parts = CantripReplyBlocks.split(text, before: placed.map(\.block))
+        let local = message.isLocalPrivate == true
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                if index > 0 {
+                    CantripSubagentStack(
+                        remote: remote,
+                        sessionID: sessionID,
+                        subagents: placed[index - 1].subagents
+                    )
+                }
+                if !part.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ChatAssistantText(
+                        text: part,
+                        images: local ? [] : sessionImages,
+                        remote: remote,
+                        size: size,
+                        secondary: size == .small,
+                        loadsImages: !local
+                    )
+                }
+            }
+        }
+    }
+
+    private var spaceLaunchCards: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(mentionedSpaces) { space in
+                Button {
+                    onOpenSpace(space.id)
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: space.symbol)
+                            .font(.system(size: 16, weight: .semibold))
+                            .foregroundStyle(Color(hex: space.accent) ?? .accentColor)
+                            .frame(width: 34, height: 34)
+                            .background((Color(hex: space.accent) ?? .accentColor).opacity(0.18), in: RoundedRectangle(cornerRadius: 9))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Open \(space.name)")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.white)
+                            Text("Launch interactive Space")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "arrow.up.forward.app")
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(12)
+                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
     }
 }

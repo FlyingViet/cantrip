@@ -6,12 +6,17 @@
 with your existing Cantrip Mac host. Instead of developer tabs, terminals, and build logs, it puts
 three things front and center:
 
-1. **Chat (first tab):** A calm 1:1 conversation with Cantrip Home that opens newly created Spaces inline.
+1. **Chat (first tab):** A calm 1:1 personal conversation with Familiar featuring live previews
+   (Agent Chrome live preview cards, streaming reasoning steps, folded progress notes, pinned
+   subagents, inline MCP Apps, Mac image previews, rich cards, and Space launch cards) and queued
+   messages (queue follow-ups while Familiar works, delivery mode override, Send now, Remove, and
+   Stop-to-pause / Resume).
 2. **For You / Today (Proactive Suggestions):** Timely, grounded proposals from the built-in opt-in
    **Proactive Scout** or any scheduled Home task, with one-tap actions, snooze, dismiss cooldowns,
-   and topic muting.
+   and topic muting—alongside pinned Spaces and live-preview native View thumbnails.
 3. **Spaces (Self-Built Interactive Mini-Apps):** Custom HTML/CSS/JS views your agent builds and
-   edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update.
+   edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update—plus
+   an adaptive grid of live-preview native Cantrip View thumbnails.
 
 ### iPhone Duo Adaptation & Space Auto-Scaling
 

@@ -4908,6 +4908,7 @@ final class CantripRemoteModel: ObservableObject {
         do {
             let snapshot = try await performHistoryRead { try await $0.homeViews(ifChangedFrom: revision) }
             guard isHomeSelected || isFamiliarSelected else { return }
+            if !homeViewsSupported { homeViewsSupported = true }
             confirmSaved(CantripSavedCopy.Part.views)
             if homeViewsError != nil { homeViewsError = nil }
             guard let snapshot else { return }
@@ -4916,6 +4917,12 @@ final class CantripRemoteModel: ObservableObject {
             homeViewsFetched = (snapshot.revision, ordered)
         } catch is CancellationError {
             return
+        } catch CantripRemoteError.http(404, _) {
+            guard isHomeSelected || isFamiliarSelected else { return }
+            homeViewsSupported = false
+            homeViews = []
+            homeViewsFetched = nil
+            homeViewsError = nil
         } catch {
             guard isHomeSelected || isFamiliarSelected else { return }
             let message = error.localizedDescription
@@ -5070,7 +5077,8 @@ final class CantripRemoteModel: ObservableObject {
     /// Fetches the resolved card of each listed view whose thumbnail is missing or out of date,
     /// two at a time. Only reads (`GET …/views/<id>`); never asks the Mac to refresh a view.
     func refreshHomeViewThumbnails() async {
-        guard isHomeSelected, isConfigured, homeViewsSupported, !homeViewThumbnailsInFlight else { return }
+        guard (isHomeSelected || isFamiliarSelected), isConfigured,
+              (homeViewsSupported || isFamiliarSelected), !homeViewThumbnailsInFlight else { return }
         homeViewThumbnailsInFlight = true
         defer { homeViewThumbnailsInFlight = false }
         let listed = Set(homeViews.map(\.id))
@@ -5082,7 +5090,7 @@ final class CantripRemoteModel: ObservableObject {
             Self.thumbnailNeedsFetch($0, cached: homeViewThumbnails[$0.id], fetchedAt: homeViewThumbnailsFetchedAt[$0.id])
         }
         for pair in stride(from: 0, to: due.count, by: 2) {
-            guard !Task.isCancelled, isHomeSelected else { return }
+            guard !Task.isCancelled, (isHomeSelected || isFamiliarSelected) else { return }
             let ids = due[pair..<Swift.min(pair + 2, due.count)].map(\.id)
             await withTaskGroup(of: CantripHomeViewDetail?.self) { group in
                 for id in ids {
