@@ -31,7 +31,20 @@ struct CouncilMember: Codable, Equatable, Identifiable {
 /// UserDefaults-backed settings.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
-    private let d = UserDefaults.standard
+    private static let isXCTestHost: Bool = {
+        Bundle.main.bundleIdentifier == "com.apple.dt.xctest.tool"
+            && NSClassFromString("XCTestCase") != nil
+    }()
+    private let d: UserDefaults = {
+        if AppSettings.isXCTestHost {
+            let name = "cantrip-xctest-\(ProcessInfo.processInfo.processIdentifier)"
+            if let suite = UserDefaults(suiteName: name) {
+                suite.removePersistentDomain(forName: name)
+                return suite
+            }
+        }
+        return UserDefaults.standard
+    }()
     private let launchAtLoginBundlePathKey = "launchAtLoginBundlePath"
     @Published private(set) var launchAtLoginError: String?
     @Published private(set) var remoteControlError: String?
@@ -1223,7 +1236,8 @@ final class AppSettings: ObservableObject {
     }
 
     private init() {
-        if let problem = Self.borrowedIdentityProblem(bundleIdentifier: Bundle.main.bundleIdentifier,
+        if !Self.isXCTestHost,
+           let problem = Self.borrowedIdentityProblem(bundleIdentifier: Bundle.main.bundleIdentifier,
                                                       bundlePath: Bundle.main.bundlePath) {
             FileHandle.standardError.write(Data(("cantrip: " + problem + "\n").utf8))
             exit(78)

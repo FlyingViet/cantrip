@@ -8,6 +8,11 @@ let package = Package(
         .executableTarget(
             name: "Cantrip",
             path: "Sources/Cantrip"
-        )
+        ),
+        .testTarget(
+            name: "DuplexVoiceTests",
+            dependencies: ["Cantrip"],
+            path: "Tests/DuplexVoiceTests"
+        ),
     ]
 )

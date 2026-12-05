@@ -1,0 +1,560 @@
+import CryptoKit
+import Foundation
+import Network
+import XCTest
+@testable import Cantrip
+
+@MainActor
+final class DuplexVoiceHostXCTests: XCTestCase {
+    func testDuplexURLPolicyEnforcesLocalAndTailscaleOnly() throws {
+        let loopback = try DuplexVoiceURLPolicy.validate("http://127.0.0.1:8766/")
+        XCTAssertEqual(loopback.healthURL.absoluteString, "http://127.0.0.1:8766/health")
+        XCTAssertEqual(loopback.webSocketURL.absoluteString, "ws://127.0.0.1:8766/v1/duplex")
+
+        let tailnet = try DuplexVoiceURLPolicy.validate("wss://studio-host.example.ts.net:8766/v1/duplex")
+        XCTAssertEqual(tailnet.healthURL.absoluteString, "https://studio-host.example.ts.net:8766/health")
+        XCTAssertEqual(tailnet.webSocketURL.absoluteString, "wss://studio-host.example.ts.net:8766/v1/duplex")
+
+        let lan = try DuplexVoiceURLPolicy.validate("https://192.168.1.50:8766")
+        XCTAssertEqual(lan.webSocketURL.absoluteString, "wss://192.168.1.50:8766/v1/duplex")
+
+        for bad in [
+            "https://api.openai.com/v1/realtime",
+            "wss://voice.example.com/v1/duplex",
+            "http://192.168.1.50:8766",
+            "http://studio.example.ts.net:8766",
+            "https://user:pass@127.0.0.1:8766",
+            "",
+        ] {
+            XCTAssertThrowsError(try DuplexVoiceURLPolicy.validate(bad), "Should reject \(bad)")
+        }
+    }
+
+    func testWebSocketRFC6455HandshakeAndAudioPacketFraming() throws {
+        XCTAssertEqual(
+            WebSocketCodec.acceptKey(for: "dGhlIHNhbXBsZSBub25jZQ=="),
+            "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+        )
+
+        var parser = WebSocketFrameParser(requireMasked: true)
+        let f1 = WebSocketCodec.encode(WebSocketFrame(fin: false, opcode: .text, payload: Data("hel".utf8)), masked: true)
+        let f2 = WebSocketCodec.encode(WebSocketFrame(fin: true, opcode: .continuation, payload: Data("lo".utf8)), masked: true)
+        let parsed = try parser.append(f1 + f2)
+        XCTAssertEqual(parsed.count, 1)
+        XCTAssertEqual(String(data: parsed[0].payload, encoding: .utf8), "hello")
+
+        let pcm = Data((0..<960).map { UInt8($0 & 0xFF) })
+        let packet = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 42, payload: pcm)
+        XCTAssertEqual(DuplexVoiceAudioPacket.decode(packet.encode()), packet)
+    }
+
+    func testMockDuplexSessionBidirectionalAudioBargeInAndAsyncHomeDelegation() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+        }
+
+        let mockWorker = XCTLocalMockDuplexWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let manager = SessionManager()
+        let token = "swift-test-duplex-token-1234567890123456"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        let http = URLSession(configuration: .ephemeral)
+        func apiRequest(_ path: String, method: String = "GET", body: [String: Any]? = nil) async throws -> (Int, Data) {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(gatewayPort)\(path)")!)
+            req.httpMethod = method
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let body {
+                req.httpBody = try JSONSerialization.data(withJSONObject: body)
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, resp) = try await http.data(for: req)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+        }
+
+        // Unconfigured -> fallbackToOnDevice.
+        let (s0Code, s0Data) = try await apiRequest("/api/v1/voice/duplex/status?refresh=1")
+        XCTAssertEqual(s0Code, 200)
+        let s0 = try JSONDecoder().decode(DuplexVoiceStatus.self, from: s0Data)
+        XCTAssertFalse(s0.reachable)
+        XCTAssertTrue(s0.fallbackToOnDevice)
+
+        // Cloud URL refused with 422.
+        let (badCode, _) = try await apiRequest("/api/v1/voice/duplex/config", method: "POST", body: [
+            "enabled": true,
+            "workerURL": "https://api.openai.com/v1/realtime",
+        ])
+        XCTAssertEqual(badCode, 422)
+
+        // Configure local mock worker -> reachable.
+        let (cfgCode, cfgData) = try await apiRequest("/api/v1/voice/duplex/config", method: "POST", body: [
+            "enabled": true,
+            "workerURL": "http://127.0.0.1:\(mockPort)",
+        ])
+        XCTAssertEqual(cfgCode, 200)
+        let s1 = try JSONDecoder().decode(DuplexVoiceStatus.self, from: cfgData)
+        XCTAssertTrue(s1.reachable)
+        XCTAssertFalse(s1.fallbackToOnDevice)
+        XCTAssertEqual(s1.model, "mock-duplex-v1")
+
+        gateway.delegationExecutor = { req, onProgress in
+            onProgress("thinking", "Checking flight status in Cantrip Home…")
+            try? await Task.sleep(for: .milliseconds(200))
+            return DuplexHomeDelegationBridge.ResultPayload(
+                callID: req.callID,
+                ok: true,
+                spoken: "Your flight departs at 9:15 AM on time.",
+                summary: "Flight departs at 9:15 AM on time.",
+                error: nil
+            )
+        }
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let ws = URLSession(configuration: .ephemeral).webSocketTask(with: wsReq)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+        try await ws.send(.string(#"{"type":"session.start","sessionId":"s1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+        let ready = try await receiveTextEvent(ws, matching: "session.ready")
+        XCTAssertEqual(ready["model"] as? String, "mock-duplex-v1")
+
+        // Bidirectional PCM16 frame.
+        let outAudio = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 1, payload: Data(repeating: 0x2A, count: 960))
+        try await ws.send(.data(outAudio.encode()))
+        let inAudio = DuplexVoiceAudioPacket.decode(try await receiveBinary(ws))
+        XCTAssertEqual(inAudio?.sequence, 1)
+        XCTAssertEqual(inAudio?.payload.count, 960)
+
+        // Barge-in relayed.
+        try await ws.send(.string(#"{"type":"barge_in","epoch":2}"#))
+        let bargeAck = try await receiveTextEvent(ws, matching: "assistant.state")
+        XCTAssertEqual(bargeAck["state"] as? String, "listening")
+        XCTAssertEqual(bargeAck["epoch"] as? Int, 2)
+
+        // Concurrent audio flows while async Home delegation executes.
+        try await ws.send(.string(#"{"type":"test.trigger_delegate","callId":"call-42","prompt":"Check my flight tomorrow"}"#))
+        let concurrent = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 2, payload: Data(repeating: 0x55, count: 960))
+        try await ws.send(.data(concurrent.encode()))
+
+        var sawConcurrentAudio = false
+        var sawProgress = false
+        var sawResult = false
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline && !(sawConcurrentAudio && sawProgress && sawResult) {
+            let msg = try await ws.receive()
+            switch msg {
+            case .data(let d):
+                if DuplexVoiceAudioPacket.decode(d)?.sequence == 2 { sawConcurrentAudio = true }
+            case .string(let s):
+                if let obj = try? JSONSerialization.jsonObject(with: Data(s.utf8)) as? [String: Any],
+                   let type = obj["type"] as? String {
+                    if type == "delegate.progress" && obj["callId"] as? String == "call-42" { sawProgress = true }
+                    if type == "delegate.result" && obj["callId"] as? String == "call-42" {
+                        XCTAssertEqual(obj["ok"] as? Bool, true)
+                        XCTAssertTrue((obj["spoken"] as? String)?.contains("9:15 AM") == true)
+                        sawResult = true
+                    }
+                }
+            @unknown default:
+                break
+            }
+        }
+        XCTAssertTrue(sawConcurrentAudio)
+        XCTAssertTrue(sawProgress)
+        XCTAssertTrue(sawResult)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(mockWorker.receivedDelegateResults.contains("call-42"))
+
+        // Stop mock worker -> offline status signals automatic fallback.
+        mockWorker.stop()
+        let (offCode, offData) = try await apiRequest("/api/v1/voice/duplex/status?refresh=1")
+        XCTAssertEqual(offCode, 200)
+        let offStatus = try JSONDecoder().decode(DuplexVoiceStatus.self, from: offData)
+        XCTAssertFalse(offStatus.reachable)
+        XCTAssertTrue(offStatus.fallbackToOnDevice)
+    }
+
+    func testWatchP256DuplexAuthAndVoiceOnlyListenerScoping() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+        }
+
+        let mockWorker = XCTLocalMockDuplexWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+        memEnabled = true
+        memWorkerURL = "http://127.0.0.1:\(mockPort)"
+
+        let tmpRegistryDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("watch-duplex-xctest-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRegistryDir, withIntermediateDirectories: true)
+        let tmpRegistryURL = tmpRegistryDir.appendingPathComponent("watch-devices.json")
+        defer { try? FileManager.default.removeItem(at: tmpRegistryDir) }
+
+        let registry = WatchDeviceRegistry(file: tmpRegistryURL)
+        let watchKey = P256.Signing.PrivateKey()
+        let registered = try registry.register(
+            name: "Test Watch Ultra",
+            publicKey: watchKey.publicKey.x963Representation.base64EncodedString()
+        ).device
+
+        let manager = SessionManager()
+        let token = "watch-xctest-pair-token-1234567890123456"
+        let server = RemoteControlServer(manager: manager, watchDevices: registry)
+        server.advertisesLANService = false
+        let mainPort = try pickFreePort()
+        let voicePort = try pickFreePort()
+        server.start(port: mainPort, token: token, servesLAN: false)
+        try server.startVoiceListener(port: voicePort)
+        defer {
+            server.stopVoiceListener()
+            server.stop()
+        }
+        try await Task.sleep(for: .milliseconds(150))
+
+        func signedHeaders(
+            method: String, target: String, body: Data = Data(),
+            deviceID: UUID = registered.id, key: P256.Signing.PrivateKey = watchKey,
+            nonce: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        ) throws -> [String: String] {
+            let time = String(Int(Date().timeIntervalSince1970))
+            let canonical = DeviceSignature.canonical(method: method, target: target, time: time, nonce: nonce, body: body)
+            let sig = try key.signature(for: Data(canonical.utf8)).derRepresentation.base64EncodedString()
+            return [
+                "X-Cantrip-Device": deviceID.uuidString,
+                "X-Cantrip-Time": time,
+                "X-Cantrip-Nonce": nonce,
+                "X-Cantrip-Signature": sig,
+            ]
+        }
+
+        let http = URLSession(configuration: .ephemeral)
+        func sendHTTP(port: Int, method: String = "GET", target: String, headers: [String: String], body: Data = Data()) async throws -> (Int, Data) {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(target)")!)
+            req.httpMethod = method
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            if method != "GET" {
+                req.httpBody = body
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, resp) = try await http.data(for: req)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+        }
+
+        // 1. Voice-only listener blocks non-voice routes and duplex config with 404.
+        for blocked in ["/api/v1/sessions", "/api/v1/home", "/", "/api/v1/voice/vocabulary"] {
+            let (code, _) = try await sendHTTP(
+                port: voicePort, target: blocked,
+                headers: try signedHeaders(method: "GET", target: blocked)
+            )
+            XCTAssertEqual(code, 404, "voice-only listener must block \(blocked)")
+        }
+        let cfgBody = Data(#"{"enabled":false}"#.utf8)
+        let (cfgVoiceCode, _) = try await sendHTTP(
+            port: voicePort, method: "POST", target: "/api/v1/voice/duplex/config",
+            headers: try signedHeaders(method: "POST", target: "/api/v1/voice/duplex/config", body: cfgBody),
+            body: cfgBody
+        )
+        XCTAssertEqual(cfgVoiceCode, 404, "voice-only listener must block duplex config")
+
+        // Pairing token alone does NOT open the voice-only listener (requires Watch P-256 signature).
+        let (tokenOnVoiceCode, _) = try await sendHTTP(
+            port: voicePort, target: "/api/v1/voice/duplex/status",
+            headers: ["Authorization": "Bearer \(token)"]
+        )
+        XCTAssertEqual(tokenOnVoiceCode, 401, "voice-only listener rejects pairing token without Watch signature")
+
+        // Watch-signed duplex config on main listener is forbidden (403).
+        let (cfgMainWatchCode, _) = try await sendHTTP(
+            port: mainPort, method: "POST", target: "/api/v1/voice/duplex/config",
+            headers: try signedHeaders(method: "POST", target: "/api/v1/voice/duplex/config", body: cfgBody),
+            body: cfgBody
+        )
+        XCTAssertEqual(cfgMainWatchCode, 403)
+
+        // 2. Missing, wrong-key, and unknown-device signatures on /api/v1/voice/duplex get 401 on BOTH listeners.
+        for port in [mainPort, voicePort] {
+            let (unauth, _) = try await sendHTTP(port: port, target: "/api/v1/voice/duplex", headers: [:])
+            XCTAssertEqual(unauth, 401)
+
+            let (wrongKey, _) = try await sendHTTP(
+                port: port, target: "/api/v1/voice/duplex",
+                headers: try signedHeaders(method: "GET", target: "/api/v1/voice/duplex", key: P256.Signing.PrivateKey())
+            )
+            XCTAssertEqual(wrongKey, 401)
+
+            let (unknownDev, _) = try await sendHTTP(
+                port: port, target: "/api/v1/voice/duplex",
+                headers: try signedHeaders(method: "GET", target: "/api/v1/voice/duplex", deviceID: UUID())
+            )
+            XCTAssertEqual(unknownDev, 401)
+        }
+
+        // 3. Valid Watch-signed duplex status succeeds on voice-only listener; replay is rejected (401).
+        let statusHdrs = try signedHeaders(method: "GET", target: "/api/v1/voice/duplex/status?refresh=1")
+        let (stCode, stData) = try await sendHTTP(port: voicePort, target: "/api/v1/voice/duplex/status?refresh=1", headers: statusHdrs)
+        XCTAssertEqual(stCode, 200)
+        let st = try JSONDecoder().decode(DuplexVoiceStatus.self, from: stData)
+        XCTAssertTrue(st.reachable)
+        XCTAssertEqual(st.model, "mock-duplex-v1")
+
+        let (replayCode, _) = try await sendHTTP(port: voicePort, target: "/api/v1/voice/duplex/status?refresh=1", headers: statusHdrs)
+        XCTAssertEqual(replayCode, 401)
+
+        // 4. Valid Watch-signed WebSocket upgrade + binary PCM16 round-trip succeeds on BOTH voice-only and main listeners.
+        for port in [voicePort, mainPort] {
+            var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)/api/v1/voice/duplex")!)
+            for (k, v) in try signedHeaders(method: "GET", target: "/api/v1/voice/duplex") {
+                wsReq.setValue(v, forHTTPHeaderField: k)
+            }
+            let ws = URLSession(configuration: .ephemeral).webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"watch-xctest","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+            let ready = try await receiveTextEvent(ws, matching: "session.ready")
+            XCTAssertEqual(ready["model"] as? String, "mock-duplex-v1")
+
+            let frame = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 9, payload: Data(repeating: 0x3C, count: 960))
+            try await ws.send(.data(frame.encode()))
+            let echoed = DuplexVoiceAudioPacket.decode(try await receiveBinary(ws))
+            XCTAssertEqual(echoed?.sequence, 9)
+            XCTAssertEqual(echoed?.payload.count, 960)
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func receiveTextEvent(_ ws: URLSessionWebSocketTask, matching type: String) async throws -> [String: Any] {
+        for _ in 0..<20 {
+            let msg = try await ws.receive()
+            if case .string(let text) = msg,
+               let obj = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+               obj["type"] as? String == type {
+                return obj
+            }
+        }
+        XCTFail("Did not receive expected event \(type)")
+        return [:]
+    }
+
+    private func receiveBinary(_ ws: URLSessionWebSocketTask) async throws -> Data {
+        for _ in 0..<20 {
+            let msg = try await ws.receive()
+            if case .data(let data) = msg { return data }
+        }
+        XCTFail("Did not receive binary audio frame")
+        return Data()
+    }
+
+    private func pickFreePort() throws -> Int {
+        let sock = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+        XCTAssertGreaterThanOrEqual(sock, 0)
+        defer { Darwin.close(sock) }
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = 0
+        addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+        let bindResult = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(sock, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+            }
+        }
+        XCTAssertEqual(bindResult, 0)
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.getsockname(sock, $0, &len)
+            }
+        }
+        return Int(UInt16(bigEndian: addr.sin_port))
+    }
+}
+
+private final class OneShotGate: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if claimed { return false }
+        claimed = true
+        return true
+    }
+}
+
+private final class XCTLocalMockDuplexWorker: @unchecked Sendable {
+    private var listener: NWListener?
+    private let queue = DispatchQueue(label: "cantrip.xctest.mock-duplex-worker")
+    private var sockets: [NWConnection] = []
+    private let lock = NSLock()
+    private var _receivedDelegateResults: [String] = []
+    var receivedDelegateResults: [String] {
+        lock.lock(); defer { lock.unlock() }; return _receivedDelegateResults
+    }
+
+    func start() async throws -> Int {
+        let params = NWParameters.tcp
+        params.requiredLocalEndpoint = .hostPort(host: .ipv4(.loopback), port: .any)
+        let listener = try NWListener(using: params)
+        self.listener = listener
+        return try await withCheckedThrowingContinuation { cont in
+            let gate = OneShotGate()
+            listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    guard gate.claim() else { return }
+                    cont.resume(returning: Int(listener.port?.rawValue ?? 0))
+                case .failed(let err):
+                    guard gate.claim() else { return }
+                    cont.resume(throwing: err)
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+            listener.start(queue: queue)
+        }
+    }
+
+    func stop() {
+        queue.sync {
+            listener?.cancel()
+            listener = nil
+            for s in sockets { s.cancel() }
+            sockets.removeAll()
+        }
+    }
+
+    private func handle(_ conn: NWConnection) {
+        sockets.append(conn)
+        conn.start(queue: queue)
+        readHTTP(conn, buffer: Data())
+    }
+
+    private func readHTTP(_ conn: NWConnection, buffer: Data) {
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 16_384) { [weak self] data, _, isComplete, err in
+            guard let self else { return }
+            var next = buffer
+            if let data { next.append(data) }
+            if let req = HTTPRequest.parse(next) {
+                if req.path == "/health" {
+                    let body = Data(#"{"ok":true,"protocolVersion":1,"model":"mock-duplex-v1","capabilities":{"codecs":["pcm16"],"sampleRates":[24000],"fullDuplex":true,"bargeIn":true,"toolDelegation":true}}"#.utf8)
+                    let resp = Data("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8) + body
+                    conn.send(content: resp, completion: .contentProcessed { _ in conn.cancel() })
+                    return
+                }
+                if req.path == "/v1/duplex", let handshake = try? WebSocketCodec.handshakeResponse(for: req) {
+                    conn.send(content: handshake, completion: .contentProcessed { [weak self] err in
+                        guard err == nil else { conn.cancel(); return }
+                        self?.readWS(conn, parser: WebSocketFrameParser(requireMasked: true))
+                    })
+                    return
+                }
+                conn.send(content: Data("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n".utf8),
+                          completion: .contentProcessed { _ in conn.cancel() })
+            } else if isComplete || err != nil {
+                conn.cancel()
+            } else {
+                self.readHTTP(conn, buffer: next)
+            }
+        }
+    }
+
+    private func readWS(_ conn: NWConnection, parser initialParser: WebSocketFrameParser) {
+        var parser = initialParser
+        conn.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, err in
+            guard let self else { return }
+            if let data, !data.isEmpty, let frames = try? parser.append(data) {
+                for frame in frames {
+                    switch frame.opcode {
+                    case .binary:
+                        let reply = WebSocketCodec.encode(WebSocketFrame(opcode: .binary, payload: frame.payload), masked: false)
+                        conn.send(content: reply, completion: .contentProcessed { _ in })
+                    case .text:
+                        self.handleJSON(frame.payload, on: conn)
+                    case .ping:
+                        conn.send(content: WebSocketCodec.encode(WebSocketFrame(opcode: .pong, payload: frame.payload)),
+                                  completion: .contentProcessed { _ in })
+                    case .close:
+                        conn.cancel()
+                        return
+                    default:
+                        break
+                    }
+                }
+            }
+            if isComplete || err != nil { conn.cancel(); return }
+            self.readWS(conn, parser: parser)
+        }
+    }
+
+    private func handleJSON(_ payload: Data, on conn: NWConnection) {
+        guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+              let type = obj["type"] as? String else { return }
+        func send(_ dict: [String: Any]) {
+            guard let bytes = try? JSONSerialization.data(withJSONObject: dict) else { return }
+            let encoded = WebSocketCodec.encode(WebSocketFrame(opcode: .text, payload: bytes), masked: false)
+            conn.send(content: encoded, completion: .contentProcessed { _ in })
+        }
+        switch type {
+        case "session.start":
+            send([
+                "type": "session.ready",
+                "sessionId": obj["sessionId"] as? String ?? "s1",
+                "model": "mock-duplex-v1",
+                "codec": "pcm16",
+                "sampleRate": 24_000,
+                "epoch": 0,
+            ])
+        case "barge_in":
+            send(["type": "assistant.state", "state": "listening", "epoch": obj["epoch"] as? Int ?? 1])
+        case "test.trigger_delegate":
+            send([
+                "type": "delegate.request",
+                "callId": obj["callId"] as? String ?? "c1",
+                "prompt": obj["prompt"] as? String ?? "test",
+                "kind": "home",
+                "ackSpoken": "Checking that now.",
+            ])
+        case "delegate.result":
+            if let callID = obj["callId"] as? String {
+                lock.lock(); _receivedDelegateResults.append(callID); lock.unlock()
+            }
+        default:
+            break
+        }
+    }
+}
