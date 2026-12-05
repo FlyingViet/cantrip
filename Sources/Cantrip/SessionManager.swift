@@ -12,6 +12,8 @@ final class SessionManager: ObservableObject {
         didSet { for session in sessions where session.onQueuePlansChanged == nil { wireAutoFork(session) } }
     }
     let homeSession: ChatSession
+    /// Dedicated personal companion conversation for Familiar, separate from Cantrip Home.
+    let familiarSession: ChatSession
     /// Runs Home's scheduled tasks and incidents out of sight of the Home chat.
     let homeBackgroundSession: ChatSession
     /// Live hidden sessions, one per running Home background job; never tabs.
@@ -34,11 +36,12 @@ final class SessionManager: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     var managedSessions: [ChatSession] {
-        sessions + [homeSession, homeBackgroundSession] + homeRuns
+        sessions + [homeSession, familiarSession, homeBackgroundSession] + homeRuns
     }
 
     func managedSession(id: UUID) -> ChatSession? {
         if id == homeSession.id { return homeSession }
+        if id == familiarSession.id { return familiarSession }
         if id == homeBackgroundSession.id { return homeBackgroundSession }
         if let run = homeRuns.first(where: { $0.id == id }) { return run }
         return sessions.first(where: { $0.id == id })
@@ -47,9 +50,10 @@ final class SessionManager: ObservableObject {
     /// Live hidden-run IDs, readable off the main actor (history encoding runs on a queue).
     private nonisolated static let liveHomeRunIDs = OSAllocatedUnfairLock(initialState: Set<UUID>())
 
-    /// Home's conversations and its live background runs are never regular tabs or archived history.
+    /// Home's conversations, Familiar's personal chat, and Home's live background runs are never regular tabs.
     nonisolated static func isCantripHomeReserved(_ id: UUID) -> Bool {
-        id == ChatSession.cantripHomeID || id == ChatSession.cantripHomeBackgroundID
+        id == ChatSession.cantripHomeID || id == ChatSession.familiarID
+            || id == ChatSession.cantripHomeBackgroundID
             || liveHomeRunIDs.withLock { $0.contains(id) }
     }
 
@@ -83,8 +87,9 @@ final class SessionManager: ObservableObject {
     private static let openIDsKey = "openSessionIDs"
     private static let activeIDKey = "activeSessionID"
 
-    init(homeSession: ChatSession? = nil, homeBackgroundSession: ChatSession? = nil) {
+    init(homeSession: ChatSession? = nil, familiarSession: ChatSession? = nil, homeBackgroundSession: ChatSession? = nil) {
         self.homeSession = homeSession ?? ChatSession(id: ChatSession.cantripHomeID)
+        self.familiarSession = familiarSession ?? ChatSession(id: ChatSession.familiarID)
         self.homeBackgroundSession = homeBackgroundSession
             ?? ChatSession(id: ChatSession.cantripHomeBackgroundID)
         let files = ((try? FileManager.default.contentsOfDirectory(
@@ -132,6 +137,7 @@ final class SessionManager: ObservableObject {
             adopt(ChatSession(id: ChatSession.privateLocalID))
         }
         configure(self.homeSession)
+        configure(self.familiarSession)
         configure(self.homeBackgroundSession)
         self.homeSession.moveAutomatedCantripHomeTurns(to: self.homeBackgroundSession)
         sessions = Self.keepingChildrenWithParents(sessions)

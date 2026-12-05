@@ -5,6 +5,11 @@ enum CantripHomeIdentity {
     static let sessionID = id.uuidString
 }
 
+enum CantripFamiliarIdentity {
+    static let id = UUID(uuidString: "F4A11A70-5A2E-4C9B-8D31-FA11A7000001")!
+    static let sessionID = id.uuidString
+}
+
 enum ExecutionLane: String, CaseIterable, Codable, Identifiable, Sendable {
     case copilot
     case local

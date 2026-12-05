@@ -355,6 +355,59 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         }
     }
 
+    func testFamiliarSessionIsSeparateFromCantripHomeAndServedOverHTTP() async throws {
+        let manager = SessionManager()
+        XCTAssertNotEqual(manager.familiarSession.id, manager.homeSession.id)
+        XCTAssertTrue(manager.familiarSession.isFamiliar)
+        XCTAssertFalse(manager.familiarSession.isCantripHome)
+        XCTAssertFalse(manager.sessions.contains(where: { $0.id == ChatSession.familiarID }))
+        XCTAssertTrue(SessionManager.isCantripHomeReserved(ChatSession.familiarID))
+        XCTAssertEqual(manager.managedSession(id: ChatSession.familiarID)?.id, ChatSession.familiarID)
+        XCTAssertTrue(manager.familiarSession.cantripHomeInstructions.contains("FAMILIAR"))
+        XCTAssertTrue(manager.familiarSession.cantripHomeInstructions.contains("cantrip-space"))
+
+        manager.homeSession.messages.append(ChatMessage(role: .assistant, text: "Home engineering handoff"))
+        manager.familiarSession.messages.append(ChatMessage(role: .assistant, text: "Familiar personal greeting"))
+
+        let savedHome = AppSettings.shared.cantripHomeEnabled
+        AppSettings.shared.cantripHomeEnabled = true
+        defer { AppSettings.shared.cantripHomeEnabled = savedHome }
+
+        let token = "familiar-sep-token-1234567890123456"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let port = try pickFreePort()
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        let http = URLSession(configuration: .ephemeral)
+        func fetchJSON(_ path: String) async throws -> (Int, [String: Any]) {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(path)")!)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, resp) = try await http.data(for: req)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, obj)
+        }
+
+        let (fCode, fBody) = try await fetchJSON("/api/v1/home/familiar")
+        XCTAssertEqual(fCode, 200)
+        let fSession = fBody["session"] as? [String: Any]
+        XCTAssertEqual(fSession?["id"] as? String, ChatSession.familiarID.uuidString)
+        XCTAssertEqual(fSession?["isFamiliar"] as? Bool, true)
+        XCTAssertEqual(fSession?["isCantripHome"] as? Bool, false)
+        let fMsgs = (fSession?["messages"] as? [[String: Any]]) ?? []
+        XCTAssertTrue(fMsgs.contains { ($0["text"] as? String) == "Familiar personal greeting" })
+        XCTAssertFalse(fMsgs.contains { ($0["text"] as? String) == "Home engineering handoff" })
+
+        let (hCode, hBody) = try await fetchJSON("/api/v1/home")
+        XCTAssertEqual(hCode, 200)
+        let hSession = hBody["session"] as? [String: Any]
+        let hMsgs = (hSession?["messages"] as? [[String: Any]]) ?? []
+        XCTAssertTrue(hMsgs.contains { ($0["text"] as? String) == "Home engineering handoff" })
+        XCTAssertFalse(hMsgs.contains { ($0["text"] as? String) == "Familiar personal greeting" })
+    }
+
     // MARK: - Helpers
 
     private func receiveTextEvent(_ ws: URLSessionWebSocketTask, matching type: String) async throws -> [String: Any] {

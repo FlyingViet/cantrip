@@ -32,7 +32,7 @@ struct FamiliarApp: App {
                     store.attach(to: remoteModel)
                     Task {
                         if remoteModel.isConfigured {
-                            await remoteModel.selectHome()
+                            await remoteModel.selectFamiliar()
                             await store.refreshAll(silent: false)
                         }
                     }
@@ -41,7 +41,7 @@ struct FamiliarApp: App {
                 .task {
                     await CantripUITestFixtures.pairRemoteIfRequested(remoteModel, env: env)
                     if remoteModel.isConfigured {
-                        await remoteModel.selectHome()
+                        await remoteModel.selectFamiliar()
                         await store.refreshAll(silent: false)
                         let args = ProcessInfo.processInfo.arguments
                         if let idx = args.firstIndex(of: "-FamiliarUITestOpenSpace"), idx + 1 < args.count {
@@ -49,6 +49,9 @@ struct FamiliarApp: App {
                         } else if let idx = args.firstIndex(of: "-FamiliarUITestTab"), idx + 1 < args.count,
                                   let tab = FamiliarTab(rawValue: args[idx + 1]) {
                             store.selectedTab = tab
+                        }
+                        if args.contains("-FamiliarUITestOpenNewSpace") {
+                            store.showingNewSpaceSheet = true
                         }
                     }
                 }
@@ -77,7 +80,7 @@ struct FamiliarApp: App {
             CantripPairingPresenter.present(CantripPairingPrompt(result: pairing), model: remoteModel) {
                 env.select(.home)
                 Task {
-                    await remoteModel.selectHome()
+                    await remoteModel.selectFamiliar()
                     await store.refreshAll(silent: false)
                 }
             }

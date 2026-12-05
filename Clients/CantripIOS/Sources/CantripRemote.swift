@@ -741,6 +741,8 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// The Muse tab: the user's Muse chat; everything sent there goes to Muse. Nil from older Macs.
     var isMuse: Bool? = nil
     var isCantripHome: Bool? = nil
+    /// Dedicated Familiar companion session, separate from Cantrip Home. Nil from older Macs.
+    var isFamiliar: Bool? = nil
     var supportsPrivateLocalSettings: Bool? = nil
     var supportsInputRequests: Bool? = nil
     var pendingInputCount: Int? = nil
@@ -2323,6 +2325,16 @@ struct CantripRemoteAPI {
         return response.session
     }
 
+    func familiarSession() async throws -> CantripRemoteSession {
+        let response: CantripSessionResponse = try await request(
+            path: "/api/v1/home/familiar", includeRecentExchanges: true
+        )
+        guard response.session.isFamiliar == true else {
+            throw CantripRemoteError.invalidResponse
+        }
+        return response.session
+    }
+
     func homeTasks() async throws -> CantripHomeTasksSnapshot {
         guard let snapshot = try await homeTasks(ifChangedFrom: nil) else { throw CantripRemoteError.invalidResponse }
         return snapshot
@@ -3610,6 +3622,7 @@ final class CantripRemoteModel: ObservableObject {
     }
     @Published private(set) var selectedSession: CantripRemoteSession?
     @Published private(set) var isHomeSelected = false
+    @Published private(set) var isFamiliarSelected = false
     /// Cantrip Home's latest listed summary, kept current while a project tab is open.
     @Published private(set) var homeSummary: CantripRemoteSession?
     /// Cantrip Home's session: the open one while Home is selected, else its listed summary.
@@ -4257,6 +4270,7 @@ final class CantripRemoteModel: ObservableObject {
             selectedSessionID = nil
             selectedSession = nil
             isHomeSelected = false
+            isFamiliarSelected = false
             homeTasks = []
             homeTasksSupportReordering = false
             homeArtifacts = []
@@ -4339,6 +4353,7 @@ final class CantripRemoteModel: ObservableObject {
             selectedSessionID = nil
             selectedSession = nil
             isHomeSelected = false
+            isFamiliarSelected = false
             homeTasks = []
             homeTasksSupportReordering = false
             homeArtifacts = []
@@ -4474,6 +4489,7 @@ final class CantripRemoteModel: ObservableObject {
     func showSession(_ id: String) -> CantripSelectionLoad? {
         guard id != selectedSessionID || (selectedSession?.id != id && selectingSessionID != id) else { return nil }
         isHomeSelected = false
+        isFamiliarSelected = false
         regularSelectedSessionID = id
         unlistedSessionID = sessions.contains(where: { $0.id == id }) ? nil : id
         cancelDetailRefresh()
@@ -4665,11 +4681,12 @@ final class CantripRemoteModel: ObservableObject {
     /// Selects Cantrip Home in the caller's update, showing its last copy (if one is cached) while
     /// `loadHome` fetches it. Nil when Home is already showing.
     func showHome() -> CantripSelectionLoad? {
-        if isHomeSelected, selectedSession?.isCantripHome == true { return nil }
-        if !isHomeSelected { regularSelectedSessionID = selectedSessionID }
+        if isHomeSelected, !isFamiliarSelected, selectedSession?.isCantripHome == true { return nil }
+        if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = selectedSessionID }
         cancelDetailRefresh()
         selectionRevision += 1
         isHomeSelected = true
+        isFamiliarSelected = false
         // Home's ID is the same on every Mac, so its last copy shows even before the tab list loaded.
         let cached = detailCache[homeSummary?.id ?? CantripHomeIdentity.sessionID].flatMap { $0.isCantripHome == true ? $0 : nil }
         selectedSessionID = cached?.id
@@ -4677,6 +4694,47 @@ final class CantripRemoteModel: ObservableObject {
         detailError = nil
         transcriptRevision += 1
         return CantripSelectionLoad(id: nil, selection: selectionRevision, revision: mutationRevision)
+    }
+
+    /// Selects Familiar's dedicated personal conversation (separate from Cantrip Home).
+    /// Falls back to Cantrip Home only when paired with an older Mac host that lacks `/api/v1/home/familiar`.
+    func selectFamiliar() async {
+        if isFamiliarSelected, selectedSession?.isFamiliar == true { return }
+        if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = selectedSessionID }
+        cancelDetailRefresh()
+        selectionRevision += 1
+        let selection = selectionRevision
+        let revision = mutationRevision
+        isFamiliarSelected = true
+        isHomeSelected = false
+        let cached = detailCache[CantripFamiliarIdentity.sessionID].flatMap { $0.isFamiliar == true ? $0 : nil }
+        selectedSessionID = cached?.id ?? CantripFamiliarIdentity.sessionID
+        selectedSession = cached
+        detailError = nil
+        transcriptRevision += 1
+
+        do {
+            let detail = try await performHistoryRead { api in
+                try await api.familiarSession()
+            }
+            guard isFamiliarSelected, selection == selectionRevision,
+                  revision == mutationRevision else { return }
+            selectedSessionID = detail.id
+            apply(detail)
+            errorMessage = nil
+        } catch is CancellationError {
+            return
+        } catch CantripRemoteError.rejected(_) {
+            // Older Mac host without `/api/v1/home/familiar`: fall back cleanly to Cantrip Home.
+            guard isFamiliarSelected, selection == selectionRevision else { return }
+            isFamiliarSelected = false
+            await selectHome()
+        } catch {
+            guard isFamiliarSelected, selection == selectionRevision else { return }
+            detailError = "Familiar chat is unavailable. \(error.localizedDescription)"
+            errorMessage = error.localizedDescription
+            handleReadFailure(error, detailOnly: true)
+        }
     }
 
     /// Fetches Home after `showHome`; a later switch makes it a no-op.
@@ -4710,6 +4768,7 @@ final class CantripRemoteModel: ObservableObject {
 
     func selectRegularSession() async {
         isHomeSelected = false
+        isFamiliarSelected = false
         if let id = pendingUnlistedSessionID {
             pendingUnlistedSessionID = nil
             await selectSession(id)
@@ -4824,13 +4883,13 @@ final class CantripRemoteModel: ObservableObject {
 
     /// Home's views list, sent with its revision while the shown list is still the one fetched.
     func refreshHomeViews() async {
-        guard isHomeSelected, isConfigured, homeViewsSupported, !homeViewsRefreshInFlight else { return }
+        guard (isHomeSelected || isFamiliarSelected), isConfigured, (homeViewsSupported || isFamiliarSelected), !homeViewsRefreshInFlight else { return }
         homeViewsRefreshInFlight = true
         defer { homeViewsRefreshInFlight = false }
         let revision = homeViewsFetched.flatMap { $0.views == homeViews ? $0.revision : nil }
         do {
             let snapshot = try await performHistoryRead { try await $0.homeViews(ifChangedFrom: revision) }
-            guard isHomeSelected else { return }
+            guard isHomeSelected || isFamiliarSelected else { return }
             confirmSaved(CantripSavedCopy.Part.views)
             if homeViewsError != nil { homeViewsError = nil }
             guard let snapshot else { return }
@@ -4840,7 +4899,7 @@ final class CantripRemoteModel: ObservableObject {
         } catch is CancellationError {
             return
         } catch {
-            guard isHomeSelected else { return }
+            guard isHomeSelected || isFamiliarSelected else { return }
             let message = error.localizedDescription
             if homeViewsError != message { homeViewsError = message }
         }
@@ -6589,10 +6648,11 @@ final class CantripRemoteModel: ObservableObject {
             liveStatus?.refreshIfDue(anyStreaming: listed.contains { $0.isStreaming }
                                     || selectedSession?.isStreaming == true)
             var publicIDs = Set(listed.map(\.id))
-            if isHomeSelected, let selectedSessionID { publicIDs.insert(selectedSessionID) }
-            // Home is never listed, but its last copy shows at once when it's opened again.
+            if (isHomeSelected || isFamiliarSelected), let selectedSessionID { publicIDs.insert(selectedSessionID) }
+            // Home and Familiar are never listed, but their last copies show at once when reopened.
             if let homeID = homeSummary?.id { publicIDs.insert(homeID) }
-            if !isHomeSelected, let unlistedSessionID, unlistedSessionID == selectedSessionID {
+            if isFamiliarSelected { publicIDs.insert(CantripFamiliarIdentity.sessionID) }
+            if !isHomeSelected && !isFamiliarSelected, let unlistedSessionID, unlistedSessionID == selectedSessionID {
                 publicIDs.insert(unlistedSessionID)
             }
             detailCache = detailCache.filter { publicIDs.contains($0.key) }
@@ -6602,17 +6662,23 @@ final class CantripRemoteModel: ObservableObject {
                 olderHistoryFailures = olderHistoryFailures.filter { publicIDs.contains($0.key) }
             }
             guard selection == selectionRevision else { return }
+            if isFamiliarSelected,
+               requestedID == nil || selectedSession?.isFamiliar != true {
+                await selectFamiliar()
+                recoverTailscale()
+                return
+            }
             if isHomeSelected,
                requestedID == nil || selectedSession?.isCantripHome != true {
                 await selectHome()
                 recoverTailscale()
                 return
             }
-            let chosenID = isHomeSelected ? requestedID : requestedID.flatMap { id in
+            let chosenID = (isHomeSelected || isFamiliarSelected) ? requestedID : requestedID.flatMap { id in
                 listed.contains(where: { $0.id == id }) || id == unlistedSessionID ? id : nil
             } ?? listed.first?.id
             if selectedSessionID != chosenID { selectedSessionID = chosenID }
-            if !isHomeSelected { regularSelectedSessionID = chosenID }
+            if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = chosenID }
             if selectedSession?.id != chosenID {
                 selectedSession = chosenID.flatMap { detailCache[$0] }
                 transcriptRevision += 1

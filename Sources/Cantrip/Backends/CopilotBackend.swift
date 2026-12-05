@@ -268,7 +268,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             homeProtocol: homeProtocol,
             folderRules: FolderInstructions().guidance(for: workdir, readsClaudeMdHere: true),
             environmentFingerprint: EnvironmentProfiles.resolved(for: workdir)?.fingerprint,
-            compactionThreshold: tabID == ChatSession.cantripHomeID ? Self.homeCompactionThreshold : nil
+            compactionThreshold: (tabID == ChatSession.cantripHomeID || tabID == ChatSession.familiarID) ? Self.homeCompactionThreshold : nil
         )
     }
 

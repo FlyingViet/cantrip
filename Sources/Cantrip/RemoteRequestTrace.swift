@@ -62,6 +62,7 @@ final class RemoteRequestTrace {
         case "/api/v1/notifications": route = "notifications"
         case "/api/v1/live-status", "/api/v1/live-status/subscription": route = "live-status"
         case "/api/v1/home": route = "home"
+        case "/api/v1/home/familiar": route = "home_familiar"
         case "/api/v1/home/tasks": route = "home_tasks"
         case "/api/v1/home/artifacts": route = "home_artifacts"
         case "/api/v1/home/views": route = "home_views"

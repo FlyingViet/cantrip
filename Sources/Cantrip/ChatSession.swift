@@ -520,6 +520,7 @@ final class ChatSession: ObservableObject {
     }
     var title: String {
         if isCantripHome { return "Cantrip Home" }
+        if isFamiliar { return "Familiar" }
         if isCantripHomeBackground { return "Cantrip Home background" }
         return tabMetadata.customTitle ?? (isLocalPrivate ? "Private Local" : isMuseTab ? (MuseConnector.shared.settings().demo ? "Muse (demo)" : "Muse") : automaticTitle)
     }
@@ -528,7 +529,7 @@ final class ChatSession: ObservableObject {
         isCantripHomeBackground ? (cantripHomeRunLabel ?? title) : title
     }
     var isLocked: Bool {
-        isLocalPrivate || isMuseTab || isCantripHome || isCantripHomeBackground || tabMetadata.isLocked
+        isLocalPrivate || isMuseTab || isCantripHome || isFamiliar || isCantripHomeBackground || tabMetadata.isLocked
     }
     /// The backend this tab runs on: its own (`SessionTabMetadata.backend`), else the Mac's.
     var effectiveBackendKind: BackendKind { isLocalPrivate ? .localModel : tabMetadata.backend ?? settings.backend }
@@ -659,8 +660,8 @@ final class ChatSession: ObservableObject {
         // A queue paused by Stop stays paused after a restart (it was restored just above).
         queuePaused = UserDefaults.standard.bool(forKey: TabDefaults.queuePaused(id)) && !queued.isEmpty
         if isLocalPrivate, !FileManager.default.fileExists(atPath: transcriptURL.path) { persistTranscript() }
-        // Home's safety rules are enforced by Cantrip for whichever backend runs it.
-        let guardrail: CantripHomeGuardrail? = isCantripHome ? .attended
+        // Home/Familiar safety rules are enforced by Cantrip for whichever backend runs them.
+        let guardrail: CantripHomeGuardrail? = isAttendedHomeOrFamiliar ? .attended
             : isCantripHomeBackground ? .unattended
             // A child tab keeps Cantrip's blocked list too (it must not quit Cantrip, for one).
             : ChildTabStore.shared.isActiveChild(id) ? .attended : nil
@@ -674,7 +675,7 @@ final class ChatSession: ObservableObject {
             copilot.onAgentSession = { [weak self] cliSessionID in
                 DispatchQueue.main.async {
                     MainActor.assumeIsolated {
-                        if self?.isCantripHome == true { self?.homeRepeated.observe(session: cliSessionID) }
+                        if self?.isAttendedHomeOrFamiliar == true { self?.homeRepeated.observe(session: cliSessionID) }
                         guard let self, !self.isPrivate, !self.isLocalPrivate else { return }
                         SessionOutputFolders.shared.record(cliSessionID, for: self.id)
                     }
@@ -3031,11 +3032,11 @@ final class ChatSession: ObservableObject {
         let isSlashCommand = !isLocalPrivate && SlashInvocation(prompt) != nil
         var backendPrompt = prompt
         var taskHead: String?
-        // Attended Home on a backend that keeps Home's protocol in its system instructions sends
+        // Attended Home/Familiar on a backend that keeps its protocol in system instructions sends
         // only this turn's data with each message.
-        let homeCarrier = isCantripHome && !councilMode
+        let homeCarrier = isAttendedHomeOrFamiliar && !councilMode
             ? backend(for: backendKind) as? CantripHomeProtocolCarrier : nil
-        if isCantripHome {
+        if isAttendedHomeOrFamiliar {
             (copilot as? CantripHomeProtocolCarrier)?.homeProtocol = nil
             claudeCode.homeProtocol = nil
             codex.homeProtocol = nil
@@ -3084,7 +3085,7 @@ final class ChatSession: ObservableObject {
         localModel.shadow = nil
         let privacyKind: PrivacyGateRequest.Kind? = isSlashCommand || councilMode || isLocalPrivate
             || cantripHomeShadow != nil ? nil
-            : isCantripHome ? .homeChat
+            : isAttendedHomeOrFamiliar ? .homeChat
             : isCantripHomeBackground && cantripHomeTask != nil && automatedRun?.isIncident != true ? .homeTask : nil
         let privacySettings = privacyKind.map { _ in PrivacyGate.shared.settings }
         let privacyGated = privacyKind.flatMap { kind in
@@ -3172,7 +3173,7 @@ final class ChatSession: ObservableObject {
     private func dispatchRun(_ request: BackendRequest, backend: Backend, generation: Int) {
         (backend as? CantripHomeGuardedBackend)?.guardrailLabel = notificationTitle
         var request = request
-        if isCantripHome, backend is CopilotBackend {
+        if isAttendedHomeOrFamiliar, backend is CopilotBackend {
             // Data the conversation already holds goes as a short note (HomeRepeatedData).
             let memory = HomeRepeatedData.memory(in: request.prompt, vault: settings.memoryPath)
             let compacted = homeRepeated.compact(request.prompt, sections: (memory.map { [$0] } ?? []) + homeDataSections)
@@ -3196,8 +3197,13 @@ final class ChatSession: ObservableObject {
 
     // MARK: Privacy Gate
 
-    /// The key Home chat's "stays local" state is kept under; Start Fresh clears it.
+    /// The key Home/Familiar chat's "stays local" state is kept under; Start Fresh clears it.
     static let privacyHomeConversationKey = "home-chat"
+    static let privacyFamiliarConversationKey = "familiar-chat"
+
+    private var privacyConversationKey: String {
+        isFamiliar ? Self.privacyFamiliarConversationKey : Self.privacyHomeConversationKey
+    }
 
     private func privacyGateRequest(kind: PrivacyGateRequest.Kind, prompt: String, prepared: String,
                                     previousTurns: [ConversationTurn], backendKind: BackendKind) -> PrivacyGateRequest {
@@ -3210,7 +3216,7 @@ final class ChatSession: ObservableObject {
         return PrivacyGateRequest(
             kind: kind, taskID: taskID,
             taskTitle: taskID.flatMap { id in CantripHomeStore.shared.tasks.first { $0.id == id }?.title },
-            conversationKey: taskID.map { "task:\($0.uuidString)" } ?? Self.privacyHomeConversationKey,
+            conversationKey: taskID.map { "task:\($0.uuidString)" } ?? privacyConversationKey,
             request: prompt, earlier: earlier, message: prepared, workdir: workdir,
             backend: backendKind.rawValue, mcpServers: servers,
             classifierEarlier: PrivacyGate.classifierConversation(Array(turns)))
@@ -3559,15 +3565,17 @@ final class ChatSession: ObservableObject {
                                 compactHome: Bool = false) -> String {
         if isLocalPrivate { return prompt }
         var backendPrompt = prompt
-        if includesHomeInstructions, isCantripHome || isCantripHomeBackground {
+        if includesHomeInstructions, isAttendedHomeOrFamiliar || isCantripHomeBackground {
             // A task run's later turns (a resume) repeat only the shared task protocol.
             backendPrompt += isCantripHomeBackground && cantripHomeTask != nil
                 ? cantripHomeTaskStaticInstructions
-                : compactHome ? cantripHomeChatTurnContext(query: query) : cantripHomeInstructions
+                : compactHome
+                    ? (isFamiliar ? familiarChatTurnContext(query: query) : cantripHomeChatTurnContext(query: query))
+                    : cantripHomeInstructions
         }
         let ambientStart = backendPrompt.utf8.count
         defer {
-            homeAmbientContext = isCantripHome
+            homeAmbientContext = isAttendedHomeOrFamiliar
                 ? String(decoding: backendPrompt.utf8.dropFirst(ambientStart), as: UTF8.self) : ""
         }
         if isFirstOfConversation,
@@ -4445,7 +4453,7 @@ final class ChatSession: ObservableObject {
     /// reason a corrected block could fix, it asks the same backend once, inside this run and
     /// reply, so a weaker model or CLI still lands its task, record, handoff or artifact.
     private func continueWithCantripHomeCorrection() -> Bool {
-        guard isCantripHome || isCantripHomeBackground, !isCantripHomeBackgroundLog else { return false }
+        guard isAttendedHomeOrFamiliar || isCantripHomeBackground, !isCantripHomeBackgroundLog else { return false }
         let canCorrect = !cantripHomeCorrectionSpent && !councilRunning && !isLocalPrivate
             && currentRunID != nil && runningBackendKind != nil
         let failures = runCantripHomeBlockPass(lintBlocking: canCorrect)
@@ -5470,7 +5478,7 @@ final class ChatSession: ObservableObject {
             tabActionError = lockedReason
             return
         }
-        if isCantripHome { PrivacyGate.shared.resetConversation(Self.privacyHomeConversationKey) }
+        if isAttendedHomeOrFamiliar { PrivacyGate.shared.resetConversation(privacyConversationKey) }
         invalidateRouting()
         deliveryStatus = nil
         mcpAppContext.removeAll()
@@ -5527,7 +5535,7 @@ final class ChatSession: ObservableObject {
     /// Every tab and Cantrip Home's chat can start fresh; Home's background runs and the Muse tab
     /// (whose history comes from Muse) can't. Home keeps its memory, tasks and instructions.
     var supportsStartFresh: Bool {
-        (isCantripHome || !SessionManager.isCantripHomeReserved(self)) && !isMuseTab
+        (isAttendedHomeOrFamiliar || !SessionManager.isCantripHomeReserved(self)) && !isMuseTab
     }
 
     /// Commands the Copilot Remote server announced for this tab's ACP session.
@@ -5599,7 +5607,7 @@ final class ChatSession: ObservableObject {
     /// gets none of the earlier turns: a divider marks where the model's context begins again.
     func startFresh() throws {
         if let reason = startFreshUnavailableReason { throw SessionModelSettingsError(409, reason) }
-        if isCantripHome { PrivacyGate.shared.resetConversation(Self.privacyHomeConversationKey) }
+        if isAttendedHomeOrFamiliar { PrivacyGate.shared.resetConversation(privacyConversationKey) }
         invalidateRouting()
         deliveryStatus = nil
         mcpAppContext.removeAll()
@@ -5823,7 +5831,7 @@ final class ChatSession: ObservableObject {
         let open = messages.last { $0.role == .assistant }?.threadID
         guard isCantripHome || thread != nil && thread != open else { return }
         // The end of the run reads only the last reply: settle the closed one's blocks now.
-        if isCantripHome { cantripHomeNotices += runCantripHomeBlockPass(lintBlocking: false).map(\.notice) }
+        if isAttendedHomeOrFamiliar { cantripHomeNotices += runCantripHomeBlockPass(lintBlocking: false).map(\.notice) }
         if !isLocalPrivate {
             processOverlayBlock()
             processRichCards()

@@ -328,4 +328,25 @@ final class FamiliarTests: XCTestCase {
         """) as? String
         XCTAssertEqual(cardTableZoom, "", "Wrapped scrollable table should stay locally scrollable without shrinking page zoom")
     }
+
+    func testFamiliarSessionIdentityIsSeparateFromCantripHome() throws {
+        XCTAssertNotEqual(CantripFamiliarIdentity.id, CantripHomeIdentity.id)
+        let data = Data("""
+        {
+          "id": "\(CantripFamiliarIdentity.sessionID)",
+          "title": "Familiar",
+          "workdir": "/tmp",
+          "isStreaming": false,
+          "canResume": false,
+          "councilMode": false,
+          "queuedCount": 0,
+          "isCantripHome": false,
+          "isFamiliar": true
+        }
+        """.utf8)
+        let decoded = try JSONDecoder().decode(CantripRemoteSession.self, from: data)
+        XCTAssertEqual(decoded.id, CantripFamiliarIdentity.sessionID)
+        XCTAssertEqual(decoded.isFamiliar, true)
+        XCTAssertEqual(decoded.isCantripHome, false)
+    }
 }

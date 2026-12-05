@@ -4,6 +4,7 @@ import SwiftUI
 struct FamiliarSpacesView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
+    @Environment(\.chatDisplayTraits) private var displayTraits
 
     @State private var searchText = ""
     @State private var openedNativeView: CantripHomeViewSummary?
@@ -144,17 +145,19 @@ struct FamiliarSpacesView: View {
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
             Spacer()
-            Button {
-                store.showingNewSpaceSheet = true
-            } label: {
-                Label("New Space", systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.black)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 8)
-                    .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
+            if !displayTraits.hasDuoBar {
+                Button {
+                    store.showingNewSpaceSheet = true
+                } label: {
+                    Label("New Space", systemImage: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
+                }
+                .accessibilityIdentifier("spaces.new")
             }
-            .accessibilityIdentifier("spaces.new")
         }
     }
 
@@ -214,48 +217,81 @@ struct FamiliarNewSpaceSheet: View {
     @ObservedObject var store: FamiliarStore
     @State private var promptText = ""
 
+    private let sheetBackground = Color(red: 0.07, green: 0.078, blue: 0.115)
+
     var body: some View {
         NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Describe the interactive mini-app you want Familiar to build. It runs directly inside Familiar without any app update and auto-scales across iPhone and iPhone Duo.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Describe the interactive mini-app you want Familiar to build. It runs directly inside Familiar without any app update and auto-scales across iPhone and iPhone Duo.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
 
-                TextEditor(text: $promptText)
-                    .frame(minHeight: 120)
-                    .padding(10)
-                    .scrollContentBackground(.hidden)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.white)
-
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Examples")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    ForEach([
-                        "Weekend Tokyo itinerary with checkboxes, map notes, and Yen-to-USD converter",
-                        "Weekly grocery & meal planner synced to state so you can add items while I shop",
-                        "Subscription & bills countdown board using my Home bills tracker",
-                    ], id: \.self) { example in
-                        Button {
-                            promptText = example
-                        } label: {
-                            Text(example)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.86))
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .padding(10)
-                                .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+                    ZStack(alignment: .topLeading) {
+                        if promptText.isEmpty {
+                            Text("e.g. A Tokyo trip planner with checklist, budget tracker, and Yen converter…")
+                                .font(.body)
+                                .foregroundStyle(.white.opacity(0.35))
+                                .padding(.horizontal, 15)
+                                .padding(.vertical, 16)
+                                .allowsHitTesting(false)
                         }
-                        .buttonStyle(.plain)
+                        TextEditor(text: $promptText)
+                            .font(.body)
+                            .frame(minHeight: 120)
+                            .padding(8)
+                            .scrollContentBackground(.hidden)
+                            .foregroundStyle(.white)
+                    }
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+                    .accessibilityIdentifier("familiar.newSpace.editor")
+
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Examples")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white.opacity(0.65))
+                            .textCase(.uppercase)
+                        ForEach([
+                            "Weekend Tokyo itinerary with checkboxes, map notes, and Yen-to-USD converter",
+                            "Weekly grocery & meal planner synced to state so you can add items while I shop",
+                            "Subscription & bills countdown board using my Home bills tracker",
+                        ], id: \.self) { example in
+                            Button {
+                                promptText = example
+                            } label: {
+                                Text(example)
+                                    .font(.subheadline)
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .multilineTextAlignment(.leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 13)
+                                    .padding(.vertical, 11)
+                                    .background(Color.white.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                                    .overlay(
+                                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                            .strokeBorder(Color.white.opacity(0.10), lineWidth: 1)
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
                     }
                 }
-                Spacer()
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 24)
             }
-            .padding(16)
-            .background(Color(red: 0.07, green: 0.078, blue: 0.115))
+            .scrollDismissesKeyboard(.interactively)
+            .background(sheetBackground.ignoresSafeArea())
             .navigationTitle("New Space")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(sheetBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { store.showingNewSpaceSheet = false }
@@ -271,7 +307,8 @@ struct FamiliarNewSpaceSheet: View {
                 }
             }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
     }
 }

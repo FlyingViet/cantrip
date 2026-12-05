@@ -341,9 +341,9 @@ enum FamiliarDivisionReader {
 struct FamiliarDuoBarItems {
     /// Navigation drawer (folded), sidebar toggle (unfolded), or Edit Space (inside a Space).
     var leading: AnyView
-    /// Secondary action: New Space on root tabs, Refresh Data inside a Space.
+    /// Secondary action: Speech mode on root tabs, Refresh Data inside a Space.
     var secondary: AnyView?
-    /// Tertiary action: Proactive Scout scan on root tabs, Pin/Unpin inside a Space.
+    /// Tertiary action: New Space on root tabs, Pin/Unpin inside a Space.
     var tertiary: AnyView?
     /// Trailing action: Settings on root tabs, Space options menu inside a Space.
     var trailing: AnyView

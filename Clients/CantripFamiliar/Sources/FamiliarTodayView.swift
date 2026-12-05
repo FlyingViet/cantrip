@@ -77,18 +77,20 @@ struct FamiliarTodayView: View {
             Spacer()
 
             HStack(spacing: 8) {
-                Button {
-                    store.showingVoiceMode = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Color.white.opacity(0.09), in: Circle())
+                if !displayTraits.hasDuoBar {
+                    Button {
+                        store.showingVoiceMode = true
+                    } label: {
+                        Image(systemName: "waveform")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Color.white.opacity(0.09), in: Circle())
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityLabel("Start voice conversation")
+                    .accessibilityIdentifier("today.voice")
                 }
-                .disabled(!remote.isConfigured)
-                .accessibilityLabel("Start voice conversation")
-                .accessibilityIdentifier("today.voice")
 
                 Button {
                     Task { await store.runScoutNow() }

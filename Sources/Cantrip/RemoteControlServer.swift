@@ -1410,6 +1410,7 @@ final class RemoteControlServer {
                 if AppSettings.shared.cantripHomeEnabled {
                     // Web clients pin it as their first tab; tab-list clients ignore it.
                     listing["home"] = snapshot(manager.homeSession, includeMessages: false, on: connection)
+                    listing["familiar"] = snapshot(manager.familiarSession, includeMessages: false, on: connection)
                 }
                 let homeInputs = Self.homeInputs()
                 if !homeInputs.isEmpty { listing["homeInputs"] = homeInputs }
@@ -2641,7 +2642,7 @@ final class RemoteControlServer {
             } else {
                 prompt = "\(base)\n\n(From Space “\(spaceName)” [\(spaceID.uuidString)])"
             }
-            manager.homeSession.submitRemote(prompt, mode: .queue)
+            manager.familiarSession.submitRemote(prompt, mode: .queue)
             sendJSON(["result": "sent", "message": "Sent to Familiar."], on: connection)
         default:
             throw CantripHomeError(400, "Unsupported Space action.")
@@ -2736,7 +2737,7 @@ final class RemoteControlServer {
             guard let prompt = action.prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty else {
                 throw CantripHomeError(400, "This suggestion has no prompt.")
             }
-            manager.homeSession.submitRemote(prompt, mode: .queue)
+            manager.familiarSession.submitRemote(prompt, mode: .queue)
             sendJSON(["result": "sent", "message": "Started in Familiar.", "suggestionID": suggestion.id.uuidString], on: connection)
         case "runTask":
             guard let taskID = action.taskID.flatMap(UUID.init(uuidString:)) else {
@@ -2811,6 +2812,30 @@ final class RemoteControlServer {
             return
         }
         switch String(parts[3]) {
+        case "familiar":
+            guard parts.count == 4 else {
+                sendError(404, "not found", on: connection)
+                return
+            }
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let session = manager.familiarSession
+            if connection.trace.usesPagedHistory {
+                let summary = snapshot(session, includeMessages: false, on: connection)
+                if request.query("revision") == summary["historyRevision"] as? String {
+                    sendJSON(["unchanged": true], on: connection)
+                    return
+                }
+                sendPagedSession(
+                    session, summary: summary, end: session.messages.endIndex,
+                    recentExchanges: recentExchanges, on: connection
+                )
+            } else {
+                sendJSON(["session": snapshot(session, on: connection)], on: connection)
+            }
+            return
         case "tasks":
             if parts.count == 4 {
                 guard request.method == "GET" else {
@@ -3396,6 +3421,7 @@ final class RemoteControlServer {
             "isLocked": session.isLocked,
             "isLocalPrivate": session.isLocalPrivate,
             "isCantripHome": session.isCantripHome,
+            "isFamiliar": session.isFamiliar,
             "isCantripHomeBackground": session.isCantripHomeBackground,
             "supportsPrivateLocalSettings": session.isLocalPrivate,
             "supportsInputRequests": true,

@@ -316,23 +316,46 @@ struct FamiliarSpaceRunnerView: View {
     }
 
     private var editSpaceSheet: some View {
-        NavigationStack {
-            VStack(alignment: .leading, spacing: 14) {
-                Text("Tell Familiar what to add or change in **\(summary?.name ?? "this Space")**. It updates live without rebuilding the app.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                TextEditor(text: $editRequestText)
-                    .frame(minHeight: 110)
-                    .padding(10)
-                    .scrollContentBackground(.hidden)
-                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
-                    .foregroundStyle(.white)
-                Spacer()
+        let sheetBackground = Color(red: 0.07, green: 0.078, blue: 0.115)
+        return NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Tell Familiar what to add or change in **\(summary?.name ?? "this Space")**. It updates live without rebuilding the app.")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.78))
+                        .fixedSize(horizontal: false, vertical: true)
+                    ZStack(alignment: .topLeading) {
+                        if editRequestText.isEmpty {
+                            Text("e.g. Add a dark chart for weekly totals or a quick filter bar…")
+                                .font(.body)
+                                .foregroundStyle(.white.opacity(0.35))
+                                .padding(.horizontal, 15)
+                                .padding(.vertical, 16)
+                                .allowsHitTesting(false)
+                        }
+                        TextEditor(text: $editRequestText)
+                            .font(.body)
+                            .frame(minHeight: 120)
+                            .padding(8)
+                            .scrollContentBackground(.hidden)
+                            .foregroundStyle(.white)
+                    }
+                    .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.14), lineWidth: 1)
+                    )
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 12)
+                .padding(.bottom, 24)
             }
-            .padding(16)
-            .background(Color(red: 0.07, green: 0.078, blue: 0.115))
+            .scrollDismissesKeyboard(.interactively)
+            .background(sheetBackground.ignoresSafeArea())
             .navigationTitle("Edit Space")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(sheetBackground, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { showingEditSheet = false }
@@ -349,7 +372,8 @@ struct FamiliarSpaceRunnerView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.large])
+        .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
     }
 

@@ -32,8 +32,8 @@ struct FamiliarChatView: View {
         .onAppear {
             consumePendingPrompt()
             Task {
-                if remote.isConfigured && !remote.isHomeSelected {
-                    await remote.selectHome()
+                if remote.isConfigured && !remote.isFamiliarSelected {
+                    await remote.selectFamiliar()
                 }
             }
         }
@@ -61,31 +61,31 @@ struct FamiliarChatView: View {
 
             Spacer()
 
-            Button {
-                store.showingVoiceMode = true
-            } label: {
-                Image(systemName: "waveform")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08), in: Circle())
-            }
-            .disabled(!remote.isConfigured)
-            .accessibilityLabel("Start live voice mode")
-            .accessibilityIdentifier("familiar.chat.voice")
-
-            Button {
-                store.showingNewSpaceSheet = true
-            } label: {
-                Image(systemName: "wand.and.stars")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.08), in: Circle())
-            }
-            .accessibilityLabel("Create a Space")
-
             if !displayTraits.hasDuoBar {
+                Button {
+                    store.showingVoiceMode = true
+                } label: {
+                    Image(systemName: "waveform")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityLabel("Start live voice mode")
+                .accessibilityIdentifier("familiar.chat.voice")
+
+                Button {
+                    store.showingNewSpaceSheet = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 36, height: 36)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Create a Space")
+
                 Button {
                     store.showingSettings = true
                 } label: {
@@ -224,10 +224,10 @@ struct FamiliarChatView: View {
         isSending = true
         Task {
             defer { isSending = false }
-            if !remote.isHomeSelected {
-                await remote.selectHome()
+            if !remote.isFamiliarSelected && !remote.isHomeSelected {
+                await remote.selectFamiliar()
             }
-            _ = await remote.send(text, mode: .auto, sessionID: remote.selectedSessionID ?? CantripHomeIdentity.id.uuidString)
+            _ = await remote.send(text, mode: .auto, sessionID: remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID)
             await store.refreshAll(silent: true)
         }
     }

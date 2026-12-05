@@ -398,6 +398,18 @@ struct FamiliarRootView: View {
             leading: leadingAction,
             secondary: AnyView(
                 Button {
+                    store.showingVoiceMode = true
+                } label: {
+                    Image(systemName: "waveform")
+                        .chatBarItemFrame()
+                        .contentShape(Rectangle())
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityLabel("Start live voice mode")
+                .accessibilityIdentifier("familiar.duo.voice")
+            ),
+            tertiary: AnyView(
+                Button {
                     store.showingNewSpaceSheet = true
                 } label: {
                     Image(systemName: "wand.and.stars")
@@ -406,18 +418,6 @@ struct FamiliarRootView: View {
                 }
                 .accessibilityLabel("Create a Space")
                 .accessibilityIdentifier("familiar.duo.newSpace")
-            ),
-            tertiary: AnyView(
-                Button {
-                    Task { await store.runScoutNow() }
-                } label: {
-                    Image(systemName: "sparkle.magnifyingglass")
-                        .chatBarItemFrame()
-                        .contentShape(Rectangle())
-                }
-                .disabled(store.scoutRunning || !remote.isConnected)
-                .accessibilityLabel("Run Proactive Scout")
-                .accessibilityIdentifier("familiar.duo.scout")
             ),
             trailing: AnyView(
                 Button {

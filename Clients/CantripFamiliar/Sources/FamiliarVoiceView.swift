@@ -157,8 +157,8 @@ struct FamiliarVoiceView: View {
             let cleaned = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !cleaned.isEmpty, let remote else { return }
             Task {
-                if !remote.isHomeSelected { await remote.selectHome() }
-                _ = await remote.send(cleaned, mode: .auto, sessionID: remote.selectedSessionID ?? CantripHomeIdentity.id.uuidString)
+                if !remote.isFamiliarSelected && !remote.isHomeSelected { await remote.selectFamiliar() }
+                _ = await remote.send(cleaned, mode: .auto, sessionID: remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID)
             }
         }
     }
