@@ -591,4 +591,21 @@ final class WatchDuplexVoiceTests: XCTestCase {
         controller.handleControlEvent(.sessionError(code: "worker_offline", message: "Worker stopped", recoverable: false, fallbackToOnDevice: true))
         XCTAssertEqual(controller.mode, .fallback(reason: "Worker stopped"))
     }
+
+    @MainActor
+    func testWatchDuplexControllerIgnoresSilentFramesWhileListening() {
+        let controller = WatchDuplexController()
+        controller.skipAudioEngineForTests = true
+        controller.handleControlEvent(.sessionReady(sessionID: "w2", model: "moshika-mlx-q4", sampleRate: 24_000, epoch: 0))
+        controller.handleControlEvent(.assistantState(state: "listening", epoch: 0))
+
+        let silent = DuplexVoiceAudioPacket(
+            codec: .pcm16,
+            sampleRate: 24_000,
+            sequence: 1,
+            payload: Data(repeating: 0, count: DuplexVoiceAudioPacket.defaultPCM16FrameBytes)
+        ).encode()
+        controller.handleIncomingAudio(silent)
+        XCTAssertEqual(controller.assistantState, .listening)
+    }
 }

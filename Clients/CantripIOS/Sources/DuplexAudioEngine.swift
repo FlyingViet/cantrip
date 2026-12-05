@@ -11,25 +11,38 @@ import Foundation
 final class DuplexAudioEngine {
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
+    private static let maxQueuedPlaybackBuffers = 20 // ~400 ms cap to prevent latency drift
 
     var onCapturedFrame: ((Data, Float) -> Void)?
     var onPlaybackLevel: ((Float) -> Void)?
     var onBargeIn: (() -> Void)?
+    var onRouteChanged: ((Bool) -> Void)?
 
     private let audioQueue = DispatchQueue(label: "com.cantrip.duplex-audio", qos: .userInteractive)
+    private let pcmResampler: DuplexPCMResampler
     private var engine: AVAudioEngine?
     private var playerNode: AVAudioPlayerNode?
-    private var converter: AVAudioConverter?
-    private var targetFormat: AVAudioFormat?
     private var playbackFormat: AVAudioFormat?
     private var captureAccumulator = Data()
     private var bargeInDetector = DuplexBargeInDetector()
+    private var queuedPlaybackBuffers = 0
 
     private let stateLock = NSLock()
     private var _isRunning = false
     private var _isMuted = false
     private var _isAssistantSpeaking = false
+    private var _isInterrupted = false
     private(set) var hardwareAECEnabled = false
+
+    private var configChangeObserver: NSObjectProtocol?
+    #if os(iOS)
+    private var routeObserver: NSObjectProtocol?
+    private var interruptionObserver: NSObjectProtocol?
+    #endif
+
+    init() {
+        self.pcmResampler = DuplexPCMResampler(targetSampleRate: Double(DuplexVoiceAudioPacket.defaultSampleRate))
+    }
 
     var isRunning: Bool {
         stateLock.lock(); defer { stateLock.unlock() }; return _isRunning
@@ -54,15 +67,93 @@ final class DuplexAudioEngine {
         stateLock.lock()
         guard !_isRunning else { stateLock.unlock(); return }
         _isRunning = true
+        _isInterrupted = false
         bargeInDetector.reset()
         stateLock.unlock()
+
+        do {
+            try configureAndStartEngine()
+            installObservers()
+        } catch {
+            stop()
+            throw error
+        }
+    }
+
+    func enqueuePlayback(pcm16Data: Data, sampleRate incomingRate: Int = DuplexVoiceAudioPacket.defaultSampleRate) {
+        guard isRunning, !pcm16Data.isEmpty else { return }
+        let level = DuplexPCMHelper.rms(ofPCM16: pcm16Data)
+        onPlaybackLevel?(level)
+        let rate = Double(incomingRate > 0 ? incomingRate : DuplexVoiceAudioPacket.defaultSampleRate)
+        guard let buffer = DuplexPCMResampler.playbackBuffer(
+            fromPCM16: pcm16Data,
+            sourceSampleRate: rate,
+            targetSampleRate: sampleRate
+        ) else { return }
+        audioQueue.async { [weak self] in
+            guard let self, let engine = self.engine, engine.isRunning,
+                  let player = self.playerNode, self.isRunning, !self._isInterrupted else { return }
+            if self.queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers {
+                player.stop()
+                player.reset()
+                self.queuedPlaybackBuffers = 0
+            }
+            if !player.isPlaying { player.play() }
+            self.queuedPlaybackBuffers += 1
+            player.scheduleBuffer(buffer) { [weak self] in
+                self?.audioQueue.async {
+                    guard let self else { return }
+                    self.queuedPlaybackBuffers = max(0, self.queuedPlaybackBuffers - 1)
+                }
+            }
+        }
+    }
+
+    /// Immediately cuts assistant playback on barge-in without stopping the audio engine or mic.
+    func flushPlayback() {
+        audioQueue.async { [weak self] in
+            guard let self, let player = self.playerNode, self.isRunning else { return }
+            player.stop()
+            player.reset()
+            self.queuedPlaybackBuffers = 0
+            if self.engine?.isRunning == true, !self._isInterrupted {
+                player.play()
+            }
+            self.onPlaybackLevel?(0)
+        }
+    }
+
+    func stop() {
+        stateLock.lock()
+        let wasRunning = _isRunning
+        _isRunning = false
+        _isAssistantSpeaking = false
+        _isInterrupted = false
+        bargeInDetector.reset()
+        stateLock.unlock()
+
+        removeObservers()
+        teardownEngine()
+        hardwareAECEnabled = false
+
+        #if os(iOS)
+        if wasRunning {
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        #endif
+    }
+
+    // MARK: - Engine & Session lifecycle
+
+    private func configureAndStartEngine() throws {
+        teardownEngine()
 
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(
             .playAndRecord,
             mode: .voiceChat,
-            options: [.defaultToSpeaker, .allowBluetoothHFP, .allowBluetoothA2DP]
+            options: [.defaultToSpeaker, .allowBluetoothHFP]
         )
         try? session.setPreferredSampleRate(sampleRate)
         try? session.setPreferredIOBufferDuration(Double(DuplexVoiceAudioPacket.defaultFrameMs) / 1000.0)
@@ -82,12 +173,7 @@ final class DuplexAudioEngine {
             hardwareAECEnabled = false
         }
 
-        guard let targetPCM16 = AVAudioFormat(
-            commonFormat: .pcmFormatInt16,
-            sampleRate: sampleRate,
-            channels: 1,
-            interleaved: true
-        ), let playFloat = AVAudioFormat(
+        guard let playFloat = AVAudioFormat(
             commonFormat: .pcmFormatFloat32,
             sampleRate: sampleRate,
             channels: 1,
@@ -100,16 +186,18 @@ final class DuplexAudioEngine {
         engine.connect(player, to: engine.mainMixerNode, format: playFloat)
 
         let inputFormat = input.outputFormat(forBus: 0)
-        let conv = AVAudioConverter(from: inputFormat, to: targetPCM16)
         self.engine = engine
         self.playerNode = player
-        self.converter = conv
-        self.targetFormat = targetPCM16
         self.playbackFormat = playFloat
+        self.pcmResampler.reset()
         self.captureAccumulator.removeAll(keepingCapacity: true)
+        self.queuedPlaybackBuffers = 0
 
-        let tapBufferFrames = AVAudioFrameCount(max(256, Int(inputFormat.sampleRate * 0.02)))
-        input.installTap(onBus: 0, bufferSize: tapBufferFrames, format: inputFormat) { [weak self] buffer, _ in
+        // Pass `format: nil` so the tap always matches the live VoiceProcessingIO bus format
+        // (including 3–9 channel iPhone VP layouts); DuplexPCMResampler extracts mono safely.
+        let tapSampleRate = inputFormat.sampleRate > 0 ? inputFormat.sampleRate : 48_000
+        let tapBufferFrames = AVAudioFrameCount(max(256, Int(tapSampleRate * 0.02)))
+        input.installTap(onBus: 0, bufferSize: tapBufferFrames, format: nil) { [weak self] buffer, _ in
             self?.handleCaptured(buffer: buffer)
         }
 
@@ -118,77 +206,110 @@ final class DuplexAudioEngine {
         player.play()
     }
 
-    func enqueuePlayback(pcm16Data: Data, sampleRate incomingRate: Int = DuplexVoiceAudioPacket.defaultSampleRate) {
-        guard isRunning, !pcm16Data.isEmpty else { return }
-        let level = DuplexPCMHelper.rms(ofPCM16: pcm16Data)
-        onPlaybackLevel?(level)
-        let rate = Double(incomingRate > 0 ? incomingRate : DuplexVoiceAudioPacket.defaultSampleRate)
-        guard let buffer = DuplexPCMHelper.pcmBuffer(fromPCM16: pcm16Data, sampleRate: rate) else { return }
-        audioQueue.async { [weak self] in
-            guard let self, let player = self.playerNode, self.isRunning else { return }
-            if !player.isPlaying { player.play() }
-            player.scheduleBuffer(buffer, completionHandler: nil)
-        }
-    }
-
-    /// Immediately cuts assistant playback on barge-in without stopping the audio engine or mic.
-    func flushPlayback() {
-        audioQueue.async { [weak self] in
-            guard let self, let player = self.playerNode, self.isRunning else { return }
-            player.stop()
-            player.reset()
-            player.play()
-            self.onPlaybackLevel?(0)
-        }
-    }
-
-    func stop() {
-        stateLock.lock()
-        guard _isRunning else { stateLock.unlock(); return }
-        _isRunning = false
-        _isAssistantSpeaking = false
-        bargeInDetector.reset()
-        stateLock.unlock()
-
+    private func teardownEngine() {
         engine?.inputNode.removeTap(onBus: 0)
         playerNode?.stop()
         engine?.stop()
         engine = nil
         playerNode = nil
-        converter = nil
+        playbackFormat = nil
+        pcmResampler.reset()
         captureAccumulator.removeAll(keepingCapacity: false)
-        hardwareAECEnabled = false
+        queuedPlaybackBuffers = 0
+    }
 
+    private func installObservers() {
+        removeObservers()
+        let nc = NotificationCenter.default
+        if let engine {
+            configChangeObserver = nc.addObserver(
+                forName: .AVAudioEngineConfigurationChange,
+                object: engine,
+                queue: nil
+            ) { [weak self] _ in
+                self?.recoverEngineAfterRouteOrConfigChange()
+            }
+        }
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        routeObserver = nc.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            guard let self, self.isRunning else { return }
+            let reasonRaw = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
+            let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
+            guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable else { return }
+            self.recoverEngineAfterRouteOrConfigChange()
+        }
+        interruptionObserver = nc.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            self?.handleInterruption(notification)
+        }
         #endif
     }
 
-    private func handleCaptured(buffer: AVAudioPCMBuffer) {
-        guard isRunning, let targetFormat, let converter else { return }
-        let ratio = targetFormat.sampleRate / max(1, buffer.format.sampleRate)
-        let estimatedFrames = AVAudioFrameCount(ceil(Double(buffer.frameLength) * ratio)) + 16
-        guard let outBuffer = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: estimatedFrames) else { return }
+    private func removeObservers() {
+        let nc = NotificationCenter.default
+        if let configChangeObserver { nc.removeObserver(configChangeObserver) }
+        configChangeObserver = nil
+        #if os(iOS)
+        if let routeObserver { nc.removeObserver(routeObserver) }
+        if let interruptionObserver { nc.removeObserver(interruptionObserver) }
+        routeObserver = nil
+        interruptionObserver = nil
+        #endif
+    }
 
-        var consumed = false
-        var convError: NSError?
-        converter.convert(to: outBuffer, error: &convError) { _, outStatus in
-            if consumed {
-                outStatus.pointee = .noDataNow
-                return nil
+    private func recoverEngineAfterRouteOrConfigChange() {
+        audioQueue.async { [weak self] in
+            guard let self, self.isRunning, !self._isInterrupted else { return }
+            do {
+                try self.configureAndStartEngine()
+                self.installObservers()
+                self.onRouteChanged?(self.hardwareAECEnabled)
+            } catch {
+                // Keep session alive; next route change or user retry can recover.
             }
-            consumed = true
-            outStatus.pointee = .haveData
-            return buffer
         }
-        guard convError == nil, outBuffer.frameLength > 0,
-              let int16Ptr = outBuffer.int16ChannelData?[0] else { return }
+    }
 
-        let byteCount = Int(outBuffer.frameLength) * MemoryLayout<Int16>.size
-        let chunk = Data(bytes: int16Ptr, count: byteCount)
-
+    #if os(iOS)
+    private func handleInterruption(_ notification: Notification) {
+        guard isRunning,
+              let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+              let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
         audioQueue.async { [weak self] in
             guard let self, self.isRunning else { return }
+            switch type {
+            case .began:
+                self._isInterrupted = true
+                self.playerNode?.pause()
+                self.engine?.pause()
+            case .ended:
+                self._isInterrupted = false
+                let optsRaw = (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+                if AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume) {
+                    try? self.configureAndStartEngine()
+                    self.installObservers()
+                    self.onRouteChanged?(self.hardwareAECEnabled)
+                }
+            @unknown default:
+                break
+            }
+        }
+    }
+    #endif
+
+    private func handleCaptured(buffer: AVAudioPCMBuffer) {
+        guard isRunning else { return }
+        guard let chunk = pcmResampler.convertCaptureToPCM16(buffer), !chunk.isEmpty else { return }
+
+        audioQueue.async { [weak self] in
+            guard let self, self.isRunning, !self._isInterrupted else { return }
             self.captureAccumulator.append(chunk)
             while self.captureAccumulator.count >= self.frameBytes {
                 let frame = Data(self.captureAccumulator.prefix(self.frameBytes))

@@ -100,6 +100,8 @@ struct VoiceModeView: View {
         }
         .task {
             guard let remote, remote.isConfigured else { return }
+            voice.stopListening(finalize: false)
+            voice.stopSpeaking()
             await duplex.start(remote: remote) {
                 vm.enterVoiceMode()
             }
