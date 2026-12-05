@@ -6,12 +6,27 @@
 with your existing Cantrip Mac host. Instead of developer tabs, terminals, and build logs, it puts
 three things front and center:
 
-1. **For You (Proactive Suggestions):** Timely, grounded proposals from the built-in opt-in
+1. **Chat (first tab):** A calm 1:1 conversation with Cantrip Home that opens newly created Spaces inline.
+2. **For You / Today (Proactive Suggestions):** Timely, grounded proposals from the built-in opt-in
    **Proactive Scout** or any scheduled Home task, with one-tap actions, snooze, dismiss cooldowns,
    and topic muting.
-2. **Spaces (Self-Built Interactive Mini-Apps):** Custom HTML/CSS/JS views your agent builds and
+3. **Spaces (Self-Built Interactive Mini-Apps):** Custom HTML/CSS/JS views your agent builds and
    edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update.
-3. **Chat:** A calm 1:1 conversation with Cantrip Home that opens newly created Spaces inline.
+
+### iPhone Duo Adaptation & Space Auto-Scaling
+
+- **Native Duo navigation:** On an iPhone Duo (iOS 27.1/27.2 SDK), Familiar follows Cantrip's Duo
+  HIG—actions live in the single edge bar (native vertical bar when folded or unfolded landscape;
+  app-drawn thumb rail when unfolded upright), while **Chat / Today / Spaces** and **Pinned Spaces**
+  live in the unified left menu (slide-in drawer when folded, persistent sidebar when unfolded
+  landscape, overlay sidebar when unfolded upright). Inside a Space, Back stays top-left and Space
+  actions move to the Duo rail with no black bars.
+- **Space auto-scaling:** Every Space loads `-webkit-text-size-adjust: 100%`, responsive layout
+  classes (`.grid`, `.duo-split`, `.stage`, `.table-wrap`), live Duo posture & hinge crease metrics
+  (`window.cantrip.viewport` + `data-posture` / `data-layout` / `--viewport-w` / `--fold-w` /
+  `--pane-a-size` / `--pane-b-size`), and an automatic anti-overflow refitter so wide tables or
+  hardcoded fixed-pixel elements scale cleanly on the folded outer display and restore crisp 100%
+  scale when unfolded.
 
 ## Spaces (`cantrip-space`)
 
@@ -62,9 +77,13 @@ boards) that run inside a hardened offline `WKWebView`.
 
 ### Client bridge (`window.cantrip`)
 
-Every Space loads Cantrip's bundled iOS UI kit CSS (`.stack`, `.row`, `.grid`, `.card`, `.kpi`,
-`.btn`, `.btn-primary`, `.pill`, `.input`, `.list`, `.bar`) and `window.cantrip`:
+Every Space loads Cantrip's bundled iOS & iPhone Duo UI kit CSS (`.stack`, `.row`, `.grid`,
+`.duo-split`, `.stage`, `.table-wrap`, `.card`, `.kpi`, `.btn`, `.btn-primary`, `.pill`, `.input`,
+`.list`, `.bar`) and `window.cantrip`:
 
+- `cantrip.viewport.get()` / `onChange(fn)` / `refit()` — live iPhone/Duo dimensions, posture
+  (`compact|folded|unfolded|book|tabletop`), layout (`single|wide|split-horizontal|split-vertical`),
+  safe-area insets, and active hinge division crease geometry.
 - `cantrip.state.get()` / `set(patch)` / `replace(obj)` / `onChange(fn)` — persisted on the Mac and
   synced with optimistic concurrency (`stateRevision`).
 - `cantrip.data.get(name)` / `refresh()` / `onChange(fn)` — read-only sources resolved on the Mac.

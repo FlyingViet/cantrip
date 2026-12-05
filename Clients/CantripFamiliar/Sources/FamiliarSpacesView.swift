@@ -6,7 +6,6 @@ struct FamiliarSpacesView: View {
     @ObservedObject var remote: CantripRemoteModel
 
     @State private var searchText = ""
-    @State private var newSpacePrompt = ""
     @State private var openedNativeView: CantripHomeViewSummary?
 
     private var filteredSpaces: [CantripSpaceSummary] {
@@ -40,8 +39,8 @@ struct FamiliarSpacesView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 156, maximum: 260), spacing: 12)],
-                                spacing: 12
+                                columns: [GridItem(.adaptive(minimum: 148, maximum: 260), spacing: 10)],
+                                spacing: 10
                             ) {
                                 ForEach(filteredSpaces) { space in
                                     FamiliarSpaceTile(space: space) {
@@ -64,8 +63,8 @@ struct FamiliarSpacesView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(.secondary)
                             LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 164, maximum: 280), spacing: 12)],
-                                spacing: 12
+                                columns: [GridItem(.adaptive(minimum: 152, maximum: 280), spacing: 10)],
+                                spacing: 10
                             ) {
                                 ForEach(filteredViews) { view in
                                     Button {
@@ -112,7 +111,7 @@ struct FamiliarSpacesView: View {
                     }
                 }
             }
-            .frame(maxWidth: 860, alignment: .leading)
+            .frame(maxWidth: 960, alignment: .leading)
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.top, 12)
@@ -123,9 +122,6 @@ struct FamiliarSpacesView: View {
             await remote.refreshHomeViews()
         }
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
-        .sheet(isPresented: $store.showingNewSpaceSheet) {
-            newSpaceSheet
-        }
         .sheet(item: $openedNativeView) { summary in
             NavigationStack {
                 CantripHomeViewScreen(remote: remote, summary: summary) {
@@ -149,7 +145,6 @@ struct FamiliarSpacesView: View {
                 .foregroundStyle(.white)
             Spacer()
             Button {
-                newSpacePrompt = ""
                 store.showingNewSpaceSheet = true
             } label: {
                 Label("New Space", systemImage: "plus")
@@ -200,7 +195,6 @@ struct FamiliarSpacesView: View {
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
             Button {
-                newSpacePrompt = searchText
                 store.showingNewSpaceSheet = true
             } label: {
                 Label("Create Space", systemImage: "wand.and.stars")
@@ -213,15 +207,21 @@ struct FamiliarSpacesView: View {
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)
     }
+}
 
-    private var newSpaceSheet: some View {
+/// Shared modal sheet for requesting a new interactive Space from any tab or the Duo rail.
+struct FamiliarNewSpaceSheet: View {
+    @ObservedObject var store: FamiliarStore
+    @State private var promptText = ""
+
+    var body: some View {
         NavigationStack {
             VStack(alignment: .leading, spacing: 14) {
-                Text("Describe the interactive mini-app you want Familiar to build. It runs directly inside Familiar without any app update.")
+                Text("Describe the interactive mini-app you want Familiar to build. It runs directly inside Familiar without any app update and auto-scales across iPhone and iPhone Duo.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                TextEditor(text: $newSpacePrompt)
+                TextEditor(text: $promptText)
                     .frame(minHeight: 120)
                     .padding(10)
                     .scrollContentBackground(.hidden)
@@ -238,7 +238,7 @@ struct FamiliarSpacesView: View {
                         "Subscription & bills countdown board using my Home bills tracker",
                     ], id: \.self) { example in
                         Button {
-                            newSpacePrompt = example
+                            promptText = example
                         } label: {
                             Text(example)
                                 .font(.caption)
@@ -262,12 +262,12 @@ struct FamiliarSpacesView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Build") {
-                        let text = newSpacePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                        let text = promptText.trimmingCharacters(in: .whitespacesAndNewlines)
                         guard !text.isEmpty else { return }
                         store.showingNewSpaceSheet = false
                         store.requestNewSpace(description: text)
                     }
-                    .disabled(newSpacePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .disabled(promptText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }
         }

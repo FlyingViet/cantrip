@@ -3,25 +3,25 @@ import Foundation
 import SwiftUI
 
 enum FamiliarTab: String, CaseIterable, Identifiable {
+    case chat
     case today
     case spaces
-    case chat
 
     var id: Self { self }
 
     var title: String {
         switch self {
+        case .chat: return "Chat"
         case .today: return "Today"
         case .spaces: return "Spaces"
-        case .chat: return "Chat"
         }
     }
 
     var symbol: String {
         switch self {
+        case .chat: return "bubble.left.and.bubble.right"
         case .today: return "sparkles"
         case .spaces: return "square.grid.2x2"
-        case .chat: return "bubble.left.and.bubble.right"
         }
     }
 }
@@ -30,7 +30,7 @@ enum FamiliarTab: String, CaseIterable, Identifiable {
 /// on top of CantripRemoteModel.
 @MainActor
 final class FamiliarStore: ObservableObject {
-    @Published var selectedTab: FamiliarTab = .today
+    @Published var selectedTab: FamiliarTab = .chat
     @Published var spaces: [CantripSpaceSummary] = []
     @Published var suggestions: [CantripSuggestion] = []
     @Published var snoozedCount: Int = 0
@@ -344,7 +344,7 @@ final class FamiliarStore: ObservableObject {
         guard !trimmed.isEmpty else { return }
         let prompt = """
         Build me an interactive Space (`cantrip-space`) for Familiar: \(trimmed)
-        Make it self-contained, polished for mobile touch with the built-in Cantrip UI kit, and persist my interactions with `cantrip.state`.
+        Make it self-contained, responsive and auto-scaling across iPhone and iPhone Duo (folded outer display, unfolded inner display, and bent book/tabletop poses using `.grid`, `.duo-split`, and `cantrip.viewport`), with no fixed pixel widths that overflow, and persist my interactions with `cantrip.state`.
         """
         askFamiliarInChat(prompt)
     }

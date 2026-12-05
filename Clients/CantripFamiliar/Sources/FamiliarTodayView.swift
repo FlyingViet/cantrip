@@ -5,6 +5,7 @@ import SwiftUI
 struct FamiliarTodayView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
+    @Environment(\.chatDisplayTraits) private var displayTraits
 
     @State private var quickSpaceText = ""
     @State private var openedNativeView: CantripHomeViewSummary?
@@ -108,17 +109,19 @@ struct FamiliarTodayView: View {
                 .accessibilityLabel("Scan for proactive suggestions")
                 .accessibilityIdentifier("today.scout")
 
-                Button {
-                    store.showingSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(Color.white.opacity(0.09), in: Circle())
+                if !displayTraits.hasDuoBar {
+                    Button {
+                        store.showingSettings = true
+                    } label: {
+                        Image(systemName: "gearshape")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 38, height: 38)
+                            .background(Color.white.opacity(0.09), in: Circle())
+                    }
+                    .accessibilityLabel("Settings")
+                    .accessibilityIdentifier("today.settings")
                 }
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("today.settings")
             }
         }
     }
@@ -213,7 +216,10 @@ struct FamiliarTodayView: View {
                 )
                 .accessibilityIdentifier("today.suggestions.empty")
             } else {
-                VStack(spacing: 12) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: displayTraits.isUnfoldedDuo ? 290 : 320), spacing: 12)],
+                    spacing: 12
+                ) {
                     ForEach(store.suggestions) { suggestion in
                         FamiliarSuggestionCard(
                             suggestion: suggestion,
@@ -275,8 +281,8 @@ struct FamiliarTodayView: View {
                 )
             } else {
                 LazyVGrid(
-                    columns: [GridItem(.adaptive(minimum: 156, maximum: 260), spacing: 12)],
-                    spacing: 12
+                    columns: [GridItem(.adaptive(minimum: 148, maximum: 260), spacing: 10)],
+                    spacing: 10
                 ) {
                     ForEach(shown) { space in
                         FamiliarSpaceTile(space: space) {
@@ -340,6 +346,7 @@ struct FamiliarTodayView: View {
                     }
                 }
             }
+            .cantripSwipeExempt()
         }
     }
 
@@ -391,6 +398,7 @@ struct FamiliarTodayView: View {
                     }
                 }
             }
+            .cantripSwipeExempt()
         }
     }
 
