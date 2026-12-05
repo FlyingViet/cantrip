@@ -24,6 +24,29 @@ struct FamiliarChatView: View {
         VStack(spacing: 0) {
             headerBar
             Divider().overlay(Color.white.opacity(0.08))
+            if let err = remote.detailError ?? remote.errorMessage, !err.isEmpty {
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                    Text(err)
+                        .font(.caption)
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("Retry") {
+                        Task {
+                            await remote.selectFamiliar()
+                            await store.refreshAll(silent: true)
+                        }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.orange.opacity(0.14))
+            }
             transcript
             Divider().overlay(Color.white.opacity(0.08))
             composer
@@ -196,7 +219,7 @@ struct FamiliarChatView: View {
                             in: Circle()
                         )
                 }
-                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending || !remote.isConnected)
+                .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isSending || !remote.isConfigured)
                 .accessibilityLabel("Send message")
                 .accessibilityIdentifier("familiar.chat.send")
             }
@@ -226,10 +249,16 @@ struct FamiliarChatView: View {
         isSending = true
         Task {
             defer { isSending = false }
-            if !remote.isFamiliarSelected && !remote.isHomeSelected {
+            if remote.selectedSession == nil || (!remote.isFamiliarSelected && !remote.isHomeSelected) {
                 await remote.selectFamiliar()
             }
-            _ = await remote.send(text, mode: .auto, sessionID: remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID)
+            let targetID = remote.selectedSession?.id ?? remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
+            let sent = await remote.send(text, mode: .auto, sessionID: targetID)
+            if !sent {
+                if draft.isEmpty { draft = text }
+                store.showToast(remote.errorMessage ?? remote.detailError ?? "Couldn't send message")
+                return
+            }
             await store.refreshAll(silent: true)
         }
     }

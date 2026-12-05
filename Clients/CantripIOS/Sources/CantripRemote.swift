@@ -4741,7 +4741,7 @@ final class CantripRemoteModel: ObservableObject {
             errorMessage = nil
         } catch is CancellationError {
             return
-        } catch CantripRemoteError.rejected(_) {
+        } catch CantripRemoteError.http(404, _), CantripRemoteError.rejected(_) {
             // Older Mac host without `/api/v1/home/familiar`: fall back cleanly to Cantrip Home.
             guard isFamiliarSelected, selection == selectionRevision else { return }
             isFamiliarSelected = false

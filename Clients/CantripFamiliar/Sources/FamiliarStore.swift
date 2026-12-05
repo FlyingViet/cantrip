@@ -258,7 +258,11 @@ final class FamiliarStore: ObservableObject {
             switch result.result {
             case "sent":
                 selectedTab = .chat
-                showToast(result.message ?? "Started in Chat")
+                showToast(result.message ?? "Started in Familiar")
+                Task {
+                    await remote.selectFamiliar()
+                    await remote.refreshNow()
+                }
             case "openSpace":
                 if let spaceID = result.spaceID { openSpace(id: spaceID) }
             case "started":

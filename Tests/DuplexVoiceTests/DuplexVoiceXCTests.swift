@@ -406,6 +406,51 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         let hMsgs = (hSession?["messages"] as? [[String: Any]]) ?? []
         XCTAssertTrue(hMsgs.contains { ($0["text"] as? String) == "Home engineering handoff" })
         XCTAssertFalse(hMsgs.contains { ($0["text"] as? String) == "Familiar personal greeting" })
+
+        // Verify Scout suggestion accept routes to familiarSession, NOT homeSession.
+        let applied = try HomeSuggestions.shared.apply(
+            HomeSuggestionProposal(
+                topicKey: "xctest-scout-\(UUID().uuidString.prefix(8))",
+                category: "idea",
+                title: "Check weekend weather",
+                summary: "Looks rainy on Sunday.",
+                whyNow: "Weekend approaching",
+                urgency: "normal",
+                private: false,
+                action: .init(kind: "ask", label: "Plan indoor options", prompt: "Suggest indoor plans for Sunday")
+            )
+        )
+        let suggestion = try XCTUnwrap(applied.suggestion)
+        defer { _ = try? HomeSuggestions.shared.dismiss(suggestion.id, muteTopic: false) }
+        // Queue-only test: mark familiarSession streaming so submitRemote queues cleanly without spawning a CLI process.
+        manager.familiarSession.isStreaming = true
+        let homeQueuedBefore = manager.homeSession.queued.count
+        var acceptReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/home/suggestions/\(suggestion.id.uuidString)/accept")!)
+        acceptReq.httpMethod = "POST"
+        acceptReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        acceptReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        acceptReq.httpBody = Data("{}".utf8)
+        let (acceptData, acceptResp) = try await http.data(for: acceptReq)
+        XCTAssertEqual((acceptResp as? HTTPURLResponse)?.statusCode, 200)
+        let acceptObj = (try? JSONSerialization.jsonObject(with: acceptData) as? [String: Any]) ?? [:]
+        XCTAssertEqual(acceptObj["result"] as? String, "sent")
+        XCTAssertTrue(manager.familiarSession.queued.contains { $0.text == "Suggest indoor plans for Sunday" })
+        XCTAssertEqual(manager.homeSession.queued.count, homeQueuedBefore)
+
+        // Verify POST /api/v1/sessions/<familiarID>/messages routes directly to familiarSession, NOT homeSession.
+        var sendReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(ChatSession.familiarID.uuidString)/messages")!)
+        sendReq.httpMethod = "POST"
+        sendReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        sendReq.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        sendReq.httpBody = Data(#"{"text":"Hello from Familiar","mode":"queue"}"#.utf8)
+        let (sendData, sendResp) = try await http.data(for: sendReq)
+        XCTAssertEqual((sendResp as? HTTPURLResponse)?.statusCode, 202)
+        let sendObj = (try? JSONSerialization.jsonObject(with: sendData) as? [String: Any]) ?? [:]
+        let sentSession = sendObj["session"] as? [String: Any]
+        XCTAssertEqual(sentSession?["id"] as? String, ChatSession.familiarID.uuidString)
+        XCTAssertTrue(manager.familiarSession.queued.contains { $0.text == "Hello from Familiar" })
+        XCTAssertEqual(manager.homeSession.queued.count, homeQueuedBefore)
+        manager.familiarSession.isStreaming = false
     }
 
     // MARK: - Helpers

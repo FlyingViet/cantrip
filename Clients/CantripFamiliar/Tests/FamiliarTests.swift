@@ -430,4 +430,61 @@ final class FamiliarTests: XCTestCase {
         XCTAssertFalse(textField.isFirstResponder)
         XCTAssertFalse(FamiliarKeyboard.hasActiveTextInput(in: window))
     }
+
+    @MainActor
+    func testSelectFamiliarFallsBackToHomeOnHTTP404FromOlderHost() async throws {
+        final class MockProto: URLProtocol {
+            nonisolated(unsafe) static var handler: ((URLRequest) -> (Int, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                let (code, data) = Self.handler?(request) ?? (200, Data("{}".utf8))
+                let resp = HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: data)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [MockProto.self]
+        let session = URLSession(configuration: cfg)
+        let model = CantripRemoteModel(urlSession: session)
+        let homeID = CantripHomeIdentity.sessionID
+        MockProto.handler = { req in
+            let path = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            switch path {
+            case "/api/v1/home/familiar":
+                return (404, Data(#"{"error":"not found"}"#.utf8))
+            case "/api/v1/home":
+                return (200, Data("""
+                {"session":{"id":"\(homeID)","title":"Cantrip Home","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"status":null,"messages":[],"supportsImageAttachments":true,"queued":[],"supportsAutoDelivery":true,"isLocked":true,"isCantripHome":true,"supportsModelSettings":true,"supportsPagedHistory":true}}
+                """.utf8))
+            case "/api/v1/home/tasks":
+                return (200, Data(#"{"revision":"t1","enabled":true,"tasks":[],"supportsViews":false}"#.utf8))
+            case "/api/v1/home/artifacts":
+                return (200, Data(#"{"revision":"a1","artifacts":[],"supportsDownloads":true}"#.utf8))
+            case "/api/v1/home/spaces":
+                return (200, Data(#"{"revision":"s1","spaces":[],"supportsSpaceActions":true}"#.utf8))
+            default:
+                return (200, Data(#"{"sessions":[]}"#.utf8))
+            }
+        }
+        addTeardownBlock { @MainActor in
+            model.setAppActive(false)
+            model.clearConfiguration()
+            session.invalidateAndCancel()
+            MockProto.handler = nil
+        }
+
+        let ok = await model.configure(url: "https://older-mac.example", pairingToken: "tok", tailscaleOnly: true)
+        XCTAssertTrue(ok)
+        await model.selectFamiliar()
+
+        XCTAssertFalse(model.isFamiliarSelected)
+        XCTAssertTrue(model.isHomeSelected)
+        XCTAssertEqual(model.selectedSessionID, homeID)
+        XCTAssertEqual(model.selectedSession?.isCantripHome, true)
+    }
 }
