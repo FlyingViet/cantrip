@@ -107,6 +107,48 @@ actor CantripWatchClient {
 
     // MARK: Requests
 
+    func performSignedGET(target: String, timeout: TimeInterval) async throws -> Data {
+        try await perform(method: "GET", target: target, body: Data(), contentType: nil, timeout: timeout, idempotent: true)
+    }
+
+    func buildSignedDuplexRequest() throws -> URLRequest {
+        let routes = CantripWatchRoute.order(
+            tailnet: configuration.tailnet,
+            internet: configuration.internet,
+            lastWorking: confirmedRoute?.route ?? WatchSettings.lastRoute
+        )
+        guard let (_, base) = routes.first,
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false),
+              let scheme = components.scheme?.lowercased() else {
+            throw CantripWatchError.unreachable
+        }
+        switch scheme {
+        case "https": components.scheme = "wss"
+        case "http": components.scheme = "ws"
+        case "wss", "ws": break
+        default: throw CantripWatchError.unreachable
+        }
+        let target = "/api/v1/voice/duplex"
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        components.path = basePath + target
+        components.query = nil
+        components.fragment = nil
+        guard let wsURL = components.url else { throw CantripWatchError.unreachable }
+
+        var request = URLRequest(url: wsURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+        request.httpMethod = "GET"
+        let headers = try CantripDeviceSignature.headers(
+            deviceID: configuration.deviceID,
+            method: "GET",
+            target: basePath + target,
+            body: Data(),
+            sign: { try signer.signature(for: $0) }
+        )
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return request
+    }
+
     private func startTurn(body: Data, contentType: String, timeout: TimeInterval) async throws -> CantripVoiceTurn {
         let reachedRecently = confirmedRoute.map { Date().timeIntervalSince($0.at) < 60 } ?? false
         if !reachedRecently, try await refreshConfig()?.home?.available == false {

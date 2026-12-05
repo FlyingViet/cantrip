@@ -1,8 +1,11 @@
+import Combine
 import OSLog
 import SwiftUI
 import WatchKit
 
-/// One spoken turn at a time: record, send to the Mac, wait for Cantrip Home, speak the reply.
+/// One voice session on Apple Watch: prefers Option 2 local full-duplex voice through the Mac
+/// host when the Studio MLX duplex worker is online, and automatically falls back to turn-based
+/// `/api/v1/voice/turns` whenever the Studio worker is unconfigured or offline.
 @MainActor
 final class WatchVoiceModel: ObservableObject {
     enum Phase: Equatable {
@@ -51,6 +54,11 @@ final class WatchVoiceModel: ObservableObject {
     @Published private(set) var setupError: String?
     /// The Mac no longer knows this watch (401); offer setup again.
     @Published private(set) var needsSetupAgain = false
+    @Published private(set) var isDuplexLive = false
+    @Published private(set) var duplexModelName: String?
+    @Published private(set) var duplexAECActive = false
+    @Published private(set) var duplexMuted = false
+    @Published private(set) var duplexDelegation: String?
     @Published var speakReplies: Bool {
         didSet { WatchSettings.speakReplies = speakReplies }
     }
@@ -58,6 +66,7 @@ final class WatchVoiceModel: ObservableObject {
     /// How long a turn may take before the watch stops waiting.
     static let answerLimit: TimeInterval = 600
 
+    let duplex = WatchDuplexController()
     private let recorder = WatchRecorder()
     private let speaker = WatchSpeaker()
     private var client: CantripWatchClient?
@@ -67,6 +76,7 @@ final class WatchVoiceModel: ObservableObject {
     private var pendingTurn: (turn: CantripVoiceTurn, startedAt: Date)?
     private var lastConfigRefresh: Date?
     private var isActive = false
+    private var duplexCancellables: Set<AnyCancellable> = []
     #if DEBUG
     private var qaStarted = false
     #endif
@@ -75,13 +85,83 @@ final class WatchVoiceModel: ObservableObject {
         configuration = WatchSettings.configuration
         speakReplies = WatchSettings.speakReplies
         recorder.onLevel = { [weak self] level in self?.level = level }
+        observeDuplex()
     }
 
     var isSetUp: Bool { configuration != nil }
 
+    private func observeDuplex() {
+        duplex.$mode.sink { [weak self] mode in
+            guard let self else { return }
+            switch mode {
+            case .live(let model):
+                self.isDuplexLive = true
+                self.duplexModelName = model
+                self.syncPhaseFromDuplex(self.duplex.assistantState)
+            case .idle, .connecting, .fallback:
+                let wasLive = self.isDuplexLive
+                self.isDuplexLive = false
+                self.duplexModelName = nil
+                self.duplexDelegation = nil
+                if wasLive && self.pendingTurn == nil {
+                    self.phase = .ready
+                }
+            }
+        }.store(in: &duplexCancellables)
+
+        duplex.$assistantState.sink { [weak self] state in
+            guard let self, self.isDuplexLive else { return }
+            self.syncPhaseFromDuplex(state)
+        }.store(in: &duplexCancellables)
+
+        duplex.$userTranscript.sink { [weak self] text in
+            guard let self, self.isDuplexLive, let text else { return }
+            self.transcript = text
+        }.store(in: &duplexCancellables)
+
+        duplex.$assistantTranscript.sink { [weak self] text in
+            guard let self, self.isDuplexLive, let text else { return }
+            self.reply = text
+        }.store(in: &duplexCancellables)
+
+        duplex.$level.sink { [weak self] value in
+            guard let self, self.isDuplexLive else { return }
+            self.level = value
+        }.store(in: &duplexCancellables)
+
+        duplex.$hardwareAECActive.sink { [weak self] aec in
+            self?.duplexAECActive = aec
+        }.store(in: &duplexCancellables)
+
+        duplex.$isMuted.sink { [weak self] muted in
+            self?.duplexMuted = muted
+        }.store(in: &duplexCancellables)
+
+        duplex.$activeDelegation.sink { [weak self] delegation in
+            self?.duplexDelegation = delegation?.detail
+        }.store(in: &duplexCancellables)
+    }
+
+    private func syncPhaseFromDuplex(_ state: WatchDuplexController.AssistantState) {
+        switch state {
+        case .listening: phase = .listening
+        case .thinking: phase = .thinking
+        case .speaking: phase = .speaking
+        }
+    }
+
     // MARK: Talking
 
     func micTapped() {
+        if isDuplexLive {
+            if duplex.assistantState == .speaking {
+                duplex.triggerBargeIn()
+                play(.click)
+            } else {
+                stopDuplex()
+            }
+            return
+        }
         switch phase {
         case .listening:
             recorder.finish()
@@ -90,11 +170,30 @@ final class WatchVoiceModel: ObservableObject {
         default:
             speaker.stop()
             pendingTurn = nil
-            startTask { [weak self] generation in await self?.runTurn(generation) }
+            startTask { [weak self] generation in await self?.startVoiceSession(generation) }
         }
     }
 
+    func toggleDuplexMute() {
+        guard isDuplexLive else { return }
+        duplex.toggleMute()
+        play(.click)
+    }
+
+    func stopDuplex() {
+        guard isDuplexLive || duplex.mode == .connecting else { return }
+        duplex.stop()
+        isDuplexLive = false
+        duplexDelegation = nil
+        phase = .ready
+        play(.stop)
+    }
+
     func stopSpeaking() {
+        if isDuplexLive {
+            duplex.triggerBargeIn()
+            return
+        }
         speaker.stop()
     }
 
@@ -107,6 +206,40 @@ final class WatchVoiceModel: ObservableObject {
             await body(generation)
             guard let self, self.turnGeneration == generation else { return }
             self.turnTask = nil
+        }
+    }
+
+    /// Tries Option 2 local full-duplex voice first; automatically falls back to turn-based
+    /// `/api/v1/voice/turns` whenever the Studio duplex worker is unconfigured or offline.
+    private func startVoiceSession(_ generation: Int) async {
+        #if DEBUG
+        if WatchQA.current?.audioFile != nil {
+            await runTurn(generation)
+            return
+        }
+        #endif
+        do {
+            let client = try currentClient()
+            var fellBack = false
+            let startedDuplex = await duplex.start(client: client) { [weak self] _ in
+                fellBack = true
+                guard let self else { return }
+                if self.isDuplexLive {
+                    self.isDuplexLive = false
+                    self.phase = .ready
+                }
+            }
+            if startedDuplex {
+                play(.start)
+                return
+            }
+            if fellBack && turnGeneration == generation {
+                await runTurn(generation)
+            }
+        } catch is CancellationError {
+            if turnGeneration == generation, pendingTurn == nil { phase = .ready }
+        } catch {
+            if turnGeneration == generation { fail(error) }
         }
     }
 
@@ -216,7 +349,9 @@ final class WatchVoiceModel: ObservableObject {
         switch scenePhase {
         case .background:
             isActive = false
-            // Closing the app stops recording, speech and waiting; a pending turn resumes on return.
+            // Closing the app stops recording, speech, duplex stream and waiting; a pending turn resumes on return.
+            duplex.stop()
+            isDuplexLive = false
             recorder.cancel()
             speaker.stop()
             turnTask?.cancel()
@@ -241,11 +376,12 @@ final class WatchVoiceModel: ObservableObject {
     }
 
     /// "Talk to Cantrip" (the Action button, Siri, Shortcuts) asked to listen: once the app is in
-    /// front, start a turn like the mic, which follows Home to the spoken reply.
+    /// front, start a duplex session (falling back to turn-based if Studio is offline). If a live
+    /// duplex session is already active, keep it focused instead of restarting it.
     func consumeListenRequest() {
         guard isActive, WatchListenRequest.shared.take() else { return }
-        Self.log.info("Talk to Cantrip: set up \(self.isSetUp), phase \(self.phase.title, privacy: .public)")
-        guard isSetUp, phase.listenRequestStartsTurn else { return }
+        Self.log.info("Talk to Cantrip: set up \(self.isSetUp), duplex \(self.isDuplexLive), phase \(self.phase.title, privacy: .public)")
+        guard isSetUp, !isDuplexLive, phase.listenRequestStartsTurn else { return }
         micTapped()
     }
 
@@ -313,6 +449,8 @@ final class WatchVoiceModel: ObservableObject {
 
     /// Forgets the Mac on this watch. The Mac keeps the device until it's removed in Cantrip there.
     func forget() {
+        duplex.stop()
+        isDuplexLive = false
         recorder.cancel()
         speaker.stop()
         turnTask?.cancel()

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import Network
 
@@ -20,7 +21,8 @@ extension SessionTabTests {
         try testDuplexURLPolicy()
         try testWebSocketCodecAndAudioPackets()
         try await testDuplexGatewayEndToEndWithMockWorker()
-        print("Duplex voice gateway: URL policy, WebSocket codec, offline fallback, live relay, barge-in and async Home delegation passed")
+        try await testWatchSignedDuplexAndVoiceOnlyListener()
+        print("Duplex voice gateway: URL policy, WebSocket codec, offline fallback, live relay, barge-in, async Home delegation, and Watch P-256 auth + voice-only scoping passed")
     }
 
     private static func testDuplexURLPolicy() throws {
@@ -222,6 +224,158 @@ extension SessionTabTests {
         try duplexCheck(offCode == 200, "offline status returns 200")
         let offStatus = try JSONDecoder().decode(DuplexVoiceStatus.self, from: offData)
         try duplexCheck(!offStatus.reachable && offStatus.fallbackToOnDevice, "offline Studio worker triggers automatic on-device fallback")
+    }
+
+    /// Verifies Apple Watch P-256 (`cantrip-device-v1`) authentication on `/api/v1/voice/duplex`
+    /// across BOTH the main host listener and the `:8799` voice-only Funnel listener, plus strict
+    /// scoping (non-voice routes and duplex config blocked on voice-only listener) and replay/bad-sig rejection.
+    @MainActor
+    private static func testWatchSignedDuplexAndVoiceOnlyListener() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+        }
+
+        let mockWorker = LocalMockDuplexWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+        memEnabled = true
+        memWorkerURL = "http://127.0.0.1:\(mockPort)"
+
+        let tmpRegistryDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("watch-duplex-test-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpRegistryDir, withIntermediateDirectories: true)
+        let tmpRegistryURL = tmpRegistryDir.appendingPathComponent("watch-devices.json")
+        defer { try? FileManager.default.removeItem(at: tmpRegistryDir) }
+        let registry = WatchDeviceRegistry(file: tmpRegistryURL)
+        let watchKey = P256.Signing.PrivateKey()
+        let registered = try registry.register(
+            name: "Test Watch Ultra",
+            publicKey: watchKey.publicKey.x963Representation.base64EncodedString()
+        ).device
+
+        let manager = SessionManager()
+        let token = "watch-duplex-pair-token-1234567890123456"
+        let server = RemoteControlServer(manager: manager, watchDevices: registry)
+        server.advertisesLANService = false
+        let mainPort = try pickFreePort()
+        let voicePort = try pickFreePort()
+        server.start(port: mainPort, token: token, servesLAN: false)
+        try server.startVoiceListener(port: voicePort)
+        defer {
+            server.stopVoiceListener()
+            server.stop()
+        }
+        try await Task.sleep(for: .milliseconds(150))
+
+        func signedHeaders(
+            method: String, target: String, body: Data = Data(),
+            deviceID: UUID = registered.id, key: P256.Signing.PrivateKey = watchKey,
+            nonce: String = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        ) throws -> [String: String] {
+            let time = String(Int(Date().timeIntervalSince1970))
+            let canonical = DeviceSignature.canonical(method: method, target: target, time: time, nonce: nonce, body: body)
+            let sig = try key.signature(for: Data(canonical.utf8)).derRepresentation.base64EncodedString()
+            return [
+                "X-Cantrip-Device": deviceID.uuidString,
+                "X-Cantrip-Time": time,
+                "X-Cantrip-Nonce": nonce,
+                "X-Cantrip-Signature": sig,
+            ]
+        }
+
+        let http = URLSession(configuration: .ephemeral)
+        func sendHTTP(port: Int, method: String = "GET", target: String, headers: [String: String], body: Data = Data()) async throws -> (Int, Data) {
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(target)")!)
+            req.httpMethod = method
+            for (k, v) in headers { req.setValue(v, forHTTPHeaderField: k) }
+            if method != "GET" {
+                req.httpBody = body
+                req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            }
+            let (data, resp) = try await http.data(for: req)
+            return ((resp as? HTTPURLResponse)?.statusCode ?? 0, data)
+        }
+
+        // 1. Voice-only listener (:voicePort) blocks non-voice routes and duplex config with 404 even with valid Watch signature or pairing token.
+        for blocked in ["/api/v1/sessions", "/api/v1/home", "/", "/api/v1/voice/vocabulary"] {
+            let hdrs = try signedHeaders(method: "GET", target: blocked)
+            let (code, _) = try await sendHTTP(port: voicePort, target: blocked, headers: hdrs)
+            try duplexCheck(code == 404, "voice-only listener blocks \(blocked) with 404 (got \(code))")
+        }
+        let cfgBody = Data(#"{"enabled":false}"#.utf8)
+        let (cfgVoiceCode, _) = try await sendHTTP(
+            port: voicePort, method: "POST", target: "/api/v1/voice/duplex/config",
+            headers: try signedHeaders(method: "POST", target: "/api/v1/voice/duplex/config", body: cfgBody),
+            body: cfgBody
+        )
+        try duplexCheck(cfgVoiceCode == 404, "voice-only listener blocks duplex config with 404 (got \(cfgVoiceCode))")
+
+        // Watch-signed duplex config on main listener is forbidden (403); pairing token stays required.
+        let (cfgMainWatchCode, _) = try await sendHTTP(
+            port: mainPort, method: "POST", target: "/api/v1/voice/duplex/config",
+            headers: try signedHeaders(method: "POST", target: "/api/v1/voice/duplex/config", body: cfgBody),
+            body: cfgBody
+        )
+        try duplexCheck(cfgMainWatchCode == 403, "main listener blocks Watch-signed duplex config with 403 (got \(cfgMainWatchCode))")
+
+        // 2. Missing or bad signatures on /api/v1/voice/duplex and /status get 401 on BOTH listeners.
+        for port in [mainPort, voicePort] {
+            let (unauthCode, _) = try await sendHTTP(port: port, target: "/api/v1/voice/duplex", headers: [:])
+            try duplexCheck(unauthCode == 401, "unauthenticated duplex on port \(port) rejected with 401 (got \(unauthCode))")
+
+            let wrongKey = P256.Signing.PrivateKey()
+            let badHdrs = try signedHeaders(method: "GET", target: "/api/v1/voice/duplex", key: wrongKey)
+            let (badCode, _) = try await sendHTTP(port: port, target: "/api/v1/voice/duplex", headers: badHdrs)
+            try duplexCheck(badCode == 401, "wrong-key duplex on port \(port) rejected with 401 (got \(badCode))")
+
+            let unknownHdrs = try signedHeaders(method: "GET", target: "/api/v1/voice/duplex", deviceID: UUID())
+            let (unkCode, _) = try await sendHTTP(port: port, target: "/api/v1/voice/duplex", headers: unknownHdrs)
+            try duplexCheck(unkCode == 401, "unknown-device duplex on port \(port) rejected with 401 (got \(unkCode))")
+        }
+
+        // 3. Valid Watch-signed GET /api/v1/voice/duplex/status succeeds on voice-only listener.
+        let statusHdrs = try signedHeaders(method: "GET", target: "/api/v1/voice/duplex/status?refresh=1")
+        let (stCode, stData) = try await sendHTTP(port: voicePort, target: "/api/v1/voice/duplex/status?refresh=1", headers: statusHdrs)
+        try duplexCheck(stCode == 200, "Watch-signed duplex status on voice-only listener returns 200")
+        let st = try JSONDecoder().decode(DuplexVoiceStatus.self, from: stData)
+        try duplexCheck(st.reachable && st.model == "mock-duplex-v1", "Watch sees reachable mock duplex worker")
+
+        // Replaying the exact same signature headers must be rejected with 401.
+        let (replayCode, _) = try await sendHTTP(port: voicePort, target: "/api/v1/voice/duplex/status?refresh=1", headers: statusHdrs)
+        try duplexCheck(replayCode == 401, "replayed Watch signature rejected with 401")
+
+        // 4. Valid Watch-signed WebSocket upgrade + full-duplex round-trip works on BOTH main and voice-only (:8799) listeners.
+        for port in [voicePort, mainPort] {
+            var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)/api/v1/voice/duplex")!)
+            for (k, v) in try signedHeaders(method: "GET", target: "/api/v1/voice/duplex") {
+                wsReq.setValue(v, forHTTPHeaderField: k)
+            }
+            let wsSession = URLSession(configuration: .ephemeral)
+            let ws = wsSession.webSocketTask(with: wsReq)
+            ws.resume()
+            defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+            try await ws.send(.string(#"{"type":"session.start","sessionId":"watch-s1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20}"#))
+            let ready = try await receiveTextEvent(ws, matching: "session.ready")
+            try duplexCheck(ready["model"] as? String == "mock-duplex-v1", "Watch WS session.ready on port \(port)")
+
+            let frame = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 7, payload: Data(repeating: 0x3C, count: 960))
+            try await ws.send(.data(frame.encode()))
+            let echoed = DuplexVoiceAudioPacket.decode(try await receiveBinary(ws))
+            try duplexCheck(echoed?.sequence == 7 && echoed?.payload.count == 960, "Watch WS binary PCM16 round-trip on port \(port)")
+        }
     }
 
     private static func receiveTextEvent(_ ws: URLSessionWebSocketTask, matching type: String) async throws -> [String: Any] {

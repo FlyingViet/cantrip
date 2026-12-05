@@ -2,78 +2,10 @@ import AVFoundation
 import Foundation
 
 // Full-duplex hardware-AEC audio engine shared by Cantrip iOS and Familiar.
+// Uses DuplexBargeInDetector and DuplexPCMHelper from Shared/DuplexVoiceCore.swift.
 // Configures AVAudioSession (.playAndRecord, mode .voiceChat) + hardware voice processing
 // (setVoiceProcessingEnabled) so the microphone stays hot during assistant playback without
 // feeding speaker audio back into the model, while detecting user barge-in in < 60 ms.
-
-/// Pure voice-activity barge-in detector over 20 ms RMS readings (deterministic and unit-testable).
-struct DuplexBargeInDetector: Equatable, Sendable {
-    var rmsThreshold: Float = 0.045
-    var requiredConsecutiveFrames: Int = 3
-    var cooldownFrames: Int = 15
-
-    private(set) var activeFrames: Int = 0
-    private(set) var cooldownRemaining: Int = 0
-
-    mutating func reset() {
-        activeFrames = 0
-        cooldownRemaining = 0
-    }
-
-    /// Evaluates one captured 20 ms frame's RMS while the assistant is speaking.
-    /// Returns `true` on the frame that triggers barge-in.
-    mutating func evaluate(rms: Float, assistantSpeaking: Bool, muted: Bool) -> Bool {
-        if cooldownRemaining > 0 { cooldownRemaining -= 1 }
-        guard assistantSpeaking, !muted else {
-            activeFrames = 0
-            return false
-        }
-        if rms >= rmsThreshold {
-            activeFrames += 1
-            if activeFrames >= requiredConsecutiveFrames, cooldownRemaining == 0 {
-                activeFrames = 0
-                cooldownRemaining = cooldownFrames
-                return true
-            }
-        } else {
-            activeFrames = 0
-        }
-        return false
-    }
-}
-
-/// Computes normalized RMS [0...1] from little-endian Int16 PCM bytes.
-enum DuplexPCMHelper {
-    static func rms(ofPCM16 data: Data) -> Float {
-        let count = data.count / 2
-        guard count > 0 else { return 0 }
-        var sumSquares: Double = 0
-        data.withUnsafeBytes { raw in
-            let samples = raw.bindMemory(to: Int16.self)
-            for i in 0..<count {
-                let s = Double(samples[i]) / 32768.0
-                sumSquares += s * s
-            }
-        }
-        return Float(min(1.0, sqrt(sumSquares / Double(count))))
-    }
-
-    static func pcmBuffer(fromPCM16 data: Data, sampleRate: Double) -> AVAudioPCMBuffer? {
-        let frameCount = AVAudioFrameCount(data.count / 2)
-        guard frameCount > 0,
-              let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false),
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount) else { return nil }
-        buffer.frameLength = frameCount
-        guard let dst = buffer.floatChannelData?[0] else { return nil }
-        data.withUnsafeBytes { raw in
-            let src = raw.bindMemory(to: Int16.self)
-            for i in 0..<Int(frameCount) {
-                dst[i] = Float(src[i]) / 32768.0
-            }
-        }
-        return buffer
-    }
-}
 
 /// Full-duplex 24 kHz mono PCM16 audio capture + streaming playback with iOS hardware AEC.
 final class DuplexAudioEngine {

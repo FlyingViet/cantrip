@@ -865,7 +865,9 @@ final class RemoteControlServer {
     private func route(_ request: HTTPRequest, json: [String: Any]?, on connection: RemoteRequestConnection,
                        voiceOnly: Bool = false) {
         if voiceOnly {
-            guard request.path.hasPrefix("/api/v1/voice/"), request.path != "/api/v1/voice/vocabulary" else {
+            guard request.path.hasPrefix("/api/v1/voice/"),
+                  request.path != "/api/v1/voice/vocabulary",
+                  request.path != "/api/v1/voice/duplex/config" else {
                 sendError(404, "not found", on: connection)
                 return
             }
@@ -874,7 +876,7 @@ final class RemoteControlServer {
                 sendError(401, failure.localizedDescription, on: connection)
                 return
             }
-            handleVoice(request, on: connection)
+            handleVoice(request, on: connection, voiceOnly: true)
             return
         }
         // Frame navigations cannot carry the pairing header, so views load
@@ -905,7 +907,7 @@ final class RemoteControlServer {
                     return
                 }
             }
-            handleVoice(request, on: connection)
+            handleVoice(request, on: connection, voiceOnly: false)
             return
         }
         if request.path == "/api/v1/watch/devices" || request.path.hasPrefix("/api/v1/watch/devices/") {
@@ -3778,8 +3780,10 @@ final class RemoteControlServer {
 
     /// `/api/v1/voice/config`, `/api/v1/voice/turns`, `/api/v1/voice/turns/<id>`, and
     /// `/api/v1/voice/duplex[/{status,config}]` (full-duplex local Studio voice relay).
+    /// Auth (pairing token or Watch P-256 `cantrip-device-v1` signature) has already been verified
+    /// by `route(_:json:on:voiceOnly:)` before reaching this handler.
     @MainActor
-    private func handleVoice(_ request: HTTPRequest, on connection: RemoteRequestConnection) {
+    private func handleVoice(_ request: HTTPRequest, on connection: RemoteRequestConnection, voiceOnly: Bool = false) {
         let parts = request.path.split(separator: "/").dropFirst(3).map(String.init)
         switch (request.method, parts.count, parts.first) {
         case ("GET", 1, "config"):
@@ -3798,11 +3802,8 @@ final class RemoteControlServer {
                 ], on: connection)
             }
         case ("GET", 1, "duplex"):
-            guard authorized(request.headers["authorization"]) else {
-                sendError(401, "invalid pairing token", on: connection)
-                return
-            }
-            // Ensure voiceTurns knows about Home before delegating.
+            // Both paired clients (Bearer token) and registered Watches (P-256 cantrip-device-v1
+            // over main or :8799 voice-only listener) may open a duplex voice WebSocket.
             _ = voiceTurns
             do {
                 _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection)
@@ -3812,18 +3813,18 @@ final class RemoteControlServer {
                 sendError(500, error.localizedDescription, on: connection)
             }
         case ("GET", 2, "duplex") where parts[1] == "status":
-            guard authorized(request.headers["authorization"]) else {
-                sendError(401, "invalid pairing token", on: connection)
-                return
-            }
             let force = request.query("refresh") == "1" || request.query("refresh") == "true"
             Task { @MainActor in
                 let status = await DuplexVoiceGateway.shared.status(forceRefresh: force)
                 self.sendEncoded(on: connection) { try JSONEncoder().encode(status) }
             }
         case ("POST", 2, "duplex") where parts[1] == "config":
+            guard !voiceOnly else {
+                sendError(404, "not found", on: connection)
+                return
+            }
             guard authorized(request.headers["authorization"]) else {
-                sendError(401, "invalid pairing token", on: connection)
+                sendError(403, "Only paired clients can change duplex voice settings.", on: connection)
                 return
             }
             guard request.body.count <= 4_096, let body = request.json else {

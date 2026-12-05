@@ -448,3 +448,147 @@ final class TalkToCantripTests: XCTestCase {
         _ = WatchListenRequest.shared.take()
     }
 }
+
+final class WatchDuplexVoiceTests: XCTestCase {
+    private let key = P256.Signing.PrivateKey()
+    private let deviceID = "6F1C2A4E-0000-4000-8000-000000000001"
+
+    override func setUp() {
+        WatchSettings.lastRoute = nil
+    }
+
+    override func tearDown() {
+        WatchSettings.lastRoute = nil
+    }
+
+    func testSharedAudioPacketAndBargeInDetectorWorkOnWatch() {
+        let pcm = Data((0..<DuplexVoiceAudioPacket.defaultPCM16FrameBytes).map { UInt8($0 & 0xFF) })
+        let packet = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 12, payload: pcm)
+        XCTAssertEqual(DuplexVoiceAudioPacket.decode(packet.encode()), packet)
+
+        var detector = DuplexBargeInDetector(rmsThreshold: 0.05, requiredConsecutiveFrames: 3, cooldownFrames: 4)
+        XCTAssertFalse(detector.evaluate(rms: 0.09, assistantSpeaking: true, muted: false))
+        XCTAssertFalse(detector.evaluate(rms: 0.09, assistantSpeaking: true, muted: false))
+        XCTAssertTrue(detector.evaluate(rms: 0.09, assistantSpeaking: true, muted: false))
+        XCTAssertFalse(detector.evaluate(rms: 0.09, assistantSpeaking: true, muted: false))
+    }
+
+    func testSignedDuplexWebSocketRequestUsesWSSAndP256Signature() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.ts.net")),
+                internet: URL(string: "https://mac.example.ts.net:10000"),
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        // Tailnet route first by default -> wss://mac.example.ts.net/api/v1/voice/duplex
+        let req = try await client.signedDuplexWebSocketRequest()
+        XCTAssertEqual(req.url?.absoluteString, "wss://mac.example.ts.net/api/v1/voice/duplex")
+        XCTAssertEqual(req.httpMethod, "GET")
+        XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+        XCTAssertEqual(req.value(forHTTPHeaderField: "X-Cantrip-Device"), deviceID)
+        let time = try XCTUnwrap(req.value(forHTTPHeaderField: "X-Cantrip-Time"))
+        let nonce = try XCTUnwrap(req.value(forHTTPHeaderField: "X-Cantrip-Nonce"))
+        let sigData = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(req.value(forHTTPHeaderField: "X-Cantrip-Signature"))))
+        let sig = try P256.Signing.ECDSASignature(derRepresentation: sigData)
+        let canonical = CantripDeviceSignature.canonicalString(
+            method: "GET", target: "/api/v1/voice/duplex", time: time, nonce: nonce, body: Data()
+        )
+        XCTAssertTrue(key.publicKey.isValidSignature(sig, for: Data(canonical.utf8)))
+
+        // When lastRoute is internet (LTE Funnel :10000), WebSocket uses wss://...:10000/api/v1/voice/duplex.
+        WatchSettings.lastRoute = .internet
+        let lteReq = try await client.signedDuplexWebSocketRequest()
+        XCTAssertEqual(lteReq.url?.absoluteString, "wss://mac.example.ts.net:10000/api/v1/voice/duplex")
+    }
+
+    func testDuplexStatusDecodesAndHandles404Fallback() async throws {
+        let onlineMac = StubMac { request, _ in
+            XCTAssertEqual(request.url?.path, "/api/v1/voice/duplex/status")
+            let body = Data(#"{"enabled":true,"configured":true,"reachable":true,"fallbackToOnDevice":false,"model":"moshi-mlx","protocolVersion":1,"activeSessions":0}"#.utf8)
+            return (200, body)
+        }
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.ts.net")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { try onlineMac.answer($0) }
+        )
+        let status = try await client.duplexStatus(refresh: false)
+        XCTAssertTrue(status.reachable)
+        XCTAssertFalse(status.fallbackToOnDevice)
+        XCTAssertEqual(status.model, "moshi-mlx")
+
+        let oldMac = StubMac { _, _ in (404, Data(#"{"error":"not found"}"#.utf8)) }
+        let oldClient = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.ts.net")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { try oldMac.answer($0) }
+        )
+        let fallbackStatus = try await oldClient.duplexStatus(refresh: false)
+        XCTAssertFalse(fallbackStatus.reachable)
+        XCTAssertTrue(fallbackStatus.fallbackToOnDevice)
+    }
+
+    @MainActor
+    func testWatchDuplexControllerFallsBackAutomaticallyWhenOffline() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.ts.net")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+        let controller = WatchDuplexController()
+        controller.skipAudioEngineForTests = true
+        controller.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: false, fallbackToOnDevice: true, reason: "Studio offline")
+        }
+        var fallbackReason: String?
+        let started = await controller.start(client: client) { reason in
+            fallbackReason = reason
+        }
+        XCTAssertFalse(started)
+        XCTAssertEqual(fallbackReason, "Studio offline")
+        XCTAssertEqual(controller.mode, .fallback(reason: "Studio offline"))
+    }
+
+    @MainActor
+    func testWatchDuplexControllerHandlesBargeInDelegationAndErrorFallback() {
+        let controller = WatchDuplexController()
+        controller.skipAudioEngineForTests = true
+        controller.handleControlEvent(.sessionReady(sessionID: "w1", model: "minicpm-o-4.5-mlx", sampleRate: 24_000, epoch: 0))
+        XCTAssertEqual(controller.mode, .live(model: "minicpm-o-4.5-mlx"))
+
+        controller.handleControlEvent(.assistantState(state: "speaking", epoch: 0))
+        XCTAssertEqual(controller.assistantState, .speaking)
+        controller.triggerBargeIn()
+        XCTAssertEqual(controller.bargeInCount, 1)
+        XCTAssertEqual(controller.assistantState, .listening)
+
+        controller.handleControlEvent(.delegateRequest(callID: "c9", prompt: "Check bills", ackSpoken: "Checking bills…"))
+        XCTAssertEqual(controller.activeDelegation?.callID, "c9")
+        controller.handleControlEvent(.delegateResult(callID: "c9", ok: true, spoken: "All bills paid.", summary: "All paid", error: nil))
+        XCTAssertNil(controller.activeDelegation)
+        XCTAssertEqual(controller.assistantTranscript, "All bills paid.")
+
+        controller.handleControlEvent(.sessionError(code: "worker_offline", message: "Worker stopped", recoverable: false, fallbackToOnDevice: true))
+        XCTAssertEqual(controller.mode, .fallback(reason: "Worker stopped"))
+    }
+}

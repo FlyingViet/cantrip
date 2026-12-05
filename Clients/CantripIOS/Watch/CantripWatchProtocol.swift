@@ -108,8 +108,23 @@ struct CantripVoiceConfig: Decodable, Equatable {
         let available: Bool
     }
 
+    struct Duplex: Decodable, Equatable {
+        let enabled: Bool
+        let configured: Bool
+        let reachable: Bool
+        let model: String?
+        let protocolVersion: Int?
+    }
+
     let home: Home?
     let internet: String?
+    let duplex: Duplex?
+
+    init(home: Home?, internet: String?, duplex: Duplex? = nil) {
+        self.home = home
+        self.internet = internet
+        self.duplex = duplex
+    }
 }
 
 struct CantripServerErrorBody: Decodable {

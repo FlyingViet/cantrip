@@ -171,6 +171,7 @@ targets:
     deploymentTarget: "26.0"
     sources:
       - path: Watch
+      - path: Shared/DuplexVoiceCore.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.hermbot.watchkitapp

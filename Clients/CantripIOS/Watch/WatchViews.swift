@@ -21,8 +21,28 @@ struct WatchTalkView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(spacing: 10) {
+                    if model.isDuplexLive {
+                        HStack(spacing: 5) {
+                            Circle().fill(Color.green).frame(width: 6, height: 6)
+                            Text(model.duplexAECActive ? "Live Duplex · AEC" : "Live Duplex")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     WatchMicButton(model: model)
                     WatchStatusText(phase: model.phase)
+                    if let delegation = model.duplexDelegation, !delegation.isEmpty {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text(delegation)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                    }
                     if model.needsSetupAgain {
                         Button("Set Up Again") { model.setUp() }
                             .disabled(model.isSettingUp)
@@ -31,8 +51,8 @@ struct WatchTalkView: View {
                         .id(WatchConversation.scrollID)
                 }
                 .frame(maxWidth: .infinity)
-                // The Stop Speaking button floats over the bottom; the reply's end can scroll above it.
-                .padding(.bottom, model.phase == .speaking ? 48 : 0)
+                // The bottom bar floats over the bottom; the reply's end can scroll above it.
+                .padding(.bottom, (model.phase == .speaking || model.isDuplexLive) ? 48 : 0)
             }
             .onChange(of: model.reply != nil) { _, hasReply in
                 guard hasReply else { return }
@@ -50,7 +70,18 @@ struct WatchTalkView: View {
                 .accessibilityLabel("Settings")
             }
             ToolbarItem(placement: .bottomBar) {
-                if model.phase == .speaking {
+                if model.isDuplexLive {
+                    HStack(spacing: 12) {
+                        Button(action: model.toggleDuplexMute) {
+                            Image(systemName: model.duplexMuted ? "mic.slash.fill" : "mic.fill")
+                        }
+                        .accessibilityLabel(model.duplexMuted ? "Unmute" : "Mute")
+                        Button(role: .destructive, action: model.stopDuplex) {
+                            Image(systemName: "phone.down.fill")
+                        }
+                        .accessibilityLabel("End live duplex")
+                    }
+                } else if model.phase == .speaking {
                     Button(action: model.stopSpeaking) {
                         Label("Stop Speaking", systemImage: "speaker.slash.fill")
                     }
