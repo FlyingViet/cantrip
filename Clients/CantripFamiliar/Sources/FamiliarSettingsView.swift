@@ -29,6 +29,8 @@ struct FamiliarSettingsView: View {
                     }
                 }
 
+                DuplexVoiceSettingsSection(remote: remote)
+
                 Section {
                     Toggle("Enable Proactive Scout", isOn: $draftConfig.enabled)
 

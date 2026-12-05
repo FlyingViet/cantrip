@@ -3776,13 +3776,72 @@ final class RemoteControlServer {
         return turns
     }
 
-    /// `/api/v1/voice/config`, `/api/v1/voice/turns` and `/api/v1/voice/turns/<id>` (see docs/remote-control.md).
+    /// `/api/v1/voice/config`, `/api/v1/voice/turns`, `/api/v1/voice/turns/<id>`, and
+    /// `/api/v1/voice/duplex[/{status,config}]` (full-duplex local Studio voice relay).
     @MainActor
     private func handleVoice(_ request: HTTPRequest, on connection: RemoteRequestConnection) {
         let parts = request.path.split(separator: "/").dropFirst(3).map(String.init)
         switch (request.method, parts.count, parts.first) {
         case ("GET", 1, "config"):
-            sendJSON(["home": ["available": voiceTurns.home() != nil], "internet": internetVoiceURL ?? NSNull()], on: connection)
+            Task { @MainActor in
+                let duplex = await DuplexVoiceGateway.shared.status(forceRefresh: false)
+                self.sendJSON([
+                    "home": ["available": self.voiceTurns.home() != nil],
+                    "internet": self.internetVoiceURL ?? NSNull(),
+                    "duplex": [
+                        "enabled": duplex.enabled,
+                        "configured": duplex.configured,
+                        "reachable": duplex.reachable,
+                        "model": duplex.model ?? NSNull(),
+                        "protocolVersion": duplex.protocolVersion,
+                    ],
+                ], on: connection)
+            }
+        case ("GET", 1, "duplex"):
+            guard authorized(request.headers["authorization"]) else {
+                sendError(401, "invalid pairing token", on: connection)
+                return
+            }
+            // Ensure voiceTurns knows about Home before delegating.
+            _ = voiceTurns
+            do {
+                _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection)
+            } catch let error as CantripHomeError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(500, error.localizedDescription, on: connection)
+            }
+        case ("GET", 2, "duplex") where parts[1] == "status":
+            guard authorized(request.headers["authorization"]) else {
+                sendError(401, "invalid pairing token", on: connection)
+                return
+            }
+            let force = request.query("refresh") == "1" || request.query("refresh") == "true"
+            Task { @MainActor in
+                let status = await DuplexVoiceGateway.shared.status(forceRefresh: force)
+                self.sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+            }
+        case ("POST", 2, "duplex") where parts[1] == "config":
+            guard authorized(request.headers["authorization"]) else {
+                sendError(401, "invalid pairing token", on: connection)
+                return
+            }
+            guard request.body.count <= 4_096, let body = request.json else {
+                sendError(400, "Send a JSON object with `enabled` and/or `workerURL`.", on: connection)
+                return
+            }
+            let enabled = body["enabled"] as? Bool
+            let workerURL = body["workerURL"] as? String
+            Task { @MainActor in
+                do {
+                    let status = try await DuplexVoiceGateway.shared.updateConfiguration(enabled: enabled, workerURL: workerURL)
+                    self.sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+                } catch let error as DuplexVoiceURLPolicy.ValidationError {
+                    self.sendError(422, error.message, on: connection)
+                } catch {
+                    self.sendError(400, error.localizedDescription, on: connection)
+                }
+            }
         case ("POST", 1, "turns"):
             startVoiceTurn(request, on: connection)
         case ("GET", 2, "turns"):
@@ -3799,7 +3858,7 @@ final class RemoteControlServer {
                 }
                 self.sendJSON(["turn": turn.json], on: connection)
             }
-        case (_, 1, "config"), (_, 1, "turns"), (_, 2, "turns"):
+        case (_, 1, "config"), (_, 1, "turns"), (_, 2, "turns"), (_, 1, "duplex"), (_, 2, "duplex"):
             sendError(405, "method not allowed", on: connection)
         default:
             sendError(404, "not found", on: connection)

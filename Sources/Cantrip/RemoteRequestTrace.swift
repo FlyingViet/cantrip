@@ -56,6 +56,9 @@ final class RemoteRequestTrace {
         case "/api/v1/memory": route = "memory"
         case "/api/v1/memory/document": route = "memory_document"
         case "/api/v1/voice/vocabulary": route = "voice_vocabulary"
+        case "/api/v1/voice/duplex": route = "voice_duplex"
+        case "/api/v1/voice/duplex/status": route = "voice_duplex_status"
+        case "/api/v1/voice/duplex/config": route = "voice_duplex_config"
         case "/api/v1/notifications": route = "notifications"
         case "/api/v1/live-status", "/api/v1/live-status/subscription": route = "live-status"
         case "/api/v1/home": route = "home"
@@ -221,6 +224,22 @@ final class RemoteRequestConnection {
                 }
             }
         })
+    }
+
+    /// Hands ownership of the live NWConnection to a WebSocket session without closing it.
+    func detachForUpgrade() -> NWConnection? {
+        queue.sync {
+            guard !finished else { return nil }
+            finished = true
+            watchdog?.cancel()
+            watchdog = nil
+            sendDeadline?.cancel()
+            sendDeadline = nil
+            socket.stateUpdateHandler = nil
+            trace.response(status: 101, bytes: 0)
+            trace.report(outcome: "upgraded", terminal: true)
+            return socket
+        }
     }
 
     private func finish(_ outcome: String) {

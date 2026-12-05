@@ -1421,7 +1421,8 @@ struct ChatView: View {
                 VoiceModeView(
                     voice: voice,
                     vm: vm,
-                    onClose: { showVoiceMode = false }
+                    onClose: { showVoiceMode = false },
+                    remote: remote
                 )
             }
             .modifier(CantripThreadPresenter(remote: remote))

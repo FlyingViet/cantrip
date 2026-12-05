@@ -293,6 +293,10 @@ struct SessionTabTests {
             try await testHomeSpacesAndSuggestions()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "duplex-voice" {
+            try await testDuplexVoiceGateway()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "mcp" {
             try testCopilotMemoryLimits()
             try testCantripHomeTaskServers()
@@ -448,6 +452,7 @@ struct SessionTabTests {
         try await testHomeCards()
         try await testHomeViews()
         try await testHomeSpacesAndSuggestions()
+        try await testDuplexVoiceGateway()
         try testCantripHomeSchedules()
         try testCantripHomeMonthlySchedules()
         try await testCantripHome()

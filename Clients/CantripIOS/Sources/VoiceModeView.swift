@@ -8,6 +8,8 @@ struct VoiceModeView: View {
     @ObservedObject var voice: VoiceController
     @ObservedObject var vm: ChatViewModel
     let onClose: () -> Void
+    var remote: CantripRemoteModel? = nil
+    @StateObject private var duplex = DuplexVoiceController()
 
     private var statusText: String {
         if voice.isSpeaking { return "Speaking — tap to interrupt" }
@@ -45,6 +47,19 @@ struct VoiceModeView: View {
             GeometryReader { geometry in
                 VStack(spacing: 16) {
                     statusHeader
+                    if remote != nil, duplex.mode.isFallback || duplex.mode == .checking {
+                        HStack(spacing: 8) {
+                            DuplexVoiceModeBadge(mode: duplex.mode, aecActive: duplex.hardwareAECActive)
+                            if case .fallbackOnDevice(let reason) = duplex.mode, !reason.isEmpty {
+                                Text(reason)
+                                    .font(.caption)
+                                    .foregroundStyle(.white.opacity(0.62))
+                                    .lineLimit(1)
+                            }
+                            Spacer()
+                        }
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
+                    }
                     if !transcriptText.isEmpty {
                         HStack(alignment: .top, spacing: 8) {
                             Image(systemName: "quote.opening")
@@ -67,9 +82,30 @@ struct VoiceModeView: View {
                 }
             }
             .padding()
+            .opacity(duplex.mode.isLiveDuplex ? 0 : 1)
+            .allowsHitTesting(!duplex.mode.isLiveDuplex)
+
+            if duplex.mode.isLiveDuplex {
+                DuplexVoiceLiveSurface(duplex: duplex) {
+                    duplex.stop()
+                    onClose()
+                }
+                .padding()
+            }
         }
         .onAppear {
-            vm.enterVoiceMode()
+            if remote == nil || remote?.isConfigured != true {
+                vm.enterVoiceMode()
+            }
+        }
+        .task {
+            guard let remote, remote.isConfigured else { return }
+            await duplex.start(remote: remote) {
+                vm.enterVoiceMode()
+            }
+        }
+        .onDisappear {
+            duplex.stop()
         }
     }
 

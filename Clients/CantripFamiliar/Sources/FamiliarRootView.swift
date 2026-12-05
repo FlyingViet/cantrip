@@ -46,6 +46,11 @@ struct FamiliarRootView: View {
         .sheet(isPresented: $store.showingSettings) {
             FamiliarSettingsView(env: env, remote: remote, store: store)
         }
+        .fullScreenCover(isPresented: $store.showingVoiceMode) {
+            FamiliarVoiceView(store: store, remote: remote) {
+                store.showingVoiceMode = false
+            }
+        }
     }
 
     // MARK: - Compact iPhone / Folded Duo

@@ -374,6 +374,14 @@ final class AppSettings: ObservableObject {
             if oldValue != museDemo { Task { @MainActor in MuseConnector.shared.settingsChanged() } }
         }
     }
+    /// Local full-duplex voice relay to a Studio MLX worker (off by default; falls back to on-device voice).
+    @Published var duplexVoiceEnabled: Bool {
+        didSet { d.set(duplexVoiceEnabled, forKey: "duplexVoiceEnabled") }
+    }
+    /// Local or Tailscale base URL of the Studio MLX duplex worker (never a public cloud endpoint).
+    @Published var duplexVoiceWorkerURL: String {
+        didSet { d.set(duplexVoiceWorkerURL, forKey: "duplexVoiceWorkerURL") }
+    }
     /// Child tabs one tab may run at once (`ChildTabCapacity`).
     @Published var childTabsPerParentLimit: Int {
         didSet {
@@ -1269,6 +1277,8 @@ final class AppSettings: ObservableObject {
             ? true : d.bool(forKey: "childTabsAutoFork")
         museEnabled = d.bool(forKey: "museEnabled")
         museDemo = d.bool(forKey: "museDemo")
+        duplexVoiceEnabled = d.bool(forKey: "duplexVoiceEnabled")
+        duplexVoiceWorkerURL = d.string(forKey: "duplexVoiceWorkerURL") ?? ""
         let storedPerParent = d.integer(forKey: "childTabsPerParentLimit")
         childTabsPerParentLimit = storedPerParent == 0
             ? ChildTabCapacity.defaultPerParent : min(max(storedPerParent, 1), ChildTabCapacity.maximumPerParent)

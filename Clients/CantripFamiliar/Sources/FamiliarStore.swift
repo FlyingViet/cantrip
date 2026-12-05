@@ -46,6 +46,7 @@ final class FamiliarStore: ObservableObject {
     @Published var errorBanner: String?
     @Published var showingSettings: Bool = false
     @Published var showingNewSpaceSheet: Bool = false
+    @Published var showingVoiceMode: Bool = false
     @Published var pendingChatPrompt: String?
 
     private var spacesRevision: String?

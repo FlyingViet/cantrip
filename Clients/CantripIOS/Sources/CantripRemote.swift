@@ -5545,6 +5545,30 @@ final class CantripRemoteModel: ObservableObject {
         return result
     }
 
+    /// Builds an authenticated WebSocket URLRequest for `/api/v1/voice/duplex` on the active Mac host.
+    func duplexVoiceWebSocketRequest() -> URLRequest? {
+        guard let token, !token.isEmpty else { return nil }
+        let raw = configuredURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty, var components = URLComponents(string: raw),
+              let scheme = components.scheme?.lowercased() else { return nil }
+        switch scheme {
+        case "https": components.scheme = "wss"
+        case "http": components.scheme = "ws"
+        case "wss", "ws": break
+        default: return nil
+        }
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        components.path = basePath + "/api/v1/voice/duplex"
+        components.query = nil
+        components.fragment = nil
+        guard let url = components.url else { return nil }
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.timeoutInterval = 15
+        return req
+    }
+
     func modelSettings(id: String, refreshModels: Bool = false) async throws -> CantripModelSettings {
         try await performHistoryRead { try await $0.modelSettings(id: id, refreshModels: refreshModels) }
     }

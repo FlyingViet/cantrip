@@ -61,6 +61,19 @@ struct FamiliarChatView: View {
             Spacer()
 
             Button {
+                store.showingVoiceMode = true
+            } label: {
+                Image(systemName: "waveform")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 36, height: 36)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .disabled(!remote.isConfigured)
+            .accessibilityLabel("Start live voice mode")
+            .accessibilityIdentifier("familiar.chat.voice")
+
+            Button {
                 store.showingNewSpaceSheet = true
             } label: {
                 Image(systemName: "wand.and.stars")

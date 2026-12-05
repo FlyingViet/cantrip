@@ -14,6 +14,7 @@ struct SettingsVoicePage: View {
     var body: some View {
         Form {
             Section { SettingsScopeLabel.thisDevice() }
+            DuplexVoiceSettingsSection(remote: remote)
             speechRecognition
             DictationSettingsSection(remote: remote)
             replyVoice

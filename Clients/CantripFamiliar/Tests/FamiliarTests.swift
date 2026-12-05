@@ -113,4 +113,22 @@ final class FamiliarTests: XCTestCase {
         store.showToast("Saved")
         XCTAssertEqual(store.toastMessage, "Saved")
     }
+
+    @MainActor
+    func testFamiliarSharesDuplexVoiceFallbackAndBargeIn() async {
+        let controller = DuplexVoiceController()
+        controller.skipAudioEngineForTests = true
+        controller.handleControlEvent(.sessionReady(sessionID: "fam-1", model: "minicpm-o-4.5-mlx", sampleRate: 24_000, epoch: 0))
+        XCTAssertEqual(controller.mode, .liveDuplex(model: "minicpm-o-4.5-mlx"))
+
+        controller.handleControlEvent(.assistantState(state: "speaking", epoch: 0))
+        XCTAssertEqual(controller.assistantState, .speaking)
+
+        controller.triggerBargeIn()
+        XCTAssertEqual(controller.bargeInCount, 1)
+        XCTAssertEqual(controller.assistantState, .listening)
+
+        controller.handleControlEvent(.sessionError(code: "worker_offline", message: "Studio offline", recoverable: false, fallbackToOnDevice: true))
+        XCTAssertTrue(controller.mode.isFallback)
+    }
 }

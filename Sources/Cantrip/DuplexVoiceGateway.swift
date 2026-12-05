@@ -1,0 +1,842 @@
+import Foundation
+import Network
+
+// Cantrip Mac Host Full-Duplex Voice Gateway (Option 2):
+// - Enforces strictly local / private-network-only Studio MLX worker URLs (never cloud voice APIs).
+// - Probes worker `/health` and exposes `/api/v1/voice/duplex/status` + `/config`.
+// - Upgrades `/api/v1/voice/duplex` to a bidirectional RFC 6455 WebSocket relay between paired
+//   iOS/Familiar clients and the pluggable Studio MLX duplex worker (MiniCPM-o 4.5 MLX or Moshi MLX).
+// - Runs an async Cantrip Home delegation bridge so `delegate.request` events execute tools/tasks
+//   in Cantrip Home without blocking live audio frames, streaming `delegate.progress` and
+//   `delegate.result` back to both the Studio worker and the iOS client.
+
+// MARK: - Local-only worker URL policy
+
+enum DuplexVoiceURLPolicy {
+    struct ValidatedURLs: Equatable, Sendable {
+        /// Normalized base HTTP/HTTPS URL (no trailing slash), e.g. `https://studio.tailnet.ts.net:8766`
+        /// or `http://127.0.0.1:8766`.
+        let baseURL: URL
+        let healthURL: URL
+        let webSocketURL: URL
+    }
+
+    struct ValidationError: LocalizedError, Equatable {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
+    static func validate(_ raw: String) throws -> ValidatedURLs {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw ValidationError(message: "Enter a local or Tailscale URL for the Studio duplex voice worker.")
+        }
+        guard var components = URLComponents(string: trimmed),
+              let rawScheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased(), !host.isEmpty else {
+            throw ValidationError(message: "Invalid worker URL. Use https://your-studio.ts.net:8766 or http://127.0.0.1:8766.")
+        }
+        guard components.user == nil, components.password == nil, components.fragment == nil,
+              components.queryItems == nil else {
+            throw ValidationError(message: "Worker URL cannot include credentials, query parameters, or fragments.")
+        }
+        let isLoopback = host == "127.0.0.1" || host == "localhost" || host == "::1"
+        let isPrivateNetwork = isLoopback || isPrivateHost(host)
+        guard isPrivateNetwork else {
+            throw ValidationError(message: "Voice audio stays strictly local/private: use loopback, LAN, or a Tailscale (.ts.net) host, never a public cloud endpoint.")
+        }
+        let httpScheme: String
+        let wsScheme: String
+        switch rawScheme {
+        case "https", "wss":
+            httpScheme = "https"
+            wsScheme = "wss"
+        case "http", "ws":
+            guard isLoopback else {
+                throw ValidationError(message: "Use https:// or wss:// for non-loopback local/Tailscale hosts.")
+            }
+            httpScheme = "http"
+            wsScheme = "ws"
+        default:
+            throw ValidationError(message: "Unsupported scheme \(rawScheme). Use https:// or wss:// (or http:// on loopback).")
+        }
+
+        // Normalize path: strip trailing slash and any explicit `/v1/duplex` or `/health` suffix.
+        var basePath = components.path
+        while basePath.hasSuffix("/") { basePath.removeLast() }
+        for suffix in ["/v1/duplex", "/health"] {
+            if basePath.hasSuffix(suffix) {
+                basePath = String(basePath.dropLast(suffix.count))
+            }
+        }
+
+        components.scheme = httpScheme
+        components.path = basePath
+        guard let baseURL = components.url else {
+            throw ValidationError(message: "Could not normalize worker base URL.")
+        }
+
+        var healthComponents = components
+        healthComponents.path = basePath + "/health"
+        var wsComponents = components
+        wsComponents.scheme = wsScheme
+        wsComponents.path = basePath + "/v1/duplex"
+
+        guard let healthURL = healthComponents.url, let webSocketURL = wsComponents.url else {
+            throw ValidationError(message: "Could not derive worker health and WebSocket endpoints.")
+        }
+        return ValidatedURLs(baseURL: baseURL, healthURL: healthURL, webSocketURL: webSocketURL)
+    }
+
+    static func isPrivateHost(_ host: String) -> Bool {
+        if host.hasSuffix(".ts.net") || host.hasSuffix(".local") || host.hasSuffix(".internal") || host.hasSuffix(".lan") {
+            return true
+        }
+        if host.hasPrefix("10.") || host.hasPrefix("192.168.") { return true }
+        if host.hasPrefix("172.") {
+            let parts = host.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), (16...31).contains(second) { return true }
+        }
+        if host.hasPrefix("100.") {
+            // Tailscale CGNAT range 100.64.0.0/10
+            let parts = host.split(separator: ".")
+            if parts.count == 4, let second = Int(parts[1]), (64...127).contains(second) { return true }
+        }
+        return false
+    }
+}
+
+// MARK: - Binary Audio Frame Header (v1)
+
+struct DuplexVoiceAudioPacket: Equatable, Sendable {
+    static let headerBytes = 8
+    static let version: UInt8 = 1
+
+    enum Codec: UInt8, Equatable, Sendable {
+        case pcm16 = 1
+        case opus = 2
+    }
+
+    var codec: Codec
+    var sampleRate: Int
+    var sequence: UInt32
+    var payload: Data
+
+    func encode() -> Data {
+        var out = Data(capacity: Self.headerBytes + payload.count)
+        out.append(Self.version)
+        out.append(codec.rawValue)
+        var srDiv100 = UInt16(min(max(sampleRate / 100, 80), 480)).bigEndian
+        withUnsafeBytes(of: &srDiv100) { out.append(contentsOf: $0) }
+        var seqBE = sequence.bigEndian
+        withUnsafeBytes(of: &seqBE) { out.append(contentsOf: $0) }
+        out.append(payload)
+        return out
+    }
+
+    static func decode(_ data: Data) -> Self? {
+        guard data.count >= headerBytes else { return nil }
+        let base = data.startIndex
+        guard data[base] == version,
+              let codec = Codec(rawValue: data[base + 1]) else { return nil }
+        let srDiv100 = (UInt16(data[base + 2]) << 8) | UInt16(data[base + 3])
+        let seq = (UInt32(data[base + 4]) << 24)
+            | (UInt32(data[base + 5]) << 16)
+            | (UInt32(data[base + 6]) << 8)
+            | UInt32(data[base + 7])
+        return Self(
+            codec: codec,
+            sampleRate: Int(srDiv100) * 100,
+            sequence: seq,
+            payload: Data(data[(base + headerBytes)...])
+        )
+    }
+}
+
+// MARK: - Status & Health Probe
+
+struct DuplexVoiceCapabilities: Codable, Equatable, Sendable {
+    var codecs: [String] = ["pcm16"]
+    var sampleRates: [Int] = [24_000]
+    var fullDuplex: Bool = true
+    var bargeIn: Bool = true
+    var toolDelegation: Bool = true
+}
+
+struct DuplexWorkerHealthResponse: Decodable, Equatable, Sendable {
+    var ok: Bool
+    var protocolVersion: Int?
+    var model: String?
+    var capabilities: DuplexVoiceCapabilities?
+}
+
+struct DuplexVoiceStatus: Codable, Equatable, Sendable {
+    var enabled: Bool
+    var configured: Bool
+    var reachable: Bool
+    var fallbackToOnDevice: Bool
+    var workerURL: String?
+    var model: String?
+    var protocolVersion: Int
+    var capabilities: DuplexVoiceCapabilities?
+    var latencyMs: Int?
+    var reason: String?
+    var activeSessions: Int
+    var checkedAt: String
+}
+
+// MARK: - Async Cantrip Home Delegation Bridge
+
+/// Dispatches `delegate.request` events emitted by the duplex voice worker into Cantrip Home
+/// asynchronously without blocking live audio frames, streaming `delegate.progress` and
+/// `delegate.result` back to both the worker and the connected iOS client.
+@MainActor
+final class DuplexHomeDelegationBridge {
+    static let maximumConcurrentDelegations = 3
+    static let maximumPromptLength = 4_000
+
+    struct Request: Sendable {
+        let callID: String
+        let prompt: String
+        let kind: String
+    }
+
+    struct ResultPayload: Equatable, Sendable {
+        let callID: String
+        let ok: Bool
+        let spoken: String
+        let summary: String
+        let error: String?
+    }
+
+    typealias Executor = @MainActor (
+        _ request: Request,
+        _ onProgress: @escaping @MainActor (String, String) -> Void
+    ) async -> ResultPayload
+
+    private var inFlight: [String: Task<Void, Never>] = [:]
+    private let executor: Executor
+
+    init(executor: Executor? = nil) {
+        self.executor = executor ?? Self.defaultHomeExecutor
+    }
+
+    func handle(
+        _ request: Request,
+        emit: @escaping @Sendable ([String: Any]) -> Void
+    ) {
+        let trimmedCallID = request.callID.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedPrompt = request.prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedCallID.isEmpty, !trimmedPrompt.isEmpty, trimmedPrompt.count <= Self.maximumPromptLength else {
+            emit([
+                "type": "delegate.result",
+                "callId": trimmedCallID,
+                "ok": false,
+                "spoken": "I couldn't send that request to Home.",
+                "summary": "",
+                "error": "Invalid delegation request.",
+            ])
+            return
+        }
+        guard inFlight[trimmedCallID] == nil else { return }
+        guard inFlight.count < Self.maximumConcurrentDelegations else {
+            emit([
+                "type": "delegate.result",
+                "callId": trimmedCallID,
+                "ok": false,
+                "spoken": "Home is already handling a few tasks right now. Try again in a moment.",
+                "summary": "",
+                "error": "Too many concurrent delegations.",
+            ])
+            return
+        }
+
+        emit([
+            "type": "delegate.progress",
+            "callId": trimmedCallID,
+            "status": "queued",
+            "detail": "Sent to Cantrip Home…",
+        ])
+
+        let normalized = Request(callID: trimmedCallID, prompt: trimmedPrompt, kind: request.kind)
+        let exec = executor
+        inFlight[trimmedCallID] = Task { @MainActor [weak self] in
+            defer { self?.inFlight.removeValue(forKey: trimmedCallID) }
+            let result = await exec(normalized) { status, detail in
+                emit([
+                    "type": "delegate.progress",
+                    "callId": trimmedCallID,
+                    "status": status,
+                    "detail": detail,
+                ])
+            }
+            guard !Task.isCancelled else { return }
+            var payload: [String: Any] = [
+                "type": "delegate.result",
+                "callId": result.callID,
+                "ok": result.ok,
+                "spoken": result.spoken,
+                "summary": result.summary,
+            ]
+            if let error = result.error { payload["error"] = error }
+            emit(payload)
+        }
+    }
+
+    func cancelAll() {
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+    }
+
+    /// Runs the prompt through Cantrip Home's existing `VoiceTurns` tracker without blocking audio.
+    static func defaultHomeExecutor(
+        _ request: Request,
+        _ onProgress: @escaping @MainActor (String, String) -> Void
+    ) async -> ResultPayload {
+        let turns = VoiceTurns.shared
+        let turn: VoiceTurn
+        do {
+            turn = try turns.start(request.prompt)
+        } catch {
+            return ResultPayload(
+                callID: request.callID,
+                ok: false,
+                spoken: error.localizedDescription,
+                summary: "",
+                error: error.localizedDescription
+            )
+        }
+        onProgress("thinking", "Working in Cantrip Home…")
+        var lastStatus = turn.status
+        var lastReplyLength = 0
+        let deadline = Date().addingTimeInterval(min(VoiceTurns.replyLimit, 180))
+        while !Task.isCancelled, Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(350))
+            guard let current = turns.refresh(turn.id) else {
+                return ResultPayload(
+                    callID: request.callID,
+                    ok: false,
+                    spoken: "The Home request was lost.",
+                    summary: "",
+                    error: "Voice turn disappeared."
+                )
+            }
+            if current.status == .done {
+                let spoken = VoiceSpeech.spokenText(current.reply, limit: 800)
+                return ResultPayload(
+                    callID: request.callID,
+                    ok: true,
+                    spoken: spoken.isEmpty ? "Done." : spoken,
+                    summary: String(current.reply.prefix(1_200)),
+                    error: nil
+                )
+            }
+            if current.status == .failed {
+                let err = current.error ?? "Home couldn't complete that request."
+                return ResultPayload(
+                    callID: request.callID,
+                    ok: false,
+                    spoken: err,
+                    summary: "",
+                    error: err
+                )
+            }
+            if current.status != lastStatus || current.reply.count > lastReplyLength + 80 {
+                lastStatus = current.status
+                lastReplyLength = current.reply.count
+                let snippet = current.reply.trimmingCharacters(in: .whitespacesAndNewlines)
+                let detail = snippet.isEmpty ? "Working in Cantrip Home…" : String(snippet.suffix(120))
+                onProgress(current.status.rawValue, detail)
+            }
+        }
+        return ResultPayload(
+            callID: request.callID,
+            ok: false,
+            spoken: "Home is still working on that—I'll leave the full reply in your chat.",
+            summary: "",
+            error: "Timed out waiting for Home."
+        )
+    }
+}
+
+// MARK: - Bidirectional WebSocket Relay Session
+
+/// Bridges one paired client `NWConnection` (upgraded from `/api/v1/voice/duplex`) to the
+/// configured local/Tailscale Studio MLX duplex worker (`/v1/duplex`), intercepting
+/// `delegate.request` events for async Cantrip Home execution and `barge_in` epochs.
+final class DuplexVoiceRelaySession: @unchecked Sendable {
+    let id = UUID()
+    private let clientSocket: NWConnection
+    private let workerURL: URL
+    private let queue = DispatchQueue(label: "com.brian.cantrip.duplex-relay")
+    private let urlSession: URLSession
+    private let onClosed: (UUID) -> Void
+    private let delegationExecutor: DuplexHomeDelegationBridge.Executor?
+
+    private var parser = WebSocketFrameParser(requireMasked: true)
+    private var upstreamTask: URLSessionWebSocketTask?
+    private var upstreamReceiveTask: Task<Void, Never>?
+    private var closed = false
+    private var currentEpoch: Int = 0
+    private var bridge: DuplexHomeDelegationBridge?
+
+    init(
+        clientSocket: NWConnection,
+        workerURL: URL,
+        urlSession: URLSession,
+        delegationExecutor: DuplexHomeDelegationBridge.Executor? = nil,
+        onClosed: @escaping (UUID) -> Void
+    ) {
+        self.clientSocket = clientSocket
+        self.workerURL = workerURL
+        self.urlSession = urlSession
+        self.delegationExecutor = delegationExecutor
+        self.onClosed = onClosed
+    }
+
+    func start(handshakeResponse: Data) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.bridge = DuplexHomeDelegationBridge(executor: self.delegationExecutor)
+        }
+        queue.async { [self] in
+            self.clientSocket.stateUpdateHandler = { [weak self] state in
+                if case .failed = state { self?.close(code: 1006, reason: "client failed") }
+                if case .cancelled = state { self?.close(code: 1000, reason: "client closed") }
+            }
+            self.clientSocket.send(content: handshakeResponse, completion: .contentProcessed { [weak self] error in
+                guard let self else { return }
+                if let error {
+                    Log.write("duplex-voice: handshake send failed: \(error.localizedDescription)")
+                    self.close(code: 1011, reason: "handshake error")
+                    return
+                }
+                self.connectUpstream()
+                self.receiveFromClient()
+            })
+        }
+    }
+
+    private func connectUpstream() {
+        var request = URLRequest(url: workerURL)
+        request.timeoutInterval = 10
+        let task = urlSession.webSocketTask(with: request)
+        upstreamTask = task
+        task.resume()
+        upstreamReceiveTask = Task { [weak self] in
+            await self?.receiveLoop(task: task)
+        }
+    }
+
+    private func receiveFromClient() {
+        clientSocket.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { [weak self] data, _, isComplete, error in
+            guard let self else { return }
+            if let data, !data.isEmpty {
+                do {
+                    let frames = try self.parser.append(data)
+                    for frame in frames {
+                        self.handleClientFrame(frame)
+                    }
+                } catch {
+                    Log.write("duplex-voice: client frame error: \(error.localizedDescription)")
+                    self.sendClientJSON([
+                        "type": "session.error",
+                        "code": "frame_error",
+                        "message": error.localizedDescription,
+                        "recoverable": false,
+                    ])
+                    self.close(code: 1002, reason: "protocol error")
+                    return
+                }
+            }
+            if isComplete || error != nil {
+                self.close(code: 1000, reason: "client disconnected")
+                return
+            }
+            if !self.closed {
+                self.receiveFromClient()
+            }
+        }
+    }
+
+    private func handleClientFrame(_ frame: WebSocketFrame) {
+        switch frame.opcode {
+        case .binary:
+            // Stream binary PCM/Opus audio frames directly to Studio worker without main-actor hops.
+            upstreamTask?.send(.data(frame.payload)) { [weak self] error in
+                if let error {
+                    self?.handleUpstreamFailure("Studio worker audio send failed: \(error.localizedDescription)")
+                }
+            }
+        case .text:
+            guard let text = String(data: frame.payload, encoding: .utf8) else { return }
+            if let obj = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any],
+               let type = obj["type"] as? String {
+                if type == "barge_in" {
+                    let nextEpoch = (obj["epoch"] as? Int) ?? (currentEpoch + 1)
+                    currentEpoch = max(currentEpoch + 1, nextEpoch)
+                } else if type == "session.stop" {
+                    upstreamTask?.send(.string(text)) { _ in }
+                    close(code: 1000, reason: "session stopped")
+                    return
+                } else if type == "ping" {
+                    sendClientJSON(["type": "pong", "ts": obj["ts"] ?? Int(Date().timeIntervalSince1970)])
+                }
+            }
+            upstreamTask?.send(.string(text)) { [weak self] error in
+                if let error {
+                    self?.handleUpstreamFailure("Studio worker control send failed: \(error.localizedDescription)")
+                }
+            }
+        case .ping:
+            sendToClient(WebSocketFrame(opcode: .pong, payload: frame.payload))
+        case .pong:
+            break
+        case .close:
+            close(code: 1000, reason: "client close")
+        case .continuation:
+            break
+        }
+    }
+
+    private func receiveLoop(task: URLSessionWebSocketTask) async {
+        while !Task.isCancelled {
+            do {
+                let message = try await task.receive()
+                switch message {
+                case .data(let data):
+                    queue.async { [weak self] in
+                        self?.sendToClient(WebSocketFrame(opcode: .binary, payload: data))
+                    }
+                case .string(let text):
+                    handleWorkerText(text)
+                @unknown default:
+                    break
+                }
+            } catch {
+                queue.async { [weak self] in
+                    self?.handleUpstreamFailure("Studio duplex worker disconnected: \(error.localizedDescription)")
+                }
+                return
+            }
+        }
+    }
+
+    private func handleWorkerText(_ text: String) {
+        let data = Data(text.utf8)
+        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+           let type = obj["type"] as? String {
+            if type == "delegate.request",
+               let callID = obj["callId"] as? String,
+               let prompt = obj["prompt"] as? String {
+                let kind = (obj["kind"] as? String) ?? "home"
+                // Forward the request notice to the iOS client too so it can show a live delegation pill.
+                queue.async { [weak self] in
+                    self?.sendToClient(WebSocketFrame(opcode: .text, payload: data))
+                }
+                let req = DuplexHomeDelegationBridge.Request(callID: callID, prompt: prompt, kind: kind)
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    if self.bridge == nil {
+                        self.bridge = DuplexHomeDelegationBridge(executor: self.delegationExecutor)
+                    }
+                    self.bridge?.handle(req) { [weak self] event in
+                        self?.broadcastEventToBoth(event)
+                    }
+                }
+                return
+            }
+        }
+        queue.async { [weak self] in
+            self?.sendToClient(WebSocketFrame(opcode: .text, payload: data))
+        }
+    }
+
+    private func broadcastEventToBoth(_ event: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: event),
+              let text = String(data: data, encoding: .utf8) else { return }
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            self.sendToClient(WebSocketFrame(opcode: .text, payload: data))
+            self.upstreamTask?.send(.string(text)) { _ in }
+        }
+    }
+
+    private func sendClientJSON(_ event: [String: Any]) {
+        guard let data = try? JSONSerialization.data(withJSONObject: event) else { return }
+        sendToClient(WebSocketFrame(opcode: .text, payload: data))
+    }
+
+    private func sendToClient(_ frame: WebSocketFrame) {
+        guard !closed else { return }
+        let encoded = WebSocketCodec.encode(frame, masked: false)
+        clientSocket.send(content: encoded, completion: .contentProcessed { _ in })
+    }
+
+    private func handleUpstreamFailure(_ message: String) {
+        guard !closed else { return }
+        Log.write("duplex-voice: \(message)")
+        sendClientJSON([
+            "type": "session.error",
+            "code": "worker_offline",
+            "message": message,
+            "recoverable": false,
+            "fallbackToOnDevice": true,
+        ])
+        close(code: 1011, reason: "worker offline")
+    }
+
+    func close(code: UInt16 = 1000, reason: String = "") {
+        queue.async { [self] in
+            guard !self.closed else { return }
+            self.closed = true
+            self.upstreamReceiveTask?.cancel()
+            self.upstreamReceiveTask = nil
+            self.upstreamTask?.cancel(with: .normalClosure, reason: nil)
+            self.upstreamTask = nil
+            let closeBytes = WebSocketCodec.closeFrame(code: code, reason: reason, masked: false)
+            self.clientSocket.send(content: closeBytes, completion: .contentProcessed { _ in
+                self.clientSocket.cancel()
+            })
+            let id = self.id
+            Task { @MainActor [weak self] in
+                self?.bridge?.cancelAll()
+                self?.bridge = nil
+            }
+            self.onClosed(id)
+        }
+    }
+}
+
+// MARK: - Gateway Singleton
+
+@MainActor
+final class DuplexVoiceGateway {
+    static let shared = DuplexVoiceGateway()
+    static let protocolVersion = 1
+    static let healthCacheTTL: TimeInterval = 5
+
+    private var activeSessions: [UUID: DuplexVoiceRelaySession] = [:]
+    private var cachedStatus: (status: DuplexVoiceStatus, at: Date, key: String)?
+    private let probeSession: URLSession
+    private let relaySession: URLSession
+
+    /// Tests swap this to verify async delegation without launching a real backend CLI.
+    var delegationExecutor: DuplexHomeDelegationBridge.Executor?
+    /// Tests override settings reads/writes when isolated from UserDefaults.
+    var readConfig: () -> (enabled: Bool, workerURL: String) = {
+        (AppSettings.shared.duplexVoiceEnabled, AppSettings.shared.duplexVoiceWorkerURL)
+    }
+    var writeConfig: (Bool, String) -> Void = { enabled, workerURL in
+        AppSettings.shared.duplexVoiceEnabled = enabled
+        AppSettings.shared.duplexVoiceWorkerURL = workerURL
+    }
+
+    init() {
+        let probeConfig = URLSessionConfiguration.ephemeral
+        probeConfig.timeoutIntervalForRequest = 2.5
+        probeConfig.timeoutIntervalForResource = 3.0
+        probeSession = URLSession(configuration: probeConfig)
+
+        let relayConfig = URLSessionConfiguration.ephemeral
+        relayConfig.timeoutIntervalForRequest = 15
+        relayConfig.timeoutIntervalForResource = 3_600
+        relaySession = URLSession(configuration: relayConfig)
+    }
+
+    var activeSessionCount: Int { activeSessions.count }
+
+    func resetForTests() {
+        for session in activeSessions.values { session.close() }
+        activeSessions.removeAll()
+        cachedStatus = nil
+        delegationExecutor = nil
+    }
+
+    func updateConfiguration(enabled: Bool?, workerURL: String?) async throws -> DuplexVoiceStatus {
+        let current = readConfig()
+        let nextEnabled = enabled ?? current.enabled
+        let nextURL: String
+        if let workerURL {
+            let trimmed = workerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty {
+                nextURL = ""
+            } else {
+                let validated = try DuplexVoiceURLPolicy.validate(trimmed)
+                nextURL = validated.baseURL.absoluteString
+            }
+        } else {
+            nextURL = current.workerURL
+        }
+        writeConfig(nextEnabled, nextURL)
+        cachedStatus = nil
+        return await status(forceRefresh: true)
+    }
+
+    func status(forceRefresh: Bool = false, now: Date = Date()) async -> DuplexVoiceStatus {
+        let config = readConfig()
+        let cacheKey = "\(config.enabled)|\(config.workerURL)"
+        if !forceRefresh, let cached = cachedStatus, cached.key == cacheKey,
+           now.timeIntervalSince(cached.at) < Self.healthCacheTTL {
+            var copy = cached.status
+            copy.activeSessions = activeSessions.count
+            return copy
+        }
+        let iso = ISO8601DateFormatter().string(from: now)
+        let trimmedURL = config.workerURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedURL.isEmpty else {
+            let result = DuplexVoiceStatus(
+                enabled: config.enabled,
+                configured: false,
+                reachable: false,
+                fallbackToOnDevice: true,
+                workerURL: nil,
+                model: nil,
+                protocolVersion: Self.protocolVersion,
+                capabilities: nil,
+                latencyMs: nil,
+                reason: "No Studio duplex voice worker URL configured.",
+                activeSessions: activeSessions.count,
+                checkedAt: iso
+            )
+            cachedStatus = (result, now, cacheKey)
+            return result
+        }
+
+        let validated: DuplexVoiceURLPolicy.ValidatedURLs
+        do {
+            validated = try DuplexVoiceURLPolicy.validate(trimmedURL)
+        } catch {
+            let result = DuplexVoiceStatus(
+                enabled: config.enabled,
+                configured: false,
+                reachable: false,
+                fallbackToOnDevice: true,
+                workerURL: trimmedURL,
+                model: nil,
+                protocolVersion: Self.protocolVersion,
+                capabilities: nil,
+                latencyMs: nil,
+                reason: error.localizedDescription,
+                activeSessions: activeSessions.count,
+                checkedAt: iso
+            )
+            cachedStatus = (result, now, cacheKey)
+            return result
+        }
+
+        guard config.enabled else {
+            let result = DuplexVoiceStatus(
+                enabled: false,
+                configured: true,
+                reachable: false,
+                fallbackToOnDevice: true,
+                workerURL: validated.baseURL.absoluteString,
+                model: nil,
+                protocolVersion: Self.protocolVersion,
+                capabilities: nil,
+                latencyMs: nil,
+                reason: "Local duplex voice is turned off.",
+                activeSessions: activeSessions.count,
+                checkedAt: iso
+            )
+            cachedStatus = (result, now, cacheKey)
+            return result
+        }
+
+        let probe = await Self.probeHealth(url: validated.healthURL, session: probeSession)
+        let result = DuplexVoiceStatus(
+            enabled: true,
+            configured: true,
+            reachable: probe.reachable,
+            fallbackToOnDevice: !probe.reachable,
+            workerURL: validated.baseURL.absoluteString,
+            model: probe.model,
+            protocolVersion: probe.protocolVersion ?? Self.protocolVersion,
+            capabilities: probe.capabilities,
+            latencyMs: probe.latencyMs,
+            reason: probe.reason,
+            activeSessions: activeSessions.count,
+            checkedAt: iso
+        )
+        cachedStatus = (result, now, cacheKey)
+        return result
+    }
+
+    struct ProbeOutcome: Sendable {
+        var reachable: Bool
+        var model: String?
+        var protocolVersion: Int?
+        var capabilities: DuplexVoiceCapabilities?
+        var latencyMs: Int?
+        var reason: String?
+    }
+
+    private nonisolated static func probeHealth(url: URL, session: URLSession) async -> ProbeOutcome {
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 2.5
+        request.cachePolicy = .reloadIgnoringLocalCacheData
+        let started = Date()
+        do {
+            let (data, response) = try await session.data(for: request)
+            let latency = Int((Date().timeIntervalSince(started) * 1000).rounded())
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+                let code = (response as? HTTPURLResponse)?.statusCode ?? 0
+                return ProbeOutcome(reachable: false, latencyMs: latency, reason: "Studio worker returned HTTP \(code).")
+            }
+            let decoded = try JSONDecoder().decode(DuplexWorkerHealthResponse.self, from: data)
+            guard decoded.ok else {
+                return ProbeOutcome(reachable: false, model: decoded.model, latencyMs: latency,
+                                    reason: "Studio worker reported not ready.")
+            }
+            return ProbeOutcome(
+                reachable: true,
+                model: decoded.model,
+                protocolVersion: decoded.protocolVersion,
+                capabilities: decoded.capabilities ?? DuplexVoiceCapabilities(),
+                latencyMs: latency,
+                reason: nil
+            )
+        } catch {
+            return ProbeOutcome(reachable: false, reason: "Studio worker offline: \(error.localizedDescription)")
+        }
+    }
+
+    /// Validates upgrade request + worker config, detaches the socket, and starts the duplex relay.
+    func upgrade(request: HTTPRequest, connection: RemoteRequestConnection) throws -> UUID {
+        let config = readConfig()
+        guard config.enabled else {
+            throw CantripHomeError(503, "Local duplex voice is turned off on this Mac.")
+        }
+        let validated: DuplexVoiceURLPolicy.ValidatedURLs
+        do {
+            validated = try DuplexVoiceURLPolicy.validate(config.workerURL)
+        } catch {
+            throw CantripHomeError(503, error.localizedDescription)
+        }
+        let handshake: Data
+        do {
+            handshake = try WebSocketCodec.handshakeResponse(for: request)
+        } catch {
+            throw CantripHomeError(400, error.localizedDescription)
+        }
+        guard let socket = connection.detachForUpgrade() else {
+            throw CantripHomeError(409, "Connection closed before WebSocket upgrade.")
+        }
+        let session = DuplexVoiceRelaySession(
+            clientSocket: socket,
+            workerURL: validated.webSocketURL,
+            urlSession: relaySession,
+            delegationExecutor: delegationExecutor,
+            onClosed: { [weak self] closedID in
+                Task { @MainActor in
+                    self?.activeSessions.removeValue(forKey: closedID)
+                }
+            }
+        )
+        activeSessions[session.id] = session
+        session.start(handshakeResponse: handshake)
+        Log.write("duplex-voice: upgraded session \(session.id.uuidString) -> \(validated.webSocketURL.absoluteString)")
+        return session.id
+    }
+}
