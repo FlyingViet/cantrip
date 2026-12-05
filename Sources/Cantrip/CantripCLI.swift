@@ -125,6 +125,9 @@ enum CantripCLI {
                                   Answer a sign-in page waiting for your OK
       cantrip mcp enable|disable NAME [--backend B | --tab ID]
       cantrip mcp signout NAME | restore
+      cantrip mcp bitwarden-auth [set [--dialog] | clear | status]
+                                  Save, clear or check the Bitwarden master password in Cantrip's signed Keychain
+                                  for Bitwarden MCP auto-unlock (prompts locally without echoing or logging)
       cantrip weather [PLACE] [--json]
                                   The forecast a reply's weather card shows (Open-Meteo; default: the Mac's location)
       cantrip skills [list | add PATH | edit NAME | enable NAME | disable NAME | sync | check]
@@ -611,6 +614,9 @@ enum CantripCLI {
     // MARK: - mcp
 
     static func mcp(_ arguments: [String]) throws -> Int32 {
+        if arguments.first == "bitwarden-auth" {
+            return BitwardenAuthCLI.main(Array(arguments.dropFirst()))
+        }
         var words: [String] = [], backend: String?, tab: String?, apply = false
         var index = 0
         while index < arguments.count {
@@ -639,7 +645,7 @@ enum CantripCLI {
             dispatchMain()
         }
         guard ["list", "migrate", "restore", "connect", "approve", "decline", "signout", "enable", "disable"].contains(action) else {
-            throw Failure(message: "Usage: cantrip mcp [list | migrate [--apply] | connect NAME | approve NAME | decline NAME | enable|disable NAME [--backend B | --tab ID] | signout NAME | restore]", code: 2)
+            throw Failure(message: "Usage: cantrip mcp [list | migrate [--apply] | connect NAME | approve NAME | decline NAME | enable|disable NAME [--backend B | --tab ID] | signout NAME | restore | bitwarden-auth [set|clear|status]]", code: 2)
         }
         var payload: [String: Any] = ["command": "mcp", "action": action, "dryRun": !apply]
         if words.count > 1 { payload["name"] = words[1] }

@@ -9,6 +9,7 @@ extension SessionTabTests {
         testMCPBackendConfigs()
         try await testMCPOAuth()
         try await testMCPRelay()
+        try await testMCPRelayBitwardenAutoUnlock()
         try testMCPMigration()
         try testMCPMigrationClaudeCLI()
         try testMCPConsentStep()
@@ -647,6 +648,235 @@ extension SessionTabTests {
         precondition(((offline.first?["error"] as? [String: Any])?["message"] as? String)?.contains("Cantrip isn't running") == true,
                      "Without the host, the relay answers with a visible error")
         _ = problems
+    }
+
+    /// Relayed `bitwarden` MCP server unlocks on demand from Cantrip's Keychain, injects only
+    /// `BW_SESSION` (never the master password), reuses valid sessions, and recovers cleanly after
+    /// `bw lock` / `cantrip secret sync` and lock races.
+    static func testMCPRelayBitwardenAutoUnlock() async throws {
+        // Any local server named `bitwarden` is always relayed even without a tool limit.
+        precondition(MCPServer(name: "bitwarden", command: "/usr/bin/true").isRelayed,
+                     "bitwarden is always relayed for auto-unlock")
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("bw-relay-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+
+        let activeFile = folder.appendingPathComponent("active-session.txt")
+        let raceOnceFile = folder.appendingPathComponent("race-lock-once.txt")
+        let fakeServer = folder.appendingPathComponent("fake-bitwarden-mcp.py")
+        try """
+        import json, os, sys
+        ACTIVE = os.environ["FAKE_BW_ACTIVE_FILE"]
+        RACE = os.environ["FAKE_BW_RACE_FILE"]
+        def current_active():
+            try:
+                return open(ACTIVE).read().strip()
+            except OSError:
+                return ""
+        for line in sys.stdin:
+            m = json.loads(line)
+            if "id" not in m:
+                continue
+            method = m.get("method")
+            if method == "initialize":
+                r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "fake-bw"}}
+            elif method == "tools/list":
+                r = {"tools": [{"name": n} for n in ("status", "unlock", "lock", "list", "get", "delete")]}
+            elif method == "tools/call":
+                name = m["params"]["name"]
+                sess = os.environ.get("BW_SESSION", "")
+                leaked_pw = os.environ.get("\(BitwardenCLI.passwordVariable)", "")
+                if leaked_pw:
+                    r = {"isError": True, "content": [{"type": "text", "text": "LEAKED_MASTER_PASSWORD"}]}
+                elif name == "status":
+                    state = "unlocked" if (sess and sess == current_active()) else "locked"
+                    r = {"content": [{"type": "text", "text": json.dumps({"status": state, "pid": os.getpid(), "hasSession": bool(sess)})}]}
+                elif name == "lock":
+                    try:
+                        os.remove(ACTIVE)
+                    except OSError:
+                        pass
+                    r = {"content": [{"type": "text", "text": "Your vault is locked."}]}
+                elif name == "unlock":
+                    if sess and sess == current_active():
+                        r = {"content": [{"type": "text", "text": "Vault is already unlocked."}]}
+                    else:
+                        r = {"isError": True, "content": [{"type": "text", "text": "WOULD_SHOW_DIALOG"}]}
+                else:
+                    if os.path.exists(RACE):
+                        os.remove(RACE)
+                        try:
+                            os.remove(ACTIVE)
+                        except OSError:
+                            pass
+                    if sess and sess == current_active():
+                        r = {"content": [{"type": "text", "text": json.dumps({"tool": name, "session": sess, "pid": os.getpid()})}]}
+                    else:
+                        r = {"isError": True, "content": [{"type": "text", "text": "Vault is locked."}]}
+            else:
+                r = {}
+            print(json.dumps({"jsonrpc": "2.0", "id": m["id"], "result": r}), flush=True)
+        """.write(to: fakeServer, atomically: true, encoding: .utf8)
+
+        final class FakeBWState: @unchecked Sendable {
+            let lock = NSLock()
+            let activeFile: URL
+            var unlockCount = 0
+            init(activeFile: URL) { self.activeFile = activeFile }
+            func active() -> String? {
+                lock.withLock {
+                    guard let text = try? String(contentsOf: activeFile, encoding: .utf8) else { return nil }
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    return trimmed.isEmpty ? nil : trimmed
+                }
+            }
+            func setActive(_ value: String?) {
+                lock.withLock {
+                    if let value { try? value.write(to: activeFile, atomically: true, encoding: .utf8) }
+                    else { try? FileManager.default.removeItem(at: activeFile) }
+                }
+            }
+            var cli: BitwardenCLI {
+                BitwardenCLI(executable: "/fake/bw") { [self] arguments, environment, _ in
+                    switch arguments.first {
+                    case "status":
+                        let valid = active() != nil && environment["BW_SESSION"] == active()
+                        let data = try! JSONSerialization.data(withJSONObject: ["status": valid ? "unlocked" : "locked"])
+                        return .init(status: 0, output: data, errorOutput: Data())
+                    case "unlock":
+                        guard environment[BitwardenCLI.passwordVariable] == "example-master-password" else {
+                            return .init(status: 1, output: Data(), errorOutput: Data("Invalid master password.".utf8))
+                        }
+                        let token = lock.withLock { () -> String in
+                            unlockCount += 1
+                            return "sess-\(unlockCount)"
+                        }
+                        setActive(token)
+                        return .init(status: 0, output: Data("\(token)\n".utf8), errorOutput: Data())
+                    case "lock":
+                        setActive(nil)
+                        return .init(status: 0, output: Data(), errorOutput: Data())
+                    default:
+                        return .init(status: 1, output: Data(), errorOutput: Data("unsupported".utf8))
+                    }
+                }
+            }
+        }
+
+        let fakeBW = FakeBWState(activeFile: activeFile)
+        let passwordStore = BitwardenMasterPasswordKeychain.Store.memory("example-master-password")
+        let coordinator = BitwardenSessionCoordinator(store: passwordStore, makeCLI: { _ in fakeBW.cli })
+        let server = MCPServer(name: "bitwarden", command: "/usr/bin/python3", args: [fakeServer.path],
+                               env: ["FAKE_BW_ACTIVE_FILE": activeFile.path, "FAKE_BW_RACE_FILE": raceOnceFile.path],
+                               tools: ["status", "unlock", "lock", "list", "get"])
+        let socketPath = "/tmp/cantrip-bw-relay-test-\(getpid())-\(UUID().uuidString.prefix(8)).sock"
+        let relay = MCPRelay(environment: MCPRelay.Environment(
+            server: { $0 == "bitwarden" ? server : nil },
+            secrets: .memory(),
+            bitwardenCoordinator: coordinator
+        ), path: socketPath)
+        relay.start()
+        defer { relay.stop(); try? FileManager.default.removeItem(atPath: socketPath) }
+        try await Task.sleep(for: .milliseconds(300))
+
+        // Ensure even if the master password var were somehow set in parent env, it never enters the MCP child.
+        setenv(BitwardenCLI.passwordVariable, "should-be-stripped", 1)
+        defer { unsetenv(BitwardenCLI.passwordVariable) }
+
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().appendingPathComponent("Scripts/cantrip-mcp").path
+        let client = Process()
+        client.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        client.arguments = [script, "bitwarden", "--backend", "Copilot"]
+        var env = ProcessInfo.processInfo.environment
+        env["CANTRIP_MCP_SOCKET"] = socketPath
+        client.environment = env
+        let input = Pipe(), output = Pipe()
+        client.standardInput = input
+        client.standardOutput = output
+        try client.run()
+        defer { try? input.fileHandleForWriting.close(); client.terminate() }
+
+        var readBuffer = Data()
+        func sendAndRead(_ object: [String: Any], expectReply: Bool = true) throws -> [String: Any]? {
+            input.fileHandleForWriting.write(try JSONSerialization.data(withJSONObject: object) + Data([0x0A]))
+            guard expectReply else { return nil }
+            let deadline = Date().addingTimeInterval(15)
+            while Date() < deadline {
+                if let newline = readBuffer.firstIndex(of: 0x0A) {
+                    let line = readBuffer.subdata(in: readBuffer.startIndex..<newline)
+                    readBuffer.removeSubrange(readBuffer.startIndex...newline)
+                    if !line.isEmpty, let parsed = try JSONSerialization.jsonObject(with: line) as? [String: Any] {
+                        return parsed
+                    }
+                    continue
+                }
+                let chunk = output.fileHandleForReading.availableData
+                if chunk.isEmpty { break }
+                readBuffer.append(chunk)
+            }
+            preconditionFailure("Timed out waiting for relay reply to \(object)")
+        }
+        func toolText(_ reply: [String: Any]) -> String {
+            (((reply["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String) ?? ""
+        }
+        func toolJSON(_ reply: [String: Any]) -> [String: Any] {
+            (try? JSONSerialization.jsonObject(with: Data(toolText(reply).utf8)) as? [String: Any]) ?? [:]
+        }
+
+        // 1. Handshake, tools/list (filtered), and status do NOT unlock Bitwarden or inject BW_SESSION.
+        let initReply = try sendAndRead(["jsonrpc": "2.0", "id": 1, "method": "initialize", "params": ["protocolVersion": "2025-06-18"]])!
+        precondition((initReply["result"] as? [String: Any])?["protocolVersion"] as? String == "2025-06-18")
+        _ = try sendAndRead(["jsonrpc": "2.0", "method": "notifications/initialized"], expectReply: false)
+        let listToolsReply = try sendAndRead(["jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": [:]])!
+        let toolNames = ((listToolsReply["result"] as? [String: Any])?["tools"] as? [[String: Any]])?.compactMap { $0["name"] as? String }
+        precondition(toolNames == ["status", "unlock", "lock", "list", "get"], "delete stays filtered out: \(String(describing: toolNames))")
+        let statusReply = try sendAndRead(["jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": ["name": "status", "arguments": [:]]])!
+        let statusBody = toolJSON(statusReply)
+        precondition(statusBody["status"] as? String == "locked" && statusBody["hasSession"] as? Bool == false && fakeBW.unlockCount == 0,
+                     "Startup and status never unlock Bitwarden: \(statusBody)")
+
+        // 2. First vault call (`list`) auto-unlocks, injects only BW_SESSION, and succeeds without leaking master password.
+        let listReply = try sendAndRead(["jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": ["name": "list", "arguments": [:]]])!
+        let listBody = toolJSON(listReply)
+        let pid1 = listBody["pid"] as? Int ?? -1
+        precondition(listBody["session"] as? String == "sess-1" && fakeBW.unlockCount == 1 && pid1 > 0,
+                     "Auto-unlocked on first vault call: \(listReply)")
+
+        // 3. Second vault call (`get`) reuses the same session and child PID without re-unlocking.
+        let getReply = try sendAndRead(["jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": ["name": "get", "arguments": [:]]])!
+        let getBody = toolJSON(getReply)
+        precondition(getBody["session"] as? String == "sess-1" && getBody["pid"] as? Int == pid1 && fakeBW.unlockCount == 1,
+                     "Valid session and child process are reused: \(getBody)")
+
+        // 4. Simulate `cantrip secret sync` / manual `bw lock`: next call detects locked, re-unlocks, replaces child, and succeeds.
+        fakeBW.cli.lock()
+        let recoveredReply = try sendAndRead(["jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": ["name": "get", "arguments": [:]]])!
+        let recoveredBody = toolJSON(recoveredReply)
+        let pid2 = recoveredBody["pid"] as? Int ?? -1
+        precondition(recoveredBody["session"] as? String == "sess-2" && pid2 != pid1 && fakeBW.unlockCount == 2,
+                     "Recovered after external bw lock: \(recoveredReply)")
+
+        // 5. Race condition: bw lock happens AFTER ensureUnlocked() and BEFORE tool runs -> upstream retries once with fresh unlock.
+        try "1".write(to: raceOnceFile, atomically: true, encoding: .utf8)
+        let raceReply = try sendAndRead(["jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": ["name": "list", "arguments": [:]]])!
+        let raceBody = toolJSON(raceReply)
+        precondition(raceBody["session"] as? String == "sess-3" && fakeBW.unlockCount == 3,
+                     "Lock race automatically re-unlocks and retries once: \(raceReply)")
+
+        // 6. Calling `unlock` sees auto-unlocked BW_SESSION and succeeds without showing a dialog.
+        let unlockReply = try sendAndRead(["jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": ["name": "unlock", "arguments": [:]]])!
+        precondition(toolText(unlockReply) == "Vault is already unlocked.", "unlock succeeds without dialog: \(unlockReply)")
+
+        // 7. Calling `lock` invalidates the coordinator session, and clearing Keychain produces a fast clear error (no hang).
+        let lockReply = try sendAndRead(["jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": ["name": "lock", "arguments": [:]]])!
+        precondition(toolText(lockReply).contains("locked") && coordinator.currentSession() == nil)
+        try passwordStore.delete()
+        let notEnrolledReply = try sendAndRead(["jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": ["name": "list", "arguments": [:]]])!
+        let notEnrolledMessage = (notEnrolledReply["error"] as? [String: Any])?["message"] as? String ?? ""
+        precondition(notEnrolledMessage.contains("cantrip mcp bitwarden-auth set"),
+                     "Locked without enrolled password fails cleanly instead of hanging: \(notEnrolledReply)")
     }
 
     /// These tests write and delete the backends' configs at their real paths, so a run outside the

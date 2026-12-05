@@ -160,12 +160,15 @@ struct AgentPolicyRule: Codable, Equatable, Identifiable {
     /// lets the push run when the scan is clean; it asks, with the scan's findings, only when the
     /// scan finds something or can't check every outgoing commit.
     var privacyScan: Bool?
+    /// On an ask rule: require a fresh Yes/No approval on every matching call instead of letting
+    /// an earlier approval cover identical calls for the rest of the turn.
+    var askEveryTime: Bool?
 
     init(id: String, effect: Effect, reason: String, enabled: Bool = true, source: String? = nil,
          commands: [String]? = nil, paths: [String]? = nil, access: Access? = nil,
          deletesOutside: [String]? = nil, mcp: [String]? = nil, verbs: [String]? = nil,
          tools: [String]? = nil, kinds: [String]? = nil, hours: [String]? = nil, repos: [String]? = nil,
-         unlessGitAuthor: String? = nil, privacyScan: Bool? = nil) {
+         unlessGitAuthor: String? = nil, privacyScan: Bool? = nil, askEveryTime: Bool? = nil) {
         self.id = id
         self.effect = effect
         self.reason = reason
@@ -183,6 +186,7 @@ struct AgentPolicyRule: Codable, Equatable, Identifiable {
         self.repos = repos
         self.unlessGitAuthor = unlessGitAuthor
         self.privacyScan = privacyScan
+        self.askEveryTime = askEveryTime
     }
 
     init(from decoder: Decoder) throws {
@@ -204,6 +208,7 @@ struct AgentPolicyRule: Codable, Equatable, Identifiable {
         repos = try c.decodeIfPresent([String].self, forKey: .repos)
         unlessGitAuthor = try c.decodeIfPresent(String.self, forKey: .unlessGitAuthor)
         privacyScan = try c.decodeIfPresent(Bool.self, forKey: .privacyScan)
+        askEveryTime = try c.decodeIfPresent(Bool.self, forKey: .askEveryTime)
     }
 
     var hasTarget: Bool {
@@ -228,6 +233,9 @@ struct AgentPolicyRule: Codable, Equatable, Identifiable {
             parts.append(effect == .ask
                          ? "runs without asking when the privacy scan of the outgoing commits is clean"
                          : "privacy scan of the outgoing commits")
+        }
+        if askEveryTime == true, effect == .ask {
+            parts.append("asks on every call")
         }
         return parts.joined(separator: "; ")
     }

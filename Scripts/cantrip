@@ -257,7 +257,7 @@ HOST_COMMANDS = {"daemon", "pair", "config", "status", "doctor", "cleanup", "see
 TAB_ACTIONS = {"list", "read", "ask", "reply"}
 SKILLS_ACTIONS = {"list", "add", "edit", "enable", "disable", "sync", "check", "help"}
 INSTRUCTIONS_ACTIONS = {"list", "edit", "check", "help"}
-MCP_ACTIONS = {"list", "migrate", "restore", "connect", "approve", "decline", "signout", "enable", "disable", "serve", "help"}
+MCP_ACTIONS = {"list", "migrate", "restore", "connect", "approve", "decline", "signout", "enable", "disable", "serve", "bitwarden-auth", "help"}
 # The rest of the app's commands (CantripCLI.commands); each needs one of its actions or a flag.
 COMMAND_ACTIONS = {
     "tab": TAB_ACTIONS, "tabs": TAB_ACTIONS, "skills": SKILLS_ACTIONS, "instructions": INSTRUCTIONS_ACTIONS,

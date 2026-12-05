@@ -14,7 +14,8 @@ enum SecretBrokerTests {
         testMasker()
         try testSync()
         try testRunner()
-        print("Secret broker: import mapping, Bitwarden items, sync, run plans, masking and the runner passed")
+        try testBitwardenAutoUnlock()
+        print("Secret broker: import mapping, Bitwarden items, sync, run plans, masking, runner and Bitwarden auto-unlock passed")
     }
 
     static func requireTemporaryHome() {
@@ -411,5 +412,146 @@ enum SecretBrokerTests {
         let store = SecretKeychain.Store.memory()
         do { _ = try SecretRunner.run(try SecretRunPlan.parse(["service", "--", "/usr/bin/true"]), store: store); fatalError() }
         catch let failure as SecretCLI.Failure { precondition(failure.message.contains("cantrip secret sync")) }
+    }
+
+    static func testBitwardenAutoUnlock() throws {
+        // Stateful fake `bw` CLI supporting status(session:), unlock, and lock.
+        final class FakeBW {
+            var authenticated = true
+            var activeSession: String?
+            var password = "example-master-password"
+            var unlockCount = 0
+            var calls: [(arguments: [String], environment: [String: String])] = []
+
+            var cli: BitwardenCLI {
+                BitwardenCLI(executable: "/fake/bw") { [self] arguments, environment, _ in
+                    calls.append((arguments, environment))
+                    func ok(_ object: Any) -> ProcessRunner.Result {
+                        .init(status: 0, output: try! JSONSerialization.data(withJSONObject: object), errorOutput: Data())
+                    }
+                    switch arguments.first {
+                    case "status":
+                        guard authenticated else { return ok(["status": "unauthenticated"]) }
+                        let valid = activeSession != nil && environment["BW_SESSION"] == activeSession
+                        return ok(["status": valid ? "unlocked" : "locked"])
+                    case "unlock":
+                        guard authenticated else {
+                            return .init(status: 1, output: Data(), errorOutput: Data("You are not logged in.".utf8))
+                        }
+                        guard environment[BitwardenCLI.passwordVariable] == password else {
+                            return .init(status: 1, output: Data(), errorOutput: Data("Invalid master password.".utf8))
+                        }
+                        unlockCount += 1
+                        let token = "example-session-\(unlockCount)"
+                        activeSession = token
+                        return .init(status: 0, output: Data("\(token)\n".utf8), errorOutput: Data())
+                    case "lock":
+                        activeSession = nil
+                        return .init(status: 0, output: Data(), errorOutput: Data())
+                    default:
+                        return .init(status: 1, output: Data(), errorOutput: Data("unexpected".utf8))
+                    }
+                }
+            }
+        }
+
+        let fake = FakeBW()
+        let store = BitwardenMasterPasswordKeychain.Store.memory()
+
+        // Enrollment CLI refuses master passwords on argv, verifies against bw, relocks, and never echoes secrets.
+        do {
+            _ = try BitwardenAuthCLI.run(["set", "leaked-arg"], store: store, locateCLI: { fake.cli }, readPassword: { _ in nil })
+            fatalError("master password in argv must be rejected")
+        } catch let failure as BitwardenAuthCLI.Failure {
+            precondition(failure.code == 2 && failure.message.contains("Never pass"))
+        }
+        let existsAfterRejected = try store.exists()
+        precondition(!existsAfterRejected)
+
+        var lines: [String] = []
+        let statusBefore = try BitwardenAuthCLI.run(["status"], store: store, locateCLI: { fake.cli }, output: { lines.append($0) })
+        precondition(statusBefore == 0 && lines.joined(separator: "\n").contains("not enrolled"))
+
+        // Wrong password isn't stored.
+        do {
+            _ = try BitwardenAuthCLI.run(["set"], store: store, locateCLI: { fake.cli }, readPassword: { _ in "wrong" }, output: { _ in })
+            fatalError("wrong password must fail")
+        } catch let failure as BitwardenCLI.Failure {
+            precondition(failure.message.contains("didn't accept"))
+        }
+        let existsAfterWrong = try store.exists()
+        precondition(!existsAfterWrong)
+
+        // Valid enrollment verifies with bw, saves to keychain store, relocks vault, and never outputs the password/session.
+        lines.removeAll()
+        let enrolledCode = try BitwardenAuthCLI.run(["set"], store: store, locateCLI: { fake.cli },
+                                                    readPassword: { preferDialog in precondition(!preferDialog); return fake.password },
+                                                    output: { lines.append($0) })
+        let enrollText = lines.joined(separator: "\n")
+        let existsAfterEnroll = try store.exists()
+        precondition(enrolledCode == 0 && existsAfterEnroll && fake.activeSession == nil,
+                     "Enrollment stores password and locks bw again")
+        precondition(!enrollText.contains(fake.password) && !enrollText.contains("example-session"),
+                     "Output never leaks password or session: \(enrollText)")
+
+        // Coordinator unlocks on demand, reuses valid session, and recovers cleanly after lock / cantrip secret sync.
+        var logs: [String] = []
+        let coordinator = BitwardenSessionCoordinator(store: store, makeCLI: { _ in fake.cli }, log: { logs.append($0) })
+        fake.calls.removeAll()
+
+        let first = try coordinator.ensureUnlocked()
+        guard case .unlocked(let session1) = first else { fatalError("Expected unlock: \(first)") }
+        precondition(session1.generation == 1 && session1.token == "example-session-2")
+
+        // Second call reuses the verified session without reading Keychain or running bw unlock again.
+        let unlocksBeforeReuse = fake.unlockCount
+        let second = try coordinator.ensureUnlocked()
+        precondition(second == .unlocked(session1) && fake.unlockCount == unlocksBeforeReuse,
+                     "Still-unlocked session is reused")
+
+        // Simulate `cantrip secret sync` / manual `bw lock` invalidating activeSession.
+        fake.cli.lock()
+        let recovered = try coordinator.ensureUnlocked()
+        guard case .unlocked(let session2) = recovered else { fatalError("Expected re-unlock: \(recovered)") }
+        precondition(session2.generation == 2 && session2.token == "example-session-3",
+                     "Recovers with a new session after bw lock: \(session2)")
+
+        // Master password only ever travels in the ephemeral unlock env var, never in argv or logs.
+        precondition(fake.calls.allSatisfy { call in !call.arguments.contains { $0.contains("example-") } })
+        precondition(fake.calls.filter { $0.environment[BitwardenCLI.passwordVariable] != nil }
+            .allSatisfy { $0.arguments.first == "unlock" })
+        precondition(logs.allSatisfy { !$0.contains(fake.password) && !$0.contains("example-session") })
+
+        // Unauthenticated CLI fails visibly.
+        fake.authenticated = false
+        do { _ = try coordinator.ensureUnlocked(); fatalError("unauthenticated must fail") }
+        catch BitwardenSessionCoordinator.UnlockError.unauthenticated {}
+        fake.authenticated = true
+
+        // Clear removes stored password and locks bw; next ensureUnlocked sees notEnrolledLocked.
+        lines.removeAll()
+        let clearedCode = try BitwardenAuthCLI.run(["clear"], store: store, locateCLI: { fake.cli }, output: { lines.append($0) })
+        let existsAfterClear = try store.exists()
+        precondition(clearedCode == 0 && !existsAfterClear && fake.activeSession == nil)
+        let afterClearResult = try coordinator.ensureUnlocked()
+        precondition(afterClearResult == .notEnrolledLocked)
+
+        // Helpers: lock-reply detection and unlock tool classification.
+        precondition(BitwardenAutoUnlock.requiresUnlock(toolName: "list")
+                     && BitwardenAutoUnlock.requiresUnlock(toolName: "get")
+                     && BitwardenAutoUnlock.requiresUnlock(toolName: "unlock")
+                     && BitwardenAutoUnlock.requiresUnlock(toolName: "create_item")
+                     && !BitwardenAutoUnlock.requiresUnlock(toolName: "status")
+                     && !BitwardenAutoUnlock.requiresUnlock(toolName: "lock")
+                     && !BitwardenAutoUnlock.requiresUnlock(toolName: "generate"))
+        let lockedReply = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1,
+            "result": ["isError": true, "content": [["type": "text", "text": "Vault is locked."]]],
+        ])
+        let okReply = try JSONSerialization.data(withJSONObject: [
+            "jsonrpc": "2.0", "id": 1,
+            "result": ["isError": false, "content": [["type": "text", "text": "Vault is locked."]]],
+        ])
+        precondition(BitwardenAutoUnlock.looksLockedReply(lockedReply) && !BitwardenAutoUnlock.looksLockedReply(okReply))
     }
 }
