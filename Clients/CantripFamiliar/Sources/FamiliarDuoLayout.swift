@@ -359,11 +359,12 @@ struct FamiliarSidebarView: View {
                         .foregroundStyle(store.selectedTab == tab ? .white : .secondary)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
-                        .frame(minHeight: 44)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(store.selectedTab == tab ? Color.white.opacity(0.11) : Color.clear)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("familiar.menu.\(tab.rawValue)")
@@ -400,7 +401,8 @@ struct FamiliarSidebarView: View {
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 9)
-                                .frame(minHeight: 40)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("familiar.menu.space.\(space.id)")
@@ -424,6 +426,7 @@ struct FamiliarSidebarView: View {
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .padding(.horizontal, 16)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("familiar.menu.settings")
