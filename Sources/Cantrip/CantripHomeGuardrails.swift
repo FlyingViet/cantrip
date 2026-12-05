@@ -678,7 +678,7 @@ enum CantripHomeActionPolicy {
         case "security":
             // Secrets reach commands only through `cantrip secret run`, which masks their output.
             let readsSecrets = ["find-generic-password", "find-internet-password", "delete-generic-password"].contains(sub)
-                && ["cantrip secrets", "cantrip mcp", "agentspotlight"].contains { full.contains($0) }
+                && ["cantrip secrets", "cantrip mcp", "cantrip bitwarden", "agentspotlight"].contains { full.contains($0) }
             if readsSecrets || (sub == "dump-keychain" && has("-d")) || sub == "export" {
                 return [deny("Cantrip's keychain secrets can't be read directly; commands get them through `cantrip secret run`.")]
             }

@@ -49,7 +49,8 @@ class CLIRoutingTests(unittest.TestCase):
                      ["handoffs", "fork", "8C1E3F7A-0B7E-4C4B-9F0E-2D7B6A1C5E90"],
                      ["sim", "acquire", "--device", "iPhone"], ["sim", "release"], ["api", "key", "new"], ["api", "--json"],
                      ["weather", "Portland, OR"], ["build-queue", "run"], ["seed-worktree", "/tmp/x"],
-                     ["tab", "list"], ["mcp", "list"], ["status"], ["doctor"],
+                     ["tab", "list"], ["mcp", "list"], ["mcp", "bitwarden-auth", "set"],
+                     ["mcp", "bitwarden-auth", "status"], ["mcp", "bitwarden-auth", "clear"], ["status"], ["doctor"],
                      ["schedule", "list"], ["schedule", "add", "--at", "22:35", "--title", "Check", "--", "x"],
                      ["schedule", "cancel", "step:1"], ["schedule"]]:
             self.assertTrue(self.routed(*args), args)

@@ -268,6 +268,19 @@ cantrip mcp connect mobbin     # sign in to a remote server
 - Each server can be switched off entirely, per backend or per tab (the tab
   menu's **MCP Servers**). Scheduled Home tasks still get only the servers in
   `cantripHomeTaskMCPServers`, on every backend.
+- For a local `bitwarden` MCP server, Cantrip always routes it through the
+  relay and supports Keychain-backed on-demand auto-unlock: run
+  `cantrip mcp bitwarden-auth set` locally in Terminal (add `--dialog` for a
+  macOS hidden-input password dialog; `status` checks enrollment and `clear`
+  removes it). Cantrip verifies the master password with `bw`, relocks the
+  vault, and saves it under its own signed Keychain ACL (`Cantrip Bitwarden`).
+  The master password never enters `@bitwarden/mcp-server`, backend configs,
+  logs or arguments: before vault calls Cantrip unlocks `bw` via an ephemeral
+  environment variable, injects only `BW_SESSION` into the MCP child, and
+  re-unlocks automatically after reboots, `bw lock` or `cantrip secret sync`.
+  Pair this with an enabled `ask` policy rule (with `askEveryTime: true`) on
+  Bitwarden vault tools and a `deny` rule blocking shell `bw` / Keychain
+  lookups so every vault read or write waits for a one-tap Yes/No approval.
 - The same list, with each server's sign-in, **Connect** (**Retry** after a
   sign-in fails, with the server's reason in words) and its backend switches, is in **Settings > Tools &
   sign-ins** in Cantrip Agent and Cantrip Gateway (Mac and Windows), and in the

@@ -297,11 +297,11 @@ prune-builds:
 test-prune:
 	@bash Tests/PruneBuildTests/run.sh
 
-# The secrets broker's import, sync, run and masking, in a temporary home with a fake `bw` and keychain.
+# The secrets broker's import, sync, run, masking and Bitwarden auto-unlock helper, in a temporary home with a fake `bw` and keychain.
 test-secrets:
 	@BIN="/tmp/cantrip-secret-tests-$$$$"; H="$$(mktemp -d)"; \
 	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
-	swiftc -parse-as-library Sources/Cantrip/Secrets.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/SecretKeychain.swift Sources/Cantrip/SecretVault.swift Sources/Cantrip/SecretCLI.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ToolLocator.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/PrivateFile.swift Tests/SecretBrokerTests/main.swift -o "$$BIN" && \
+	swiftc -parse-as-library Sources/Cantrip/Secrets.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/SecretKeychain.swift Sources/Cantrip/SecretVault.swift Sources/Cantrip/BitwardenAutoUnlock.swift Sources/Cantrip/SecretCLI.swift Sources/Cantrip/ProcessRunner.swift Sources/Cantrip/ToolLocator.swift Sources/Cantrip/ToolPath.swift Sources/Cantrip/ISODate.swift Sources/Cantrip/CantripPaths.swift Sources/Cantrip/PrivateFile.swift Tests/SecretBrokerTests/main.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" CANTRIP_TAB_TEST_HOME="$$H" "$$BIN"
 
 # Environment profiles: matching, Xcode/Node resolution and real zsh/bash startup files, in a temporary home.

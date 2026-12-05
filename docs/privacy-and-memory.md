@@ -86,6 +86,9 @@ A rule matches any of these, limited by optional `hours` (`"21:45-22:50"`),
   When it finds something, can't run, or there are more than 50 outgoing
   commits, the approval card asks and shows what it found. Any other rule that
   matches the push still applies.
+- `askEveryTime` on an ask rule requires a fresh approval card on every
+  matching call instead of letting an earlier approval cover identical calls
+  for the rest of the turn.
 
 `projects` holds per-folder overrides (extra rules, and Mac-wide rules turned
 off there) in the same file, so nothing is written into your repositories. A

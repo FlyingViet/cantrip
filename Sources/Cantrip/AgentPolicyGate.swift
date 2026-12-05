@@ -86,8 +86,9 @@ enum AgentPolicyGate {
             return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))")
         }
         if user.verdict == .ask {
+            let scope = user.rule?.askEveryTime == true ? "\(user.scope)|\(UUID().uuidString)" : user.scope
             return .ask(title: "\(label) wants to \(user.action)", detail: detail(user, request: request, privateTerms: document.privateTerms),
-                        scope: user.scope, source: "Cantrip policy", action: user.action)
+                        scope: scope, source: "Cantrip policy", action: user.action)
         }
         if let home, home.verdict == .ask {
             return .ask(title: "\(label) wants to \(home.action)", detail: home.detail, scope: home.scope,

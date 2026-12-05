@@ -55,8 +55,8 @@ struct BitwardenCLI {
     }
 
     /// "unauthenticated", "locked" or "unlocked".
-    func status() throws -> String {
-        let data = try call(["status"], action: "report its status")
+    func status(session: String? = nil) throws -> String {
+        let data = try call(["status"], session: session, action: "report its status")
         guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let status = object["status"] as? String else {
             throw Failure(message: "Bitwarden's status wasn't readable.")

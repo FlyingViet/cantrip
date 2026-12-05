@@ -43,6 +43,20 @@ let personal: [AgentPolicyRule] = [
           commands: ["@cantrip-restart"], hours: ["21:45-22:50", "23:30-00:30"]),
     .init(id: "notes-read-only", effect: .deny, reason: "The notes server is read-only.",
           mcp: ["notes/*"], verbs: AgentPolicyRule.mutatingVerbs),
+    .init(id: "bitwarden-no-delete-or-send", effect: .deny, reason: "No Bitwarden deletes, restores, Sends or attachments.",
+          commands: ["bw delete", "bw restore", "bw send", "bw create attachment"],
+          mcp: ["bitwarden/*delete*", "bitwarden/*restore*", "bitwarden/*send*", "bitwarden/*attachment*"]),
+    .init(id: "bitwarden-vault-access-ask", effect: .ask, reason: "Bitwarden vault reads and writes require approval.",
+          mcp: ["bitwarden/list", "bitwarden/get", "bitwarden/sync", "bitwarden/create_*", "bitwarden/edit_*",
+                "bitwarden/generate", "bitwarden/unlock"], askEveryTime: true),
+    .init(id: "bitwarden-no-shell-bypass", effect: .deny, reason: "Use the approval-gated bitwarden MCP tools instead.",
+          commands: [
+            "bw get", "bw list", "bw unlock", "bw export",
+            #"re:^bw\b.*\b(get|list|unlock|export)\b"#,
+            #"re:^security\s+(find-generic-password|find-internet-password|delete-generic-password)\b.*(cantrip\s+bitwarden|cantrip-bitwarden|bitwarden|master-password)"#,
+            #"re:^security\s+dump-keychain\b.*\s-[a-z]*d"#,
+            "security export",
+          ]),
     .init(id: "secrets", effect: .deny, reason: "Ask for secrets by name.", paths: ["~/.secrets"], access: .any),
     .init(id: "public-author", effect: .deny, reason: "Commit as the bot.", commands: ["git commit"],
           repos: ["example/app"], unlessGitAuthor: "Example Bot"),
@@ -131,6 +145,36 @@ check(decide(.init(kind: .mcp, server: "chat", tool: "sendMessage")).ruleID == "
 check(decide(.init(kind: .mcp, server: "notes", tool: "notes_search")).verdict == .none, "a read tool needs no rule")
 check(decide(.init(kind: .mcp, server: "notes", tool: "create_note")).ruleID == "notes-read-only", "read-only server")
 check(decide(.init(kind: .mcp, server: "agent_chrome", tool: "click")).verdict == .none, "other servers are unaffected")
+
+// Bitwarden MCP vault ask rule, preserved delete/send deny rule, and shell/Keychain bypass denies.
+for tool in ["list", "get", "sync", "create_item", "create_folder", "edit_item", "edit_folder", "generate", "unlock"] {
+    let hit = decide(.init(kind: .mcp, server: "bitwarden", tool: tool))
+    check(hit.verdict == .ask && hit.ruleID == "bitwarden-vault-access-ask" && hit.rule?.askEveryTime == true,
+          "bitwarden/\(tool) asks: \(hit)")
+}
+for tool in ["status", "lock"] {
+    let hit = decide(.init(kind: .mcp, server: "bitwarden", tool: tool))
+    check(hit.verdict == .none, "bitwarden/\(tool) stays unprompted: \(hit)")
+}
+for tool in ["delete", "restore", "create_text_send", "create_attachment"] {
+    let hit = decide(.init(kind: .mcp, server: "bitwarden", tool: tool))
+    check(hit.verdict == .deny && hit.ruleID == "bitwarden-no-delete-or-send",
+          "bitwarden/\(tool) stays denied (deny beats ask): \(hit)")
+}
+for command in ["bw get item foo", "bw list items", "bw unlock --raw", "bw export --format json",
+                "bw --raw get item foo", "/opt/homebrew/bin/bw unlock", "env BW_SESSION=x bw list folders",
+                "bash -c 'bw export'",
+                #"security find-generic-password -s "Cantrip Bitwarden" -w"#,
+                #"security find-generic-password -a master-password -w"#,
+                #"security delete-generic-password -s "Cantrip Bitwarden""#,
+                "security dump-keychain -d", "security export -t ident"] {
+    expect(command, .deny, "bitwarden-no-shell-bypass")
+}
+expect("bw status --nointeraction", .allow)
+expect("bw lock --nointeraction", .allow)
+expect("security find-identity -v -p codesigning", .allow)
+check(policy.rules.first { $0.id == "bitwarden-vault-access-ask" }?.summary.contains("asks on every call") == true,
+      "askEveryTime appears in rule summary")
 
 // Keychain settings and time windows.
 expect("security set-keychain-settings -lut 7200 login.keychain", .deny, "keychain-lock")

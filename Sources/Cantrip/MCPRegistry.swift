@@ -35,8 +35,12 @@ struct MCPServer: Codable, Equatable, Identifiable {
 
     var isRemote: Bool { url != nil }
     var hasToolLimit: Bool { tools.map { !$0.contains("*") } ?? false }
-    /// Reaches backends through Cantrip's relay: it signs in, adds secrets or limits tools.
-    var isRelayed: Bool { isRemote || !secretEnv.isEmpty || !secretHeaders.isEmpty || hasToolLimit }
+    /// Reaches backends through Cantrip's relay: it signs in, adds secrets, limits tools, or uses
+    /// Cantrip-native Bitwarden auto-unlock.
+    var isRelayed: Bool {
+        isRemote || !secretEnv.isEmpty || !secretHeaders.isEmpty || hasToolLimit
+            || BitwardenAutoUnlock.isBitwardenServer(name: name, isRemote: isRemote)
+    }
 
     func isEnabled(for backend: String) -> Bool { enabled && !disabledBackends.contains(backend) }
 }

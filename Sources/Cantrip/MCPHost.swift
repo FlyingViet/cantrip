@@ -8,6 +8,7 @@ final class MCPHost {
 
     private var relay: MCPRelay?
     private var timer: Timer?
+    private let bitwardenCoordinator = BitwardenSessionCoordinator(log: Log.write)
     weak var remote: RemoteControlServer?
     var postsMacNotifications = true
     /// Scheduled-task runs (tab IDs), which only get `CantripHomeTaskTools.allowedServers`.
@@ -27,6 +28,7 @@ final class MCPHost {
             refusal: { hello, server in
                 DispatchQueue.main.sync { MainActor.assumeIsolated { MCPHost.refusal(hello, server) } }
             },
+            bitwardenCoordinator: bitwardenCoordinator,
             onSignInProblem: { name, message in
                 DispatchQueue.main.async { MainActor.assumeIsolated { MCPServerHub.shared.reportProblem(name, message) } }
             },

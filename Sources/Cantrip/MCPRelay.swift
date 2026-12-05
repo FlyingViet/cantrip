@@ -27,6 +27,7 @@ final class MCPRelay: @unchecked Sendable {
         var secrets: MCPSecrets.Store = .keychain
         var signIns: MCPSignIns = .shared
         var transport: MCPOAuth.Transport = MCPOAuth.defaultTransport
+        var bitwardenCoordinator: BitwardenSessionCoordinator = .shared
         /// A server needs signing in again (or the keychain is locked).
         var onSignInProblem: (String, String) -> Void = { _, _ in }
         /// A server the host answers itself (code mode's `cantrip_code`), or nil for a real one.
@@ -202,6 +203,11 @@ final class MCPRelay: @unchecked Sendable {
             do {
                 if server.isRemote {
                     upstream = try HTTPUpstream(server: server, environment: relay.environment, deliver: deliver)
+                } else if BitwardenAutoUnlock.isBitwardenServer(name: server.name, isRemote: server.isRemote) {
+                    upstream = BitwardenMCPUpstream(server: server, secrets: relay.environment.secrets,
+                                                    coordinator: relay.environment.bitwardenCoordinator,
+                                                    onSignInProblem: relay.environment.onSignInProblem,
+                                                    deliver: deliver, ended: failed)
                 } else {
                     upstream = try ProcessUpstream(server: server, secrets: relay.environment.secrets,
                                                    deliver: deliver, ended: failed)
@@ -262,11 +268,13 @@ final class ProcessUpstream: Upstream, @unchecked Sendable {
     private let output = Pipe()
     private var pending = Data()
 
-    init(server: MCPServer, secrets: MCPSecrets.Store, deliver: @escaping (Data) -> Void,
+    init(server: MCPServer, secrets: MCPSecrets.Store, extraEnv: [String: String] = [:],
+         removedEnv: Set<String> = [], deliver: @escaping (Data) -> Void,
          ended: @escaping (String) -> Void) throws {
         guard let command = server.command else { throw MCPOAuth.Failure(kind: .discovery, message: "No command.") }
         var environment = ProcessInfo.processInfo.environment
         environment["PATH"] = ToolPath.value(inherited: environment["PATH"])
+        for key in removedEnv { environment.removeValue(forKey: key) }
         for (key, value) in server.env { environment[key] = value }
         for key in server.secretEnv {
             guard let value = try secrets.string(MCPSecrets.envAccount(server.name, key)) else {
@@ -274,6 +282,7 @@ final class ProcessUpstream: Upstream, @unchecked Sendable {
             }
             environment[key] = value
         }
+        for (key, value) in extraEnv { environment[key] = value }
         process.executableURL = URL(fileURLWithPath: command.hasPrefix("/") ? command : "/usr/bin/env")
         process.arguments = command.hasPrefix("/") ? server.args : [command] + server.args
         process.environment = environment
@@ -308,7 +317,403 @@ final class ProcessUpstream: Upstream, @unchecked Sendable {
     func finishInput() { try? input.fileHandleForWriting.close() }
 
     func stop() {
+        output.fileHandleForReading.readabilityHandler = nil
+        try? input.fileHandleForWriting.close()
         if process.isRunning { process.terminate() }
+    }
+}
+
+/// Runs the local `bitwarden` MCP server with Cantrip-native on-demand `BW_SESSION` injection.
+/// Never passes the Bitwarden master password into the MCP server process; unlocks on demand
+/// before vault tool calls, reuses valid sessions across calls, and cleanly replaces the child
+/// process with a fresh `BW_SESSION` after reboots, manual `bw lock`, or `cantrip secret sync`.
+final class BitwardenMCPUpstream: Upstream, @unchecked Sendable {
+    private struct InFlightRequest {
+        let id: Any
+        let childID: Int
+        let originalMessage: Data
+        let retryable: Bool
+        let generation: Int
+        let retried: Bool
+    }
+
+    private final class HandshakeWaiter: @unchecked Sendable {
+        let idKey: String
+        let semaphore = DispatchSemaphore(value: 0)
+        var reply: Data?
+        init(idKey: String) { self.idKey = idKey }
+    }
+
+    private static let defaultInitializeParams: [String: Any] = [
+        "protocolVersion": "2025-06-18",
+        "capabilities": [String: Any](),
+        "clientInfo": ["name": "cantrip-mcp-relay", "version": "1"],
+    ]
+
+    private let server: MCPServer
+    private let secrets: MCPSecrets.Store
+    private let coordinator: BitwardenSessionCoordinator
+    private let onSignInProblem: (String, String) -> Void
+    private let deliver: (Data) -> Void
+    private let ended: (String) -> Void
+    private let handshakeTimeout: TimeInterval
+
+    private let queue = DispatchQueue(label: "cantrip.bitwarden-mcp")
+    private let lock = NSLock()
+    private var stopped = false
+    private var currentChildID = 0
+    private var child: ProcessUpstream?
+    private var childSessionGeneration = 0
+    private var pendingHandshake: HandshakeWaiter?
+    private var inFlight: [String: InFlightRequest] = [:]
+    private var inputFinished = false
+
+    // Queue-owned state.
+    private var clientInitializeParams: [String: Any]?
+    private var internalCounter = 0
+
+    init(server: MCPServer, secrets: MCPSecrets.Store, coordinator: BitwardenSessionCoordinator,
+         onSignInProblem: @escaping (String, String) -> Void = { _, _ in },
+         deliver: @escaping (Data) -> Void, ended: @escaping (String) -> Void,
+         handshakeTimeout: TimeInterval = 30) {
+        self.server = server
+        self.secrets = secrets
+        self.coordinator = coordinator
+        self.onSignInProblem = onSignInProblem
+        self.deliver = deliver
+        self.ended = ended
+        self.handshakeTimeout = handshakeTimeout
+    }
+
+    func send(_ message: Data, id: Any?) {
+        queue.async { [weak self] in
+            self?.handleClientMessage(message, id: id)
+        }
+    }
+
+    func finishInput() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            let target = self.lock.withLock { () -> ProcessUpstream? in
+                self.inputFinished = true
+                return self.inFlight.isEmpty ? self.child : nil
+            }
+            target?.finishInput()
+        }
+    }
+
+    func stop() {
+        let (active, waiter) = lock.withLock { () -> (ProcessUpstream?, HandshakeWaiter?) in
+            stopped = true
+            let active = child
+            child = nil
+            childSessionGeneration = 0
+            let waiter = pendingHandshake
+            pendingHandshake = nil
+            inFlight.removeAll()
+            return (active, waiter)
+        }
+        waiter?.semaphore.signal()
+        active?.stop()
+    }
+
+    private func closeChildInputIfIdle() {
+        let target = lock.withLock { () -> ProcessUpstream? in
+            guard inputFinished, inFlight.isEmpty else { return nil }
+            return child
+        }
+        target?.finishInput()
+    }
+
+    private func handleClientMessage(_ message: Data, id: Any?) {
+        guard !lock.withLock({ stopped }) else { return }
+        let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any]
+        let method = object?["method"] as? String
+
+        if method == "initialize" {
+            clientInitializeParams = object?["params"] as? [String: Any]
+            do {
+                if lock.withLock({ child == nil }) {
+                    try startChild(session: nil, replayHandshake: false)
+                }
+                forward(message, id: id, retryable: false, generation: 0, retried: false)
+            } catch {
+                if let id { deliver(MCPRelay.errorReply(id: id, message: error.localizedDescription)) }
+                closeChildInputIfIdle()
+            }
+            return
+        }
+
+        if method == "notifications/initialized" {
+            let active = lock.withLock { child }
+            active?.send(message, id: nil)
+            return
+        }
+
+        if method == "tools/call",
+           let toolName = (object?["params"] as? [String: Any])?["name"] as? String {
+            if toolName.lowercased() == "lock" {
+                coordinator.invalidateSession()
+                do {
+                    if lock.withLock({ child == nil }) {
+                        try startChild(session: nil, replayHandshake: true)
+                    }
+                    lock.withLock { childSessionGeneration = 0 }
+                    forward(message, id: id, retryable: false, generation: 0, retried: false)
+                } catch {
+                    if let id { deliver(MCPRelay.errorReply(id: id, message: error.localizedDescription)) }
+                    closeChildInputIfIdle()
+                }
+                return
+            }
+
+            if BitwardenAutoUnlock.requiresUnlock(toolName: toolName) {
+                let result: BitwardenSessionCoordinator.UnlockResult
+                do {
+                    result = try coordinator.ensureUnlocked(bwCLIPath: server.env["BW_CLI_PATH"])
+                } catch let error as BitwardenSessionCoordinator.UnlockError {
+                    if case .keychain(let detail) = error { onSignInProblem(server.name, detail) }
+                    if let id { deliver(MCPRelay.errorReply(id: id, message: error.localizedDescription)) }
+                    closeChildInputIfIdle()
+                    return
+                } catch {
+                    if let id { deliver(MCPRelay.errorReply(id: id, message: error.localizedDescription)) }
+                    closeChildInputIfIdle()
+                    return
+                }
+
+                switch result {
+                case .unlocked(let session):
+                    do {
+                        let needsRestart = lock.withLock { child == nil || childSessionGeneration != session.generation }
+                        if needsRestart {
+                            try startChild(session: session, replayHandshake: true)
+                        }
+                        forward(message, id: id, retryable: BitwardenAutoUnlock.isRetryableOnLock(toolName: toolName),
+                                generation: session.generation, retried: false)
+                    } catch {
+                        if let id { deliver(MCPRelay.errorReply(id: id, message: error.localizedDescription)) }
+                        closeChildInputIfIdle()
+                    }
+                    return
+                case .notEnrolledLocked:
+                    if toolName.lowercased() != "unlock" {
+                        if let id {
+                            deliver(MCPRelay.errorReply(
+                                id: id,
+                                message: "Bitwarden vault is locked and Cantrip auto-unlock isn't set up yet. "
+                                    + "Run `cantrip mcp bitwarden-auth set` in Terminal on the Mac to save your master password in Cantrip's Keychain, or call bitwarden/unlock."
+                            ))
+                        }
+                        closeChildInputIfIdle()
+                        return
+                    }
+                case .notEnrolledAlreadyUnlocked:
+                    break
+                }
+            }
+        }
+
+        do {
+            if lock.withLock({ child == nil }) {
+                try startChild(session: nil, replayHandshake: true)
+            }
+            forward(message, id: id, retryable: false, generation: lock.withLock { childSessionGeneration }, retried: false)
+        } catch {
+            if let id { deliver(MCPRelay.errorReply(id: id, message: error.localizedDescription)) }
+            closeChildInputIfIdle()
+        }
+    }
+
+    private func retryAfterLock(_ request: InFlightRequest) {
+        guard !lock.withLock({ stopped }) else { return }
+        coordinator.invalidateSession(matching: request.generation)
+        do {
+            let result = try coordinator.ensureUnlocked(bwCLIPath: server.env["BW_CLI_PATH"], forceUnlock: true)
+            guard case .unlocked(let session) = result else {
+                deliver(MCPRelay.errorReply(
+                    id: request.id,
+                    message: "Bitwarden vault was locked and no master password is saved in Cantrip's Keychain. Run `cantrip mcp bitwarden-auth set`."
+                ))
+                closeChildInputIfIdle()
+                return
+            }
+            try startChild(session: session, replayHandshake: true)
+            forward(request.originalMessage, id: request.id, retryable: false, generation: session.generation, retried: true)
+        } catch let error as BitwardenSessionCoordinator.UnlockError {
+            if case .keychain(let detail) = error { onSignInProblem(server.name, detail) }
+            deliver(MCPRelay.errorReply(id: request.id, message: error.localizedDescription))
+            closeChildInputIfIdle()
+        } catch {
+            deliver(MCPRelay.errorReply(id: request.id, message: error.localizedDescription))
+            closeChildInputIfIdle()
+        }
+    }
+
+    private func forward(_ message: Data, id: Any?, retryable: Bool, generation: Int, retried: Bool) {
+        let target: ProcessUpstream? = lock.withLock {
+            guard !stopped, let active = child else { return nil }
+            if let id {
+                inFlight[Self.idKey(id)] = InFlightRequest(
+                    id: id, childID: currentChildID, originalMessage: message,
+                    retryable: retryable, generation: generation, retried: retried
+                )
+            }
+            return active
+        }
+        if let target {
+            target.send(message, id: id)
+        } else if let id {
+            deliver(MCPRelay.errorReply(id: id, message: "The Bitwarden MCP server isn't running."))
+            closeChildInputIfIdle()
+        }
+    }
+
+    private func startChild(session: BitwardenSessionCoordinator.Session?, replayHandshake: Bool) throws {
+        guard !lock.withLock({ stopped }) else { return }
+
+        let (oldChild, newID, orphaned) = lock.withLock { () -> (ProcessUpstream?, Int, [InFlightRequest]) in
+            let previous = child
+            let previousID = currentChildID
+            child = nil
+            childSessionGeneration = 0
+            currentChildID += 1
+            let orphaned = inFlight.values.filter { $0.childID == previousID }
+            for item in orphaned { inFlight.removeValue(forKey: Self.idKey(item.id)) }
+            return (previous, currentChildID, orphaned)
+        }
+        oldChild?.stop()
+        for item in orphaned {
+            deliver(MCPRelay.errorReply(id: item.id, message: "Bitwarden MCP session restarted to refresh its unlock state; please retry."))
+        }
+
+        // Master password NEVER enters the MCP server process; only BW_SESSION is injected.
+        let extraEnv: [String: String] = session.map { ["BW_SESSION": $0.token] } ?? [:]
+        var removedEnv: Set<String> = [BitwardenCLI.passwordVariable]
+        if session == nil { removedEnv.insert("BW_SESSION") }
+
+        let started = try ProcessUpstream(
+            server: server,
+            secrets: secrets,
+            extraEnv: extraEnv,
+            removedEnv: removedEnv,
+            deliver: { [weak self] line in self?.handleChildLine(line, from: newID) },
+            ended: { [weak self] reason in self?.handleChildEnded(reason, from: newID) }
+        )
+
+        let wasStopped = lock.withLock { () -> Bool in
+            guard !stopped else { return true }
+            child = started
+            childSessionGeneration = session?.generation ?? 0
+            return false
+        }
+        if wasStopped {
+            started.stop()
+            return
+        }
+
+        if replayHandshake {
+            internalCounter += 1
+            let handshakeID = "cantrip-bw-init-\(internalCounter)"
+            let waiter = HandshakeWaiter(idKey: Self.idKey(handshakeID))
+            lock.withLock { pendingHandshake = waiter }
+            let initMessage: [String: Any] = [
+                "jsonrpc": "2.0",
+                "id": handshakeID,
+                "method": "initialize",
+                "params": clientInitializeParams ?? Self.defaultInitializeParams,
+            ]
+            let initData = try JSONSerialization.data(withJSONObject: initMessage)
+            started.send(initData, id: handshakeID)
+            _ = waiter.semaphore.wait(timeout: .now() + handshakeTimeout)
+            let reply = lock.withLock { () -> Data? in
+                if pendingHandshake === waiter { pendingHandshake = nil }
+                return waiter.reply
+            }
+            guard reply != nil else {
+                let toStop = lock.withLock { () -> ProcessUpstream? in
+                    guard currentChildID == newID else { return nil }
+                    let active = child
+                    child = nil
+                    childSessionGeneration = 0
+                    return active
+                }
+                toStop?.stop()
+                throw BitwardenCLI.Failure(message: "Bitwarden MCP server didn't complete its startup handshake.")
+            }
+            let initialized = try JSONSerialization.data(withJSONObject: [
+                "jsonrpc": "2.0",
+                "method": "notifications/initialized",
+            ])
+            started.send(initialized, id: nil)
+        }
+    }
+
+    private func handleChildLine(_ line: Data, from childID: Int) {
+        enum Action {
+            case ignore
+            case signalHandshake(HandshakeWaiter)
+            case retry(InFlightRequest)
+            case deliver(Data, closeIfIdle: Bool)
+        }
+
+        let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any]
+        let isResponse = object != nil && object?["method"] == nil && object?["id"] != nil
+        let key = isResponse ? object?["id"].map(Self.idKey) : nil
+
+        let action: Action = lock.withLock {
+            guard !stopped, childID == currentChildID else { return .ignore }
+            if let key, let waiter = pendingHandshake, waiter.idKey == key {
+                waiter.reply = line
+                pendingHandshake = nil
+                return .signalHandshake(waiter)
+            }
+            if let key, let request = inFlight.removeValue(forKey: key) {
+                if request.retryable, !request.retried, BitwardenAutoUnlock.looksLockedReply(line) {
+                    return .retry(request)
+                }
+                return .deliver(line, closeIfIdle: inputFinished && inFlight.isEmpty)
+            }
+            return .deliver(line, closeIfIdle: false)
+        }
+
+        switch action {
+        case .ignore:
+            break
+        case .signalHandshake(let waiter):
+            waiter.semaphore.signal()
+        case .retry(let request):
+            queue.async { [weak self] in self?.retryAfterLock(request) }
+        case .deliver(let message, let closeIfIdle):
+            deliver(message)
+            if closeIfIdle {
+                queue.async { [weak self] in self?.closeChildInputIfIdle() }
+            }
+        }
+    }
+
+    private func handleChildEnded(_ reason: String, from childID: Int) {
+        let (waiter, orphaned, shouldEnd) = lock.withLock { () -> (HandshakeWaiter?, [InFlightRequest], Bool) in
+            guard !stopped, childID == currentChildID else { return (nil, [], false) }
+            child = nil
+            childSessionGeneration = 0
+            let waiter = pendingHandshake
+            pendingHandshake = nil
+            let orphaned = inFlight.values.filter { $0.childID == childID }
+            for item in orphaned { inFlight.removeValue(forKey: Self.idKey(item.id)) }
+            return (waiter, orphaned, inputFinished)
+        }
+        waiter?.semaphore.signal()
+        for item in orphaned {
+            deliver(MCPRelay.errorReply(id: item.id, message: "The Bitwarden MCP server exited; try again."))
+        }
+        if shouldEnd { ended(reason) }
+    }
+
+    private static func idKey(_ id: Any) -> String {
+        if let string = id as? String { return "s:\(string)" }
+        if let number = id as? NSNumber { return "n:\(number)" }
+        return "o:\(id)"
     }
 }
 

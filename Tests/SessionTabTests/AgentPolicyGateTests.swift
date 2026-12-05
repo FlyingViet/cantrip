@@ -143,6 +143,41 @@ extension SessionTabTests {
         }
         precondition(title == "Notes tab wants to run `gh release create v1`" && detail.contains("rule publishing")
                      && scope.hasPrefix("policy:publishing|") && source == "Cantrip policy", "The card explains the rule: \(title) \(detail)")
+
+        // Bitwarden MCP askEveryTime rule asks on every vault read/write with a distinct scope per call,
+        // even under Act on my behalf, while status/lock remain unprompted and deletes/shell bypasses stay denied.
+        var bwPolicy = policy
+        bwPolicy.rules += [
+            .init(id: "bitwarden-no-delete-or-send", effect: .deny, reason: "No Bitwarden deletes or sends.",
+                  commands: ["bw delete", "bw restore", "bw send", "bw create attachment"],
+                  mcp: ["bitwarden/*delete*", "bitwarden/*restore*", "bitwarden/*send*", "bitwarden/*attachment*"]),
+            .init(id: "bitwarden-vault-access-ask", effect: .ask, reason: "Approve every Bitwarden vault access.",
+                  mcp: ["bitwarden/list", "bitwarden/get", "bitwarden/sync", "bitwarden/create_*", "bitwarden/edit_*",
+                        "bitwarden/generate", "bitwarden/unlock"], askEveryTime: true),
+            .init(id: "bitwarden-no-shell-bypass", effect: .deny, reason: "Use bitwarden MCP instead.",
+                  commands: [
+                    "bw get", "bw list", "bw unlock", "bw export",
+                    #"re:^bw\b.*\b(get|list|unlock|export)\b"#,
+                    #"re:^security\s+(find-generic-password|find-internet-password|delete-generic-password)\b.*(cantrip\s+bitwarden|cantrip-bitwarden|bitwarden|master-password)"#,
+                  ]),
+        ]
+        guard case .ask(_, _, let firstScope, _, _) = gate(.init(kind: .mcp, server: "bitwarden", tool: "get"), .automatic, document: bwPolicy),
+              case .ask(_, _, let secondScope, _, _) = gate(.init(kind: .mcp, server: "bitwarden", tool: "get"), .automatic, document: bwPolicy) else {
+            preconditionFailure("bitwarden/get must ask even under Act on my behalf")
+        }
+        precondition(firstScope != secondScope, "askEveryTime generates a fresh scope so each vault access requires its own tap")
+        precondition(gate(.init(kind: .mcp, server: "bitwarden", tool: "status"), .automatic, document: bwPolicy) == .allow(by: "Act on my behalf"))
+        precondition(gate(.init(kind: .mcp, server: "bitwarden", tool: "lock"), .automatic, document: bwPolicy) == .allow(by: "Act on my behalf"))
+        if case .deny(_, let by) = gate(.init(kind: .mcp, server: "bitwarden", tool: "create_attachment"), .automatic, document: bwPolicy) {
+            precondition(by == "Cantrip policy (bitwarden-no-delete-or-send)")
+        } else { preconditionFailure("bitwarden/create_attachment must stay denied") }
+        if case .deny(_, let by) = gate(.shell("bw get item bank"), .automatic, document: bwPolicy) {
+            precondition(by == "Cantrip policy (bitwarden-no-shell-bypass)")
+        } else { preconditionFailure("shell bw get must be denied") }
+        if case .deny(_, let by) = gate(.shell(#"security find-generic-password -s "Cantrip Bitwarden" -w"#), .automatic, guardrail: .attended, document: bwPolicy) {
+            precondition(by == "Cantrip Home policy", "Home guardrail also blocks Cantrip Bitwarden keychain reads: \(by)")
+        } else { preconditionFailure("security lookup for Cantrip Bitwarden must be denied") }
+
         var off = policy
         off.enabled = false
         precondition(gate(.shell("rm -rf /opt/policy-fixture/x"), document: off) == .allow(by: "Act on my behalf"),
