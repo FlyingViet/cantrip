@@ -98,6 +98,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
     let runningTasks: Int
     /// The shared header sits outside the TabView, whose children do not inherit its inset.
     var chatTopClearance: CGFloat = 0
+    var hidesBottomBar: Bool = false
     private let chat: ChatContent
     private let tasks: TasksContent
     private let spaces: SpacesContent
@@ -108,6 +109,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
         selection: Binding<CantripHomeSection>,
         runningTasks: Int,
         chatTopClearance: CGFloat = 0,
+        hidesBottomBar: Bool = false,
         @ViewBuilder chat: () -> ChatContent,
         @ViewBuilder tasks: () -> TasksContent,
         @ViewBuilder spaces: () -> SpacesContent,
@@ -117,6 +119,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
         _selection = selection
         self.runningTasks = runningTasks
         self.chatTopClearance = chatTopClearance
+        self.hidesBottomBar = hidesBottomBar
         self.chat = chat()
         self.tasks = tasks()
         self.spaces = spaces()
@@ -128,6 +131,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
         selection: Binding<CantripHomeSection>,
         runningTasks: Int,
         chatTopClearance: CGFloat = 0,
+        hidesBottomBar: Bool = false,
         @ViewBuilder chat: () -> ChatContent,
         @ViewBuilder tasks: () -> TasksContent,
         @ViewBuilder artifacts: () -> ArtifactsContent,
@@ -137,6 +141,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
             selection: selection,
             runningTasks: runningTasks,
             chatTopClearance: chatTopClearance,
+            hidesBottomBar: hidesBottomBar,
             chat: chat,
             tasks: tasks,
             spaces: { EmptyView() },
@@ -190,7 +195,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
         .tabViewStyle(.tabBarOnly)
         .tabBarMinimizeBehavior(.never)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !sectionsInRail {
+            if !sectionsInRail && !hidesBottomBar {
                 CantripHomeCompactTabBar(
                     selection: $selection,
                     runningTasks: runningTasks
@@ -208,7 +213,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
 
     private func tabContent<Content: View>(_ content: Content) -> some View {
         content
-            .safeAreaPadding(.bottom, sectionsInRail ? 0 : CantripHomeLayout.compactContentBottomClearance)
+            .safeAreaPadding(.bottom, (sectionsInRail || hidesBottomBar) ? 0 : CantripHomeLayout.compactContentBottomClearance)
             // On a Duo the sections are in the left menu.
             .toolbar(.hidden, for: .tabBar)
     }

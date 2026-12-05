@@ -69,6 +69,9 @@ struct CantripSpaceViewport: Equatable, Sendable {
 
     var orientation: String { isLandscape ? "landscape" : "portrait" }
 
+    /// Horizontal CSS pixels left after subtracting horizontal safe-area insets.
+    var usableWidth: CGFloat { max(0, width - safeLeft - safeRight) }
+
     /// Axis of the physical crease when bent: "vertical" splits left/right (book),
     /// "horizontal" splits top/bottom (tabletop).
     var foldAxis: String? {
@@ -81,7 +84,7 @@ struct CantripSpaceViewport: Equatable, Sendable {
         case "vertical": return "split-horizontal"
         case "horizontal": return "split-vertical"
         default:
-            return (isUnfolded || width >= 600) ? "wide" : "single"
+            return usableWidth >= 600 ? "wide" : "single"
         }
     }
 

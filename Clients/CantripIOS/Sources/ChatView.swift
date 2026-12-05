@@ -1202,6 +1202,7 @@ struct ChatView: View {
     @State private var showCopilotUsage = false
     @State private var homeSection = CantripHomeSection.chat
     @State private var launchedSpaceID: String?
+    @State private var isHomeSpaceOpen = false
     @State private var renamingRemoteSession: CantripRemoteSession?
     @State private var showRenameLocalTab = false
     @State private var tabName = ""
@@ -1248,7 +1249,7 @@ struct ChatView: View {
     var body: some View {
         ChatNavigationView(
             isTabListPresented: $showRemoteTabs,
-            hasTabs: vm.activeLane == .home || usesDuoTabPicker,
+            hasTabs: (vm.activeLane == .home && !isSpaceFullWidth) || usesDuoTabPicker,
             canSelectTabs: remoteTabsEnabled,
             isReorderingTabs: remote.isReorderingTabs,
             showsPersistentSidebar: showsDuoSidebar,
@@ -1262,7 +1263,8 @@ struct ChatView: View {
                     CantripHomeTabs(
                         selection: $homeSection,
                         runningTasks: remote.homeTasks.filter { $0.state == "running" }.count,
-                        chatTopClearance: chatHeaderHeight
+                        chatTopClearance: chatHeaderHeight,
+                        hidesBottomBar: isSpaceFullWidth
                     ) {
                         conversationContent
                     } tasks: {
@@ -1273,7 +1275,8 @@ struct ChatView: View {
                             remote: remote,
                             openChat: openHomeChat,
                             sendToChat: sendToHomeChat,
-                            launchedSpaceID: $launchedSpaceID
+                            launchedSpaceID: $launchedSpaceID,
+                            isSpaceOpen: $isHomeSpaceOpen
                         )
                     } artifacts: {
                         CantripHomeArtifactsView(remote: remote, openChat: openHomeChat)
@@ -1480,7 +1483,10 @@ struct ChatView: View {
                 scheduleHomeSnapshot(after: .milliseconds(600))
             }
         }
-        .onChange(of: homeSection) { _, _ in scheduleHomeSnapshot() }
+        .onChange(of: homeSection) { _, section in
+            if section != .spaces { isHomeSpaceOpen = false }
+            scheduleHomeSnapshot()
+        }
         .onChange(of: vm.activeLane) { _, lane in
             // Back on Home: picture it again once the reloaded conversation has settled.
             if lane == .home { scheduleHomeSnapshot(after: .seconds(2)) }
@@ -2476,9 +2482,15 @@ struct ChatView: View {
         vm.activeLane == .cantrip && (displayTraits.hasVerticalBar || displayTraits.isUnfoldedDuo)
     }
 
+    /// True while an interactive Space is open in Home so it gets full screen width (matching Familiar).
+    private var isSpaceFullWidth: Bool {
+        vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen
+    }
+
     /// iPhone Duo unfolded, in Cantrip, with its sidebar open: Gateway Mac's sidebar beside the chat.
+    /// Automatically hidden while an interactive Space is open so the Space uses the full Duo canvas.
     private var showsDuoSidebar: Bool {
-        displayTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote
+        displayTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote && !isSpaceFullWidth
     }
 
     /// Whichever open state applies: over the chat (narrow) or beside it (saved).

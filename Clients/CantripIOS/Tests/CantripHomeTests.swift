@@ -93,6 +93,35 @@ final class CantripHomeTests: XCTestCase {
         let macVP = CantripSpaceViewport.resolve(size: CGSize(width: 960, height: 720), traits: ChatDisplayTraits(), isMac: true)
         XCTAssertEqual(macVP.device, "mac")
         XCTAssertEqual(macVP.layoutMode, "wide")
+
+        // Unfolded Duo full canvas (867 pt, no horizontal double-inset) uses wide 2-column layout,
+        // while a narrow pane (<600 pt usable width) stays single-column so panels never collide.
+        let unfoldedTraits = ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
+        let fullDuoVP = CantripSpaceViewport.resolve(
+            size: CGSize(width: 867, height: 669),
+            safeArea: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0),
+            traits: unfoldedTraits,
+            hinge: .open
+        )
+        XCTAssertEqual(fullDuoVP.layoutMode, "wide")
+        XCTAssertEqual(fullDuoVP.usableWidth, 867)
+
+        let narrowUnfoldedVP = CantripSpaceViewport.resolve(
+            size: CGSize(width: 579, height: 669),
+            safeArea: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0),
+            traits: unfoldedTraits,
+            hinge: .open
+        )
+        XCTAssertEqual(narrowUnfoldedVP.layoutMode, "single")
+
+        let insetNarrowVP = CantripSpaceViewport.resolve(
+            size: CGSize(width: 640, height: 669),
+            safeArea: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 84),
+            traits: unfoldedTraits,
+            hinge: .open
+        )
+        XCTAssertEqual(insetNarrowVP.usableWidth, 556)
+        XCTAssertEqual(insetNarrowVP.layoutMode, "single")
         let html = CantripSpaceKit.buildHTML(detail: detail, viewport: macVP)
         XCTAssertTrue(html.contains("<title>Trip &lt;Board&gt;</title>"))
         XCTAssertFalse(html.contains("</style><script>alert(1)"))

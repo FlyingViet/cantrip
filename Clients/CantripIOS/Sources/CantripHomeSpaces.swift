@@ -15,6 +15,7 @@ struct CantripHomeSpacesView: View {
     let openChat: (String?) -> Void
     let sendToChat: (String) -> Void
     @Binding var launchedSpaceID: String?
+    @Binding var isSpaceOpen: Bool
 
     @Environment(\.chatDisplayTraits) private var displayTraits
     @State private var spaces: [CantripSpaceSummary]
@@ -48,12 +49,14 @@ struct CantripHomeSpacesView: View {
         remote: CantripRemoteModel,
         openChat: @escaping (String?) -> Void,
         sendToChat: @escaping (String) -> Void,
-        launchedSpaceID: Binding<String?> = .constant(nil)
+        launchedSpaceID: Binding<String?> = .constant(nil),
+        isSpaceOpen: Binding<Bool> = .constant(false)
     ) {
         self.remote = remote
         self.openChat = openChat
         self.sendToChat = sendToChat
         _launchedSpaceID = launchedSpaceID
+        _isSpaceOpen = isSpaceOpen
         _spaces = State(initialValue: remote.homeSpaces)
         _spacesSupported = State(initialValue: remote.homeSpacesSupported)
         _spacesError = State(initialValue: remote.homeSpacesError)
@@ -161,6 +164,12 @@ struct CantripHomeSpacesView: View {
         }
         .onChange(of: launchedSpaceID) { _, _ in
             consumeLaunchedSpace()
+        }
+        .onChange(of: openedSpaceID, initial: true) { _, newValue in
+            isSpaceOpen = (newValue != nil)
+        }
+        .onDisappear {
+            if openedSpaceID == nil { isSpaceOpen = false }
         }
         .onReceive(remote.$homeSpaces.removeDuplicates()) { spaces = $0 }
         .onReceive(remote.$homeSpacesSupported.removeDuplicates()) { spacesSupported = $0 }
@@ -602,15 +611,18 @@ struct CantripSpaceRunnerScreen: View {
                     #if os(macOS)
                     let viewport = CantripSpaceViewport.resolve(
                         size: geo.size,
-                        safeArea: geo.safeAreaInsets,
+                        safeArea: EdgeInsets(),
                         traits: displayTraits,
                         isMac: true
                     )
                     #else
                     let isPad = UIDevice.current.userInterfaceIdiom == .pad
+                    // SwiftUI already insets top/leading/trailing (including the Duo's 84 pt vertical bar),
+                    // so only the bottom home-indicator inset is passed into the WebView's CSS padding.
+                    let webSafeArea = EdgeInsets(top: 0, leading: 0, bottom: geo.safeAreaInsets.bottom, trailing: 0)
                     let viewport = CantripSpaceViewport.resolve(
                         size: geo.size,
-                        safeArea: geo.safeAreaInsets,
+                        safeArea: webSafeArea,
                         traits: displayTraits,
                         hinge: displayTraits.isFolded ? .closed : (displayTraits.isUnfoldedDuo ? .open : .none),
                         isPad: isPad
