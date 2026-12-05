@@ -3400,7 +3400,7 @@ struct CantripRemoteAPI {
 
     /// `revalidating` names the saved part whose entity tag goes out as If-None-Match (a 304 answers
     /// with that part's body); `keepAs` names the part a full answer is kept as, if any.
-    private func request<Response: Decodable>(
+    func request<Response: Decodable>(
         path: String,
         method: String = "GET",
         body: Data? = nil,
@@ -3423,7 +3423,7 @@ struct CantripRemoteAPI {
         return response
     }
 
-    private func requestData(
+    func requestData(
         path: String,
         method: String,
         body: Data?,
@@ -5511,7 +5511,7 @@ final class CantripRemoteModel: ObservableObject {
         return cancelled
     }
 
-    private func performHistoryRead<T>(
+    func performHistoryRead<T>(
         _ operation: (CantripRemoteAPI) async throws -> T
     ) async throws -> T {
         guard let token else { throw missingTokenError }
@@ -5523,6 +5523,22 @@ final class CantripRemoteModel: ObservableObject {
         let result = try await reader.perform(readOnly: true) { transport in
             try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
                                                  savedCopy: saved))
+        }
+        try Task.checkCancellation()
+        guard generation == configurationGeneration else { throw CancellationError() }
+        return result
+    }
+
+    func performIndependentWrite<T>(
+        _ operation: @escaping (CantripRemoteAPI) async throws -> T
+    ) async throws -> T {
+        guard let token else { throw missingTokenError }
+        let generation = configurationGeneration
+        updateRoutes()
+        let writer = router.independentReader()
+        let session = urlSession
+        let result = try await writer.perform(readOnly: false) { transport in
+            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session))
         }
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }

@@ -303,6 +303,10 @@ extension ChatSession {
         {"title":"display title","path":"absolute or artifact-directory-relative path",
         "kind":"document|image|audio|video"}. Do not register source-code edits or temporary files.
 
+        \(HomeSuggestions.protocolGuidance)
+
+        \(HomeSpaces.backgroundStateGuidance)
+
         Scheduled personal tasks (bills, follow-ups, trips, interviews, briefings and other
         reports) are done here, never handed off. If this run finds that a project needs a code
         or data fix, finish the report and hand off only that change: read the open project tabs

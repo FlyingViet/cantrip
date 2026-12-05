@@ -1,0 +1,112 @@
+name: CantripFamiliar
+options:
+  bundleIdPrefix: com.itzhoang
+  deploymentTarget:
+    iOS: "26.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphone*27.1*]": "$(inherited) AGENTGATEWAY_DUO_SDK"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEVELOPMENT_TEAM: "9M3XNFG4J7"
+    CODE_SIGN_STYLE: Automatic
+    TARGETED_DEVICE_FAMILY: "1,2"
+    "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+packages:
+  MarkdownUI:
+    url: https://github.com/gonzalezreal/swift-markdown-ui
+    from: "2.0.0"
+  Qwen3TTS:
+    url: https://github.com/AtomGradient/swift-qwen3-tts
+    branch: main
+  FluidAudio:
+    url: https://github.com/FluidInference/FluidAudio
+    revision: c79c4106b954f81205113c3343e5a7e59a1089b5
+schemes:
+  CantripFamiliar:
+    build:
+      targets:
+        CantripFamiliar: all
+    test:
+      targets:
+        - CantripFamiliarTests
+targets:
+  CantripFamiliar:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: ../CantripIOS/Sources
+        excludes:
+          - App.swift
+          - Info.plist
+          - Hermes.entitlements
+          - Assets.xcassets
+      - path: ../CantripIOS/Shared
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Familiar
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        CantripPushEnvironment: "$(APS_ENVIRONMENT)"
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIBackgroundModes:
+          - audio
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSMicrophoneUsageDescription: "Familiar uses the microphone for voice conversations with your personal agent."
+        NSSpeechRecognitionUsageDescription: "Familiar transcribes your speech on-device so you can talk to your agent hands-free."
+        NSLocationWhenInUseUsageDescription: "When you turn on Share location in Settings, Familiar sends your approximate location with each message so answers and suggestions fit where you are."
+        NSContactsUsageDescription: "Familiar reads contact names on this iPhone so dictation spells people you mention correctly. Names stay on your devices."
+        NSFaceIDUsageDescription: "Confirm sensitive Space actions and approvals with Face ID."
+        NSLocalNetworkUsageDescription: "Familiar discovers and connects securely to your paired Cantrip Mac on the local network."
+        NSBonjourServices:
+          - _cantrip-remote._tcp
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        CantripKeychainGroup: "$(AppIdentifierPrefix)com.itzhoang.cantrip.familiar.shared"
+        CFBundleURLTypes:
+          - CFBundleURLName: com.itzhoang.cantrip.familiar.links
+            CFBundleURLSchemes:
+              - cantripfamiliar
+    dependencies:
+      - package: MarkdownUI
+      - package: Qwen3TTS
+      - package: FluidAudio
+    settings:
+      base:
+        PRODUCT_NAME: Familiar
+        PRODUCT_MODULE_NAME: Hermes
+        PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.cantrip.familiar
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        CODE_SIGN_ENTITLEMENTS: Sources/Familiar.entitlements
+      configs:
+        Debug:
+          APS_ENVIRONMENT: development
+        Release:
+          APS_ENVIRONMENT: production
+  CantripFamiliarTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: CantripFamiliar
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.cantrip.familiar.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Familiar.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Familiar"
+        BUNDLE_LOADER: "$(TEST_HOST)"

@@ -2087,6 +2087,19 @@ final class ChatSession: ObservableObject {
         return true
     }
 
+    func submitCantripHomeScout(prompt: String) {
+        guard isCantripHomeBackground, !isStreaming, queued.isEmpty else { return }
+        send(
+            prompt,
+            displayText: "Proactive Scout · scanning for suggestions",
+            preamble: """
+            (This is a Proactive Scout run for Familiar. Stay read-only and emit `cantrip-suggestion`
+            blocks only for genuinely actionable, non-duplicate items.)
+            """,
+            includesAmbientContext: false
+        )
+    }
+
     func submitInputReply(_ text: String, id: UUID) throws {
         let prompt = consumeStagedContext(onto: text, backendKind: runningBackendKind ?? effectiveBackendKind, consume: false)
         try respondInChat(id: id, text: prompt)

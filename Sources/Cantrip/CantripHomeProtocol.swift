@@ -9,6 +9,8 @@ struct CantripHomeBlock: Equatable {
         case artifact = "cantrip-artifact"
         case muse = "cantrip-muse"
         case view = "cantrip-view"
+        case space = "cantrip-space"
+        case suggestion = "cantrip-suggestion"
 
         var item: String {
             switch self {
@@ -18,6 +20,8 @@ struct CantripHomeBlock: Equatable {
             case .artifact: return "artifact"
             case .muse: return "Muse request"
             case .view: return "view"
+            case .space: return "Space"
+            case .suggestion: return "suggestion"
             }
         }
     }
@@ -209,6 +213,10 @@ enum CantripHomeProtocol {
             return .muse
         case "cantrip-view", "cantrip-views", "cantrip-dashboard":
             return .view
+        case "cantrip-space", "cantrip-spaces", "cantrip-mini-app":
+            return .space
+        case "cantrip-suggestion", "cantrip-suggestions":
+            return .suggestion
         default:
             return nil
         }
@@ -426,6 +434,10 @@ enum CantripHomeProtocol {
             return #"{"title":"short title (at most 80 characters)","text":"the exact message for the user's Muse (at most 4,000 characters)","chat":"optional Muse side chat title, or null"}"#
         case .view:
             return #"{"id":null or "view UUID","name":"short name","icon":"SF Symbol","pinned":false,"refresh":null or {"everyMinutes":30,"afterTasks":["task UUID"]},"data":{"source":{"records":"task UUID"} or {"tasks":["task UUID"]} or {"tool":{"server":"…","name":"…","arguments":{}},"path":"a.b"} or {"run":{"taskID":"…","tool":"…"}} or {"checked":{"tool":"…"},"rows":[{…}]}},"blocks":[{"type":"stat","label":"words only","value":{"from":"source","count":true}},{"type":"table","from":"source","columns":[{"title":"…","field":"…"}]},{"type":"chart","kind":"bar|line|pie","from":"source","groupBy":"field"}]} (values only through bindings; labels without numbers)"#
+        case .space:
+            return ##"{"id":null or "space UUID","name":"short name","subtitle":"optional","icon":"SF Symbol","accent":"#4C9DFF","pinned":true,"html":"<body> markup","css":"optional CSS","js":"optional JS","initialState":{},"statePatch":null,"data":{},"actions":[{"id":"slug","kind":"ask|runTask|open|refresh","label":"Button","prompt":"...","taskID":null,"url":null}]} (or {"id":"space UUID","statePatch":{…}} for state-only updates)"##
+        case .suggestion:
+            return #"{"topicKey":"stable-slug","category":"schedule|finance|travel|message|space|task|idea","title":"short title","summary":"1-2 sentences","whyNow":"grounded reason","urgency":"normal|high","expiresInHours":48,"private":false,"action":{"kind":"ask|createSpace|runTask|openSpace|openURL","label":"Button label","prompt":"standalone prompt","spaceID":null,"taskID":null,"url":null}}"#
         case .delegate:
             return #"{"tabID":"tab UUID from the list" (or, only when the user asked for a new tab, "newTab":{"title":"tab name","section":"section name or null","folder":"existing absolute folder or null"}),"summary":"short label","goal":"what the tab should achieve","context":["facts, names, paths and IDs it needs"],"constraints":["limits"],"doneWhen":"what finished looks like","dependsOn":"other work in that tab it must wait for, or null","prompt":"optional extra instructions"}"#
         }

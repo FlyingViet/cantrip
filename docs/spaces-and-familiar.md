@@ -1,0 +1,122 @@
+[User Guide](README.md) / Spaces & Familiar
+
+# Spaces & Familiar
+
+**Familiar** (`Clients/CantripFamiliar/`) is a personal-agent iPhone and iPhone Duo app that pairs
+with your existing Cantrip Mac host. Instead of developer tabs, terminals, and build logs, it puts
+three things front and center:
+
+1. **For You (Proactive Suggestions):** Timely, grounded proposals from the built-in opt-in
+   **Proactive Scout** or any scheduled Home task, with one-tap actions, snooze, dismiss cooldowns,
+   and topic muting.
+2. **Spaces (Self-Built Interactive Mini-Apps):** Custom HTML/CSS/JS views your agent builds and
+   edits on your Mac and launches directly inside Familiar—with no iOS rebuild or app update.
+3. **Chat:** A calm 1:1 conversation with Cantrip Home that opens newly created Spaces inline.
+
+## Spaces (`cantrip-space`)
+
+Whereas [Views](views.md) render fixed native card blocks from read-only bindings, **Spaces** let
+Home build arbitrary interactive tools (trip planners, checklists, habit trackers, calculators,
+boards) that run inside a hardened offline `WKWebView`.
+
+### Security model
+
+- **Strict offline CSP:** `default-src 'none'; connect-src 'none'; form-action 'none'` served from
+  a per-Space `cantrip-space://` origin. Spaces cannot make external network requests or navigate
+  away.
+- **Code edits are attended-only:** Only attended Home chat can create, edit, pin, or delete a
+  Space's HTML/CSS/JS. Unattended background runs can only send `statePatch` updates to keep an
+  existing Space's data fresh while you sleep.
+- **Read-only data bindings:** `data` uses the same verified `HomeViewSource` rules as Views
+  (read-only MCP tools, agent policy checks, private-server tagging).
+- **Confirmation-gated actions:** Calling `cantrip.action.run(id)` or `cantrip.chat.ask(prompt)`
+  presents a native iOS alert outside the WebView; the Mac returns HTTP `428` if `confirmed: true`
+  is omitted.
+
+### The `cantrip-space` block
+
+```json
+{
+  "id": null,
+  "name": "Trip Planner",
+  "subtitle": "Tokyo & Kyoto",
+  "icon": "airplane",
+  "accent": "#4C9DFF",
+  "pinned": true,
+  "html": "<div class=\"stack\">...</div>",
+  "css": "",
+  "js": "const s = cantrip.state.get(); ...",
+  "initialState": {"items": []},
+  "data": {"trips": {"records": "<task UUID>"}},
+  "actions": [
+    {"id": "replan", "kind": "ask", "label": "Re-plan Day 3", "prompt": "Re-plan day 3 for rain."}
+  ],
+  "refresh": {"everyMinutes": 30, "afterTasks": []}
+}
+```
+
+- Editing a Space by `id` updates only supplied fields, bumps `bundleRevision` (triggering live
+  hot-reload on Familiar), and preserves user state.
+- Updating state only: `{"id": "<space UUID>", "statePatch": {"key": "value"}}` (null removes a key).
+- Stored in `~/.cache/Cantrip/home/spaces.json` (`0600`).
+
+### Client bridge (`window.cantrip`)
+
+Every Space loads Cantrip's bundled iOS UI kit CSS (`.stack`, `.row`, `.grid`, `.card`, `.kpi`,
+`.btn`, `.btn-primary`, `.pill`, `.input`, `.list`, `.bar`) and `window.cantrip`:
+
+- `cantrip.state.get()` / `set(patch)` / `replace(obj)` / `onChange(fn)` — persisted on the Mac and
+  synced with optimistic concurrency (`stateRevision`).
+- `cantrip.data.get(name)` / `refresh()` / `onChange(fn)` — read-only sources resolved on the Mac.
+- `cantrip.action.run(id, input?)` — confirmation-gated `ask`, `runTask`, `open`, or `refresh`.
+- `cantrip.chat.ask(prompt)` — confirmation-gated handoff to Chat.
+- `cantrip.haptics.impact('light'|'medium'|'heavy')`, `cantrip.haptics.notify(...)`,
+  `cantrip.toast(msg)`.
+
+### Spaces API
+
+- `GET /api/v1/home/spaces[?revision=]`
+- `GET /api/v1/home/spaces/<id>`
+- `POST /api/v1/home/spaces/<id>/state` (`{"patch": {...}, "stateRevision": "..."}`)
+- `GET /api/v1/home/spaces/<id>/data`
+- `POST /api/v1/home/spaces/<id>/refresh`
+- `POST /api/v1/home/spaces/<id>/pin` (`{"pinned": true|false}`)
+- `POST /api/v1/home/spaces/<id>/actions/<actionID>` (`{"confirmed": true, "input": "..."}`)
+- `DELETE /api/v1/home/spaces/<id>`
+
+## Proactive Suggestions & Scout (`cantrip-suggestion`)
+
+Any attended Home reply, scheduled task, or the built-in opt-in **Proactive Scout** can post a
+suggestion to Familiar's **For You** feed via a fenced `cantrip-suggestion` block:
+
+```json
+{
+  "topicKey": "flight-clash-dec10",
+  "category": "travel",
+  "title": "Flight overlaps Thursday 3 PM sync",
+  "summary": "Your departure window starts 45 min before your recurring sync.",
+  "whyNow": "Confirmation arrived in Mail 12m ago.",
+  "urgency": "high",
+  "expiresInHours": 24,
+  "private": true,
+  "action": {"kind": "ask", "label": "Draft reschedule", "prompt": "Draft a message moving Thursday's 3 PM sync."}
+}
+```
+
+- **No nagging:** Deduplicates active/snoozed items by `topicKey`. Dismissing sets a 7-day topic
+  cooldown; choosing *Don't suggest this topic* permanently mutes it until unmuted in Settings.
+- **Privacy & push budgets:** Proactive Scout runs through Cantrip Home's background runner, so the
+  [Privacy Gate](privacy-and-memory.md#decide-where-home-requests-run-privacy-gate) and Agent Policy
+  apply automatically. Only `urgency: "high"` items outside quiet hours and within `dailyPushLimit`
+  send a push notification, and `"private": true` items redact all details from APNs.
+- Stored in `~/.cache/Cantrip/home/suggestions.json` (`0600`).
+
+### Suggestions API
+
+- `GET /api/v1/home/suggestions[?revision=]`
+- `POST /api/v1/home/suggestions/<id>/accept`
+- `POST /api/v1/home/suggestions/<id>/dismiss` (`{"muteTopic": false, "cooldownDays": 7}`)
+- `POST /api/v1/home/suggestions/<id>/snooze` (`{"hours": 3}` or `{"until": "..."}`)
+- `POST /api/v1/home/suggestions/unmute` (`{"topicKey": "..."}`)
+- `POST /api/v1/home/suggestions/config`
+- `POST /api/v1/home/suggestions/scout`

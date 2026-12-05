@@ -26,6 +26,8 @@ struct CantripHomeBackgroundJob: Codable, Equatable, Identifiable {
     var attempts = 0
     /// Work this job writes; jobs sharing a key never run at the same time.
     var resources: [String] = []
+    /// True for a Proactive Scout pass for Familiar suggestions.
+    var isScout: Bool? = nil
 }
 
 /// What the incident writer recorded about an incident, read from the file its prompt names.
@@ -162,10 +164,38 @@ final class CantripHomeBackgroundRunner {
         reapStalledRuns()
         guard let manager, AppSettings.shared.cantripHomeEnabled else { return }
         enqueueDueTasks(now: now)
+        enqueueDueScout(now: now)
         startReadyJobs(now: now, manager: manager)
         stopOverdueShadow(at: now)
         purgeShadowTranscriptsIfDone(at: now)
         startNextShadow(manager: manager)
+    }
+
+    private func enqueueDueScout(now: Date) {
+        guard HomeSuggestions.shared.isScoutDue(now: now),
+              !jobs.contains(where: { $0.isScout == true }) else { return }
+        _ = try? submitScout(now: now)
+    }
+
+    /// Queues a Proactive Scout pass for Familiar suggestions (scheduled or manual).
+    @discardableResult
+    func submitScout(now: Date = Date()) throws -> UUID {
+        guard !jobs.contains(where: { $0.isScout == true }) else {
+            throw CantripHomeError(409, "Proactive Scout is already running or queued.")
+        }
+        let id = UUID()
+        jobs.append(.init(
+            id: id, kind: .incident, label: "Proactive Scout",
+            prompt: HomeSuggestions.shared.scoutPrompt(now: now),
+            enqueuedAt: now, dueAt: now, resources: ["proactive-scout"], isScout: true
+        ))
+        persist()
+        HomeSuggestions.shared.setScoutRunning(true)
+        Log.write("home: queued Proactive Scout run \(id.uuidString)")
+        if let manager, AppSettings.shared.cantripHomeEnabled {
+            startReadyJobs(now: now, manager: manager)
+        }
+        return id
     }
 
     private var purgedShadowTranscripts = false
@@ -386,7 +416,19 @@ final class CantripHomeBackgroundRunner {
         }
         let sessionID = UUID()
         let session = makeSession(sessionID)
-        let model = CantripHomeTaskModels.resolve(task: task, settings: AppSettings.shared)
+        let modelTask: CantripHomeTask?
+        if let task {
+            modelTask = task
+        } else if job.isScout == true, let overrideModel = HomeSuggestions.shared.config.model, !overrideModel.isEmpty {
+            modelTask = CantripHomeTask(
+                title: "Proactive Scout", prompt: "",
+                schedule: .init(kind: .once, summary: "", timeZone: TimeZone.current.identifier),
+                model: overrideModel
+            )
+        } else {
+            modelTask = nil
+        }
+        let model = CantripHomeTaskModels.resolve(task: modelTask, settings: AppSettings.shared)
         session.cantripHomeModelOverride = model.selection
         manager.adoptCantripHomeRun(session)
         let jobID = job.id
@@ -412,6 +454,8 @@ final class CantripHomeBackgroundRunner {
                 id: task.id, title: task.title, scheduleSummary: task.schedule.summary,
                 prompt: task.prompt, note: note
             )
+        } else if job.isScout == true {
+            session.submitCantripHomeScout(prompt: job.prompt ?? HomeSuggestions.shared.scoutPrompt(now: now))
         } else if let id = job.incidentID {
             _ = session.submitCantripHomeIncident(id: id, prompt: job.prompt ?? "")
         }
@@ -499,12 +543,18 @@ final class CantripHomeBackgroundRunner {
         idleSince[jobID] = nil
         guard let session = live.removeValue(forKey: jobID) else { return }
         session.onTurnCompleted = nil
-        let taskID = jobs.first { $0.id == jobID }?.taskID
+        let finishedJob = jobs.first { $0.id == jobID }
+        let taskID = finishedJob?.taskID
+        let wasScout = finishedJob?.isScout == true
         // Content-aware routing (observe only): the run's judged tool results become one log line.
         let sessionID = session.id
         Task.detached(priority: .background) { await PrivacyContentRouting.shared.finish(run: sessionID) }
         jobs.removeAll { $0.id == jobID }
         persist()
+        if wasScout {
+            HomeSuggestions.shared.setScoutRunning(false)
+            HomeSuggestions.shared.markScoutRan()
+        }
         var text = status == "cancelled" && summary == "cancelled by user" ? "Stopped." : summary
         if status != "succeeded", text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             text = session.messages.last { $0.role == .error }?.text ?? "The run failed."
@@ -513,9 +563,10 @@ final class CantripHomeBackgroundRunner {
         let cards = session.messages.last { $0.role == .assistant }?.cardDocuments(linkPreviews: false) ?? []
         store.complete(runID: jobID, status: status, summary: text, cards: cards)
         if let taskID {
-            // Views showing this task's tool results, or refreshed after it, follow the run.
-            HomeViews.shared.taskRunFinished(taskID: taskID, status: status,
-                                             activities: session.messages.filter { $0.role == .assistant }.flatMap(\.activities))
+            // Views and Spaces showing this task's tool results, or refreshed after it, follow the run.
+            let activities = session.messages.filter { $0.role == .assistant }.flatMap(\.activities)
+            HomeViews.shared.taskRunFinished(taskID: taskID, status: status, activities: activities)
+            HomeSpaces.shared.taskRunFinished(taskID: taskID, status: status, activities: activities)
         }
         queueShadow(jobID: jobID, status: status, summary: text)
         // Let the finishing turn settle (notifications read its last reply) before teardown.

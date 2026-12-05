@@ -289,6 +289,10 @@ struct SessionTabTests {
             try await testHomeViews()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "spaces" {
+            try await testHomeSpacesAndSuggestions()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "mcp" {
             try testCopilotMemoryLimits()
             try testCantripHomeTaskServers()
@@ -443,6 +447,7 @@ struct SessionTabTests {
         try await testBuildCards()
         try await testHomeCards()
         try await testHomeViews()
+        try await testHomeSpacesAndSuggestions()
         try testCantripHomeSchedules()
         try testCantripHomeMonthlySchedules()
         try await testCantripHome()

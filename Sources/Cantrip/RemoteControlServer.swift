@@ -131,6 +131,11 @@ final class RemoteControlServer {
             self.token = token
             updateNotificationActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
             updateLiveStatusActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
+            Task { @MainActor [weak self] in
+                HomeSuggestions.shared.onHighUrgencyPush = { [weak self] title, body in
+                    self?.notifyNotice(title: title, body: body, kind: "proactiveSuggestion")
+                }
+            }
             if servesLAN { startLANListener(token: token, pinnedPort: lanPort) }
         } catch {
             onError?("Remote control daemon failed: \(error.localizedDescription)")
@@ -2487,6 +2492,266 @@ final class RemoteControlServer {
         }
     }
 
+    /// `/api/v1/home/spaces`: interactive agent-built mini-apps ("Spaces"). Clients run their
+    /// HTML/CSS/JS inside an offline sandboxed WebView with persistent Mac-synced state, verified
+    /// read-only data bindings, and confirmation-gated actions.
+    @MainActor
+    private func handleHomeSpaces(_ request: HTTPRequest, json: [String: Any]?, parts: [Substring],
+                                  manager: SessionManager, on connection: RemoteRequestConnection) {
+        let spaces = HomeSpaces.shared
+        do {
+            if parts.count == 4 {
+                guard request.method == "GET" else {
+                    throw CantripHomeError(405, "Spaces are created conversationally in Home or Familiar.")
+                }
+                if spaces.storageError == nil, request.query("revision") == spaces.revision.uuidString {
+                    sendJSON(["unchanged": true, "revision": spaces.revision.uuidString], on: connection)
+                    return
+                }
+                sendJSON(spaces.listPayload(), on: connection)
+                return
+            }
+            guard let id = UUID(uuidString: String(parts[4])), spaces.find(id) != nil else {
+                throw CantripHomeError(404, "space not found")
+            }
+            if parts.count == 5 {
+                switch request.method {
+                case "GET":
+                    sendJSON(try spaces.detail(id), on: connection)
+                case "DELETE":
+                    try spaces.delete(id)
+                    sendJSON(["deleted": true], on: connection)
+                default:
+                    throw CantripHomeError(405, "method not allowed")
+                }
+                return
+            }
+            switch String(parts[5]) {
+            case "state" where parts.count == 6:
+                guard request.method == "POST" || request.method == "PUT",
+                      request.body.count <= HomeSpaceValidation.maximumStateBytes + 2_048,
+                      let body = json else {
+                    throw CantripHomeError(400, "Send a JSON body with `patch` or `state`.")
+                }
+                let expected = body["stateRevision"] as? String
+                let patch = (body["patch"] as? [String: Any])?.mapValues(HomeViewJSON.init(any:))
+                let replacement = (body["state"] as? [String: Any])?.mapValues(HomeViewJSON.init(any:))
+                let updated = try spaces.updateState(id: id, patch: patch, replace: replacement, expectedRevision: expected)
+                sendJSON([
+                    "state": updated.state.mapValues(\.any),
+                    "stateRevision": updated.stateRevision.uuidString,
+                    "updatedAt": ISO8601DateFormatter().string(from: updated.updatedAt),
+                ], on: connection)
+            case "data" where parts.count == 6:
+                guard request.method == "GET", let space = spaces.find(id) else {
+                    throw CantripHomeError(405, "method not allowed")
+                }
+                let resolved = spaces.resolveData(for: space)
+                sendJSON([
+                    "data": resolved.sources,
+                    "problems": resolved.problems,
+                    "stateRevision": space.stateRevision.uuidString,
+                    "bundleRevision": space.bundle.revision.uuidString,
+                ], on: connection)
+            case "refresh" where parts.count == 6:
+                guard request.method == "POST", request.body.count <= 4_096 else {
+                    throw CantripHomeError(405, "Use POST.")
+                }
+                Task { @MainActor in
+                    _ = await RunCards.bounded(20) { await spaces.refresh(id); return true }
+                    guard let space = spaces.find(id) else { return self.sendError(404, "space not found", on: connection) }
+                    self.sendJSON(spaces.payload(space), on: connection)
+                }
+            case "pin" where parts.count == 6:
+                guard request.method == "POST", request.body.count <= 4_096,
+                      let pinned = json?["pinned"] as? Bool else {
+                    throw CantripHomeError(400, "Send {\"pinned\": true or false}.")
+                }
+                let space = try spaces.setPinned(id, pinned)
+                sendEncoded(on: connection) { try CardDocument.encoder.encode(spaces.summary(space)) }
+            case "actions" where parts.count == 7:
+                guard request.method == "POST", request.body.count <= 8_192 else {
+                    throw CantripHomeError(405, "Use POST with a small JSON body.")
+                }
+                let confirmed = json?["confirmed"] as? Bool == true
+                let extraInput = (json?["input"] as? String)?
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                    .prefix(1_000)
+                let resolved: (action: HomeSpaceAction, shown: HomeSpaceResolvedAction)
+                do {
+                    resolved = try spaces.action(spaceID: id, actionID: String(parts[6]), confirmed: confirmed)
+                } catch let needed as HomeSpaces.ConfirmationRequired {
+                    sendJSON([
+                        "error": "Confirm this action first.",
+                        "confirmation": [
+                            "title": needed.action.confirmTitle,
+                            "message": needed.action.confirmMessage ?? "",
+                            "label": needed.action.label,
+                        ],
+                    ], status: 428, on: connection)
+                    return
+                }
+                try performSpaceAction(
+                    resolved.action, spaceID: id,
+                    extraInput: extraInput.map(String.init),
+                    manager: manager, on: connection
+                )
+            default:
+                throw CantripHomeError(404, "not found")
+            }
+        } catch let error as CantripHomeError {
+            sendError(error.status, error.message, on: connection)
+        } catch {
+            Log.write("spaces: request failed: \(error.localizedDescription)")
+            sendError(500, "Could not update the Space on the Mac.", on: connection)
+        }
+    }
+
+    @MainActor
+    private func performSpaceAction(_ action: HomeSpaceAction, spaceID: UUID, extraInput: String?,
+                                    manager: SessionManager, on connection: RemoteRequestConnection) throws {
+        let spaces = HomeSpaces.shared
+        switch action.kind {
+        case "open":
+            sendJSON(["result": "open", "url": action.url ?? ""], on: connection)
+        case "runTask":
+            guard let taskID = action.taskID.flatMap(UUID.init(uuidString:)) else {
+                throw CantripHomeError(404, "That task was deleted.")
+            }
+            let task = try CantripHomeStore.shared.runner.runNow(taskID: taskID)
+            sendJSON(["result": "started", "taskID": taskID.uuidString, "message": "\(task.title) is running."], on: connection)
+        case "refresh":
+            Task { @MainActor in
+                _ = await RunCards.bounded(20) { await spaces.refresh(spaceID); return true }
+                guard let space = spaces.find(spaceID) else { return self.sendError(404, "space not found", on: connection) }
+                var body = spaces.payload(space)
+                body["result"] = "refreshed"
+                self.sendJSON(body, on: connection)
+            }
+        case "ask":
+            guard let base = action.prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !base.isEmpty else {
+                throw CantripHomeError(400, "This action has no prompt.")
+            }
+            let spaceName = spaces.find(spaceID)?.name ?? "Space"
+            let prompt: String
+            if let extraInput, !extraInput.isEmpty {
+                prompt = "\(base)\n\n(Context from Space “\(spaceName)” [\(spaceID.uuidString)]: \(extraInput))"
+            } else {
+                prompt = "\(base)\n\n(From Space “\(spaceName)” [\(spaceID.uuidString)])"
+            }
+            manager.homeSession.submitRemote(prompt, mode: .queue)
+            sendJSON(["result": "sent", "message": "Sent to Familiar."], on: connection)
+        default:
+            throw CantripHomeError(400, "Unsupported Space action.")
+        }
+    }
+
+    /// `/api/v1/home/suggestions`: proactive suggestions ("For You") and Proactive Scout config.
+    @MainActor
+    private func handleHomeSuggestions(_ request: HTTPRequest, json: [String: Any]?, parts: [Substring],
+                                       manager: SessionManager, on connection: RemoteRequestConnection) {
+        let store = HomeSuggestions.shared
+        do {
+            if parts.count == 4 {
+                guard request.method == "GET" else { throw CantripHomeError(405, "method not allowed") }
+                store.sweep()
+                if store.storageError == nil, request.query("revision") == store.revision.uuidString {
+                    sendJSON(["unchanged": true, "revision": store.revision.uuidString], on: connection)
+                    return
+                }
+                sendJSON(store.listPayload(), on: connection)
+                return
+            }
+            if parts.count == 5, parts[4] == "config" {
+                guard request.method == "POST", request.body.count <= 8_192 else {
+                    throw CantripHomeError(405, "Use POST with a JSON config patch.")
+                }
+                let patch = try JSONDecoder().decode(HomeSuggestionConfigPatch.self, from: request.body)
+                let updated = try store.updateConfig(patch)
+                sendEncoded(on: connection) { try CardDocument.encoder.encode(updated) }
+                return
+            }
+            if parts.count == 5, parts[4] == "scout" {
+                guard request.method == "POST", request.body.count <= 1_024 else {
+                    throw CantripHomeError(405, "Use POST.")
+                }
+                let runID = try CantripHomeStore.shared.runner.submitScout()
+                sendJSON(["started": true, "runID": runID.uuidString], on: connection)
+                return
+            }
+            if parts.count == 5, parts[4] == "unmute" {
+                guard request.method == "POST", request.body.count <= 1_024,
+                      let topicKey = (json?["topicKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !topicKey.isEmpty else {
+                    throw CantripHomeError(400, "Send {\"topicKey\": \"...\"}.")
+                }
+                try store.unmuteTopic(topicKey)
+                sendJSON(store.listPayload(), on: connection)
+                return
+            }
+            guard parts.count == 6, let id = UUID(uuidString: String(parts[4])) else {
+                throw CantripHomeError(404, "suggestion not found")
+            }
+            guard request.method == "POST", request.body.count <= 4_096 else {
+                throw CantripHomeError(405, "Use POST.")
+            }
+            switch String(parts[5]) {
+            case "accept":
+                let suggestion = try store.accept(id)
+                try performSuggestionAction(suggestion, manager: manager, on: connection)
+            case "dismiss":
+                let mute = json?["muteTopic"] as? Bool == true
+                let days = json?["cooldownDays"] as? Int ?? HomeSuggestions.defaultDismissCooldownDays
+                _ = try store.dismiss(id, muteTopic: mute, cooldownDays: days)
+                sendJSON(store.listPayload(), on: connection)
+            case "snooze":
+                let until: Date
+                if let iso = json?["until"] as? String, let parsed = ISODate.date(from: iso) {
+                    until = parsed
+                } else {
+                    let hours = min(max((json?["hours"] as? Double) ?? 3, 0.25), 24 * 14)
+                    until = Date().addingTimeInterval(hours * 3600)
+                }
+                _ = try store.snooze(id, until: until)
+                sendJSON(store.listPayload(), on: connection)
+            default:
+                throw CantripHomeError(404, "not found")
+            }
+        } catch let error as CantripHomeError {
+            sendError(error.status, error.message, on: connection)
+        } catch {
+            Log.write("suggestions: request failed: \(error.localizedDescription)")
+            sendError(500, "Could not update suggestions on the Mac.", on: connection)
+        }
+    }
+
+    @MainActor
+    private func performSuggestionAction(_ suggestion: HomeSuggestion, manager: SessionManager,
+                                         on connection: RemoteRequestConnection) throws {
+        let action = suggestion.action
+        switch action.kind {
+        case "ask", "createSpace":
+            guard let prompt = action.prompt?.trimmingCharacters(in: .whitespacesAndNewlines), !prompt.isEmpty else {
+                throw CantripHomeError(400, "This suggestion has no prompt.")
+            }
+            manager.homeSession.submitRemote(prompt, mode: .queue)
+            sendJSON(["result": "sent", "message": "Started in Familiar.", "suggestionID": suggestion.id.uuidString], on: connection)
+        case "runTask":
+            guard let taskID = action.taskID.flatMap(UUID.init(uuidString:)) else {
+                throw CantripHomeError(404, "That task was deleted.")
+            }
+            let task = try CantripHomeStore.shared.runner.runNow(taskID: taskID)
+            sendJSON(["result": "started", "taskID": taskID.uuidString, "message": "\(task.title) is running."], on: connection)
+        case "openSpace":
+            guard let spaceID = action.spaceID else { throw CantripHomeError(404, "That Space was deleted.") }
+            sendJSON(["result": "openSpace", "spaceID": spaceID], on: connection)
+        case "openURL":
+            sendJSON(["result": "open", "url": action.url ?? ""], on: connection)
+        default:
+            throw CantripHomeError(400, "Unsupported suggestion action.")
+        }
+    }
+
     @MainActor
     private func handleCantripHome(
         _ request: HTTPRequest,
@@ -2833,6 +3098,10 @@ final class RemoteControlServer {
             sendJSON(["data": data.base64EncodedString(), "mimeType": "image/png"], on: connection)
         case "views":
             handleHomeViews(request, json: json, parts: parts, manager: manager, on: connection)
+        case "spaces":
+            handleHomeSpaces(request, json: json, parts: parts, manager: manager, on: connection)
+        case "suggestions":
+            handleHomeSuggestions(request, json: json, parts: parts, manager: manager, on: connection)
         case "upcoming":
             handleHomeUpcoming(request, json: json, parts: parts, on: connection)
         case "background":

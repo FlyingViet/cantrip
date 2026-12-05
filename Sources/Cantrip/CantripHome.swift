@@ -635,6 +635,10 @@ struct CantripHomeTasksSnapshot: Encodable {
     var supportsRecordCards = true
     /// `/api/v1/home/views` lists Home's saved views (docs/views.md).
     var supportsViews = true
+    /// `/api/v1/home/spaces` serves interactive agent-built mini-apps.
+    var supportsSpaces = true
+    /// `/api/v1/home/suggestions` serves proactive suggestions and Scout settings.
+    var supportsSuggestions = true
 
     /// What clients get: run cards as they are now (the latest run's forecast stays live) and the
     /// workspaces' record cards. With `separateLiveCards` the latest run's live cards come as
@@ -2403,12 +2407,18 @@ extension ChatSession {
         """
         let homeOnly = isCantripHomeBackground
             ? CantripHomeDelegations.shared.backgroundInstructions
+                + "\n\n" + HomeSuggestions.protocolGuidance
+                + "\n\n" + HomeSpaces.backgroundStateGuidance
             : (compact ? cantripHomeBackgroundRules + "\n\n" + CantripHomeDelegations.shared.homeHandoffRules
                : cantripHomeBackgroundGuidance + CantripHomeDelegations.shared.instructions)
                 + "\n\n" + PlaceCardResolver.agentGuidance
                 + "\n\n" + CardComposer.richCardGuidance(command: TabInsight.command)
                 + "\n\n" + HomeViews.protocolGuidance
+                + "\n\n" + HomeSpaces.protocolGuidance
+                + "\n\n" + HomeSuggestions.protocolGuidance
                 + (compact ? "" : HomeViews.shared.index().isEmpty ? "" : "\n" + HomeViews.shared.index())
+                + (compact ? "" : HomeSpaces.shared.index().isEmpty ? "" : "\n" + HomeSpaces.shared.index())
+                + (compact ? "" : HomeSuggestions.shared.index().isEmpty ? "" : "\n" + HomeSuggestions.shared.index())
         let zoneText = compact ? "Each message gives the current time zone." : "Current time zone: \(zone)."
         let modelText = compact ? "Each message lists the tiers and model IDs." : "Models: \(modelList)."
         let treatText = compact
@@ -2588,8 +2598,11 @@ extension ChatSession {
         let tabs = CantripHomeDelegations.shared.homeTabsData
         let background = cantripHomeBackgroundData
         let views = HomeViews.shared.index()
+        let spaces = HomeSpaces.shared.index()
+        let suggestions = HomeSuggestions.shared.index()
         homeDataSections = [HomeRepeatedData.tasks(index, file: CantripHomeStore.tasksFile.path),
                             HomeRepeatedData.tabs(tabs), HomeRepeatedData.background(background)]
+        let extras = [views, spaces, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
         return """
 
 
@@ -2599,7 +2612,7 @@ extension ChatSession {
         Existing tasks (use the UUID in `id` when the user asks to change one):
         \(index.isEmpty ? "- none" : index)
         \(mentioned)\(tabs)
-        \(background)\(views.isEmpty ? "" : "\n" + views))
+        \(background)\(extras.isEmpty ? "" : "\n" + extras))
         """
     }
 
@@ -2661,15 +2674,18 @@ extension ChatSession {
         var processed: [CantripHomeBlock.Kind: Int] = [:]
         for block in blocks where block.kind != .delegate {
             do {
-                guard processed[block.kind, default: 0] < (block.kind == .muse ? 2 : block.kind == .view ? 3 : 8),
-                      block.payload.utf8.count <= (block.kind == .view ? 32_768 : CantripHomeProtocol.payloadLimit) else {
+                let maxCount = block.kind == .muse ? 2 : (block.kind == .view || block.kind == .space) ? 3 : 8
+                let maxBytes = block.kind == .space ? HomeSpaceValidation.maximumBundleBytes + 16_384
+                    : block.kind == .view ? 32_768 : CantripHomeProtocol.payloadLimit
+                guard processed[block.kind, default: 0] < maxCount,
+                      block.payload.utf8.count <= maxBytes else {
                     throw CantripHomeError(413, "Too many or oversized Home items in one reply.")
                 }
                 processed[block.kind, default: 0] += 1
                 notices.append(try saveCantripHomeBlock(block, lintBlocking: lintBlocking, messageIndex: index))
             } catch {
                 let message = CantripHomeProtocol.describe(error)
-                let item = [.artifact, .muse, .view].contains(block.kind) ? block.kind.item : "task"
+                let item = [.artifact, .muse, .view, .space, .suggestion].contains(block.kind) ? block.kind.item : "task"
                 let notice = "Could not save \(item): \(message)"
                 if CantripHomeProtocol.isCorrectable(error) {
                     failures.append(.init(kind: block.kind, payload: block.payload, message: message, notice: notice))
@@ -2706,6 +2722,18 @@ extension ChatSession {
             let saved = try HomeViews.shared.apply(proposal, activities: messages[messageIndex].activities)
             if let view = saved.view { showViewPreview(view, messageID: messages[messageIndex].id) }
             return saved.notice
+        case .space:
+            let proposal = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: block.payload)
+            let saved = try HomeSpaces.shared.apply(
+                proposal,
+                activities: messages[messageIndex].activities,
+                allowCodeEdit: isCantripHome
+            )
+            return saved.notice
+        case .suggestion:
+            let proposal = try CantripHomeProtocol.decode(HomeSuggestionProposal.self, from: block.payload)
+            let applied = try HomeSuggestions.shared.apply(proposal, sourceTaskID: cantripHomeTask?.id)
+            return applied.notice
         case .records:
             let batch = try CantripHomeProtocol.decode(CantripHomeTaskRecordBatch.self, from: block.payload)
             let result = try store.apply(batch)
