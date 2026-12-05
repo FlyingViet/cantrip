@@ -34,6 +34,7 @@ struct FamiliarTodayView: View {
             .padding(.top, 12)
             .padding(.bottom, 28)
         }
+        .scrollDismissesKeyboard(.interactively)
         .refreshable {
             await store.refreshAll(silent: false)
             await remote.refreshHomeViews()
@@ -382,6 +383,7 @@ struct FamiliarTodayView: View {
                 .disabled(quickSpaceText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .accessibilityLabel("Build Space")
             }
+            .familiarKeepKeyboardOnTap()
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
@@ -408,6 +410,7 @@ struct FamiliarTodayView: View {
         let text = quickSpaceText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         quickSpaceText = ""
+        FamiliarKeyboard.dismiss()
         store.requestNewSpace(description: text)
     }
 }

@@ -118,6 +118,7 @@ struct FamiliarSpacesView: View {
             .padding(.top, 12)
             .padding(.bottom, 28)
         }
+        .scrollDismissesKeyboard(.interactively)
         .refreshable {
             await store.refreshAll(silent: false)
             await remote.refreshHomeViews()
@@ -180,6 +181,7 @@ struct FamiliarSpacesView: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .familiarKeepKeyboardOnTap()
     }
 
     private var emptyState: some View {
@@ -310,5 +312,6 @@ struct FamiliarNewSpaceSheet: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
+        .familiarDismissKeyboardOnTap()
     }
 }

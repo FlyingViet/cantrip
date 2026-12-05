@@ -349,4 +349,85 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(decoded.isFamiliar, true)
         XCTAssertEqual(decoded.isCantripHome, false)
     }
+
+    @MainActor
+    func testTapToDismissKeyboardFilterAndResignFirstResponder() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let rootVC = UIViewController()
+        let rootView = UIView(frame: window.bounds)
+        rootVC.view = rootView
+        window.rootViewController = rootVC
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        let textField = UITextField(frame: CGRect(x: 16, y: 760, width: 280, height: 44))
+        let textView = UITextView(frame: CGRect(x: 16, y: 200, width: 300, height: 120))
+        let control = UIButton(frame: CGRect(x: 310, y: 760, width: 44, height: 44))
+        let webView = WKWebView(frame: CGRect(x: 0, y: 340, width: 390, height: 200))
+        let keepZone = UIView(frame: CGRect(x: 0, y: 748, width: 390, height: 68))
+        let transcriptBackdrop = UIView(frame: CGRect(x: 0, y: 60, width: 390, height: 120))
+
+        rootView.addSubview(transcriptBackdrop)
+        rootView.addSubview(textView)
+        rootView.addSubview(webView)
+        rootView.addSubview(keepZone)
+        rootView.addSubview(textField)
+        rootView.addSubview(control)
+        FamiliarKeyboardKeepZones.register(keepZone)
+        defer { FamiliarKeyboardKeepZones.unregister(keepZone) }
+
+        // Tapping outside inputs/controls/keep-zones dismisses the keyboard.
+        XCTAssertTrue(
+            FamiliarKeyboardTapFilter.shouldDismiss(
+                touchView: transcriptBackdrop,
+                pointInWindow: CGPoint(x: 100, y: 100),
+                window: window
+            )
+        )
+        // Tapping inputs, controls, WKWebView, or a registered composer keep-zone keeps keyboard focus.
+        XCTAssertFalse(
+            FamiliarKeyboardTapFilter.shouldDismiss(
+                touchView: textField,
+                pointInWindow: CGPoint(x: 100, y: 780),
+                window: window
+            )
+        )
+        XCTAssertFalse(
+            FamiliarKeyboardTapFilter.shouldDismiss(
+                touchView: textView,
+                pointInWindow: CGPoint(x: 100, y: 250),
+                window: window
+            )
+        )
+        XCTAssertFalse(
+            FamiliarKeyboardTapFilter.shouldDismiss(
+                touchView: control,
+                pointInWindow: CGPoint(x: 330, y: 780),
+                window: window
+            )
+        )
+        XCTAssertFalse(
+            FamiliarKeyboardTapFilter.shouldDismiss(
+                touchView: webView,
+                pointInWindow: CGPoint(x: 100, y: 400),
+                window: window
+            )
+        )
+        XCTAssertFalse(
+            FamiliarKeyboardTapFilter.shouldDismiss(
+                touchView: rootView,
+                pointInWindow: CGPoint(x: 350, y: 780),
+                window: window
+            )
+        )
+
+        // Active text input is detected and cleanly resigned by FamiliarKeyboard.dismiss().
+        XCTAssertTrue(textField.becomeFirstResponder())
+        XCTAssertTrue(FamiliarKeyboard.hasActiveTextInput(in: window))
+        FamiliarKeyboard.dismiss(in: window)
+        XCTAssertFalse(textField.isFirstResponder)
+        XCTAssertFalse(FamiliarKeyboard.hasActiveTextInput(in: window))
+    }
 }

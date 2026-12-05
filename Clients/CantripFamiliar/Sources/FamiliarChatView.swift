@@ -126,6 +126,7 @@ struct FamiliarChatView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
             }
+            .scrollDismissesKeyboard(.interactively)
             .onChange(of: messages.count) { _, _ in
                 withAnimation(.easeOut(duration: 0.2)) {
                     proxy.scrollTo("chat-bottom", anchor: .bottom)
@@ -203,6 +204,7 @@ struct FamiliarChatView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(Color(red: 0.07, green: 0.078, blue: 0.115))
+        .familiarKeepKeyboardOnTap()
     }
 
     private func consumePendingPrompt() {

@@ -375,6 +375,7 @@ struct FamiliarSpaceRunnerView: View {
         .presentationDetents([.large])
         .presentationDragIndicator(.visible)
         .preferredColorScheme(.dark)
+        .familiarDismissKeyboardOnTap()
     }
 
     private func approvePendingAction() {

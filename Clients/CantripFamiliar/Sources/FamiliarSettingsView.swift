@@ -99,6 +99,7 @@ struct FamiliarSettingsView: View {
                         }
                         .disabled(newGoalText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
+                    .familiarKeepKeyboardOnTap()
                 } header: {
                     Text("Focus Goals")
                 } footer: {
@@ -126,6 +127,7 @@ struct FamiliarSettingsView: View {
                     }
                 }
             }
+            .scrollDismissesKeyboard(.interactively)
             .navigationTitle("Familiar Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -151,6 +153,7 @@ struct FamiliarSettingsView: View {
         }
         .preferredColorScheme(.dark)
         .presentationSizing(.page)
+        .familiarDismissKeyboardOnTap()
     }
 
     private func hourLabel(_ hour: Int) -> String {
