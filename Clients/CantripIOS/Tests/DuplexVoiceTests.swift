@@ -209,10 +209,29 @@ final class DuplexVoiceTests: XCTestCase {
     }
 
     func testSinkAudioBufferListExtractionAndStrategyFallbackOrder() throws {
-        // 1. Capture strategy escalation chain ends cleanly with nil.
+        // 1. Capture strategy escalation chain includes spokenAudio CarPlay fallback and ends cleanly with nil.
         XCTAssertEqual(DuplexAudioEngine.CaptureStrategy.sinkVoiceProcessing.nextFallback, .tapVoiceProcessing)
         XCTAssertEqual(DuplexAudioEngine.CaptureStrategy.tapVoiceProcessing.nextFallback, .tapVoiceChat)
-        XCTAssertNil(DuplexAudioEngine.CaptureStrategy.tapVoiceChat.nextFallback)
+        XCTAssertEqual(DuplexAudioEngine.CaptureStrategy.tapVoiceChat.nextFallback, .tapSpokenAudio)
+        XCTAssertNil(DuplexAudioEngine.CaptureStrategy.tapSpokenAudio.nextFallback)
+
+        // 1b. Silence watchdog detects all-zero startup silence and mid-call digital-silence stalls without
+        // false positives on normal microphone noise floor or intentional mute.
+        var watchdog = DuplexCaptureSilenceWatchdog(midCallZeroFrameLimit: 5)
+        XCTAssertTrue(watchdog.isStalledAtStartup(muted: false))
+        for _ in 0..<20 {
+            XCTAssertFalse(watchdog.record(rms: 0.0, muted: false))
+        }
+        XCTAssertTrue(watchdog.isStalledAtStartup(muted: false), "20 frames of exact 0.0 must be flagged stalled")
+        XCTAssertFalse(watchdog.isStalledAtStartup(muted: true), "Muted mic must not trigger stall")
+
+        // Real hardware noise floor clears startup stall; abrupt drop to 5 exact-zero frames triggers mid-call recovery.
+        XCTAssertFalse(watchdog.record(rms: 0.0005, muted: false))
+        XCTAssertFalse(watchdog.isStalledAtStartup(muted: false))
+        for _ in 0..<4 {
+            XCTAssertFalse(watchdog.record(rms: 0.0, muted: false))
+        }
+        XCTAssertTrue(watchdog.record(rms: 0.0, muted: false), "Mid-call drop to exact 0.0 must trigger recovery")
 
         // 2. Planar 5-channel VoiceProcessingIO AudioBufferList (voice on ch 0) extracts full signal.
         let sampleRate = 48_000.0

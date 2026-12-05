@@ -19,20 +19,28 @@ final class DuplexAudioEngine {
         case tapVoiceProcessing = "tap+vpio"
         /// Fallback 2: AVAudioSession(.playAndRecord, mode: .voiceChat) without VPIO + installTap.
         case tapVoiceChat = "tap+voiceChat"
+        /// Fallback 3: AVAudioSession(.playAndRecord, mode: .spokenAudio) without VPIO (matches VoiceController;
+        /// avoids CarPlay/CarAudio double-AEC or VPIO digital-silence locks).
+        case tapSpokenAudio = "tap+spokenAudio"
 
         var nextFallback: CaptureStrategy? {
             switch self {
             case .sinkVoiceProcessing: return .tapVoiceProcessing
             case .tapVoiceProcessing: return .tapVoiceChat
-            case .tapVoiceChat: return nil
+            case .tapVoiceChat: return .tapSpokenAudio
+            case .tapSpokenAudio: return nil
             }
+        }
+
+        var wantsVoiceProcessing: Bool {
+            self == .sinkVoiceProcessing || self == .tapVoiceProcessing
         }
     }
 
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
-    private static let maxQueuedPlaybackBuffers = 20 // ~400 ms cap to prevent latency drift
-    private static let watchdogInterval: TimeInterval = 1.6
+    private static let maxQueuedPlaybackBuffers = 60 // ~1.2 s ceiling for cellular/Tailscale jitter
+    private static let watchdogInterval: TimeInterval = 1.8
     private static let recoveryDelays: [TimeInterval] = [0.0, 0.15, 0.4, 1.0]
 
     var onCapturedFrame: ((Data, Float) -> Void)?
@@ -50,15 +58,16 @@ final class DuplexAudioEngine {
     private var playbackFormat: AVAudioFormat?
     private var captureAccumulator = Data()
     private var bargeInDetector = DuplexBargeInDetector()
+    private var silenceWatchdog = DuplexCaptureSilenceWatchdog()
     private var queuedPlaybackBuffers = 0
     private var watchdogWorkItem: DispatchWorkItem?
     private var recoveryWorkItem: DispatchWorkItem?
     private var engineGeneration: Int = 0
     private var activeStrategy: CaptureStrategy = .sinkVoiceProcessing
     private var buffersInCurrentSegment: Int = 0
-    private var emittedFramesInCurrentSegment: Int = 0
     private var convertDropsInCurrentSegment: Int = 0
     private var reportedFirstFrame = false
+    private var reportedHealthInSegment = false
 
     private let stateLock = NSLock()
     private var _isRunning = false
@@ -197,12 +206,13 @@ final class DuplexAudioEngine {
 
     // MARK: - Engine & Session lifecycle (called on audioQueue)
 
-    private func startWithFallbackChain(startingAt initial: CaptureStrategy) throws {
+    private func startWithFallbackChain(startingAt initial: CaptureStrategy, resetSession: Bool = false) throws {
         var candidate: CaptureStrategy? = initial
         var lastError: Error?
+        var shouldResetSession = resetSession
         while let strategy = candidate {
             do {
-                try configureAndStartEngine(strategy: strategy)
+                try configureAndStartEngine(strategy: strategy, resetSession: shouldResetSession)
                 installObservers()
                 scheduleCaptureWatchdog(generation: engineGeneration, strategy: strategy)
                 return
@@ -210,28 +220,42 @@ final class DuplexAudioEngine {
                 lastError = error
                 onTelemetry?("start_failed", strategy.rawValue, "err=\(error.localizedDescription)")
                 candidate = strategy.nextFallback
+                shouldResetSession = true
             }
         }
         throw lastError ?? NSError(domain: "DuplexAudioEngine", code: -2, userInfo: [NSLocalizedDescriptionKey: "Audio capture unavailable."])
     }
 
-    private func configureAndStartEngine(strategy: CaptureStrategy) throws {
+    private func configureAndStartEngine(strategy: CaptureStrategy, resetSession: Bool) throws {
         teardownEngine()
         engineGeneration += 1
         let generation = engineGeneration
         activeStrategy = strategy
         buffersInCurrentSegment = 0
-        emittedFramesInCurrentSegment = 0
         convertDropsInCurrentSegment = 0
+        reportedHealthInSegment = false
+        silenceWatchdog.reset()
 
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
-        try session.setCategory(
-            .playAndRecord,
-            mode: .voiceChat,
-            options: [.defaultToSpeaker, .allowBluetoothHFP]
-        )
-        // Prefer native 48 kHz on built-in iPhone hardware (HFP negotiates 16/24 kHz automatically).
+        if resetSession || !strategy.wantsVoiceProcessing {
+            // Deactivating briefly clears wedged VPIO / CarAudio all-zero capture states on iOS.
+            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+        }
+        if strategy == .tapSpokenAudio {
+            try session.setCategory(
+                .playAndRecord,
+                mode: .spokenAudio,
+                options: [.defaultToSpeaker, .allowBluetoothHFP]
+            )
+        } else {
+            try session.setCategory(
+                .playAndRecord,
+                mode: .voiceChat,
+                options: [.defaultToSpeaker, .allowBluetoothHFP]
+            )
+        }
+        // Prefer native 48 kHz on built-in iPhone hardware (HFP/CarAudio negotiate 16/24 kHz automatically).
         try? session.setPreferredSampleRate(48_000)
         try? session.setPreferredIOBufferDuration(Double(DuplexVoiceAudioPacket.defaultFrameMs) / 1000.0)
         try session.setActive(true, options: [])
@@ -243,16 +267,17 @@ final class DuplexAudioEngine {
 
         // Enable Apple hardware acoustic echo cancellation (AEC) on the stopped engine BEFORE
         // reading input formats or connecting graph nodes.
-        let wantsVPIO = (strategy == .sinkVoiceProcessing || strategy == .tapVoiceProcessing)
-        if wantsVPIO {
+        if strategy.wantsVoiceProcessing {
             do {
                 try input.setVoiceProcessingEnabled(true)
+                input.isVoiceProcessingInputMuted = false
+                input.isVoiceProcessingAGCEnabled = true
                 hardwareAECEnabled = true
             } catch {
                 hardwareAECEnabled = false
             }
         } else {
-            // Mode .voiceChat still provides system voice processing without VPIO node graph quirks.
+            // CarAudio already performs hardware AEC in the head unit; mode .voiceChat also applies system VP.
             hardwareAECEnabled = false
         }
 
@@ -304,7 +329,7 @@ final class DuplexAudioEngine {
             engine.connect(input, to: sink, format: inputFormat)
             self.sinkNode = sink
         } else {
-            let tapFormat: AVAudioFormat? = (strategy == .tapVoiceChat) ? inputFormat : nil
+            let tapFormat: AVAudioFormat? = strategy.wantsVoiceProcessing ? nil : inputFormat
             let tapBufferFrames = AVAudioFrameCount(max(256, Int(inputFormat.sampleRate * 0.02)))
             input.installTap(onBus: 0, bufferSize: tapBufferFrames, format: tapFormat) { [weak self] buffer, _ in
                 guard let self, self.isRunning else { return }
@@ -346,12 +371,14 @@ final class DuplexAudioEngine {
         watchdogWorkItem?.cancel()
         let item = DispatchWorkItem { [weak self] in
             guard let self, self.isRunning, !self._isInterrupted, self.engineGeneration == generation else { return }
-            if self.emittedFramesInCurrentSegment > 0 { return }
-            let detail = "buffers=\(self.buffersInCurrentSegment) drops=\(self.convertDropsInCurrentSegment) running=\(self.engine?.isRunning == true)"
-            self.onTelemetry?("watchdog_stall", strategy.rawValue, detail)
+            let muted = self.isMuted
+            guard self.silenceWatchdog.isStalledAtStartup(muted: muted) else { return }
+            let eventName = self.silenceWatchdog.emittedFrames == 0 ? "watchdog_stall" : "watchdog_zero_audio"
+            let detail = "frames=\(self.silenceWatchdog.emittedFrames) nonZero=\(self.silenceWatchdog.nonZeroFrames) buffers=\(self.buffersInCurrentSegment) drops=\(self.convertDropsInCurrentSegment) running=\(self.engine?.isRunning == true) route=\(self.currentRouteSummary())"
+            self.onTelemetry?(eventName, strategy.rawValue, detail)
             if let next = strategy.nextFallback {
                 do {
-                    try self.startWithFallbackChain(startingAt: next)
+                    try self.startWithFallbackChain(startingAt: next, resetSession: true)
                     self.onRouteChanged?(self.hardwareAECEnabled)
                 } catch {
                     self.onTelemetry?("watchdog_exhausted", next.rawValue, "err=\(error.localizedDescription)")
@@ -388,8 +415,17 @@ final class DuplexAudioEngine {
             guard let self, self.isRunning else { return }
             let reasonRaw = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
             let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
-            guard reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override else { return }
-            self.scheduleRecovery(reason: "route_\(reason.rawValue)", attempt: 0)
+            let needsRebuild = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override
+            if needsRebuild {
+                self.scheduleRecovery(reason: "route_\(reason.rawValue)", attempt: 0)
+            } else if reason == .categoryChange || reason == .routeConfigurationChange {
+                self.audioQueue.async { [weak self] in
+                    guard let self, self.isRunning, !self._isInterrupted else { return }
+                    if self.engine?.isRunning != true {
+                        self.scheduleRecovery(reason: "route_stopped_\(reason.rawValue)", attempt: 0)
+                    }
+                }
+            }
         }
         interruptionObserver = nc.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -435,7 +471,7 @@ final class DuplexAudioEngine {
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.isRunning, !self._isInterrupted else { return }
                 do {
-                    try self.startWithFallbackChain(startingAt: self.activeStrategy)
+                    try self.startWithFallbackChain(startingAt: self.activeStrategy, resetSession: true)
                     self.onTelemetry?("recovered", self.activeStrategy.rawValue, "reason=\(reason) attempt=\(attempt)")
                     self.onRouteChanged?(self.hardwareAECEnabled)
                 } catch {
@@ -492,18 +528,39 @@ final class DuplexAudioEngine {
             while self.captureAccumulator.count >= self.frameBytes {
                 let frame = Data(self.captureAccumulator.prefix(self.frameBytes))
                 self.captureAccumulator.removeFirst(self.frameBytes)
-                self.emittedFramesInCurrentSegment += 1
                 let muted = self.isMuted
                 let rms = muted ? Float(0) : DuplexPCMHelper.rms(ofPCM16: frame)
+                let midCallZeroStall = self.silenceWatchdog.record(rms: rms, muted: muted)
 
                 if !self.reportedFirstFrame {
                     self.reportedFirstFrame = true
-                    self.watchdogWorkItem?.cancel()
                     self.onTelemetry?(
                         "first_frame",
                         self.activeStrategy.rawValue,
                         "srcRate=\(Int(mono.format.sampleRate))Hz rms=\(String(format: "%.4f", rms))"
                     )
+                }
+                if self.silenceWatchdog.nonZeroFrames == 1 {
+                    self.watchdogWorkItem?.cancel()
+                }
+                if !self.reportedHealthInSegment, self.silenceWatchdog.emittedFrames >= 150 {
+                    self.reportedHealthInSegment = true
+                    self.onTelemetry?(
+                        "audio_health",
+                        self.activeStrategy.rawValue,
+                        "frames=\(self.silenceWatchdog.emittedFrames) nonZero=\(self.silenceWatchdog.nonZeroFrames) maxRMS=\(String(format: "%.4f", self.silenceWatchdog.maxRMS)) route=\(self.currentRouteSummary())"
+                    )
+                }
+                if midCallZeroStall {
+                    self.onTelemetry?(
+                        "midcall_zero_stall",
+                        self.activeStrategy.rawValue,
+                        "frames=\(self.silenceWatchdog.emittedFrames) nonZero=\(self.silenceWatchdog.nonZeroFrames) route=\(self.currentRouteSummary())"
+                    )
+                    let next = self.activeStrategy.nextFallback ?? self.activeStrategy
+                    try? self.startWithFallbackChain(startingAt: next, resetSession: true)
+                    self.onRouteChanged?(self.hardwareAECEnabled)
+                    return
                 }
 
                 self.stateLock.lock()

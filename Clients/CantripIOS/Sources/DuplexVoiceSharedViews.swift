@@ -94,7 +94,7 @@ struct DuplexVoiceLiveSurface: View {
             if duplex.capturedFrameCount == 0 {
                 return "Starting microphone…"
             }
-            return duplex.micLevel >= DuplexPCMHelper.speechActivityRMSThreshold
+            return duplex.micLevel >= 0.008
                 ? "Hearing you…"
                 : "Listening (full duplex)"
         }

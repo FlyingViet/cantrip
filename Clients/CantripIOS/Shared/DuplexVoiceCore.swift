@@ -264,6 +264,54 @@ struct DuplexBargeInDetector: Equatable, Sendable {
     }
 }
 
+/// Detects dead/wedged iOS audio-capture paths (e.g. CarAudio + VoiceProcessingIO or iOS 27
+/// AVAudioEngine all-zero capture stalls) that emit exact `0.0000` digital silence continuously
+/// without throwing an error. Real microphones always carry a hardware noise floor (`rms > 1e-5`).
+struct DuplexCaptureSilenceWatchdog: Equatable, Sendable {
+    static let nonZeroFloorRMS: Float = 0.00002
+    var midCallZeroFrameLimit: Int = 150 // 3.0 s @ 20 ms frames
+
+    private(set) var emittedFrames: Int = 0
+    private(set) var nonZeroFrames: Int = 0
+    private(set) var consecutiveZeroFrames: Int = 0
+    private(set) var maxRMS: Float = 0
+
+    mutating func reset() {
+        emittedFrames = 0
+        nonZeroFrames = 0
+        consecutiveZeroFrames = 0
+        maxRMS = 0
+    }
+
+    /// Records one 20 ms frame. Returns `true` when an active mic abruptly drops to exact
+    /// digital silence for `midCallZeroFrameLimit` consecutive unmuted frames.
+    mutating func record(rms: Float, muted: Bool) -> Bool {
+        emittedFrames += 1
+        if muted {
+            consecutiveZeroFrames = 0
+            return false
+        }
+        if rms > maxRMS { maxRMS = rms }
+        if rms >= Self.nonZeroFloorRMS {
+            nonZeroFrames += 1
+            consecutiveZeroFrames = 0
+            return false
+        }
+        consecutiveZeroFrames += 1
+        if nonZeroFrames > 0, consecutiveZeroFrames >= midCallZeroFrameLimit {
+            consecutiveZeroFrames = 0
+            return true
+        }
+        return false
+    }
+
+    /// True if startup produced either zero frames or 100% exact-zero silence while unmuted.
+    func isStalledAtStartup(muted: Bool) -> Bool {
+        if emittedFrames == 0 { return true }
+        return !muted && nonZeroFrames == 0
+    }
+}
+
 /// Computes normalized RMS [0...1] and converts PCM16 little-endian mono frames to Float32 playback buffers.
 enum DuplexPCMHelper {
     /// Minimum RMS considered active speech when inferring state from incoming audio packets.
