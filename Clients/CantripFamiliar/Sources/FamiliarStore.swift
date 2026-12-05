@@ -48,6 +48,11 @@ final class FamiliarStore: ObservableObject {
     @Published var showingNewSpaceSheet: Bool = false
     @Published var showingVoiceMode: Bool = false
     @Published var pendingChatPrompt: String?
+    @Published var chatScrollToLatestRequest: Int = 0
+
+    func requestChatScrollToLatest() {
+        chatScrollToLatestRequest += 1
+    }
 
     private var spacesRevision: String?
     private var suggestionsRevision: String?
@@ -233,6 +238,7 @@ final class FamiliarStore: ObservableObject {
         if result.result == "sent" {
             closeSpace()
             selectedTab = .chat
+            requestChatScrollToLatest()
             showToast(result.message ?? "Sent to Familiar")
         } else if result.result == "started" {
             showToast(result.message ?? "Started in background")
@@ -259,6 +265,7 @@ final class FamiliarStore: ObservableObject {
             switch result.result {
             case "sent":
                 selectedTab = .chat
+                requestChatScrollToLatest()
                 showToast(result.message ?? "Started in Familiar")
                 Task {
                     await remote.selectFamiliar()
@@ -341,6 +348,7 @@ final class FamiliarStore: ObservableObject {
         guard !trimmed.isEmpty else { return }
         activeSpaceID = nil
         selectedTab = .chat
+        requestChatScrollToLatest()
         pendingChatPrompt = trimmed
     }
 
@@ -356,6 +364,7 @@ final class FamiliarStore: ObservableObject {
             await refreshAll(silent: false)
         } else {
             selectedTab = .chat
+            requestChatScrollToLatest()
             remote?.setVisibleTab(CantripFamiliarIdentity.sessionID)
         }
     }

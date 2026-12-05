@@ -53,6 +53,7 @@ struct FamiliarTodayView: View {
                 CantripHomeViewScreen(remote: remote, summary: summary) {
                     openedNativeView = nil
                     store.selectedTab = .chat
+                    store.requestChatScrollToLatest()
                 }
                 .toolbar {
                     ToolbarItem(placement: .topBarLeading) {

@@ -1103,4 +1103,260 @@ final class FamiliarTests: XCTestCase {
         let deleteReg = try XCTUnwrap(recorded.last { $0.0 == "DELETE" && $0.1 == "/api/v1/notifications" })
         XCTAssertEqual(deleteReg.2["topic"] as? String, CantripNotifications.familiarTopic)
     }
+
+    // MARK: - Chat Transcript Scroll Anchoring
+
+    func testTranscriptScrollMetricsAndPolicy() {
+        // Long transcript resting exactly at the bottom.
+        let atBottom = FamiliarTranscriptScrollMetrics(
+            contentHeight: 2000, containerWidth: 390, containerHeight: 600, contentOffsetY: 1400
+        )
+        XCTAssertEqual(atBottom.maxOffsetY, 1400)
+        XCTAssertEqual(atBottom.distanceFromBottom, 0)
+        XCTAssertTrue(atBottom.isNearBottom())
+        XCTAssertFalse(atBottom.isOverscrolledPastBottom)
+        XCTAssertFalse(atBottom.needsBottomCorrection)
+        XCTAssertEqual(atBottom.bottomScrollTargetY, 1400)
+
+        // Lagging above bottom after new content arrived.
+        let lagging = FamiliarTranscriptScrollMetrics(
+            contentHeight: 2300, containerWidth: 390, containerHeight: 600, contentOffsetY: 1400
+        )
+        XCTAssertEqual(lagging.distanceFromBottom, 300)
+        XCTAssertFalse(lagging.isNearBottom())
+        XCTAssertFalse(lagging.isOverscrolledPastBottom)
+        XCTAssertTrue(lagging.needsBottomCorrection)
+        XCTAssertEqual(
+            FamiliarTranscriptScrollPolicy.actionOnLayoutChange(
+                metrics: lagging, followsBottom: true, userIsScrolling: false, isRestoringPrepend: false
+            ),
+            .anchorToBottom
+        )
+        // Scrolled-up reader must NOT be yanked down when new messages stream in.
+        XCTAssertEqual(
+            FamiliarTranscriptScrollPolicy.actionOnLayoutChange(
+                metrics: lagging, followsBottom: false, userIsScrolling: false, isRestoringPrepend: false
+            ),
+            .none
+        )
+
+        // Overscrolled past bottom (blank empty screen below last message after collapse/keyboard dismiss).
+        let overscrolled = FamiliarTranscriptScrollMetrics(
+            contentHeight: 1400, containerWidth: 390, containerHeight: 600, contentOffsetY: 1100
+        )
+        XCTAssertEqual(overscrolled.maxOffsetY, 800)
+        XCTAssertTrue(overscrolled.isOverscrolledPastBottom)
+        XCTAssertTrue(overscrolled.needsBottomCorrection)
+        XCTAssertEqual(
+            FamiliarTranscriptScrollPolicy.actionOnLayoutChange(
+                metrics: overscrolled, followsBottom: false, userIsScrolling: false, isRestoringPrepend: false
+            ),
+            .anchorToBottom,
+            "Overscroll past content end must always clamp so no blank screen stays below the transcript"
+        )
+        XCTAssertEqual(
+            FamiliarTranscriptScrollPolicy.actionOnScrollIdle(
+                metrics: overscrolled, followsBottom: false, endedUserScroll: true, isRestoringPrepend: false
+            ),
+            .anchorToBottom
+        )
+
+        // Gentle user nudge 30pt up stays put instead of rubber-banding back.
+        let gentleNudge = FamiliarTranscriptScrollMetrics(
+            contentHeight: 2000, containerWidth: 390, containerHeight: 600, contentOffsetY: 1370
+        )
+        XCTAssertTrue(gentleNudge.isNearBottom())
+        XCTAssertEqual(
+            FamiliarTranscriptScrollPolicy.actionOnScrollIdle(
+                metrics: gentleNudge, followsBottom: true, endedUserScroll: true, isRestoringPrepend: false
+            ),
+            .none
+        )
+
+        // Short transcript fitting inside viewport clamps maxOffsetY to -topInset.
+        let shortInset = FamiliarTranscriptScrollMetrics(
+            contentHeight: 240, containerWidth: 390, containerHeight: 600, contentOffsetY: -20, topInset: 20
+        )
+        XCTAssertTrue(shortInset.fitsInViewport)
+        XCTAssertEqual(shortInset.maxOffsetY, -20)
+        XCTAssertEqual(shortInset.bottomScrollTargetY, 0)
+        XCTAssertFalse(shortInset.needsBottomCorrection)
+
+        // Layout sample ignores offset changes so normal scrolling never triggers layout callbacks.
+        let s1 = FamiliarTranscriptLayoutSample(atBottom)
+        let s2 = FamiliarTranscriptLayoutSample(
+            FamiliarTranscriptScrollMetrics(
+                contentHeight: 2000, containerWidth: 390, containerHeight: 600, contentOffsetY: 500
+            )
+        )
+        XCTAssertEqual(s1, s2)
+        let s3 = FamiliarTranscriptLayoutSample(
+            FamiliarTranscriptScrollMetrics(
+                contentHeight: 2000, containerWidth: 867, containerHeight: 540, contentOffsetY: 500
+            )
+        )
+        XCTAssertNotEqual(s1, s3)
+    }
+
+    @MainActor
+    func testFamiliarTranscriptScrollAnchorsAcrossLaunchStreamingCollapseKeyboardAndTabSwitch() async throws {
+        @MainActor
+        final class HarnessModel: ObservableObject {
+            @Published var heights: [CGFloat] = [140, 620, 120, 480]
+            @Published var markdown = ""
+            @Published var viewportWidth: CGFloat = 390
+            @Published var viewportHeight: CGFloat = 520
+            @Published var scrollRequest = 0
+            @Published var settleIfFollowingRequest = 0
+            @Published var history: [HistoryRow] = []
+            @Published var prependRevision = 0
+            @Published var hasPrependAnchor = false
+
+            struct HistoryRow: Identifiable {
+                let id = UUID()
+                let height: CGFloat
+            }
+        }
+
+        struct HarnessView: View {
+            @ObservedObject var model: HarnessModel
+
+            var body: some View {
+                FamiliarTranscriptScrollView(
+                    scrollRequest: model.scrollRequest,
+                    settleIfFollowingRequest: model.settleIfFollowingRequest,
+                    prependRevision: model.prependRevision,
+                    hasPrependAnchor: model.hasPrependAnchor,
+                    maxContentWidth: 860
+                ) {
+                    ForEach(model.history) { row in
+                        Text("Earlier message")
+                            .frame(maxWidth: .infinity)
+                            .frame(height: row.height)
+                            .id(row.id)
+                    }
+                    ForEach(model.heights.indices, id: \.self) { index in
+                        Text("Message \(index)")
+                            .frame(maxWidth: .infinity)
+                            .frame(height: model.heights[index])
+                    }
+                    if !model.markdown.isEmpty {
+                        CantripMarkdownText(markdown: model.markdown)
+                    }
+                }
+                .frame(width: model.viewportWidth, height: model.viewportHeight)
+            }
+        }
+
+        func findScrollView(in view: UIView) -> UIScrollView? {
+            if let scroll = view as? UIScrollView { return scroll }
+            return view.subviews.lazy.compactMap { findScrollView(in: $0) }.first
+        }
+
+        func settle(_ controller: UIViewController) async throws -> UIScrollView {
+            try await Task.sleep(for: .milliseconds(260))
+            controller.view.layoutIfNeeded()
+            return try XCTUnwrap(findScrollView(in: controller.view))
+        }
+
+        func assertAnchoredAtBottom(_ scroll: UIScrollView, _ message: String, line: UInt = #line) {
+            let maxOffset = max(
+                -scroll.adjustedContentInset.top,
+                scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            )
+            XCTAssertEqual(scroll.contentOffset.y, maxOffset, accuracy: 2.5, message, line: line)
+        }
+
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let model = HarnessModel()
+        let window = UIWindow(windowScene: scene)
+        let controller = UIHostingController(rootView: HarnessView(model: model))
+        controller.safeAreaRegions = []
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        // 1. Cold launch opens cleanly at the exact bottom of a tall variable-height transcript.
+        var scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Cold launch should anchor cleanly at the bottom")
+
+        // 2. Streaming Markdown (UITextView) grows and then collapses (like work-note folding)
+        //    without leaving trailing blank space.
+        model.markdown = String(repeating: "Here is a **streaming reply** with [a link](https://example.com) and details.\n\n", count: 16)
+        scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Streaming UITextView Markdown should stay anchored at bottom")
+
+        model.markdown = "**Summary:** Done."
+        scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Collapsing long Markdown must not leave trailing blank space")
+
+        // 3. Keyboard show (viewport shrinks) and keyboard dismiss (viewport grows) keep latest visible with zero blank gap.
+        model.viewportHeight = 250
+        scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Keyboard show should keep latest message above composer")
+
+        model.viewportHeight = 620
+        scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Keyboard dismiss must clamp to bottom with zero blank gap")
+
+        // 4. Duo fold/unfold width + height reflow keeps latest anchored across compact/folded and unfolded dimensions.
+        for size in [CGSize(width: 867, height: 540), CGSize(width: 605, height: 760), CGSize(width: 382, height: 580)] {
+            model.viewportWidth = size.width
+            model.viewportHeight = size.height
+            model.markdown += "\n\nReflowed line for posture \(Int(size.width))x\(Int(size.height))."
+            scroll = try await settle(controller)
+            assertAnchoredAtBottom(scroll, "Duo posture \(size) should remain anchored to bottom")
+        }
+
+        // 5. Tab switch return while following bottom re-anchors cleanly if offset drifted while offscreen.
+        scroll.setContentOffset(.zero, animated: false)
+        _ = try await settle(controller)
+        model.settleIfFollowingRequest += 1
+        scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Returning to Chat while following bottom should re-anchor cleanly")
+
+        // 6. Intentional upward user scroll is respected: streaming and tab return do NOT fight the user.
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        scroll.setContentOffset(CGPoint(x: 0, y: 120), animated: false)
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        scroll = try await settle(controller)
+        let readingOffset = scroll.contentOffset.y
+        XCTAssertLessThan(readingOffset, 200)
+
+        model.heights.append(300)
+        model.settleIfFollowingRequest += 1
+        scroll = try await settle(controller)
+        XCTAssertEqual(scroll.contentOffset.y, readingOffset, accuracy: 3,
+                       "New messages and tab return must not yank a user reading earlier history")
+
+        // 7. Prepending older history preserves reading position.
+        let beforePrependOffset = scroll.contentOffset.y
+        let beforePrependHeight = scroll.contentSize.height
+        model.hasPrependAnchor = true
+        model.history.insert(contentsOf: [.init(height: 180), .init(height: 260)], at: 0)
+        model.prependRevision += 1
+        scroll = try await settle(controller)
+        XCTAssertEqual(
+            scroll.contentOffset.y,
+            beforePrependOffset + (scroll.contentSize.height - beforePrependHeight),
+            accuracy: 3,
+            "Prepending earlier messages should keep the currently visible text in place"
+        )
+
+        // 8. Sending a new message (`scrollRequest += 1`) re-engages bottom anchoring immediately.
+        model.scrollRequest += 1
+        scroll = try await settle(controller)
+        assertAnchoredAtBottom(scroll, "Explicit send should jump back to the latest message")
+    }
+
+    @MainActor
+    func testFamiliarStoreRequestsChatScrollToLatestOnChatPrompts() {
+        let store = FamiliarStore()
+        XCTAssertEqual(store.chatScrollToLatestRequest, 0)
+        store.askFamiliarInChat("Summarize my week")
+        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertEqual(store.chatScrollToLatestRequest, 1)
+    }
 }

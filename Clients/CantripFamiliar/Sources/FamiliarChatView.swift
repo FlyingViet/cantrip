@@ -91,6 +91,8 @@ struct FamiliarChatView: View {
     @State private var deliveryMode: CantripDeliveryMode = .auto
     @State private var showQueue = false
     @State private var chatAvailableHeight: CGFloat = 600
+    @State private var scrollToLatestRequest = 0
+    @State private var settleIfFollowingRequest = 0
     @FocusState private var composerFocused: Bool
 
     private var messages: [CantripRemoteMessage] {
@@ -99,6 +101,18 @@ struct FamiliarChatView: View {
 
     private var isStreaming: Bool {
         remote.selectedSession?.isStreaming == true
+    }
+
+    private var isChatVisible: Bool {
+        store.selectedTab == .chat && store.activeSpaceID == nil
+    }
+
+    private var transcriptIdentity: String {
+        "\(remote.servers.selected?.id.uuidString ?? "none"):\(remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID)"
+    }
+
+    private var hasInlineInputRequests: Bool {
+        remote.pendingInputRequests.contains { $0.kind != "question" }
     }
 
     private var composerAcceptsText: Bool {
@@ -136,12 +150,6 @@ struct FamiliarChatView: View {
             || idleStatusText != nil
     }
 
-    private var liveActivityScrollKey: String {
-        guard let last = messages.last else { return "" }
-        let browser = FamiliarChatPresentation.showsBrowserPreview(for: last) ? 1 : 0
-        return "\(last.id):\(last.text.count):\(last.activities.count):\(last.reasoning?.count ?? 0):\(last.cards?.count ?? 0):\(browser)"
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             headerBar
@@ -175,6 +183,9 @@ struct FamiliarChatView: View {
         }
         .onAppear {
             consumePendingPrompt()
+            if isChatVisible {
+                settleIfFollowingRequest += 1
+            }
             Task {
                 if remote.isConfigured && !remote.isFamiliarSelected {
                     await remote.selectFamiliar()
@@ -184,9 +195,20 @@ struct FamiliarChatView: View {
         .onChange(of: store.pendingChatPrompt) { _, _ in
             consumePendingPrompt()
         }
+        .onChange(of: store.chatScrollToLatestRequest) { _, _ in
+            scrollToLatestRequest += 1
+        }
+        .onChange(of: isChatVisible) { _, visible in
+            if visible {
+                settleIfFollowingRequest += 1
+            }
+        }
         .onChange(of: remote.selectedSessionID) { _, _ in
             deliveryMode = .auto
             showQueue = false
+        }
+        .onChange(of: messages.count) { _, _ in
+            Task { await store.refreshAll(silent: true) }
         }
     }
 
@@ -310,54 +332,42 @@ struct FamiliarChatView: View {
     }
 
     private var transcript: some View {
-        ScrollViewReader { proxy in
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 14) {
-                    if remote.selectedSession?.hasOlderMessages == true {
-                        olderMessagesRow
-                    }
-                    if messages.isEmpty {
-                        chatEmptyState
-                    } else {
-                        ForEach(messages) { message in
-                            FamiliarMessageRow(
-                                message: message,
-                                sessionID: remote.selectedSessionID,
-                                isLive: FamiliarChatPresentation.isLiveMessage(
-                                    message, in: messages, isStreaming: isStreaming
-                                ),
-                                spaces: combinedSpaces,
-                                remote: remote,
-                                onOpenSpace: { id in store.openSpace(id: id) }
-                            )
-                            .id(message.id)
-                        }
-                    }
-                    CantripInputTranscript(model: remote)
-                    Color.clear.frame(height: 8).id("chat-bottom")
-                }
-                .frame(maxWidth: 860, alignment: .leading)
-                .frame(maxWidth: .infinity)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 14)
+        FamiliarTranscriptScrollView(
+            scrollRequest: scrollToLatestRequest,
+            settleIfFollowingRequest: settleIfFollowingRequest,
+            prependRevision: remote.historyPrependRevision,
+            hasPrependAnchor: remote.historyPrependAnchor != nil,
+            maxContentWidth: 860,
+            loadOlder: { remote.requestOlderMessages() }
+        ) {
+            if remote.selectedSession?.supportsPagedHistory == true {
+                CantripHistoryControls(model: remote)
+            } else if remote.selectedSession?.hasOlderMessages == true {
+                olderMessagesRow
             }
-            .environment(\.cantripStepDetails, remote.stepDetailsLoader)
-            .scrollDismissesKeyboard(.interactively)
-            .onChange(of: messages.count) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo("chat-bottom", anchor: .bottom)
-                }
-                Task { await store.refreshAll(silent: true) }
-            }
-            .onChange(of: remote.pendingInputRequests.map(\.id)) { _, _ in
-                withAnimation(.easeOut(duration: 0.2)) {
-                    proxy.scrollTo("chat-bottom", anchor: .bottom)
+            if messages.isEmpty {
+                chatEmptyState
+            } else {
+                ForEach(messages) { message in
+                    FamiliarMessageRow(
+                        message: message,
+                        sessionID: remote.selectedSessionID,
+                        isLive: FamiliarChatPresentation.isLiveMessage(
+                            message, in: messages, isStreaming: isStreaming
+                        ),
+                        spaces: combinedSpaces,
+                        remote: remote,
+                        onOpenSpace: { id in store.openSpace(id: id) }
+                    )
+                    .id(message.id)
                 }
             }
-            .onChange(of: liveActivityScrollKey) { _, _ in
-                proxy.scrollTo("chat-bottom", anchor: .bottom)
+            if hasInlineInputRequests {
+                CantripInputTranscript(model: remote)
             }
         }
+        .id(transcriptIdentity)
+        .environment(\.cantripStepDetails, remote.stepDetailsLoader)
     }
 
     private var olderMessagesRow: some View {
@@ -530,6 +540,7 @@ struct FamiliarChatView: View {
         let mode = deliveryMode
         draft = ""
         isSending = true
+        scrollToLatestRequest += 1
         Task {
             defer { isSending = false }
             if remote.selectedSession == nil || (!remote.isFamiliarSelected && !remote.isHomeSelected) {
