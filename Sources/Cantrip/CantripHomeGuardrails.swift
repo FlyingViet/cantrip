@@ -18,7 +18,7 @@ enum DuplexVoiceToolPolicy {
     static let refusal = "Cantrip Voice front-end is read-only. Hand off this task to Cantrip using [[DELEGATE: ...]]."
 
     /// Fast read-only MCP servers kept enabled for quick spoken lookups.
-    static let allowedMCPServers: Set<String> = ["homelab", "personal", "kiwi", "spotify"]
+    static let allowedMCPServers: Set<String> = ["homelab", "personal", "kiwi", "spotify", "uber"]
 
     /// Heavy / dev / write MCP servers disabled in voice sessions to keep prompt cache lean.
     static let defaultDisabledMCPServers: Set<String> = [
@@ -33,6 +33,12 @@ enum DuplexVoiceToolPolicy {
         "spotify_restore_playlist", "spotify_save", "spotify_update_playlist",
     ]
 
+    /// Uber mutation/checkout tools stay gated in Cantrip Home (never run on fast voice).
+    static let blockedUberTools: Set<String> = [
+        "uber_open_login", "uber_eats_set_address", "uber_eats_add_to_cart",
+        "uber_eats_clear_cart", "uber_eats_place_order",
+    ]
+
     /// Built-in local/dev tools hidden from voice front-end sessions.
     static let excludedCopilotTools: [String] = [
         "bash", "read_bash", "stop_bash", "list_bash",
@@ -45,6 +51,9 @@ enum DuplexVoiceToolPolicy {
         "spotify-spotify_remove_from_library", "spotify-spotify_remove_tracks",
         "spotify-spotify_restore_playlist", "spotify-spotify_save",
         "spotify-spotify_update_playlist",
+        "uber-uber_open_login", "uber-uber_eats_set_address",
+        "uber-uber_eats_add_to_cart", "uber-uber_eats_clear_cart",
+        "uber-uber_eats_place_order",
     ]
 
     static let disallowedClaudeTools: [String] = [
@@ -52,6 +61,7 @@ enum DuplexVoiceToolPolicy {
         "Read", "Glob", "Grep", "LS",
         "Agent", "Task", "AskUserQuestion", "TodoWrite", "Skill",
     ] + blockedSpotifyTools.sorted().map { "mcp__spotify__\($0)" }
+      + blockedUberTools.sorted().map { "mcp__uber__\($0)" }
 
     /// Every MCP server in `snapshot` outside `allowedMCPServers`, plus `defaultDisabledMCPServers`.
     static func excludedMCPServers(from snapshot: MCPRegistry.Snapshot?) -> Set<String> {
@@ -82,6 +92,15 @@ enum DuplexVoiceToolPolicy {
                 normalizedTool = String(normalizedTool.dropFirst("spotify-".count))
             }
             if blockedSpotifyTools.contains(normalizedTool) { return false }
+        }
+        if normalizedServer == "uber" {
+            var normalizedTool = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalizedTool.hasPrefix("uber-") {
+                normalizedTool = String(normalizedTool.dropFirst("uber-".count))
+            } else if normalizedTool.hasPrefix("mcp__uber__") {
+                normalizedTool = String(normalizedTool.dropFirst("mcp__uber__".count))
+            }
+            if blockedUberTools.contains(normalizedTool) { return false }
         }
         return true
     }

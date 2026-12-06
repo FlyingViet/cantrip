@@ -815,6 +815,53 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertNil(manager.familiarSession.remoteCompletion)
     }
 
+    func testUberDuplexVoiceToolPolicyAndBrowserPreview() {
+        let readOnlyTools = [
+            "uber_status", "uber_eats_search", "uber_eats_menu", "uber_eats_cart",
+            "uber_eats_orders", "uber_eats_track_order", "uber_rides_status", "uber_rides_estimate",
+        ]
+        let blockedTools = [
+            "uber_open_login", "uber_eats_set_address", "uber_eats_add_to_cart",
+            "uber_eats_clear_cart", "uber_eats_place_order",
+        ]
+
+        XCTAssertTrue(DuplexVoiceToolPolicy.allowedMCPServers.contains("uber"))
+        XCTAssertEqual(DuplexVoiceToolPolicy.blockedUberTools, Set(blockedTools))
+
+        for tool in readOnlyTools {
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber", tool: tool), "read tool \(tool) must be allowed")
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber", tool: "uber-\(tool)"), "Copilot-prefixed \(tool) must be allowed")
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber", tool: "mcp__uber__\(tool)"), "Claude-prefixed \(tool) must be allowed")
+            XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "uber", tool: tool)))
+            XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(claudeTool: "mcp__uber__\(tool)", input: [:])))
+            XCTAssertFalse(DuplexVoiceToolPolicy.excludedCopilotTools.contains("uber-\(tool)"))
+            XCTAssertFalse(DuplexVoiceToolPolicy.disallowedClaudeTools.contains("mcp__uber__\(tool)"))
+        }
+
+        for tool in blockedTools {
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber", tool: tool), "mutating tool \(tool) must be blocked")
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber", tool: "uber-\(tool)"), "Copilot-prefixed \(tool) must be blocked")
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber", tool: "mcp__uber__\(tool)"), "Claude-prefixed \(tool) must be blocked")
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "uber_mcp", tool: tool), "normalized server uber_mcp must still block \(tool)")
+            XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "uber", tool: tool)))
+            XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(claudeTool: "mcp__uber__\(tool)", input: [:])))
+            XCTAssertTrue(DuplexVoiceToolPolicy.excludedCopilotTools.contains("uber-\(tool)"), "Copilot must exclude uber-\(tool)")
+            XCTAssertTrue(DuplexVoiceToolPolicy.disallowedClaudeTools.contains("mcp__uber__\(tool)"), "Claude must disallow mcp__uber__\(tool)")
+        }
+
+        XCTAssertTrue(BrowserPreview.serverNames.contains("uber"))
+        XCTAssertTrue(BrowserPreview.isBrowserTool("uber-uber_eats_search"))
+        XCTAssertTrue(BrowserPreview.isBrowserTool("mcp__uber__uber_eats_menu"))
+        XCTAssertFalse(BrowserPreview.isBrowserTool("ubers-status"))
+        XCTAssertFalse(BrowserPreview.isBrowserTool("uber_eats-search"))
+
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("uber-uber_eats_search"), "Checking Uber Eats…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("mcp__uber__uber_eats_track_order"), "Checking Uber Eats…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("uber-uber_status"), "Checking Uber…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("mcp__uber__uber_rides_estimate"), "Checking Uber…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("kubernetes_pods"), "Looking that up…")
+    }
+
     func testCantripVoiceModelOptionsPlannerToolPolicyAndBackendFailover() async throws {
         // 1. Voice front-end policy allows web lookups and read-only MCPs, denies shell/file/write/Spotify mutations.
         XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .url, url: "https://example.com")))
