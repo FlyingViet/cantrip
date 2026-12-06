@@ -188,6 +188,9 @@ final class CantripHostMascotStore: ObservableObject {
         do {
             let response = try await generatePack(cleaned, title, style, mode, activate)
             applyCatalog(response.catalog)
+            if response.pack.isSprite {
+                await ensureSpriteLoaded(for: response.pack)
+            }
             if response.generator == "llm-svg" {
                 let stateCount = max(1, response.pack.availableStates.count)
                 lastGenerationInfo = "Created \(response.pack.title) with \(stateCount) animated expressions."
@@ -227,6 +230,9 @@ final class CantripHostMascotStore: ObservableObject {
                 activate
             )
             applyCatalog(response.catalog)
+            if response.pack.isSprite {
+                await ensureSpriteLoaded(for: response.pack)
+            }
             lastGenerationInfo = response.removedBackground
                 ? "Imported \(response.pack.title) with background removed."
                 : "Imported \(response.pack.title)."
@@ -280,32 +286,50 @@ final class CantripHostMascotStore: ObservableObject {
         }
     }
 
+    /// Hydrates and caches a single sprite pack cleanly (deduplicating concurrent downloads for the same ID).
+    func ensureSpriteLoaded(for pack: CantripHostMascotSummary) async {
+        guard pack.isSprite, pack.id != "personal", let fetchPack else { return }
+        if let cached = spriteCache[pack.id], cached.revision == pack.revision {
+            if spritesByID[pack.id] !== cached { spritesByID[pack.id] = cached }
+            if profile.activeMascotID == pack.id, activeSprite !== cached { activeSprite = cached }
+            return
+        }
+        if let existing = previewTasks[pack.id] {
+            await existing.value
+            return
+        }
+        let gen = generation
+        let id = pack.id
+        let rev = pack.revision
+        let task = Task { [weak self] in
+            defer { self?.previewTasks.removeValue(forKey: id) }
+            do {
+                let payload = try await fetchPack(id, rev)
+                try Task.checkCancellation()
+                guard let self, self.generation == gen else { return }
+                if let decoded = CantripDecodedSpriteMascot(payload: payload) {
+                    self.spriteCache[id] = decoded
+                    self.spritesByID[id] = decoded
+                    if self.profile.activeMascotID == id {
+                        self.activeSprite = decoded
+                    }
+                }
+            } catch {}
+        }
+        previewTasks[id] = task
+        await task.value
+    }
+
     /// Hydrates sprite thumbnails for all custom `kind == "sprite"` packs shown in customization.
     func preloadSpritePreviews() {
-        guard let fetchPack else { return }
-        let gen = generation
         for pack in dynamicPacks where pack.isSprite {
             if let cached = spriteCache[pack.id], cached.revision == pack.revision {
                 if spritesByID[pack.id] !== cached { spritesByID[pack.id] = cached }
                 continue
             }
             guard previewTasks[pack.id] == nil else { continue }
-            let id = pack.id
-            let rev = pack.revision
-            previewTasks[id] = Task { [weak self] in
-                defer { self?.previewTasks.removeValue(forKey: id) }
-                do {
-                    let payload = try await fetchPack(id, rev)
-                    try Task.checkCancellation()
-                    guard let self, self.generation == gen else { return }
-                    if let decoded = CantripDecodedSpriteMascot(payload: payload) {
-                        self.spriteCache[id] = decoded
-                        self.spritesByID[id] = decoded
-                        if self.profile.activeMascotID == id {
-                            self.activeSprite = decoded
-                        }
-                    }
-                } catch {}
+            Task { [weak self] in
+                await self?.ensureSpriteLoaded(for: pack)
             }
         }
     }
@@ -361,26 +385,8 @@ final class CantripHostMascotStore: ObservableObject {
             activeSprite = cached
             return
         }
-        guard let fetchPack else { return }
-        packTask?.cancel()
-        let gen = generation
-        let id = summary.id
-        let rev = summary.revision
-        packTask = Task { [weak self] in
-            do {
-                let payload = try await fetchPack(id, rev)
-                try Task.checkCancellation()
-                guard let self, self.generation == gen else { return }
-                    if let decoded = CantripDecodedSpriteMascot(payload: payload) {
-                        self.spriteCache[id] = decoded
-                        self.spritesByID[id] = decoded
-                        if self.profile.activeMascotID == id {
-                            self.activeSprite = decoded
-                        }
-                    }
-            } catch {
-                // Keep vector/built-in fallback until next poll
-            }
+        Task { [weak self] in
+            await self?.ensureSpriteLoaded(for: summary)
         }
     }
 }

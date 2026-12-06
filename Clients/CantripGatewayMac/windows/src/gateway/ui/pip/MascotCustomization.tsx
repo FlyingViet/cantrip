@@ -253,11 +253,14 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
               onChange={(e) => setGenStyle(e.currentTarget.value)}
             >
               <option value="auto">Any Style</option>
-              <option value="chibi">Chibi</option>
+              <option value="editorial">Editorial</option>
+              <option value="comic">Comic</option>
+              <option value="anime">Anime</option>
               <option value="pixel">Pixel Art</option>
               <option value="cyberpunk">Cyberpunk</option>
               <option value="retro">Retro</option>
-              <option value="anime">Anime</option>
+              <option value="geometric">Geometric</option>
+              <option value="chibi">Chibi</option>
               <option value="plush">Plush</option>
               <option value="minimal">Minimal</option>
             </select>

@@ -160,11 +160,14 @@ struct CantripHostMascotPackPayload: Codable, Equatable, Sendable {
 
 enum CantripHostMascotStyle: String, CaseIterable, Identifiable, Codable, Sendable {
     case auto
-    case chibi
+    case editorial
+    case comic
+    case anime
     case pixel
     case cyberpunk
     case retro
-    case anime
+    case geometric
+    case chibi
     case plush
     case minimal
 
@@ -173,11 +176,14 @@ enum CantripHostMascotStyle: String, CaseIterable, Identifiable, Codable, Sendab
     var title: String {
         switch self {
         case .auto: return "Any Style"
-        case .chibi: return "Chibi"
+        case .editorial: return "Editorial"
+        case .comic: return "Comic"
+        case .anime: return "Anime"
         case .pixel: return "Pixel Art"
         case .cyberpunk: return "Cyberpunk"
         case .retro: return "Retro"
-        case .anime: return "Anime"
+        case .geometric: return "Geometric"
+        case .chibi: return "Chibi"
         case .plush: return "Plush"
         case .minimal: return "Minimal"
         }
@@ -186,11 +192,14 @@ enum CantripHostMascotStyle: String, CaseIterable, Identifiable, Codable, Sendab
     var systemImage: String {
         switch self {
         case .auto: return "sparkles"
-        case .chibi: return "face.smiling"
+        case .editorial: return "paintbrush.pointed.fill"
+        case .comic: return "burst.fill"
+        case .anime: return "star.fill"
         case .pixel: return "square.grid.3x3.fill"
         case .cyberpunk: return "bolt.fill"
         case .retro: return "gamecontroller.fill"
-        case .anime: return "star.fill"
+        case .geometric: return "hexagon.fill"
+        case .chibi: return "face.smiling"
         case .plush: return "teddybear.fill"
         case .minimal: return "circle.grid.2x2"
         }
@@ -1353,6 +1362,56 @@ struct CantripSpriteMascotRenderer {
     }
 }
 
+/// Palette-matched loading placeholder drawn while a custom `kind == "sprite"` pack downloads
+/// its PNG frames — ensures custom sprites never flash Concept C Luma as a substitute.
+struct CantripSpriteMascotPlaceholderRenderer {
+    let palette: CantripHostMascotPalette?
+    let layout: CantripDynamicMascotLayout
+    let time: TimeInterval
+    let motion: Bool
+    let dark: Bool
+
+    func draw(in context: inout GraphicsContext, size: CGSize) {
+        guard size.width > 1, size.height > 1 else { return }
+        let bgTop = palette.map { $0.color($0.bgTop, fallback: Color(red: 0.14, green: 0.14, blue: 0.18)) }
+            ?? (dark ? Color(red: 0.14, green: 0.14, blue: 0.18) : Color(red: 0.92, green: 0.92, blue: 0.95))
+        let bgBottom = palette.map { $0.color($0.bgBottom, fallback: .black) } ?? (dark ? .black : Color(red: 0.84, green: 0.84, blue: 0.88))
+        let accent = palette.map { $0.color($0.accent, fallback: .white.opacity(0.65)) } ?? .white.opacity(0.65)
+        let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
+        let s = min(size.width, size.height)
+
+        if layout == .avatar {
+            let circle = Path(ellipseIn: CGRect(x: center.x - s * 0.5, y: center.y - s * 0.5, width: s, height: s))
+            context.clip(to: circle)
+            context.fill(
+                circle,
+                with: .radialGradient(
+                    Gradient(colors: [bgTop, bgBottom]),
+                    center: center, startRadius: 0, endRadius: s * 0.6
+                )
+            )
+        } else {
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .radialGradient(
+                    Gradient(colors: [bgTop, bgBottom]),
+                    center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.65
+                )
+            )
+        }
+
+        let pulse = motion ? 0.55 + 0.35 * sin(time * 3.2) : 0.72
+        let r = s * 0.18 * CGFloat(0.92 + 0.12 * pulse)
+        context.fill(
+            Path(ellipseIn: CGRect(x: center.x - r, y: center.y - r, width: r * 2, height: r * 2)),
+            with: .radialGradient(
+                Gradient(colors: [accent.opacity(0.55 * pulse), .clear]),
+                center: center, startRadius: 0, endRadius: r
+            )
+        )
+    }
+}
+
 /// SwiftUI view wrapping `CantripDynamicMascotRenderer` (vector packs including Luma) or
 /// `CantripSpriteMascotRenderer` (multi-state PNG packs).
 struct CantripDynamicMascotView: View {
@@ -1382,6 +1441,14 @@ struct CantripDynamicMascotView: View {
                         audioLevel: audioLevel,
                         motion: animates,
                         isAlwaysOn: isAlwaysOn,
+                        dark: colorScheme == .dark
+                    ).draw(in: &context, size: size)
+                } else if summary.isSprite {
+                    CantripSpriteMascotPlaceholderRenderer(
+                        palette: summary.palette,
+                        layout: layout,
+                        time: now,
+                        motion: animates,
                         dark: colorScheme == .dark
                     ).draw(in: &context, size: size)
                 } else {

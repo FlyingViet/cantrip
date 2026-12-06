@@ -1402,6 +1402,8 @@ struct ChatView: View {
             }
             .sheet(isPresented: $showMascotCustomization) {
                 CantripMascotCustomizationView()
+                    .cantripPersonalMascot(remote.privateMascot)
+                    .cantripHostMascot(remote.hostMascot)
             }
             .sheet(item: $renamingRemoteSession) { session in
                 CantripTabRenameSheet(model: remote, session: session)

@@ -249,6 +249,18 @@ enum CantripMascotOutfit: String, CaseIterable, Identifiable {
     }
 }
 
+/// Bridges `@Environment(\.cantripHostMascot)` (`ObservableObject`) into a true SwiftUI
+/// `@ObservedObject` subscription so `@Published` updates (`activeSprite`, `spritesByID`,
+/// `catalog`, `isGenerating`, `lastGenerationInfo`) immediately redraw live avatars and preview cards.
+private struct ObservedHostMascot<Content: View>: View {
+    @ObservedObject var store: CantripHostMascotStore
+    @ViewBuilder let content: (CantripHostMascotStore) -> Content
+
+    var body: some View {
+        content(store)
+    }
+}
+
 /// A fluffy hooded plush with a star pin, drawn natively so it stays crisp and animates
 /// without bundled assets. Motion stops for Reduce Motion, Low Power Mode and inactive scenes.
 struct CantripMascotView: View {
@@ -281,12 +293,31 @@ struct CantripMascotView: View {
     }
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
+        Group {
+            if let store = hostMascot {
+                ObservedHostMascot(store: store) { observed in
+                    mascotCanvas(store: observed)
+                }
+            } else {
+                mascotCanvas(store: nil)
+            }
+        }
+    }
+
+    private func mascotCanvas(store: CantripHostMascotStore?) -> some View {
+        let resolvedPreviewSprite = dynamicPreviewSprite ?? dynamicPreview.flatMap { store?.spritesByID[$0.id] }
+        let activeCustom: CantripHostMascotSummary? = {
+            guard usesPersonal, let store, let active = store.activePackSummary,
+                  !active.builtIn, active.id != "personal" else { return nil }
+            return active
+        }()
+        let resolvedActiveSprite = activeCustom.flatMap { store?.activeSprite ?? store?.spritesByID[$0.id] }
+        return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1)
             let celeb = celebrationProgress ?? celebration(at: timeline.date)
             let hasMotion = animates || frameTime != nil
             Canvas { context, canvasSize in
-                if let previewSprite = dynamicPreviewSprite {
+                if let previewSprite = resolvedPreviewSprite {
                     CantripSpriteMascotRenderer(
                         sprite: previewSprite,
                         state: mood.dynamicState,
@@ -298,20 +329,28 @@ struct CantripMascotView: View {
                         dark: colorScheme == .dark
                     ).draw(in: &context, size: canvasSize)
                 } else if let preview = dynamicPreview {
-                    CantripDynamicMascotRenderer(
-                        spec: preview.vectorSpec ?? .luma,
-                        palette: preview.palette ?? .luma,
-                        state: mood.dynamicState,
-                        layout: layout,
-                        time: time,
-                        audioLevel: audioLevel,
-                        motion: hasMotion,
-                        celebration: celeb
-                    ).draw(in: &context, size: canvasSize)
-                } else if usesPersonal, let store = hostMascot,
-                          let active = store.activePackSummary,
-                          !active.builtIn, active.id != "personal" {
-                    if let sprite = store.activeSprite {
+                    if preview.isSprite {
+                        CantripSpriteMascotPlaceholderRenderer(
+                            palette: preview.palette,
+                            layout: layout,
+                            time: time,
+                            motion: hasMotion,
+                            dark: colorScheme == .dark
+                        ).draw(in: &context, size: canvasSize)
+                    } else {
+                        CantripDynamicMascotRenderer(
+                            spec: preview.vectorSpec ?? .luma,
+                            palette: preview.palette ?? .luma,
+                            state: mood.dynamicState,
+                            layout: layout,
+                            time: time,
+                            audioLevel: audioLevel,
+                            motion: hasMotion,
+                            celebration: celeb
+                        ).draw(in: &context, size: canvasSize)
+                    }
+                } else if let active = activeCustom {
+                    if let sprite = resolvedActiveSprite {
                         CantripSpriteMascotRenderer(
                             sprite: sprite,
                             state: mood.dynamicState,
@@ -320,6 +359,14 @@ struct CantripMascotView: View {
                             audioLevel: audioLevel,
                             motion: hasMotion,
                             isAlwaysOn: false,
+                            dark: colorScheme == .dark
+                        ).draw(in: &context, size: canvasSize)
+                    } else if active.isSprite {
+                        CantripSpriteMascotPlaceholderRenderer(
+                            palette: active.palette,
+                            layout: layout,
+                            time: time,
+                            motion: hasMotion,
                             dark: colorScheme == .dark
                         ).draw(in: &context, size: canvasSize)
                     } else {
@@ -377,6 +424,14 @@ struct CantripMascotView: View {
             Task { @MainActor in
                 try? await Task.sleep(for: .seconds(Self.celebrationDuration))
                 if celebrationStart == start { celebrationStart = nil }
+            }
+        }
+        .task(id: dynamicPreview?.revision ?? activeCustom?.revision) {
+            guard let store else { return }
+            if let preview = dynamicPreview, preview.isSprite, resolvedPreviewSprite == nil {
+                await store.ensureSpriteLoaded(for: preview)
+            } else if let active = activeCustom, active.isSprite, resolvedActiveSprite == nil {
+                await store.ensureSpriteLoaded(for: active)
             }
         }
         .accessibilityHidden(true)
@@ -1377,20 +1432,41 @@ struct CantripMascotCustomizationView: View {
     }
 
     var body: some View {
-        CantripSheetStack(embedded: embedded) {
+        Group {
+            if let store = hostMascot {
+                ObservedHostMascot(store: store) { observed in
+                    customizationBody(store: observed)
+                }
+            } else {
+                customizationBody(store: nil)
+            }
+        }
+    }
+
+    private func customizationBody(store: CantripHostMascotStore?) -> some View {
+        let activeCustom: CantripHostMascotSummary? = {
+            guard let store, let pack = store.activePackSummary,
+                  !pack.builtIn, pack.id != "personal" else { return nil }
+            return pack
+        }()
+        let resolvedLookTitle: String = {
+            if let custom = activeCustom { return custom.title }
+            return personal != nil && personalEnabled ? "Personal mascot" : outfit.title
+        }()
+        return CantripSheetStack(embedded: embedded) {
             ScrollView {
                 VStack(spacing: 22) {
                     VStack(spacing: 10) {
                         CantripMascotView(mood: previewMood, outfit: outfit, size: 168)
                         Text(name)
                             .font(.title2.weight(.bold))
-                        Text(lookTitle)
+                        Text(resolvedLookTitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     .padding(.top, 8)
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("\(name) in \(lookTitle), \(previewMood.title.lowercased())")
+                    .accessibilityLabel("\(name) in \(resolvedLookTitle), \(previewMood.title.lowercased())")
                     .accessibilityAddTraits(.isImage)
                     .accessibilityIdentifier("mascot.preview")
 
@@ -1398,11 +1474,11 @@ struct CantripMascotCustomizationView: View {
 
                     nameField
 
-                    if hostMascot != nil {
-                        generateMascotSection
+                    if let store {
+                        generateMascotSection(store)
                     }
 
-                    if let store = hostMascot, !store.dynamicPacks.isEmpty {
+                    if let store, !store.dynamicPacks.isEmpty {
                         dynamicPacksSection(store)
                     }
 
@@ -1410,7 +1486,7 @@ struct CantripMascotCustomizationView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle("Use this Mac's personal mascot", isOn: $personalEnabled)
                                 .onChange(of: personalEnabled) { _, on in
-                                    hostMascot?.selectMascotOnHost(on ? "personal" : outfit.rawValue)
+                                    store?.selectMascotOnHost(on ? "personal" : outfit.rawValue)
                                 }
                                 .accessibilityIdentifier("mascot.personal.enabled")
                             Text("Shared securely by your paired Mac. The artwork is not included in Cantrip.")
@@ -1425,7 +1501,7 @@ struct CantripMascotCustomizationView: View {
                             .foregroundStyle(.red)
                             .padding(.horizontal)
                     }
-                    if let hostError = hostMascot?.error {
+                    if let hostError = store?.error {
                         Text(hostError)
                             .font(.footnote)
                             .foregroundStyle(.red)
@@ -1461,7 +1537,7 @@ struct CantripMascotCustomizationView: View {
             .sensoryFeedback(.selection, trigger: outfit)
             .onAppear {
                 draftName = storedName.isEmpty ? CantripMascotName.defaultName : name
-                if let store = hostMascot {
+                if let store {
                     Task { await store.refreshNow() }
                 }
             }
@@ -1474,7 +1550,7 @@ struct CantripMascotCustomizationView: View {
         }
     }
 
-    private var generateMascotSection: some View {
+    private func generateMascotSection(_ store: CantripHostMascotStore) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Create Custom Mascot")
                 .font(.headline)
@@ -1521,7 +1597,7 @@ struct CantripMascotCustomizationView: View {
                     .accessibilityIdentifier("mascot.generate.title")
                 Button {
                     let promptText = generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !promptText.isEmpty, let store = hostMascot else { return }
+                    guard !promptText.isEmpty else { return }
                     let titleText = generateTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     let chosenStyle = generateStyle
                     Task {
@@ -1537,7 +1613,7 @@ struct CantripMascotCustomizationView: View {
                         }
                     }
                 } label: {
-                    if hostMascot?.isGenerating == true {
+                    if store.isGenerating {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.small)
                             Text("Designing…").font(.subheadline.weight(.semibold))
@@ -1549,11 +1625,11 @@ struct CantripMascotCustomizationView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .frame(minHeight: 44)
-                .disabled(generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hostMascot?.isGenerating == true || hostMascot?.isImporting == true)
+                .disabled(generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.isGenerating || store.isImporting)
                 .accessibilityIdentifier("mascot.generate.submit")
             }
 
-            if let info = hostMascot?.lastGenerationInfo, !info.isEmpty {
+            if let info = store.lastGenerationInfo, !info.isEmpty {
                 Text(info)
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(Color.accentColor)
@@ -1565,12 +1641,12 @@ struct CantripMascotCustomizationView: View {
 
             Divider().padding(.vertical, 4)
 
-            importCustomImageControls
+            importCustomImageControls(store)
         }
         .padding(.horizontal)
     }
 
-    private var importCustomImageControls: some View {
+    private func importCustomImageControls(_ store: CantripHostMascotStore) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Or Import Any Image")
                 .font(.subheadline.weight(.semibold))
@@ -1584,14 +1660,14 @@ struct CantripMascotCustomizationView: View {
 
                 #if os(iOS)
                 PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
-                    importButtonLabel
+                    importButtonLabel(store)
                 }
                 .buttonStyle(.bordered)
                 .frame(minHeight: 44)
-                .disabled(hostMascot?.isImporting == true || hostMascot?.isGenerating == true)
+                .disabled(store.isImporting || store.isGenerating)
                 .accessibilityIdentifier("mascot.import.pick")
                 .onChange(of: selectedPhotoItem) { _, newItem in
-                    guard let newItem, let store = hostMascot else { return }
+                    guard let newItem else { return }
                     let chosenTitle = importTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                     let cutBG = importRemoveBackground
                     selectedPhotoItem = nil
@@ -1610,13 +1686,13 @@ struct CantripMascotCustomizationView: View {
                 }
                 #elseif os(macOS)
                 Button {
-                    pickMacMascotImage()
+                    pickMacMascotImage(store)
                 } label: {
-                    importButtonLabel
+                    importButtonLabel(store)
                 }
                 .buttonStyle(.bordered)
                 .frame(minHeight: 44)
-                .disabled(hostMascot?.isImporting == true || hostMascot?.isGenerating == true)
+                .disabled(store.isImporting || store.isGenerating)
                 .accessibilityIdentifier("mascot.import.pick")
                 #endif
             }
@@ -1627,8 +1703,8 @@ struct CantripMascotCustomizationView: View {
     }
 
     @ViewBuilder
-    private var importButtonLabel: some View {
-        if hostMascot?.isImporting == true {
+    private func importButtonLabel(_ store: CantripHostMascotStore) -> some View {
+        if store.isImporting {
             HStack(spacing: 6) {
                 ProgressView().controlSize(.small)
                 Text("Importing…").font(.subheadline.weight(.semibold))
@@ -1640,8 +1716,7 @@ struct CantripMascotCustomizationView: View {
     }
 
     #if os(macOS)
-    private func pickMacMascotImage() {
-        guard let store = hostMascot else { return }
+    private func pickMacMascotImage(_ store: CantripHostMascotStore) {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.png, .jpeg, .heic, .webP, .gif]
         panel.allowsMultipleSelection = false

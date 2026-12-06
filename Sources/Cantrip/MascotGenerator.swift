@@ -12,32 +12,41 @@ import WebKit
 /// reinstalling any app.
 enum MascotStyle: String, CaseIterable, Codable, Sendable {
     case auto
-    case chibi
+    case editorial
+    case comic
+    case anime
     case pixel
     case cyberpunk
     case retro
-    case anime
+    case geometric
+    case chibi
     case plush
     case minimal
 
     var guidance: String {
         switch self {
         case .auto:
-            return "Choose the most fitting original visual style for the prompt (cartoon, plush, botanical, mecha, celestial, cozy creature, pixel, geometric, etc.)."
-        case .chibi:
-            return "Cute chibi illustration with expressive oversized head, soft cel-shading gradients, glossy eyes, and crisp darker outlines."
-        case .pixel:
-            return "Crisp 16-bit pixel-art character built cleanly out of aligned integer-grid `<rect>` pixel blocks (e.g. 14px or 16px pixel cells) with vibrant arcade shading and zero blurry gradients."
-        case .cyberpunk:
-            return "Sleek neon cyberpunk character with dark obsidian armor/chassis, crisp geometric glowing cyan/magenta accents, and holographic visor/HUD details."
-        case .retro:
-            return "Charming retro handheld/tamagotchi or vintage sci-fi pocket-device mascot with chunky tactile shapes, warm phosphor/CRT screen tones, and playful geometric details."
+            return "Choose the single most distinct, authentic art style and color world that fits the user's subject (editorial storybook, bold pop-art comic, 16-bit pixel sprite, stylized anime, graphic emblem, mechanical sci-fi, cozy hand-painted, retro poster, surreal object, etc.) — match the subject's true aesthetic rather than defaulting to cute dark-blue critters."
+        case .editorial:
+            return "Warm modern editorial / picture-book illustration (think Studio Ghibli meets New Yorker cover): rich textured layering, sunlit or atmospheric color harmony, expressive natural proportions, and crisp graphic storytelling."
+        case .comic:
+            return "Bold pop-art / Saturday-morning comic illustration with thick tapered ink outlines, punchy cel-shaded shadows, dramatic bright color contrast, and expressive dynamic energy."
         case .anime:
-            return "Vibrant stylized anime mascot with dynamic silhouette, layered hair/fur/fin tufts, luminous multi-stop jewel eyes with double catchlights, and clean tapered strokes."
+            return "Vibrant stylized anime character/subject with dynamic asymmetrical silhouette, expressive layered hair/costume/prop details, luminous multi-stop eyes with crisp highlights, and clean tapered ink strokes."
+        case .pixel:
+            return "Strict 16-bit arcade pixel-art sprite built ONLY out of crisp aligned integer-grid `<rect>` pixel blocks (e.g. 16x16px grid cells) with bold retro shading, dithering blocks, and zero smooth curves or blurry gradients."
+        case .cyberpunk:
+            return "High-contrast futuristic sci-fi / cyberpunk design with angular mechanical plates, glowing holographic accents, bold electric color pops, and intricate technical linework."
+        case .retro:
+            return "Charming vintage 80s/90s hardware, risograph print, or classic handheld game aesthetic with tactile chunky shapes, warm screen/paper tones, and nostalgic graphic details."
+        case .geometric:
+            return "Bold Bauhaus / mid-century modern geometric character or emblem built from crisp intersecting circles, arcs, triangles, and striking flat/duotone color planes with iconic clarity."
+        case .chibi:
+            return "Expressive chibi character with playful proportions, crisp cel-shading gradients, lively props, and bright colorful personality."
         case .plush:
-            return "Soft tactile plush toy / vinyl figurine aesthetic with warm radial lighting, stitched/fluffy contours, rosy cheeks, and cozy charm."
+            return "Tactile stitched plush toy or designer vinyl collectible aesthetic with soft radial form shading, sculpted contours, and warm cozy lighting."
         case .minimal:
-            return "Bold modern geometric/editorial character design (Braun/Dieter Rams meets Playdate/BMO) using clean iconic silhouettes, high contrast, and crisp negative space."
+            return "Ultra-clean contemporary industrial/icon design (Dieter Rams meets Playdate/BMO) using sparse iconic geometry, strong figure-ground contrast, and crisp negative space."
         }
     }
 
@@ -194,9 +203,14 @@ enum MascotSVGSanitizer {
         return found
     }
 
-    /// Builds a strict offline-CSP HTML shell that shows ONLY `state` among `#state-*` layers.
+    /// Builds a strict offline-CSP HTML shell that shows ONLY `activeState` among the 6 explicit
+    /// `#state-*` expression layers (never matching unrelated groups like `id="state-base"`).
     static func stateHTML(svg: String, activeState: String, width: Int, height: Int) -> String {
         let safeState = stateOrder.contains(activeState) ? activeState : "idle"
+        let hiddenSelectors = stateOrder
+            .filter { $0 != safeState }
+            .map { "#state-\($0)" }
+            .joined(separator: ", ")
         return """
         <!doctype html>
         <html>
@@ -217,7 +231,7 @@ enum MascotSVGSanitizer {
             width: \(width)px;
             height: \(height)px;
           }
-          [id^="state-"] { display: none !important; }
+          \(hiddenSelectors) { display: none !important; }
           #state-\(safeState) { display: inline !important; }
         </style>
         </head>
@@ -306,9 +320,13 @@ final class MascotSVGRasterizer {
         var output: [String: Data] = [:]
         for state in targetStates {
             let html = MascotSVGSanitizer.stateHTML(svg: svg, activeState: state, width: width, height: height)
-            let cgImage = try await renderHTML(html, in: webView, delegate: delegate, width: width, height: height)
-            let normalized = try normalizeRGBAImage(cgImage, width: width, height: height)
-            if state == "idle" {
+            var cgImage = try await renderHTML(html, in: webView, delegate: delegate, width: width, height: height, settleMs: 80)
+            var normalized = try normalizeRGBAImage(cgImage, width: width, height: height)
+            if state == "idle" && !hasVisiblePixels(normalized) {
+                // Retry once after extra paint settle for heavier gradients/filters before rejecting
+                try? await Task.sleep(for: .milliseconds(220))
+                cgImage = try await snapshot(webView: webView, width: width, height: height)
+                normalized = try normalizeRGBAImage(cgImage, width: width, height: height)
                 guard hasVisiblePixels(normalized) else { throw RasterError.blankImage }
             }
             output[state] = try encodePNG(normalized)
@@ -321,7 +339,8 @@ final class MascotSVGRasterizer {
         in webView: WKWebView,
         delegate: NavDelegate,
         width: Int,
-        height: Int
+        height: Int,
+        settleMs: Int = 80
     ) async throws -> CGImage {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             var resumed = false
@@ -338,9 +357,12 @@ final class MascotSVGRasterizer {
             webView.loadHTMLString(html, baseURL: nil)
         }
 
-        // Allow one layout/paint frame before taking the snapshot
-        try? await Task.sleep(for: .milliseconds(35))
+        // Allow layout/paint of complex gradients and shapes before taking the snapshot
+        try? await Task.sleep(for: .milliseconds(settleMs))
+        return try await snapshot(webView: webView, width: width, height: height)
+    }
 
+    private static func snapshot(webView: WKWebView, width: Int, height: Int) async throws -> CGImage {
         let snapConfig = WKSnapshotConfiguration()
         snapConfig.rect = CGRect(x: 0, y: 0, width: width, height: height)
         snapConfig.snapshotWidth = NSNumber(value: width)
@@ -694,53 +716,58 @@ final class MascotGenerator: @unchecked Sendable {
 
     static func buildDesignPrompt(prompt: String, style: MascotStyle) -> OneShotPrompt {
         let system = """
-        You are an elite character designer and SVG illustrator creating original animated companion mascots for Apple Watch Ultra (full-screen OLED) and Cantrip (circular avatars on iPhone, iPad, Mac, and Windows).
+        You are an elite, versatile illustrator and character/icon designer creating bespoke animated SVG artwork for Apple Watch and mobile/desktop circular avatars.
 
-        Design a COMPLETELY ORIGINAL, memorable character tailored specifically to the user's description — DO NOT default to a fox, plush hoodie, or generic circle face unless asked. Be inventive with silhouettes, proportions, props, shading, gradients, lighting, and personality!
+        Total creative freedom:
+        - Honor the user's exact concept, theme, mood, and world — whether it is a creature, person, robot/mecha, food, everyday object (ramen bowl, vintage Mac, cassette tape, lava lamp, bonsai, potion, spacecraft), mythical being, pop-art badge, or abstract geometric entity.
+        - Vary silhouettes, proportions, angles, poses, and visual motifs organically to match the subject. Avoid repetitive symmetrical upright pill-body templates.
+        - Choose a rich, authentic color palette (`palette.bgTop`, `palette.bgBottom`, `primary`, `secondary`, `accent`, `eye`, `cheek`, `ink`) that fits the subject's world — warm sunset amber, lush emerald, sunlit cream/terracotta, vibrant pop-art coral/yellow, crisp editorial ivory, retro sage/ochre, volcanic crimson, deep ocean teal, synthwave magenta, or monochrome ink. Do NOT default to dark blue-purple unless the prompt asks for night/space/indigo!
+        - Invent an original, evocative `title` tailored to the concept (never recycle generic house names).
 
         Art direction: \(style.guidance)
 
         Strict technical requirements:
         1. Return ONLY a single valid JSON object (no markdown fences, no commentary outside JSON):
            {
-             "title": "Short 2-3 word name",
+             "title": "Short 2-3 word original title",
              "summary": "1-sentence description (<=100 chars)",
              "sparkX": 0.5,
              "sparkY": 0.25,
              "palette": {
-               "bgTop": "#1B2238",
-               "bgBottom": "#000000",
-               "primary": "#...",
-               "secondary": "#...",
-               "accent": "#...",
-               "eye": "#...",
-               "cheek": "#...",
-               "ink": "#..."
+               "bgTop": "<hex matching the theme's backdrop top>",
+               "bgBottom": "<hex matching the theme's backdrop edge/bottom>",
+               "primary": "<hex>",
+               "secondary": "<hex>",
+               "accent": "<hex>",
+               "eye": "<hex>",
+               "cheek": "<hex>",
+               "ink": "<hex>"
              },
              "svg": "<svg xmlns=\\"http://www.w3.org/2000/svg\\" viewBox=\\"0 0 512 640\\">...</svg>"
            }
         2. SVG canvas & framing:
-           - Exact `viewBox="0 0 512 640"` with TRANSPARENT background (do NOT draw a full-bleed opaque rectangle covering the canvas; the apps render an OLED dark/radial backdrop behind your transparent character).
-           - Frame the character generously so it fills the Watch screen nicely while keeping the main face/focal center inside `x: 72..440, y: 110..480` so circular iPhone/Mac avatars crop cleanly around the character too, and leaving subtle top headroom (`y < 76`) so the Apple Watch clock stays readable.
-           - Rich craftsmanship: use `<defs>` with linear/radial gradients, soft highlights, subtle drop shadows or glow rings, layered shapes, and clear silhouette contrast against pure black `#000000`.
-        3. EXACTLY 6 animated expression/pose layers sharing one base body:
-           - Put all shared body, head, costume, ears/horns/antennae/limbs, and gradients in `<g id="layer-base">...</g>` (always visible).
-           - Put ONLY the eyes, mouth, and state-specific accents (sparkles, sound waves, Zzz, tilted/perked accents) inside these 6 sibling groups directly inside `<svg>`:
-             * `<g id="state-idle">` — warm, friendly, bright open eyes + gentle expression
-             * `<g id="state-blink">` — naturally closed blinking eyes + relaxed mouth
-             * `<g id="state-listening">` — wide attentive/curious eyes, subtle accent ear/sound cue
-             * `<g id="state-thinking">` — upward/sideways thoughtful gaze, small thinking sparkle/orbit cue
-             * `<g id="state-speaking">` — joyful arched/smiling eyes + open expressive talking mouth
-             * `<g id="state-sleeping">` — peaceful closed resting eyes + tiny subtle sleep z/moon cue
-        4. Pure static SVG only: NO `<script>`, NO `<foreignObject>`, NO `<image>`, NO event handlers (`on*`), NO external `http`/`https` URLs (only internal `url(#...)` defs). Keep total SVG concise (~6–24 KB).
+           - Exact `viewBox="0 0 512 640"` with a TRANSPARENT background (never draw a full-bleed opaque rectangle covering `512x640`; the host apps composite your transparent artwork over your chosen `palette.bgTop` -> `palette.bgBottom` theme backdrop, or pure black in Watch Always-On mode).
+           - Frame the subject generously inside `x: 56..456, y: 92..548` with the primary focal face/center around `x: 90..422, y: 120..470` so both tall Watch displays and circular avatars crop cleanly while keeping subtle top headroom (`y < 76`) for the Watch clock.
+           - High visual craft: use `<defs>` gradients, expressive silhouettes, layered highlights/shadows, props, textures, and bold contrast so the artwork reads clearly at both 44px and full screen.
+        3. EXACTLY 6 animated expression/state layers sharing one base illustration:
+           - Put all shared anatomy, costume, props, and details in `<g id="layer-base">...</g>` (always visible; do NOT give the base group an `id` starting with `state-`).
+           - Put ONLY the state-specific eyes, mouth, screen readout, flame/aura, or micro-accents inside these 6 sibling groups directly inside `<svg>`:
+             * `<g id="state-idle">` — signature resting expression
+             * `<g id="state-blink">` — naturally closed blink or soft pulse
+             * `<g id="state-listening">` — attentive/alert expression + subtle listening cue
+             * `<g id="state-thinking">` — thoughtful gaze or processing indicator/sparkle
+             * `<g id="state-speaking">` — animated expressive talking/active state
+             * `<g id="state-sleeping">` — calm resting/powered-down state + subtle sleep cue
+        4. Pure static SVG only: NO `<script>`, NO `<foreignObject>`, NO `<image>`, NO event handlers (`on*`), NO external `http`/`https` URLs (internal `url(#...)` defs are great). Keep total SVG clean and self-contained (~6–28 KB).
         """
-        let user = "Create an original 6-state layered SVG mascot for: \(prompt)"
+        let user = "Create an original 6-state layered SVG artwork for: \(prompt)"
         return OneShotPrompt(system: system, turns: [.init(role: "user", text: user)], maxTokens: 8192)
     }
 
-    /// Generates a brand-new bespoke mascot pack using Cantrip's configured LLM (`mode == "ai"`, default)
-    /// and native macOS SVG rasterization into a 6-state transparent PNG sprite pack. Falls back cleanly
-    /// to the instant parametric vector generator when `mode == "instant"` or if no LLM backend answers.
+    /// Generates a brand-new bespoke mascot pack using Cantrip's configured LLM chain (`mode == "ai"`, default)
+    /// and native macOS SVG rasterization into a 6-state transparent PNG sprite pack. Automatically fails over
+    /// across configured backends/models if one produces malformed or blank SVG, and falls back cleanly to
+    /// the instant parametric vector generator only when `mode == "instant"` or every LLM target fails.
     func generate(
         prompt: String,
         title: String? = nil,
@@ -762,12 +789,7 @@ final class MascotGenerator: @unchecked Sendable {
         }
 
         do {
-            let (result, modelLabel) = try await runBespokeLLMDesign(prompt: cleanedPrompt, style: style)
-            let parsed = try MascotSVGSanitizer.parseModelOutput(result.text)
-            let frames = try await svgRasterizer(parsed.svg, parsed.presentStates)
-            guard frames["idle"] != nil else {
-                throw MascotSVGRasterizer.RasterError.blankImage
-            }
+            let (parsed, frames, modelLabel) = try await runBespokeLLMDesignAndRasterize(prompt: cleanedPrompt, style: style)
 
             let existingIDs = Set(library.catalog().packs.map(\.id))
             let resolvedTitle = nonEmpty(title)
@@ -855,20 +877,27 @@ final class MascotGenerator: @unchecked Sendable {
 
     // MARK: - Private LLM Execution
 
-    private func runBespokeLLMDesign(prompt: String, style: MascotStyle) async throws -> (OneShotResult, String) {
+    private func runBespokeLLMDesignAndRasterize(
+        prompt: String,
+        style: MascotStyle
+    ) async throws -> (MascotSVGSanitizer.ParsedDesign, [String: Data], String) {
         let (config, targets): (OneShotConfiguration, [OneShotTarget]) = await MainActor.run {
             let settings = AppSettings.shared
             let cfg = OneShotConfiguration.current(settings)
-            let rawChain = settings.openAIEndpointChain(tier: .standard)
-            let expanded = rawChain.flatMap { settings.expandedTargets($0) }
+            // Prefer the user's primary configured high-craft models (e.g. gemini-4-neon, Claude opus/sonnet)
+            // first, then deduplicated standard-tier backups so a malformed/blank SVG from one model fails
+            // over to the next illustrator cleanly instead of dropping to parametric vector fallback.
+            let combined = settings.openAIEndpointChain() + settings.openAIEndpointChain(tier: .standard)
+            var seen = Set<String>()
+            let expanded = combined.flatMap { settings.expandedTargets($0) }
                 .filter { OneShotCompletion.unsupportedReason($0.backend) == nil }
-                .map { target -> OneShotTarget in
+                .compactMap { target -> OneShotTarget? in
                     var tuned = target
-                    // Creative SVG illustration does not need xhigh/max reasoning effort,
-                    // which otherwise adds 60+ seconds of hidden thinking before output.
                     if tuned.effort.isEmpty || tuned.effort == "xhigh" || tuned.effort == "max" || tuned.effort == "high" {
                         tuned.effort = "low"
                     }
+                    let key = "\(tuned.backend.rawValue)::\(tuned.model)"
+                    guard seen.insert(key).inserted else { return nil }
                     return tuned
                 }
             return (cfg, expanded)
@@ -888,7 +917,12 @@ final class MascotGenerator: @unchecked Sendable {
             if isLimited { continue }
             do {
                 let result = try await runner.run(oneShotPrompt, on: target, timeout: 85)
-                return (result, target.label)
+                let parsed = try MascotSVGSanitizer.parseModelOutput(result.text)
+                let frames = try await svgRasterizer(parsed.svg, parsed.presentStates)
+                guard frames["idle"] != nil else {
+                    throw MascotSVGRasterizer.RasterError.blankImage
+                }
+                return (parsed, frames, target.label)
             } catch let err as OneShotError {
                 lastError = err
                 Log.write("mascot-generator: target '\(target.label)' failed: \(err.message)")
@@ -898,12 +932,11 @@ final class MascotGenerator: @unchecked Sendable {
                             target.backend, model: target.model, message: report.code, report: report
                         )
                     }
-                    continue
                 }
-                if case .unavailable = err { continue }
                 continue
             } catch {
                 lastError = error
+                Log.write("mascot-generator: target '\(target.label)' output rejected (\(error.localizedDescription)); trying next model")
                 continue
             }
         }

@@ -216,6 +216,14 @@ struct WatchFullScreenMascotView: View {
                         isAlwaysOn: false,
                         dark: true
                     ).draw(in: &context, size: canvasSize)
+                } else if let pack = hostMascot, pack.isSprite {
+                    CantripSpriteMascotPlaceholderRenderer(
+                        palette: pack.palette,
+                        layout: .fullscreen,
+                        time: time,
+                        motion: hasMotion,
+                        dark: true
+                    ).draw(in: &context, size: canvasSize)
                 } else if let pack = hostMascot, pack.isDynamicVector {
                     CantripDynamicMascotRenderer(
                         spec: pack.vectorSpec ?? .luma,
@@ -319,6 +327,14 @@ struct WatchMascotView: View {
                             audioLevel: Double(clampedLevel),
                             motion: hasMotion,
                             isAlwaysOn: false,
+                            dark: true
+                        ).draw(in: &context, size: canvasSize)
+                    } else if let pack = hostMascot, pack.isSprite {
+                        CantripSpriteMascotPlaceholderRenderer(
+                            palette: pack.palette,
+                            layout: .avatar,
+                            time: time,
+                            motion: hasMotion,
                             dark: true
                         ).draw(in: &context, size: canvasSize)
                     } else if let pack = hostMascot, pack.isDynamicVector {

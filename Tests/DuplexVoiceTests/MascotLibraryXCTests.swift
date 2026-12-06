@@ -355,6 +355,68 @@ final class MascotLibraryXCTests: XCTestCase {
         let html = MascotSVGSanitizer.stateHTML(svg: design.svg, activeState: "speaking", width: 512, height: 640)
         XCTAssertTrue(html.contains("default-src 'none'"))
         XCTAssertTrue(html.contains("#state-speaking { display: inline !important; }"))
+        XCTAssertFalse(html.contains("[id^=\"state-\"]"), "Must not use wildcard prefix selector that hides state-base/state-body wrappers")
+        XCTAssertTrue(html.contains("#state-idle"))
+
+        // Prompt must not hardcode Luma's dark indigo hex or fox/hoodie bias
+        let designPrompt = MascotGenerator.buildDesignPrompt(prompt: "retro yellow cassette tape", style: .retro)
+        XCTAssertFalse(designPrompt.system.contains("#1B2238"))
+        XCTAssertFalse(designPrompt.system.lowercased().contains("plush hoodie"))
+    }
+
+    func testStateBaseGroupIsNotHiddenByStateCSS() async throws {
+        // Regression test: an LLM wrapping the shared body in id="state-base" must NOT render blank!
+        let stateBaseSVG = sample6StateSVG.replacingOccurrences(of: "id=\"character-base\"", with: "id=\"state-base\"")
+        let frames = try await MascotSVGRasterizer.rasterizeStates(svg: stateBaseSVG, states: ["idle", "speaking"])
+        XCTAssertNotNil(frames["idle"])
+        XCTAssertNotNil(frames["speaking"])
+        XCTAssertNotEqual(frames["idle"], frames["speaking"])
+    }
+
+    func testGeneratorFailsOverToNextModelWhenFirstReturnsMalformedSVG() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mascot-failover-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let library = MascotLibrary(
+            rootDirectory: tmp.appendingPathComponent("Mascots", isDirectory: true),
+            privateMascotStore: PrivateMascot.Store(directory: tmp.appendingPathComponent("PrivateMascot", isDirectory: true))
+        )
+
+        let goodJSON = String(data: try JSONSerialization.data(withJSONObject: [
+            "title": "Sunlit Bonsai",
+            "summary": "Warm editorial ceramic bonsai tree",
+            "sparkX": 0.5,
+            "sparkY": 0.22,
+            "palette": [
+                "bgTop": "#3A2718", "bgBottom": "#140B06",
+                "primary": "#58A65C", "secondary": "#C67C4E",
+                "accent": "#F4C542", "eye": "#231810",
+                "cheek": "#E88D67", "ink": "#1C130C",
+            ],
+            "svg": sample6StateSVG,
+        ]), encoding: .utf8)!
+
+        final class Counter: @unchecked Sendable { var calls = 0 }
+        let counter = Counter()
+        let generator = MascotGenerator()
+        generator.oneShotRunnerFactory = { _ in
+            FakeOneShot {
+                counter.calls += 1
+                if counter.calls == 1 {
+                    return OneShotResult(text: "Sorry, I couldn't format JSON.", model: "first-model")
+                }
+                return OneShotResult(text: goodJSON, model: "second-model")
+            }
+        }
+
+        let res = try await generator.generate(
+            prompt: "warm ceramic bonsai tree", style: .editorial, mode: "ai", activate: true, library: library
+        )
+        XCTAssertEqual(res.generator, "llm-svg", "Must fail over to the next LLM instead of dropping straight to vector fallback")
+        XCTAssertEqual(res.pack.kind, "sprite")
+        XCTAssertEqual(res.pack.title, "Sunlit Bonsai")
+        XCTAssertGreaterThanOrEqual(counter.calls, 2)
     }
 
     func testHeadlessWKWebView6StateSVGRasterization() async throws {
