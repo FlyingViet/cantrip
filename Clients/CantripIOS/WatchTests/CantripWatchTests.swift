@@ -969,8 +969,8 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         XCTAssertTrue(reason?.contains("Audio session failed") == true)
     }
 
-    func testWatchFaceDisplayStateTransitionsAcrossAllThreeStates() {
-        // State 1: Wrist raised, idle -> Idle cosmic Pip clock
+    func testWatchFaceDisplayStateTransitionsAcrossAllFourStates() {
+        // State 1: Wrist raised, idle -> Full-screen Pip idle face
         XCTAssertEqual(
             WatchFaceDisplayState.resolve(
                 isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
@@ -978,7 +978,7 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
             ),
             .idleClock
         )
-        // Pinned surfaces stay in dock when not expanded -> still Idle clock
+        // Non-urgent surfaces stay hidden in idle when not expanded -> still full-screen idle Pip
         XCTAssertEqual(
             WatchFaceDisplayState.resolve(
                 isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
@@ -986,15 +986,30 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
             ),
             .idleClock
         )
-        // State 2: Active Familiar duplex -> Active Surface / Voice Mode
+        // State 2: Active Familiar duplex (listening / speaking / connecting) -> Full-screen Pip voice mode
         XCTAssertEqual(
             WatchFaceDisplayState.resolve(
                 isLuminanceReduced: false, isDuplexLive: true, isDuplexConnecting: false,
                 phase: .listening, hasPendingApproval: false, hasExpandedSurface: false, hasActiveSurfaces: false
             ),
-            .activeSurface
+            .activeVoice
         )
-        // State 2: Pending approval automatically morphs into Active Card Mode
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: true,
+                phase: .ready, hasPendingApproval: false, hasExpandedSurface: false, hasActiveSurfaces: false
+            ),
+            .activeVoice
+        )
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: true, isDuplexConnecting: false,
+                phase: .speaking, hasPendingApproval: false, hasExpandedSurface: true, hasActiveSurfaces: false
+            ),
+            .activeVoice,
+            "Resolved surfaces must return immediately to full-screen Pip during active duplex"
+        )
+        // State 3: Urgent pending approval interrupts BOTH idle and active duplex into interactive card mode
         XCTAssertEqual(
             WatchFaceDisplayState.resolve(
                 isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
@@ -1002,7 +1017,14 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
             ),
             .activeSurface
         )
-        // State 2: User tapped dock card -> Expanded Active Surface Mode
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: true, isDuplexConnecting: false,
+                phase: .listening, hasPendingApproval: true, hasExpandedSurface: false, hasActiveSurfaces: true
+            ),
+            .activeSurface
+        )
+        // State 3: Expanded active interactive surface -> Interactive surface mode
         XCTAssertEqual(
             WatchFaceDisplayState.resolve(
                 isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
@@ -1010,7 +1032,7 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
             ),
             .activeSurface
         )
-        // State 3: Wrist down (isLuminanceReduced) ALWAYS shows OLED Always-On Display
+        // State 4: Wrist down (isLuminanceReduced) ALWAYS shows OLED Always-On Display
         XCTAssertEqual(
             WatchFaceDisplayState.resolve(
                 isLuminanceReduced: true, isDuplexLive: true, isDuplexConnecting: false,
@@ -1020,7 +1042,44 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         )
     }
 
-    func testWatchFaceFormattersAndDockReflectLiveData() {
+    func testWatchCornerButtonsAndFullScreenMascotFitEveryWatchSizeWithoutClipping() {
+        let sizes: [(name: String, size: CGSize)] = [
+            ("40mm", CGSize(width: 162, height: 197)),
+            ("41mm", CGSize(width: 176, height: 215)),
+            ("42mm", CGSize(width: 187, height: 223)),
+            ("45mm", CGSize(width: 198, height: 242)),
+            ("46mm", CGSize(width: 208, height: 248)),
+            ("Ultra 49mm", CGSize(width: 205, height: 251)),
+        ]
+
+        for (name, size) in sizes {
+            let metrics = WatchCornerButtonMetrics(screenSize: size)
+            let layout = WatchFullScreenMascotLayout(canvasSize: size)
+
+            // Pip fills the screen generously (hood >= 80% of screen width, not a tiny circle).
+            XCTAssertGreaterThanOrEqual(
+                layout.hoodBounds.width, size.width * 0.80,
+                "\(name): Pip hood should fill the Watch screen width"
+            )
+
+            // Comfortable tap targets across every display size.
+            XCTAssertGreaterThanOrEqual(metrics.settingsDiameter, 34, "\(name) settings button")
+            XCTAssertGreaterThanOrEqual(metrics.duplexDiameter, 38, "\(name) duplex corner buttons")
+
+            // Zero clipping against rounded Watch screen corners.
+            XCTAssertGreaterThan(metrics.cornerClearance(for: metrics.settingsFrame), 3.0, "\(name) settings corner clearance")
+            XCTAssertGreaterThan(metrics.cornerClearance(for: metrics.muteFrame), 3.0, "\(name) mute corner clearance")
+            XCTAssertGreaterThan(metrics.cornerClearance(for: metrics.endFrame), 3.0, "\(name) end corner clearance")
+
+            // Bottom-left Mute and bottom-right End sit cleanly apart and never overlap Pip's face.
+            XCTAssertLessThan(metrics.muteFrame.maxX + 24, metrics.endFrame.minX, "\(name) mute/end horizontal gap")
+            XCTAssertFalse(metrics.muteFrame.intersects(layout.faceBounds), "\(name) mute must not overlap Pip face")
+            XCTAssertFalse(metrics.endFrame.intersects(layout.faceBounds), "\(name) end must not overlap Pip face")
+            XCTAssertFalse(metrics.settingsFrame.intersects(layout.faceBounds), "\(name) settings must not overlap Pip face")
+        }
+    }
+
+    func testWatchFaceFormattersReflectLiveData() {
         XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 3, totalTabCount: 5, duplexReady: true), "3 TABS")
         XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 0, totalTabCount: 1, duplexReady: true), "1 TAB")
         XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 0, totalTabCount: 0, duplexReady: true), "DUPLEX")
@@ -1038,22 +1097,6 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
             ),
             "Approval waiting"
         )
-
-        let weatherSurface = WatchSurface(
-            id: "weather-seattle", kind: "weather", title: "Seattle, WA", subtitle: "58° Partly Cloudy",
-            priority: 60, status: "active", blocks: []
-        )
-        let dock = WatchFaceDockItem.build(
-            surfaces: [weatherSurface],
-            duplexReady: true,
-            workingTabCount: 2,
-            totalTabCount: 3,
-            lastReply: "Looks sunny this afternoon.",
-            fallbackReason: nil
-        )
-        XCTAssertEqual(dock.first?.action, .openSurface("weather-seattle"))
-        XCTAssertTrue(dock.contains(where: { $0.action == .startVoice }))
-        XCTAssertTrue(dock.contains(where: { $0.action == .openSettings }))
     }
 }
 
