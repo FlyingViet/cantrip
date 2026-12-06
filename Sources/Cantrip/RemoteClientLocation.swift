@@ -4,9 +4,11 @@ import Foundation
 /// Where a paired client is, sent with one message while its "Share location" setting is on.
 /// Coarse (about 1 km) unless the client chose precise. Kept in memory only and attached to
 /// that message's backend prompt: never shown in the chat, journaled, logged or written to memory.
-struct RemoteClientLocation: Equatable {
+struct RemoteClientLocation: Equatable, Sendable {
     /// A fix older than this isn't used; the reply falls back to the Mac's location.
     static let maximumAge: TimeInterval = 15 * 60
+    /// HTTP header carrying base64-encoded JSON location on binary uploads (e.g. Watch audio turns).
+    static let headerName = "x-cantrip-location"
 
     var label: String?
     let latitude: Double
@@ -53,6 +55,23 @@ struct RemoteClientLocation: Equatable {
         )
     }
 
+    /// Parses a base64 (or base64url) encoded JSON object from the `X-Cantrip-Location` header.
+    static func parseHeader(_ raw: String?) throws -> RemoteClientLocation? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        guard trimmed.count <= 2_048 else { throw Invalid() }
+        let standard = trimmed
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let padded = standard + String(repeating: "=", count: (4 - standard.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded),
+              let object = try? JSONSerialization.jsonObject(with: data) else {
+            throw Invalid()
+        }
+        return try parse(object)
+    }
+
     /// Letters, digits, spaces and a few separators, at most 80 characters: a place name can't
     /// carry instructions or markup into the prompt.
     static func cleanLabel(_ raw: String) -> String? {
@@ -66,7 +85,7 @@ struct RemoteClientLocation: Equatable {
     }
 
     private static func cleanDevice(_ raw: String) -> String? {
-        ["iPhone", "iPhone Duo", "iPad", "Mac", "Windows PC", "browser"].first { $0 == raw }
+        ["iPhone", "iPhone Duo", "iPad", "Apple Watch", "Mac", "Windows PC", "browser"].first { $0 == raw }
     }
 
     var coordinates: String {
@@ -119,7 +138,7 @@ final class RemoteClientPlaceNames {
 
 /// A message from a paired client: the location it carried, or nil when the device shares none
 /// (the model then uses the Mac's location and says so).
-struct RemoteClientMessage: Equatable {
+struct RemoteClientMessage: Equatable, Sendable {
     let location: RemoteClientLocation?
 }
 

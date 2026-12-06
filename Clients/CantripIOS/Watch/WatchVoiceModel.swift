@@ -377,6 +377,7 @@ final class WatchVoiceModel: ObservableObject {
         reply = nil
         do {
             let client = try currentClient()
+            WatchLocationSharing.shared.warmIfEnabled()
             phase = .listening
             play(.start)
             guard let (audio, contentType) = try await captureAudio() else {
@@ -387,7 +388,8 @@ final class WatchVoiceModel: ObservableObject {
             try Task.checkCancellation()
             phase = .sending
             let startedAt = Date()
-            let turn = try await client.startTurn(audio: audio, contentType: contentType)
+            let location = await WatchLocationSharing.provider()
+            let turn = try await client.startTurn(audio: audio, contentType: contentType, location: location)
             try await follow(turn, startedAt: startedAt, client: client)
         } catch is CancellationError {
             if turnGeneration == generation, pendingTurn == nil { phase = .ready }
@@ -820,6 +822,7 @@ final class WatchVoiceModel: ObservableObject {
         case .active:
             isActive = true
             configuration = WatchSettings.configuration
+            WatchLocationSharing.shared.warmIfEnabled()
             resumePendingTurn()
             refreshConfigIfStale()
             startSurfacePollingIfNeeded()
@@ -933,6 +936,7 @@ final class WatchVoiceModel: ObservableObject {
         turnTask = nil
         pendingTurn = nil
         WatchSettings.clear()
+        WatchLocationSharing.shared.clearCache()
         client = nil
         configuration = WatchSettings.configuration
         transcript = nil

@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 private final class LocationBackendFixture: Backend {
@@ -32,10 +33,20 @@ extension SessionTabTests {
                      && coarse?.timeZone?.identifier == "America/Los_Angeles" && coarse?.device == "iPhone",
                      "coarse fixes round to about 1 km: \(String(describing: coarse))")
         let precise = try RemoteClientLocation.parse([
-            "latitude": 37.389_42, "longitude": -122.081_87, "accuracy": 35, "precise": true,
+            "latitude": 37.389_42, "longitude": -122.081_87, "accuracy": 35, "precise": true, "device": "Apple Watch",
         ] as [String: Any])
         precondition(precise?.latitude == 37.389_42 && precise?.longitude == -122.081_87
-                     && precise?.accuracyMeters == 35 && precise?.label == nil, "precise keeps the fix")
+                     && precise?.accuracyMeters == 35 && precise?.label == nil
+                     && precise?.device == "Apple Watch", "precise keeps the fix and accepts Apple Watch")
+        let watchHeaderJSON = Data(#"{"latitude":37.38942,"longitude":-122.08187,"label":"Mountain View, CA","accuracy":12,"precise":true,"timeZone":"America/Los_Angeles","age":5,"device":"Apple Watch"}"#.utf8)
+        let parsedHeader = try RemoteClientLocation.parseHeader(watchHeaderJSON.base64EncodedString())
+        precondition(parsedHeader?.device == "Apple Watch" && parsedHeader?.precise == true
+                     && parsedHeader?.latitude == 37.389_42 && parsedHeader?.accuracyMeters == 12,
+                     "X-Cantrip-Location header parses Watch coordinates")
+        do {
+            _ = try RemoteClientLocation.parseHeader("not-valid-base64!!!")
+            preconditionFailure("malformed X-Cantrip-Location header must throw")
+        } catch is RemoteClientLocation.Invalid {}
         let absent = try RemoteClientLocation.parse(nil), null = try RemoteClientLocation.parse(NSNull())
         let stale = try RemoteClientLocation.parse(["latitude": 1, "longitude": 2, "age": 901] as [String: Any])
         precondition(absent == nil && null == nil && stale == nil, "absent or stale fixes aren't used")
@@ -168,6 +179,73 @@ extension SessionTabTests {
                      "a located injection carries its note: \(backend.injections[1].prefix(300))")
         try await finish()
         backend.supportsMidTurnInjection = false
+
+        // Watch voice turns (`POST /api/v1/voice/turns`, JSON & audio+X-Cantrip-Location) over
+        // both direct Tailscale listener and :8799 voice-only Funnel listener.
+        let watchDir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-loc-turn-\(UUID())")
+        defer { try? FileManager.default.removeItem(at: watchDir) }
+        let watchRegistry = WatchDeviceRegistry(file: watchDir.appendingPathComponent("watch-devices.json"))
+        let watchKey = P256.Signing.PrivateKey()
+        let watchDevice = try watchRegistry.register(
+            name: "Apple Watch",
+            publicKey: watchKey.publicKey.x963Representation.base64EncodedString()
+        ).device
+        let watchServer = RemoteControlServer(manager: manager, watchDevices: watchRegistry,
+                                              encodingQueue: DispatchQueue(label: "cantrip.test.watch-loc"),
+                                              requestLog: { _ in })
+        let mainWatchPort = Int.random(in: 20_000...44_000)
+        let funnelWatchPort = mainWatchPort + 1
+        watchServer.start(port: mainWatchPort, token: token)
+        try watchServer.startVoiceListener(port: funnelWatchPort)
+        defer { watchServer.stop(); watchServer.stopVoiceListener() }
+        watchServer.voiceTurns.home = { chat }
+        watchServer.transcribe = { _, _ in "Order an Uber to SFO" }
+        try await Task.sleep(for: .milliseconds(250))
+
+        func postWatchVoice(port: Int, contentType: String, body: Data, locationHeader: String? = nil) async throws -> Int {
+            let target = "/api/v1/voice/turns"
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)\(target)")!)
+            req.httpMethod = "POST"
+            req.setValue(contentType, forHTTPHeaderField: "Content-Type")
+            if let locationHeader { req.setValue(locationHeader, forHTTPHeaderField: "X-Cantrip-Location") }
+            req.httpBody = body
+            for (name, value) in deviceHeaders(method: "POST", target: target, body: body,
+                                               key: watchKey, device: watchDevice.id.uuidString) {
+                req.setValue(value, forHTTPHeaderField: name)
+            }
+            return ((try await client.data(for: req)).1 as! HTTPURLResponse).statusCode
+        }
+
+        // Direct listener: audio clip + precise X-Cantrip-Location header.
+        let watchStatus1 = try await postWatchVoice(
+            port: mainWatchPort, contentType: "audio/mp4", body: Data("aac-clip".utf8),
+            locationHeader: watchHeaderJSON.base64EncodedString()
+        )
+        precondition(watchStatus1 == 202, "signed Watch audio turn with location must succeed: \(watchStatus1)")
+        try await waitForJournalTest { backend.requests.count == 7 }
+        precondition(backend.requests[6].prompt.contains("my Apple Watch, which is in Mountain View, CA (37.38942, -122.08187), within about 12 m")
+                     && backend.requests[6].prompt.contains("Order an Uber to SFO"),
+                     "Watch audio turn injects precise Watch location: \(backend.requests[6].prompt.prefix(600))")
+        try await finish()
+
+        // Voice-only (:8799 Funnel) listener: JSON turn with coarse Apple Watch location.
+        let coarseWatchBody = Data(#"{"text":"Weather near me?","location":{"latitude":37.38942,"longitude":-122.08187,"label":"Mountain View, CA","accuracy":15,"precise":false,"timeZone":"America/Los_Angeles","age":8,"device":"Apple Watch"}}"#.utf8)
+        let watchStatus2 = try await postWatchVoice(
+            port: funnelWatchPort, contentType: "application/json", body: coarseWatchBody
+        )
+        precondition(watchStatus2 == 202, "signed Funnel JSON turn with location must succeed: \(watchStatus2)")
+        try await waitForJournalTest { backend.requests.count == 8 }
+        precondition(backend.requests[7].prompt.contains("my Apple Watch, which is in Mountain View, CA (37.39, -122.08), rounded to about 1 km")
+                     && !backend.requests[7].prompt.contains("37.38942"),
+                     "Funnel Watch turn rounds coarse location: \(backend.requests[7].prompt.prefix(600))")
+        try await finish()
+
+        // Malformed X-Cantrip-Location header on Funnel audio turn -> 400.
+        let watchStatusBad = try await postWatchVoice(
+            port: funnelWatchPort, contentType: "audio/mp4", body: Data("aac-clip".utf8),
+            locationHeader: "%%%bad%%%"
+        )
+        precondition(watchStatusBad == 400, "malformed X-Cantrip-Location header must return 400: \(watchStatusBad)")
 
         // Nothing about the location is stored with the conversation or its run journal.
         chat.persistTranscript()

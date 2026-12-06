@@ -1155,8 +1155,10 @@ message's reply. Every client sees the exchange in Home. These endpoints accept
 the pairing token, or a registered watch's signature (see Apple Watch below).
 
 - `POST /api/v1/voice/turns` with `Content-Type: audio/mp4` (AAC) or `audio/wav`
-  (up to 4 MB), or JSON `{"text": "…"}`, answers `202 {"turn": …}`. A clip with no
-  speech gets `422`, and Home being off gets `503`.
+  (up to 4 MB; optional `X-Cantrip-Location` header with base64-encoded JSON
+  location), or JSON `{"text": "…", "location"?: {…}}`, answers `202 {"turn": …}`.
+  A clip with no speech gets `422`, a malformed location gets `400`, and Home
+  being off gets `503`.
 - `GET /api/v1/voice/turns/<id>?wait=<0–25>` waits up to that many seconds for
   the turn to change, then answers `{"turn": …}`.
 - `GET /api/v1/voice/config` answers `{"home": {"available": true}, "internet": null}`.
@@ -2260,10 +2262,11 @@ its card.
 
 Ask "what's the weather today?" or "coffee near me" from a paired device and the
 answer can be for where that device is, not where the Mac is. Each client has a
-**Share location** setting, off by default: Cantrip Agent (iPhone and iPhone
-Duo) and Cantrip Gateway for Mac in Settings, Cantrip Gateway for Windows in
-Settings, and the browser Remote with the location button beside **Send** (filled
-while sharing is on; the browser needs the Mac's secure Tailscale address).
+**Share location** setting, off by default: Cantrip Agent (iPhone, iPhone Duo,
+and Apple Watch) and Cantrip Gateway for Mac in Settings, Cantrip Gateway for
+Windows in Settings, and the browser Remote with the location button beside
+**Send** (filled while sharing is on; the browser needs the Mac's secure
+Tailscale address).
 Clients ask for location only while the app is in use, never in the background. The Mac app's own Remote tab
 shows the browser setting, but its embedded web view may not get a location from
 macOS; its messages then go without one. Cantrip for Windows, which runs backends

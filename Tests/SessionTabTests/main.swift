@@ -315,6 +315,11 @@ struct SessionTabTests {
             try await testDuplexVoiceGateway()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "client-location" {
+            try await testRemoteClientLocation()
+            try await testCantripHomeGuardrails()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "mcp" {
             try testCopilotMemoryLimits()
             try testCantripHomeTaskServers()

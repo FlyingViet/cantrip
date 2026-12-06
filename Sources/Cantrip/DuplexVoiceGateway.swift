@@ -208,6 +208,14 @@ final class DuplexHomeDelegationBridge {
         let callID: String
         let prompt: String
         let kind: String
+        let clientLocation: RemoteClientLocation?
+
+        init(callID: String, prompt: String, kind: String, clientLocation: RemoteClientLocation? = nil) {
+            self.callID = callID
+            self.prompt = prompt
+            self.kind = kind
+            self.clientLocation = clientLocation
+        }
     }
 
     struct ResultPayload: Equatable, Sendable {
@@ -274,7 +282,12 @@ final class DuplexHomeDelegationBridge {
             "detail": "Sent to \(targetDisplay)…",
         ])
 
-        let normalized = Request(callID: trimmedCallID, prompt: trimmedPrompt, kind: request.kind)
+        let normalized = Request(
+            callID: trimmedCallID,
+            prompt: trimmedPrompt,
+            kind: request.kind,
+            clientLocation: request.clientLocation
+        )
         let exec = executor
         inFlight[trimmedCallID] = Task { @MainActor [weak self] in
             defer { self?.inFlight.removeValue(forKey: trimmedCallID) }
@@ -325,7 +338,8 @@ final class DuplexHomeDelegationBridge {
         }
         let turn: VoiceTurn
         do {
-            turn = try turns.start(request.prompt)
+            let namedLocation = await request.clientLocation?.named()
+            turn = try turns.start(request.prompt, client: RemoteClientMessage(location: namedLocation))
         } catch {
             return ResultPayload(
                 callID: request.callID,
@@ -431,6 +445,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private let isWatchClient: Bool
     private var speechIOMode = false
     private var delegationKind: String
+    private var clientLocation: RemoteClientLocation?
+    private var lastSeededClientLocation: RemoteClientLocation?
     private var targetFreshStartCount = 0
     private var seededPriorTurns: [DuplexVoiceTurn] = []
     private var sessionTurns: [DuplexVoiceTurn] = []
@@ -572,6 +588,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             }
         case .text:
             guard let text = String(data: frame.payload, encoding: .utf8) else { return }
+            var outboundText = text
             if let obj = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any],
                let type = obj["type"] as? String {
                 if type == "session.start" {
@@ -584,6 +601,18 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                         delegationKind = "home"
                     }
                     activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
+                    if obj.keys.contains("location") {
+                        updateClientLocationLocked(raw: obj["location"])
+                        var stripped = obj
+                        stripped.removeValue(forKey: "location")
+                        if let cleanedData = try? JSONSerialization.data(withJSONObject: stripped),
+                           let cleanedText = String(data: cleanedData, encoding: .utf8) {
+                            outboundText = cleanedText
+                        }
+                    }
+                } else if type == "client.location" {
+                    updateClientLocationLocked(raw: obj["location"])
+                    return
                 } else if type == "barge_in" {
                     let nextEpoch = (obj["epoch"] as? Int) ?? (currentEpoch + 1)
                     currentEpoch = max(currentEpoch + 1, nextEpoch)
@@ -605,7 +634,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     return
                 }
             }
-            upstreamTask?.send(.string(text)) { [weak self] error in
+            upstreamTask?.send(.string(outboundText)) { [weak self] error in
                 if let error {
                     self?.queue.async {
                         self?.handleUpstreamFailure("Studio worker control send failed: \(error.localizedDescription)")
@@ -664,10 +693,15 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             speechIOMode = true
             let kind = delegationKind
             let factory = brainFactory
+            let initialLocation = clientLocation
             var readyPayload = obj
             Task { @MainActor [weak self] in
                 guard let self else { return }
-                let seedAndFreshStarts = DuplexVoiceGateway.shared.buildBrainSeed(for: kind)
+                let namedLocation = await initialLocation?.named()
+                let seedAndFreshStarts = DuplexVoiceGateway.shared.buildBrainSeed(
+                    for: kind,
+                    clientLocation: namedLocation
+                )
                 let seed = seedAndFreshStarts.seed
                 let freshStarts = seedAndFreshStarts.freshStartCount
                 let created: any DuplexVoiceBrain = factory?(seed) ?? CantripDuplexVoiceBrain.makeDefault(seed: seed)
@@ -675,12 +709,16 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 readyPayload["model"] = created.modelLabel
                 self.queue.async { [weak self] in
                     guard let self, !self.closed else { return }
+                    if let namedLocation, self.clientLocation == initialLocation {
+                        self.clientLocation = namedLocation
+                    }
+                    self.lastSeededClientLocation = namedLocation
                     self.targetFreshStartCount = freshStarts
                     self.seededPriorTurns = seed.priorTurns
                     self.brain = created
                     self.sendClientJSON(readyPayload)
                     self.pushInitialWatchSurfacesLocked()
-                    Log.write("duplex-voice: Dual-Brain Speech I/O active [\(self.id.uuidString.prefix(8))] model=\(created.modelLabel) target=\(kind) seededTurns=\(seed.priorTurns.count) coreMemoryChars=\(seed.coreMemory?.count ?? 0)")
+                    Log.write("duplex-voice: Dual-Brain Speech I/O active [\(self.id.uuidString.prefix(8))] model=\(created.modelLabel) target=\(kind) seededTurns=\(seed.priorTurns.count) coreMemoryChars=\(seed.coreMemory?.count ?? 0) clientLocation=\(namedLocation != nil)")
                 }
             }
             return
@@ -837,10 +875,14 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             return
         }
         let rawUtterance = utterance.trimmingCharacters(in: .whitespacesAndNewlines)
-        let contextualized = DuplexVoiceConversationContext.composeTurnPrompt(
+        var contextualized = DuplexVoiceConversationContext.composeTurnPrompt(
             utterance: rawUtterance,
             recentTurns: recentContextTurnsLocked()
         )
+        if let updatedLocation = clientLocation, updatedLocation != lastSeededClientLocation {
+            lastSeededClientLocation = updatedLocation
+            contextualized += "\n\n" + RemoteClientContextNote.note(for: updatedLocation, macLocation: nil)
+        }
         let token = UUID()
         activeTurnToken = token
         activeTurnUserUtterance = rawUtterance
@@ -1120,8 +1162,34 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         launchDelegationLocked(callID: callID, prompt: enrichedPrompt, kind: kind)
     }
 
+    private func updateClientLocationLocked(raw: Any?) {
+        guard let raw, !(raw is NSNull) else {
+            clientLocation = nil
+            return
+        }
+        guard let parsed = try? RemoteClientLocation.parse(raw) else {
+            Log.write("duplex-voice: ignored invalid client location payload [\(id.uuidString.prefix(8))]")
+            return
+        }
+        clientLocation = parsed
+        if parsed.label == nil {
+            Task { @MainActor [weak self] in
+                let named = await parsed.named()
+                self?.queue.async { [weak self] in
+                    guard let self, !self.closed, self.clientLocation == parsed else { return }
+                    self.clientLocation = named
+                }
+            }
+        }
+    }
+
     private func launchDelegationLocked(callID: String, prompt: String, kind: String) {
-        let req = DuplexHomeDelegationBridge.Request(callID: callID, prompt: prompt, kind: kind)
+        let req = DuplexHomeDelegationBridge.Request(
+            callID: callID,
+            prompt: prompt,
+            kind: kind,
+            clientLocation: clientLocation
+        )
         Task { @MainActor [weak self] in
             guard let self else { return }
             if self.bridge == nil {
@@ -1220,9 +1288,18 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private func dispatchWatchWeatherLocked(place: String) {
         let cleaned = place.trimmingCharacters(in: .whitespacesAndNewlines)
         let proposal = WeatherBlockProposal(place: cleaned.isEmpty ? nil : cleaned)
+        let deviceLocation = clientLocation
         Task { @MainActor in
+            let named = await deviceLocation?.named()
+            let devicePlace = named.map { loc in
+                WeatherCardResolver.KnownPlace(
+                    label: loc.label,
+                    coordinate: .init(latitude: loc.latitude, longitude: loc.longitude),
+                    note: WeatherCardResolver.deviceNote(loc.device)
+                )
+            }
             let context = WeatherCardResolver.Context(
-                device: nil,
+                device: devicePlace,
                 mac: WeatherCardResolver.macPlace(),
                 unit: WeatherCardResolver.preferredUnit
             )
@@ -1400,7 +1477,10 @@ final class DuplexVoiceGateway {
     /// Builds a bounded, strictly target-isolated seed (`"home"` vs `"familiar"`) from the target
     /// `ChatSession`'s recent messages (post-`freshStart`), recent voice turns for that same target,
     /// and Cantrip's core memory (`MEMORY.md` + `USER.md`) when memory is enabled and the target is not private.
-    func buildBrainSeed(for targetKind: String) -> (seed: DuplexVoiceBrainSeed, freshStartCount: Int) {
+    func buildBrainSeed(
+        for targetKind: String,
+        clientLocation: RemoteClientLocation? = nil
+    ) -> (seed: DuplexVoiceBrainSeed, freshStartCount: Int) {
         let normalizedKind = Self.normalizeTargetKind(targetKind)
         let targetSession = sessionProvider?(normalizedKind)
         let isPrivateTarget = (targetSession?.isPrivate == true)
@@ -1432,6 +1512,7 @@ final class DuplexVoiceGateway {
             delegationKind: normalizedKind,
             priorTurns: merged,
             locationLabel: locationLabelProvider?(),
+            clientLocation: isPrivateTarget ? nil : clientLocation,
             coreMemory: coreMemory
         )
         return (seed, freshStarts)

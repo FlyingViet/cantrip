@@ -3972,6 +3972,7 @@ final class RemoteControlServer {
                     "home": ["available": self.voiceTurns.home() != nil],
                     "internet": self.internetVoiceURL ?? NSNull(),
                     "surfaces": ["version": WatchSurface.currentVersion],
+                    "supportsClientLocation": true,
                     "tabs": [
                         "working": tabCounts.working,
                         "total": tabCounts.total,
@@ -4222,9 +4223,9 @@ final class RemoteControlServer {
             sendError(503, VoiceTurns.StartError.homeOff.localizedDescription, on: connection)
             return
         }
-        func start(_ text: String) {
+        func start(_ text: String, location: RemoteClientLocation?) {
             do {
-                let turn = try turns.start(text)
+                let turn = try turns.start(text, client: RemoteClientMessage(location: location))
                 sendJSON(["turn": turn.json], status: 202, on: connection)
             } catch VoiceTurns.StartError.empty {
                 sendError(422, VoiceTurns.StartError.empty.localizedDescription, on: connection)
@@ -4234,16 +4235,46 @@ final class RemoteControlServer {
         }
         let type = (request.headers["content-type"] ?? "").lowercased()
         if type.hasPrefix("application/json") {
-            guard let text = request.json?["text"] as? String else {
+            guard let json = request.json, let text = json["text"] as? String else {
                 sendError(400, "Send {\"text\": …} or an audio clip.", on: connection)
                 return
             }
-            start(text)
+            let location: RemoteClientLocation?
+            do {
+                if json["location"] != nil {
+                    location = try RemoteClientLocation.parse(json["location"])
+                } else {
+                    location = try RemoteClientLocation.parseHeader(request.headers[RemoteClientLocation.headerName])
+                }
+            } catch let error as RemoteClientLocation.Invalid {
+                sendError(400, error.localizedDescription, on: connection)
+                return
+            } catch {
+                sendError(400, RemoteClientLocation.Invalid().localizedDescription, on: connection)
+                return
+            }
+            if let location, location.label == nil {
+                Task { @MainActor in
+                    start(text, location: await location.named())
+                }
+            } else {
+                start(text, location: location)
+            }
             return
         }
         guard type.hasPrefix("audio/mp4") || type.hasPrefix("audio/m4a") || type.hasPrefix("audio/x-m4a")
                 || type.hasPrefix("audio/wav") || type.hasPrefix("audio/x-wav") else {
             sendError(415, "Send audio/mp4 (AAC), audio/wav, or JSON text.", on: connection)
+            return
+        }
+        let location: RemoteClientLocation?
+        do {
+            location = try RemoteClientLocation.parseHeader(request.headers[RemoteClientLocation.headerName])
+        } catch let error as RemoteClientLocation.Invalid {
+            sendError(400, error.localizedDescription, on: connection)
+            return
+        } catch {
+            sendError(400, RemoteClientLocation.Invalid().localizedDescription, on: connection)
             return
         }
         guard !request.body.isEmpty, request.body.count <= Self.maximumVoiceClipBytes else {
@@ -4263,7 +4294,11 @@ final class RemoteControlServer {
         Task { @MainActor in
             defer { try? FileManager.default.removeItem(at: clip) }
             do {
-                start(try await transcribe(clip, hints))
+                let transcript = try await transcribe(clip, hints)
+                let namedLocation = transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    ? location
+                    : await location?.named()
+                start(transcript, location: namedLocation)
             } catch {
                 self.sendError(500, error.localizedDescription, on: connection)
             }

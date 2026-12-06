@@ -167,7 +167,8 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
     static func sessionStartJSON(sessionID: String, codec: DuplexVoiceAudioPacket.Codec = .pcm16,
                                  sampleRate: Int = DuplexVoiceAudioPacket.defaultSampleRate,
                                  frameMs: Int = DuplexVoiceAudioPacket.defaultFrameMs,
-                                 systemHint: String? = nil) -> String {
+                                 systemHint: String? = nil,
+                                 location: [String: Any]? = nil) -> String {
         var obj: [String: Any] = [
             "type": "session.start",
             "sessionId": sessionID,
@@ -177,7 +178,20 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
             "frameMs": frameMs,
         ]
         if let systemHint, !systemHint.isEmpty { obj["systemHint"] = systemHint }
+        if let location, !location.isEmpty, JSONSerialization.isValidJSONObject(location) {
+            obj["location"] = location
+        }
         return encodeJSON(obj) ?? #"{"type":"session.start"}"#
+    }
+
+    static func clientLocationJSON(_ location: [String: Any]?) -> String {
+        var obj: [String: Any] = ["type": "client.location"]
+        if let location, !location.isEmpty, JSONSerialization.isValidJSONObject(location) {
+            obj["location"] = location
+        } else {
+            obj["location"] = NSNull()
+        }
+        return encodeJSON(obj) ?? #"{"type":"client.location","location":null}"#
     }
 
     static func bargeInJSON(epoch: Int) -> String {

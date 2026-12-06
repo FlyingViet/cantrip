@@ -125,8 +125,11 @@ struct WatchSetupView: View {
 
 struct WatchSettingsView: View {
     @ObservedObject var model: WatchVoiceModel
+    @ObservedObject private var locationSharing = WatchLocationSharing.shared
     @Environment(\.dismiss) private var dismiss
     @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.starryPlush.rawValue
+    @AppStorage(WatchLocationSharing.enabledKey) private var shareLocation = false
+    @AppStorage(WatchLocationSharing.preciseKey) private var preciseLocation = false
 
     var body: some View {
         List {
@@ -137,6 +140,25 @@ struct WatchSettingsView: View {
                     .tint(.cantripAccent)
             } footer: {
                 Text("To keep Pip frontmost up to 1 hr: Settings › General › Return to Clock › Cantrip › Custom › After 1 hour.")
+            }
+            Section {
+                Toggle("Share location", isOn: $shareLocation)
+                    .tint(.cantripAccent)
+                    .accessibilityIdentifier("watch.settings.location.share")
+                Toggle("Precise location", isOn: $preciseLocation)
+                    .tint(.cantripAccent)
+                    .disabled(!shareLocation)
+                    .accessibilityIdentifier("watch.settings.location.precise")
+                if shareLocation {
+                    Text(WatchLocationSharing.statusText(locationSharing.state))
+                        .font(.footnote)
+                        .foregroundStyle(locationSharing.state == .denied ? Color.orange : Color.secondary)
+                        .accessibilityIdentifier("watch.settings.location.status")
+                }
+            } header: {
+                Text("Location")
+            } footer: {
+                Text("Off by default. Sends your watch's location (rounded to about 1 km unless Precise is on) only to your paired Mac with voice requests.")
             }
             Section("Familiar Full-Duplex") {
                 HStack {
@@ -206,5 +228,8 @@ struct WatchSettingsView: View {
             }
         }
         .navigationTitle("Settings")
+        .onAppear { if shareLocation { locationSharing.settingsChanged() } }
+        .onChange(of: shareLocation) { _, _ in locationSharing.settingsChanged() }
+        .onChange(of: preciseLocation) { _, _ in locationSharing.settingsChanged() }
     }
 }
