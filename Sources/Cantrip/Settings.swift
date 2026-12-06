@@ -31,20 +31,8 @@ struct CouncilMember: Codable, Equatable, Identifiable {
 /// UserDefaults-backed settings.
 final class AppSettings: ObservableObject {
     static let shared = AppSettings()
-    private static let isXCTestHost: Bool = {
-        Bundle.main.bundleIdentifier == "com.apple.dt.xctest.tool"
-            && NSClassFromString("XCTestCase") != nil
-    }()
-    private let d: UserDefaults = {
-        if AppSettings.isXCTestHost {
-            let name = "cantrip-xctest-\(ProcessInfo.processInfo.processIdentifier)"
-            if let suite = UserDefaults(suiteName: name) {
-                suite.removePersistentDomain(forName: name)
-                return suite
-            }
-        }
-        return UserDefaults.standard
-    }()
+    private static let isXCTestHost: Bool = CantripPaths.isXCTestHost
+    private let d: UserDefaults = CantripPaths.defaults
     private let launchAtLoginBundlePathKey = "launchAtLoginBundlePath"
     @Published private(set) var launchAtLoginError: String?
     @Published private(set) var remoteControlError: String?

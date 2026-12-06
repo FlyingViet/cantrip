@@ -74,8 +74,20 @@ struct UpcomingStore {
     let url: URL
 
     static var standard: UpcomingStore {
-        UpcomingStore(url: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".cache/Cantrip/home/upcoming.json"))
+        let env = ProcessInfo.processInfo.environment
+        let isXCTest = (Bundle.main.bundleIdentifier == "com.apple.dt.xctest.tool"
+            || env["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.processName == "xctest"
+            || ProcessInfo.processInfo.processName == "swiftpm-testing-helper")
+            && NSClassFromString("XCTestCase") != nil
+        let base: URL
+        if isXCTest, env["CFFIXED_USER_HOME"] == nil {
+            base = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cantrip-xctest-home-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        } else {
+            base = FileManager.default.homeDirectoryForCurrentUser
+        }
+        return UpcomingStore(url: base.appendingPathComponent(".cache/Cantrip/home/upcoming.json"))
     }
 
     func load() -> UpcomingRecords {

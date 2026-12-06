@@ -6,7 +6,7 @@ import UniformTypeIdentifiers
 /// Optional artwork owned by this host, never bundled with the app or its public source.
 enum PrivateMascot {
     static var directory: URL {
-        FileManager.default.homeDirectoryForCurrentUser
+        (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
             .appendingPathComponent("Library/Application Support/Cantrip/PrivateMascot", isDirectory: true)
     }
 

@@ -7,8 +7,20 @@ enum Log {
     static let archiveCount = 3
 
     private static let url: URL = {
-        let dir = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Logs")
+        let env = ProcessInfo.processInfo.environment
+        let isXCTest = (Bundle.main.bundleIdentifier == "com.apple.dt.xctest.tool"
+            || env["XCTestConfigurationFilePath"] != nil
+            || ProcessInfo.processInfo.processName == "xctest"
+            || ProcessInfo.processInfo.processName == "swiftpm-testing-helper")
+            && NSClassFromString("XCTestCase") != nil
+        let base: URL
+        if isXCTest, env["CFFIXED_USER_HOME"] == nil {
+            base = FileManager.default.temporaryDirectory
+                .appendingPathComponent("cantrip-xctest-home-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
+        } else {
+            base = FileManager.default.homeDirectoryForCurrentUser
+        }
+        let dir = base.appendingPathComponent("Library/Logs")
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("Cantrip.log")
     }()

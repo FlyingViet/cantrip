@@ -102,7 +102,7 @@ final class SessionManager: ObservableObject {
                     .contentModificationDate) ?? .distantPast
                 return ma < mb
             }
-        if let saved = UserDefaults.standard.stringArray(forKey: Self.openIDsKey) {
+        if let saved = CantripPaths.defaults.stringArray(forKey: Self.openIDsKey) {
             // Restore exactly the tabs that were open, in tab order —
             // skipping any whose transcript has since been deleted.
             let onDisk = Set(files.map {
@@ -125,7 +125,7 @@ final class SessionManager: ObservableObject {
             }
         }
         if sessions.isEmpty { adopt(ChatSession()) }
-        if let activeID = UserDefaults.standard.string(forKey: Self.activeIDKey),
+        if let activeID = CantripPaths.defaults.string(forKey: Self.activeIDKey),
            let index = sessions.firstIndex(where: {
                $0.id.uuidString.caseInsensitiveCompare(activeID) == .orderedSame
            }) {
@@ -226,11 +226,11 @@ final class SessionManager: ObservableObject {
     /// Called after every tab mutation/selection, so a crash or force-quit
     /// still restores the right tabs.
     private func persistOpenSessions() {
-        UserDefaults.standard.set(sessions.map(\.id.uuidString),
+        CantripPaths.defaults.set(sessions.map(\.id.uuidString),
                                   forKey: Self.openIDsKey)
         let clamped = min(max(activeIndex, 0), sessions.count - 1)
         if sessions.indices.contains(clamped) {
-            UserDefaults.standard.set(sessions[clamped].id.uuidString,
+            CantripPaths.defaults.set(sessions[clamped].id.uuidString,
                                       forKey: Self.activeIDKey)
         }
     }

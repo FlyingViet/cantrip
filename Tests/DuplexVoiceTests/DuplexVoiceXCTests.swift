@@ -1199,6 +1199,9 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertEqual(sentSession?["id"] as? String, ChatSession.familiarID.uuidString)
         XCTAssertTrue(manager.familiarSession.queued.contains { $0.text == "Hello from Familiar" })
         XCTAssertEqual(manager.homeSession.queued.count, homeQueuedBefore)
+        for item in manager.familiarSession.queued {
+            _ = manager.familiarSession.removeQueued(id: item.id)
+        }
         manager.familiarSession.isStreaming = false
 
         // Familiar chats must never generate Cantrip Agent completion alerts or Mac notices,
@@ -1743,6 +1746,48 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("spotify-spotify_playback").lowercased(), "updating spotify…")
         XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("view"), "Checking your notes…")
         XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("bash"), "Checking Cantrip…")
+    }
+
+    func testXCTestHostIsolatesCacheLogsAndLiveFamiliarJournal() throws {
+        XCTAssertTrue(CantripPaths.isXCTestHost, "swift test must detect xctest host isolation")
+        let realHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let realCachePrefix = realHome + "/.cache/Cantrip"
+        let realLogsPrefix = realHome + "/Library/Logs"
+        let realAppSupportPrefix = realHome + "/Library/Application Support/Cantrip"
+
+        XCTAssertFalse(
+            CantripPaths.cache.standardizedFileURL.path.hasPrefix(realCachePrefix),
+            "CantripPaths.cache must never point to the live user cache during swift test: \(CantripPaths.cache.path)"
+        )
+        XCTAssertFalse(
+            RunJournal.defaultDirectory.standardizedFileURL.path.hasPrefix(realCachePrefix),
+            "RunJournal must never open live session journals during swift test: \(RunJournal.defaultDirectory.path)"
+        )
+        XCTAssertFalse(
+            SessionManager.chatsDir.standardizedFileURL.path.hasPrefix(realCachePrefix),
+            "SessionManager.chatsDir must stay isolated under swift test: \(SessionManager.chatsDir.path)"
+        )
+        XCTAssertFalse(
+            HomeSuggestions.shared.fileURL.standardizedFileURL.path.hasPrefix(realCachePrefix),
+            "HomeSuggestions must stay isolated under swift test: \(HomeSuggestions.shared.fileURL.path)"
+        )
+        XCTAssertFalse(
+            UpcomingStore.standard.url.standardizedFileURL.path.hasPrefix(realCachePrefix),
+            "UpcomingStore must stay isolated under swift test: \(UpcomingStore.standard.url.path)"
+        )
+        XCTAssertFalse(
+            Log.fileURL.standardizedFileURL.path.hasPrefix(realLogsPrefix),
+            "Log.fileURL must stay isolated under swift test: \(Log.fileURL.path)"
+        )
+        XCTAssertFalse(
+            MascotLibrary.defaultRootDirectory.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "MascotLibrary must stay isolated under swift test: \(MascotLibrary.defaultRootDirectory.path)"
+        )
+        XCTAssertFalse(
+            PrivateMascot.directory.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "PrivateMascot must stay isolated under swift test: \(PrivateMascot.directory.path)"
+        )
+        XCTAssertTrue(CantripPaths.defaults !== UserDefaults.standard, "xctest must use an isolated UserDefaults suite")
     }
 
     // MARK: - Helpers
