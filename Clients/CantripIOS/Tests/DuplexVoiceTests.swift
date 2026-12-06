@@ -680,4 +680,81 @@ final class DuplexVoiceTests: XCTestCase {
         XCTAssertFalse(controller.isMuted)
         XCTAssertFalse(engine.isAudioInterrupted)
     }
+
+    func testPlaybackBufferAccumulatorPreRollsCoalescesRePrimesOnUnderrunAndResetsOnBargeIn() throws {
+        func makeFrame(_ value: Float, sampleRate: Double = 24_000, frames: AVAudioFrameCount = 480) throws -> AVAudioPCMBuffer {
+            let format = try XCTUnwrap(AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: sampleRate, channels: 1, interleaved: false))
+            let buf = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+            buf.frameLength = frames
+            let ptr = try XCTUnwrap(buf.floatChannelData?[0])
+            for i in 0..<Int(frames) { ptr[i] = value }
+            return buf
+        }
+
+        var acc = DuplexPlaybackBufferAccumulator(preRollFrames: 4, coalesceFrames: 2)
+
+        // Cold start (queuedBuffers == 0): holds 3 frames, releases all 4 coalesced (1,920 samples = 80 ms) on frame 4.
+        XCTAssertNil(acc.append(try makeFrame(0.1), queuedBuffers: 0))
+        XCTAssertNil(acc.append(try makeFrame(0.2), queuedBuffers: 0))
+        XCTAssertNil(acc.append(try makeFrame(0.3), queuedBuffers: 0))
+        let first = try XCTUnwrap(acc.append(try makeFrame(0.4), queuedBuffers: 0))
+        XCTAssertEqual(first.frameLength, 4 * 480)
+        let firstData = try XCTUnwrap(first.floatChannelData?[0])
+        XCTAssertEqual(firstData[0], 0.1, accuracy: 1e-5)
+        XCTAssertEqual(firstData[480], 0.2, accuracy: 1e-5)
+        XCTAssertEqual(firstData[960], 0.3, accuracy: 1e-5)
+        XCTAssertEqual(firstData[1440], 0.4, accuracy: 1e-5)
+
+        // Steady-state playback (queuedBuffers > 0): coalesces 2 frames (960 samples = 40 ms) per release.
+        XCTAssertNil(acc.append(try makeFrame(0.5), queuedBuffers: 1))
+        let second = try XCTUnwrap(acc.append(try makeFrame(0.6), queuedBuffers: 1))
+        XCTAssertEqual(second.frameLength, 2 * 480)
+
+        // Trailing single frame flushes cleanly via drain() so sentence endings never clip.
+        XCTAssertNil(acc.append(try makeFrame(0.7), queuedBuffers: 1))
+        let tail = try XCTUnwrap(acc.drain())
+        XCTAssertEqual(tail.frameLength, 480)
+        XCTAssertTrue(acc.isEmpty)
+
+        // Mid-stream underrun (queuedBuffers drops back to 0) re-arms full 4-frame pre-roll instead of stuttering.
+        XCTAssertNil(acc.append(try makeFrame(0.1), queuedBuffers: 0))
+        XCTAssertNil(acc.append(try makeFrame(0.2), queuedBuffers: 0))
+        XCTAssertEqual(acc.pendingCount, 2)
+
+        // Instant barge-in reset drops all buffered frames immediately.
+        acc.reset()
+        XCTAssertTrue(acc.isEmpty)
+        XCTAssertNil(acc.drain())
+    }
+
+    func testPlaybackIngressGateDecodesOffMainActorThrottlesLevelAndHonorsBargeInSuppression() {
+        let gate = DuplexPlaybackIngressGate()
+        gate.reset(markActiveNow: true)
+
+        // Non-silent audio without explicit worker state flips to speaking and enqueues.
+        var samples = [Int16](repeating: 4_000, count: 480)
+        let speechPayload = Data(bytes: &samples, count: samples.count * 2)
+        let packet = DuplexVoiceAudioPacket(codec: .pcm16, sampleRate: 24_000, sequence: 1, payload: speechPayload).encode()
+
+        let decision = gate.evaluateIncomingAudio(packet)
+        if case .enqueue(let payload, let sr, let flip) = decision {
+            XCTAssertEqual(payload, speechPayload)
+            XCTAssertEqual(sr, 24_000)
+            XCTAssertTrue(flip)
+        } else {
+            XCTFail("Expected enqueue decision, got \(decision)")
+        }
+
+        // Barge-in suppression window drops stale in-flight audio packets cleanly.
+        let now = Date()
+        gate.setBargeInSuppression(until: now.addingTimeInterval(0.35))
+        XCTAssertEqual(gate.evaluateIncomingAudio(packet, now: now.addingTimeInterval(0.1)), .drop(clearPlaybackLevel: false))
+
+        // Playback level reporting throttles rapid 20 ms bursts to ~13 Hz (75 ms) while allowing immediate zero clears.
+        XCTAssertTrue(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: false, now: 100.00))
+        XCTAssertFalse(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: false, now: 100.02))
+        XCTAssertFalse(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: false, now: 100.06))
+        XCTAssertTrue(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: false, now: 100.08))
+        XCTAssertTrue(gate.shouldReportPlaybackLevel(interval: 0.075, forceZero: true, now: 100.09))
+    }
 }

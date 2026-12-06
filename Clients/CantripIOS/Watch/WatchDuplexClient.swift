@@ -356,12 +356,12 @@ final class WatchDuplexController: ObservableObject {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "watch-duplex")
     private let audioEngine: WatchDuplexAudioEngine
     private let audioTransport = WatchAudioSendTransport()
+    private let playbackIngress = DuplexPlaybackIngressGate()
     private let wsDelegate = WebSocketDiagnosticDelegate()
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var keepaliveTask: Task<Void, Never>?
-    private var lastInboundActivityAt: Date = .distantPast
     private var activeClient: CantripWatchClient?
     private var activeModelLabel: String = "Familiar Duplex"
     private var lastClientLocation: CantripWatchLocation?
@@ -410,7 +410,9 @@ final class WatchDuplexController: ObservableObject {
                 }
             }
         }
+        let ingress = playbackIngress
         audioEngine.onPlaybackLevel = { [weak self] rms in
+            guard ingress.shouldReportPlaybackLevel(interval: 0.075, forceZero: rms == 0) else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.mode.isLive else { return }
                 self.level = min(1, rms * 4)
@@ -612,16 +614,14 @@ final class WatchDuplexController: ObservableObject {
 
         mode = .live(model: activeModelLabel)
         assistantState = .listening
-        lastInboundActivityAt = Date()
+        playbackIngress.reset(markActiveNow: true)
 
         if let task = connectedTask {
             webSocket = task
             audioTransport.attach(task, observer: controlMessageSink)
             audioTransport.sendControlText(watchConnectedJSON)
             startKeepaliveLoop(for: task)
-            receiveTask = Task { [weak self] in
-                await self?.receiveLoop(task: task)
-            }
+            startDetachedReceiveLoop(for: task)
         } else if let sink = controlMessageSink {
             audioTransport.attachControlObserver(sink)
             audioTransport.sendControlText(watchConnectedJSON)
@@ -737,21 +737,21 @@ final class WatchDuplexController: ObservableObject {
                 let pingJSON = DuplexVoiceControlEvent.pingJSON()
                 self.audioTransport.sendControlText(pingJSON)
                 if let task, self.webSocket === task {
-                    let silentFor = Date().timeIntervalSince(self.lastInboundActivityAt)
+                    let silentFor = self.playbackIngress.secondsSinceLastInboundActivity()
                     if silentFor > staleThreshold {
                         Self.log.notice("watch duplex socket silent for \(Int(silentFor))s; forcing reconnect")
                         task.cancel(with: .goingAway, reason: nil)
                         return
                     }
                     task.sendPing { [weak self] error in
+                        if error == nil {
+                            self?.playbackIngress.markInboundActivity()
+                            return
+                        }
                         Task { @MainActor [weak self] in
-                            guard let self, self.webSocket === task else { return }
-                            if let error {
-                                Self.log.notice("watch duplex ping failed (\(Self.shortError(error), privacy: .public)); forcing reconnect")
-                                task.cancel(with: .goingAway, reason: nil)
-                            } else {
-                                self.lastInboundActivityAt = Date()
-                            }
+                            guard let self, self.webSocket === task, let error else { return }
+                            Self.log.notice("watch duplex ping failed (\(Self.shortError(error), privacy: .public)); forcing reconnect")
+                            task.cancel(with: .goingAway, reason: nil)
                         }
                     }
                 }
@@ -780,7 +780,9 @@ final class WatchDuplexController: ObservableObject {
         guard mode.isLive else { return }
         epoch += 1
         bargeInCount += 1
-        bargeInSuppressUntil = Date().addingTimeInterval(0.35)
+        let suppressUntil = Date().addingTimeInterval(0.35)
+        bargeInSuppressUntil = suppressUntil
+        playbackIngress.setBargeInSuppression(until: suppressUntil)
         assistantState = .listening
         audioEngine.isAssistantSpeaking = false
         audioEngine.flushPlayback()
@@ -807,6 +809,7 @@ final class WatchDuplexController: ObservableObject {
         routeDegraded = false
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
+        playbackIngress.reset()
         activeClient = nil
         level = 0
         isMuted = false
@@ -900,31 +903,61 @@ final class WatchDuplexController: ObservableObject {
         webSocket?.send(.string(json)) { _ in }
     }
 
-    private func receiveLoop(task: URLSessionWebSocketTask) async {
-        while !Task.isCancelled {
-            do {
-                let message = try await task.receive()
-                lastInboundActivityAt = Date()
-                switch message {
-                case .data(let data):
-                    handleIncomingAudio(data)
-                case .string(let text):
-                    if let event = DuplexVoiceControlEvent.parse(text) {
-                        handleControlEvent(event)
+    /// Receives WebSocket frames off `@MainActor` so binary TTS audio chunks enqueue straight
+    /// into `WatchDuplexAudioEngine` without waiting on Watch SwiftUI animations or redraws.
+    private func startDetachedReceiveLoop(for task: URLSessionWebSocketTask) {
+        receiveTask?.cancel()
+        let ingress = playbackIngress
+        let engine = audioEngine
+        let skipAudio = skipAudioEngineForTests
+        receiveTask = Task.detached(priority: .userInitiated) { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    let message = try await task.receive()
+                    ingress.markInboundActivity()
+                    switch message {
+                    case .data(let data):
+                        switch ingress.evaluateIncomingAudio(data) {
+                        case .enqueue(let payload, let sampleRate, let flipToSpeaking):
+                            if !skipAudio {
+                                engine.enqueuePlayback(pcm16Data: payload, sampleRate: sampleRate)
+                            }
+                            if flipToSpeaking {
+                                await MainActor.run { [weak self] in
+                                    guard let self, self.webSocket === task else { return }
+                                    self.assistantState = .speaking
+                                    self.audioEngine.isAssistantSpeaking = true
+                                }
+                            }
+                        case .drop:
+                            break
+                        }
+                    case .string(let text):
+                        if let event = DuplexVoiceControlEvent.parse(text) {
+                            await MainActor.run { [weak self] in
+                                guard let self, self.webSocket === task else { return }
+                                self.handleControlEvent(event)
+                            }
+                        }
+                    @unknown default:
+                        break
                     }
-                @unknown default:
-                    break
-                }
-            } catch {
-                guard !Task.isCancelled, mode.isLive, webSocket === task else { return }
-                let shortErr = Self.shortError(error)
-                Self.log.notice("watch duplex socket dropped (\(shortErr, privacy: .public)); attempting transparent reconnect")
-                if await attemptTransparentReconnect(afterError: shortErr) {
+                } catch {
+                    await MainActor.run { [weak self] in
+                        guard let self, !Task.isCancelled, self.mode.isLive, self.webSocket === task else { return }
+                        Task { @MainActor [weak self] in
+                            guard let self, self.mode.isLive, self.webSocket === task else { return }
+                            let shortErr = Self.shortError(error)
+                            Self.log.notice("watch duplex socket dropped (\(shortErr, privacy: .public)); attempting transparent reconnect")
+                            if await self.attemptTransparentReconnect(afterError: shortErr) {
+                                return
+                            }
+                            guard !Task.isCancelled, self.mode.isLive else { return }
+                            self.activateFallback("Familiar duplex dropped (\(shortErr))")
+                        }
+                    }
                     return
                 }
-                guard !Task.isCancelled, mode.isLive else { return }
-                activateFallback("Familiar duplex dropped (\(shortErr))")
-                return
             }
         }
     }
@@ -1000,13 +1033,11 @@ final class WatchDuplexController: ObservableObject {
             )
             if let task = newTask {
                 webSocket = task
-                lastInboundActivityAt = Date()
+                playbackIngress.reset(markActiveNow: true)
                 audioTransport.attach(task, observer: controlMessageSink)
                 audioTransport.sendControlText(reconnectedJSON)
                 startKeepaliveLoop(for: task)
-                receiveTask = Task { [weak self] in
-                    await self?.receiveLoop(task: task)
-                }
+                startDetachedReceiveLoop(for: task)
             } else if let sink = controlMessageSink {
                 audioTransport.attachControlObserver(sink)
                 audioTransport.sendControlText(reconnectedJSON)
@@ -1059,6 +1090,7 @@ final class WatchDuplexController: ObservableObject {
                 bargeInSuppressUntil = nil
                 assistantState = parsed
                 audioEngine.isAssistantSpeaking = (parsed == .speaking)
+                playbackIngress.setWorkerAssistantState(speaking: parsed == .speaking)
             }
         case .delegateRequest(let callID, let prompt, let ackSpoken):
             activeDelegation = ActiveDelegation(

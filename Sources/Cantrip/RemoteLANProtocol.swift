@@ -46,7 +46,9 @@ enum RemoteLANProtocol {
         for suite in cipherSuites {
             sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions, suite)
         }
-        return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        return NWParameters(tls: tls, tcp: tcpOptions)
     }
 
     static func tokenFingerprint(_ token: String) -> String {

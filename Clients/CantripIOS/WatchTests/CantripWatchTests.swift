@@ -1343,6 +1343,7 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         private var _startedStrategies: [WatchDuplexAudioEngine.CaptureStrategy] = []
         private var _captureCallback: ((AVAudioPCMBuffer) -> Void)?
         private var _playbackResetFlags: [Bool] = []
+        private var _scheduledPlaybackSamples: Int = 0
         private var _onInterruptionBegan: (() -> Void)?
         private var _onInterruptionEnded: ((Bool) -> Void)?
 
@@ -1363,6 +1364,10 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
 
         var playbackResetFlags: [Bool] {
             lock.lock(); defer { lock.unlock() }; return _playbackResetFlags
+        }
+
+        var scheduledPlaybackSamples: Int {
+            lock.lock(); defer { lock.unlock() }; return _scheduledPlaybackSamples
         }
 
         var startedStrategies: [WatchDuplexAudioEngine.CaptureStrategy] {
@@ -1471,6 +1476,7 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         func schedulePlayback(buffer: AVAudioPCMBuffer, resetPlayer: Bool, completion: @escaping () -> Void) {
             lock.lock()
             _playbackResetFlags.append(resetPlayer)
+            _scheduledPlaybackSamples += Int(buffer.frameLength)
             let hold = holdPlaybackCompletions
             if hold {
                 pendingPlaybackCompletions.append(completion)
@@ -2302,13 +2308,15 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         try await engine.start()
         defer { engine.stop() }
 
-        // Enqueue 40 consecutive 20 ms playback frames (800 ms, 2x the old 20-buffer ceiling) without reset.
+        // Enqueue 40 consecutive 20 ms playback frames (800 ms, 2x the old 20-buffer ceiling):
+        // pre-rolls 4 frames (80 ms) then coalesces 2 frames (40 ms) into 19 smooth chunks with 0 resets.
         let pcmFrame = Data(repeating: 0x10, count: DuplexVoiceAudioPacket.defaultPCM16FrameBytes)
         for _ in 0..<40 {
             engine.enqueuePlayback(pcm16Data: pcmFrame)
         }
-        try await Task.sleep(for: .milliseconds(80))
-        XCTAssertEqual(backend.playbackResetFlags.count, 40)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(backend.playbackResetFlags.count, 19, "Expected 1 pre-roll (4-frame) + 18 coalesced (2-frame) chunks")
+        XCTAssertEqual(backend.scheduledPlaybackSamples, 40 * 480, "All 40 frames (19,200 samples) must be scheduled without loss")
         XCTAssertTrue(
             backend.playbackResetFlags.allSatisfy { !$0 },
             "Multi-sentence playback buffer must not reset player mid-speech at 20–40 frames"

@@ -443,9 +443,12 @@ final class WatchDuplexAudioEngine {
 
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
-    /// 120 × 20 ms = 2.4 s ceiling so multi-sentence replies and cellular/Tailscale jitter never
-    /// prematurely reset AVAudioPlayerNode and clip mid-sentence speech.
+    /// 120 coalesced buffers (~4.8 s @ 40 ms chunks) so multi-sentence replies and Watch
+    /// Wi-Fi/LTE jitter never prematurely reset AVAudioPlayerNode and skip mid-sentence speech.
     private static let maxQueuedPlaybackBuffers = 120
+    private static let playbackPreRollFrames = 4   // 80 ms client jitter cushion on start/underrun
+    private static let playbackCoalesceFrames = 2  // 40 ms coalesced playback chunks (25 Hz vs 50 Hz)
+    private static let playbackTailFlushDelay: TimeInterval = 0.065
     private static let defaultWatchdogInterval: TimeInterval = 1.5
     /// watchOS revokes the TN3135 audio-session low-level networking grant ~34–36 s after
     /// `AVAudioSession.activate(options:completionHandler:)`, silently black-holing open
@@ -515,6 +518,11 @@ final class WatchDuplexAudioEngine {
         cooldownFrames: WatchDuplexAudioEngine.aecActiveBargeInCooldown
     )
     private var silenceWatchdog: DuplexCaptureSilenceWatchdog
+    private var playbackAccumulator = DuplexPlaybackBufferAccumulator(
+        preRollFrames: WatchDuplexAudioEngine.playbackPreRollFrames,
+        coalesceFrames: WatchDuplexAudioEngine.playbackCoalesceFrames
+    )
+    private var playbackTailFlushWorkItem: DispatchWorkItem?
     private var queuedPlaybackBuffers = 0
     private var segmentGeneration: Int = 0
     private var buffersInCurrentSegment: Int = 0
@@ -695,35 +703,60 @@ final class WatchDuplexAudioEngine {
         let level = DuplexPCMHelper.rms(ofPCM16: pcm16Data)
         onPlaybackLevel?(level)
         let rate = Double(incomingRate > 0 ? incomingRate : DuplexVoiceAudioPacket.defaultSampleRate)
-        guard let buffer = DuplexPCMResampler.playbackBuffer(
-            fromPCM16: pcm16Data,
-            sourceSampleRate: rate,
-            targetSampleRate: sampleRate
-        ) else { return }
         audioQueue.async { [weak self] in
             guard let self, self.isRunning, !self.isInterrupted else { return }
-            let resetPlayer = self.queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers
-            if resetPlayer {
-                self.queuedPlaybackBuffers = 0
-                self.emitTelemetry(
-                    event: "playback_overflow_reset",
-                    strategy: self.currentStrategy.rawValue,
-                    detail: "limit=\(Self.maxQueuedPlaybackBuffers)"
-                )
+            guard let frameBuffer = DuplexPCMResampler.playbackBuffer(
+                fromPCM16: pcm16Data,
+                sourceSampleRate: rate,
+                targetSampleRate: self.sampleRate
+            ) else { return }
+            if let ready = self.playbackAccumulator.append(frameBuffer, queuedBuffers: self.queuedPlaybackBuffers) {
+                self.schedulePlaybackBufferLocked(ready)
             }
-            self.queuedPlaybackBuffers += 1
-            self.backend.schedulePlayback(buffer: buffer, resetPlayer: resetPlayer) { [weak self] in
-                self?.audioQueue.async {
-                    guard let self else { return }
-                    self.queuedPlaybackBuffers = max(0, self.queuedPlaybackBuffers - 1)
-                }
+            self.schedulePlaybackTailFlushLocked()
+        }
+    }
+
+    private func schedulePlaybackBufferLocked(_ buffer: AVAudioPCMBuffer) {
+        let resetPlayer = queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers
+        if resetPlayer {
+            queuedPlaybackBuffers = 0
+            emitTelemetry(
+                event: "playback_overflow_reset",
+                strategy: currentStrategy.rawValue,
+                detail: "limit=\(Self.maxQueuedPlaybackBuffers)"
+            )
+        }
+        queuedPlaybackBuffers += 1
+        backend.schedulePlayback(buffer: buffer, resetPlayer: resetPlayer) { [weak self] in
+            self?.audioQueue.async {
+                guard let self else { return }
+                self.queuedPlaybackBuffers = max(0, self.queuedPlaybackBuffers - 1)
             }
         }
+    }
+
+    private func schedulePlaybackTailFlushLocked() {
+        playbackTailFlushWorkItem?.cancel()
+        playbackTailFlushWorkItem = nil
+        guard !playbackAccumulator.isEmpty else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning, !self.isInterrupted else { return }
+            self.playbackTailFlushWorkItem = nil
+            if let remaining = self.playbackAccumulator.drain() {
+                self.schedulePlaybackBufferLocked(remaining)
+            }
+        }
+        playbackTailFlushWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + Self.playbackTailFlushDelay, execute: item)
     }
 
     func flushPlayback() {
         audioQueue.async { [weak self] in
             guard let self, self.isRunning else { return }
+            self.playbackTailFlushWorkItem?.cancel()
+            self.playbackTailFlushWorkItem = nil
+            self.playbackAccumulator.reset()
             self.queuedPlaybackBuffers = 0
             self.backend.flushPlayback(resumeIfRunning: !self.isInterrupted)
             self.onPlaybackLevel?(0)
@@ -983,6 +1016,9 @@ final class WatchDuplexAudioEngine {
     }
 
     private func teardownEngineLocked() {
+        playbackTailFlushWorkItem?.cancel()
+        playbackTailFlushWorkItem = nil
+        playbackAccumulator.reset()
         backend.teardownGraph()
         pcmResampler.reset()
         captureAccumulator.removeAll(keepingCapacity: false)
@@ -1082,6 +1118,9 @@ final class WatchDuplexAudioEngine {
                     guard !alreadyInterrupted else { return }
                     self.watchdogWorkItem?.cancel()
                     self.recoveryWorkItem?.cancel()
+                    self.playbackTailFlushWorkItem?.cancel()
+                    self.playbackTailFlushWorkItem = nil
+                    self.playbackAccumulator.reset()
                     self.transitionTask?.cancel()
                     self.backend.pauseGraph()
                     self.emitTelemetry(event: "interrupted", strategy: self.currentStrategy.rawValue, detail: "began")

@@ -818,3 +818,181 @@ final class DuplexPCMResampler {
         return outBuffer
     }
 }
+
+/// Client-side jitter pre-roll and frame coalescer for streaming 20 ms Float32 mono playback buffers.
+/// - On cold start or after an underrun (`queuedBuffers == 0`), holds `preRollFrames` (e.g. 4 frames
+///   = 80 ms on Watch, 3 frames = 60 ms on iOS) before releasing audio so Wi-Fi/Tailscale/LTE jitter
+///   does not starve `AVAudioPlayerNode` into repeated skips.
+/// - While playback is active (`queuedBuffers > 0`), coalesces `coalesceFrames` (2 frames = 40 ms)
+///   into a single contiguous `AVAudioPCMBuffer`, halving `AVAudioPlayerNode` scheduling overhead.
+/// - Pairs with a short tail-flush timer so sentence endings never clip, and clears instantly on barge-in.
+struct DuplexPlaybackBufferAccumulator {
+    let preRollFrames: Int
+    let coalesceFrames: Int
+    private var pending: [AVAudioPCMBuffer] = []
+    private var primed: Bool = false
+
+    init(preRollFrames: Int = 4, coalesceFrames: Int = 2) {
+        self.preRollFrames = max(1, preRollFrames)
+        self.coalesceFrames = max(1, coalesceFrames)
+    }
+
+    var isEmpty: Bool { pending.isEmpty }
+    var pendingCount: Int { pending.count }
+
+    /// Appends one decoded playback frame and returns a contiguous buffer once the pre-roll
+    /// (cold start / post-underrun) or steady-state coalescing threshold is reached.
+    mutating func append(_ buffer: AVAudioPCMBuffer, queuedBuffers: Int) -> AVAudioPCMBuffer? {
+        if queuedBuffers == 0 {
+            primed = false
+        }
+        if let first = pending.first, abs(first.format.sampleRate - buffer.format.sampleRate) >= 1.0 {
+            let previous = drain()
+            pending.append(buffer)
+            primed = true
+            return previous
+        }
+        pending.append(buffer)
+        let needed = primed ? coalesceFrames : preRollFrames
+        guard pending.count >= needed else { return nil }
+        primed = true
+        return drain()
+    }
+
+    /// Combines any buffered frames into one contiguous Float32 mono buffer (for tail flush).
+    mutating func drain() -> AVAudioPCMBuffer? {
+        guard !pending.isEmpty else { return nil }
+        defer { pending.removeAll(keepingCapacity: true) }
+        if pending.count == 1 {
+            primed = true
+            return pending[0]
+        }
+        let format = pending[0].format
+        let totalFrames = pending.reduce(0) { $0 + Int($1.frameLength) }
+        guard totalFrames > 0,
+              let combined = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(totalFrames)),
+              let dst = combined.floatChannelData?[0] else {
+            return pending.last
+        }
+        var offset = 0
+        for chunk in pending {
+            let count = Int(chunk.frameLength)
+            if count > 0, let src = chunk.floatChannelData?[0] {
+                dst.advanced(by: offset).update(from: src, count: count)
+                offset += count
+            }
+        }
+        combined.frameLength = AVAudioFrameCount(offset)
+        primed = true
+        return combined
+    }
+
+    /// Discards all buffered frames immediately (on barge-in, flush, interruption, or stop).
+    mutating func reset() {
+        pending.removeAll(keepingCapacity: false)
+        primed = false
+    }
+}
+
+/// Lock-protected playback ingress gate shared by `WatchDuplexController` and `DuplexVoiceController`
+/// so incoming binary WebSocket audio frames decode and enqueue onto the audio engine completely off
+/// `@MainActor` (zero SwiftUI main-thread blocking) while keeping UI level updates throttled.
+final class DuplexPlaybackIngressGate: @unchecked Sendable {
+    enum AudioDecision: Equatable {
+        case enqueue(payload: Data, sampleRate: Int, flipToSpeaking: Bool)
+        case drop(clearPlaybackLevel: Bool)
+    }
+
+    private let lock = NSLock()
+    private var workerControlsAssistantState = false
+    private var isAssistantSpeaking = false
+    private var bargeInSuppressUntil: Date?
+    private var lastInboundActivityAt: Date = .distantPast
+    private var lastPlaybackLevelReportAt: CFAbsoluteTime = 0
+
+    func reset(markActiveNow: Bool = false) {
+        lock.lock()
+        workerControlsAssistantState = false
+        isAssistantSpeaking = false
+        bargeInSuppressUntil = nil
+        lastPlaybackLevelReportAt = 0
+        if markActiveNow {
+            lastInboundActivityAt = Date()
+        }
+        lock.unlock()
+    }
+
+    func markInboundActivity(now: Date = Date()) {
+        lock.lock()
+        lastInboundActivityAt = now
+        lock.unlock()
+    }
+
+    func secondsSinceLastInboundActivity(now: Date = Date()) -> TimeInterval {
+        lock.lock()
+        let last = lastInboundActivityAt
+        lock.unlock()
+        return now.timeIntervalSince(last)
+    }
+
+    func setBargeInSuppression(until date: Date?) {
+        lock.lock()
+        bargeInSuppressUntil = date
+        if date != nil {
+            isAssistantSpeaking = false
+        }
+        lock.unlock()
+    }
+
+    func setWorkerAssistantState(speaking: Bool) {
+        lock.lock()
+        workerControlsAssistantState = true
+        isAssistantSpeaking = speaking
+        bargeInSuppressUntil = nil
+        lock.unlock()
+    }
+
+    func shouldReportPlaybackLevel(
+        interval: CFAbsoluteTime = 0.075,
+        forceZero: Bool = false,
+        now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    ) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if forceZero || (now - lastPlaybackLevelReportAt) >= interval {
+            lastPlaybackLevelReportAt = now
+            return true
+        }
+        return false
+    }
+
+    func evaluateIncomingAudio(_ data: Data, now: Date = Date()) -> AudioDecision {
+        guard let packet = DuplexVoiceAudioPacket.decode(data),
+              packet.codec == .pcm16 else {
+            return .drop(clearPlaybackLevel: false)
+        }
+        let rms = DuplexPCMHelper.rms(ofPCM16: packet.payload)
+        lock.lock()
+        if let until = bargeInSuppressUntil {
+            if now < until {
+                lock.unlock()
+                return .drop(clearPlaybackLevel: false)
+            }
+            bargeInSuppressUntil = nil
+        }
+        var flipToSpeaking = false
+        if !workerControlsAssistantState,
+           rms >= DuplexPCMHelper.speechActivityRMSThreshold,
+           !isAssistantSpeaking {
+            isAssistantSpeaking = true
+            flipToSpeaking = true
+        }
+        let speaking = isAssistantSpeaking
+        lock.unlock()
+
+        if !speaking, rms < DuplexPCMHelper.idleSilenceRMSThreshold {
+            return .drop(clearPlaybackLevel: true)
+        }
+        return .enqueue(payload: packet.payload, sampleRate: packet.sampleRate, flipToSpeaking: flipToSpeaking)
+    }
+}

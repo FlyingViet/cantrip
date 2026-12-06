@@ -42,7 +42,10 @@ final class DuplexAudioEngine {
 
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
-    private static let maxQueuedPlaybackBuffers = 120 // ~2.4 s ceiling for multi-sentence / cellular jitter
+    private static let maxQueuedPlaybackBuffers = 120 // ~4.8 s @ 40 ms coalesced chunks for cellular/Tailscale jitter
+    private static let playbackPreRollFrames = 3      // 60 ms client jitter cushion on start/underrun
+    private static let playbackCoalesceFrames = 2     // 40 ms coalesced playback chunks
+    private static let playbackTailFlushDelay: TimeInterval = 0.065
     private static let watchdogInterval: TimeInterval = 1.8
     private static let recoveryDelays: [TimeInterval] = [0.15, 0.35, 0.75, 1.5]
     private static let interruptionProbeDelays: [TimeInterval] = [2.0, 4.0, 8.0]
@@ -71,6 +74,11 @@ final class DuplexAudioEngine {
     private var captureAccumulator = Data()
     private var bargeInDetector = DuplexBargeInDetector()
     private var silenceWatchdog = DuplexCaptureSilenceWatchdog()
+    private var playbackAccumulator = DuplexPlaybackBufferAccumulator(
+        preRollFrames: DuplexAudioEngine.playbackPreRollFrames,
+        coalesceFrames: DuplexAudioEngine.playbackCoalesceFrames
+    )
+    private var playbackTailFlushWorkItem: DispatchWorkItem?
     private var queuedPlaybackBuffers = 0
     private var watchdogWorkItem: DispatchWorkItem?
     private var recoveryWorkItem: DispatchWorkItem?
@@ -173,34 +181,61 @@ final class DuplexAudioEngine {
         let level = DuplexPCMHelper.rms(ofPCM16: pcm16Data)
         onPlaybackLevel?(level)
         let rate = Double(incomingRate > 0 ? incomingRate : DuplexVoiceAudioPacket.defaultSampleRate)
-        guard let buffer = DuplexPCMResampler.playbackBuffer(
-            fromPCM16: pcm16Data,
-            sourceSampleRate: rate,
-            targetSampleRate: sampleRate
-        ) else { return }
         audioQueue.async { [weak self] in
             guard let self, let engine = self.engine, engine.isRunning,
-                  let player = self.playerNode, self.isRunning, !self._isInterrupted else { return }
-            if self.queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers {
-                player.stop()
-                player.reset()
-                self.queuedPlaybackBuffers = 0
+                  self.playerNode != nil, self.isRunning, !self._isInterrupted else { return }
+            guard let frameBuffer = DuplexPCMResampler.playbackBuffer(
+                fromPCM16: pcm16Data,
+                sourceSampleRate: rate,
+                targetSampleRate: self.sampleRate
+            ) else { return }
+            if let ready = self.playbackAccumulator.append(frameBuffer, queuedBuffers: self.queuedPlaybackBuffers) {
+                self.schedulePlaybackBufferLocked(ready)
             }
-            if !player.isPlaying { player.play() }
-            self.queuedPlaybackBuffers += 1
-            player.scheduleBuffer(buffer) { [weak self] in
-                self?.audioQueue.async {
-                    guard let self else { return }
-                    self.queuedPlaybackBuffers = max(0, self.queuedPlaybackBuffers - 1)
-                }
+            self.schedulePlaybackTailFlushLocked()
+        }
+    }
+
+    private func schedulePlaybackBufferLocked(_ buffer: AVAudioPCMBuffer) {
+        guard let engine = self.engine, engine.isRunning,
+              let player = self.playerNode, self.isRunning, !self._isInterrupted else { return }
+        if queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers {
+            player.stop()
+            player.reset()
+            queuedPlaybackBuffers = 0
+        }
+        if !player.isPlaying { player.play() }
+        queuedPlaybackBuffers += 1
+        player.scheduleBuffer(buffer) { [weak self] in
+            self?.audioQueue.async {
+                guard let self else { return }
+                self.queuedPlaybackBuffers = max(0, self.queuedPlaybackBuffers - 1)
             }
         }
+    }
+
+    private func schedulePlaybackTailFlushLocked() {
+        playbackTailFlushWorkItem?.cancel()
+        playbackTailFlushWorkItem = nil
+        guard !playbackAccumulator.isEmpty else { return }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning, !self._isInterrupted else { return }
+            self.playbackTailFlushWorkItem = nil
+            if let remaining = self.playbackAccumulator.drain() {
+                self.schedulePlaybackBufferLocked(remaining)
+            }
+        }
+        playbackTailFlushWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + Self.playbackTailFlushDelay, execute: item)
     }
 
     /// Immediately cuts assistant playback on barge-in without stopping the audio engine or mic.
     func flushPlayback() {
         audioQueue.async { [weak self] in
             guard let self, let player = self.playerNode, self.isRunning else { return }
+            self.playbackTailFlushWorkItem?.cancel()
+            self.playbackTailFlushWorkItem = nil
+            self.playbackAccumulator.reset()
             player.stop()
             player.reset()
             self.queuedPlaybackBuffers = 0
@@ -411,6 +446,9 @@ final class DuplexAudioEngine {
     }
 
     private func teardownEngine() {
+        playbackTailFlushWorkItem?.cancel()
+        playbackTailFlushWorkItem = nil
+        playbackAccumulator.reset()
         engine?.inputNode.removeTap(onBus: 0)
         if let sink = sinkNode, let engine {
             engine.disconnectNodeInput(sink)

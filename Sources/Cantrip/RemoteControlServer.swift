@@ -151,7 +151,9 @@ final class RemoteControlServer {
     /// The loopback HTTP listener. Restarting on the same port (e.g. a new pairing token) can find
     /// the old socket still closing, so a port conflict is retried briefly before giving up.
     private func startHTTPListener(port: Int, attempt: Int = 0) throws {
-        let parameters = NWParameters.tcp
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcpOptions)
         parameters.requiredLocalEndpoint = .hostPort(
             host: NWEndpoint.Host("127.0.0.1"),
             port: NWEndpoint.Port(rawValue: UInt16(port))!
@@ -811,7 +813,9 @@ final class RemoteControlServer {
     /// publish. Nothing else is answered there, the pairing token included.
     func startVoiceListener(port: Int) throws {
         stopVoiceListener()
-        let parameters = NWParameters.tcp
+        let tcpOptions = NWProtocolTCP.Options()
+        tcpOptions.noDelay = true
+        let parameters = NWParameters(tls: nil, tcp: tcpOptions)
         parameters.requiredLocalEndpoint = .hostPort(host: NWEndpoint.Host("127.0.0.1"),
                                                      port: NWEndpoint.Port(rawValue: UInt16(port))!)
         let listener = try NWListener(using: parameters)

@@ -130,6 +130,7 @@ final class DuplexVoiceController: ObservableObject {
 
     private let audioEngine: DuplexAudioEngine
     private let audioTransport = AudioSendTransport()
+    private let playbackIngress = DuplexPlaybackIngressGate()
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
@@ -147,7 +148,7 @@ final class DuplexVoiceController: ObservableObject {
     init(audioEngine: DuplexAudioEngine = DuplexAudioEngine()) {
         self.audioEngine = audioEngine
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3_600
         self.wsSession = URLSession(configuration: config)
         wireAudioCallbacks()
@@ -173,7 +174,9 @@ final class DuplexVoiceController: ObservableObject {
                 }
             }
         }
+        let ingress = playbackIngress
         audioEngine.onPlaybackLevel = { [weak self] rms in
+            guard ingress.shouldReportPlaybackLevel(interval: 0.075, forceZero: rms == 0) else { return }
             Task { @MainActor [weak self] in
                 guard let self, self.mode.isLiveDuplex else { return }
                 self.playbackLevel = rms
@@ -344,10 +347,9 @@ final class DuplexVoiceController: ObservableObject {
 
         mode = .liveDuplex(model: status.model ?? "Local Studio Duplex")
         assistantState = .listening
+        playbackIngress.reset(markActiveNow: true)
         if let connectedTask {
-            receiveTask = Task { [weak self] in
-                await self?.receiveLoop(task: connectedTask)
-            }
+            startDetachedReceiveLoop(for: connectedTask)
         }
 
         if shouldSendLateLocation {
@@ -386,7 +388,9 @@ final class DuplexVoiceController: ObservableObject {
         guard mode.isLiveDuplex else { return }
         epoch += 1
         bargeInCount += 1
-        bargeInSuppressUntil = Date().addingTimeInterval(0.35)
+        let suppressUntil = Date().addingTimeInterval(0.35)
+        bargeInSuppressUntil = suppressUntil
+        playbackIngress.setBargeInSuppression(until: suppressUntil)
         assistantState = .listening
         playbackLevel = 0
         audioEngine.isAssistantSpeaking = false
@@ -419,6 +423,7 @@ final class DuplexVoiceController: ObservableObject {
         hardwareAECActive = false
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
+        playbackIngress.reset()
         micLevel = 0
         playbackLevel = 0
         capturedFrameCount = 0
@@ -500,24 +505,55 @@ final class DuplexVoiceController: ObservableObject {
         webSocket?.send(.string(json)) { _ in }
     }
 
-    private func receiveLoop(task: URLSessionWebSocketTask) async {
-        while !Task.isCancelled {
-            do {
-                let message = try await task.receive()
-                switch message {
-                case .data(let data):
-                    handleIncomingAudio(data)
-                case .string(let text):
-                    if let event = DuplexVoiceControlEvent.parse(text) {
-                        handleControlEvent(event)
+    private func startDetachedReceiveLoop(for task: URLSessionWebSocketTask) {
+        receiveTask?.cancel()
+        let ingress = playbackIngress
+        let engine = audioEngine
+        let skipAudio = skipAudioEngineForTests
+        receiveTask = Task.detached(priority: .userInitiated) { [weak self] in
+            while !Task.isCancelled {
+                do {
+                    let message = try await task.receive()
+                    ingress.markInboundActivity()
+                    switch message {
+                    case .data(let data):
+                        switch ingress.evaluateIncomingAudio(data) {
+                        case .enqueue(let payload, let sampleRate, let flipToSpeaking):
+                            if !skipAudio {
+                                engine.enqueuePlayback(pcm16Data: payload, sampleRate: sampleRate)
+                            }
+                            if flipToSpeaking {
+                                await MainActor.run { [weak self] in
+                                    guard let self, self.webSocket === task else { return }
+                                    self.assistantState = .speaking
+                                    self.audioEngine.isAssistantSpeaking = true
+                                }
+                            }
+                        case .drop(let clearPlaybackLevel):
+                            if clearPlaybackLevel, ingress.shouldReportPlaybackLevel(interval: 0.075, forceZero: true) {
+                                await MainActor.run { [weak self] in
+                                    guard let self, self.webSocket === task else { return }
+                                    self.playbackLevel = 0
+                                }
+                            }
+                        }
+                    case .string(let text):
+                        if let event = DuplexVoiceControlEvent.parse(text) {
+                            await MainActor.run { [weak self] in
+                                guard let self, self.webSocket === task else { return }
+                                self.handleControlEvent(event)
+                            }
+                        }
+                    @unknown default:
+                        break
                     }
-                @unknown default:
-                    break
+                } catch {
+                    await MainActor.run { [weak self] in
+                        guard let self, !Task.isCancelled, self.mode.isLiveDuplex, self.webSocket === task else { return }
+                        self.activateFallback("Studio duplex disconnected — switched to on-device voice.")
+                    }
+                    return
                 }
-            } catch {
-                guard !Task.isCancelled, mode.isLiveDuplex else { return }
-                activateFallback("Studio duplex disconnected — switched to on-device voice.")
-                return
             }
         }
     }
@@ -565,6 +601,7 @@ final class DuplexVoiceController: ObservableObject {
                 bargeInSuppressUntil = nil
                 assistantState = parsed
                 audioEngine.isAssistantSpeaking = (parsed == .speaking)
+                playbackIngress.setWorkerAssistantState(speaking: parsed == .speaking)
                 if parsed != .speaking { playbackLevel = 0 }
             }
         case .delegateRequest(let callID, let prompt, let ackSpoken):
