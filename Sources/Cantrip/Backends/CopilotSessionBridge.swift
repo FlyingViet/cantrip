@@ -462,7 +462,19 @@ enum CopilotSessionBridge {
       await new Promise(resolve => setTimeout(resolve, 300));
       if (!slashTurnSeen) idle = true;
     }
+    let hasSentTurn = false;
     async function deliver(command) {
+      if (command.kind === 'warm') {
+        if (!session && !runID) {
+          try {
+            await open(command.config, command.resumeSessionID);
+            emit({ kind: 'log', message: 'pre-warmed session ' + String(session?.sessionId || '').slice(0, 8) });
+          } catch (error) {
+            emit({ kind: 'log', message: 'warm-up skipped: ' + errorText(error) });
+          }
+        }
+        return;
+      }
       if (command.kind === 'start') {
         await pendingAbort;
         if (runID) throw new Error('A Copilot turn is already running.');
@@ -471,8 +483,9 @@ enum CopilotSessionBridge {
         resetBackgroundWait();
         sending++;
         try {
-          const fresh = !session;
-          const resumed = fresh ? await open(command.config, command.resumeSessionID) : false;
+          const openedNow = !session;
+          const resumed = openedNow ? await open(command.config, command.resumeSessionID) : false;
+          const fresh = !hasSentTurn;
           const runtimePID = typeof client?.cliProcess?.pid === 'number' ? client.cliProcess.pid : undefined;
           // Only what the user typed can be a command, never a prompt Cantrip added context to.
           const typed = typeof command.userMessage === 'string'
@@ -485,14 +498,16 @@ enum CopilotSessionBridge {
               idle = true;
               return;
             }
+            hasSentTurn = true;
             await runSlashCommand(slash, fresh && !resumed ? command.initialPrompt : command.carryPrompt ?? null,
               command.prompt);
             return;
           }
           // A resumed or reused session already holds the conversation: it gets only the turns
           // it missed (carryPrompt). A new one needs the recap.
+          hasSentTurn = true;
           const messageID = await session.send({
-            prompt: fresh && !resumed ? command.initialPrompt : command.carryPrompt ?? command.prompt,
+            prompt: fresh && !resumed ? (command.initialPrompt ?? command.prompt) : (command.carryPrompt ?? command.prompt),
             mode: 'enqueue'
           });
           emit({ kind: 'started', runID, messageID, sessionID: session.sessionId, resumed, runtimePID });

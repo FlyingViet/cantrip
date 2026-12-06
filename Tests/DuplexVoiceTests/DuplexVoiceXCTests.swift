@@ -1746,6 +1746,134 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("spotify-spotify_playback").lowercased(), "updating spotify…")
         XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("view"), "Checking your notes…")
         XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("bash"), "Checking Cantrip…")
+        XCTAssertEqual(DuplexVoiceRelaySession.spokenToolAck(for: "Checking your calendar…"), "Let me check your calendar.")
+        XCTAssertEqual(DuplexVoiceRelaySession.spokenToolAck(for: "Checking your smart home…"), "Let me check your smart home.")
+        XCTAssertEqual(DuplexVoiceRelaySession.spokenToolAck(for: "Looking that up…"), "One sec, let me take a look.")
+        XCTAssertTrue(prompt.contains("NEVER leave the user in long silence"))
+        XCTAssertTrue(prompt.contains("IMPORTANT LATENCY RULE"))
+    }
+
+    func testSlowToolAndThinkingEmitImmediateSpokenHoldAckWithoutPollutingHistory() async throws {
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedMemoryConfig = gateway.readMemoryConfig
+        let savedTiming = gateway.holdAckTiming
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
+        gateway.readMemoryConfig = { (false, "") }
+        gateway.holdAckTiming = .init(specificToolDelay: 0.04, genericToolDelay: 0.08, thinkingDelay: 0.14)
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedMemoryConfig
+            gateway.holdAckTiming = savedTiming
+        }
+
+        final class TimedVoiceMockBrain: DuplexVoiceBrain, @unchecked Sendable {
+            var modelLabel: String { "Copilot · timed-mock" }
+            func warmUp() {}
+            func respond(utterance: String, epoch: Int, onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
+                let current = utterance.components(separatedBy: "\nUser says: ").last ?? utterance
+                if current.contains("SLOW_TOOL") {
+                    DispatchQueue.global().async {
+                        onEvent(.toolActivity("Checking your calendar…"))
+                        Thread.sleep(forTimeInterval: 0.18)
+                        onEvent(.delta("Your drive home is about twenty minutes."))
+                        onEvent(.finished)
+                    }
+                } else if current.contains("SLOW_THINK") {
+                    DispatchQueue.global().async {
+                        Thread.sleep(forTimeInterval: 0.25)
+                        onEvent(.delta("Everything looks clear on your schedule."))
+                        onEvent(.finished)
+                    }
+                } else {
+                    DispatchQueue.global().async {
+                        onEvent(.delta("Hi there, ready when you are."))
+                        onEvent(.finished)
+                    }
+                }
+            }
+            func summarizeDelegation(prompt: String, ok: Bool, spoken: String, summary: String, epoch: Int,
+                                     onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
+                onEvent(.delta(spoken)); onEvent(.finished)
+            }
+            func abortCurrentTurn() {}
+            func stop() {}
+        }
+
+        let mockWorker = XCTLocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+        gateway.brainFactory = { _ in TimedVoiceMockBrain() }
+
+        let manager = SessionManager()
+        let token = "hold-ack-duplex-token-12345678901234"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(120))
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let ws = URLSession(configuration: .ephemeral).webSocketTask(with: wsReq)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+        try await ws.send(.string(#"{"type":"session.start","sessionId":"hold-ack-1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar Watch full-duplex voice assistant"}"#))
+        _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+        func ttsSpeaks() -> [(text: String, final: Bool)] {
+            mockWorker.receivedMessages().compactMap { raw in
+                guard let data = raw.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      (obj["type"] as? String) == "tts.speak",
+                      let text = obj["text"] as? String else { return nil }
+                return (text: text, final: (obj["final"] as? Bool) ?? false)
+            }
+        }
+
+        // 1. Slow tool turn: speaks "Let me check your calendar." (final: false) before the final answer,
+        //    and keeps the transient hold phrase out of the final assistant transcript.
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"SLOW_TOOL how long to get home?","epoch":0}"#))
+        let slowToolTranscript = try await receiveAssistantFinalText(ws, containing: "twenty minutes")
+        XCTAssertFalse(slowToolTranscript.contains("Let me check your calendar"), "Hold ack must not pollute final transcript")
+        let afterTool = ttsSpeaks()
+        let toolAckIdx = try XCTUnwrap(afterTool.firstIndex(where: { $0.text == "Let me check your calendar." && !$0.final }))
+        let toolAnsIdx = try XCTUnwrap(afterTool.firstIndex(where: { $0.text.contains("twenty minutes") && $0.final }))
+        XCTAssertLessThan(toolAckIdx, toolAnsIdx, "Spoken tool ack must precede the real answer")
+
+        // 2. Slow silent thinking (no tool event): speaks "One sec, let me take a look." before answer.
+        let countBeforeThink = afterTool.count
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"SLOW_THINK check my afternoon","epoch":0}"#))
+        _ = try await receiveAssistantFinalText(ws, containing: "clear on your schedule")
+        let thinkSpeaks = Array(ttsSpeaks().dropFirst(countBeforeThink))
+        XCTAssertTrue(thinkSpeaks.contains(where: { $0.text == "One sec, let me take a look." && !$0.final }))
+
+        // 3. Fast direct reply: cancels pending hold-ack timer and speaks ONLY the real answer.
+        let countBeforeFast = ttsSpeaks().count
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"Hello there","epoch":0}"#))
+        _ = try await receiveAssistantFinalText(ws, containing: "ready when you are")
+        try await Task.sleep(for: .milliseconds(180))
+        let fastSpeaks = Array(ttsSpeaks().dropFirst(countBeforeFast))
+        XCTAssertEqual(fastSpeaks.map(\.text), ["Hi there, ready when you are."])
+
+        try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
     }
 
     func testXCTestHostIsolatesCacheLogsAndLiveFamiliarJournal() throws {

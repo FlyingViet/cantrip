@@ -284,6 +284,25 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         )
     }
 
+    /// Pre-launches the Copilot bridge process and initializes its session + MCP servers ahead of
+    /// the first utterance (used by Full-Duplex Voice on `session.ready` to eliminate the ~3 s cold
+    /// runtime start penalty on turn 1).
+    func warmUp(workdir: String) {
+        guard !CantripPaths.isXCTestHost else { return }
+        let config = configuration(workdir: workdir)
+        let releaseDelay = idleRuntimeReleaseDelay ?? TimeInterval(settings.copilotIdleReleaseMinutes * 60)
+        queue.async { [weak self] in
+            guard let self, self.runID == nil, self.process?.isRunning != true else { return }
+            self.releaseDelay = releaseDelay
+            do {
+                try self.launch(config)
+                try self.write(["kind": "warm", "config": config.json])
+            } catch {
+                Log.write("copilot: warm-up skipped (\(error.localizedDescription))")
+            }
+        }
+    }
+
     func send(_ request: BackendRequest, workdir: String,
               onEvent: @escaping (BackendEvent) -> Void) {
         let config = configuration(workdir: workdir)
@@ -347,10 +366,12 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 // Used only if the session really continues; a new one gets initialPrompt instead.
                 command["carryPrompt"] = carried
             }
-            if newRuntime {
+            if newRuntime || agentSessionID == nil {
                 command["initialPrompt"] = ConversationContextBuilder.composePrompt(
                     currentPrompt: request.prompt, query: request.userMessage, turns: request.previousTurns
                 )
+            }
+            if newRuntime {
                 if let target = resumeTarget, target.config == config {
                     command["resumeSessionID"] = target.sessionID
                 }

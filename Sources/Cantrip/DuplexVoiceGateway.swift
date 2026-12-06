@@ -442,10 +442,42 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var upstreamAudioBytes: Int = 0
 
     // Dual-Brain Speech I/O orchestration state (queue-isolated)
+    struct HoldAckTiming: Equatable, Sendable {
+        var specificToolDelay: TimeInterval = 0.45
+        var genericToolDelay: TimeInterval = 0.85
+        var thinkingDelay: TimeInterval = 2.4
+
+        static let `default` = HoldAckTiming()
+    }
+
+    static func spokenToolAck(for label: String) -> String {
+        switch label.trimmingCharacters(in: .whitespacesAndNewlines) {
+        case "Checking Uber Eats…": return "One sec, checking Uber Eats."
+        case "Checking Uber…": return "One sec, checking Uber."
+        case "Checking your calendar…": return "Let me check your calendar."
+        case "Checking email…": return "Let me check your email."
+        case "Checking messages…": return "Let me check your messages."
+        case "Checking your contacts…": return "Let me check your contacts."
+        case "Checking finances…": return "Let me check your finances."
+        case "Checking your smart home…": return "Let me check your smart home."
+        case "Checking Spotify…": return "Let me check Spotify."
+        case "Updating Spotify…": return "On it, updating Spotify."
+        case "Checking flights…": return "Let me check flights."
+        case "Checking award flights…": return "Let me check award flights."
+        case "Checking Notion…": return "Let me check Notion."
+        case "Checking your notes…": return "Let me check your notes."
+        case "Checking Cantrip…": return "Let me check Cantrip."
+        case "Searching the web…": return "Let me take a quick look."
+        case "Searching documents…": return "Let me check your documents."
+        default: return "One sec, let me take a look."
+        }
+    }
+
     private let isWatchClient: Bool
     private let watchDeviceID: String?
     private let watchName: String?
     private let haLocationForwarder: HomeAssistantLocationForwarder
+    private let holdAckTiming: HoldAckTiming
     private var speechIOMode = false
     private var delegationKind: String
     private var clientLocation: RemoteClientLocation?
@@ -461,6 +493,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var activeTurnUserUtterance: String?
     private var activeTurnIsDelegationAnnouncement = false
     private var activeTurnDidDelegate = false
+    private var activeTurnSpokeAck = false
+    private var activeTurnAckWorkItem: DispatchWorkItem?
     private var activeTurnParser: DuplexVoiceStreamParser
     private var activeTurnTTSSeq = 0
     private var activeTurnToolOutputs: [(name: String, output: String)] = []
@@ -481,6 +515,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         watchDeviceID: String? = nil,
         watchName: String? = nil,
         haLocationForwarder: HomeAssistantLocationForwarder = .shared,
+        holdAckTiming: HoldAckTiming = .default,
         delegationExecutor: DuplexHomeDelegationBridge.Executor? = nil,
         brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)? = nil,
         onClosed: @escaping (UUID) -> Void
@@ -492,6 +527,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         self.watchDeviceID = watchDeviceID
         self.watchName = watchName
         self.haLocationForwarder = haLocationForwarder
+        self.holdAckTiming = holdAckTiming
         self.delegationKind = isWatchClient ? "watch" : "home"
         self.activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: isWatchClient ? .watch : .cantrip)
         self.delegationExecutor = delegationExecutor
@@ -858,12 +894,53 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         return Array((priorVoice + sessionTurns).suffix(DuplexVoiceConversationContext.maxDelegationContextTurns))
     }
 
+    private func cancelSpokenAckLocked() {
+        activeTurnAckWorkItem?.cancel()
+        activeTurnAckWorkItem = nil
+    }
+
+    private func scheduleSpokenAckLocked(text: String, delay: TimeInterval, token: UUID, epoch: Int) {
+        guard !closed, !activeTurnSpokeAck, activeTurnTTSSeq == 0,
+              !activeTurnIsDelegationAnnouncement, activeTurnToken == token, epoch == currentEpoch else {
+            return
+        }
+        cancelSpokenAckLocked()
+        let work = DispatchWorkItem { [weak self] in
+            self?.emitSpokenAckLocked(text: text, token: token, epoch: epoch)
+        }
+        activeTurnAckWorkItem = work
+        queue.asyncAfter(deadline: .now() + max(0, delay), execute: work)
+    }
+
+    private func emitSpokenAckLocked(text: String, token: UUID, epoch: Int) {
+        activeTurnAckWorkItem = nil
+        guard !closed, activeTurnToken == token, epoch == currentEpoch,
+              !activeTurnSpokeAck, activeTurnTTSSeq == 0,
+              !activeTurnIsDelegationAnnouncement,
+              activeTurnParser.visibleTranscript.isEmpty else {
+            return
+        }
+        activeTurnSpokeAck = true
+        activeTurnTTSSeq += 1
+        assistantSpeaking = true
+        sendUpstreamJSON([
+            "type": "tts.speak",
+            "text": text,
+            "epoch": epoch,
+            "seq": activeTurnTTSSeq,
+            "final": false,
+        ])
+        Log.write("duplex-voice: spoke hold ack [\(id.uuidString.prefix(8))] text=\(text)")
+    }
+
     private func abortBrainTurnLocked() {
+        cancelSpokenAckLocked()
         recordInterruptedTurnIfNeededLocked()
         activeTurnToken = nil
         activeTurnUserUtterance = nil
         activeTurnIsDelegationAnnouncement = false
         activeTurnDidDelegate = false
+        activeTurnSpokeAck = false
         brainBusy = false
         activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
         activeTurnTTSSeq = 0
@@ -897,10 +974,19 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         activeTurnUserUtterance = rawUtterance
         activeTurnIsDelegationAnnouncement = false
         activeTurnDidDelegate = false
+        activeTurnSpokeAck = false
         brainBusy = true
         activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
         activeTurnTTSSeq = 0
         activeTurnToolOutputs = []
+
+        // Guarantee the user never stares at silent "Thinking" for >2.4 s without a brief spoken ack.
+        scheduleSpokenAckLocked(
+            text: "One sec, let me take a look.",
+            delay: holdAckTiming.thinkingDelay,
+            token: token,
+            epoch: epoch
+        )
 
         brain.respond(utterance: contextualized, epoch: epoch) { [weak self] event in
             self?.queue.async {
@@ -971,6 +1057,15 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     "text": "*\(label)*",
                     "final": false,
                 ])
+                if !activeTurnSpokeAck, activeTurnTTSSeq == 0 {
+                    let isGeneric = label.trimmingCharacters(in: .whitespacesAndNewlines) == "Looking that up…"
+                    scheduleSpokenAckLocked(
+                        text: Self.spokenToolAck(for: label),
+                        delay: isGeneric ? holdAckTiming.genericToolDelay : holdAckTiming.specificToolDelay,
+                        token: token,
+                        epoch: epoch
+                    )
+                }
             }
         case .toolResult(let name, let output):
             if activeTurnToolOutputs.count < 16 {
@@ -979,6 +1074,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         case .delta(let chunk):
             let parsed = activeTurnParser.append(chunk)
             if !parsed.visibleTranscript.isEmpty {
+                cancelSpokenAckLocked()
                 sendClientJSON([
                     "type": "transcript.delta",
                     "role": "assistant",
@@ -987,6 +1083,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 ])
             }
             for sentence in parsed.sentences {
+                cancelSpokenAckLocked()
                 activeTurnTTSSeq += 1
                 assistantSpeaking = true
                 sendUpstreamJSON([
@@ -1014,6 +1111,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 )
             }
         case .finished:
+            cancelSpokenAckLocked()
             let parsed = activeTurnParser.finish()
             var emittedDelegation = false
             if allowDelegation {
@@ -1035,7 +1133,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             }
             var finalSentences = parsed.sentences
             var transcript = parsed.visibleTranscript
-            if finalSentences.isEmpty, activeTurnTTSSeq == 0 {
+            if finalSentences.isEmpty, (activeTurnTTSSeq == 0 || (activeTurnSpokeAck && transcript.isEmpty)) {
                 if emittedDelegation || activeTurnDidDelegate || !delegationPrompts.isEmpty {
                     let ack = "On it, I'm handing that off to Cantrip now."
                     finalSentences = [ack]
@@ -1103,22 +1201,27 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             activeTurnToken = nil
             activeTurnIsDelegationAnnouncement = false
             activeTurnDidDelegate = false
+            activeTurnSpokeAck = false
             brainBusy = false
             if !assistantSpeaking {
                 maybeAnnouncePendingDelegationLocked()
             }
         case .cancelled:
+            cancelSpokenAckLocked()
             activeTurnToken = nil
             activeTurnUserUtterance = nil
             activeTurnIsDelegationAnnouncement = false
             activeTurnDidDelegate = false
+            activeTurnSpokeAck = false
             brainBusy = false
         case .failed(let message):
+            cancelSpokenAckLocked()
             Log.write("duplex-voice: brain turn failed: \(message)")
             activeTurnToken = nil
             activeTurnUserUtterance = nil
             activeTurnIsDelegationAnnouncement = false
             activeTurnDidDelegate = false
+            activeTurnSpokeAck = false
             brainBusy = false
             let spoken = "Sorry, I hit a quick snag talking to Cantrip. Try saying that again."
             sendClientJSON([
@@ -1380,10 +1483,12 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         guard !closed else { return }
         closed = true
         Log.write("duplex-voice: closed session \(id.uuidString) (reason=\(reason), speechIO=\(speechIOMode), clientFrames=\(clientAudioFrames), upstreamFrames=\(upstreamAudioFrames), clientBytes=\(clientAudioBytes), upstreamBytes=\(upstreamAudioBytes))")
+        cancelSpokenAckLocked()
         activeTurnToken = nil
         activeTurnUserUtterance = nil
         activeTurnIsDelegationAnnouncement = false
         activeTurnDidDelegate = false
+        activeTurnSpokeAck = false
         brainBusy = false
         pendingAnnouncements.removeAll()
         brain?.stop()
@@ -1432,6 +1537,8 @@ final class DuplexVoiceGateway {
     var brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)?
     /// Optional Home Assistant GPS forwarder (tests replace to assert payload without network).
     var haLocationForwarder: HomeAssistantLocationForwarder = .shared
+    /// Delays before speaking an automatic hold acknowledgment during slow tool/thinking turns (tests may shorten).
+    var holdAckTiming: DuplexVoiceRelaySession.HoldAckTiming = .default
     /// Resolves an optional approximate city/region label when location sharing is enabled.
     var locationLabelProvider: (@MainActor () -> String?)? = {
         guard AppSettings.shared.shareLocation else { return nil }
@@ -1602,6 +1709,7 @@ final class DuplexVoiceGateway {
         sessionProvider = nil
         pendingInputsProvider = nil
         haLocationForwarder = .shared
+        holdAckTiming = .default
         DuplexVoiceHistoryStore.shared.resetForTests()
     }
 
@@ -1840,6 +1948,7 @@ final class DuplexVoiceGateway {
             watchDeviceID: watchDeviceID,
             watchName: watchName,
             haLocationForwarder: haLocationForwarder,
+            holdAckTiming: holdAckTiming,
             delegationExecutor: delegationExecutor,
             brainFactory: brainFactory,
             onClosed: { [weak self] closedID in

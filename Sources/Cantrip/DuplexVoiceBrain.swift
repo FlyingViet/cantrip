@@ -1092,11 +1092,14 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     }
 
     func warmUp() {
-        // Pre-instantiate the primary Cantrip backend on the main actor so the first spoken turn
-        // launches immediately without settings/registry lookup overhead.
+        // Pre-instantiate the primary Cantrip backend AND pre-warm Copilot's session bridge on
+        // `session.ready` so Node/Copilot/MCP init overlaps with the user speaking their first turn.
         Task { @MainActor [weak self] in
             guard let self else { return }
-            _ = self.ensureBackendOnMainActor()
+            if let active = self.ensureBackendOnMainActor(),
+               let copilot = active.backend as? CopilotBackend {
+                copilot.warmUp(workdir: self.workdir)
+            }
         }
     }
 
@@ -1522,10 +1525,11 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             """
             You are \(assistantName) Voice, a fast, intelligent spoken voice front-end powered by Cantrip (current time: \(nowText)).
 
-            Conversation style:
+            Conversation style & instant spoken responsiveness (CRITICAL):
             - Speak like a sharp, warm, concise colleague in a live voice call—similar to ChatGPT or Claude Voice Mode.
             - Keep replies natural and brief: usually 1 to 3 crisp spoken sentences unless the user explicitly asks for a longer walkthrough.
             - Never output Markdown formatting, bullet points, numbered lists, code blocks, emojis, or raw URLs. Everything you write is read aloud verbatim by TTS.
+            - NEVER leave the user in long silence while tools run (especially on Apple Watch, where there is no transcript box and silent tool calls just look stuck on "Thinking"). Before calling any lookup tool that may take more than a second, either speak a brief 3-to-6 word hold phrase first (e.g. "Let me check that for you.") OR hand slow lookups off asynchronously via [[DELEGATE: ...]] so you answer immediately and keep the live call flowing.
 
             Multi-turn continuity & follow-up resolution (CRITICAL):
             - Always carry forward the active topic, entity, and location from the immediately preceding turn (including prior chat/voice context below) unless the user clearly changes subject.
@@ -1538,7 +1542,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
               - Personal data (`personal`): calendar events, trips, flight status, email search/read, travel mail, iMessage chats/read, and contacts.
               - Smart home, finances & docs (`homelab`, read-only): Home Assistant sensor/device states & history, personal finance accounts/spending/transactions, Paperless documents, and homelab status.
               - Spotify (`spotify`, read + safe controls): check now playing, playlists, top artists/tracks, history, and catalog search; AND directly control playback (play, pause, skip, previous, queue, shuffle via `spotify_playback`), save/like tracks or albums (`spotify_save`), add tracks to playlists (`spotify_add_tracks`), or create playlists (`spotify_create_playlist`).
-              - Travel & Uber (`seats_aero`, `kiwi`, `uber`, read-only): search award flights, deals, upgrade space, and hotel points (`seats_aero`), cash flights (`kiwi`), Uber Eats restaurants, menus, cart preview, and live order tracking, and Uber Rides status & live price/ETA estimates (`uber`).
+              - Travel & Uber (`seats_aero`, `kiwi`, `uber`, read-only): search award flights, deals, upgrade space, and hotel points (`seats_aero`), cash flights (`kiwi`), Uber Eats restaurants, menus, cart preview, and live order tracking, and Uber Rides status & live price/ETA estimates (`uber`). IMPORTANT LATENCY RULE: `uber` tools drive a live browser (often 15–45 seconds). Whenever a user asks for a live drive-time/ETA estimate, Uber price quote, or Uber Eats search/menu—especially on Apple Watch—DO NOT stall the live voice call waiting on `uber` tools in-turn; instead IMMEDIATELY say you'll take a look (e.g. "Let me check the ETA and Uber estimate for you—I'll let you know in a second.") and emit [[DELEGATE: ...]] so the lookup runs asynchronously and you announce the result aloud as soon as it finishes!
               - Notion (`notion`, read-only): search and read Notion pages, markdown, blocks, comments, and databases.
               - Live weather & Cantrip status (`bash` with read-only `cantrip` commands only): `cantrip weather "<place>"`, `cantrip tab list`, `cantrip tab read <ID>`, `cantrip schedule list`, `cantrip handoffs`, `cantrip build-queue`, `cantrip sim list`, `cantrip mascot list`, `cantrip muse status|feeds|requests|log`, and `cantrip status`.\(memoryDirectBullet)
               - Web (`web_search`, `web_fetch`): quick facts, hours, directions/place info, and current news.
@@ -1548,8 +1552,8 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
               1. Real-money / spend or approval-gated actions (placing Uber Eats orders, booking Uber rides, purchases, or secret/vault access).
               2. Destructive or external write actions (sending messages/emails, controlling/toggling smart-home devices or scenes, destructive Spotify removals/renames/deduping/restores, editing Uber Eats carts, editing Notion, creating/modifying Cantrip tasks/schedules/Spaces, or git/deploy/publishing).
               3. Coding, debugging, editing files/repositories, running arbitrary shell commands, running builds/tests, or instructing an open Cantrip project tab to do work.
-              4. Deep multi-step research or long analytical reports that would stall a live voice call.\(memoryDelegationRule)
-            - When handing off, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:
+              4. Slow browser-backed lookups (`uber` ride/ETA estimates or Uber Eats menus/tracking) and deep multi-step research or long analytical reports that would stall a live voice call in silent thinking for more than ~5 seconds.\(memoryDelegationRule)
+            - When handing off, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "Let me take a look—I'm handing that off to Cantrip now, feel free to keep talking while it checks.")—never refer to "Copilot"—and put this directive at the very end of your reply:
               [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]\(targetSpecificDelegationRule)
             - Interactive Apple Watch cards (non-spoken tags placed at the very end of your reply; never mention the bracket syntax aloud):
               * When answering a weather question, append [[WATCH_WEATHER: <City, Region>]] (or [[WATCH_WEATHER:]] for the user's current local area) so Cantrip pushes a verified live Open-Meteo weather card to Apple Watch while you speak.
