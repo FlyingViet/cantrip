@@ -710,6 +710,138 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         }
     }
 
+    func testWatchDuplexTargetsDedicatedVisibleWatchVoiceTab() async throws {
+        // 1. Stream parser routes unprefixed [[DELEGATE: ...]] to `.watch` when defaultTarget == .watch,
+        // while still honoring explicit [[DELEGATE_CANTRIP: ...]] and [[DELEGATE_FAMILIAR: ...]].
+        var watchParser = DuplexVoiceStreamParser(defaultDelegationTarget: .watch)
+        let out1 = watchParser.append("On it. [[DELEGATE: Check the app build tab]] ")
+        let out2 = watchParser.append("[[DELEGATE_CANTRIP: Schedule a recurring morning check]]")
+        let tail = watchParser.finish()
+        let items = out1.delegationItems + out2.delegationItems + tail.delegationItems
+        XCTAssertEqual(items.count, 2)
+        XCTAssertEqual(items[0], .init(prompt: "Check the app build tab", target: .watch))
+        XCTAssertEqual(items[1], .init(prompt: "Schedule a recurring morning check", target: .cantrip))
+
+        // 2. Watch Voice tab is a visible, non-reserved tab with Cantrip tab-coordination guidance.
+        let manager = SessionManager()
+        let activeBefore = manager.active.id
+        let watchTab = manager.ensureWatchVoiceSession()
+        XCTAssertTrue(watchTab.isWatchVoice)
+        XCTAssertEqual(watchTab.id, ChatSession.watchVoiceID)
+        XCTAssertEqual(watchTab.title, "Watch Voice")
+        XCTAssertTrue(manager.sessions.contains(where: { $0.id == ChatSession.watchVoiceID }))
+        XCTAssertFalse(SessionManager.isCantripHomeReserved(ChatSession.watchVoiceID))
+        XCTAssertTrue(TabInsight.isReadable(watchTab))
+        XCTAssertEqual(manager.active.id, activeBefore, "Opening Watch Voice must not steal focus")
+        let notes = try XCTUnwrap(manager.tabContextNotes(for: watchTab))
+        XCTAssertTrue(notes.contains("Watch Voice"))
+        XCTAssertTrue(notes.contains("tab list") && notes.contains("tab ask"))
+
+        // 3. Seed isolation across Watch Voice vs Cantrip Home vs Familiar, plus Watch E2E delegation.
+        manager.homeSession.messages = [
+            ChatMessage(role: .user, text: "Main Cantrip Home topic"),
+            ChatMessage(role: .assistant, text: "Home main history reply."),
+        ]
+        manager.familiarSession.messages = [
+            ChatMessage(role: .user, text: "Familiar personal topic"),
+            ChatMessage(role: .assistant, text: "Familiar personal reply."),
+        ]
+        watchTab.messages = [
+            ChatMessage(role: .user, text: "Check my wrist timer"),
+            ChatMessage(role: .assistant, text: "Your 5-minute watch timer is running."),
+        ]
+
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedMemoryConfig = gateway.readMemoryConfig
+        let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
+        gateway.readMemoryConfig = { (false, "") }
+        AppSettings.shared.cantripHomeEnabled = true
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedMemoryConfig
+            AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
+        }
+
+        let mockWorker = XCTLocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let token = "watch-tab-duplex-token-1234567890123"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+
+        let delegatedKinds = XCTLockedBox<[String]>([])
+        gateway.delegationExecutor = { req, _ in
+            var k = delegatedKinds.get(); k.append(req.kind); delegatedKinds.set(k)
+            return DuplexHomeDelegationBridge.ResultPayload(
+                callID: req.callID,
+                ok: true,
+                spoken: "Checked the project tab from Watch Voice.",
+                summary: "Checked the project tab from Watch Voice.",
+                error: nil
+            )
+        }
+
+        let capturedSeeds = XCTLockedBox<[DuplexVoiceBrainSeed]>([])
+        gateway.brainFactory = { seed in
+            var list = capturedSeeds.get(); list.append(seed); capturedSeeds.set(list)
+            return XCTMemoryLoggingMockBrain()
+        }
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let ws = URLSession(configuration: .ephemeral).webSocketTask(with: wsReq)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+        // Even when systemHint contains both "Familiar" and "Watch" (WatchDuplexClient.familiarSystemHint),
+        // Watch duplex routes to the dedicated "watch" tab instead of Cantrip Home or Familiar.
+        try await ws.send(.string(#"{"type":"session.start","sessionId":"watch-tab-1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar Watch full-duplex voice assistant"}"#))
+        _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+        let seeds = capturedSeeds.get()
+        XCTAssertEqual(seeds.count, 1)
+        XCTAssertEqual(seeds[0].delegationKind, "watch")
+        XCTAssertTrue(seeds[0].priorTurns.contains(where: { $0.user.contains("wrist timer") }))
+        XCTAssertFalse(seeds[0].priorTurns.contains(where: { $0.user.contains("Main Cantrip Home") }))
+        XCTAssertFalse(seeds[0].priorTurns.contains(where: { $0.user.contains("Familiar personal") }))
+        let watchPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: seeds[0])
+        XCTAssertTrue(watchPrompt.contains("Watch Voice"))
+        XCTAssertTrue(watchPrompt.contains("DELEGATE_CANTRIP"))
+
+        // Trigger default [[DELEGATE: ...]] -> must route to "watch", never Cantrip Home!
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"DELEGATE_MEMORY ask the build tab for status","epoch":0}"#))
+        _ = try await receiveTextEvent(ws, matching: "delegate.result")
+        XCTAssertEqual(delegatedKinds.get(), ["watch"], "Watch duplex delegations must target the dedicated Watch Voice tab")
+        XCTAssertEqual(manager.homeSession.messages.count, 2, "Cantrip Home main history must remain untouched")
+
+        try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+    }
+
     func testFamiliarSessionIsSeparateFromCantripHomeAndServedOverHTTP() async throws {
         let manager = SessionManager()
         XCTAssertNotEqual(manager.familiarSession.id, manager.homeSession.id)

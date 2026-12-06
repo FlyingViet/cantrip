@@ -20,6 +20,7 @@ struct DuplexVoiceStreamParser: Sendable {
         enum Target: String, Equatable, Sendable {
             case cantrip = "home"
             case familiar = "familiar"
+            case watch = "watch"
         }
 
         let prompt: String
@@ -40,6 +41,7 @@ struct DuplexVoiceStreamParser: Sendable {
         case delegate
         case delegateCantrip
         case delegateFamiliar
+        case delegateWatch
         case watchWeather
         case watchSurface
     }
@@ -48,10 +50,17 @@ struct DuplexVoiceStreamParser: Sendable {
         ("[[DELEGATE:", .delegate),
         ("[[DELEGATE_CANTRIP:", .delegateCantrip),
         ("[[DELEGATE_FAMILIAR:", .delegateFamiliar),
+        ("[[DELEGATE_WATCH:", .delegateWatch),
         ("[[WATCH_WEATHER:", .watchWeather),
         ("[[WATCH_SURFACE:", .watchSurface),
     ]
     private static let closeMarker = "]]"
+
+    let defaultDelegationTarget: Delegation.Target
+
+    init(defaultDelegationTarget: Delegation.Target = .cantrip) {
+        self.defaultDelegationTarget = defaultDelegationTarget
+    }
 
     private var activeTag: TagKind?
     private var tagBuffer = ""
@@ -105,15 +114,19 @@ struct DuplexVoiceStreamParser: Sendable {
     private mutating func emitTag(_ tag: TagKind, payload: String, into out: inout Output) {
         switch tag {
         case .delegate:
-            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: nil) {
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: nil, defaultTarget: defaultDelegationTarget) {
                 out.delegationItems.append(parsed)
             }
         case .delegateCantrip:
-            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .cantrip) {
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .cantrip, defaultTarget: defaultDelegationTarget) {
                 out.delegationItems.append(parsed)
             }
         case .delegateFamiliar:
-            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .familiar) {
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .familiar, defaultTarget: defaultDelegationTarget) {
+                out.delegationItems.append(parsed)
+            }
+        case .delegateWatch:
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .watch, defaultTarget: defaultDelegationTarget) {
                 out.delegationItems.append(parsed)
             }
         case .watchWeather:
@@ -124,9 +137,14 @@ struct DuplexVoiceStreamParser: Sendable {
         }
     }
 
-    /// Parses an optional target prefix (`familiar | ...`, `cantrip | ...`, `home | ...`).
-    /// Unprefixed `[[DELEGATE: ...]]` always hands off to Cantrip (`.cantrip` -> Cantrip Home).
-    static func parseDelegationPayload(_ raw: String, forcedTarget: Delegation.Target?) -> Delegation? {
+    /// Parses an optional target prefix (`familiar | ...`, `watch | ...`, `cantrip | ...`, `home | ...`).
+    /// Unprefixed `[[DELEGATE: ...]]` routes to `defaultTarget` (`.cantrip` for Home/Familiar, `.watch`
+    /// for Apple Watch sessions so Watch turns stay in the dedicated Watch Voice tab).
+    static func parseDelegationPayload(
+        _ raw: String,
+        forcedTarget: Delegation.Target?,
+        defaultTarget: Delegation.Target = .cantrip
+    ) -> Delegation? {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if let forcedTarget {
@@ -141,12 +159,14 @@ struct DuplexVoiceStreamParser: Sendable {
                     return Delegation(prompt: rest, target: .cantrip)
                 case "familiar":
                     return Delegation(prompt: rest, target: .familiar)
+                case "watch", "watch voice":
+                    return Delegation(prompt: rest, target: .watch)
                 default:
                     break
                 }
             }
         }
-        return Delegation(prompt: trimmed, target: .cantrip)
+        return Delegation(prompt: trimmed, target: defaultTarget)
     }
 
     private mutating func consumeCharacter(_ ch: Character, into out: inout Output) {
@@ -419,7 +439,11 @@ final class DuplexVoiceHistoryStore: @unchecked Sendable {
     }
 
     private static func normalizedKey(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "familiar" ? "familiar" : "home"
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "familiar": return "familiar"
+        case "watch": return "watch"
+        default: return "home"
+        }
     }
 }
 
@@ -1419,16 +1443,22 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let formatter = DateFormatter()
         formatter.dateFormat = "EEEE, MMM d, yyyy h:mm a zzz"
         let nowText = formatter.string(from: Date())
+        let isWatch = seed.delegationKind == "watch"
         let isFamiliar = seed.delegationKind == "familiar"
-        let assistantName = isFamiliar ? "Familiar" : "Cantrip"
+        let assistantName = isWatch ? "Watch" : (isFamiliar ? "Familiar" : "Cantrip")
+        let delegationDestination = isWatch ? "the dedicated Watch Voice tab" : "Cantrip (Cantrip Home)"
         let coreMemory = seed.coreMemory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasCoreMemory = coreMemory.map { !$0.isEmpty } ?? false
         let memoryDelegationRule = hasCoreMemory
             ? "\n  4. Reading deeper Cantrip Memory notes (~/Cantrip Memory/*.md) or past session logs, or updating persistent memory (MEMORY.md, USER.md, or notes — e.g. \"remember this\", preferences, or procedures)."
             : ""
-        let familiarSpaceRule = isFamiliar
-            ? "\n- Every general task handoff, write action, coding/build/tab request, and explicit request to hand something off to Cantrip MUST use [[DELEGATE: ...]], which sends it directly to Cantrip Home. Only if the user specifically asks to keep a personal note or build a Space inside Familiar's own chat instead of Cantrip, use [[DELEGATE_FAMILIAR: <self-contained request>]]."
-            : ""
+        let targetSpecificDelegationRule: String = if isWatch {
+            "\n- Default handoffs via [[DELEGATE: ...]] run inside the dedicated Watch Voice tab (which has full access to Cantrip CLI, MCP tools, and open project tabs via `tab list`/`tab read`/`tab ask`) so Watch requests stay out of Cantrip Home's main history. Only use [[DELEGATE_CANTRIP: <self-contained request>]] when the user explicitly asks to send something directly to Cantrip Home, or [[DELEGATE_FAMILIAR: <self-contained request>]] when explicitly targeting Familiar chat."
+        } else if isFamiliar {
+            "\n- Every general task handoff, write action, coding/build/tab request, and explicit request to hand something off to Cantrip MUST use [[DELEGATE: ...]], which sends it directly to Cantrip Home. Only if the user specifically asks to keep a personal note or build a Space inside Familiar's own chat instead of Cantrip, use [[DELEGATE_FAMILIAR: <self-contained request>]]."
+        } else {
+            ""
+        }
 
         var sections: [String] = [
             """
@@ -1445,14 +1475,14 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             - Never jump to an unrelated tool (such as project briefings, finances, or indoor sensors) just because a generic word like "weekly" or "readout" appears when the active conversation is about weather, travel, or another topic.
             - For weather forecasts (daily or weekly), always look up the most recently discussed city/location and fetch concrete day-by-day highs, lows, and conditions (e.g. a 7-day daily forecast for that exact city) rather than falling back to an earlier location or generic monthly averages.
 
-            Direct fast tools vs. handing off tasks to Cantrip:
+            Direct fast tools vs. handing off tasks to \(delegationDestination):
             - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, Uber/Uber Eats lookups, and web search.
-            - Hand off to Cantrip (Cantrip Home) whenever the user asks for:
+            - Hand off to \(delegationDestination) whenever the user asks for:
               1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, Uber Eats cart edits or ordering, sending messages, scheduling tasks, git/deploy/publishing).
               2. Coding, debugging, reading/editing repositories, running commands, checking builds/CI, or handing work to any Cantrip project tab.
               3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
-            - When handing off to Cantrip, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:
-              [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]\(familiarSpaceRule)
+            - When handing off, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:
+              [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]\(targetSpecificDelegationRule)
             - Interactive Apple Watch cards (non-spoken tags placed at the very end of your reply; never mention the bracket syntax aloud):
               * When answering a weather question, append [[WATCH_WEATHER: <City, Region>]] (or [[WATCH_WEATHER:]] for the user's current local area) so Cantrip pushes a verified live Open-Meteo weather card to Apple Watch while you speak.
               * When a quick glanceable interactive card helps (such as KPI stats from a tool result, a list/schedule, a checklist, smart-home toggles/steppers, quick choices, or a countdown timer), append [[WATCH_SURFACE: {"title":"...","kind":"space","cite":{"tool":"<tool_name>"},"blocks":[...]}]] using only real numbers returned by your tool calls or spoken by the user—never invent figures.

@@ -3994,15 +3994,20 @@ final class RemoteControlServer {
                 return self.manager?.managedSession(id: ChatSession.cantripHomeID)
             }
             DuplexVoiceGateway.shared.sessionProvider = { [weak self] kind in
-                guard let self, AppSettings.shared.cantripHomeEnabled else { return nil }
+                guard let self else { return nil }
+                if kind == "watch" {
+                    return self.manager?.ensureWatchVoiceSession()
+                }
+                guard AppSettings.shared.cantripHomeEnabled else { return nil }
                 let targetID = kind == "familiar" ? ChatSession.familiarID : ChatSession.cantripHomeID
                 return self.manager?.managedSession(id: targetID)
             }
             DuplexVoiceGateway.shared.pendingInputsProvider = { [weak self] in
                 self?.collectWatchInputs() ?? []
             }
+            let isWatchClient = request.headers[DeviceSignature.deviceHeader] != nil
             do {
-                _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection)
+                _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection, isWatchClient: isWatchClient)
             } catch let error as CantripHomeError {
                 sendError(error.status, error.message, on: connection)
             } catch {

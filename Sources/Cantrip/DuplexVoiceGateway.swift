@@ -260,11 +260,18 @@ final class DuplexHomeDelegationBridge {
             return
         }
 
+        let targetDisplay: String
+        switch request.kind {
+        case "watch": targetDisplay = "Watch Voice"
+        case "familiar": targetDisplay = "Familiar"
+        default: targetDisplay = "Cantrip Home"
+        }
+
         emit([
             "type": "delegate.progress",
             "callId": trimmedCallID,
             "status": "queued",
-            "detail": "Sent to Cantrip Home…",
+            "detail": "Sent to \(targetDisplay)…",
         ])
 
         let normalized = Request(callID: trimmedCallID, prompt: trimmedPrompt, kind: request.kind)
@@ -297,15 +304,24 @@ final class DuplexHomeDelegationBridge {
         inFlight.removeAll()
     }
 
-    /// Runs the prompt through Cantrip Home or Familiar's `VoiceTurns` tracker without blocking audio.
+    /// Runs the prompt through Cantrip Home, Familiar, or the dedicated Watch Voice tab via
+    /// `VoiceTurns` without blocking audio.
     static func defaultHomeExecutor(
         _ request: Request,
         _ onProgress: @escaping @MainActor (String, String) -> Void
     ) async -> ResultPayload {
-        let targetName = request.kind == "familiar" ? "Familiar" : "Cantrip Home"
+        let targetName: String
+        switch request.kind {
+        case "watch": targetName = "Watch Voice"
+        case "familiar": targetName = "Familiar"
+        default: targetName = "Cantrip Home"
+        }
         let turns = VoiceTurns()
         turns.home = {
-            DuplexVoiceGateway.shared.sessionProvider?(request.kind) ?? VoiceTurns.shared.home()
+            if let provided = DuplexVoiceGateway.shared.sessionProvider?(request.kind) {
+                return provided
+            }
+            return request.kind == "home" ? VoiceTurns.shared.home() : nil
         }
         let turn: VoiceTurn
         do {
@@ -412,8 +428,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var upstreamAudioBytes: Int = 0
 
     // Dual-Brain Speech I/O orchestration state (queue-isolated)
+    private let isWatchClient: Bool
     private var speechIOMode = false
-    private var delegationKind = "home"
+    private var delegationKind: String
     private var targetFreshStartCount = 0
     private var seededPriorTurns: [DuplexVoiceTurn] = []
     private var sessionTurns: [DuplexVoiceTurn] = []
@@ -425,7 +442,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var activeTurnUserUtterance: String?
     private var activeTurnIsDelegationAnnouncement = false
     private var activeTurnDidDelegate = false
-    private var activeTurnParser = DuplexVoiceStreamParser()
+    private var activeTurnParser: DuplexVoiceStreamParser
     private var activeTurnTTSSeq = 0
     private var activeTurnToolOutputs: [(name: String, output: String)] = []
     private var activeToolBannerID: String?
@@ -433,10 +450,15 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var pendingAnnouncements: [PendingDelegationAnnouncement] = []
     private var watchSurfaceSubscriptionID: UUID?
 
+    private var defaultDelegationTarget: DuplexVoiceStreamParser.Delegation.Target {
+        delegationKind == "watch" ? .watch : .cantrip
+    }
+
     init(
         clientSocket: NWConnection,
         workerURL: URL,
         urlSession: URLSession,
+        isWatchClient: Bool = false,
         delegationExecutor: DuplexHomeDelegationBridge.Executor? = nil,
         brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)? = nil,
         onClosed: @escaping (UUID) -> Void
@@ -444,6 +466,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         self.clientSocket = clientSocket
         self.workerURL = workerURL
         self.urlSession = urlSession
+        self.isWatchClient = isWatchClient
+        self.delegationKind = isWatchClient ? "watch" : "home"
+        self.activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: isWatchClient ? .watch : .cantrip)
         self.delegationExecutor = delegationExecutor
         self.brainFactory = brainFactory
         self.onClosed = onClosed
@@ -550,12 +575,15 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             if let obj = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any],
                let type = obj["type"] as? String {
                 if type == "session.start" {
-                    if let hint = obj["systemHint"] as? String,
-                       hint.localizedCaseInsensitiveContains("familiar") {
+                    let hint = (obj["systemHint"] as? String) ?? ""
+                    if isWatchClient || hint.localizedCaseInsensitiveContains("watch") {
+                        delegationKind = "watch"
+                    } else if hint.localizedCaseInsensitiveContains("familiar") {
                         delegationKind = "familiar"
                     } else {
                         delegationKind = "home"
                     }
+                    activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
                 } else if type == "barge_in" {
                     let nextEpoch = (obj["epoch"] as? Int) ?? (currentEpoch + 1)
                     currentEpoch = max(currentEpoch + 1, nextEpoch)
@@ -790,7 +818,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         activeTurnIsDelegationAnnouncement = false
         activeTurnDidDelegate = false
         brainBusy = false
-        activeTurnParser = DuplexVoiceStreamParser()
+        activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
         activeTurnTTSSeq = 0
         activeTurnToolOutputs = []
         brain?.abortCurrentTurn()
@@ -819,7 +847,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         activeTurnIsDelegationAnnouncement = false
         activeTurnDidDelegate = false
         brainBusy = true
-        activeTurnParser = DuplexVoiceStreamParser()
+        activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
         activeTurnTTSSeq = 0
         activeTurnToolOutputs = []
 
@@ -854,7 +882,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         activeTurnIsDelegationAnnouncement = true
         activeTurnDidDelegate = false
         brainBusy = true
-        activeTurnParser = DuplexVoiceStreamParser()
+        activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: defaultDelegationTarget)
         activeTurnTTSSeq = 0
         sendClientJSON([
             "type": "assistant.state",
@@ -1064,7 +1092,19 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let callID = "voice-\(UUID().uuidString.prefix(8))"
-        let kind = targetKind == "familiar" ? "familiar" : "home"
+        let kind: String
+        let targetDisplay: String
+        switch targetKind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "watch":
+            kind = "watch"
+            targetDisplay = "Watch Voice"
+        case "familiar":
+            kind = "familiar"
+            targetDisplay = "Familiar"
+        default:
+            kind = "home"
+            targetDisplay = "Cantrip Home"
+        }
         delegationPrompts[callID] = trimmed
         let enrichedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
             prompt: trimmed,
@@ -1075,7 +1115,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             "callId": callID,
             "prompt": trimmed,
             "kind": kind,
-            "ackSpoken": "Working in \(kind == "familiar" ? "Familiar" : "Cantrip Home"): \(String(trimmed.prefix(80)))",
+            "ackSpoken": "Working in \(targetDisplay): \(String(trimmed.prefix(80)))",
         ])
         launchDelegationLocked(callID: callID, prompt: enrichedPrompt, kind: kind)
     }
@@ -1345,7 +1385,11 @@ final class DuplexVoiceGateway {
     var activeSessionCount: Int { activeSessions.count }
 
     private static func normalizeTargetKind(_ raw: String) -> String {
-        raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "familiar" ? "familiar" : "home"
+        switch raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() {
+        case "familiar": return "familiar"
+        case "watch": return "watch"
+        default: return "home"
+        }
     }
 
     private func isTargetPrivate(_ normalizedKind: String) -> Bool {
@@ -1403,7 +1447,12 @@ final class DuplexVoiceGateway {
         let normalizedKind = Self.normalizeTargetKind(targetKind)
         let memoryConfig = readMemoryConfig()
         guard memoryConfig.enabled, !isTargetPrivate(normalizedKind) else { return false }
-        let backendTag = normalizedKind == "familiar" ? "Cantrip Voice (Familiar)" : "Cantrip Voice (Home)"
+        let backendTag: String
+        switch normalizedKind {
+        case "watch": backendTag = "Cantrip Voice (Watch)"
+        case "familiar": backendTag = "Cantrip Voice (Familiar)"
+        default: backendTag = "Cantrip Voice (Home)"
+        }
         MemoryStore.logExchange(
             user: trimmedUser,
             assistant: trimmedAssistant,
@@ -1625,7 +1674,7 @@ final class DuplexVoiceGateway {
     }
 
     /// Validates upgrade request + worker config, detaches the socket, and starts the duplex relay.
-    func upgrade(request: HTTPRequest, connection: RemoteRequestConnection) throws -> UUID {
+    func upgrade(request: HTTPRequest, connection: RemoteRequestConnection, isWatchClient: Bool = false) throws -> UUID {
         let config = readConfig()
         guard config.enabled else {
             throw CantripHomeError(503, "Local duplex voice is turned off on this Mac.")
@@ -1649,6 +1698,7 @@ final class DuplexVoiceGateway {
             clientSocket: socket,
             workerURL: validated.webSocketURL,
             urlSession: relaySession,
+            isWatchClient: isWatchClient,
             delegationExecutor: delegationExecutor,
             brainFactory: brainFactory,
             onClosed: { [weak self] closedID in
@@ -1659,7 +1709,7 @@ final class DuplexVoiceGateway {
         )
         activeSessions[session.id] = session
         session.start(handshakeResponse: handshake)
-        Log.write("duplex-voice: upgraded session \(session.id.uuidString) -> \(validated.webSocketURL.absoluteString)")
+        Log.write("duplex-voice: upgraded session \(session.id.uuidString) (watch=\(isWatchClient)) -> \(validated.webSocketURL.absoluteString)")
         return session.id
     }
 }

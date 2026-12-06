@@ -2212,6 +2212,10 @@ extension ChatSession {
     /// Dedicated personal companion conversation for Familiar, separate from Cantrip Home.
     nonisolated static let familiarID =
         UUID(uuidString: "F4A11A70-5A2E-4C9B-8D31-FA11A7000001")!
+    /// Dedicated visible tab for Apple Watch full-duplex voice, separate from Cantrip Home's
+    /// main chat history while retaining full access to Cantrip CLI, MCPs, and project tabs.
+    nonisolated static let watchVoiceID =
+        UUID(uuidString: "9A1C4E80-7B3F-4D2A-9E15-AA7C40000001")!
     /// Hidden conversation that runs Home's scheduled tasks and automated incidents, so
     /// background work never adds turns to the Home chat.
     nonisolated static let cantripHomeBackgroundID =
@@ -2222,6 +2226,7 @@ extension ChatSession {
 
     var isCantripHome: Bool { id == Self.cantripHomeID }
     var isFamiliar: Bool { id == Self.familiarID }
+    var isWatchVoice: Bool { id == Self.watchVoiceID }
     /// True for attended personal-assistant chats (Cantrip Home or Familiar).
     var isAttendedHomeOrFamiliar: Bool { isCantripHome || isFamiliar }
     /// Home's background log or one of its hidden runs: both use the background protocol.

@@ -154,7 +154,11 @@ final class SessionManager: ObservableObject {
     /// tabs' status, replies to its `tab ask` questions and the tabs the message @mentions.
     /// Short lines; it reads more on demand.
     func tabContextNotes(for session: ChatSession, prompt: String = "") -> String? {
+        let watchNote: String? = session.isWatchVoice
+            ? "(This is the dedicated Watch Voice tab — separate from Cantrip Home's main history. You have full access to all MCP tools, Cantrip CLI commands, and open project tabs: list open tabs with `\(TabInsight.command) tab list`, inspect one read-only with `\(TabInsight.command) tab read <ID>`, or ask a tab with `\(TabInsight.command) tab ask <ID> \"question\"`. Keep replies concise and spoken-friendly when answering Watch voice requests.)"
+            : nil
         let parts = [
+            watchNote,
             session.isCantripHome ? nil : childTabs.contextNotes(for: session),
             tabAsks.notes(for: session.id),
             session.isCantripHome ? MuseRequests.shared.notes() : nil,
@@ -264,6 +268,21 @@ final class SessionManager: ObservableObject {
     private func adopt(_ session: ChatSession) {
         configure(session)
         sessions.append(session)
+    }
+
+    /// Ensures the dedicated visible "Watch Voice" tab (`ChatSession.watchVoiceID`) exists in the
+    /// open tab list without changing the user's currently selected tab.
+    @discardableResult
+    func ensureWatchVoiceSession() -> ChatSession {
+        if let existing = sessions.first(where: \.isWatchVoice) { return existing }
+        let selectedID = sessions.isEmpty ? nil : active.id
+        let session = ChatSession(id: ChatSession.watchVoiceID)
+        adopt(session)
+        if let selectedID, let index = sessions.firstIndex(where: { $0.id == selectedID }), index != activeIndex {
+            activeIndex = index
+        }
+        persistOpenSessions()
+        return session
     }
 
     /// Shows the Muse tab (`MuseTab`) while Muse is on; hides it, keeping its history, while off.

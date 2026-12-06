@@ -526,7 +526,7 @@ final class ChatSession: ObservableObject {
         if isCantripHome { return "Cantrip Home" }
         if isFamiliar { return "Familiar" }
         if isCantripHomeBackground { return "Cantrip Home background" }
-        return tabMetadata.customTitle ?? (isLocalPrivate ? "Private Local" : isMuseTab ? (MuseConnector.shared.settings().demo ? "Muse (demo)" : "Muse") : automaticTitle)
+        return tabMetadata.customTitle ?? (isLocalPrivate ? "Private Local" : isMuseTab ? (MuseConnector.shared.settings().demo ? "Muse (demo)" : "Muse") : isWatchVoice ? "Watch Voice" : automaticTitle)
     }
     /// Completion notifications name the background run, not its shared conversation.
     var notificationTitle: String {
