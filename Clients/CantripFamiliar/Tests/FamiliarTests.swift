@@ -141,26 +141,41 @@ final class FamiliarTests: XCTestCase {
 
     func testDuoLayoutMetricsAcrossPoses() {
         let regularPhone = ChatDisplayTraits()
-        XCTAssertTrue(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: regularPhone, horizontalSizeClass: .compact, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: regularPhone))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.isDuoDevice(traits: regularPhone, hingeStatus: .none, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: regularPhone, hingeStatus: .none, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: regularPhone, hingeStatus: .none, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: regularPhone, hingeStatus: .none, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: regularPhone, hingeStatus: .none, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: regularPhone, horizontalSizeClass: .compact, isPad: false))
 
-        let foldedDuo = ChatDisplayTraits(hasVerticalBar: true, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false)
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: foldedDuo, horizontalSizeClass: .compact, isPad: false))
-        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: foldedDuo))
+        // Folded Duo: vertical bar disabled (so hasVerticalBar may read false once disabled),
+        // horizontal top bar active, 84 pt right column hidden for full 466 pt width.
+        let foldedDuo = ChatDisplayTraits(hasVerticalBar: false, isLandscape: false, isFolded: true, allowsSidebarLayout: true, isHingeOpen: false)
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.isDuoDevice(traits: foldedDuo, hingeStatus: .closed, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: foldedDuo, hingeStatus: .closed, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: foldedDuo, hingeStatus: .closed, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: foldedDuo, hingeStatus: .closed, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: foldedDuo, hingeStatus: .closed, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: foldedDuo, horizontalSizeClass: .compact, isPad: false))
 
-        let unfoldedLandscape = ChatDisplayTraits(hasVerticalBar: true, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: unfoldedLandscape, horizontalSizeClass: .regular, isPad: false))
+        // Unfolded Duo landscape: horizontal top bar active, 84 pt right column hidden for full 951 pt width.
+        let unfoldedLandscape = ChatDisplayTraits(hasVerticalBar: false, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: unfoldedLandscape, hingeStatus: .open, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: unfoldedLandscape, hingeStatus: .open, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: unfoldedLandscape, hingeStatus: .open, horizontalSizeClass: .regular, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedLandscape, horizontalSizeClass: .regular, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 867))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 951))
 
+        // Unfolded Duo upright: horizontal top bar active, keeps native top iOS status bar (no side column to hide),
+        // no right app rail -> full 669 pt width (669 - 248 = 421 >= 400).
         let unfoldedUpright = ChatDisplayTraits(hasVerticalBar: false, isLandscape: false, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
-        XCTAssertTrue(unfoldedUpright.usesAppRail)
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: unfoldedUpright, hingeStatus: .open, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: unfoldedUpright, hingeStatus: .open, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedUpright, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 669))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 605))
 
-        // Cold-launching a remembered Duo upright before onHingeChange fires should still show the app rail.
+        // Cold-launching a remembered Duo upright before onHingeChange fires keeps horizontal top bar active.
         let coldUpright = FamiliarDuoLayoutMetrics.effectiveTraits(
             displayTraits: ChatDisplayTraits(),
             hingeStatus: .unknown,
@@ -168,8 +183,28 @@ final class FamiliarTests: XCTestCase {
             isPad: false
         )
         XCTAssertTrue(coldUpright.isUnfoldedDuo)
-        XCTAssertTrue(coldUpright.usesAppRail)
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: coldUpright, horizontalSizeClass: .compact, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: coldUpright, hingeStatus: .unknown, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: coldUpright, hingeStatus: .unknown, isPad: false))
+        XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: coldUpright, hingeStatus: .unknown, horizontalSizeClass: .compact, isPad: false))
+
+        // Status strip geometry: folded portrait avoids top-right camera cutout without adding height;
+        // unfolded landscape places a 24 pt strip cleanly across the top.
+        let camera = CGRect(x: 400, y: 29, width: 37, height: 37)
+        let foldedStrip = FamiliarDuoLayoutMetrics.statusStripRect(
+            screen: CGSize(width: 466, height: 678),
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 20, trailing: 0),
+            occlusions: [camera]
+        )
+        XCTAssertEqual(foldedStrip.addsTopHeight, 0)
+        XCTAssertLessThan(foldedStrip.rect.maxX, camera.minX)
+
+        let landscapeStrip = FamiliarDuoLayoutMetrics.statusStripRect(
+            screen: CGSize(width: 951, height: 669),
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0),
+            occlusions: []
+        )
+        XCTAssertEqual(landscapeStrip.addsTopHeight, FamiliarDuoLayoutMetrics.statusStripHeight)
+        XCTAssertEqual(landscapeStrip.rect.width, 951)
     }
 
     func testSpaceViewportResolutionAcrossDuoPostures() {

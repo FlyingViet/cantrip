@@ -6,6 +6,7 @@ struct FamiliarTodayView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.familiarUsesTopBar) private var usesTopBar
 
     @State private var quickSpaceText = ""
     @State private var openedNativeView: CantripHomeViewSummary?
@@ -28,8 +29,7 @@ struct FamiliarTodayView: View {
                 }
                 quickCreatorSection
             }
-            .frame(maxWidth: 860, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 28)
@@ -99,7 +99,7 @@ struct FamiliarTodayView: View {
             Spacer()
 
             HStack(spacing: 8) {
-                if !displayTraits.hasDuoBar {
+                if !usesTopBar {
                     Button {
                         store.showingVoiceMode = true
                     } label: {
@@ -133,7 +133,7 @@ struct FamiliarTodayView: View {
                 .accessibilityLabel("Scan for proactive suggestions")
                 .accessibilityIdentifier("today.scout")
 
-                if !displayTraits.hasDuoBar {
+                if !usesTopBar {
                     Button {
                         store.showingSettings = true
                     } label: {

@@ -9,11 +9,11 @@ A focused iPhone and iPhone Duo personal-agent companion for your paired Cantrip
 
 ## iPhone Duo Support
 
-Familiar adapts natively across every iPhone Duo posture (iOS 27.1/27.2 SDK):
-- **Folded:** Native vertical action bar (navigation drawer toggle, New Space, Proactive Scout, Settings) with a swipe-from-anywhere left drawer and no bottom tab bar.
-- **Unfolded landscape:** Native vertical action bar + toggleable persistent left sidebar beside the active tab, and full-width Spaces.
-- **Unfolded upright:** App-drawn right-edge action rail + overlay left sidebar (starts closed to keep full content width).
-- **Book & Tabletop:** Spaces receive live hinge division crease geometry via `cantrip.viewport` and `.duo-split`, plus automatic overflow protection and locked WebKit text sizing across fold transitions.
+Familiar adapts natively across every iPhone Duo posture (iOS 27.1/27.2 SDK) with **full-width main screens** and a single **horizontal top navigation & action bar** (no right vertical rail):
+- **Folded:** Disables the 84 pt right vertical column (`toolbarVerticalBehavior(.disabled)` + root status-column hiding with a compact top time/battery strip avoiding camera occlusions), giving full 466 pt width with the horizontal top bar (menu drawer toggle, `Chat` / `Today` / `Spaces`, Voice, New Space, Settings) and swipe-from-left-edge drawer.
+- **Unfolded landscape:** Full 951 pt width with the horizontal top bar, live connection status, and a toggleable left sidebar (closed by default for maximum width).
+- **Unfolded upright:** Drops the right app rail so the main screen expands to full 669 pt width below the native top status bar and horizontal top bar, with a toggleable sidebar.
+- **Spaces, Book & Tabletop:** Launching a Space opens full-width with top-left `< Back` and top-right horizontal Space actions (`Edit`, `Refresh`, `…`). Spaces receive live hinge division crease geometry via `cantrip.viewport` and `.duo-split`, plus automatic overflow protection and locked WebKit text sizing across fold transitions.
 
 ## Building
 

@@ -5,6 +5,7 @@ struct FamiliarSpacesView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.familiarUsesTopBar) private var usesTopBar
 
     @State private var searchText = ""
     @State private var openedNativeView: CantripHomeViewSummary?
@@ -70,8 +71,7 @@ struct FamiliarSpacesView: View {
                     }
                 }
             }
-            .frame(maxWidth: 960, alignment: .leading)
-            .frame(maxWidth: .infinity)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 16)
             .padding(.top, 12)
             .padding(.bottom, 28)
@@ -111,7 +111,7 @@ struct FamiliarSpacesView: View {
                 .font(.system(size: 28, weight: .bold, design: .rounded))
                 .foregroundStyle(.white)
             Spacer()
-            if !displayTraits.hasDuoBar {
+            if !usesTopBar {
                 Button {
                     store.showingNewSpaceSheet = true
                 } label: {

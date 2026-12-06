@@ -85,6 +85,7 @@ struct FamiliarChatView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
     @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.familiarUsesTopBar) private var usesTopBar
 
     @State private var draft = ""
     @State private var isSending = false
@@ -152,8 +153,10 @@ struct FamiliarChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            headerBar
-            Divider().overlay(Color.white.opacity(0.08))
+            if !usesTopBar {
+                headerBar
+                Divider().overlay(Color.white.opacity(0.08))
+            }
             if hasNoticeBanner {
                 noticeBanner
                 Divider().overlay(Color.white.opacity(0.08))
@@ -244,42 +247,40 @@ struct FamiliarChatView: View {
                     .disabled(isSending || remote.isMutating)
             }
 
-            if !displayTraits.hasDuoBar {
-                Button {
-                    store.showingVoiceMode = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .disabled(!remote.isConfigured)
-                .accessibilityLabel("Start live voice mode")
-                .accessibilityIdentifier("familiar.chat.voice")
-
-                Button {
-                    store.showingNewSpaceSheet = true
-                } label: {
-                    Image(systemName: "wand.and.stars")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .accessibilityLabel("Create a Space")
-
-                Button {
-                    store.showingSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(0.08), in: Circle())
-                }
-                .accessibilityLabel("Settings")
+            Button {
+                store.showingVoiceMode = true
+            } label: {
+                Image(systemName: "waveform")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
             }
+            .disabled(!remote.isConfigured)
+            .accessibilityLabel("Start live voice mode")
+            .accessibilityIdentifier("familiar.chat.voice")
+
+            Button {
+                store.showingNewSpaceSheet = true
+            } label: {
+                Image(systemName: "wand.and.stars")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .accessibilityLabel("Create a Space")
+
+            Button {
+                store.showingSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
+            }
+            .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 16)
         .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
@@ -337,7 +338,7 @@ struct FamiliarChatView: View {
             settleIfFollowingRequest: settleIfFollowingRequest,
             prependRevision: remote.historyPrependRevision,
             hasPrependAnchor: remote.historyPrependAnchor != nil,
-            maxContentWidth: 860,
+            maxContentWidth: nil,
             loadOlder: { remote.requestOlderMessages() }
         ) {
             if remote.selectedSession?.supportsPagedHistory == true {
@@ -409,6 +410,30 @@ struct FamiliarChatView: View {
 
     private var inputArea: some View {
         VStack(spacing: 8) {
+            if usesTopBar,
+               FamiliarChatPresentation.showsDeliveryPicker(
+                   session: remote.selectedSession,
+                   deliveryMode: deliveryMode
+               ) || !remote.isConnected {
+                HStack(spacing: 8) {
+                    Text(FamiliarChatPresentation.headerStatusSubtitle(
+                        session: remote.selectedSession,
+                        isConnected: remote.isConnected,
+                        serverName: remote.servers.selected?.name
+                    ))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    Spacer(minLength: 4)
+                    if FamiliarChatPresentation.showsDeliveryPicker(
+                        session: remote.selectedSession,
+                        deliveryMode: deliveryMode
+                    ) {
+                        CantripDeliveryPicker(deliveryMode: $deliveryMode, compact: true)
+                            .disabled(isSending || remote.isMutating)
+                    }
+                }
+            }
             if let session = remote.selectedSession,
                session.id == remote.selectedSessionID,
                session.queuedCount > 0 {
@@ -631,7 +656,7 @@ private struct FamiliarMessageRow: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
             .background(Color(red: 0.24, green: 0.34, blue: 0.62), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .frame(maxWidth: 540, alignment: .trailing)
+            .frame(maxWidth: 720, alignment: .trailing)
 
             if let privacy = message.privacy, privacy.isVisible {
                 CantripPrivacyBadgeView(badge: privacy)

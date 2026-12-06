@@ -158,7 +158,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
     var settleIfFollowingRequest = 0
     var prependRevision = 0
     var hasPrependAnchor = false
-    var maxContentWidth: CGFloat? = 860
+    var maxContentWidth: CGFloat? = nil
     var loadOlder: () -> Void = {}
     @ViewBuilder var content: () -> Content
 

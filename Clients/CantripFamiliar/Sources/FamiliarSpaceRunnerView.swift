@@ -16,6 +16,7 @@ struct FamiliarSpaceRunnerView: View {
 
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Environment(\.familiarHingeStatus) private var hingeStatus
+    @Environment(\.familiarUsesTopBar) private var usesTopBar
     @Environment(\.simulatedFamiliarFold) private var simulatedFold
 
     @State private var pendingAction: PendingSpaceAction?
@@ -163,63 +164,84 @@ struct FamiliarSpaceRunnerView: View {
 
             Spacer(minLength: 4)
 
-            if !displayTraits.hasDuoBar {
-                HStack(spacing: 6) {
-                    Button {
-                        editRequestText = ""
-                        showingEditSheet = true
-                    } label: {
-                        Image(systemName: "wand.and.stars")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .accessibilityLabel("Edit Space with Familiar")
-                    .accessibilityIdentifier("space.edit")
-
-                    Menu {
-                        Button {
-                            Task {
-                                isRefreshingData = true
-                                _ = await store.refreshActiveSpaceSources()
-                                isRefreshingData = false
-                            }
-                        } label: {
-                            Label("Refresh Data", systemImage: "arrow.clockwise")
-                        }
-
-                        Button {
-                            Task { await store.togglePinSpace(id: spaceID) }
-                        } label: {
-                            Label(
-                                summary?.pinned == true ? "Unpin from Today" : "Pin to Today",
-                                systemImage: summary?.pinned == true ? "pin.slash" : "pin"
-                            )
-                        }
-
-                        Divider()
-
-                        Button(role: .destructive) {
-                            showingDeleteConfirm = true
-                        } label: {
-                            Label("Delete Space", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.system(size: 15, weight: .semibold))
-                            .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .accessibilityLabel("Space options")
-                    .accessibilityIdentifier("space.menu")
+            HStack(spacing: 6) {
+                Button {
+                    editRequestText = ""
+                    showingEditSheet = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
                 }
+                .accessibilityLabel("Edit Space with Familiar")
+                .accessibilityIdentifier("space.edit")
+
+                Button {
+                    Task {
+                        isRefreshingData = true
+                        _ = await store.refreshActiveSpaceSources()
+                        isRefreshingData = false
+                    }
+                } label: {
+                    Group {
+                        if isRefreshingData {
+                            ProgressView().controlSize(.small).tint(.white)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.system(size: 15, weight: .semibold))
+                        }
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 34, height: 34)
+                    .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .disabled(isRefreshingData)
+                .accessibilityLabel("Refresh Space data")
+                .accessibilityIdentifier("space.refresh")
+
+                Menu {
+                    Button {
+                        Task {
+                            isRefreshingData = true
+                            _ = await store.refreshActiveSpaceSources()
+                            isRefreshingData = false
+                        }
+                    } label: {
+                        Label("Refresh Data", systemImage: "arrow.clockwise")
+                    }
+
+                    Button {
+                        Task { await store.togglePinSpace(id: spaceID) }
+                    } label: {
+                        Label(
+                            summary?.pinned == true ? "Unpin from Today" : "Pin to Today",
+                            systemImage: summary?.pinned == true ? "pin.slash" : "pin"
+                        )
+                    }
+
+                    Divider()
+
+                    Button(role: .destructive) {
+                        showingDeleteConfirm = true
+                    } label: {
+                        Label("Delete Space", systemImage: "trash")
+                    }
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Space options")
+                .accessibilityIdentifier("space.menu")
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
-        .background(Color(red: 0.07, green: 0.078, blue: 0.115))
+        .background(Color(red: 0.07, green: 0.078, blue: 0.115).ignoresSafeArea(edges: .top))
     }
 
     @ViewBuilder
@@ -228,10 +250,8 @@ struct FamiliarSpaceRunnerView: View {
             GeometryReader { geo in
                 let isPad = UIDevice.current.userInterfaceIdiom == .pad
                 let fold = FamiliarDivisionReader.activeFold(in: geo, simulated: simulatedFold)
-                // SwiftUI already insets top/leading/trailing (including the Duo's 84 pt vertical bar),
-                // so only the bottom home-indicator inset needs to be passed into the WebView's CSS padding.
                 let webSafeArea = EdgeInsets(top: 0, leading: 0, bottom: geo.safeAreaInsets.bottom, trailing: 0)
-                let viewport = FamiliarSpaceViewport.resolve(
+                var viewport = FamiliarSpaceViewport.resolve(
                     size: geo.size,
                     safeArea: webSafeArea,
                     traits: displayTraits,
@@ -239,9 +259,16 @@ struct FamiliarSpaceRunnerView: View {
                     foldRect: fold,
                     isPad: isPad
                 )
+                let resolvedViewport: FamiliarSpaceViewport = {
+                    if usesTopBar {
+                        viewport.hasVerticalBar = false
+                        viewport.usesAppRail = false
+                    }
+                    return viewport
+                }()
                 FamiliarSpaceWebView(
                     detail: detail,
-                    viewport: viewport,
+                    viewport: resolvedViewport,
                     bridge: bridgeEvents,
                     onStatePatch: { reqID, patch in
                         Task {

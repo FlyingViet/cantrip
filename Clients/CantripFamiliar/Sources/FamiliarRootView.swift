@@ -6,9 +6,10 @@ import UIKit
 /// Adaptive root shell for Familiar across iPhone, iPhone Duo (every pose), and iPad:
 /// - Unpaired: clean onboarding card to pair with a Cantrip Mac
 /// - Regular iPhone: 3-tab bottom bar (Chat first, Today, Spaces)
-/// - Folded iPhone Duo: native vertical action bar + slide-in left navigation drawer (no bottom bar)
-/// - Unfolded iPhone Duo: persistent toggleable sidebar (landscape) or overlay sidebar + app rail (upright)
-/// - Launching a Space opens it edge-to-edge with top-left Back and Duo rail Space actions
+/// - iPhone Duo (folded, unfolded landscape, unfolded upright): full-width main screen with no
+///   right vertical bar / app rail; navigation tabs and actions sit in one compact horizontal top
+///   row (`FamiliarTopBar`), while the left drawer / sidebar remains available for Pinned Spaces
+/// - Launching a Space opens it full-width with top-left Back and top-right Space actions
 struct FamiliarRootView: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
@@ -21,7 +22,7 @@ struct FamiliarRootView: View {
     @State private var hingeStatus: FamiliarHingeStatus = .none
     @State private var containerSize: CGSize = .zero
     @State private var showingDrawer = false
-    @AppStorage("familiar.duoSidebar.open") private var duoSidebarOpen = true
+    @AppStorage("familiar.duoSidebar.expanded") private var duoSidebarOpen = false
     @State private var overlaySidebarOpen = false
     @State private var showingSpaceEditSheet = false
     @State private var showingSpaceDeleteConfirm = false
@@ -43,6 +44,30 @@ struct FamiliarRootView: View {
         )
     }
 
+    private var isDuoDevice: Bool {
+        FamiliarDuoLayoutMetrics.isDuoDevice(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    private var usesTopHorizontalBar: Bool {
+        FamiliarDuoLayoutMetrics.usesTopHorizontalBar(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    private var hidesSystemSideColumn: Bool {
+        FamiliarDuoLayoutMetrics.hidesSystemSideColumn(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
     private var usesSidebarNavigation: Bool {
         FamiliarDuoLayoutMetrics.usesSidebarNavigation(
             traits: effectiveTraits,
@@ -52,31 +77,30 @@ struct FamiliarRootView: View {
     }
 
     private var usesDrawerNavigation: Bool {
-        FamiliarDuoLayoutMetrics.usesDrawerNavigation(traits: effectiveTraits)
+        FamiliarDuoLayoutMetrics.usesDrawerNavigation(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
     }
 
     private var showsBottomTabBar: Bool {
         FamiliarDuoLayoutMetrics.showsBottomTabBar(
             traits: effectiveTraits,
+            hingeStatus: hingeStatus,
             horizontalSizeClass: horizontalSizeClass,
             isPad: isPad
         )
     }
 
     private var sidebarOverlays: Bool {
-        let usableWidth = containerSize.width - (effectiveTraits.usesAppRail ? FamiliarDuoLayoutMetrics.appRailWidth : 0)
-        return !isPad && FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: usableWidth)
+        !isPad && FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: containerSize.width)
     }
 
     private var isSidebarCurrentlyOpen: Bool {
         guard usesSidebarNavigation, store.activeSpaceID == nil else { return false }
         if isPad { return true }
         return sidebarOverlays ? overlaySidebarOpen : duoSidebarOpen
-    }
-
-    private var activeSpaceSummary: CantripSpaceSummary? {
-        guard let id = store.activeSpaceID else { return nil }
-        return store.activeSpaceDetail?.space ?? store.spaces.first(where: { $0.id == id })
     }
 
     var body: some View {
@@ -106,8 +130,14 @@ struct FamiliarRootView: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+        .modifier(FamiliarDuoDisableVerticalBar(disabled: isDuoDevice))
+        .statusBarHidden(hidesSystemSideColumn)
+        .onChange(of: hidesSystemSideColumn, initial: true) { _, hidden in
+            FamiliarSystemBars.setStatusBarHidden(hidden)
+        }
         .environment(\.chatDisplayTraits, effectiveTraits)
         .environment(\.familiarHingeStatus, hingeStatus)
+        .environment(\.familiarUsesTopBar, usesTopHorizontalBar)
         .collectsCantripSwipeExemptions()
         .cantripSwipesCancelTaps()
         .animation(.easeInOut(duration: 0.2), value: store.activeSpaceID)
@@ -171,39 +201,84 @@ struct FamiliarRootView: View {
         remote.setVisibleTab(chatVisible ? CantripFamiliarIdentity.sessionID : nil)
     }
 
-    // MARK: - Paired Adaptive Shell (Single Identity Across Fold/Unfold)
+    // MARK: - Paired Adaptive Shell (Full-Width Horizontal Top Bar on Duo)
 
     private var pairedShell: some View {
-        HStack(spacing: 0) {
-            if isSidebarCurrentlyOpen && !sidebarOverlays {
-                FamiliarSidebarView(
-                    store: store,
-                    remote: remote,
-                    placement: isPad ? .iPad : .beside,
-                    showsFooterSettings: !effectiveTraits.hasDuoBar,
-                    onDismiss: {}
+        GeometryReader { geo in
+            let screen = CGSize(
+                width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
+                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
+            )
+            let occlusions = FamiliarDivisionReader.occlusions(in: geo)
+            let stripPlacement = hidesSystemSideColumn
+                ? FamiliarDuoLayoutMetrics.statusStripRect(
+                    screen: screen,
+                    safe: geo.safeAreaInsets,
+                    occlusions: occlusions
                 )
-                Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
-            }
+                : nil
 
-            NavigationStack {
-                centerContent
-                    .background {
-                        if effectiveTraits.placesActionsInVerticalBar {
-                            Color.clear
-                                .modifier(FamiliarDuoVerticalBar(items: duoBarItems))
-                                .id(duoBarLayout)
-                        }
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    if let stripPlacement, stripPlacement.addsTopHeight > 0 {
+                        Color(red: 0.07, green: 0.078, blue: 0.115)
+                            .frame(height: stripPlacement.addsTopHeight)
                     }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-            if effectiveTraits.usesAppRail {
-                FamiliarDuoAppRail(items: duoBarItems)
+                    HStack(spacing: 0) {
+                        if isSidebarCurrentlyOpen && !sidebarOverlays {
+                            FamiliarSidebarView(
+                                store: store,
+                                remote: remote,
+                                placement: isPad ? .iPad : .beside,
+                                showsFooterSettings: !usesTopHorizontalBar,
+                                onDismiss: {}
+                            )
+                            Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                        }
+
+                        VStack(spacing: 0) {
+                            if usesTopHorizontalBar && store.activeSpaceID == nil {
+                                FamiliarTopBar(
+                                    store: store,
+                                    remote: remote,
+                                    isUnfolded: effectiveTraits.isUnfoldedDuo,
+                                    isSidebarOpen: isSidebarCurrentlyOpen,
+                                    containerWidth: max(0, geo.size.width - (isSidebarCurrentlyOpen && !sidebarOverlays ? FamiliarDuoLayoutMetrics.sidebarWidth : 0)),
+                                    onToggleNavigation: toggleNavigationMenu
+                                )
+                            }
+
+                            centerContent
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if let stripPlacement {
+                    FamiliarStatusStrip()
+                        .frame(width: stripPlacement.rect.width, height: stripPlacement.rect.height)
+                        .offset(
+                            x: stripPlacement.rect.minX - geo.safeAreaInsets.leading,
+                            y: stripPlacement.rect.minY - geo.safeAreaInsets.top
+                        )
+                        .allowsHitTesting(false)
+                }
+            }
+            .background(alignment: .top) {
+                if usesTopHorizontalBar {
+                    Color(red: 0.07, green: 0.078, blue: 0.115)
+                        .frame(height: geo.safeAreaInsets.top)
+                        .offset(y: -geo.safeAreaInsets.top)
+                        .allowsHitTesting(false)
+                }
+            }
+            .onChange(of: geo.size, initial: true) { _, newSize in
+                containerSize = newSize
             }
         }
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
         .overlay(alignment: .leading) {
             overlaySidebar
         }
@@ -219,6 +294,20 @@ struct FamiliarRootView: View {
                 showsFooterSettings: false,
                 onDismiss: { showingDrawer = false }
             )
+        }
+    }
+
+    private func toggleNavigationMenu() {
+        if effectiveTraits.isUnfoldedDuo {
+            withAnimation(.snappy) {
+                if sidebarOverlays {
+                    overlaySidebarOpen.toggle()
+                } else {
+                    duoSidebarOpen.toggle()
+                }
+            }
+        } else {
+            showingDrawer.toggle()
         }
     }
 
@@ -286,7 +375,7 @@ struct FamiliarRootView: View {
                         store: store,
                         remote: remote,
                         placement: .drawer,
-                        showsFooterSettings: !effectiveTraits.hasDuoBar,
+                        showsFooterSettings: !usesTopHorizontalBar,
                         onDismiss: { withAnimation(.snappy) { overlaySidebarOpen = false } }
                     )
                     .frame(width: FamiliarDuoLayoutMetrics.sidebarWidth)
@@ -298,172 +387,6 @@ struct FamiliarRootView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .leading))
             }
         }
-    }
-
-    // MARK: - Duo Action Bar Items (Actions Only, Never Tabs)
-
-    private var duoBarLayout: FamiliarDuoBarLayout {
-        FamiliarDuoBarLayout(
-            toolbar: ChatToolbarLayout(traits: effectiveTraits),
-            isSpaceOpen: store.activeSpaceID != nil,
-            hasSecondary: true,
-            hasTertiary: true
-        )
-    }
-
-    private var duoBarItems: FamiliarDuoBarItems {
-        if let spaceID = store.activeSpaceID {
-            let summary = activeSpaceSummary
-            return FamiliarDuoBarItems(
-                leading: AnyView(
-                    Button {
-                        showingSpaceEditSheet = true
-                    } label: {
-                        Image(systemName: "wand.and.stars")
-                            .chatBarItemFrame()
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Edit Space with Familiar")
-                    .accessibilityIdentifier("familiar.duo.space.edit")
-                ),
-                secondary: AnyView(
-                    Button {
-                        Task { _ = await store.refreshActiveSpaceSources() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .chatBarItemFrame()
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Refresh Space data")
-                    .accessibilityIdentifier("familiar.duo.space.refresh")
-                ),
-                tertiary: AnyView(
-                    Button {
-                        Task { await store.togglePinSpace(id: spaceID) }
-                    } label: {
-                        Image(systemName: summary?.pinned == true ? "pin.slash" : "pin")
-                            .chatBarItemFrame()
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel(summary?.pinned == true ? "Unpin Space" : "Pin Space")
-                    .accessibilityIdentifier("familiar.duo.space.pin")
-                ),
-                trailing: AnyView(
-                    Menu {
-                        Button {
-                            showingSpaceEditSheet = true
-                        } label: {
-                            Label("Edit with Familiar", systemImage: "wand.and.stars")
-                        }
-                        Button {
-                            Task { _ = await store.refreshActiveSpaceSources() }
-                        } label: {
-                            Label("Refresh Data", systemImage: "arrow.clockwise")
-                        }
-                        Button {
-                            Task { await store.togglePinSpace(id: spaceID) }
-                        } label: {
-                            Label(
-                                summary?.pinned == true ? "Unpin from Today" : "Pin to Today",
-                                systemImage: summary?.pinned == true ? "pin.slash" : "pin"
-                            )
-                        }
-                        Divider()
-                        Button(role: .destructive) {
-                            showingSpaceDeleteConfirm = true
-                        } label: {
-                            Label("Delete Space", systemImage: "trash")
-                        }
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .chatBarItemFrame()
-                            .contentShape(Rectangle())
-                    }
-                    .accessibilityLabel("Space options")
-                    .accessibilityIdentifier("familiar.duo.space.menu")
-                )
-            )
-        }
-
-        let leadingAction: AnyView
-        if effectiveTraits.isUnfoldedDuo {
-            leadingAction = AnyView(
-                Button {
-                    withAnimation(.snappy) {
-                        if sidebarOverlays {
-                            overlaySidebarOpen.toggle()
-                        } else {
-                            duoSidebarOpen.toggle()
-                        }
-                    }
-                } label: {
-                    Image(systemName: "sidebar.left")
-                        .symbolVariant(isSidebarCurrentlyOpen ? .fill : .none)
-                        .chatBarItemFrame()
-                        .overlay(alignment: .topTrailing) {
-                            if !isSidebarCurrentlyOpen {
-                                FamiliarRailBadge(count: store.suggestions.count)
-                            }
-                        }
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(isSidebarCurrentlyOpen ? "Hide Navigation" : "Show Navigation")
-                .accessibilityIdentifier("familiar.duo.sidebar")
-            )
-        } else {
-            leadingAction = AnyView(
-                Button {
-                    showingDrawer.toggle()
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .chatBarItemFrame()
-                        .overlay(alignment: .topTrailing) {
-                            FamiliarRailBadge(count: store.suggestions.count)
-                        }
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel(showingDrawer ? "Close Navigation" : "Open Navigation")
-                .accessibilityIdentifier("familiar.duo.menu")
-            )
-        }
-
-        return FamiliarDuoBarItems(
-            leading: leadingAction,
-            secondary: AnyView(
-                Button {
-                    store.showingVoiceMode = true
-                } label: {
-                    Image(systemName: "waveform")
-                        .chatBarItemFrame()
-                        .contentShape(Rectangle())
-                }
-                .disabled(!remote.isConfigured)
-                .accessibilityLabel("Start live voice mode")
-                .accessibilityIdentifier("familiar.duo.voice")
-            ),
-            tertiary: AnyView(
-                Button {
-                    store.showingNewSpaceSheet = true
-                } label: {
-                    Image(systemName: "wand.and.stars")
-                        .chatBarItemFrame()
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Create a Space")
-                .accessibilityIdentifier("familiar.duo.newSpace")
-            ),
-            trailing: AnyView(
-                Button {
-                    store.showingSettings = true
-                } label: {
-                    Image(systemName: "gearshape")
-                        .chatBarItemFrame()
-                        .contentShape(Rectangle())
-                }
-                .accessibilityLabel("Settings")
-                .accessibilityIdentifier("familiar.duo.settings")
-            )
-        )
     }
 
     // MARK: - Unpaired Onboarding
