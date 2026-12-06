@@ -1,13 +1,30 @@
 import { describe, expect, it } from "vitest";
-import { usesBrowser } from "../src/gateway/ui/transcript/browserPreviewLogic";
+import {
+  isBrowserInactiveError,
+  latestBrowserActivityKey,
+  showsBrowserPreview,
+  usesBrowser,
+} from "../src/gateway/ui/transcript/browserPreviewLogic";
 
 describe("browser preview", () => {
-  it("shows the card only for replies with browser tool calls", () => {
+  it("shows the card only while streaming replies with browser tool calls", () => {
     expect(usesBrowser([{ browser: true }])).toBe(true);
     expect(usesBrowser([{}, { browser: true }])).toBe(true);
     expect(usesBrowser([{}, { browser: false }])).toBe(false);
     expect(usesBrowser([])).toBe(false);
     expect(usesBrowser(undefined)).toBe(false);
+
+    expect(showsBrowserPreview([{ browser: true }], true)).toBe(true);
+    expect(showsBrowserPreview([{ browser: true }], false)).toBe(false);
+    expect(showsBrowserPreview([{ browser: false }], true)).toBe(false);
+  });
+
+  it("tracks the latest browser activity key and detects 404 idle errors", () => {
+    expect(latestBrowserActivityKey([{ id: "b1", browser: true }, { id: "s1" }, { id: "b2", browser: true }])).toBe("b2");
+    expect(latestBrowserActivityKey([{ id: "s1" }])).toBe("");
+    expect(isBrowserInactiveError({ status: 404 })).toBe(true);
+    expect(isBrowserInactiveError({ status: 403 })).toBe(false);
+    expect(isBrowserInactiveError(new Error("timeout"))).toBe(false);
   });
 });
 

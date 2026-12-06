@@ -506,14 +506,15 @@ final class FamiliarTests: XCTestCase {
         )
         let messages = [userMessage, olderBrowserReply, liveReply]
 
-        // Only the newest assistant reply is live while streaming; older browser cards stay static.
+        // Only the newest streaming assistant reply shows live browser previews; finished replies hide them.
         XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(userMessage, in: messages, isStreaming: true))
         XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(olderBrowserReply, in: messages, isStreaming: true))
         XCTAssertTrue(FamiliarChatPresentation.isLiveMessage(liveReply, in: messages, isStreaming: true))
         XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(liveReply, in: messages, isStreaming: false))
 
-        XCTAssertTrue(FamiliarChatPresentation.showsBrowserPreview(for: olderBrowserReply))
-        XCTAssertFalse(FamiliarChatPresentation.showsBrowserPreview(for: liveReply))
+        XCTAssertFalse(FamiliarChatPresentation.showsBrowserPreview(for: olderBrowserReply, isLive: false))
+        XCTAssertTrue(FamiliarChatPresentation.showsBrowserPreview(for: olderBrowserReply, isLive: true))
+        XCTAssertFalse(FamiliarChatPresentation.showsBrowserPreview(for: liveReply, isLive: true))
         XCTAssertTrue(FamiliarChatPresentation.showsThinkingIndicator(for: liveReply, isLive: true))
         XCTAssertFalse(FamiliarChatPresentation.showsThinkingIndicator(for: olderBrowserReply, isLive: true))
 

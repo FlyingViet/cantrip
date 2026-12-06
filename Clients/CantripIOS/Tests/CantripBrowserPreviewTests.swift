@@ -35,4 +35,32 @@ final class CantripBrowserPreviewTests: XCTestCase {
         XCTAssertTrue(CantripRemoteAPI.isContentRead(method: "GET", path: "/api/v1/browser/frame?width=960&after=42"))
         XCTAssertFalse(CantripRemoteAPI.isContentRead(method: "GET", path: "/api/v1/browser"))
     }
+
+    func testPreviewHidesWhenReplyFinishesOrBrowserGoesIdle() {
+        let browserStep = CantripRemoteActivity(
+            id: "b1", title: "Open site", toolName: "agent_chrome-tab_open", state: "succeeded", browser: true
+        )
+        let secondBrowserStep = CantripRemoteActivity(
+            id: "b2", title: "Read page", toolName: "agent_chrome-page_read", state: "running", browser: true
+        )
+        let plainStep = CantripRemoteActivity(
+            id: "s1", title: "Run command", toolName: "bash", state: "succeeded", browser: nil
+        )
+
+        XCTAssertTrue(CantripBrowserPreviewLogic.showsPreview(for: [browserStep], live: true))
+        XCTAssertFalse(CantripBrowserPreviewLogic.showsPreview(for: [browserStep], live: false))
+        XCTAssertFalse(CantripBrowserPreviewLogic.showsPreview(for: [plainStep], live: true))
+        XCTAssertEqual(CantripBrowserPreviewLogic.latestActivityKey(in: [browserStep, plainStep, secondBrowserStep]), "b2")
+        XCTAssertEqual(CantripBrowserPreviewLogic.latestActivityKey(in: [plainStep]), "")
+
+        XCTAssertTrue(CantripBrowserPreviewLogic.isInactiveError(CantripRemoteError.http(404, "The agent browser isn't active.")))
+        XCTAssertFalse(CantripBrowserPreviewLogic.isInactiveError(CantripRemoteError.http(403, "This page is private.")))
+        XCTAssertFalse(CantripBrowserPreviewLogic.isInactiveError(CantripRemoteError.http(503, "Unavailable")))
+
+        XCTAssertTrue(CantripBrowserPreviewLogic.shouldDisplayCard(live: true, inactive: false, hasImage: true, hasError: false))
+        XCTAssertTrue(CantripBrowserPreviewLogic.shouldDisplayCard(live: true, inactive: false, hasImage: false, hasError: true))
+        XCTAssertFalse(CantripBrowserPreviewLogic.shouldDisplayCard(live: true, inactive: false, hasImage: false, hasError: false))
+        XCTAssertFalse(CantripBrowserPreviewLogic.shouldDisplayCard(live: true, inactive: true, hasImage: true, hasError: false))
+        XCTAssertFalse(CantripBrowserPreviewLogic.shouldDisplayCard(live: false, inactive: false, hasImage: true, hasError: false))
+    }
 }

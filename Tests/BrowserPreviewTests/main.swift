@@ -32,6 +32,16 @@ for url in ["https://example.com", "data:text/html,hi", "about:blank"] {
     expect(!BrowserPreview.isPrivate(url: url), "shown: \(url)")
 }
 
+// MARK: Start / idle pages are never active
+
+let agentChromeStart = "data:text/html;charset=utf-8,%3C%21doctype%20html%3E%3Ctitle%3E%F0%9F%A4%96%20AGENT%20CHROME%3C/title%3E"
+expect(BrowserPreview.isStartPage(url: ""), "empty url is idle")
+expect(BrowserPreview.isStartPage(url: "about:blank"), "about:blank is idle")
+expect(BrowserPreview.isStartPage(url: agentChromeStart, title: "🤖 AGENT CHROME"), "orange start page is idle")
+expect(BrowserPreview.isStartPage(url: "data:text/html,<h1>Agent Chrome</h1>"), "decoded start page is idle")
+expect(!BrowserPreview.isStartPage(url: "data:text/html,live", title: "Live test"), "non-start data URL is allowed")
+expect(!BrowserPreview.isStartPage(url: "https://example.com", title: "Example"), "normal website is allowed")
+
 // MARK: Width limits
 
 expect(BrowserPreview.clampedWidth(nil) == 720, "default width")
@@ -103,6 +113,13 @@ do {
     expect(BrowserPreview.isActive(state, now: now), "30 s ago is active")
     expect(!BrowserPreview.isActive(state, now: now.addingTimeInterval(200)), "230 s ago is idle")
     expect(!BrowserPreview.isActive(nil, now: now), "no state is idle")
+    var startState = state
+    startState?.url = agentChromeStart
+    startState?.title = "🤖 AGENT CHROME"
+    expect(!BrowserPreview.isActive(startState, now: now), "orange start page is never active")
+    var blankState = state
+    blankState?.url = "about:blank"
+    expect(!BrowserPreview.isActive(blankState, now: now), "about:blank is never active")
     var old = state
     old?.updatedAt = nil
     expect(!BrowserPreview.isActive(old, now: now), "no timestamp is idle")

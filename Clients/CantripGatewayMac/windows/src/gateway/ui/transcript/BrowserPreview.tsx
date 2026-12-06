@@ -1,16 +1,14 @@
-// Live view of the Mac's agent-only Chrome under a reply that used its browser tools
-// (`activity.browser`), matching the iOS/Mac card: live while the reply is running and the card is
-// on screen, the latest view afterwards; click for a larger view. Each request passes the last
-// picture's `seq` as `after`, so the Mac answers as soon as the page changes (older Macs: polling).
-// Pictures are decoded before they replace the old one, so the image never blanks. View only.
+// Live view of the Mac's agent-only Chrome under an active reply while it is using browser tools
+// (`activity.browser`), matching the iOS/Mac card: live while browsing is active and automatically
+// hidden once the agent finishes browsing or the reply ends. Click for a larger view. View only.
 import { signal } from "@preact/signals";
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { browserFrame } from "../../api/client";
 import type { BrowserFrame } from "../../api/types";
 import { Spinner } from "../kit";
-import { nextFrameDelay } from "./browserPreviewLogic";
-export { usesBrowser } from "./browserPreviewLogic";
+import { isBrowserInactiveError, nextFrameDelay } from "./browserPreviewLogic";
+export { latestBrowserActivityKey, showsBrowserPreview, usesBrowser } from "./browserPreviewLogic";
 
 const viewerOpen = signal(false);
 
@@ -31,27 +29,48 @@ async function decoded(frame: BrowserFrame): Promise<string> {
   return url;
 }
 
-export function BrowserCard(props: { live: boolean }): JSX.Element {
+export function BrowserCard(props: { live: boolean; activityKey?: string }): JSX.Element | null {
   const ref = useRef<HTMLButtonElement>(null);
   const [frame, setFrame] = useState<BrowserFrame | null>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [inactive, setInactive] = useState(false);
 
   useEffect(() => {
-    let visible = false;
+    if (!props.live) {
+      setInactive(true);
+      return;
+    }
+    setInactive(false);
+    let visible = true;
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new IntersectionObserver((entries) => { visible = entries.some((entry) => entry.isIntersecting); });
-    if (ref.current) observer.observe(ref.current);
+    let observed: HTMLButtonElement | null = null;
+    const syncObserver = () => {
+      if (ref.current && ref.current !== observed) {
+        if (observed) observer.unobserve(observed);
+        observer.observe(ref.current);
+        observed = ref.current;
+      }
+    };
     let loaded = false;
     let seq: number | undefined;
     const tick = async () => {
       if (stopped) return;
-      let delay = props.live ? 900 : 3000;
-      if (visible && !document.hidden && !viewerOpen.value && (props.live || !loaded)) {
+      syncObserver();
+      let delay = 900;
+      if ((visible || !loaded) && !document.hidden && !viewerOpen.value) {
         try {
           const next = await browserFrame(560 * (window.devicePixelRatio || 1), loaded ? seq : undefined);
           if (stopped) return;
+          if (!next.active) {
+            setInactive(true);
+            setFrame(null);
+            setSrc(null);
+            setError(null);
+            return;
+          }
           if (!loaded || next.seq === undefined || next.seq !== seq) {
             const url = await decoded(next);
             if (stopped) return;
@@ -61,24 +80,33 @@ export function BrowserCard(props: { live: boolean }): JSX.Element {
           setError(null);
           loaded = true;
           seq = next.seq;
-          if (props.live) delay = nextFrameDelay(next.seq, 900);
+          delay = nextFrameDelay(next.seq, 900);
         } catch (failure) {
           seq = undefined;
-          if (!stopped && !loaded) setError(failure instanceof Error ? failure.message : "The agent browser isn't available.");
+          if (stopped) return;
+          if (isBrowserInactiveError(failure)) {
+            setInactive(true);
+            setFrame(null);
+            setSrc(null);
+            setError(null);
+            return;
+          }
+          if (!loaded) setError(failure instanceof Error ? failure.message : "The agent browser isn't available.");
         }
       }
       timer = setTimeout(tick, delay);
     };
     timer = setTimeout(tick, 50);
     return () => { stopped = true; clearTimeout(timer); observer.disconnect(); };
-  }, [props.live]);
+  }, [props.live, props.activityKey ?? ""]);
 
+  if (!props.live || inactive || (!src && !error)) return null;
   const caption = frame ? (frame.title || frame.url) : "";
   return (
     <figure class="browser-card">
       <button ref={ref} type="button" onClick={() => { viewerOpen.value = true; }}
         aria-label={props.live ? "Agent browser, live. Open a larger view" : "Agent browser. Open a larger view"}>
-        {src ? <img src={src} alt="" /> : <span class="browser-empty">{error ?? <><Spinner /> Loading the agent browser…</>}</span>}
+        {src ? <img src={src} alt="" /> : <span class="browser-empty">{error}</span>}
         <span class={`browser-badge${props.live ? " live" : ""}`}>{props.live ? "Live" : "Agent Chrome"}</span>
       </button>
       {caption ? <figcaption>{caption}</figcaption> : null}
@@ -92,9 +120,11 @@ export function BrowserViewer(): JSX.Element | null {
   const [frame, setFrame] = useState<BrowserFrame | null>(null);
   const [src, setSrc] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [ended, setEnded] = useState(false);
 
   useEffect(() => {
     if (!open) return;
+    setEnded(false);
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let seq: number | undefined;
@@ -112,11 +142,21 @@ export function BrowserViewer(): JSX.Element | null {
           }
           setFrame(next);
           setError(null);
+          if (!next.active) {
+            setEnded(true);
+            return;
+          }
           seq = next.seq;
           delay = nextFrameDelay(next.seq, 350);
         } catch (failure) {
           seq = undefined;
-          if (!stopped) setError(failure instanceof Error ? failure.message : "The agent browser isn't available.");
+          if (stopped) return;
+          if (isBrowserInactiveError(failure)) {
+            setEnded(true);
+            setError((prev) => prev ?? "The agent browser session has ended.");
+            return;
+          }
+          setError(failure instanceof Error ? failure.message : "The agent browser isn't available.");
         }
       }
       timer = setTimeout(tick, delay);
@@ -124,7 +164,7 @@ export function BrowserViewer(): JSX.Element | null {
     const onKey = (event: KeyboardEvent) => { if (event.key === "Escape") { event.stopPropagation(); viewerOpen.value = false; } };
     window.addEventListener("keydown", onKey, true);
     void tick();
-    return () => { stopped = true; clearTimeout(timer); window.removeEventListener("keydown", onKey, true); setFrame(null); setSrc(null); };
+    return () => { stopped = true; clearTimeout(timer); window.removeEventListener("keydown", onKey, true); setFrame(null); setSrc(null); setError(null); setEnded(false); };
   }, [open]);
 
   if (!open) return null;
@@ -139,8 +179,8 @@ export function BrowserViewer(): JSX.Element | null {
       </div>
       {frame ? (
         <div class="browser-viewer-bottom">
-          <span class={`browser-badge${frame.active ? " live" : ""}`}>{frame.active ? "Live" : "Agent Chrome"}</span>
-          <span class="browser-viewer-url">{frame.url}</span>
+          <span class={`browser-badge${!ended && frame.active ? " live" : ""}`}>{!ended && frame.active ? "Live" : "Agent Chrome"}</span>
+          <span class="browser-viewer-url">{ended ? "Browser session ended" : frame.url}</span>
         </div>
       ) : null}
     </div>

@@ -3969,8 +3969,13 @@ struct TurnView: View, Equatable {
                 if !cantripApps.isEmpty {
                     CantripMCPAppStack(remote: remote, sessionID: cantripSessionID, apps: cantripApps)
                 }
-                if remoteMessage?.activities.contains(where: { $0.browser == true }) == true {
-                    CantripBrowserPreviewCard(remote: remote, live: turn.streaming)
+                if let activities = remoteMessage?.activities,
+                   CantripBrowserPreviewLogic.showsPreview(for: activities, live: turn.streaming) {
+                    CantripBrowserPreviewCard(
+                        remote: remote,
+                        live: turn.streaming,
+                        activityKey: CantripBrowserPreviewLogic.latestActivityKey(in: activities)
+                    )
                 }
                 if let fold {
                     // Notes written between tool calls fold above the answer.

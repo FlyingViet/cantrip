@@ -13,56 +13,94 @@ struct CantripBrowserFrame: Decodable, Equatable {
     let seq: Int?
 }
 
-/// Live picture of the agent-only Chrome under a reply that used its browser tools
-/// (`activity.browser`). Follows the page while the reply is running and the card is on
-/// screen: each request passes the last picture's `seq` as `after`, so the Mac answers as
-/// soon as the page changes (older Macs: about once a second). Afterwards it shows the
-/// latest view. Tap for a larger view. View only.
+/// Pure presentation rules shared across Familiar, Cantrip iOS, Gateway Mac, and unit tests.
+enum CantripBrowserPreviewLogic {
+    /// Show the browser preview only while the assistant reply is actively streaming and has used browser tools.
+    static func showsPreview(for activities: [CantripRemoteActivity], live: Bool) -> Bool {
+        live && activities.contains(where: { $0.browser == true })
+    }
+
+    /// Stable key for the latest browser tool call in a reply, used to re-arm the preview if browsing resumes mid-turn.
+    static func latestActivityKey(in activities: [CantripRemoteActivity]) -> String {
+        activities.last(where: { $0.browser == true })?.id ?? ""
+    }
+
+    /// True when the Mac reports the browser is no longer active (HTTP 404).
+    static func isInactiveError(_ error: Error) -> Bool {
+        if case CantripRemoteError.http(404, _) = error { return true }
+        return false
+    }
+
+    /// True when a frame or state should hide the inline preview card.
+    static func shouldDisplayCard(live: Bool, inactive: Bool, hasImage: Bool, hasError: Bool) -> Bool {
+        guard live, !inactive else { return false }
+        return hasImage || hasError
+    }
+}
+
+/// Live picture of the agent-only Chrome under an active reply while it is using browser tools
+/// (`activity.browser`). Follows the page while browsing is active and hides automatically once
+/// the agent finishes browsing or the reply ends. Tap for a larger view. View only.
 struct CantripBrowserPreviewCard: View {
     @ObservedObject var remote: CantripRemoteModel
     let live: Bool
+    var activityKey: String = ""
     @State private var image: UIImage?
     @State private var frame: CantripBrowserFrame?
     @State private var error: String?
+    @State private var inactive = false
     @State private var expanded = false
 
+    private var showsCard: Bool {
+        CantripBrowserPreviewLogic.shouldDisplayCard(
+            live: live,
+            inactive: inactive,
+            hasImage: image != nil,
+            hasError: error != nil
+        )
+    }
+
     var body: some View {
-        Button { expanded = true } label: {
-            VStack(alignment: .leading, spacing: 4) {
-                ZStack(alignment: .topLeading) {
-                    Rectangle().fill(Color.black.opacity(0.85))
-                    if let image {
-                        Image(uiImage: image).resizable().scaledToFit()
-                    } else {
-                        Text(error ?? "Loading the agent browser…")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        Group {
+            if showsCard {
+                Button { expanded = true } label: {
+                    VStack(alignment: .leading, spacing: 4) {
+                        ZStack(alignment: .topLeading) {
+                            Rectangle().fill(Color.black.opacity(0.85))
+                            if let image {
+                                Image(uiImage: image).resizable().scaledToFit()
+                            } else if let error {
+                                Text(error)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }
+                            CantripBrowserBadge(live: live && !inactive)
+                                .padding(8)
+                        }
+                        .aspectRatio(16 / 10, contentMode: .fit)
+                        .frame(maxWidth: 520)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.3)))
+                        if let caption = frame.map({ $0.title.isEmpty ? $0.url : $0.title }) {
+                            Text(caption)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                                .truncationMode(.middle)
+                                .frame(maxWidth: 520, alignment: .leading)
+                        }
                     }
-                    CantripBrowserBadge(live: live)
-                        .padding(8)
                 }
-                .aspectRatio(16 / 10, contentMode: .fit)
-                .frame(maxWidth: 520)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.secondary.opacity(0.3)))
-                if let caption = frame.map({ $0.title.isEmpty ? $0.url : $0.title }) {
-                    Text(caption)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                        .frame(maxWidth: 520, alignment: .leading)
-                }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(live ? "Agent browser, live" : "Agent browser")
+                .accessibilityValue(frame?.title ?? "")
+                .accessibilityHint("Opens a larger live view")
+                .accessibilityAddTraits(.isButton)
             }
         }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(live ? "Agent browser, live" : "Agent browser")
-        .accessibilityValue(frame?.title ?? "")
-        .accessibilityHint("Opens a larger live view")
-        .accessibilityAddTraits(.isButton)
-        .task(id: live) { await poll() }
+        .task(id: "\(live)-\(activityKey)") { await poll() }
         #if os(iOS)
         .fullScreenCover(isPresented: $expanded) { CantripBrowserViewer(remote: remote) }
         #else
@@ -72,27 +110,45 @@ struct CantripBrowserPreviewCard: View {
         #endif
     }
 
-    /// Runs while the card is on screen (SwiftUI cancels it when it scrolls away).
+    /// Runs while the reply is live and the card is on screen (SwiftUI cancels it when it scrolls away or finishes).
     private func poll() async {
+        guard live else {
+            inactive = true
+            return
+        }
+        inactive = false
         var seq: Int?
         repeat {
-            var delay: Duration = .milliseconds(live ? 900 : 3000)
+            var delay: Duration = .milliseconds(900)
             if !expanded && CantripBrowserViewer.openCount == 0 {
                 do {
                     let result = try await remote.browserFrame(width: 960, after: image == nil ? nil : seq)
+                    if !result.frame.active {
+                        inactive = true
+                        image = nil
+                        frame = nil
+                        error = nil
+                        return
+                    }
                     if let next = result.image { image = next }
                     frame = result.frame
                     error = nil
                     seq = result.frame.seq
-                    if live, seq != nil { delay = .zero }
+                    if seq != nil { delay = .zero }
                 } catch is CancellationError {
                     return
                 } catch {
                     seq = nil
+                    if CantripBrowserPreviewLogic.isInactiveError(error) {
+                        inactive = true
+                        image = nil
+                        frame = nil
+                        self.error = nil
+                        return
+                    }
                     if image == nil { self.error = error.localizedDescription }
                 }
             }
-            if !live && image != nil { return }
             if delay > .zero { try? await Task.sleep(for: delay) }
         } while !Task.isCancelled
     }
@@ -124,6 +180,7 @@ struct CantripBrowserViewer: View {
     @State private var image: UIImage?
     @State private var frame: CantripBrowserFrame?
     @State private var error: String?
+    @State private var ended = false
     @State private var zoom: CGFloat = 1
     @GestureState private var pinch: CGFloat = 1
 
@@ -157,8 +214,8 @@ struct CantripBrowserViewer: View {
             .safeAreaInset(edge: .bottom) {
                 if let frame {
                     HStack(spacing: 6) {
-                        CantripBrowserBadge(live: frame.active)
-                        Text(frame.url)
+                        CantripBrowserBadge(live: !ended && frame.active)
+                        Text(ended ? "Browser session ended" : frame.url)
                             .lineLimit(1)
                             .truncationMode(.middle)
                             .foregroundStyle(.secondary)
@@ -182,12 +239,21 @@ struct CantripBrowserViewer: View {
                     if let next = result.image { image = next }
                     frame = result.frame
                     error = nil
+                    if !result.frame.active {
+                        ended = true
+                        return
+                    }
                     seq = result.frame.seq
                     delay = seq == nil ? .milliseconds(350) : .zero
                 } catch is CancellationError {
                     return
                 } catch {
                     seq = nil
+                    if CantripBrowserPreviewLogic.isInactiveError(error) {
+                        ended = true
+                        if image == nil { self.error = "The agent browser session has ended." }
+                        return
+                    }
                     self.error = error.localizedDescription
                 }
                 if delay > .zero { try? await Task.sleep(for: delay) }

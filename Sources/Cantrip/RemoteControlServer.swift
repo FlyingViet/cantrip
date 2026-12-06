@@ -6069,53 +6069,62 @@ private extension RemoteControlServer {
     // MCP App views (e.g. Mobbin galleries): each runs in a frame sandboxed to an
     // opaque origin (never allow-same-origin: this page holds the pairing token).
     const mcpMaxHeight=640,mcpApps=new Map(),mcpHeights=new Map(),mcpDark=matchMedia("(prefers-color-scheme: dark)"),mcpCoarse=matchMedia("(pointer: coarse)");
-    // Live view of the agent-controlled Chrome under replies that used its browser tools. One shared request feeds
-    // every live card (only while the page is visible); tapping opens a larger view. A request that passes the last
-    // picture's seq as `after` is answered as soon as the page changes, so neither waits on a timer. Each picture is
-    // decoded before it replaces the old one, so the image never blanks between pictures. View only.
+    // Live view of the agent-controlled Chrome under the active reply while it is using browser tools.
+    // Hides automatically as soon as browsing finishes or the reply ends. View only.
     const browserCards=new Map();let browserTimer=null,browserViewerTimer=null,browserSeq=0,browserViewerSeq=0,browserViewerBusy=false;
-    function browserSlot(session,message){const slot=document.createElement("div");const last=[...session.messages].reverse().find(item=>(item.activities||[]).some(activity=>activity.browser));
-      slot.dataset.browserMessage=message.id;slot.dataset.browserLive=session.isStreaming&&last?.id===message.id?"1":"0";return slot}
-    function browserCard(messageID,live){let card=browserCards.get(messageID);
-      if(!card){const figure=document.createElement("figure");figure.className="browser-card";const button=document.createElement("button");button.type="button";
+    function browserActivityKey(message){const acts=(message.activities||[]).filter(activity=>activity.browser);return acts.length?acts[acts.length-1].id||String(acts.length):""}
+    function isLiveBrowserMessage(session,message){if(!session.isStreaming||message.role!=="assistant")return false;
+      const lastAssistant=[...session.messages].reverse().find(item=>item.role==="assistant");
+      return lastAssistant?.id===message.id&&(message.activities||[]).some(activity=>activity.browser)}
+    function browserSlot(session,message){const slot=document.createElement("div");
+      slot.dataset.browserMessage=message.id;slot.dataset.browserLive="1";slot.dataset.browserActivityKey=browserActivityKey(message);return slot}
+    function browserCard(messageID,live,activityKey){let card=browserCards.get(messageID);
+      if(!card){const figure=document.createElement("figure");figure.className="browser-card";figure.hidden=true;const button=document.createElement("button");button.type="button";
         const img=document.createElement("img");img.alt="Agent browser";img.hidden=true;const empty=document.createElement("div");empty.className="browser-empty";empty.textContent="Loading the agent browser…";
         const badge=document.createElement("span");badge.className="browser-badge";const caption=document.createElement("figcaption");button.append(img,empty,badge);figure.append(button,caption);
-        card={element:figure,img,empty,badge,caption,button,live:false,loaded:false};button.onclick=()=>openBrowserViewer();browserCards.set(messageID,card)}
+        card={element:figure,img,empty,badge,caption,button,live:false,loaded:false,inactive:false,activityKey:""};button.onclick=()=>openBrowserViewer();browserCards.set(messageID,card)}
+      if(activityKey&&card.activityKey!==activityKey){card.activityKey=activityKey;card.inactive=false;card.loaded=false}
       card.live=live;card.badge.textContent=live?"Live":"Agent Chrome";card.badge.classList.toggle("live",live);
       card.button.setAttribute("aria-label",live?"Agent browser, live. Open full screen":"Agent browser. Open full screen");
-      if(!browserTimer&&!browserBusy)browserTimer=setTimeout(browserTick,50);return card.element}
+      if(!live||card.inactive)card.element.hidden=true;
+      if(live&&!card.inactive&&!browserTimer&&!browserBusy)browserTimer=setTimeout(browserTick,50);return card.element}
     async function browserDecode(frame){const url=`data:image/jpeg;base64,${frame.data}`,img=new Image();img.src=url;try{await img.decode()}catch{}return url}
-    function browserApply(card,frame,error,url){if(frame){if(url)card.img.src=url;card.seq=frame.seq;card.img.hidden=false;card.empty.hidden=true;card.caption.textContent=frame.title||frame.url||"";card.loaded=true}
-      else if(error&&!card.loaded){card.empty.textContent=error;card.empty.hidden=false}}
+    function browserApply(card,frame,error,url){if(frame){if(frame.active===false){card.inactive=true;card.element.hidden=true;return}
+      if(url)card.img.src=url;card.seq=frame.seq;card.img.hidden=false;card.empty.hidden=true;card.caption.textContent=frame.title||frame.url||"";card.loaded=true;card.element.hidden=false}
+      else if(error){if(error.status===404){card.inactive=true;card.element.hidden=true;return}
+        if(!card.loaded){card.empty.textContent=error.message||String(error);card.empty.hidden=false;card.element.hidden=false}}}
     let browserBusy=false;
     async function browserTick(){browserTimer=null;for(const [key,card] of browserCards)if(!card.element.isConnected)browserCards.delete(key);
-      if(!browserCards.size||browserBusy)return;const again=ms=>{if(browserCards.size&&!browserTimer)browserTimer=setTimeout(browserTick,ms)};
+      const active=[...browserCards.values()].filter(card=>card.live&&!card.inactive);
+      if(!active.length||browserBusy)return;const again=ms=>{if([...browserCards.values()].some(card=>card.live&&!card.inactive)&&!browserTimer)browserTimer=setTimeout(browserTick,ms)};
       if(document.hidden||$("browserViewer").open)return again(900);
-      const visible=[...browserCards.values()].filter(card=>{const box=card.element.getBoundingClientRect();return box.bottom>0&&box.top<innerHeight});
-      const want=visible.filter(card=>card.live||!card.loaded);if(!want.length)return again(900);
+      const want=active.filter(card=>{if(!card.loaded)return true;const box=card.element.getBoundingClientRect();return box.bottom>0&&box.top<innerHeight});
+      if(!want.length)return again(900);
       const after=want.every(card=>card.loaded)&&browserSeq?`&after=${browserSeq}`:"";browserBusy=true;let next=2000;
       try{const frame=await api(`/api/v1/browser/frame?width=${Math.min(960,Math.round(560*(devicePixelRatio||1)))}${after}`,{wait:true});
-        const changed=want.filter(card=>!Number.isInteger(frame.seq)||card.seq!==frame.seq);const url=changed.length?await browserDecode(frame):null;
+        const changed=want.filter(card=>frame.active!==false&&(!Number.isInteger(frame.seq)||card.seq!==frame.seq));const url=changed.length?await browserDecode(frame):null;
         for(const card of want)browserApply(card,frame,null,changed.includes(card)?url:null);
-        browserSeq=Number.isInteger(frame.seq)?frame.seq:0;next=browserSeq?0:900}
-      catch(error){for(const card of want)browserApply(card,null,error.message||"The agent browser isn't available.");browserSeq=0}
+        browserSeq=frame.active===false?0:(Number.isInteger(frame.seq)?frame.seq:0);next=browserSeq?0:900}
+      catch(error){for(const card of want)browserApply(card,null,error);browserSeq=0}
       finally{browserBusy=false}
       again(next)}
     function openBrowserViewer(){const viewer=$("browserViewer");if(!viewer.open)viewer.showModal();$("browserViewerError").textContent="";browserViewerSeq=0;browserViewerTick()}
     async function browserViewerTick(){clearTimeout(browserViewerTimer);const viewer=$("browserViewer");if(!viewer.open||browserViewerBusy)return;
       if(document.hidden){browserViewerTimer=setTimeout(browserViewerTick,1000);return}
-      browserViewerBusy=true;let next=2000;
+      browserViewerBusy=true;let next=2000,ended=false;
       try{const frame=await api(`/api/v1/browser/frame?width=${Math.min(1920,Math.round(innerWidth*(devicePixelRatio||1)))}${browserViewerSeq?`&after=${browserViewerSeq}`:""}`,{wait:true});
         if(!viewer.open)return;
         if(!Number.isInteger(frame.seq)||frame.seq!==browserViewerSeq){const url=await browserDecode(frame);if(!viewer.open)return;$("browserViewerImage").src=url}
-        $("browserViewerTitle").textContent=`${frame.active?"● Live · ":""}${frame.title||"Agent Chrome"} — ${frame.url}`;$("browserViewerError").textContent="";
+        ended=frame.active===false;
+        $("browserViewerTitle").textContent=ended?`${frame.title||"Agent Chrome"} — Session ended`:`● Live · ${frame.title||"Agent Chrome"} — ${frame.url}`;$("browserViewerError").textContent="";
         browserViewerSeq=Number.isInteger(frame.seq)?frame.seq:0;next=browserViewerSeq?0:350}
-      catch(error){if(viewer.open)$("browserViewerError").textContent=error.message||"The agent browser isn't available."}
+      catch(error){if(viewer.open){ended=error?.status===404;$("browserViewerTitle").textContent=ended?"Agent Chrome — Session ended":$("browserViewerTitle").textContent;
+        if(!ended||!$("browserViewerImage").src)$("browserViewerError").textContent=ended?"The agent browser session has ended.":(error.message||"The agent browser isn't available.")}}
       finally{browserViewerBusy=false}
-      if(viewer.open)browserViewerTimer=setTimeout(browserViewerTick,next)}
+      if(viewer.open&&!ended)browserViewerTimer=setTimeout(browserViewerTick,next)}
     function mcpAppSlot(sessionID,app){const slot=document.createElement("div");slot.dataset.mcpSession=sessionID;slot.dataset.mcpApp=JSON.stringify(app);return slot}
     function mcpReconcile(live,staged){
-      const nodes=[...staged.childNodes].map(node=>node.dataset?.mcpApp?mcpAppElement(node.dataset.mcpSession,JSON.parse(node.dataset.mcpApp)):node.dataset?.browserMessage?browserCard(node.dataset.browserMessage,node.dataset.browserLive==="1"):node),keep=new Set(nodes);
+      const nodes=[...staged.childNodes].map(node=>node.dataset?.mcpApp?mcpAppElement(node.dataset.mcpSession,JSON.parse(node.dataset.mcpApp)):node.dataset?.browserMessage?browserCard(node.dataset.browserMessage,node.dataset.browserLive==="1",node.dataset.browserActivityKey||""):node),keep=new Set(nodes);
       for(const child of [...live.childNodes])if(!keep.has(child))child.remove();
       let cursor=live.firstChild;for(const node of nodes){if(node===cursor){cursor=cursor.nextSibling;continue}live.insertBefore(node,cursor)}
       for(const [key,state] of mcpApps)if(!state.element.isConnected){state.stopped=true;mcpApps.delete(key)}}
@@ -6744,7 +6753,7 @@ private extension RemoteControlServer {
             const requestToken=token;button.disabled=true;try{const data=await api(`/api/v1/sessions/${session.id}/messages/${message.id}`);if(token!==requestToken||selected!==session.id)return;
               const full=data.message,parts=[full.text];if(full.thinking)parts.push("Reasoning\\n"+full.thinking);for(const step of full.activities||[])parts.push([step.title,step.input,step.output].filter(Boolean).join("\\n"));readPrompt(parts.join("\\n\\n"));$("promptTitle").textContent="Message details"}
             catch(error){if(token===requestToken)$("historyError").textContent=`Could not load message details: ${error.message}`}finally{button.disabled=false}};row.append(button)}
-          if(line==="start"&&link){const rest=document.createElement("div");rest.className="thread-rest";while(link.nextSibling)rest.append(link.nextSibling);row.append(rest)}box.append(row);if((message.activities||[]).some(activity=>activity.browser))box.append(browserSlot(session,message))}
+          if(line==="start"&&link){const rest=document.createElement("div");rest.className="thread-rest";while(link.nextSibling)rest.append(link.nextSibling);row.append(rest)}box.append(row);if(isLiveBrowserMessage(session,message))box.append(browserSlot(session,message))}
         appendChatInputs(box,session);
         const queue=queueList(session);if(queue)box.append(queue);
         if(session.deliveryStatus){const note=document.createElement("div");note.className="run-status";note.textContent=session.deliveryStatus;box.append(note)}

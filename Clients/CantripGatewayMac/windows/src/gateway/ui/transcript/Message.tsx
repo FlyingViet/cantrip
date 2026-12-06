@@ -20,7 +20,7 @@ import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } f
 import { openViewer } from "../viewer";
 import { ChildResultCard } from "./ChildTabs";
 import { MCPAppStack } from "./MCPApp";
-import { BrowserCard, usesBrowser } from "./BrowserPreview";
+import { BrowserCard, latestBrowserActivityKey, showsBrowserPreview } from "./BrowserPreview";
 import { MentionText } from "./TabMentions";
 import { MuseRequestCard } from "./MuseRequest";
 import { Markdown, type InlineImages } from "./Markdown";
@@ -615,7 +615,9 @@ export function MessageRow(props: {
           {steps.length ? <ReasoningSteps steps={steps} streaming={props.streaming}
             load={message.reasoningBytes ? () => remote.reasoningSteps(session.id, message.id, props.streaming) : undefined} /> : null}
           {apps.length ? <MCPAppStack sessionID={session.id} apps={apps} /> : null}
-          {usesBrowser(message.activities) ? <BrowserCard live={props.streaming} /> : null}
+          {showsBrowserPreview(message.activities, props.streaming) ? (
+            <BrowserCard live={props.streaming} activityKey={latestBrowserActivityKey(message.activities)} />
+          ) : null}
           {!isError ? <ReplyText message={message} session={session} settled={settled} streaming={props.streaming} /> : null}
           {isError ? null : Array.isArray(message.cards) && message.cards.length ? (
             <CardStack cards={message.cards} />

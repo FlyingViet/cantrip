@@ -1882,9 +1882,10 @@ Tailscale-first/LAN-fallback routing as other read-only requests.
 
 When a reply uses tools from the MCP server named `agent_chrome` (or, in older
 history, `browser`) that drives a dedicated, agent-only Chrome, clients show a card under that reply with a live
-picture of the tab the agent is working in. While the reply is still running the
-card is marked **Live** and follows the page while it's on screen; afterwards it
-shows the latest view. Tap it for a larger view with the page title and address.
+picture of the tab the agent is working in while the reply is streaming and a working tab is active. Once the
+agent closes its working tabs (returning to the orange start page) or the reply finishes, the Mac stops the
+DevTools stream (`404` on `/api/v1/browser/frame`) and clients hide the preview card automatically. Tap it
+while live for a larger view with the page title and address.
 Both show a change as soon as Chrome paints it (up to about ten pictures a
 second), and each picture is decoded before it replaces the last, so the image
 never blanks between pictures.

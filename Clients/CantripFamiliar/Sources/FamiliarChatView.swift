@@ -12,9 +12,9 @@ enum FamiliarChatPresentation {
         return messages.last(where: { $0.role == "assistant" })?.id == message.id
     }
 
-    /// True when the reply called the Mac's agent-only Chrome (`activity.browser`).
-    static func showsBrowserPreview(for message: CantripRemoteMessage) -> Bool {
-        message.role == "assistant" && message.activities.contains(where: { $0.browser == true })
+    /// True when the active streaming reply is using the Mac's agent-only Chrome (`activity.browser`).
+    static func showsBrowserPreview(for message: CantripRemoteMessage, isLive: Bool) -> Bool {
+        message.role == "assistant" && CantripBrowserPreviewLogic.showsPreview(for: message.activities, live: isLive)
     }
 
     /// True while a live reply has not yet produced text, reasoning, apps, finished subagents, or a browser preview.
@@ -24,7 +24,7 @@ enum FamiliarChatPresentation {
         let hasReasoning = !CantripReasoningFormat.steps(for: message, thinking: message.thinking).isEmpty
         let hasApps = !(message.apps ?? []).isEmpty
         let hasFinishedSubagents = (message.subagents ?? []).contains(where: { !$0.status.isLive })
-        let hasBrowser = showsBrowserPreview(for: message)
+        let hasBrowser = showsBrowserPreview(for: message, isLive: isLive)
         return !hasText && !hasReasoning && !hasApps && !hasFinishedSubagents && !hasBrowser
     }
 
@@ -658,8 +658,12 @@ private struct FamiliarMessageRow: View {
                 CantripMCPAppStack(remote: remote, sessionID: sessionID, apps: apps)
             }
 
-            if FamiliarChatPresentation.showsBrowserPreview(for: message) {
-                CantripBrowserPreviewCard(remote: remote, live: isLive)
+            if FamiliarChatPresentation.showsBrowserPreview(for: message, isLive: isLive) {
+                CantripBrowserPreviewCard(
+                    remote: remote,
+                    live: isLive,
+                    activityKey: CantripBrowserPreviewLogic.latestActivityKey(in: message.activities)
+                )
             }
 
             if let fold {

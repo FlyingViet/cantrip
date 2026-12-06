@@ -50,6 +50,21 @@ enum BrowserPreview {
             .contains { lower.hasPrefix($0) }
     }
 
+    /// Idle/start pages shown when Agent Chrome has no active browsing tab (blank page or the orange
+    /// Agent Chrome landing page). These are not shown in the live preview.
+    static func isStartPage(url: String, title: String? = nil) -> Bool {
+        let trimmed = url.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = trimmed.lowercased()
+        if trimmed.isEmpty || lower == "about:blank" { return true }
+        if lower.hasPrefix("data:text/html") {
+            let decoded = (trimmed.removingPercentEncoding ?? trimmed).lowercased()
+            if decoded.contains("agent chrome") || (title?.lowercased().contains("agent chrome") ?? false) {
+                return true
+            }
+        }
+        return false
+    }
+
     static func clampedWidth(_ requested: Int?) -> Int {
         min(max(requested ?? 720, 240), 1920)
     }
@@ -69,7 +84,8 @@ enum BrowserPreview {
     }
 
     static func isActive(_ state: State?, now: Date = Date()) -> Bool {
-        guard let stamp = state?.updatedAt, let date = ISO8601DateFormatter().date(from: stamp) else { return false }
+        guard let state, !isStartPage(url: state.url, title: state.title),
+              let stamp = state.updatedAt, let date = ISO8601DateFormatter().date(from: stamp) else { return false }
         return now.timeIntervalSince(date) <= activeSeconds && now.timeIntervalSince(date) >= -60
     }
 
@@ -86,11 +102,16 @@ enum BrowserPreview {
 
     static func status(now: Date = Date()) -> Status {
         let state = readState()
+        let isIdleStart = state.map { isStartPage(url: $0.url, title: $0.title) } ?? false
         let hidden = state.map { isPrivate(url: $0.url) || $0.policy == "block" } ?? false
+        let active = isEnabled && isActive(state, now: now)
         return Status(
-            enabled: isEnabled, active: isEnabled && isActive(state, now: now),
-            url: hidden ? nil : state?.url, title: hidden ? nil : state?.title,
-            tool: state?.tool, updatedAt: state?.updatedAt, hidden: hidden
+            enabled: isEnabled, active: active,
+            url: (hidden || isIdleStart) ? nil : state?.url,
+            title: (hidden || isIdleStart) ? nil : state?.title,
+            tool: isIdleStart ? nil : state?.tool,
+            updatedAt: isIdleStart ? nil : state?.updatedAt,
+            hidden: hidden
         )
     }
 
@@ -249,6 +270,10 @@ actor BrowserPreviewCapture {
         let deadline = start.addingTimeInterval(after == nil ? 2 : BrowserPreview.waitSeconds)
         while true {
             let state = BrowserPreview.readState()
+            guard BrowserPreview.isActive(state) else {
+                stopStream()
+                throw BrowserPreview.PreviewError(status: 404, message: "The agent browser isn't active.")
+            }
             let target = try await currentTarget(state)
             let recent = Date()
             widths.removeAll { recent.timeIntervalSince($0.at) >= BrowserPreview.idleSeconds }
@@ -288,8 +313,20 @@ actor BrowserPreviewCapture {
 
     private func currentTarget(_ state: BrowserPreview.State?) async throws -> Target {
         let list = try await pages()
-        guard let target = list.first(where: { $0.id == state?.targetId }) ?? list.first else {
-            throw BrowserPreview.PreviewError(status: 404, message: "The agent browser has no open tab.")
+        let target: Target
+        if let wanted = state?.targetId, let exact = list.first(where: { $0.id == wanted }) {
+            target = exact
+        } else if let first = list.first(where: { !BrowserPreview.isStartPage(url: $0.url, title: $0.title) }) {
+            target = first
+        } else {
+            stopStream()
+            throw BrowserPreview.PreviewError(status: 404, message: "The agent browser isn't active.")
+        }
+        let navigatedURL = target.id == streamTarget ? (streamURL ?? target.url) : target.url
+        if BrowserPreview.isStartPage(url: target.url, title: target.title)
+            || BrowserPreview.isStartPage(url: navigatedURL, title: target.title) {
+            stopStream()
+            throw BrowserPreview.PreviewError(status: 404, message: "The agent browser isn't active.")
         }
         let navigatedPrivate = target.id == streamTarget && BrowserPreview.isPrivate(url: streamURL ?? "")
         if BrowserPreview.isPrivate(url: target.url) || navigatedPrivate
