@@ -95,29 +95,61 @@ final class WatchDuplexController: ObservableObject {
     var audioStarter: (() async throws -> Void)?
     var socketConnector: ((_ request: URLRequest, _ startJSON: String) async throws -> URLSessionWebSocketTask?)?
     var telemetryReporter: ((_ event: String, _ route: String?, _ reason: String?, _ detail: String?) async -> Void)?
+    var permissionRequester: (() async -> Bool)?
+    var controlMessageSink: ((String) -> Void)?
     var skipAudioEngineForTests = false
 
     private final class WatchAudioSendTransport {
+        private static let maxBufferedControlTexts = 32
         private let lock = NSLock()
         private var socket: URLSessionWebSocketTask?
+        private var controlSink: ((String) -> Void)?
+        private var bufferedControlTexts: [String] = []
         private var sequence: UInt32 = 0
         private var lastLevelReportTime: CFAbsoluteTime = 0
+        private var reportedSendError = false
 
-        func attach(_ task: URLSessionWebSocketTask) {
+        func attach(_ task: URLSessionWebSocketTask, observer: ((String) -> Void)? = nil) {
             lock.lock()
             socket = task
+            controlSink = observer
             sequence = 0
             lastLevelReportTime = 0
+            reportedSendError = false
+            let pending = bufferedControlTexts
+            bufferedControlTexts.removeAll(keepingCapacity: false)
             lock.unlock()
+
+            for json in pending {
+                observer?(json)
+                task.send(.string(json)) { _ in }
+            }
         }
 
-        func detach() {
+        func attachControlObserver(_ observer: @escaping (String) -> Void) {
+            lock.lock()
+            controlSink = observer
+            let pending = bufferedControlTexts
+            bufferedControlTexts.removeAll(keepingCapacity: false)
+            lock.unlock()
+
+            for json in pending {
+                observer(json)
+            }
+        }
+
+        func detach(clearBuffer: Bool = true) {
             lock.lock()
             socket = nil
+            controlSink = nil
+            reportedSendError = false
+            if clearBuffer {
+                bufferedControlTexts.removeAll(keepingCapacity: false)
+            }
             lock.unlock()
         }
 
-        func sendPCM16Frame(_ pcmData: Data) -> Bool {
+        func sendPCM16Frame(_ pcmData: Data, onFirstError: ((Error) -> Void)? = nil) -> Bool {
             lock.lock()
             guard let ws = socket else {
                 lock.unlock()
@@ -133,14 +165,35 @@ final class WatchDuplexController: ObservableObject {
                 sequence: seq,
                 payload: pcmData
             )
-            ws.send(.data(packet.encode())) { _ in }
+            ws.send(.data(packet.encode())) { [weak self] error in
+                guard let error, let self else { return }
+                self.lock.lock()
+                let shouldReport = !self.reportedSendError
+                self.reportedSendError = true
+                self.lock.unlock()
+                if shouldReport {
+                    onFirstError?(error)
+                }
+            }
             return true
         }
 
-        func sendControlText(_ json: String) {
+        func sendControlText(_ json: String, bufferUntilAttached: Bool = false) {
             lock.lock()
             let ws = socket
+            let sink = controlSink
+            if ws == nil, sink == nil {
+                if bufferUntilAttached {
+                    if bufferedControlTexts.count >= Self.maxBufferedControlTexts {
+                        bufferedControlTexts.removeFirst()
+                    }
+                    bufferedControlTexts.append(json)
+                }
+                lock.unlock()
+                return
+            }
             lock.unlock()
+            sink?(json)
             ws?.send(.string(json)) { _ in }
         }
 
@@ -186,7 +239,7 @@ final class WatchDuplexController: ObservableObject {
     }
 
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "watch-duplex")
-    private let audioEngine = WatchDuplexAudioEngine()
+    private let audioEngine: WatchDuplexAudioEngine
     private let audioTransport = WatchAudioSendTransport()
     private let wsDelegate = WebSocketDiagnosticDelegate()
     private let wsSession: URLSession
@@ -198,7 +251,8 @@ final class WatchDuplexController: ObservableObject {
     private var sessionID = UUID().uuidString
     private var onFallbackCallback: ((String) -> Void)?
 
-    init() {
+    init(audioEngine: WatchDuplexAudioEngine = WatchDuplexAudioEngine()) {
+        self.audioEngine = audioEngine
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.waitsForConnectivity = false
@@ -214,7 +268,16 @@ final class WatchDuplexController: ObservableObject {
     private func wireAudioCallbacks() {
         let transport = audioTransport
         audioEngine.onCapturedFrame = { [weak self] pcmData, rms in
-            guard transport.sendPCM16Frame(pcmData) else { return }
+            guard transport.sendPCM16Frame(pcmData, onFirstError: { err in
+                transport.sendControlText(
+                    DuplexVoiceControlEvent.audioTelemetryJSON(
+                        event: "ws_send_error",
+                        strategy: "ws",
+                        detail: err.localizedDescription
+                    ),
+                    bufferUntilAttached: true
+                )
+            }) else { return }
             if transport.shouldReportLevel() {
                 Task { @MainActor [weak self] in
                     guard let self, self.mode.isLive else { return }
@@ -240,9 +303,18 @@ final class WatchDuplexController: ObservableObject {
             }
         }
         audioEngine.onTelemetry = { event, strategy, detail in
+            // Buffer pre-connect telemetry (e.g. `started`, early `first_frame`, `watchdog_escalate`)
+            // emitted during TN3135 audio startup so it flushes to the host right after WS attach.
             transport.sendControlText(
-                DuplexVoiceControlEvent.audioTelemetryJSON(event: event, strategy: strategy, detail: detail)
+                DuplexVoiceControlEvent.audioTelemetryJSON(event: event, strategy: strategy, detail: detail),
+                bufferUntilAttached: true
             )
+        }
+        audioEngine.onCaptureFailed = { [weak self] reason in
+            Task { @MainActor [weak self] in
+                guard let self, self.mode.isLive else { return }
+                self.activateFallback(reason)
+            }
         }
     }
 
@@ -286,7 +358,12 @@ final class WatchDuplexController: ObservableObject {
         }
 
         if !skipAudioEngineForTests && audioStarter == nil {
-            let granted = await WatchRecorder.requestPermission()
+            let granted: Bool
+            if let requester = permissionRequester {
+                granted = await requester()
+            } else {
+                granted = await WatchRecorder.requestPermission()
+            }
             guard granted else {
                 let reason = "Microphone permission required"
                 await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: "mic_denied")
@@ -408,34 +485,48 @@ final class WatchDuplexController: ObservableObject {
         lastConnectedRoute = activeRoute
         await client.rememberConfirmedRoute(activeRoute)
 
+        if !skipAudioEngineForTests && audioStarter == nil && !audioEngine.isRunning {
+            connectedTask?.cancel(with: .goingAway, reason: nil)
+            webSocket = nil
+            let reason = "Watch microphone capture stopped during connect"
+            await reportFallbackTelemetry(client: client, route: activeRoute.rawValue, reason: reason, detail: "audio_stopped_pre_attach")
+            activateFallback(reason)
+            return false
+        }
+
+        let connectedStrategy = audioEngine.currentStrategy.rawValue
+        let connectedInputs = audioEngine.currentInputsSummary
+        let connectedAudioRoute = audioEngine.currentRouteSummary
+        let watchConnectedJSON = DuplexVoiceControlEvent.audioTelemetryJSON(
+            event: "watch_connected",
+            strategy: connectedStrategy,
+            detail: "route=\(activeRoute.rawValue) aec=\(hardwareAECActive) inputs=\(connectedInputs) audio=\(connectedAudioRoute)"
+        )
+
         if let task = connectedTask {
             webSocket = task
-            audioTransport.attach(task)
-            audioTransport.sendControlText(
-                DuplexVoiceControlEvent.audioTelemetryJSON(
-                    event: "watch_connected",
-                    strategy: "watch-\(audioEngine.activeAudioModeLabel)",
-                    detail: "route=\(activeRoute.rawValue) aec=\(hardwareAECActive) audio=\(audioEngine.currentRouteSummary)"
-                )
-            )
+            audioTransport.attach(task, observer: controlMessageSink)
+            audioTransport.sendControlText(watchConnectedJSON)
             receiveTask = Task { [weak self] in
                 await self?.receiveLoop(task: task)
             }
+        } else if let sink = controlMessageSink {
+            audioTransport.attachControlObserver(sink)
+            audioTransport.sendControlText(watchConnectedJSON)
         }
 
         mode = .live(model: status.model ?? "Familiar Duplex")
         assistantState = .listening
-        Self.log.info("watch Familiar duplex live: route=\(activeRoute.rawValue, privacy: .public) model=\(status.model ?? "local", privacy: .public) aec=\(self.hardwareAECActive)")
+        Self.log.info("watch Familiar duplex live: route=\(activeRoute.rawValue, privacy: .public) strategy=\(connectedStrategy, privacy: .public) model=\(status.model ?? "local", privacy: .public) aec=\(self.hardwareAECActive) inputs=\(connectedInputs, privacy: .public)")
 
-        let audioRouteSummary = audioEngine.currentRouteSummary
         Task {
             await self.reportEventTelemetry(
                 client: client,
                 event: "duplex_started",
                 route: activeRoute.rawValue,
                 reason: nil,
-                detail: "model=\(status.model ?? "local") aec=\(self.hardwareAECActive)",
-                audioRoute: audioRouteSummary
+                detail: "model=\(status.model ?? "local") strategy=\(connectedStrategy) aec=\(self.hardwareAECActive) inputs=\(connectedInputs)",
+                audioRoute: connectedAudioRoute
             )
         }
         return true
