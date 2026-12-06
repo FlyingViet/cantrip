@@ -186,6 +186,8 @@ targets:
         WKRunsIndependentlyOfCompanionApp: true
         UIBackgroundModes:
           - audio
+        WKBackgroundModes:
+          - mindfulness
         NSLocationWhenInUseUsageDescription: "When you turn on Share location in Settings, Cantrip sends your approximate location with voice requests so answers about weather, rides, and places near you fit where you are."
         NSMicrophoneUsageDescription: "Cantrip uses the microphone for live voice conversations with Familiar."
     settings:

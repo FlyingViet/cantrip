@@ -1,5 +1,91 @@
 import Foundation
 import OSLog
+import WatchKit
+
+// MARK: - watchOS Extended Runtime Keep-Alive (Prevents 30 s Background Suspension)
+
+/// Abstraction over `WKExtendedRuntimeSession` so unit tests can verify keep-alive lifecycle
+/// without invoking WatchKit runtime sessions on simulator.
+@MainActor
+protocol WatchExtendedRuntimeKeeping: AnyObject {
+    var isActive: Bool { get }
+    func start(onWillExpire: @escaping @MainActor () -> Void, onInvalidated: @escaping @MainActor (String) -> Void)
+    func stop()
+}
+
+/// Holds a Frontmost `WKExtendedRuntimeSession` (`WKBackgroundModes: mindfulness`, up to 1 hour)
+/// while full-duplex voice is live on Apple Watch so watchOS does NOT suspend the app, microphone,
+/// speaker, or WebSocket after ~30 seconds of dimmed/off-wrist pendant wear or quiet thinking turns.
+@MainActor
+final class WatchExtendedRuntimeKeeper: NSObject, WatchExtendedRuntimeKeeping, WKExtendedRuntimeSessionDelegate {
+    private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "watch-runtime")
+    private var session: WKExtendedRuntimeSession?
+    private var onWillExpire: (@MainActor () -> Void)?
+    private var onInvalidated: (@MainActor (String) -> Void)?
+    private var intentionalStop = false
+
+    var isActive: Bool {
+        guard let session else { return false }
+        return session.state == .running || session.state == .scheduled
+    }
+
+    func start(
+        onWillExpire: @escaping @MainActor () -> Void,
+        onInvalidated: @escaping @MainActor (String) -> Void
+    ) {
+        stop()
+        intentionalStop = false
+        self.onWillExpire = onWillExpire
+        self.onInvalidated = onInvalidated
+        let created = WKExtendedRuntimeSession()
+        created.delegate = self
+        session = created
+        created.start()
+        Self.log.info("Started WKExtendedRuntimeSession for live duplex voice")
+    }
+
+    func stop() {
+        intentionalStop = true
+        onWillExpire = nil
+        onInvalidated = nil
+        if let existing = session {
+            existing.delegate = nil
+            if existing.state == .running || existing.state == .scheduled {
+                existing.invalidate()
+            }
+        }
+        session = nil
+    }
+
+    nonisolated func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
+        Task { @MainActor in
+            Self.log.info("WKExtendedRuntimeSession active (expires \(String(describing: extendedRuntimeSession.expirationDate), privacy: .public))")
+        }
+    }
+
+    nonisolated func extendedRuntimeSessionWillExpire(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
+        Task { @MainActor [weak self] in
+            guard let self, self.session === extendedRuntimeSession, !self.intentionalStop else { return }
+            Self.log.notice("WKExtendedRuntimeSession nearing expiration; notifying duplex controller")
+            self.onWillExpire?()
+        }
+    }
+
+    nonisolated func extendedRuntimeSession(
+        _ extendedRuntimeSession: WKExtendedRuntimeSession,
+        didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason,
+        error: Error?
+    ) {
+        Task { @MainActor [weak self] in
+            guard let self, self.session === extendedRuntimeSession else { return }
+            self.session = nil
+            guard !self.intentionalStop else { return }
+            let detail = error?.localizedDescription ?? "reason=\(reason.rawValue)"
+            Self.log.notice("WKExtendedRuntimeSession invalidated unexpectedly (\(detail, privacy: .public))")
+            self.onInvalidated?(detail)
+        }
+    }
+}
 
 // Apple Watch Option 2 local full-duplex voice client targeting Familiar's Dual-Brain streaming
 // voice pipeline.
@@ -99,6 +185,14 @@ final class WatchDuplexController: ObservableObject {
     var locationProvider: (() async -> CantripWatchLocation?)?
     var controlMessageSink: ((String) -> Void)?
     var skipAudioEngineForTests = false
+    /// Periodic WebSocket ping interval while live duplex is open (overridable for fast unit tests).
+    var keepaliveInterval: TimeInterval = 15
+    /// Number of automatic WebSocket reconnect attempts on transient mid-session drops.
+    var maxReconnectAttempts: Int = 2
+    /// Backoff delays (seconds) between automatic reconnect attempts.
+    var reconnectBackoffSeconds: [TimeInterval] = [0.6, 1.5]
+    /// Injectable extended-runtime keeper (uses real `WKExtendedRuntimeSession` on Watch hardware).
+    var runtimeKeeper: (any WatchExtendedRuntimeKeeping)?
 
     private final class WatchAudioSendTransport {
         private static let maxBufferedControlTexts = 32
@@ -246,22 +340,31 @@ final class WatchDuplexController: ObservableObject {
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
+    private var keepaliveTask: Task<Void, Never>?
+    private var activeClient: CantripWatchClient?
+    private var activeModelLabel: String = "Familiar Duplex"
+    private var lastClientLocation: CantripWatchLocation?
     private var epoch: Int = 0
     private var workerControlsAssistantState = false
     private var bargeInSuppressUntil: Date?
     private var sessionID = UUID().uuidString
     private var onFallbackCallback: ((String) -> Void)?
+    private(set) var reconnectCount: Int = 0
 
-    init(audioEngine: WatchDuplexAudioEngine = WatchDuplexAudioEngine()) {
+    init(
+        audioEngine: WatchDuplexAudioEngine = WatchDuplexAudioEngine(),
+        runtimeKeeper: (any WatchExtendedRuntimeKeeping)? = nil
+    ) {
         self.audioEngine = audioEngine
+        self.runtimeKeeper = runtimeKeeper ?? WatchExtendedRuntimeKeeper()
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.waitsForConnectivity = false
         config.allowsExpensiveNetworkAccess = true
         config.allowsConstrainedNetworkAccess = true
         config.networkServiceType = .avStreaming
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 1_800
+        config.timeoutIntervalForRequest = 60
+        config.timeoutIntervalForResource = 3_600
         self.wsSession = URLSession(configuration: config, delegate: wsDelegate, delegateQueue: nil)
         wireAudioCallbacks()
     }
@@ -430,10 +533,14 @@ final class WatchDuplexController: ObservableObject {
 
         sessionID = UUID().uuidString
         epoch = 0
+        reconnectCount = 0
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
+        activeClient = client
+        activeModelLabel = status.model ?? "Familiar Duplex"
 
         let clientLocation = await pendingLocation
+        lastClientLocation = clientLocation
         let startJSON = DuplexVoiceControlEvent.sessionStartJSON(
             sessionID: sessionID,
             codec: .pcm16,
@@ -443,43 +550,12 @@ final class WatchDuplexController: ObservableObject {
             location: clientLocation?.jsonObject
         )
 
-        var routeFailures: [String] = []
-        var connectedTask: URLSessionWebSocketTask?
-        var connectedRoute: CantripWatchRoute?
+        let (connectedTask, activeRoute, routeFailures) = await openWebSocket(
+            candidateRequests: candidateRequests,
+            startJSON: startJSON
+        )
 
-        for (route, wsRequest) in candidateRequests {
-            do {
-                if let customConnector = socketConnector {
-                    connectedTask = try await customConnector(wsRequest, startJSON)
-                    connectedRoute = route
-                    break
-                }
-                let task = wsSession.webSocketTask(with: wsRequest)
-                webSocket = task
-                task.resume()
-                do {
-                    try await task.send(.string(startJSON))
-                    connectedTask = task
-                    connectedRoute = route
-                    wsDelegate.clear(for: task)
-                    break
-                } catch {
-                    let statusCode = wsDelegate.statusCode(for: task)
-                    wsDelegate.clear(for: task)
-                    task.cancel(with: .goingAway, reason: nil)
-                    webSocket = nil
-                    let detail = Self.formatRouteFailure(route: route, statusCode: statusCode, error: error)
-                    routeFailures.append(detail)
-                    Self.log.error("watch duplex handshake failed: \(detail, privacy: .public)")
-                }
-            } catch {
-                let detail = Self.formatRouteFailure(route: route, statusCode: nil, error: error)
-                routeFailures.append(detail)
-                Self.log.error("watch duplex connector failed: \(detail, privacy: .public)")
-            }
-        }
-
-        guard let activeRoute = connectedRoute else {
+        guard let activeRoute else {
             let summary = routeFailures.joined(separator: "; ")
             let reason = summary.isEmpty ? "Duplex handshake failed" : "Duplex handshake failed (\(summary))"
             await reportFallbackTelemetry(
@@ -513,21 +589,27 @@ final class WatchDuplexController: ObservableObject {
             detail: "route=\(activeRoute.rawValue) aec=\(hardwareAECActive) inputs=\(connectedInputs) audio=\(connectedAudioRoute)"
         )
 
+        // Start a Frontmost WKExtendedRuntimeSession (up to 1 hour) so watchOS does NOT suspend
+        // the app, mic, speaker, or WebSocket after ~30 seconds of dimmed/pendant wear or thinking.
+        startExtendedRuntimeSessionIfNeeded()
+
         if let task = connectedTask {
             webSocket = task
             audioTransport.attach(task, observer: controlMessageSink)
             audioTransport.sendControlText(watchConnectedJSON)
+            startKeepaliveLoop(for: task)
             receiveTask = Task { [weak self] in
                 await self?.receiveLoop(task: task)
             }
         } else if let sink = controlMessageSink {
             audioTransport.attachControlObserver(sink)
             audioTransport.sendControlText(watchConnectedJSON)
+            startKeepaliveLoop(for: nil)
         }
 
-        mode = .live(model: status.model ?? "Familiar Duplex")
+        mode = .live(model: activeModelLabel)
         assistantState = .listening
-        Self.log.info("watch Familiar duplex live: route=\(activeRoute.rawValue, privacy: .public) strategy=\(connectedStrategy, privacy: .public) model=\(status.model ?? "local", privacy: .public) aec=\(self.hardwareAECActive) inputs=\(connectedInputs, privacy: .public)")
+        Self.log.info("watch Familiar duplex live: route=\(activeRoute.rawValue, privacy: .public) strategy=\(connectedStrategy, privacy: .public) model=\(self.activeModelLabel, privacy: .public) aec=\(self.hardwareAECActive) inputs=\(connectedInputs, privacy: .public)")
 
         Task {
             await self.reportEventTelemetry(
@@ -535,11 +617,94 @@ final class WatchDuplexController: ObservableObject {
                 event: "duplex_started",
                 route: activeRoute.rawValue,
                 reason: nil,
-                detail: "model=\(status.model ?? "local") strategy=\(connectedStrategy) aec=\(self.hardwareAECActive) inputs=\(connectedInputs)",
+                detail: "model=\(self.activeModelLabel) strategy=\(connectedStrategy) aec=\(self.hardwareAECActive) inputs=\(connectedInputs)",
                 audioRoute: connectedAudioRoute
             )
         }
         return true
+    }
+
+    private func openWebSocket(
+        candidateRequests: [(route: CantripWatchRoute, request: URLRequest)],
+        startJSON: String
+    ) async -> (URLSessionWebSocketTask?, CantripWatchRoute?, [String]) {
+        var routeFailures: [String] = []
+        for (route, wsRequest) in candidateRequests {
+            do {
+                if let customConnector = socketConnector {
+                    let task = try await customConnector(wsRequest, startJSON)
+                    return (task, route, routeFailures)
+                }
+                let task = wsSession.webSocketTask(with: wsRequest)
+                webSocket = task
+                task.resume()
+                do {
+                    try await task.send(.string(startJSON))
+                    wsDelegate.clear(for: task)
+                    return (task, route, routeFailures)
+                } catch {
+                    let statusCode = wsDelegate.statusCode(for: task)
+                    wsDelegate.clear(for: task)
+                    task.cancel(with: .goingAway, reason: nil)
+                    webSocket = nil
+                    let detail = Self.formatRouteFailure(route: route, statusCode: statusCode, error: error)
+                    routeFailures.append(detail)
+                    Self.log.error("watch duplex handshake failed: \(detail, privacy: .public)")
+                }
+            } catch {
+                let detail = Self.formatRouteFailure(route: route, statusCode: nil, error: error)
+                routeFailures.append(detail)
+                Self.log.error("watch duplex connector failed: \(detail, privacy: .public)")
+            }
+        }
+        return (nil, nil, routeFailures)
+    }
+
+    private func startExtendedRuntimeSessionIfNeeded() {
+        guard let keeper = runtimeKeeper else { return }
+        if skipAudioEngineForTests && keeper is WatchExtendedRuntimeKeeper {
+            return
+        }
+        keeper.start(
+            onWillExpire: { [weak self] in
+                guard let self, self.mode.isLive else { return }
+                self.audioTransport.sendControlText(
+                    DuplexVoiceControlEvent.audioTelemetryJSON(
+                        event: "runtime_session_expiring",
+                        strategy: self.audioEngine.currentStrategy.rawValue,
+                        detail: "rearming"
+                    )
+                )
+            },
+            onInvalidated: { [weak self] detail in
+                guard let self, self.mode.isLive else { return }
+                self.audioTransport.sendControlText(
+                    DuplexVoiceControlEvent.audioTelemetryJSON(
+                        event: "runtime_session_invalidated",
+                        strategy: self.audioEngine.currentStrategy.rawValue,
+                        detail: detail
+                    )
+                )
+                // Re-arm extended runtime session if duplex is still actively running.
+                self.startExtendedRuntimeSessionIfNeeded()
+            }
+        )
+    }
+
+    private func startKeepaliveLoop(for task: URLSessionWebSocketTask?) {
+        keepaliveTask?.cancel()
+        let interval = max(0.02, keepaliveInterval)
+        keepaliveTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval))
+                guard !Task.isCancelled, let self, self.mode.isLive else { return }
+                let pingJSON = DuplexVoiceControlEvent.pingJSON()
+                self.audioTransport.sendControlText(pingJSON)
+                if let task, self.webSocket === task {
+                    task.sendPing { _ in }
+                }
+            }
+        }
     }
 
     func toggleMute() {
@@ -568,6 +733,9 @@ final class WatchDuplexController: ObservableObject {
     func stop(clearFallback: Bool = true) {
         receiveTask?.cancel()
         receiveTask = nil
+        keepaliveTask?.cancel()
+        keepaliveTask = nil
+        runtimeKeeper?.stop()
         audioTransport.detach()
         if let ws = webSocket {
             let stopText = DuplexVoiceControlEvent.sessionStopJSON()
@@ -582,6 +750,7 @@ final class WatchDuplexController: ObservableObject {
         routeDegraded = false
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
+        activeClient = nil
         level = 0
         isMuted = false
         assistantState = .listening
@@ -689,11 +858,102 @@ final class WatchDuplexController: ObservableObject {
                     break
                 }
             } catch {
+                guard !Task.isCancelled, mode.isLive, webSocket === task else { return }
+                let shortErr = Self.shortError(error)
+                Self.log.notice("watch duplex socket dropped (\(shortErr, privacy: .public)); attempting transparent reconnect")
+                if await attemptTransparentReconnect(afterError: shortErr) {
+                    return
+                }
                 guard !Task.isCancelled, mode.isLive else { return }
-                activateFallback("Familiar duplex dropped (\(Self.shortError(error)))")
+                activateFallback("Familiar duplex dropped (\(shortErr))")
                 return
             }
         }
+    }
+
+    /// Re-establishes the duplex WebSocket without tearing down the Watch audio engine or kicking
+    /// the user out of full-duplex mode when a transient network/Funnel/sleep drop occurs mid-turn.
+    private func attemptTransparentReconnect(afterError dropReason: String) async -> Bool {
+        guard maxReconnectAttempts > 0, let client = activeClient else { return false }
+        if !skipAudioEngineForTests && audioStarter == nil && !audioEngine.isRunning {
+            return false
+        }
+
+        keepaliveTask?.cancel()
+        keepaliveTask = nil
+        audioTransport.detach(clearBuffer: false)
+        webSocket?.cancel(with: .goingAway, reason: nil)
+        webSocket = nil
+
+        for attempt in 0..<maxReconnectAttempts {
+            guard !Task.isCancelled, mode.isLive else { return false }
+            let delay = attempt < reconnectBackoffSeconds.count ? reconnectBackoffSeconds[attempt] : 1.5
+            if delay > 0 {
+                try? await Task.sleep(for: .seconds(delay))
+            }
+            guard !Task.isCancelled, mode.isLive else { return false }
+            if !skipAudioEngineForTests && audioStarter == nil && !audioEngine.isRunning {
+                return false
+            }
+
+            let candidateRequests: [(route: CantripWatchRoute, request: URLRequest)]
+            do {
+                if let multiBuilder = requestsBuilder {
+                    candidateRequests = try await multiBuilder()
+                } else if let singleBuilder = requestBuilder {
+                    candidateRequests = [(route: .tailnet, request: try await singleBuilder())]
+                } else {
+                    candidateRequests = try await client.signedDuplexWebSocketRequests()
+                }
+            } catch {
+                continue
+            }
+            guard !candidateRequests.isEmpty else { continue }
+
+            sessionID = UUID().uuidString
+            epoch = 0
+            workerControlsAssistantState = false
+            bargeInSuppressUntil = nil
+            let startJSON = DuplexVoiceControlEvent.sessionStartJSON(
+                sessionID: sessionID,
+                codec: .pcm16,
+                sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
+                frameMs: DuplexVoiceAudioPacket.defaultFrameMs,
+                systemHint: Self.familiarSystemHint,
+                location: lastClientLocation?.jsonObject
+            )
+
+            let (newTask, route, _) = await openWebSocket(candidateRequests: candidateRequests, startJSON: startJSON)
+            guard let route else { continue }
+
+            reconnectCount += 1
+            lastConnectedRoute = route
+            await client.rememberConfirmedRoute(route)
+
+            let reconnectedJSON = DuplexVoiceControlEvent.audioTelemetryJSON(
+                event: "watch_reconnected",
+                strategy: audioEngine.currentStrategy.rawValue,
+                detail: "route=\(route.rawValue) attempt=\(attempt + 1) reason=\(dropReason)"
+            )
+            if let task = newTask {
+                webSocket = task
+                audioTransport.attach(task, observer: controlMessageSink)
+                audioTransport.sendControlText(reconnectedJSON)
+                startKeepaliveLoop(for: task)
+                receiveTask = Task { [weak self] in
+                    await self?.receiveLoop(task: task)
+                }
+            } else if let sink = controlMessageSink {
+                audioTransport.attachControlObserver(sink)
+                audioTransport.sendControlText(reconnectedJSON)
+                startKeepaliveLoop(for: nil)
+            }
+            assistantState = .listening
+            audioEngine.isAssistantSpeaking = false
+            Self.log.info("watch duplex reconnected transparently on attempt \(attempt + 1) via \(route.rawValue, privacy: .public)")
+            return true
+        }
+        return false
     }
 
     func handleIncomingAudio(_ data: Data) {

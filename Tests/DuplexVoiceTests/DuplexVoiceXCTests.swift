@@ -1762,6 +1762,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         let savedLocationProvider = gateway.locationLabelProvider
         let savedMemoryConfig = gateway.readMemoryConfig
         let savedTiming = gateway.holdAckTiming
+        XCTAssertGreaterThanOrEqual(savedTiming.thinkingDelay, 6.0, "Default thinking delay must stay >= 6s so short replies skip filler")
         var memEnabled = false
         var memWorkerURL = ""
         gateway.resetForTests()

@@ -642,6 +642,87 @@ final class WatchDuplexVoiceTests: XCTestCase {
         }
         XCTAssertEqual(removedID, "input-123")
     }
+
+    @MainActor
+    func testWatchDuplexExtendedRuntimeKeepAliveAndPeriodicPings() async throws {
+        @MainActor
+        final class FakeRuntimeKeeper: WatchExtendedRuntimeKeeping {
+            var isActive = false
+            var startCount = 0
+            var stopCount = 0
+            var invalidatedHandler: (@MainActor (String) -> Void)?
+
+            func start(
+                onWillExpire: @escaping @MainActor () -> Void,
+                onInvalidated: @escaping @MainActor (String) -> Void
+            ) {
+                startCount += 1
+                isActive = true
+                invalidatedHandler = onInvalidated
+            }
+
+            func stop() {
+                stopCount += 1
+                isActive = false
+                invalidatedHandler = nil
+            }
+        }
+
+        let keeper = FakeRuntimeKeeper()
+        let controller = WatchDuplexController(runtimeKeeper: keeper)
+        controller.skipAudioEngineForTests = true
+        controller.keepaliveInterval = 0.04
+        controller.statusFetcher = {
+            CantripDuplexVoiceStatus(
+                enabled: true,
+                configured: true,
+                reachable: true,
+                fallbackToOnDevice: false,
+                workerURL: "wss://studio.example:8766",
+                model: "Test Duplex",
+                capabilities: nil,
+                reason: nil
+            )
+        }
+        controller.requestBuilder = {
+            URLRequest(url: URL(string: "wss://mac.example/api/v1/voice/duplex")!)
+        }
+        controller.socketConnector = { _, _ in nil }
+        controller.telemetryReporter = { _, _, _, _ in }
+
+        var sentControls: [String] = []
+        controller.controlMessageSink = { sentControls.append($0) }
+
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        let started = await controller.start(client: client, onFallback: { _ in })
+        XCTAssertTrue(started)
+        XCTAssertEqual(keeper.startCount, 1, "WKExtendedRuntimeSession must start with live duplex")
+        XCTAssertTrue(keeper.isActive)
+
+        // Wait long enough for at least one periodic keepalive ping while thinking/listening.
+        try await Task.sleep(for: .milliseconds(120))
+        let pings = sentControls.filter { $0.contains(#""type":"ping""#) }
+        XCTAssertGreaterThanOrEqual(pings.count, 1, "Periodic keepalive pings must flow while duplex is live")
+
+        // Unexpected extended-runtime invalidation while live must automatically re-arm.
+        keeper.invalidatedHandler?("expired")
+        XCTAssertEqual(keeper.startCount, 2, "Must re-arm WKExtendedRuntimeSession if invalidated while live")
+
+        // Stopping duplex invalidates the extended runtime session cleanly.
+        controller.stop()
+        XCTAssertFalse(keeper.isActive)
+        XCTAssertGreaterThanOrEqual(keeper.stopCount, 1)
+    }
 }
 
 final class WatchSurfaceAndMascotTests: XCTestCase {

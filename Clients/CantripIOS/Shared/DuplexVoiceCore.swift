@@ -214,6 +214,10 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
     static func sessionStopJSON(reason: String = "user_ended") -> String {
         encodeJSON(["type": "session.stop", "reason": reason]) ?? #"{"type":"session.stop"}"#
     }
+
+    static func pingJSON(ts: Int = Int(Date().timeIntervalSince1970)) -> String {
+        encodeJSON(["type": "ping", "ts": ts]) ?? #"{"type":"ping"}"#
+    }
 }
 
 // MARK: - Host Status & Capability Models

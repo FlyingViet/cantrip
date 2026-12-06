@@ -433,6 +433,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var parser = WebSocketFrameParser(requireMasked: true)
     private var upstreamTask: URLSessionWebSocketTask?
     private var upstreamReceiveTask: Task<Void, Never>?
+    private var keepaliveTimer: DispatchSourceTimer?
     private var closed = false
     private var currentEpoch: Int = 0
     private var bridge: DuplexHomeDelegationBridge?
@@ -443,9 +444,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
 
     // Dual-Brain Speech I/O orchestration state (queue-isolated)
     struct HoldAckTiming: Equatable, Sendable {
-        var specificToolDelay: TimeInterval = 0.45
-        var genericToolDelay: TimeInterval = 0.85
-        var thinkingDelay: TimeInterval = 2.4
+        var specificToolDelay: TimeInterval = 0.90
+        var genericToolDelay: TimeInterval = 1.40
+        var thinkingDelay: TimeInterval = 6.5
 
         static let `default` = HoldAckTiming()
     }
@@ -574,13 +575,27 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
 
     private func connectUpstream() {
         var request = URLRequest(url: workerURL)
-        request.timeoutInterval = 10
+        request.timeoutInterval = 15
         let task = urlSession.webSocketTask(with: request)
         upstreamTask = task
         task.resume()
         upstreamReceiveTask = Task { [weak self] in
             await self?.receiveLoop(task: task)
         }
+        startKeepaliveTimerLocked()
+    }
+
+    private func startKeepaliveTimerLocked() {
+        keepaliveTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 15, repeating: 15)
+        timer.setEventHandler { [weak self] in
+            guard let self, !self.closed else { return }
+            self.sendToClient(WebSocketFrame(opcode: .ping, payload: Data()))
+            self.upstreamTask?.sendPing { _ in }
+        }
+        keepaliveTimer = timer
+        timer.resume()
     }
 
     private func receiveFromClient() {
@@ -1484,6 +1499,8 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         closed = true
         Log.write("duplex-voice: closed session \(id.uuidString) (reason=\(reason), speechIO=\(speechIOMode), clientFrames=\(clientAudioFrames), upstreamFrames=\(upstreamAudioFrames), clientBytes=\(clientAudioBytes), upstreamBytes=\(upstreamAudioBytes))")
         cancelSpokenAckLocked()
+        keepaliveTimer?.cancel()
+        keepaliveTimer = nil
         activeTurnToken = nil
         activeTurnUserUtterance = nil
         activeTurnIsDelegationAnnouncement = false
@@ -1579,7 +1596,7 @@ final class DuplexVoiceGateway {
         probeSession = URLSession(configuration: probeConfig)
 
         let relayConfig = URLSessionConfiguration.ephemeral
-        relayConfig.timeoutIntervalForRequest = 15
+        relayConfig.timeoutIntervalForRequest = 60
         relayConfig.timeoutIntervalForResource = 3_600
         relaySession = URLSession(configuration: relayConfig)
     }
