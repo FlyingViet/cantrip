@@ -1877,6 +1877,142 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
     }
 
+    func testSubsequentWatchWeatherTurnsPushFreshSurfacesViaTagToolAndRepeatFallback() async throws {
+        WatchSurfaceStore.shared.resetForTests()
+        await WeatherCardResolver.shared.setSources(
+            WeatherCardResolver.Sources(
+                geocode: { _ in .init(coordinate: .init(latitude: 45.52, longitude: -122.68)) },
+                forecast: { _, _ in
+                    WeatherForecast(
+                        timeZone: "America/Los_Angeles",
+                        current: .init(temperature: 56, feelsLike: 52, code: 0, isDay: true, precipitationChance: 0),
+                        hours: [],
+                        days: [.init(date: "2026-12-06", high: 56, low: 40, code: 0, precipitationChance: 0)],
+                        fetchedAt: Date(timeIntervalSince1970: 1_796_594_000)
+                    )
+                }
+            )
+        )
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedMemoryConfig = gateway.readMemoryConfig
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { "Portland, OR" }
+        gateway.readMemoryConfig = { (false, "") }
+        defer {
+            WatchSurfaceStore.shared.resetForTests()
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedMemoryConfig
+            Task { await WeatherCardResolver.shared.setSources(nil) }
+        }
+
+        final class WeatherRepeatMockBrain: DuplexVoiceBrain, @unchecked Sendable {
+            private let lock = NSLock()
+            private var turn = 0
+            var modelLabel: String { "Copilot · weather-mock" }
+            func warmUp() {}
+            func respond(utterance: String, epoch: Int, onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
+                let currentTurn = lock.withLock { () -> Int in turn += 1; return turn }
+                DispatchQueue.global().async {
+                    switch currentTurn {
+                    case 1:
+                        // Turn 1: explicit [[WATCH_WEATHER: ...]] tag.
+                        onEvent(.delta("It is 56 degrees and clear in Portland. [[WATCH_WEATHER: Portland, OR]]"))
+                        onEvent(.finished)
+                    case 2:
+                        // Turn 2: ran `cantrip weather` tool but forgot [[WATCH_WEATHER: ...]].
+                        onEvent(.toolResult(
+                            name: "bash",
+                            output: "Weather for Portland, OR (Your Apple Watch's location), from Open-Meteo, updated 2:08 PM PST:\nNow: 56°F, clear"
+                        ))
+                        onEvent(.delta("It is still 56 degrees and clear in Portland."))
+                        onEvent(.finished)
+                    default:
+                        // Turn 3: answered repeat weather question from session context with neither tool nor tag.
+                        onEvent(.delta("It's 56 degrees in Portland right now with a high of 56 and a low of 40."))
+                        onEvent(.finished)
+                    }
+                }
+            }
+            func summarizeDelegation(prompt: String, ok: Bool, spoken: String, summary: String, epoch: Int,
+                                     onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
+                onEvent(.delta(spoken)); onEvent(.finished)
+            }
+            func abortCurrentTurn() {}
+            func stop() {}
+        }
+
+        let mockWorker = XCTLocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+        gateway.brainFactory = { _ in WeatherRepeatMockBrain() }
+
+        let manager = SessionManager()
+        let token = "watch-weather-repeat-token-1234567890"
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let gatewayPort = try pickFreePort()
+        server.start(port: gatewayPort, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(120))
+
+        var wsReq = URLRequest(url: URL(string: "ws://127.0.0.1:\(gatewayPort)/api/v1/voice/duplex")!)
+        wsReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let ws = URLSession(configuration: .ephemeral).webSocketTask(with: wsReq)
+        ws.resume()
+        defer { ws.cancel(with: .normalClosure, reason: nil) }
+
+        try await ws.send(.string(#"{"type":"session.start","sessionId":"weather-repeat-1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar Watch full-duplex voice assistant"}"#))
+        _ = try await receiveTextEvent(ws, matching: "session.ready")
+
+        func receiveWatchWeatherSurface() async throws -> (id: String, updatedAt: String) {
+            for _ in 0..<40 {
+                let event = try await receiveTextEvent(ws, matching: "watch.surface")
+                if let surface = event["surface"] as? [String: Any],
+                   (surface["kind"] as? String) == "weather",
+                   let id = surface["id"] as? String,
+                   let updatedAt = surface["updatedAt"] as? String {
+                    return (id, updatedAt)
+                }
+            }
+            XCTFail("Timed out waiting for weather watch.surface event")
+            return ("", "")
+        }
+
+        // Ask 1 (tag)
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"Can you show me the weather for today?","epoch":0}"#))
+        let w1 = try await receiveWatchWeatherSurface()
+        XCTAssertEqual(w1.id, "weather-portland,-or")
+
+        // Ask 2 (tool output fallback without tag)
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"Can you show me the weather today?","epoch":0}"#))
+        let w2 = try await receiveWatchWeatherSurface()
+        XCTAssertEqual(w2.id, w1.id)
+        XCTAssertGreaterThan(w2.updatedAt, w1.updatedAt, "Cached repeat weather must publish with strictly newer updatedAt")
+
+        // Ask 3 (repeat reply fallback without tool or tag)
+        try await ws.send(.string(#"{"type":"test.emit_stt","text":"Can you show me the weather today?","epoch":0}"#))
+        let w3 = try await receiveWatchWeatherSurface()
+        XCTAssertEqual(w3.id, w1.id)
+        XCTAssertGreaterThan(w3.updatedAt, w2.updatedAt, "Repeat reply fallback must publish with strictly newer updatedAt")
+
+        try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+    }
+
     func testXCTestHostIsolatesCacheLogsAndLiveFamiliarJournal() throws {
         XCTAssertTrue(CantripPaths.isXCTestHost, "swift test must detect xctest host isolation")
         let realHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path

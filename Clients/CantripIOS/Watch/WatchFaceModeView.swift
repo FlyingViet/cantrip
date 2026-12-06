@@ -886,6 +886,12 @@ struct WatchActiveFaceView: View {
                             proxy.scrollTo("surface-\(topID)", anchor: .top)
                         }
                     }
+                    .onChange(of: model.surfacePresentationToken) { _, _ in
+                        guard let topID = model.surfaces.first?.id else { return }
+                        withAnimation(.easeOut(duration: 0.25)) {
+                            proxy.scrollTo("surface-\(topID)", anchor: .top)
+                        }
+                    }
                 }
             }
         }

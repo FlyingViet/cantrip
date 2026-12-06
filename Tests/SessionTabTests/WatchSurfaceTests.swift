@@ -474,6 +474,80 @@ extension SessionTabTests {
         let expectedID = WatchSurfaceBuilder.inputSurfaceID(for: liveReq.id)
         try watchSurfaceCheck(sink.upserts.contains(expectedID), "subscriber received live approval upsert")
         try watchSurfaceCheck(sink.states.contains(where: { $0.0 == expectedID && $0.1 == "denied" }), "subscriber received live denied state sync")
+
+        // 3. Republishing a 10-minute cached WeatherCard monotonically advances surface.updatedAt,
+        //    preserves forecast source.updatedAt, and promotes the re-requested city back to the top.
+        let cachedForecastTime = Date(timeIntervalSince1970: 1_796_594_000)
+        let portlandCard = WeatherCard(
+            place: "Portland, OR", unit: "F", updatedAt: cachedForecastTime,
+            current: .init(temperature: 56, code: 0, isDay: true),
+            hours: [], days: [.init(date: "2026-12-06", high: 56, low: 40, code: 0)]
+        )
+        let denverCard = WeatherCard(
+            place: "Denver, CO", unit: "F", updatedAt: cachedForecastTime.addingTimeInterval(30),
+            current: .init(temperature: 53, code: 2, isDay: true),
+            hours: [], days: [.init(date: "2026-12-06", high: 54, low: 46, code: 2)]
+        )
+        WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromWeather(portlandCard))
+        let firstPortland = try XCTUnwrapCompat(WatchSurfaceStore.shared.surface(id: "weather-portland,-or"))
+        let expectedForecastISO = WatchSurfaceBuilder.isoFormatter.string(from: cachedForecastTime)
+        try watchSurfaceCheck(firstPortland.source?.updatedAt == expectedForecastISO, "source.updatedAt preserves Open-Meteo fetch time")
+
+        WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromWeather(denverCard))
+        WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromWeather(portlandCard))
+        let secondPortland = try XCTUnwrapCompat(WatchSurfaceStore.shared.surface(id: "weather-portland,-or"))
+        try watchSurfaceCheck((secondPortland.updatedAt ?? "") > (firstPortland.updatedAt ?? ""),
+                              "republishing cached weather advances surface.updatedAt monotonically")
+        let weatherOrder = WatchSurfaceStore.shared.snapshot().filter { $0.kind == "weather" }.map(\.id)
+        try watchSurfaceCheck(weatherOrder.first == "weather-portland,-or",
+                              "re-requested cached city promotes ahead of earlier city: \(weatherOrder)")
+
+        // 4. Watch weather fallback bridge extracts places from `cantrip weather` tool output and repeat replies.
+        let summaryOutput = portlandCard.textSummary
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.extractPlace(fromToolOutputs: [("bash", summaryOutput)]) == "Portland, OR",
+            "extracts city from cantrip weather textSummary"
+        )
+        let localCard = WeatherCard(
+            place: "Portland, OR", placeNote: "The Mac's location", unit: "F", updatedAt: cachedForecastTime,
+            current: .init(temperature: 56, code: 0, isDay: true), hours: [], days: []
+        )
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.extractPlace(fromToolOutputs: [("bash", localCard.textSummary)]) == "Portland, OR",
+            "strips parenthetical location note from cantrip weather textSummary"
+        )
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.extractPlace(fromToolOutputs: [("bash", "Weather for The Mac's location, from Open-Meteo, updated now:")]) == "",
+            "normalizes generic Mac location label to empty local place"
+        )
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.extractPlace(fromToolOutputs: [("personal-calendar_events", #"{"events":[]}"#)]) == nil,
+            "ignores non-weather tool outputs"
+        )
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.fallbackPlace(
+                utterance: "Can you show me the weather today?",
+                reply: "It's 56 degrees in Portland right now, high of 56 and low of 40.",
+                lastPlace: "Portland, OR"
+            ) == "Portland, OR",
+            "repeat weather ask reuses matching last city"
+        )
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.fallbackPlace(
+                utterance: "What's the weather in Seattle today?",
+                reply: "It's 50 degrees and rainy in Seattle.",
+                lastPlace: "Portland, OR"
+            ) == "Seattle",
+            "explicit new city overrides previous weather city"
+        )
+        try watchSurfaceCheck(
+            DuplexVoiceWeatherBridge.fallbackPlace(
+                utterance: "Why didn't the weather card show up?",
+                reply: "It's 56 degrees right now.",
+                lastPlace: "Portland, OR"
+            ) == nil,
+            "meta troubleshooting questions do not trigger fallback weather card"
+        )
     }
 
     private static func XCTUnwrapCompat<T>(_ value: T?) throws -> T {
