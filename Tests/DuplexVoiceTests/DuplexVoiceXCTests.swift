@@ -928,6 +928,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         let savedSessionProvider = gateway.sessionProvider
         let savedLocationProvider = gateway.locationLabelProvider
         let savedMemoryConfig = gateway.readMemoryConfig
+        let savedHAForwarder = gateway.haLocationForwarder
         let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
         var memEnabled = false
         var memWorkerURL = ""
@@ -936,6 +937,23 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
         gateway.locationLabelProvider = { nil }
         gateway.readMemoryConfig = { (false, "") }
+        let haConfigURL = tmpDir.appendingPathComponent("home-assistant.json")
+        try Data("""
+        {"enabled":true,"baseURL":"https://ha.example.internal:8123","token":"duplex-ha-token","defaultDevID":"watch_default","deviceIDs":{"\(watchDevice.id.uuidString)":"watch_duplex"}}
+        """.utf8).write(to: haConfigURL)
+        let haForwarded = XCTLockedBox<[[String: Any]]>([])
+        gateway.haLocationForwarder = HomeAssistantLocationForwarder(
+            configURL: { haConfigURL },
+            minimumInterval: 0,
+            transport: { req in
+                if let body = req.httpBody,
+                   let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    var list = haForwarded.get(); list.append(obj); haForwarded.set(list)
+                }
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (Data("[]".utf8), resp)
+            }
+        )
         AppSettings.shared.cantripHomeEnabled = true
         defer {
             gateway.resetForTests()
@@ -946,6 +964,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
             gateway.sessionProvider = savedSessionProvider
             gateway.locationLabelProvider = savedLocationProvider
             gateway.readMemoryConfig = savedMemoryConfig
+            gateway.haLocationForwarder = savedHAForwarder
             AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
             AppSettings.shared.backend = savedBackendSetting
             AppSettings.shared.memoryEnabled = savedMemorySetting
@@ -1040,6 +1059,16 @@ final class DuplexVoiceHostXCTests: XCTestCase {
             XCTAssertFalse(forwarded.contains("client.location"))
             XCTAssertFalse(forwarded.contains("37.77493"))
         }
+        let haDeadline = Date().addingTimeInterval(3)
+        while haForwarded.get().count < 2 && Date() < haDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let haPayloads = haForwarded.get()
+        XCTAssertGreaterThanOrEqual(haPayloads.count, 2, "Duplex session.start and client.location must forward to HA")
+        XCTAssertEqual(haPayloads.first?["dev_id"] as? String, "watch_duplex")
+        XCTAssertEqual(haPayloads.first?["gps"] as? [Double], [37.38942, -122.08187])
+        XCTAssertNil(haPayloads.first?["location_name"])
+        XCTAssertTrue(haPayloads.contains { ($0["gps"] as? [Double]) == [37.77493, -122.41942] })
         try await wsFunnel.send(.string(#"{"type":"session.stop","reason":"done"}"#))
 
         // 2. Direct main listener with COARSE Apple Watch location -> rounds to 0.01 deg (~1 km).

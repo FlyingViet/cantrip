@@ -33,11 +33,18 @@ extension SessionTabTests {
                      && coarse?.timeZone?.identifier == "America/Los_Angeles" && coarse?.device == "iPhone",
                      "coarse fixes round to about 1 km: \(String(describing: coarse))")
         let precise = try RemoteClientLocation.parse([
-            "latitude": 37.389_42, "longitude": -122.081_87, "accuracy": 35, "precise": true, "device": "Apple Watch",
+            "latitude": 37.389_42, "longitude": -122.081_87, "accuracy": 35, "precise": true, "device": "Apple Watch", "battery": 84,
         ] as [String: Any])
         precondition(precise?.latitude == 37.389_42 && precise?.longitude == -122.081_87
                      && precise?.accuracyMeters == 35 && precise?.label == nil
-                     && precise?.device == "Apple Watch", "precise keeps the fix and accepts Apple Watch")
+                     && precise?.device == "Apple Watch" && precise?.battery == 84,
+                     "precise keeps the fix, accepts Apple Watch and optional battery")
+        for badBattery: Any in [-1, 101, true, "80", 42.5] {
+            do {
+                _ = try RemoteClientLocation.parse(["latitude": 1, "longitude": 1, "battery": badBattery] as [String: Any])
+                preconditionFailure("invalid battery must be rejected: \(badBattery)")
+            } catch is RemoteClientLocation.Invalid {}
+        }
         let watchHeaderJSON = Data(#"{"latitude":37.38942,"longitude":-122.08187,"label":"Mountain View, CA","accuracy":12,"precise":true,"timeZone":"America/Los_Angeles","age":5,"device":"Apple Watch"}"#.utf8)
         let parsedHeader = try RemoteClientLocation.parseHeader(watchHeaderJSON.base64EncodedString())
         precondition(parsedHeader?.device == "Apple Watch" && parsedHeader?.precise == true

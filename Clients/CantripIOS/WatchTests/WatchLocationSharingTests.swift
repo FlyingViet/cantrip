@@ -37,6 +37,7 @@ final class WatchLocationSharingTests: XCTestCase {
             sampleFix(),
             label: "Mountain View, CA, United States",
             precise: true,
+            battery: 83,
             timeZone: pacific
         )
         XCTAssertEqual(precise.latitude, 37.389_42)
@@ -44,6 +45,10 @@ final class WatchLocationSharingTests: XCTestCase {
         XCTAssertEqual(precise.accuracy, 12)
         XCTAssertTrue(precise.precise)
         XCTAssertEqual(precise.device, "Apple Watch")
+        XCTAssertEqual(precise.battery, 83)
+
+        let invalidBattery = CantripWatchLocation.make(sampleFix(), label: nil, precise: false, battery: 150, timeZone: pacific)
+        XCTAssertNil(invalidBattery.battery)
 
         let header = try XCTUnwrap(precise.encodedHeaderValue())
         let decodedData = try XCTUnwrap(Data(base64Encoded: header))
@@ -52,6 +57,7 @@ final class WatchLocationSharingTests: XCTestCase {
         XCTAssertEqual(json["longitude"] as? Double, -122.081_87)
         XCTAssertEqual(json["precise"] as? Bool, true)
         XCTAssertEqual(json["device"] as? String, "Apple Watch")
+        XCTAssertEqual(json["battery"] as? Int, 83)
     }
 
     func testPrivacyDefaultsAreOffAndStatusTextMatchesStates() {
@@ -209,5 +215,66 @@ final class WatchLocationSharingTests: XCTestCase {
         )
         XCTAssertNil(startObj2["location"])
         controller.stop()
+    }
+
+    func testWatchClientSendLocationUsesSignedEndpointOverTailnetAndFunnelAndIgnores404() async throws {
+        let tailnet = try XCTUnwrap(URL(string: "https://mac.example.ts.net"))
+        let internet = try XCTUnwrap(URL(string: "https://mac.example.ts.net:10000"))
+        let signer = SoftwareDeviceSigner(key: P256.Signing.PrivateKey())
+        let config = CantripWatchConfiguration(deviceID: UUID().uuidString, tailnet: tailnet, internet: internet, serverName: "Mac")
+
+        final class Capture: @unchecked Sendable {
+            private let lock = NSLock()
+            var requests: [URLRequest] = []
+            var failTailnet = false
+            var return404 = false
+
+            func record(_ req: URLRequest) -> (Bool, Bool) {
+                lock.withLock {
+                    requests.append(req)
+                    return (failTailnet, return404)
+                }
+            }
+            func set(failTailnet: Bool, return404: Bool) {
+                lock.withLock {
+                    self.failTailnet = failTailnet
+                    self.return404 = return404
+                }
+            }
+            func all() -> [URLRequest] { lock.withLock { requests } }
+        }
+
+        let capture = Capture()
+        let client = CantripWatchClient(configuration: config, signer: signer) { @Sendable request in
+            let (shouldFailTailnet, should404) = capture.record(request)
+            if shouldFailTailnet, request.url?.port == nil {
+                throw URLError(.cannotConnectToHost)
+            }
+            let status = should404 ? 404 : 202
+            let body = Data(#"{"ok":true,"accepted":true}"#.utf8)
+            return (body, HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!)
+        }
+
+        let precise = CantripWatchLocation.make(sampleFix(), label: "Mountain View, CA", precise: true, battery: 79, timeZone: pacific)
+        try await client.sendLocation(precise)
+
+        capture.set(failTailnet: true, return404: false)
+        try await client.sendLocation(precise)
+
+        capture.set(failTailnet: true, return404: true)
+        try await client.sendLocation(precise)
+
+        let requests = capture.all()
+        XCTAssertGreaterThanOrEqual(requests.count, 3)
+        let first = requests[0]
+        XCTAssertEqual(first.httpMethod, "POST")
+        XCTAssertEqual(first.url?.path, "/api/v1/watch/location")
+        XCTAssertNotNil(first.value(forHTTPHeaderField: CantripDeviceSignature.signatureHeader))
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: try XCTUnwrap(first.httpBody)) as? [String: Any])
+        let loc = try XCTUnwrap(body["location"] as? [String: Any])
+        XCTAssertEqual(loc["latitude"] as? Double, 37.389_42)
+        XCTAssertEqual(loc["battery"] as? Int, 79)
+        XCTAssertEqual(loc["device"] as? String, "Apple Watch")
+        XCTAssertTrue(requests.contains { $0.url?.port == 10_000 && $0.url?.path == "/api/v1/watch/location" })
     }
 }

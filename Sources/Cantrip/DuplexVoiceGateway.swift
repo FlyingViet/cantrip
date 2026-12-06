@@ -443,6 +443,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
 
     // Dual-Brain Speech I/O orchestration state (queue-isolated)
     private let isWatchClient: Bool
+    private let watchDeviceID: String?
+    private let watchName: String?
+    private let haLocationForwarder: HomeAssistantLocationForwarder
     private var speechIOMode = false
     private var delegationKind: String
     private var clientLocation: RemoteClientLocation?
@@ -475,6 +478,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         workerURL: URL,
         urlSession: URLSession,
         isWatchClient: Bool = false,
+        watchDeviceID: String? = nil,
+        watchName: String? = nil,
+        haLocationForwarder: HomeAssistantLocationForwarder = .shared,
         delegationExecutor: DuplexHomeDelegationBridge.Executor? = nil,
         brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)? = nil,
         onClosed: @escaping (UUID) -> Void
@@ -483,6 +489,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         self.workerURL = workerURL
         self.urlSession = urlSession
         self.isWatchClient = isWatchClient
+        self.watchDeviceID = watchDeviceID
+        self.watchName = watchName
+        self.haLocationForwarder = haLocationForwarder
         self.delegationKind = isWatchClient ? "watch" : "home"
         self.activeTurnParser = DuplexVoiceStreamParser(defaultDelegationTarget: isWatchClient ? .watch : .cantrip)
         self.delegationExecutor = delegationExecutor
@@ -1172,6 +1181,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             return
         }
         clientLocation = parsed
+        if isWatchClient || watchDeviceID != nil || parsed.device == "Apple Watch" {
+            haLocationForwarder.forwardAsync(parsed, watchDeviceID: watchDeviceID, watchName: watchName)
+        }
         if parsed.label == nil {
             Task { @MainActor [weak self] in
                 let named = await parsed.named()
@@ -1418,6 +1430,8 @@ final class DuplexVoiceGateway {
     var delegationExecutor: DuplexHomeDelegationBridge.Executor?
     /// Tests swap this to verify Dual-Brain Speech I/O orchestration without calling live Copilot.
     var brainFactory: (@MainActor (_ seed: DuplexVoiceBrainSeed) -> any DuplexVoiceBrain)?
+    /// Optional Home Assistant GPS forwarder (tests replace to assert payload without network).
+    var haLocationForwarder: HomeAssistantLocationForwarder = .shared
     /// Resolves an optional approximate city/region label when location sharing is enabled.
     var locationLabelProvider: (@MainActor () -> String?)? = {
         guard AppSettings.shared.shareLocation else { return nil }
@@ -1551,6 +1565,7 @@ final class DuplexVoiceGateway {
         brainFactory = nil
         sessionProvider = nil
         pendingInputsProvider = nil
+        haLocationForwarder = .shared
         DuplexVoiceHistoryStore.shared.resetForTests()
     }
 
@@ -1755,7 +1770,13 @@ final class DuplexVoiceGateway {
     }
 
     /// Validates upgrade request + worker config, detaches the socket, and starts the duplex relay.
-    func upgrade(request: HTTPRequest, connection: RemoteRequestConnection, isWatchClient: Bool = false) throws -> UUID {
+    func upgrade(
+        request: HTTPRequest,
+        connection: RemoteRequestConnection,
+        isWatchClient: Bool = false,
+        watchDeviceID: String? = nil,
+        watchName: String? = nil
+    ) throws -> UUID {
         let config = readConfig()
         guard config.enabled else {
             throw CantripHomeError(503, "Local duplex voice is turned off on this Mac.")
@@ -1780,6 +1801,9 @@ final class DuplexVoiceGateway {
             workerURL: validated.webSocketURL,
             urlSession: relaySession,
             isWatchClient: isWatchClient,
+            watchDeviceID: watchDeviceID,
+            watchName: watchName,
+            haLocationForwarder: haLocationForwarder,
             delegationExecutor: delegationExecutor,
             brainFactory: brainFactory,
             onClosed: { [weak self] closedID in

@@ -1,6 +1,7 @@
 import CoreLocation
 import Foundation
 import SwiftUI
+import WatchKit
 
 /// Where this Apple Watch is, sent with a voice turn or full-duplex session while "Share location"
 /// is on. Matches the Mac host's `RemoteClientLocation` payload (`CantripClientLocation` on iOS).
@@ -16,6 +17,8 @@ struct CantripWatchLocation: Encodable, Equatable, Sendable {
     /// Seconds since the fix; the Mac ignores one older than 15 minutes.
     let age: Int
     let device: String
+    /// Optional battery percentage (0...100), omitted when unavailable.
+    let battery: Int?
 
     /// Coarse fixes are rounded to 0.01° (about 1 km) before they leave the watch.
     static func make(
@@ -23,6 +26,7 @@ struct CantripWatchLocation: Encodable, Equatable, Sendable {
         label: String?,
         precise: Bool,
         device: String = deviceName,
+        battery: Int? = nil,
         now: Date = Date(),
         timeZone: TimeZone = .current
     ) -> CantripWatchLocation {
@@ -30,6 +34,7 @@ struct CantripWatchLocation: Encodable, Equatable, Sendable {
             precise ? (value * 100_000).rounded() / 100_000 : (value * 100).rounded() / 100
         }
         let accuracy = location.horizontalAccuracy >= 0 ? location.horizontalAccuracy : nil
+        let validBattery = battery.flatMap { (0...100).contains($0) ? $0 : nil }
         return CantripWatchLocation(
             latitude: round(location.coordinate.latitude),
             longitude: round(location.coordinate.longitude),
@@ -38,7 +43,8 @@ struct CantripWatchLocation: Encodable, Equatable, Sendable {
             precise: precise,
             timeZone: timeZone.identifier,
             age: max(0, Int(now.timeIntervalSince(location.timestamp).rounded())),
-            device: device
+            device: device,
+            battery: validBattery
         )
     }
 
@@ -53,6 +59,7 @@ struct CantripWatchLocation: Encodable, Equatable, Sendable {
         ]
         if let label { obj["label"] = label }
         if let accuracy { obj["accuracy"] = accuracy }
+        if let battery { obj["battery"] = battery }
         return obj
     }
 
@@ -142,11 +149,30 @@ final class WatchLocationSharing: NSObject, ObservableObject, CLLocationManagerD
         fix = nil
     }
 
+    /// Optional hook invoked when a fresh GPS fix is acquired (used for throttled host updates).
+    var onFixUpdated: ((CantripWatchLocation) -> Void)?
+
+    /// Reads the Watch's battery percentage (0...100), or `nil` when unavailable (e.g. simulator).
+    static func currentBatteryPercent() -> Int? {
+        let device = WKInterfaceDevice.current()
+        if !device.isBatteryMonitoringEnabled {
+            device.isBatteryMonitoringEnabled = true
+        }
+        let level = device.batteryLevel
+        guard level >= 0, level.isFinite else { return nil }
+        return min(100, max(0, Int((level * 100).rounded())))
+    }
+
     /// The location for an outgoing Watch voice turn or duplex session; nil when sharing is off,
     /// not allowed, or no fix arrives in time.
     func locationForRequest() async -> CantripWatchLocation? {
         guard isEnabled, let fix = await currentFix(timeout: isPrecise ? 5 : 3) else { return nil }
-        return CantripWatchLocation.make(fix.location, label: fix.label, precise: fix.precise)
+        return CantripWatchLocation.make(
+            fix.location,
+            label: fix.label,
+            precise: fix.precise,
+            battery: Self.currentBatteryPercent()
+        )
     }
 
     private func currentFix(timeout: TimeInterval) async -> (location: CLLocation, label: String?, precise: Bool)? {
@@ -169,7 +195,16 @@ final class WatchLocationSharing: NSObject, ObservableObject, CLLocationManagerD
         }
         let label = await placeName(location)
         let newFix = (location: location, label: label, precise: precise)
-        if isEnabled, isPrecise == precise { fix = newFix }
+        if isEnabled, isPrecise == precise {
+            fix = newFix
+            let payload = CantripWatchLocation.make(
+                location,
+                label: label,
+                precise: precise,
+                battery: Self.currentBatteryPercent()
+            )
+            onFixUpdated?(payload)
+        }
         state = .found(label ?? String(format: "%.2f, %.2f", location.coordinate.latitude, location.coordinate.longitude))
         return newFix
     }

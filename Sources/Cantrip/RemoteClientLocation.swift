@@ -17,10 +17,31 @@ struct RemoteClientLocation: Equatable, Sendable {
     let precise: Bool
     let timeZone: TimeZone?
     let device: String?
+    let battery: Int?
+
+    init(
+        label: String?,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Double?,
+        precise: Bool,
+        timeZone: TimeZone?,
+        device: String?,
+        battery: Int? = nil
+    ) {
+        self.label = label
+        self.latitude = latitude
+        self.longitude = longitude
+        self.accuracyMeters = accuracyMeters
+        self.precise = precise
+        self.timeZone = timeZone
+        self.device = device
+        self.battery = battery
+    }
 
     struct Invalid: Error, LocalizedError {
         var errorDescription: String? {
-            "location must be {latitude, longitude} with optional label, accuracy, precise, timeZone, age and device."
+            "location must be {latitude, longitude} with optional label, accuracy, precise, timeZone, age, device and battery."
         }
     }
 
@@ -28,7 +49,7 @@ struct RemoteClientLocation: Equatable, Sendable {
     /// than 15 minutes. Coordinates are rounded to 0.01° (about 1 km) unless `precise` is true.
     static func parse(_ value: Any?) throws -> RemoteClientLocation? {
         guard let value, !(value is NSNull) else { return nil }
-        let allowed: Set<String> = ["label", "latitude", "longitude", "accuracy", "precise", "timeZone", "age", "device"]
+        let allowed: Set<String> = ["label", "latitude", "longitude", "accuracy", "precise", "timeZone", "age", "device", "battery"]
         guard let object = value as? [String: Any], Set(object.keys).isSubset(of: allowed),
               let latitude = (object["latitude"] as? NSNumber)?.doubleValue,
               let longitude = (object["longitude"] as? NSNumber)?.doubleValue,
@@ -43,6 +64,15 @@ struct RemoteClientLocation: Equatable, Sendable {
         let accuracy = try optional("accuracy", as: NSNumber.self)?.doubleValue
         let age = try optional("age", as: NSNumber.self)?.doubleValue ?? 0
         guard accuracy.map({ $0.isFinite && $0 >= 0 }) ?? true, age.isFinite, age >= 0 else { throw Invalid() }
+        let battery: Int?
+        if let rawBattery = object["battery"], !(rawBattery is NSNull) {
+            guard !(rawBattery is Bool), let number = rawBattery as? NSNumber else { throw Invalid() }
+            let val = number.doubleValue
+            guard val.isFinite, val.rounded() == val, (0...100).contains(val) else { throw Invalid() }
+            battery = Int(val)
+        } else {
+            battery = nil
+        }
         guard age <= maximumAge else { return nil }
         let zone = try optional("timeZone", as: String.self).flatMap { $0.count <= 64 ? TimeZone(identifier: $0) : nil }
         let round = { (value: Double) in precise ? (value * 100_000).rounded() / 100_000 : (value * 100).rounded() / 100 }
@@ -51,7 +81,8 @@ struct RemoteClientLocation: Equatable, Sendable {
             latitude: round(latitude), longitude: round(longitude),
             accuracyMeters: precise ? accuracy : max(accuracy ?? 1_000, 1_000),
             precise: precise, timeZone: zone,
-            device: try optional("device", as: String.self).flatMap(cleanDevice)
+            device: try optional("device", as: String.self).flatMap(cleanDevice),
+            battery: battery
         )
     }
 

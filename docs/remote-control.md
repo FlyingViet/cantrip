@@ -1221,6 +1221,9 @@ the explicit voice & interactive Watch Surface routes:
   resolved/expired prompts return `409`)
 - `POST /api/v1/voice/surfaces/<id>/action` (invoke host-declared interactive
   toggles, checklists, steppers, choices, or follow-up action buttons)
+- `POST /api/v1/watch/location` (lightweight throttled GPS update from a Watch
+  with **Share location** enabled, used to update optional local Home Assistant
+  `device_tracker.see` forwarding)
 
 Every other endpoint — including `/api/v1/voice/duplex/config`,
 `/api/v1/voice/vocabulary`, `/api/v1/watch/devices`, `/api/v1/policy`, and all
@@ -2290,9 +2293,17 @@ to Cantrip's log, memory notes or Home tasks, and the model is asked not to save
 it either. A backend's own transcript of the conversation keeps the prompt it was
 sent, as it does for any message. `POST /api/v1/sessions/{id}/messages` takes it as
 `"location": {"latitude", "longitude", "label"?, "accuracy"?, "precise"?,
-"timeZone"?, "age"?, "device"?}` (session snapshots report
+"timeZone"?, "age"?, "device"?, "battery"?}` (session snapshots report
 `supportsClientLocation`); a malformed object is refused with `400`, and a fix
 older than 15 minutes is ignored.
+
+For Apple Watch clients, the Mac host can also optionally forward incoming Watch
+GPS fixes asynchronously to a local Home Assistant instance's
+`device_tracker.see` service (`POST /api/services/device_tracker/see`, omitting
+`location_name` so Home Assistant resolves zones automatically) when configured
+in `~/.config/cantrip/home-assistant.json` (mode `0600`) with `enabled`,
+`baseURL`/`token` (or `envFile` supplying `HA_URL` and `HA_TOKEN`),
+`defaultDevID`, optional per-watch `deviceIDs`, and optional `hostName`.
 
 ## Understand what is available remotely
 

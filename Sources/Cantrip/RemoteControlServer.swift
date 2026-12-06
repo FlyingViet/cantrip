@@ -65,6 +65,8 @@ final class RemoteControlServer {
     var transcribe: VoiceTranscription.Transcriber = VoiceTranscription.onDevice
     /// Apple Watches whose signed requests may use the voice API.
     let watchDevices: WatchDeviceRegistry
+    /// Optional Home Assistant GPS forwarder for incoming Watch locations (tests replace it).
+    var haLocationForwarder: HomeAssistantLocationForwarder = .shared
     private var voiceTurnsStore: VoiceTurns?
     static let maximumVoiceClipBytes = 4 << 20
 
@@ -874,10 +876,11 @@ final class RemoteControlServer {
     }
 
     /// Explicit least-privilege route allowlist for the opt-in `:8799` voice-only listener
-    /// behind Tailscale Funnel `:10000`. Only Watch voice, duplex, surface, and approval endpoints
-    /// are reachable there (all requiring P-256 `cantrip-device-v1` signatures); general host admin
-    /// routes and config mutation endpoints always return 404.
+    /// behind Tailscale Funnel `:10000`. Only Watch voice, duplex, surface, approval, and
+    /// location-update endpoints are reachable there (all requiring P-256 `cantrip-device-v1`
+    /// signatures); general host admin routes and config mutation endpoints always return 404.
     static func isAllowedVoiceOnlyPath(_ path: String) -> Bool {
+        if path == "/api/v1/watch/location" { return true }
         guard path.hasPrefix("/api/v1/voice/") else { return false }
         let parts = path.split(separator: "/").dropFirst(3).map(String.init)
         switch (parts.count, parts.first) {
@@ -905,6 +908,10 @@ final class RemoteControlServer {
             if case .failure(let failure) = watchDevices.verify(method: request.method, target: request.rawTarget ?? request.target,
                                                                  headers: request.headers, body: request.body) {
                 sendError(401, failure.localizedDescription, on: connection)
+                return
+            }
+            if request.path == "/api/v1/watch/location" {
+                handleWatchLocation(request, on: connection)
                 return
             }
             handleVoice(request, on: connection, voiceOnly: true)
@@ -939,6 +946,21 @@ final class RemoteControlServer {
                 }
             }
             handleVoice(request, on: connection, voiceOnly: false)
+            return
+        }
+        if request.path == "/api/v1/watch/location" {
+            if !authorized(request.headers["authorization"]) {
+                guard WatchDeviceRegistry.isSigned(request.headers) else {
+                    sendError(401, "invalid pairing token", on: connection)
+                    return
+                }
+                if case .failure(let failure) = watchDevices.verify(method: request.method, target: request.rawTarget ?? request.target,
+                                                                     headers: request.headers, body: request.body) {
+                    sendError(401, failure.localizedDescription, on: connection)
+                    return
+                }
+            }
+            handleWatchLocation(request, on: connection)
             return
         }
         if request.path == "/api/v1/watch/devices" || request.path.hasPrefix("/api/v1/watch/devices/") {
@@ -4006,9 +4028,19 @@ final class RemoteControlServer {
             DuplexVoiceGateway.shared.pendingInputsProvider = { [weak self] in
                 self?.collectWatchInputs() ?? []
             }
-            let isWatchClient = request.headers[DeviceSignature.deviceHeader] != nil
+            let watchDeviceID = request.headers[DeviceSignature.deviceHeader]
+            let isWatchClient = watchDeviceID != nil
+            let watchName = watchDeviceID
+                .flatMap(UUID.init(uuidString:))
+                .flatMap { id in watchDevices.all.first(where: { $0.id == id })?.name }
             do {
-                _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection, isWatchClient: isWatchClient)
+                _ = try DuplexVoiceGateway.shared.upgrade(
+                    request: request,
+                    connection: connection,
+                    isWatchClient: isWatchClient,
+                    watchDeviceID: watchDeviceID,
+                    watchName: watchName
+                )
             } catch let error as CantripHomeError {
                 sendError(error.status, error.message, on: connection)
             } catch {
@@ -4215,6 +4247,39 @@ final class RemoteControlServer {
         }
     }
 
+    /// `POST /api/v1/watch/location`: lightweight authenticated Watch GPS update (accepted on
+    /// direct Tailscale and `:8799` Funnel), asynchronously forwarded to Home Assistant if enabled.
+    @MainActor
+    private func handleWatchLocation(_ request: HTTPRequest, on connection: RemoteRequestConnection) {
+        guard request.method == "POST" else {
+            sendError(405, "method not allowed", on: connection)
+            return
+        }
+        guard request.body.count <= 4_096, let body = request.json else {
+            sendError(400, "Send a JSON location object.", on: connection)
+            return
+        }
+        let rawLocation: Any = body["location"] ?? body
+        let location: RemoteClientLocation?
+        do {
+            location = try RemoteClientLocation.parse(rawLocation)
+        } catch let error as RemoteClientLocation.Invalid {
+            sendError(400, error.localizedDescription, on: connection)
+            return
+        } catch {
+            sendError(400, RemoteClientLocation.Invalid().localizedDescription, on: connection)
+            return
+        }
+        let watchDeviceID = request.headers[DeviceSignature.deviceHeader]
+        let watchName = watchDeviceID
+            .flatMap(UUID.init(uuidString:))
+            .flatMap { id in watchDevices.all.first(where: { $0.id == id })?.name }
+        if let location {
+            haLocationForwarder.forwardAsync(location, watchDeviceID: watchDeviceID, watchName: watchName)
+        }
+        sendJSON(["ok": true, "accepted": location != nil], status: 202, on: connection)
+    }
+
     /// A clip (`audio/mp4` or `audio/wav`) is transcribed on the Mac first; `{"text": …}` goes as is.
     @MainActor
     private func startVoiceTurn(_ request: HTTPRequest, on connection: RemoteRequestConnection) {
@@ -4223,7 +4288,14 @@ final class RemoteControlServer {
             sendError(503, VoiceTurns.StartError.homeOff.localizedDescription, on: connection)
             return
         }
+        let watchDeviceID = request.headers[DeviceSignature.deviceHeader]
+        let watchName = watchDeviceID
+            .flatMap(UUID.init(uuidString:))
+            .flatMap { id in watchDevices.all.first(where: { $0.id == id })?.name }
         func start(_ text: String, location: RemoteClientLocation?) {
+            if let location, watchDeviceID != nil || location.device == "Apple Watch" {
+                haLocationForwarder.forwardAsync(location, watchDeviceID: watchDeviceID, watchName: watchName)
+            }
             do {
                 let turn = try turns.start(text, client: RemoteClientMessage(location: location))
                 sendJSON(["turn": turn.json], status: 202, on: connection)

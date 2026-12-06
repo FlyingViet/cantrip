@@ -116,6 +116,24 @@ actor CantripWatchClient {
         throw CantripWatchError.unreachable
     }
 
+    /// Sends a lightweight signed location update (`POST /api/v1/watch/location`) over the active
+    /// route (Tailscale or `:10000` Funnel). Ignores 404 from older Mac hosts.
+    func sendLocation(_ location: CantripWatchLocation) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["location": location.jsonObject])
+        do {
+            _ = try await perform(
+                method: "POST",
+                target: "/api/v1/watch/location",
+                body: body,
+                contentType: "application/json",
+                timeout: 8,
+                idempotent: true
+            )
+        } catch CantripWatchError.server(404, _) {
+            return
+        }
+    }
+
     // MARK: Requests
 
     func performSignedGET(target: String, timeout: TimeInterval) async throws -> Data {
