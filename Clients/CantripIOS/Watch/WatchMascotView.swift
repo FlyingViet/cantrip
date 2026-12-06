@@ -930,7 +930,8 @@ struct WatchPendantAlwaysOnMascotView: View {
                         audioLevel: staticVoiceLevel,
                         motion: false,
                         isAlwaysOn: false,
-                        dark: true
+                        dark: true,
+                        pureBlackOLED: true
                     ).draw(in: &context, size: canvasSize)
                 } else if let pack = hostMascot, pack.isDynamicVector {
                     CantripDynamicMascotRenderer(

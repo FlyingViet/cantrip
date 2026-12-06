@@ -158,9 +158,57 @@ struct CantripHostMascotPackPayload: Codable, Equatable, Sendable {
     let prompt: String?
 }
 
+enum CantripHostMascotStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+    case auto
+    case chibi
+    case pixel
+    case cyberpunk
+    case retro
+    case anime
+    case plush
+    case minimal
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .auto: return "Any Style"
+        case .chibi: return "Chibi"
+        case .pixel: return "Pixel Art"
+        case .cyberpunk: return "Cyberpunk"
+        case .retro: return "Retro"
+        case .anime: return "Anime"
+        case .plush: return "Plush"
+        case .minimal: return "Minimal"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .auto: return "sparkles"
+        case .chibi: return "face.smiling"
+        case .pixel: return "square.grid.3x3.fill"
+        case .cyberpunk: return "bolt.fill"
+        case .retro: return "gamecontroller.fill"
+        case .anime: return "star.fill"
+        case .plush: return "teddybear.fill"
+        case .minimal: return "circle.grid.2x2"
+        }
+    }
+}
+
 struct CantripHostMascotGenerateResponse: Codable, Equatable, Sendable {
     let pack: CantripHostMascotSummary
     let catalog: CantripHostMascotCatalog
+    let generator: String?
+    let model: String?
+    let fallbackReason: String?
+}
+
+struct CantripHostMascotImportResponse: Codable, Equatable, Sendable {
+    let pack: CantripHostMascotSummary
+    let catalog: CantripHostMascotCatalog
+    let removedBackground: Bool
 }
 
 /// Decoded in-memory multi-state sprite pack ready for real-time Canvas drawing on iOS, Mac, and Watch.
@@ -168,6 +216,7 @@ final class CantripDecodedSpriteMascot: @unchecked Sendable {
     let id: String
     let revision: String
     let spark: CGPoint
+    let palette: CantripHostMascotPalette?
     let frames: [String: CGImage]
 
     init?(payload: CantripHostMascotPackPayload) {
@@ -187,6 +236,7 @@ final class CantripDecodedSpriteMascot: @unchecked Sendable {
         self.id = payload.id
         self.revision = payload.revision
         self.spark = CGPoint(x: min(max(payload.sparkX, 0), 1), y: min(max(payload.sparkY, 0), 1))
+        self.palette = payload.palette
         self.frames = decoded
     }
 
@@ -1181,6 +1231,8 @@ struct CantripSpriteMascotRenderer {
     let motion: Bool
     let isAlwaysOn: Bool
     let dark: Bool
+    /// Forces a pure `#000000` OLED backdrop behind transparent sprite cutouts (used by Pendant Always-On).
+    var pureBlackOLED: Bool = false
 
     func draw(in context: inout GraphicsContext, size: CGSize) {
         guard size.width > 1, size.height > 1 else { return }
@@ -1188,33 +1240,78 @@ struct CantripSpriteMascotRenderer {
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
             if let img = sprite.frame(for: .sleeping, blinking: true) {
                 var dimmed = context
-                dimmed.opacity = 0.22
-                drawImageAspectFit(img, in: &dimmed, size: size)
+                dimmed.opacity = 0.28
+                drawImageFramed(img, in: &dimmed, size: size)
             }
             return
         }
 
         let t = motion ? time : 1.0
-        let blinking = motion && t.truncatingRemainder(dividingBy: 4.8) > 4.65 && state != .speaking
+        let blinking = motion && t.truncatingRemainder(dividingBy: 4.8) > 4.65 && state != .speaking && state != .sleeping
         guard let image = sprite.frame(for: state, blinking: blinking) else { return }
+
+        let pal = sprite.palette
+        let bgTop = pal.map { $0.color($0.bgTop, fallback: Color(red: 0.10, green: 0.14, blue: 0.24)) }
+            ?? (dark ? Color(red: 0.14, green: 0.11, blue: 0.24) : Color(red: 0.94, green: 0.92, blue: 0.99))
+        let bgBottom = pal.map { $0.color($0.bgBottom, fallback: .black) } ?? (dark ? .black : Color(red: 0.86, green: 0.84, blue: 0.96))
+        let accent = pal.map { $0.color($0.accent, fallback: Color(red: 0.36, green: 0.91, blue: 0.86)) }
+            ?? Color(red: 0.36, green: 0.91, blue: 0.86)
 
         if layout == .avatar {
             let s = min(size.width, size.height)
             let circle = Path(ellipseIn: CGRect(x: (size.width - s) * 0.5, y: (size.height - s) * 0.5, width: s, height: s))
             context.clip(to: circle)
-            context.fill(circle, with: .color(dark ? Color(red: 0.12, green: 0.09, blue: 0.20) : Color(red: 0.96, green: 0.94, blue: 1.0)))
-        } else {
+            context.fill(
+                circle,
+                with: .radialGradient(
+                    Gradient(colors: [bgTop, bgTop.opacity(0.6), bgBottom]),
+                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.48),
+                    startRadius: 0,
+                    endRadius: s * 0.65
+                )
+            )
+        } else if pureBlackOLED {
             context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+        } else {
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .radialGradient(
+                    Gradient(colors: [bgTop, bgTop.opacity(0.45), bgBottom]),
+                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.52),
+                    startRadius: 0,
+                    endRadius: max(size.width, size.height) * 0.72
+                )
+            )
+            if state.isActiveVoice || state.isBusy {
+                let pulse = motion ? (0.14 + 0.16 * audioLevel + 0.05 * sin(t * 4.0)) : 0.18
+                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.52)
+                let radius = max(size.width, size.height) * (0.46 + CGFloat(audioLevel) * 0.08)
+                context.fill(
+                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
+                    with: .radialGradient(Gradient(colors: [accent.opacity(pulse), .clear]),
+                                          center: center, startRadius: 0, endRadius: radius)
+                )
+            }
         }
 
-        let breathe = motion ? sin(t * 2.0 * .pi / 3.2) : 0
-        let tilt = motion ? (state == .thinking ? 3.5 : 1.4) * sin(t * 2.0) : 0
+        let breathe = motion ? sin(t * 2.0 * .pi / (state == .sleeping ? 4.8 : 3.2)) : 0
+        let tilt: Double = {
+            guard motion else { return 0 }
+            switch state {
+            case .thinking, .searching: return 3.2 * sin(t * 2.2)
+            case .listening: return 2.2 + 1.1 * sin(t * 2.0)
+            case .speaking: return 1.8 * sin(t * 3.2)
+            case .curious: return -4.5
+            case .sleeping: return 2.8
+            default: return 1.2 * sin(t * 1.1)
+            }
+        }()
         var fig = context
         fig.translateBy(x: size.width * 0.5, y: size.height * 0.55)
         fig.rotate(by: .degrees(tilt))
         fig.scaleBy(x: 1.0 - CGFloat(breathe) * 0.008, y: 1.0 + CGFloat(breathe) * 0.01)
         fig.translateBy(x: -size.width * 0.5, y: -size.height * 0.55)
-        drawImageAspectFit(image, in: &fig, size: size)
+        drawImageFramed(image, in: &fig, size: size)
 
         if state.isActiveVoice && layout == .fullscreen {
             let amp = (6.0 + CGFloat(audioLevel) * 16.0)
@@ -1227,17 +1324,29 @@ struct CantripSpriteMascotRenderer {
                 if i == 0 { wave.move(to: CGPoint(x: x, y: y)) }
                 else { wave.addLine(to: CGPoint(x: x, y: y)) }
             }
-            context.stroke(wave, with: .color(Color(red: 0.36, green: 0.91, blue: 0.86).opacity(0.85)),
-                           style: StrokeStyle(lineWidth: 5, lineCap: .round))
+            context.stroke(wave, with: .color(accent.opacity(0.32)), style: StrokeStyle(lineWidth: 11, lineCap: .round))
+            context.stroke(wave, with: .color(accent.opacity(0.88)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
+        }
+
+        if layout == .fullscreen && !pureBlackOLED {
+            let scrimHeight = size.height * 0.18
+            context.fill(
+                Path(CGRect(x: 0, y: 0, width: size.width, height: scrimHeight)),
+                with: .linearGradient(
+                    Gradient(colors: [Color.black.opacity(0.54), .clear]),
+                    startPoint: .zero,
+                    endPoint: CGPoint(x: 0, y: scrimHeight)
+                )
+            )
         }
     }
 
-    private func drawImageAspectFit(_ image: CGImage, in context: inout GraphicsContext, size: CGSize) {
+    private func drawImageFramed(_ image: CGImage, in context: inout GraphicsContext, size: CGSize) {
         let iw = CGFloat(image.width), ih = CGFloat(image.height)
         guard iw > 0, ih > 0 else { return }
         let ratio = layout == .fullscreen
-            ? max(size.width / iw, size.height / ih)
-            : min(size.width / iw, size.height / ih)
+            ? min(size.width / iw, size.height / ih) * 1.02
+            : min(size.width / iw, size.height / ih) * 1.06
         let w = iw * ratio, h = ih * ratio
         let rect = CGRect(x: (size.width - w) * 0.5, y: (size.height - h) * 0.5, width: w, height: h)
         context.draw(Image(decorative: image, scale: 1), in: rect)

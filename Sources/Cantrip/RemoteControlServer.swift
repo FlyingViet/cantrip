@@ -51,6 +51,7 @@ final class RemoteControlServer {
     private let generatedImages = RemoteGeneratedImages.Store()
     private let privateMascot = PrivateMascot.Store()
     var mascotLibrary = MascotLibrary.shared
+    var mascotGenerator = MascotGenerator.shared
     private var privateMascotError: String?
     private var maintenance: RemoteMaintenance?
     /// Single-use MCP App view addresses (main actor), valid for a minute.
@@ -4039,26 +4040,116 @@ final class RemoteControlServer {
                 sendError(403, "Only paired Cantrip clients can generate new mascots.", on: connection)
                 return
             }
-            guard request.body.count <= 4_096, let body = request.json,
+            guard request.body.count <= 8_192, let body = request.json,
                   let prompt = body["prompt"] as? String else {
                 sendError(400, "Send a JSON object with `prompt`.", on: connection)
                 return
             }
             let title = body["title"] as? String
             let id = body["id"] as? String
+            let style = MascotStyle.parse(body["style"] as? String)
+            let mode = (body["mode"] as? String) ?? "ai"
             let activate = (body["activate"] as? Bool) ?? true
-            do {
-                let pack = try mascotLibrary.generatePack(prompt: prompt, title: title, id: id, activate: activate)
-                let catalog = mascotLibrary.catalog()
-                struct Response: Encodable {
-                    let pack: MascotLibrary.PackSummary
-                    let catalog: MascotLibrary.CatalogSnapshot
+            let library = self.mascotLibrary
+            let generator = self.mascotGenerator
+            Task { [weak self] in
+                do {
+                    let result = try await generator.generate(
+                        prompt: prompt,
+                        title: title,
+                        id: id,
+                        style: style,
+                        mode: mode,
+                        activate: activate,
+                        library: library
+                    )
+                    let catalog = library.catalog()
+                    struct Response: Encodable {
+                        let pack: MascotLibrary.PackSummary
+                        let catalog: MascotLibrary.CatalogSnapshot
+                        let generator: String
+                        let model: String?
+                        let fallbackReason: String?
+                    }
+                    await MainActor.run {
+                        self?.sendEncoded(on: connection) {
+                            try JSONEncoder().encode(Response(
+                                pack: result.pack,
+                                catalog: catalog,
+                                generator: result.generator,
+                                model: result.model,
+                                fallbackReason: result.fallbackReason
+                            ))
+                        }
+                    }
+                } catch let failure as MascotLibrary.Failure {
+                    await MainActor.run { self?.sendError(400, failure.localizedDescription, on: connection) }
+                } catch {
+                    await MainActor.run { self?.sendError(500, error.localizedDescription, on: connection) }
                 }
-                sendEncoded(on: connection) { try JSONEncoder().encode(Response(pack: pack, catalog: catalog)) }
-            } catch let failure as MascotLibrary.Failure {
-                sendError(400, failure.localizedDescription, on: connection)
-            } catch {
-                sendError(500, error.localizedDescription, on: connection)
+            }
+
+        case ("POST", 1, "import"):
+            guard allowMutations else {
+                sendError(403, "Only paired Cantrip clients can import custom mascot images.", on: connection)
+                return
+            }
+            guard let body = request.json,
+                  let rawImageB64 = body["image"] as? String,
+                  let imageData = Data(base64Encoded: rawImageB64), !imageData.isEmpty else {
+                sendError(400, "Send a JSON object with base64 `image` and optional `title`, `removeBackground`, `activate`, `extraFrames`.", on: connection)
+                return
+            }
+            let title = (body["title"] as? String) ?? "Custom Mascot"
+            let id = body["id"] as? String
+            let removeBG = (body["removeBackground"] as? Bool) ?? true
+            let activate = (body["activate"] as? Bool) ?? true
+            var extraFrames: [String: Data] = [:]
+            if let rawExtras = body["extraFrames"] as? [String: String] {
+                for (state, b64) in rawExtras {
+                    guard let decoded = Data(base64Encoded: b64) else {
+                        sendError(400, "Extra frame '\(state)' must be valid base64 image data.", on: connection)
+                        return
+                    }
+                    extraFrames[state] = decoded
+                }
+            }
+            let library = self.mascotLibrary
+            let generator = self.mascotGenerator
+            let extraFramesCopy = extraFrames
+            Task { @MainActor [weak self] in
+                do {
+                    let result = try await Task.detached(priority: .userInitiated) {
+                        try generator.importImage(
+                            imageData: imageData,
+                            title: title,
+                            id: id,
+                            removeBackground: removeBG,
+                            extraFrames: extraFramesCopy,
+                            activate: activate,
+                            library: library
+                        )
+                    }.value
+                    let catalog = library.catalog()
+                    struct Response: Encodable {
+                        let pack: MascotLibrary.PackSummary
+                        let catalog: MascotLibrary.CatalogSnapshot
+                        let removedBackground: Bool
+                    }
+                    self?.sendEncoded(on: connection) {
+                        try JSONEncoder().encode(Response(
+                            pack: result.pack,
+                            catalog: catalog,
+                            removedBackground: result.removedBackground
+                        ))
+                    }
+                } catch let err as MascotImageImporter.ImportError {
+                    self?.sendError(400, err.localizedDescription, on: connection)
+                } catch let failure as MascotLibrary.Failure {
+                    self?.sendError(400, failure.localizedDescription, on: connection)
+                } catch {
+                    self?.sendError(500, error.localizedDescription, on: connection)
+                }
             }
 
         case ("POST", 0, nil):
@@ -4099,7 +4190,7 @@ final class RemoteControlServer {
             }
 
         case ("GET", 1, let id?):
-            guard id != "profile", id != "generate" else {
+            guard id != "profile", id != "generate", id != "import" else {
                 sendError(405, "method not allowed", on: connection)
                 return
             }
@@ -5135,7 +5226,7 @@ private extension RemoteControlServer {
     <section id="pair"><h2>Pair Cantrip Remote</h2><p class="muted">Paste the token from Cantrip Settings. It stays in this browser only.</p>
     <div id="pairControls"><input id="token" class="grow" type="password" placeholder="Pairing token" autocomplete="off"><button id="pairButton" class="control primary">Connect</button></div><p id="pairError" class="muted"></p></section>
     <main id="app" class="hidden"><aside id="sessionSidebar" class="hidden" aria-labelledby="sessionSidebarTitle"><div id="sessionSidebarHeader"><strong id="sessionSidebarTitle">Tabs</strong></div></aside><header class="workspace">
-    <div id="personalMascotHeader" class="personal-mascot-header hidden"><canvas id="personalMascotCanvas" width="80" height="80" aria-hidden="true"></canvas><span id="hostMascotName">Cantrip Home</span><select id="hostMascotSelect" aria-label="Active mascot" style="display:none;max-width:150px"></select><button id="hostMascotRenameBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Rename</button><button id="hostMascotGenerateBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Generate</button><label><input id="personalMascotEnabled" type="checkbox">Personal mascot</label><div id="personalMascotError" role="status"></div></div>
+    <div id="personalMascotHeader" class="personal-mascot-header hidden"><canvas id="personalMascotCanvas" width="80" height="80" aria-hidden="true"></canvas><span id="hostMascotName">Cantrip Home</span><select id="hostMascotSelect" aria-label="Active mascot" style="display:none;max-width:150px"></select><button id="hostMascotRenameBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Rename</button><button id="hostMascotGenerateBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Generate</button><button id="hostMascotImportBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Import</button><input id="hostMascotImportInput" type="file" accept="image/*" style="display:none"><label><input id="personalMascotEnabled" type="checkbox">Personal mascot</label><div id="personalMascotError" role="status"></div></div>
     <div class="prompt-row"><input id="draft" type="text" placeholder="How can I help you?" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashList"><div id="slashPopover" class="slash-popover hidden"><div id="slashList" role="listbox" aria-label="Commands"></div><div id="slashLoading" class="slash-info hidden"><span class="spinner" aria-hidden="true"></span>Loading commands…</div><div id="slashInfo" class="slash-info hidden"></div></div><div id="slashStatus" class="sr-only" role="status" aria-live="polite"></div><div id="mentionPopover" class="slash-popover hidden"><div id="mentionList" role="listbox" aria-label="Tab suggestions"></div><div id="mentionInfo" class="slash-info hidden"></div></div><div id="mentionStatus" class="sr-only" role="status" aria-live="polite"></div><button id="locationButton" class="round" aria-haspopup="dialog" aria-label="Location sharing is off" title="Location: Off. Share this device's location with your messages"><svg class="location-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 1.5 1.5 7l5.5 2 2 5.5z"/></svg></button><button id="resume" class="control quiet hidden">Resume</button><button id="stop" class="round danger hidden" title="Stop" aria-label="Stop">■</button><button id="send" class="round primary" title="Send" aria-label="Send">↑</button></div>
     <div id="mentionChips" class="mention-chips" role="list" aria-label="Mentioned tabs"></div>
     <div class="tools"><nav id="sessions" aria-label="Remote sessions"></nav><button id="newSection" class="round hidden" title="New section" aria-label="New section"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z"/><path d="M8 7.5v4M6 9.5h4"/></svg></button><button id="newSession" class="round" title="New remote session" aria-label="New remote session">+</button><button id="homeTasks" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home tasks">Tasks</button><button id="homeArtifacts" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home artifacts">Artifacts</button><button id="homeBackground" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home background runs">Background</button><button id="homeStartFresh" class="control quiet hidden" title="Keep Home's messages, but don't send them to the model">Start Fresh</button><span class="tools-spacer"></span>
@@ -7807,16 +7898,18 @@ private extension RemoteControlServer {
         const activeID=hostMascotProfile?.activeMascotID;const summary=(cat.packs||[]).find(p=>p.id===activeID)||null;
         if(summary&&summary.kind==="sprite"&&summary.id!=="personal"){
           const full=await api(`/api/v1/mascots/${encodeURIComponent(summary.id)}?revision=${encodeURIComponent(summary.revision)}`,{cache:"no-store",wait:true});
-          const idleB64=full?.frames?.idle;if(idleB64){const bin=atob(idleB64);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);const bmp=await createImageBitmap(new Blob([bytes],{type:"image/png"}));hostMascotActivePack={...summary,bitmap:bmp}}else hostMascotActivePack=summary}
+          const rawFrames=full?.frames||{},bitmaps={};
+          for(const [st,b64] of Object.entries(rawFrames)){if(typeof b64!=="string")continue;try{const bin=atob(b64);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);bitmaps[st]=await createImageBitmap(new Blob([bytes],{type:"image/png"}))}catch{}}
+          hostMascotActivePack={...summary,bitmap:bitmaps.idle||null,bitmaps}}
         else{hostMascotActivePack=summary}
         syncHostMascotControls();renderPersonalMascot()}
       catch{}finally{hostMascotLoading=false}}
     function syncHostMascotControls(){
-      const nameEl=$("hostMascotName"),sel=$("hostMascotSelect"),ren=$("hostMascotRenameBtn"),gen=$("hostMascotGenerateBtn");
+      const nameEl=$("hostMascotName"),sel=$("hostMascotSelect"),ren=$("hostMascotRenameBtn"),gen=$("hostMascotGenerateBtn"),imp=$("hostMascotImportBtn");
       if(nameEl)nameEl.textContent=hostMascotProfile?.name||"Cantrip Home";
       if(sel&&hostMascotCatalog?.packs?.length){
         sel.replaceChildren(...hostMascotCatalog.packs.map(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.title;o.selected=p.id===hostMascotProfile?.activeMascotID;return o}));
-        sel.style.display="";if(ren)ren.style.display="";if(gen)gen.style.display=""}}
+        sel.style.display="";if(ren)ren.style.display="";if(gen)gen.style.display="";if(imp)imp.style.display=""}}
     function paintVectorMascot(ctx,pack,pose,pixels){
       const pal=pack?.palette||{bgTop:"#192842",bgBottom:"#000000",primary:"#F5F1FF",secondary:"#7C63E6",accent:"#5CE8DC",eye:"#5CE8DC",cheek:"#FF7EB3",ink:"#181233"};
       ctx.save();ctx.scale(pixels,pixels);ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);
@@ -7887,8 +7980,14 @@ private extension RemoteControlServer {
           for(let index=0;index<8;index++){const angle=index*Math.PI/4,radius=index%2?.015:.06,x=Math.sin(angle)*radius,y=-Math.cos(angle)*radius;if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y)}
           ctx.closePath();ctx.fillStyle="#ffd777";ctx.fill()}ctx.restore();return}
       if(hostMascotActivePack?.bitmap){
-        ctx.save();ctx.scale(pixels,pixels);ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);ctx.clip();
-        ctx.translate(.5,.5+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);ctx.drawImage(hostMascotActivePack.bitmap,-.5,-.5,1,1);ctx.restore();return}
+        const pal=hostMascotActivePack.palette||{bgTop:"#192842",bgBottom:"#000000"};
+        const bms=hostMascotActivePack.bitmaps||{};
+        const img=(pose.closed&&bms.blink)?bms.blink:(personalMood==="sleeping"&&bms.sleeping)?bms.sleeping:(personalBusy(personalMood)&&bms.thinking)?bms.thinking:(personalMood==="speaking"&&bms.speaking)?bms.speaking:(personalMood==="listening"&&bms.listening)?bms.listening:hostMascotActivePack.bitmap;
+        ctx.save();ctx.scale(pixels,pixels);ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);
+        const bg=ctx.createLinearGradient(0,0,0,1);bg.addColorStop(0,pal.bgTop);bg.addColorStop(1,pal.bgBottom);ctx.fillStyle=bg;ctx.fill();ctx.clip();
+        ctx.translate(.5,.5+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);
+        const ar=img.width&&img.height?img.width/img.height:1;const dw=ar>=1?1:ar,dh=ar>=1?1/ar:1;
+        ctx.drawImage(img,-dw/2,-dh/2,dw,dh);ctx.restore();return}
       if(hostMascotActivePack)paintVectorMascot(ctx,hostMascotActivePack,pose,pixels)}
     function personalVisible(){return ((personalEnabled&&personalState.pack)||hostMascotActivePack)&&personalHome?.id===selected&&personalOnScreen&&!document.hidden&&!$("app").classList.contains("hidden")}
     function personalTick(now){personalFrame=0;if(!personalVisible()||personalMotion.matches)return;
@@ -7907,7 +8006,8 @@ private extension RemoteControlServer {
     $("personalMascotEnabled").onchange=()=>{const enabled=$("personalMascotEnabled").checked;try{localStorage.setItem(personalMascotKey,String(enabled))}catch{}setPersonalEnabled(enabled)};
     if($("hostMascotSelect"))$("hostMascotSelect").onchange=async()=>{const id=$("hostMascotSelect").value;if(!id)return;try{const cat=await api("/api/v1/mascots/profile",{method:"PUT",body:{activeMascotID:id}});hostMascotCatalog=cat;hostMascotProfile=cat.profile;hostMascotCatalogRev=cat.catalogRevision;await loadHostMascotCatalog()}catch{}};
     if($("hostMascotRenameBtn"))$("hostMascotRenameBtn").onclick=async()=>{const next=prompt("Mascot name (synced across Cantrip & Watch):",hostMascotProfile?.name||"Pip");if(next===null)return;try{const cat=await api("/api/v1/mascots/profile",{method:"PUT",body:{name:next}});hostMascotCatalog=cat;hostMascotProfile=cat.profile;hostMascotCatalogRev=cat.catalogRevision;renderPersonalMascot()}catch{}};
-    if($("hostMascotGenerateBtn"))$("hostMascotGenerateBtn").onclick=async()=>{const desc=prompt("Describe a new mascot (e.g. 'golden cosmic owl with emerald eyes'):","");if(!desc||!desc.trim())return;try{const res=await api("/api/v1/mascots/generate",{method:"POST",body:{prompt:desc.trim(),activate:true}});if(res?.catalog){hostMascotCatalog=res.catalog;hostMascotProfile=res.catalog.profile;hostMascotCatalogRev=res.catalog.catalogRevision;await loadHostMascotCatalog()}}catch(e){$("personalMascotError").textContent=e.message||"Could not generate mascot."}};
+    if($("hostMascotGenerateBtn"))$("hostMascotGenerateBtn").onclick=async()=>{const desc=prompt("Describe any mascot (any creature, character, object, or art style):","");if(!desc||!desc.trim())return;const btn=$("hostMascotGenerateBtn");const prev=btn.textContent;btn.disabled=true;btn.textContent="Generating…";$("personalMascotError").textContent="";try{const res=await api("/api/v1/mascots/generate",{method:"POST",body:{prompt:desc.trim(),style:"auto",mode:"ai",activate:true}});if(res?.catalog){hostMascotCatalog=res.catalog;hostMascotProfile=res.catalog.profile;hostMascotCatalogRev=res.catalog.catalogRevision;await loadHostMascotCatalog()}}catch(e){$("personalMascotError").textContent=e.message||"Could not generate mascot."}finally{btn.disabled=false;btn.textContent=prev}};
+    if($("hostMascotImportBtn")&&$("hostMascotImportInput")){$("hostMascotImportBtn").onclick=()=>$("hostMascotImportInput").click();$("hostMascotImportInput").onchange=async(ev)=>{const file=ev.target.files?.[0];ev.target.value="";if(!file)return;const title=prompt("Name for this custom mascot look:",file.name.replace(/\\.[^.]+$/,""))||"Custom Mascot";const btn=$("hostMascotImportBtn");const prev=btn.textContent;btn.disabled=true;btn.textContent="Importing…";$("personalMascotError").textContent="";try{const bytes=new Uint8Array(await file.arrayBuffer());let bin="";for(let i=0;i<bytes.length;i++)bin+=String.fromCharCode(bytes[i]);const res=await api("/api/v1/mascots/import",{method:"POST",body:{image:btoa(bin),title:title.trim()||"Custom Mascot",removeBackground:true,activate:true}});if(res?.catalog){hostMascotCatalog=res.catalog;hostMascotProfile=res.catalog.profile;hostMascotCatalogRev=res.catalog.catalogRevision;await loadHostMascotCatalog()}}catch(e){$("personalMascotError").textContent=e.message||"Could not import mascot image."}finally{btn.disabled=false;btn.textContent=prev}}};
     window.addEventListener("storage",event=>{if(event.key===personalMascotKey||event.key===null)setPersonalEnabled(readPersonalMascotEnabled());if(event.key==="cantripToken"){resetPersonalMascot();token=event.newValue||"";if(token)refresh();else pair(true)}});
     const personalObserver=typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{personalOnScreen=entries[entries.length-1]?.isIntersecting===true;updatePersonalAnimation()}):null;
     personalObserver?.observe($("personalMascotCanvas"));

@@ -298,8 +298,10 @@ final class CantripMascotTests: XCTestCase {
                 packs: catalog.packs
             )
         }
-        store.generatePack = { prompt, title, _ in
-            CantripHostMascotGenerateResponse(pack: owl, catalog: catalog)
+        store.generatePack = { prompt, title, style, mode, _ in
+            CantripHostMascotGenerateResponse(
+                pack: owl, catalog: catalog, generator: "llm-svg", model: "test-model", fallbackReason: nil
+            )
         }
 
         await store.refreshNow()

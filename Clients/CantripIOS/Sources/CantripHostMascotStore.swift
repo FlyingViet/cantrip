@@ -1,24 +1,31 @@
 import Foundation
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Host-synced mascot profile, dynamic pack catalog, and sprite frame cache shared by
 /// Cantrip iOS, Cantrip Gateway Mac, Cantrip Home Window, and Cantrip Familiar.
 ///
 /// Observes `/api/v1/sessions` (`mascotProfile`, `mascotCatalogRevision`), fetches dynamic packs
-/// from `/api/v1/mascots` without requiring app reinstalls, and pushes name/look edits and
-/// new mascot generations directly to the paired Mac host so every client & Apple Watch stays in sync.
+/// from `/api/v1/mascots` without requiring app reinstalls, and pushes name/look edits,
+/// bespoke AI mascot generations, and custom image imports directly to the paired Mac host
+/// so every client & Apple Watch stays in sync.
 @MainActor
 final class CantripHostMascotStore: ObservableObject {
     @Published private(set) var profile: CantripHostMascotProfile = .defaultProfile
     @Published private(set) var catalog: [CantripHostMascotSummary] = [.lumaSummary]
     @Published private(set) var activeSprite: CantripDecodedSpriteMascot?
+    @Published private(set) var spritesByID: [String: CantripDecodedSpriteMascot] = [:]
     @Published private(set) var isGenerating = false
+    @Published private(set) var isImporting = false
+    @Published private(set) var lastGenerationInfo: String?
     @Published private(set) var error: String?
 
     var fetchCatalog: (() async throws -> CantripHostMascotCatalog)?
     var fetchPack: ((_ id: String, _ revision: String) async throws -> CantripHostMascotPackPayload)?
     var pushProfile: ((_ name: String?, _ activeMascotID: String?) async throws -> CantripHostMascotCatalog)?
-    var generatePack: ((_ prompt: String, _ title: String?, _ activate: Bool) async throws -> CantripHostMascotGenerateResponse)?
+    var generatePack: ((_ prompt: String, _ title: String?, _ style: CantripHostMascotStyle, _ mode: String, _ activate: Bool) async throws -> CantripHostMascotGenerateResponse)?
+    var importPack: ((_ imageData: Data, _ title: String, _ removeBackground: Bool, _ activate: Bool) async throws -> CantripHostMascotImportResponse)?
     var deletePack: ((_ id: String) async throws -> CantripHostMascotCatalog)?
 
     private var catalogRevision: String?
@@ -26,6 +33,7 @@ final class CantripHostMascotStore: ObservableObject {
     private var generation = 0
     private var catalogTask: Task<Void, Never>?
     private var packTask: Task<Void, Never>?
+    private var previewTasks: [String: Task<Void, Never>] = [:]
     private var retryAfter = Date.distantPast
     private var spriteCache: [String: CantripDecodedSpriteMascot] = [:]
     private let defaults: UserDefaults
@@ -56,10 +64,14 @@ final class CantripHostMascotStore: ObservableObject {
         catalogTask = nil
         packTask?.cancel()
         packTask = nil
+        for task in previewTasks.values { task.cancel() }
+        previewTasks.removeAll()
         catalogRevision = nil
         profileRevision = nil
         activeSprite = nil
+        spritesByID.removeAll()
         spriteCache.removeAll()
+        lastGenerationInfo = nil
         error = nil
         retryAfter = .distantPast
     }
@@ -158,17 +170,32 @@ final class CantripHostMascotStore: ObservableObject {
         }
     }
 
-    /// Generates and installs a brand-new dynamic mascot on the Mac host without reinstalling any app.
+    /// Generates and installs a brand-new bespoke mascot on the Mac host without reinstalling any app.
     @discardableResult
-    func generateMascotOnHost(prompt: String, title: String? = nil, activate: Bool = true) async -> CantripHostMascotSummary? {
+    func generateMascotOnHost(
+        prompt: String,
+        title: String? = nil,
+        style: CantripHostMascotStyle = .auto,
+        mode: String = "ai",
+        activate: Bool = true
+    ) async -> CantripHostMascotSummary? {
         let cleaned = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, let generatePack else { return nil }
         isGenerating = true
         error = nil
+        lastGenerationInfo = nil
         defer { isGenerating = false }
         do {
-            let response = try await generatePack(cleaned, title, activate)
+            let response = try await generatePack(cleaned, title, style, mode, activate)
             applyCatalog(response.catalog)
+            if response.generator == "llm-svg" {
+                let stateCount = max(1, response.pack.availableStates.count)
+                lastGenerationInfo = "Created \(response.pack.title) with \(stateCount) animated expressions."
+            } else if let fallback = response.fallbackReason, !fallback.isEmpty {
+                lastGenerationInfo = "Created \(response.pack.title) (used instant vector fallback)."
+            } else {
+                lastGenerationInfo = "Created \(response.pack.title)."
+            }
             return response.pack
         } catch {
             self.error = error.localizedDescription
@@ -176,15 +203,110 @@ final class CantripHostMascotStore: ObservableObject {
         }
     }
 
+    /// Resizes & uploads a user-selected image to `/api/v1/mascots/import` (with optional macOS Vision
+    /// background removal) so any custom artwork hot-loads across all clients & Apple Watch.
+    @discardableResult
+    func importMascotOnHost(
+        imageData: Data,
+        title: String,
+        removeBackground: Bool = true,
+        activate: Bool = true
+    ) async -> CantripHostMascotSummary? {
+        guard !imageData.isEmpty, let importPack else { return nil }
+        isImporting = true
+        error = nil
+        lastGenerationInfo = nil
+        defer { isImporting = false }
+        do {
+            let prepared = Self.prepareUploadImage(imageData, maxDimension: 1024) ?? imageData
+            let cleanedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let response = try await importPack(
+                prepared,
+                cleanedTitle.isEmpty ? "Custom Mascot" : cleanedTitle,
+                removeBackground,
+                activate
+            )
+            applyCatalog(response.catalog)
+            lastGenerationInfo = response.removedBackground
+                ? "Imported \(response.pack.title) with background removed."
+                : "Imported \(response.pack.title)."
+            return response.pack
+        } catch {
+            self.error = error.localizedDescription
+            return nil
+        }
+    }
+
+    /// Downscales huge camera photos (e.g. 12 MP HEIC/JPEG) to <= 1024px PNG before base64 upload
+    /// so custom mascot imports stay fast and well below the host's request limit.
+    static func prepareUploadImage(_ data: Data, maxDimension: Int = 1024) -> Data? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Int,
+              let h = props[kCGImagePropertyPixelHeight] as? Int else {
+            return nil
+        }
+        if max(w, h) <= maxDimension && data.count <= 2_500_000 {
+            return data
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxDimension,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+        ]
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, thumb, nil)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return out as Data
+    }
+
     func deleteMascotOnHost(_ id: String) async {
         guard let deletePack else { return }
         do {
             let updated = try await deletePack(id)
             spriteCache.removeValue(forKey: id)
+            spritesByID.removeValue(forKey: id)
+            previewTasks.removeValue(forKey: id)?.cancel()
             applyCatalog(updated)
             error = nil
         } catch {
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Hydrates sprite thumbnails for all custom `kind == "sprite"` packs shown in customization.
+    func preloadSpritePreviews() {
+        guard let fetchPack else { return }
+        let gen = generation
+        for pack in dynamicPacks where pack.isSprite {
+            if let cached = spriteCache[pack.id], cached.revision == pack.revision {
+                if spritesByID[pack.id] !== cached { spritesByID[pack.id] = cached }
+                continue
+            }
+            guard previewTasks[pack.id] == nil else { continue }
+            let id = pack.id
+            let rev = pack.revision
+            previewTasks[id] = Task { [weak self] in
+                defer { self?.previewTasks.removeValue(forKey: id) }
+                do {
+                    let payload = try await fetchPack(id, rev)
+                    try Task.checkCancellation()
+                    guard let self, self.generation == gen else { return }
+                    if let decoded = CantripDecodedSpriteMascot(payload: payload) {
+                        self.spriteCache[id] = decoded
+                        self.spritesByID[id] = decoded
+                        if self.profile.activeMascotID == id {
+                            self.activeSprite = decoded
+                        }
+                    }
+                } catch {}
+            }
         }
     }
 
@@ -195,6 +317,7 @@ final class CantripHostMascotStore: ObservableObject {
         catalog = snapshot.packs.isEmpty ? [.lumaSummary] : snapshot.packs
         applyHostProfile(snapshot.profile)
         loadActivePackIfNeeded()
+        preloadSpritePreviews()
     }
 
     private func applyHostProfile(_ incoming: CantripHostMascotProfile) {
@@ -248,12 +371,13 @@ final class CantripHostMascotStore: ObservableObject {
                 let payload = try await fetchPack(id, rev)
                 try Task.checkCancellation()
                 guard let self, self.generation == gen else { return }
-                if let decoded = CantripDecodedSpriteMascot(payload: payload) {
-                    self.spriteCache[id] = decoded
-                    if self.profile.activeMascotID == id {
-                        self.activeSprite = decoded
+                    if let decoded = CantripDecodedSpriteMascot(payload: payload) {
+                        self.spriteCache[id] = decoded
+                        self.spritesByID[id] = decoded
+                        if self.profile.activeMascotID == id {
+                            self.activeSprite = decoded
+                        }
                     }
-                }
             } catch {
                 // Keep vector/built-in fallback until next poll
             }

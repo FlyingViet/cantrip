@@ -19,7 +19,9 @@ import {
   hostMascotCatalog,
   hostMascotError,
   hostMascotGenerating,
+  hostMascotImporting,
   hostMascotProfile,
+  importHostMascot,
   selectHostMascot,
   syncHostMascotName,
 } from "../../state/hostMascot";
@@ -98,6 +100,8 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
   const [previewMood, setPreviewMood] = useState<MascotMood>("idle");
   const [draft, setDraftState] = useState(() => (mascotName.peek() === "" ? DEFAULT_MASCOT_NAME : mascotDisplayName.peek()));
   const [genPrompt, setGenPrompt] = useState("");
+  const [genStyle, setGenStyle] = useState("auto");
+  const importInputRef = useRef<HTMLInputElement>(null);
   const draftRef = useRef(draft);
   const inputRef = useRef<HTMLInputElement>(null);
   const moodsRef = useRef<HTMLDivElement>(null);
@@ -233,29 +237,67 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
         </section>
 
         <section class="pip-section">
-          <h3 class="pip-heading">Generate New Mascot</h3>
+          <h3 class="pip-heading">Create Custom Mascot</h3>
           <div class="pip-name-row">
             <input
               class="pip-name-input"
               type="text"
               value={genPrompt}
-              placeholder="e.g. golden cosmic owl with emerald eyes"
+              placeholder="Describe any creature, character, object, or vibe…"
               aria-label="Describe a new mascot"
               onInput={(e) => setGenPrompt(e.currentTarget.value)}
+            />
+            <select
+              aria-label="Mascot art style"
+              value={genStyle}
+              onChange={(e) => setGenStyle(e.currentTarget.value)}
+            >
+              <option value="auto">Any Style</option>
+              <option value="chibi">Chibi</option>
+              <option value="pixel">Pixel Art</option>
+              <option value="cyberpunk">Cyberpunk</option>
+              <option value="retro">Retro</option>
+              <option value="anime">Anime</option>
+              <option value="plush">Plush</option>
+              <option value="minimal">Minimal</option>
+            </select>
+            <button
+              type="button"
+              class="pip-reset"
+              disabled={!genPrompt.trim() || hostMascotGenerating.value || hostMascotImporting.value}
+              onClick={async () => {
+                if (await generateHostMascot(genPrompt, undefined, genStyle)) setGenPrompt("");
+              }}
+            >
+              {hostMascotGenerating.value ? "Designing…" : "Generate"}
+            </button>
+          </div>
+          <div class="pip-name-row" style="margin-top:8px">
+            <input
+              ref={importInputRef}
+              type="file"
+              accept="image/*"
+              style="display:none"
+              onChange={async (e) => {
+                const file = e.currentTarget.files?.[0];
+                e.currentTarget.value = "";
+                if (!file) return;
+                const bytes = new Uint8Array(await file.arrayBuffer());
+                const title = file.name.replace(/\.[^.]+$/, "") || "Custom Mascot";
+                await importHostMascot(bytes, title, true);
+              }}
             />
             <button
               type="button"
               class="pip-reset"
-              disabled={!genPrompt.trim() || hostMascotGenerating.value}
-              onClick={async () => {
-                if (await generateHostMascot(genPrompt)) setGenPrompt("");
-              }}
+              disabled={hostMascotGenerating.value || hostMascotImporting.value}
+              onClick={() => importInputRef.current?.click()}
             >
-              {hostMascotGenerating.value ? "Generating…" : "Generate"}
+              {hostMascotImporting.value ? "Importing…" : "Import Custom Image"}
             </button>
           </div>
           {hostMascotError.value ? <p class="pip-footnote" role="status">{hostMascotError.value}</p> : null}
-          <p class="pip-footnote">Installed on your Mac and hot-loaded by Cantrip, Gateway, and Apple Watch without reinstalling.</p>
+          <p class="pip-footnote">AI designs an original 6-expression character (or imports your own image with automatic background cutout) and hot-loads it across Cantrip, Gateway, and Apple Watch without reinstalling.</p>
         </section>
 
         {dynamicPacks.length > 0 ? (

@@ -22,7 +22,7 @@ final class MascotLibrary: @unchecked Sendable {
     static let maximumNameLength = 20
     static let defaultActiveMascotID = "luma"
     static let builtInIDs: [String] = ["luma", "starryPlush", "dinoHoodie", "pandaKitty"]
-    static let reservedIDs: Set<String> = ["luma", "starryPlush", "dinoHoodie", "pandaKitty", "personal", "profile", "generate"]
+    static let reservedIDs: Set<String> = ["luma", "starryPlush", "dinoHoodie", "pandaKitty", "personal", "profile", "generate", "import"]
     static let validFrameStates: [String] = ["idle", "blink", "listening", "thinking", "speaking", "sleeping"]
     static let maxFrameBytes = 2_000_000
     static let maxFrameDimension = 1024
@@ -407,6 +407,7 @@ final class MascotLibrary: @unchecked Sendable {
     func installPack(
         manifest: PackManifest,
         frames: [String: Data] = [:],
+        sourceSVG: String? = nil,
         activate: Bool = false
     ) throws -> PackSummary {
         lock.lock()
@@ -464,6 +465,12 @@ final class MascotLibrary: @unchecked Sendable {
         let manifestURL = stagingDir.appendingPathComponent("manifest.json")
         try manifestData.write(to: manifestURL, options: .atomic)
         try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: manifestURL.path)
+
+        if let sourceSVG, !sourceSVG.isEmpty {
+            let svgURL = stagingDir.appendingPathComponent("source.svg")
+            try Data(sourceSVG.utf8).write(to: svgURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: svgURL.path)
+        }
 
         if FileManager.default.fileExists(atPath: packDir.path) {
             try FileManager.default.removeItem(at: packDir)

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
@@ -106,8 +107,8 @@ enum CantripCLI {
       cantrip muse [status|feeds|requests|log]
                                   Muse: login state, feeds, Home's requests and what was sent or read
                                   (read-only; Home's requests are sent only from their card)
-      cantrip mascot [list [--json] | name NAME | use ID | generate "PROMPT" [--title T] [--id ID] [--no-activate] | install DIR [--id ID] [--activate] | delete ID]
-                                  Manage host-synced mascot name and dynamic mascot packs for Cantrip & Apple Watch
+      cantrip mascot [list [--json] | name NAME | use ID | generate "PROMPT" [--style S] [--title T] [--id ID] [--instant] [--no-activate] | import IMAGE [--title T] [--id ID] [--keep-bg] [--no-activate] | install DIR [--id ID] [--activate] | delete ID]
+                                  Manage host-synced mascot name, AI-designed 6-state mascots, and custom image imports for Cantrip & Apple Watch
       cantrip privacy report [--days N]
                                   What the Privacy Gate decided for Home chat and Home tasks (default: 7 days):
                                   routes, what enforce mode would change, rules, detector hits and classifier speed
@@ -1014,6 +1015,8 @@ enum CantripCLI {
             var promptParts: [String] = []
             var title: String?
             var id: String?
+            var styleRaw: String?
+            var instant = false
             var activate = true
             var i = 0
             while i < rest.count {
@@ -1022,6 +1025,10 @@ enum CantripCLI {
                     i += 1; if i < rest.count { title = rest[i] }
                 case "--id":
                     i += 1; if i < rest.count { id = rest[i] }
+                case "--style":
+                    i += 1; if i < rest.count { styleRaw = rest[i] }
+                case "--instant":
+                    instant = true
                 case "--no-activate":
                     activate = false
                 case "--json":
@@ -1033,13 +1040,100 @@ enum CantripCLI {
             }
             let prompt = promptParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
             guard !prompt.isEmpty else {
-                throw Failure(message: "Usage: cantrip mascot generate \"<description>\" [--title \"...\"] [--id slug] [--no-activate]")
+                throw Failure(message: "Usage: cantrip mascot generate \"<description>\" [--style auto|chibi|pixel|cyberpunk|retro|anime|plush|minimal] [--title \"...\"] [--id slug] [--instant] [--no-activate]")
             }
-            let pack = try library.generatePack(prompt: prompt, title: title, id: id, activate: activate)
-            if jsonOutput {
-                try printEncoded(pack)
+            let style = MascotStyle.parse(styleRaw)
+            let genResult: MascotGenerator.GenerationResult
+            if instant {
+                let pack = try library.generatePack(prompt: prompt, title: title, id: id, activate: activate)
+                genResult = MascotGenerator.GenerationResult(pack: pack, generator: "vector-fallback", model: nil, fallbackReason: nil)
             } else {
-                print("Generated mascot '\(pack.id)' (\(pack.title)) [\(pack.kind)]."
+                // Headless NSApplication pump so WKWebView SVG rasterization runs cleanly in CLI mode
+                let app = NSApplication.shared
+                app.setActivationPolicy(.prohibited)
+                var outcome: Result<MascotGenerator.GenerationResult, Error>?
+                Task { @MainActor in
+                    do {
+                        let r = try await MascotGenerator.shared.generate(
+                            prompt: prompt, title: title, id: id, style: style, mode: "ai", activate: activate, library: library
+                        )
+                        outcome = .success(r)
+                    } catch {
+                        outcome = .failure(error)
+                    }
+                    app.stop(nil)
+                    // Wake NSApp event loop immediately
+                    let wake = NSEvent.otherEvent(
+                        with: .applicationDefined, location: .zero, modifierFlags: [],
+                        timestamp: 0, windowNumber: 0, context: nil, subtype: 0, data1: 0, data2: 0
+                    )
+                    if let wake { app.postEvent(wake, atStart: true) }
+                }
+                app.run()
+                guard let outcome else { throw Failure(message: "Mascot generation did not finish.") }
+                genResult = try outcome.get()
+            }
+            if jsonOutput {
+                struct CLIResponse: Encodable {
+                    let pack: MascotLibrary.PackSummary
+                    let generator: String
+                    let model: String?
+                    let fallbackReason: String?
+                }
+                try printEncoded(CLIResponse(pack: genResult.pack, generator: genResult.generator,
+                                             model: genResult.model, fallbackReason: genResult.fallbackReason))
+            } else {
+                let pack = genResult.pack
+                let engine = genResult.generator == "llm-svg"
+                    ? "bespoke 6-state SVG via \(genResult.model ?? "LLM")"
+                    : "instant vector\(genResult.fallbackReason.map { " (fallback: \($0))" } ?? "")"
+                print("Generated mascot '\(pack.id)' (\(pack.title)) [\(pack.kind), \(engine)]."
+                      + (activate ? " Now active across Cantrip & Watch." : ""))
+            }
+            return 0
+
+        case "import":
+            var imagePath: String?
+            var title: String?
+            var id: String?
+            var removeBG = true
+            var activate = true
+            var i = 0
+            while i < rest.count {
+                switch rest[i] {
+                case "--title":
+                    i += 1; if i < rest.count { title = rest[i] }
+                case "--id":
+                    i += 1; if i < rest.count { id = rest[i] }
+                case "--keep-bg":
+                    removeBG = false
+                case "--no-activate":
+                    activate = false
+                case "--json":
+                    break
+                default:
+                    if imagePath == nil { imagePath = rest[i] }
+                }
+                i += 1
+            }
+            guard let imagePath else {
+                throw Failure(message: "Usage: cantrip mascot import <image-path> [--title \"...\"] [--id slug] [--keep-bg] [--no-activate]")
+            }
+            let url = URL(fileURLWithPath: (imagePath as NSString).expandingTildeInPath)
+            let data = try Data(contentsOf: url)
+            let resolvedTitle = title ?? url.deletingPathExtension().lastPathComponent
+            let imported = try MascotGenerator.shared.importImage(
+                imageData: data, title: resolvedTitle, id: id, removeBackground: removeBG, activate: activate, library: library
+            )
+            if jsonOutput {
+                struct CLIImportResponse: Encodable {
+                    let pack: MascotLibrary.PackSummary
+                    let removedBackground: Bool
+                }
+                try printEncoded(CLIImportResponse(pack: imported.pack, removedBackground: imported.removedBackground))
+            } else {
+                print("Imported mascot '\(imported.pack.id)' (\(imported.pack.title))"
+                      + (imported.removedBackground ? " with automatic background cutout." : ".")
                       + (activate ? " Now active across Cantrip & Watch." : ""))
             }
             return 0

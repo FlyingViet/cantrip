@@ -10,6 +10,7 @@ import {
   hostMascotCatalog,
   hostMascotProfile,
   hostMascotSpriteBitmap,
+  hostMascotSpriteMap,
 } from "../../state/hostMascot";
 import type { HostMascotSummary } from "../../api/types";
 import { drawPrivateMascot, type PrivateMascotPack } from "./privateMascot";
@@ -34,8 +35,27 @@ interface Live extends PipProps {
   pack: PrivateMascotPack | null;
   hostPack: HostMascotSummary | null;
   hostSprite: ImageBitmap | null;
+  hostSpriteBitmaps: Record<string, ImageBitmap> | null;
   /** `performance.now()` when the current celebration hop started. */
   celebrationStart: number | null;
+}
+
+function spriteFrameForMood(
+  mood: MascotMood,
+  time: number,
+  bitmaps: Record<string, ImageBitmap> | null,
+  fallback: ImageBitmap | null,
+): ImageBitmap | null {
+  if (!bitmaps) return fallback;
+  if (mood === "sleeping") return bitmaps.sleeping ?? bitmaps.idle ?? fallback;
+  if (mood === "listening") return bitmaps.listening ?? bitmaps.idle ?? fallback;
+  if (mood === "speaking") return bitmaps.speaking ?? bitmaps.idle ?? fallback;
+  if (mood === "thinking" || mood === "searching" || mood === "running" || mood === "editing") {
+    return bitmaps.thinking ?? bitmaps.idle ?? fallback;
+  }
+  const blinkPhase = ((time % 4.6) + 4.6) % 4.6;
+  if (blinkPhase > 4.35 && bitmaps.blink) return bitmaps.blink;
+  return bitmaps.idle ?? fallback;
 }
 
 /** Decorative: the caller labels the control that hosts Pip. */
@@ -45,18 +65,22 @@ export function Pip(props: PipProps): JSX.Element {
   void hostMascotProfile.value;
   void hostMascotCatalog.value;
   const spriteEntry = hostMascotSpriteBitmap.value;
+  const previewMap = hostMascotSpriteMap.value;
   const hostPack = props.dynamicPack ?? (props.personal === false ? null : activeHostMascotSummary());
-  const hostSprite = props.personal === false || props.dynamicPack
+  const hostSprite = props.dynamicPack
+    ? (previewMap[props.dynamicPack.id]?.bitmap ?? null)
+    : (props.personal === false ? null : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? spriteEntry.bitmap : null));
+  const hostSpriteBitmaps = props.dynamicPack || props.personal === false
     ? null
-    : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? spriteEntry.bitmap : null);
+    : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? (spriteEntry.bitmaps ?? null) : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const live = useRef<Live>({ ...props, pack, hostPack, hostSprite, celebrationStart: null });
+  const live = useRef<Live>({ ...props, pack, hostPack, hostSprite, hostSpriteBitmaps, celebrationStart: null });
   const refresh = useRef<() => void>(() => {});
   const previousMood = useRef(props.mood);
   const previousPack = useRef(pack);
   Object.assign(live.current, {
     mood: props.mood, outfit: props.outfit, size: props.size, frameTime: props.frameTime,
-    pack, hostPack, hostSprite,
+    pack, hostPack, hostSprite, hostSpriteBitmaps,
   });
 
   useLayoutEffect(() => {
@@ -100,12 +124,24 @@ export function Pip(props: PipProps): JSX.Element {
         reduceMotion: !motion && state.frameTime === undefined,
         celebration,
       };
-      if (state.hostSprite && state.hostPack?.kind === "sprite") {
+      const activeSprite = spriteFrameForMood(state.mood, time, state.hostSpriteBitmaps, state.hostSprite);
+      if (activeSprite && state.hostPack?.kind === "sprite") {
+        const pal = state.hostPack.palette;
         ctx.save();
         ctx.beginPath();
         ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+        const bg = ctx.createRadialGradient(size * 0.5, size * 0.5, 0, size * 0.5, size * 0.5, size * 0.55);
+        bg.addColorStop(0, pal?.bgTop ?? (dark.matches ? "#1f1836" : "#efeaff"));
+        bg.addColorStop(1, pal?.bgBottom ?? (dark.matches ? "#000000" : "#dcd4f8"));
+        ctx.fillStyle = bg;
+        ctx.fill();
         ctx.clip();
-        ctx.drawImage(state.hostSprite, 0, 0, size, size);
+        const ar = activeSprite.width && activeSprite.height
+          ? activeSprite.width / activeSprite.height
+          : 1;
+        const dw = ar >= 1 ? size : size * ar;
+        const dh = ar >= 1 ? size / ar : size;
+        ctx.drawImage(activeSprite, (size - dw) / 2, (size - dh) / 2, dw, dh);
         ctx.restore();
       } else if (state.hostPack && (state.hostPack.kind === "vector" || state.hostPack.id === "luma")) {
         drawDynamicHostMascot(ctx, state.hostPack, options);

@@ -180,13 +180,15 @@ final class MascotLibraryXCTests: XCTestCase {
             return ((resp as? HTTPURLResponse)?.statusCode ?? 0, obj)
         }
 
-        // 1. Paired client generates a new dynamic mascot and renames mascot on host
+        // 1. Paired client generates a new dynamic mascot (instant vector mode) and renames mascot on host
         let (genCode, genBody) = try await pairedRequest("POST", "/api/v1/mascots/generate", body: [
             "prompt": "ember fox spirit with glowing crown",
             "title": "Ember Kit",
+            "mode": "instant",
             "activate": true,
         ])
         XCTAssertEqual(genCode, 200)
+        XCTAssertEqual(genBody["generator"] as? String, "vector-fallback")
         let genPack = try XCTUnwrap(genBody["pack"] as? [String: Any])
         let genID = try XCTUnwrap(genPack["id"] as? String)
         let genRev = try XCTUnwrap(genPack["revision"] as? String)
@@ -231,5 +233,300 @@ final class MascotLibraryXCTests: XCTestCase {
         XCTAssertEqual(forbidDel, 403)
         let (notFoundSessions, _) = try await watchSignedRequest("GET", "/api/v1/sessions")
         XCTAssertEqual(notFoundSessions, 404)
+    }
+
+    // MARK: - Bespoke SVG sanitizer, 6-state WKWebView rasterizer, LLM generator & Image Importer
+
+    private let sample6StateSVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 640" width="512" height="640">
+      <defs>
+        <linearGradient id="bodyGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#FF8A65"/>
+          <stop offset="100%" stop-color="#D84315"/>
+        </linearGradient>
+      </defs>
+      <g id="character-base">
+        <ellipse cx="256" cy="390" rx="135" ry="150" fill="url(#bodyGrad)" stroke="#23182A" stroke-width="10"/>
+        <circle cx="256" cy="245" r="115" fill="url(#bodyGrad)" stroke="#23182A" stroke-width="10"/>
+        <path d="M168 178 L148 92 L222 145 Z" fill="#FFAB91" stroke="#23182A" stroke-width="8"/>
+        <path d="M344 178 L364 92 L290 145 Z" fill="#FFAB91" stroke="#23182A" stroke-width="8"/>
+        <rect x="206" y="458" width="100" height="58" rx="18" fill="#FFF3E0" stroke="#23182A" stroke-width="7"/>
+      </g>
+      <g id="state-idle">
+        <circle cx="212" cy="242" r="18" fill="#181224"/>
+        <circle cx="300" cy="242" r="18" fill="#181224"/>
+        <circle cx="218" cy="236" r="6" fill="#FFFFFF"/>
+        <circle cx="306" cy="236" r="6" fill="#FFFFFF"/>
+        <path d="M236 286 Q256 304 276 286" fill="none" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+      </g>
+      <g id="state-blink">
+        <path d="M194 244 Q212 256 230 244" fill="none" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+        <path d="M282 244 Q300 256 318 244" fill="none" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+        <path d="M238 286 Q256 300 274 286" fill="none" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+      </g>
+      <g id="state-listening">
+        <circle cx="212" cy="238" r="22" fill="#00E5FF"/>
+        <circle cx="300" cy="238" r="22" fill="#00E5FF"/>
+        <circle cx="212" cy="238" r="11" fill="#181224"/>
+        <circle cx="300" cy="238" r="11" fill="#181224"/>
+        <circle cx="256" cy="292" r="10" fill="#181224"/>
+      </g>
+      <g id="state-thinking">
+        <circle cx="206" cy="232" r="16" fill="#181224"/>
+        <circle cx="294" cy="232" r="16" fill="#181224"/>
+        <circle cx="366" cy="144" r="16" fill="#FFD54F"/>
+        <circle cx="394" cy="112" r="10" fill="#FFD54F"/>
+        <line x1="238" y1="288" x2="274" y2="284" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+      </g>
+      <g id="state-speaking">
+        <circle cx="212" cy="240" r="18" fill="#181224"/>
+        <circle cx="300" cy="240" r="18" fill="#181224"/>
+        <ellipse cx="256" cy="296" rx="26" ry="20" fill="#C62828" stroke="#181224" stroke-width="6"/>
+      </g>
+      <g id="state-sleeping">
+        <path d="M194 248 Q212 238 230 248" fill="none" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+        <path d="M282 248 Q300 238 318 248" fill="none" stroke="#181224" stroke-width="7" stroke-linecap="round"/>
+        <circle cx="256" cy="292" r="7" fill="#181224"/>
+        <circle cx="368" cy="156" r="12" fill="#90CAF9"/>
+      </g>
+    </svg>
+    """
+
+    private func cornerAlpha(of pngData: Data) throws -> UInt8 {
+        let src = try XCTUnwrap(CGImageSourceCreateWithData(pngData as CFData, nil))
+        let img = try XCTUnwrap(CGImageSourceCreateImageAtIndex(src, 0, nil))
+        var rgba = [UInt8](repeating: 0, count: 4)
+        let ctx = try XCTUnwrap(CGContext(
+            data: &rgba, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+            space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.clear(CGRect(x: 0, y: 0, width: 1, height: 1))
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: img.width, height: img.height))
+        return rgba[3]
+    }
+
+    private func pngDimensions(of pngData: Data) throws -> (Int, Int) {
+        let src = try XCTUnwrap(CGImageSourceCreateWithData(pngData as CFData, nil))
+        let props = try XCTUnwrap(CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any])
+        return (props[kCGImagePropertyPixelWidth] as? Int ?? 0, props[kCGImagePropertyPixelHeight] as? Int ?? 0)
+    }
+
+    func testSVGSanitizerSecurityAndStateDetection() throws {
+        // Reject script, foreignObject, image, javascript:, external URLs, and invalid SVG
+        let dangerousPayloads = [
+            "<svg viewBox=\"0 0 512 640\"><script>alert(1)</script><circle cx=\"256\" cy=\"256\" r=\"40\"/></svg>",
+            "<svg viewBox=\"0 0 512 640\"><foreignObject width=\"100\" height=\"100\"><body/></foreignObject></svg>",
+            "<svg viewBox=\"0 0 512 640\"><image href=\"https://example.com/a.png\" width=\"100\" height=\"100\"/></svg>",
+            "<svg viewBox=\"0 0 512 640\"><a href=\"javascript:alert(1)\"><circle cx=\"256\" cy=\"256\" r=\"40\"/></a></svg>",
+            "<svg viewBox=\"0 0 512 640\"><path d=\"M0 0\" fill=\"url(http://evil/x)\"/></svg>",
+            "not even an svg",
+        ]
+        for payload in dangerousPayloads {
+            XCTAssertThrowsError(try MascotSVGSanitizer.parseModelOutput(payload), "Must reject: \(payload)")
+        }
+        // Inline DOM event handlers (onload=, onclick=, etc.) are cleanly stripped
+        let stripped = try MascotSVGSanitizer.parseModelOutput(
+            "<svg viewBox=\"0 0 512 640\"><circle cx=\"256\" cy=\"256\" r=\"40\" onload=\"fetch('https://evil')\"/></svg>"
+        )
+        XCTAssertFalse(stripped.svg.lowercased().contains("onload"))
+
+        // Accept fenced JSON design payload and extract all 6 states
+        let jsonDict: [String: Any] = [
+            "title": "Ramen Cat",
+            "summary": "Cyberpunk tabby eating ramen",
+            "sparkX": 0.5,
+            "sparkY": 0.2,
+            "palette": [
+                "bgTop": "#1E1432", "bgBottom": "#090612",
+                "primary": "#FF8A65", "secondary": "#D84315",
+                "accent": "#00E5FF", "eye": "#00E5FF",
+                "cheek": "#FF80AB", "ink": "#181224",
+            ],
+            "svg": sample6StateSVG,
+        ]
+        let jsonString = String(data: try JSONSerialization.data(withJSONObject: jsonDict), encoding: .utf8)!
+        let design = try MascotSVGSanitizer.parseModelOutput("```json\n\(jsonString)\n```")
+        XCTAssertEqual(design.title, "Ramen Cat")
+        XCTAssertEqual(design.presentStates, ["idle", "blink", "listening", "thinking", "speaking", "sleeping"])
+        XCTAssertEqual(design.palette?.accent, "#00E5FF")
+        XCTAssertTrue(design.svg.contains("<svg"))
+
+        let html = MascotSVGSanitizer.stateHTML(svg: design.svg, activeState: "speaking", width: 512, height: 640)
+        XCTAssertTrue(html.contains("default-src 'none'"))
+        XCTAssertTrue(html.contains("#state-speaking { display: inline !important; }"))
+    }
+
+    func testHeadlessWKWebView6StateSVGRasterization() async throws {
+        let frames = try await MascotSVGRasterizer.rasterizeStates(
+            svg: sample6StateSVG,
+            states: MascotSVGSanitizer.stateOrder
+        )
+        XCTAssertEqual(Set(frames.keys), Set(MascotSVGSanitizer.stateOrder))
+        for state in MascotSVGSanitizer.stateOrder {
+            let png = try XCTUnwrap(frames[state], "Missing rasterized PNG for \(state)")
+            let (w, h) = try pngDimensions(of: png)
+            XCTAssertEqual(w, 512, "State \(state) width must normalize to 512")
+            XCTAssertEqual(h, 640, "State \(state) height must normalize to 640")
+            XCTAssertEqual(try cornerAlpha(of: png), 0, "State \(state) must preserve transparent background")
+        }
+        // Prove each state actually rendered differently (not identical copies)
+        XCTAssertNotEqual(frames["idle"], frames["speaking"])
+        XCTAssertNotEqual(frames["idle"], frames["sleeping"])
+        XCTAssertNotEqual(frames["idle"], frames["listening"])
+        XCTAssertNotEqual(frames["idle"], frames["thinking"])
+        XCTAssertNotEqual(frames["idle"], frames["blink"])
+    }
+
+    private struct FakeOneShot: OneShotRunning {
+        let handler: @Sendable () throws -> OneShotResult
+        func run(_ prompt: OneShotPrompt, on target: OneShotTarget, timeout: TimeInterval) async throws -> OneShotResult {
+            try handler()
+        }
+    }
+
+    func testMockedLLMMascotGeneratorCreates6StateSpriteAndFallsBackCleanly() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mascot-gen-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let library = MascotLibrary(
+            rootDirectory: tmp.appendingPathComponent("Mascots", isDirectory: true),
+            privateMascotStore: PrivateMascot.Store(directory: tmp.appendingPathComponent("PrivateMascot", isDirectory: true))
+        )
+
+        let payloadJSON = String(data: try JSONSerialization.data(withJSONObject: [
+            "title": "Noodle Fox",
+            "summary": "Custom bespoke ramen spirit",
+            "sparkX": 0.5,
+            "sparkY": 0.18,
+            "palette": [
+                "bgTop": "#1C1330", "bgBottom": "#090612",
+                "primary": "#FF8A65", "secondary": "#D84315",
+                "accent": "#00E5FF", "eye": "#00E5FF",
+                "cheek": "#FF80AB", "ink": "#181224",
+            ],
+            "svg": sample6StateSVG,
+        ]), encoding: .utf8)!
+
+        let generator = MascotGenerator()
+        generator.oneShotRunnerFactory = { _ in
+            FakeOneShot { OneShotResult(text: payloadJSON, model: "fake-svg-designer-v1") }
+        }
+
+        let res = try await generator.generate(
+            prompt: "cyberpunk ramen cat", style: .cyberpunk, mode: "ai", activate: true, library: library
+        )
+        XCTAssertEqual(res.generator, "llm-svg")
+        XCTAssertNotNil(res.model)
+        XCTAssertNil(res.fallbackReason)
+        XCTAssertEqual(res.pack.kind, "sprite")
+        XCTAssertEqual(Set(res.pack.availableStates), Set(MascotSVGSanitizer.stateOrder))
+        XCTAssertEqual(library.profile().activeMascotID, res.pack.id)
+
+        // Verify source.svg archived privately alongside frames
+        let archivedSVG = tmp.appendingPathComponent("Mascots/\(res.pack.id)/source.svg")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: archivedSVG.path))
+
+        // Verify failing LLM cleanly falls back to instant vector instead of crashing
+        let failingGen = MascotGenerator()
+        failingGen.oneShotRunnerFactory = { _ in
+            FakeOneShot { throw OneShotError.failed("upstream unavailable") }
+        }
+        let fallback = try await failingGen.generate(
+            prompt: "golden mechanical owl", style: .retro, mode: "ai", activate: true, library: library
+        )
+        XCTAssertEqual(fallback.generator, "vector-fallback")
+        XCTAssertNotNil(fallback.fallbackReason)
+        XCTAssertEqual(fallback.pack.kind, "vector")
+        XCTAssertEqual(fallback.pack.vectorSpec?.archetype, "owl")
+    }
+
+    func testCustomImageImportHTTPAndWatchFunnelSync() async throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("mascot-import-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let library = MascotLibrary(
+            rootDirectory: tmp.appendingPathComponent("Mascots", isDirectory: true),
+            privateMascotStore: PrivateMascot.Store(directory: tmp.appendingPathComponent("PrivateMascot", isDirectory: true))
+        )
+        let watchKey = P256.Signing.PrivateKey()
+        let watchRegistry = WatchDeviceRegistry(file: tmp.appendingPathComponent("watch-devices.json"))
+        let device = try watchRegistry.register(
+            name: "Test Watch Ultra",
+            publicKey: watchKey.publicKey.x963Representation.base64EncodedString()
+        ).device
+
+        let server = RemoteControlServer(manager: SessionManager(), watchDevices: watchRegistry)
+        server.advertisesLANService = false
+        server.mascotLibrary = library
+
+        let mainPort = Int(try pickFreePort())
+        let voicePort = Int(try pickFreePort())
+        let token = "mascot-import-token-123456789012"
+        server.start(port: mainPort, token: token, servesLAN: false)
+        try server.startVoiceListener(port: voicePort)
+        defer {
+            server.stopVoiceListener()
+            server.stop()
+        }
+        try await Task.sleep(for: .milliseconds(150))
+
+        // Build a synthetic PNG with a bright subject centered on a transparent canvas
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(
+            data: nil, width: 300, height: 300, bitsPerComponent: 8, bytesPerRow: 0,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        ctx.setFillColor(CGColor(red: 0.12, green: 0.78, blue: 0.92, alpha: 1))
+        ctx.fillEllipse(in: CGRect(x: 60, y: 60, width: 180, height: 180))
+        let img = try XCTUnwrap(ctx.makeImage())
+        let out = NSMutableData()
+        let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil))
+        CGImageDestinationAddImage(dest, img, nil)
+        XCTAssertTrue(CGImageDestinationFinalize(dest))
+        let rawPNG = out as Data
+
+        let http = URLSession(configuration: .ephemeral)
+        var req = URLRequest(url: URL(string: "http://127.0.0.1:\(mainPort)/api/v1/mascots/import")!)
+        req.httpMethod = "POST"
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try JSONSerialization.data(withJSONObject: [
+            "image": rawPNG.base64EncodedString(),
+            "title": "Cyan Orb",
+            "removeBackground": false,
+            "activate": true,
+        ])
+        let (respData, resp) = try await http.data(for: req)
+        XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: respData) as? [String: Any])
+        let pack = try XCTUnwrap(body["pack"] as? [String: Any])
+        let packID = try XCTUnwrap(pack["id"] as? String)
+        let packRev = try XCTUnwrap(pack["revision"] as? String)
+        XCTAssertEqual(pack["kind"] as? String, "sprite")
+        XCTAssertEqual(pack["title"] as? String, "Cyan Orb")
+        XCTAssertEqual(library.profile().activeMascotID, packID)
+
+        // Watch downloads the imported sprite pack over :8799 downscaled to <= 320px!
+        let path = "/api/v1/voice/mascots/\(packID)?revision=\(packRev)&maxDim=320"
+        let time = String(Int(Date().timeIntervalSince1970))
+        let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+        let canonical = DeviceSignature.canonical(method: "GET", target: path, time: time, nonce: nonce, body: Data())
+        let sig = try watchKey.signature(for: Data(canonical.utf8)).derRepresentation.base64EncodedString()
+        var wreq = URLRequest(url: URL(string: "http://127.0.0.1:\(voicePort)\(path)")!)
+        wreq.setValue(device.id.uuidString, forHTTPHeaderField: DeviceSignature.deviceHeader)
+        wreq.setValue(time, forHTTPHeaderField: DeviceSignature.timeHeader)
+        wreq.setValue(nonce, forHTTPHeaderField: DeviceSignature.nonceHeader)
+        wreq.setValue(sig, forHTTPHeaderField: DeviceSignature.signatureHeader)
+        let (wData, wResp) = try await http.data(for: wreq)
+        XCTAssertEqual((wResp as? HTTPURLResponse)?.statusCode, 200)
+        let wObj = try XCTUnwrap(try JSONSerialization.jsonObject(with: wData) as? [String: Any])
+        let wFrames = try XCTUnwrap(wObj["frames"] as? [String: String])
+        let idleData = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(wFrames["idle"])))
+        let (_, watchH) = try pngDimensions(of: idleData)
+        XCTAssertLessThanOrEqual(watchH, 320)
+        XCTAssertEqual(try cornerAlpha(of: idleData), 0)
     }
 }

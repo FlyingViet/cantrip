@@ -1,5 +1,12 @@
 import CoreText
 import SwiftUI
+#if os(iOS)
+import PhotosUI
+#endif
+#if os(macOS)
+import AppKit
+import UniformTypeIdentifiers
+#endif
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -260,6 +267,7 @@ struct CantripMascotView: View {
     var usesPersonal = true
     /// Optional explicit dynamic host pack preview (used by custom pack cards in customization).
     var dynamicPreview: CantripHostMascotSummary? = nil
+    var dynamicPreviewSprite: CantripDecodedSpriteMascot? = nil
     var layout: CantripDynamicMascotLayout = .avatar
     var audioLevel: Double = 0
     @State private var celebrationStart: Date?
@@ -278,7 +286,18 @@ struct CantripMascotView: View {
             let celeb = celebrationProgress ?? celebration(at: timeline.date)
             let hasMotion = animates || frameTime != nil
             Canvas { context, canvasSize in
-                if let preview = dynamicPreview {
+                if let previewSprite = dynamicPreviewSprite {
+                    CantripSpriteMascotRenderer(
+                        sprite: previewSprite,
+                        state: mood.dynamicState,
+                        layout: layout,
+                        time: time,
+                        audioLevel: audioLevel,
+                        motion: hasMotion,
+                        isAlwaysOn: false,
+                        dark: colorScheme == .dark
+                    ).draw(in: &context, size: canvasSize)
+                } else if let preview = dynamicPreview {
                     CantripDynamicMascotRenderer(
                         spec: preview.vectorSpec ?? .luma,
                         palette: preview.palette ?? .luma,
@@ -1337,6 +1356,12 @@ struct CantripMascotCustomizationView: View {
     @State private var draftName = ""
     @State private var generatePrompt = ""
     @State private var generateTitle = ""
+    @State private var generateStyle: CantripHostMascotStyle = .auto
+    @State private var importTitle = ""
+    @State private var importRemoveBackground = true
+    #if os(iOS)
+    @State private var selectedPhotoItem: PhotosPickerItem?
+    #endif
     @FocusState private var nameFocused: Bool
 
     private var name: String { CantripMascotName.display(storedName) }
@@ -1450,17 +1475,43 @@ struct CantripMascotCustomizationView: View {
     }
 
     private var generateMascotSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Generate New Mascot")
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Create Custom Mascot")
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
-            TextField("Describe a mascot (e.g. golden cosmic owl with emerald eyes)", text: $generatePrompt)
+            TextField("Describe any creature, character, object, or vibe…", text: $generatePrompt)
                 .font(.body)
                 .submitLabel(.done)
                 .padding(.horizontal, 14)
                 .frame(minHeight: 44)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
                 .accessibilityIdentifier("mascot.generate.prompt")
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(CantripHostMascotStyle.allCases) { style in
+                        Button { generateStyle = style } label: {
+                            Label(style.title, systemImage: style.systemImage)
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 11)
+                                .frame(minHeight: 34)
+                                .background(
+                                    generateStyle == style
+                                        ? AnyShapeStyle(Color.accentColor.opacity(0.22))
+                                        : AnyShapeStyle(Color(.secondarySystemBackground)),
+                                    in: Capsule()
+                                )
+                                .overlay {
+                                    Capsule().strokeBorder(generateStyle == style ? Color.accentColor : .clear, lineWidth: 1.5)
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("mascot.style.\(style.rawValue)")
+                    }
+                }
+            }
+            .cantripSwipeExempt()
+
             HStack(spacing: 10) {
                 TextField("Optional look title", text: $generateTitle)
                     .font(.subheadline)
@@ -1472,10 +1523,13 @@ struct CantripMascotCustomizationView: View {
                     let promptText = generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard !promptText.isEmpty, let store = hostMascot else { return }
                     let titleText = generateTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let chosenStyle = generateStyle
                     Task {
                         if await store.generateMascotOnHost(
                             prompt: promptText,
                             title: titleText.isEmpty ? nil : titleText,
+                            style: chosenStyle,
+                            mode: "ai",
                             activate: true
                         ) != nil {
                             generatePrompt = ""
@@ -1484,7 +1538,10 @@ struct CantripMascotCustomizationView: View {
                     }
                 } label: {
                     if hostMascot?.isGenerating == true {
-                        ProgressView().controlSize(.small)
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Designing…").font(.subheadline.weight(.semibold))
+                        }
                     } else {
                         Label("Generate", systemImage: "sparkles")
                             .font(.subheadline.weight(.semibold))
@@ -1492,15 +1549,121 @@ struct CantripMascotCustomizationView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .frame(minHeight: 44)
-                .disabled(generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hostMascot?.isGenerating == true)
+                .disabled(generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hostMascot?.isGenerating == true || hostMascot?.isImporting == true)
                 .accessibilityIdentifier("mascot.generate.submit")
             }
-            Text("Installed directly on your Mac and hot-loaded by Cantrip, Familiar, Gateway, and Apple Watch — no app reinstall needed.")
+
+            if let info = hostMascot?.lastGenerationInfo, !info.isEmpty {
+                Text(info)
+                    .font(.footnote.weight(.medium))
+                    .foregroundStyle(Color.accentColor)
+            }
+
+            Text("AI designs an original 6-expression character on your Mac (idle, blink, listening, thinking, speaking, sleeping) and hot-loads it across Cantrip, Familiar, Gateway, and Apple Watch — no reinstall needed.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
+
+            Divider().padding(.vertical, 4)
+
+            importCustomImageControls
         }
         .padding(.horizontal)
     }
+
+    private var importCustomImageControls: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Or Import Any Image")
+                .font(.subheadline.weight(.semibold))
+            HStack(spacing: 10) {
+                TextField("Look name (optional)", text: $importTitle)
+                    .font(.subheadline)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityIdentifier("mascot.import.title")
+
+                #if os(iOS)
+                PhotosPicker(selection: $selectedPhotoItem, matching: .images, photoLibrary: .shared()) {
+                    importButtonLabel
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .disabled(hostMascot?.isImporting == true || hostMascot?.isGenerating == true)
+                .accessibilityIdentifier("mascot.import.pick")
+                .onChange(of: selectedPhotoItem) { _, newItem in
+                    guard let newItem, let store = hostMascot else { return }
+                    let chosenTitle = importTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cutBG = importRemoveBackground
+                    selectedPhotoItem = nil
+                    Task {
+                        if let data = try? await newItem.loadTransferable(type: Data.self), !data.isEmpty {
+                            if await store.importMascotOnHost(
+                                imageData: data,
+                                title: chosenTitle.isEmpty ? "Imported Mascot" : chosenTitle,
+                                removeBackground: cutBG,
+                                activate: true
+                            ) != nil {
+                                importTitle = ""
+                            }
+                        }
+                    }
+                }
+                #elseif os(macOS)
+                Button {
+                    pickMacMascotImage()
+                } label: {
+                    importButtonLabel
+                }
+                .buttonStyle(.bordered)
+                .frame(minHeight: 44)
+                .disabled(hostMascot?.isImporting == true || hostMascot?.isGenerating == true)
+                .accessibilityIdentifier("mascot.import.pick")
+                #endif
+            }
+            Toggle("Remove background automatically", isOn: $importRemoveBackground)
+                .font(.footnote)
+                .accessibilityIdentifier("mascot.import.removeBg")
+        }
+    }
+
+    @ViewBuilder
+    private var importButtonLabel: some View {
+        if hostMascot?.isImporting == true {
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.small)
+                Text("Importing…").font(.subheadline.weight(.semibold))
+            }
+        } else {
+            Label("Import Image", systemImage: "photo.badge.plus")
+                .font(.subheadline.weight(.semibold))
+        }
+    }
+
+    #if os(macOS)
+    private func pickMacMascotImage() {
+        guard let store = hostMascot else { return }
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .heic, .webP, .gif]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        panel.message = "Choose an image to import as a mascot for Cantrip & Apple Watch."
+        guard panel.runModal() == .OK, let url = panel.url,
+              let data = try? Data(contentsOf: url), !data.isEmpty else { return }
+        let chosenTitle = importTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedTitle = chosenTitle.isEmpty ? url.deletingPathExtension().lastPathComponent : chosenTitle
+        let cutBG = importRemoveBackground
+        Task {
+            if await store.importMascotOnHost(
+                imageData: data,
+                title: resolvedTitle,
+                removeBackground: cutBG,
+                activate: true
+            ) != nil {
+                importTitle = ""
+            }
+        }
+    }
+    #endif
 
     private func dynamicPacksSection(_ store: CantripHostMascotStore) -> some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -1521,7 +1684,8 @@ struct CantripMascotCustomizationView: View {
                                 size: 92,
                                 frameTime: 1,
                                 usesPersonal: false,
-                                dynamicPreview: pack
+                                dynamicPreview: pack,
+                                dynamicPreviewSprite: store.spritesByID[pack.id]
                             )
                             Text(pack.title)
                                 .font(.subheadline.weight(.semibold))

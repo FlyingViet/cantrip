@@ -1759,7 +1759,7 @@ private final class CantripLANRequest: @unchecked Sendable {
         timeout = method == "GET"
             ? (CantripRemoteAPI.isContentRead(method: method, path: path) ? 20 : isDirect ? 3 : 2)
             : (payload.count > 256 * 1024 || CantripRemoteAPI.isUploadRoute(path) ? 60
-                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 35 : 12)
+                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 95 : 12)
         let header = """
         \(method) \(path) HTTP/1.1\r
         Host: cantrip.local\r
@@ -1992,8 +1992,13 @@ struct CantripRemoteAPI {
     }
 
     /// A view's refresh (and its buttons, Refresh among them) waits up to 20 s for its tools on the Mac.
+    /// Mascot generation/import runs an LLM SVG design + 6-state rasterization or Vision cutout (up to ~60 s).
     static func isSlowWrite(method: String, path: String) -> Bool {
         let parts = (URLComponents(string: path)?.percentEncodedPath ?? "").split(separator: "/")
+        if method == "POST", parts.count == 4, parts.prefix(3) == ["api", "v1", "mascots"],
+           parts[3] == "generate" || parts[3] == "import" {
+            return true
+        }
         return method == "POST" && parts.count >= 6 && parts.prefix(4) == ["api", "v1", "home", "views"]
             && (parts[5] == "refresh" || parts[5] == "actions")
     }
@@ -2056,8 +2061,8 @@ struct CantripRemoteAPI {
     private static let imageSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 60
-        configuration.timeoutIntervalForResource = 90
+        configuration.timeoutIntervalForRequest = 95
+        configuration.timeoutIntervalForResource = 120
         configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
     }()
@@ -2304,11 +2309,38 @@ struct CantripRemoteAPI {
         return try await request(path: "/api/v1/mascots/profile", method: "PUT", body: body)
     }
 
-    func generateMascot(prompt: String, title: String? = nil, activate: Bool = true) async throws -> CantripHostMascotGenerateResponse {
-        var payload: [String: Any] = ["prompt": prompt, "activate": activate]
+    func generateMascot(
+        prompt: String,
+        title: String? = nil,
+        style: CantripHostMascotStyle = .auto,
+        mode: String = "ai",
+        activate: Bool = true
+    ) async throws -> CantripHostMascotGenerateResponse {
+        var payload: [String: Any] = [
+            "prompt": prompt,
+            "style": style.rawValue,
+            "mode": mode,
+            "activate": activate,
+        ]
         if let title, !title.isEmpty { payload["title"] = title }
         let body = try JSONSerialization.data(withJSONObject: payload)
         return try await request(path: "/api/v1/mascots/generate", method: "POST", body: body)
+    }
+
+    func importMascot(
+        imageData: Data,
+        title: String,
+        removeBackground: Bool = true,
+        activate: Bool = true
+    ) async throws -> CantripHostMascotImportResponse {
+        let payload: [String: Any] = [
+            "image": imageData.base64EncodedString(),
+            "title": title,
+            "removeBackground": removeBackground,
+            "activate": activate,
+        ]
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try await request(path: "/api/v1/mascots/import", method: "POST", body: body)
     }
 
     func deleteMascot(id: String) async throws -> CantripHostMascotCatalog {
@@ -3559,7 +3591,7 @@ struct CantripRemoteAPI {
             url: url,
             cachePolicy: .reloadIgnoringLocalCacheData,
             timeoutInterval: method == "GET" ? (isContentRead ? Limits.contentStall : Limits.readStall)
-                : (isImageUpload ? 60 : (isSlowWrite ? 35 : Limits.writeStall))
+                : (isImageUpload || isSlowWrite ? 95 : Limits.writeStall)
         )
         request.httpMethod = method
         request.httpBody = body
@@ -4491,10 +4523,16 @@ final class CantripRemoteModel: ObservableObject {
                 try await api.updateMascotProfile(name: name, activeMascotID: activeMascotID)
             }
         }
-        hostMascot.generatePack = { [weak self] prompt, title, activate in
+        hostMascot.generatePack = { [weak self] prompt, title, style, mode, activate in
             guard let self else { throw CancellationError() }
             return try await self.performIndependentWrite { api in
-                try await api.generateMascot(prompt: prompt, title: title, activate: activate)
+                try await api.generateMascot(prompt: prompt, title: title, style: style, mode: mode, activate: activate)
+            }
+        }
+        hostMascot.importPack = { [weak self] imageData, title, removeBackground, activate in
+            guard let self else { throw CancellationError() }
+            return try await self.performIndependentWrite { api in
+                try await api.importMascot(imageData: imageData, title: title, removeBackground: removeBackground, activate: activate)
             }
         }
         hostMascot.deletePack = { [weak self] id in
