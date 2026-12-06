@@ -16,6 +16,7 @@ enum WatchSettings {
     private static let serverKey = "cantrip.watch.server"
     private static let lastRouteKey = "cantrip.watch.lastRoute"
     static let speakRepliesKey = "cantrip.watch.speakReplies"
+    static let faceModeEnabledKey = "cantrip.watch.faceModeEnabled"
 
     private static var defaults: UserDefaults { .standard }
 
@@ -63,6 +64,11 @@ enum WatchSettings {
     static var speakReplies: Bool {
         get { defaults.object(forKey: speakRepliesKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: speakRepliesKey) }
+    }
+
+    static var faceModeEnabled: Bool {
+        get { defaults.object(forKey: faceModeEnabledKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: faceModeEnabledKey) }
     }
 
     static func signer() throws -> CantripDeviceSigner {

@@ -1,11 +1,14 @@
 import Foundation
 import OSLog
 
-// Apple Watch Option 2 local full-duplex voice client.
+// Apple Watch Option 2 local full-duplex voice client targeting Familiar's Dual-Brain streaming
+// voice pipeline.
 // Uses strictly URLSession (URLSessionWebSocketTask) per TN3135 (no NWConnection on watchOS),
-// signs the /api/v1/voice/duplex handshake with Secure Enclave P-256 (`cantrip-device-v1`),
-// drives WatchDuplexAudioEngine (.voiceChat + hardware AEC), and falls back cleanly to
-// turn-based /api/v1/voice/turns whenever the Studio duplex worker is offline.
+// asynchronously activates AVAudioSession + starts WatchDuplexAudioEngine BEFORE opening the
+// WebSocket (required by TN3135 on real watchOS hardware to unlock URLSessionWebSocketTask),
+// signs the /api/v1/voice/duplex handshake with Secure Enclave P-256 (`cantrip-device-v1`) across
+// both Tailscale and :10000 Funnel routes with failover, and reports explicit diagnostics + host
+// telemetry if last-resort fallback to /api/v1/voice/turns ever occurs.
 
 // MARK: - CantripWatchClient Duplex Extensions
 
@@ -26,12 +29,23 @@ extension CantripWatchClient {
     func signedDuplexWebSocketRequest() throws -> URLRequest {
         try buildSignedDuplexRequest()
     }
+
+    /// Builds P-256-signed WebSocket URLRequests for all configured routes in preference order
+    /// (last working route first, then failover route).
+    func signedDuplexWebSocketRequests() throws -> [(route: CantripWatchRoute, request: URLRequest)] {
+        try buildSignedDuplexRequests()
+    }
 }
 
-/// Coordinates a live Watch full-duplex WebSocket + hardware-AEC audio session with seamless
-/// fallback to turn-based `/api/v1/voice/turns` when Studio duplex is unavailable or drops.
+/// Coordinates a live Watch full-duplex WebSocket + hardware-AEC audio session targeting Familiar,
+/// with explicit diagnostics and last-resort fallback to `/api/v1/voice/turns` when Studio duplex
+/// is genuinely unreachable.
 @MainActor
 final class WatchDuplexController: ObservableObject {
+    /// System hint sent in `session.start`: includes "Familiar" so DuplexVoiceGateway routes the
+    /// Watch duplex session through Familiar's Dual-Brain streaming voice pipeline (`delegationKind="familiar"`).
+    static let familiarSystemHint = "Familiar Watch full-duplex voice assistant — keep answers concise and spoken-friendly."
+
     enum Mode: Equatable {
         case idle
         case connecting
@@ -66,15 +80,21 @@ final class WatchDuplexController: ObservableObject {
     @Published private(set) var hardwareAECActive: Bool = false
     @Published private(set) var routeDegraded: Bool = false
     @Published private(set) var bargeInCount: Int = 0
+    @Published private(set) var lastFallbackReason: String?
+    @Published private(set) var lastConnectedRoute: CantripWatchRoute?
 
     /// Live Watch Surface push callbacks from `/api/v1/voice/duplex`.
     var onSurfaceUpsert: ((WatchSurface) -> Void)?
     var onSurfaceState: ((String, String, String?) -> Void)?
     var onSurfaceRemove: ((String, String?) -> Void)?
 
-    /// Injectable seams for unit tests.
+    /// Injectable seams for deterministic unit tests.
     var statusFetcher: (() async throws -> CantripDuplexVoiceStatus)?
     var requestBuilder: (() async throws -> URLRequest)?
+    var requestsBuilder: (() async throws -> [(route: CantripWatchRoute, request: URLRequest)])?
+    var audioStarter: (() async throws -> Void)?
+    var socketConnector: ((_ request: URLRequest, _ startJSON: String) async throws -> URLSessionWebSocketTask?)?
+    var telemetryReporter: ((_ event: String, _ route: String?, _ reason: String?, _ detail: String?) async -> Void)?
     var skipAudioEngineForTests = false
 
     private final class WatchAudioSendTransport {
@@ -117,6 +137,13 @@ final class WatchDuplexController: ObservableObject {
             return true
         }
 
+        func sendControlText(_ json: String) {
+            lock.lock()
+            let ws = socket
+            lock.unlock()
+            ws?.send(.string(json)) { _ in }
+        }
+
         func shouldReportLevel(now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()) -> Bool {
             lock.lock()
             defer { lock.unlock() }
@@ -128,9 +155,40 @@ final class WatchDuplexController: ObservableObject {
         }
     }
 
+    private final class WebSocketDiagnosticDelegate: NSObject, URLSessionWebSocketDelegate {
+        private let lock = NSLock()
+        private var httpStatuses: [Int: Int] = [:]
+
+        func statusCode(for task: URLSessionTask) -> Int? {
+            if let http = task.response as? HTTPURLResponse { return http.statusCode }
+            lock.lock()
+            defer { lock.unlock() }
+            return httpStatuses[task.taskIdentifier]
+        }
+
+        func clear(for task: URLSessionTask) {
+            lock.lock()
+            httpStatuses.removeValue(forKey: task.taskIdentifier)
+            lock.unlock()
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            didCompleteWithError error: Error?
+        ) {
+            if let http = task.response as? HTTPURLResponse {
+                lock.lock()
+                httpStatuses[task.taskIdentifier] = http.statusCode
+                lock.unlock()
+            }
+        }
+    }
+
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "watch-duplex")
     private let audioEngine = WatchDuplexAudioEngine()
     private let audioTransport = WatchAudioSendTransport()
+    private let wsDelegate = WebSocketDiagnosticDelegate()
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
@@ -144,9 +202,12 @@ final class WatchDuplexController: ObservableObject {
         let config = URLSessionConfiguration.ephemeral
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.waitsForConnectivity = false
+        config.allowsExpensiveNetworkAccess = true
+        config.allowsConstrainedNetworkAccess = true
+        config.networkServiceType = .avStreaming
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 1_800
-        self.wsSession = URLSession(configuration: config)
+        self.wsSession = URLSession(configuration: config, delegate: wsDelegate, delegateQueue: nil)
         wireAudioCallbacks()
     }
 
@@ -178,10 +239,18 @@ final class WatchDuplexController: ObservableObject {
                 self?.routeDegraded = !aecActive
             }
         }
+        audioEngine.onTelemetry = { event, strategy, detail in
+            transport.sendControlText(
+                DuplexVoiceControlEvent.audioTelemetryJSON(event: event, strategy: strategy, detail: detail)
+            )
+        }
     }
 
-    /// Attempts to start a live full-duplex Watch session. Returns `true` when live duplex is active,
-    /// or `false` after triggering `onFallback` so WatchVoiceModel runs turn-based `/api/v1/voice/turns`.
+    /// Attempts to start a live Familiar full-duplex Watch session.
+    /// Per Apple TN3135, asynchronously activates `AVAudioSession` and starts `WatchDuplexAudioEngine`
+    /// BEFORE opening `URLSessionWebSocketTask`, then tries each signed route (`tailnet`, `internet`)
+    /// with failover. Returns `true` when live duplex is active, or `false` after reporting explicit
+    /// diagnostics + host telemetry and triggering `onFallback`.
     @discardableResult
     func start(
         client: CantripWatchClient,
@@ -189,6 +258,7 @@ final class WatchDuplexController: ObservableObject {
     ) async -> Bool {
         stop(clearFallback: true)
         onFallbackCallback = onFallback
+        lastFallbackReason = nil
         mode = .connecting
         userTranscript = nil
         assistantTranscript = nil
@@ -202,32 +272,74 @@ final class WatchDuplexController: ObservableObject {
                 status = try await client.duplexStatus(refresh: false)
             }
         } catch {
-            activateFallback("Studio check unavailable")
+            let reason = "Studio check failed (\(Self.shortError(error)))"
+            await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: error.localizedDescription)
+            activateFallback(reason)
             return false
         }
 
         guard status.enabled, status.reachable, !status.fallbackToOnDevice else {
-            activateFallback(status.reason ?? "Studio duplex offline")
+            let reason = status.reason ?? "Studio duplex offline"
+            await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: "enabled=\(status.enabled) reachable=\(status.reachable)")
+            activateFallback(reason)
             return false
         }
 
-        if !skipAudioEngineForTests {
+        if !skipAudioEngineForTests && audioStarter == nil {
             let granted = await WatchRecorder.requestPermission()
             guard granted else {
-                activateFallback("Microphone permission required")
+                let reason = "Microphone permission required"
+                await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: "mic_denied")
+                activateFallback(reason)
                 return false
             }
         }
 
-        let wsRequest: URLRequest
+        // CRITICAL (Apple TN3135): Activate AVAudioSession asynchronously and start audio streaming
+        // BEFORE opening URLSessionWebSocketTask on watchOS; otherwise watchOS blocks the WebSocket
+        // locally (ENETDOWN) before a single packet reaches the Mac host.
+        if let starter = audioStarter {
+            do {
+                try await starter()
+            } catch {
+                let reason = "Audio session failed (\(Self.shortError(error)))"
+                await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: error.localizedDescription)
+                activateFallback(reason)
+                return false
+            }
+        } else if !skipAudioEngineForTests {
+            do {
+                try await audioEngine.start()
+                hardwareAECActive = audioEngine.hardwareAECEnabled
+                routeDegraded = audioEngine.voiceProcessingDegraded
+            } catch {
+                let reason = "Watch audio failed (\(Self.shortError(error)))"
+                await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: error.localizedDescription)
+                activateFallback(reason)
+                return false
+            }
+        }
+
+        let candidateRequests: [(route: CantripWatchRoute, request: URLRequest)]
         do {
-            if let builder = requestBuilder {
-                wsRequest = try await builder()
+            if let multiBuilder = requestsBuilder {
+                candidateRequests = try await multiBuilder()
+            } else if let singleBuilder = requestBuilder {
+                candidateRequests = [(route: .tailnet, request: try await singleBuilder())]
             } else {
-                wsRequest = try await client.signedDuplexWebSocketRequest()
+                candidateRequests = try await client.signedDuplexWebSocketRequests()
             }
         } catch {
-            activateFallback("Couldn't sign duplex request")
+            let reason = "Couldn't sign duplex request (\(Self.shortError(error)))"
+            await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: error.localizedDescription)
+            activateFallback(reason)
+            return false
+        }
+
+        guard !candidateRequests.isEmpty else {
+            let reason = "No Watch duplex routes configured"
+            await reportFallbackTelemetry(client: client, route: nil, reason: reason, detail: "empty_routes")
+            activateFallback(reason)
             return false
         }
 
@@ -236,48 +348,96 @@ final class WatchDuplexController: ObservableObject {
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
 
-        let task = wsSession.webSocketTask(with: wsRequest)
-        webSocket = task
-        task.resume()
-
         let startJSON = DuplexVoiceControlEvent.sessionStartJSON(
             sessionID: sessionID,
             codec: .pcm16,
             sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
             frameMs: DuplexVoiceAudioPacket.defaultFrameMs,
-            systemHint: "Watch voice assistant — keep answers concise and spoken-friendly."
+            systemHint: Self.familiarSystemHint
         )
-        do {
-            try await task.send(.string(startJSON))
-        } catch {
-            task.cancel(with: .goingAway, reason: nil)
-            webSocket = nil
-            activateFallback("Duplex handshake failed")
-            return false
-        }
 
-        audioTransport.attach(task)
+        var routeFailures: [String] = []
+        var connectedTask: URLSessionWebSocketTask?
+        var connectedRoute: CantripWatchRoute?
 
-        if !skipAudioEngineForTests {
+        for (route, wsRequest) in candidateRequests {
             do {
-                try audioEngine.start()
-                hardwareAECActive = audioEngine.hardwareAECEnabled
-                routeDegraded = audioEngine.voiceProcessingDegraded
+                if let customConnector = socketConnector {
+                    connectedTask = try await customConnector(wsRequest, startJSON)
+                    connectedRoute = route
+                    break
+                }
+                let task = wsSession.webSocketTask(with: wsRequest)
+                webSocket = task
+                task.resume()
+                do {
+                    try await task.send(.string(startJSON))
+                    connectedTask = task
+                    connectedRoute = route
+                    wsDelegate.clear(for: task)
+                    break
+                } catch {
+                    let statusCode = wsDelegate.statusCode(for: task)
+                    wsDelegate.clear(for: task)
+                    task.cancel(with: .goingAway, reason: nil)
+                    webSocket = nil
+                    let detail = Self.formatRouteFailure(route: route, statusCode: statusCode, error: error)
+                    routeFailures.append(detail)
+                    Self.log.error("watch duplex handshake failed: \(detail, privacy: .public)")
+                }
             } catch {
-                audioTransport.detach()
-                task.cancel(with: .goingAway, reason: nil)
-                webSocket = nil
-                activateFallback("Watch duplex audio failed to start")
-                return false
+                let detail = Self.formatRouteFailure(route: route, statusCode: nil, error: error)
+                routeFailures.append(detail)
+                Self.log.error("watch duplex connector failed: \(detail, privacy: .public)")
             }
         }
 
-        mode = .live(model: status.model ?? "Studio Duplex")
-        assistantState = .listening
-        receiveTask = Task { [weak self] in
-            await self?.receiveLoop(task: task)
+        guard let activeRoute = connectedRoute else {
+            let summary = routeFailures.joined(separator: "; ")
+            let reason = summary.isEmpty ? "Duplex handshake failed" : "Duplex handshake failed (\(summary))"
+            await reportFallbackTelemetry(
+                client: client,
+                route: candidateRequests.map(\.route.rawValue).joined(separator: ","),
+                reason: reason,
+                detail: summary
+            )
+            activateFallback(reason)
+            return false
         }
-        Self.log.info("watch duplex live: model=\(status.model ?? "local", privacy: .public), aec=\(self.hardwareAECActive)")
+
+        lastConnectedRoute = activeRoute
+        await client.rememberConfirmedRoute(activeRoute)
+
+        if let task = connectedTask {
+            webSocket = task
+            audioTransport.attach(task)
+            audioTransport.sendControlText(
+                DuplexVoiceControlEvent.audioTelemetryJSON(
+                    event: "watch_connected",
+                    strategy: "watch-\(audioEngine.activeAudioModeLabel)",
+                    detail: "route=\(activeRoute.rawValue) aec=\(hardwareAECActive) audio=\(audioEngine.currentRouteSummary)"
+                )
+            )
+            receiveTask = Task { [weak self] in
+                await self?.receiveLoop(task: task)
+            }
+        }
+
+        mode = .live(model: status.model ?? "Familiar Duplex")
+        assistantState = .listening
+        Self.log.info("watch Familiar duplex live: route=\(activeRoute.rawValue, privacy: .public) model=\(status.model ?? "local", privacy: .public) aec=\(self.hardwareAECActive)")
+
+        let audioRouteSummary = audioEngine.currentRouteSummary
+        Task {
+            await self.reportEventTelemetry(
+                client: client,
+                event: "duplex_started",
+                route: activeRoute.rawValue,
+                reason: nil,
+                detail: "model=\(status.model ?? "local") aec=\(self.hardwareAECActive)",
+                audioRoute: audioRouteSummary
+            )
+        }
         return true
     }
 
@@ -325,13 +485,81 @@ final class WatchDuplexController: ObservableObject {
         }
     }
 
+    // MARK: - Diagnostics & Telemetry
+
+    private func reportFallbackTelemetry(
+        client: CantripWatchClient,
+        route: String?,
+        reason: String,
+        detail: String
+    ) async {
+        await reportEventTelemetry(
+            client: client,
+            event: "duplex_fallback",
+            route: route,
+            reason: reason,
+            detail: detail,
+            audioRoute: audioEngine.currentRouteSummary
+        )
+    }
+
+    private func reportEventTelemetry(
+        client: CantripWatchClient,
+        event: String,
+        route: String?,
+        reason: String?,
+        detail: String?,
+        audioRoute: String?
+    ) async {
+        if let reporter = telemetryReporter {
+            await reporter(event, route, reason, detail)
+            return
+        }
+        guard statusFetcher == nil, socketConnector == nil else { return }
+        await client.reportDuplexTelemetry(
+            event: event,
+            route: route,
+            reason: reason,
+            detail: detail,
+            audioRoute: audioRoute
+        )
+    }
+
+    static func shortError(_ error: Error) -> String {
+        if let watchError = error as? CantripWatchError {
+            switch watchError {
+            case .unauthorized: return "401 unauthorized"
+            case .unreachable: return "Mac unreachable"
+            case .server(let code, _): return "HTTP \(code)"
+            default: return watchError.errorDescription ?? "error"
+            }
+        }
+        let ns = error as NSError
+        if ns.domain == NSURLErrorDomain {
+            return "URLError \(ns.code)"
+        }
+        if ns.domain == NSPOSIXErrorDomain {
+            return "POSIX \(ns.code)"
+        }
+        return "\(ns.domain) \(ns.code)"
+    }
+
+    private static func formatRouteFailure(route: CantripWatchRoute, statusCode: Int?, error: Error) -> String {
+        if let statusCode {
+            return "\(route.rawValue): HTTP \(statusCode)"
+        }
+        return "\(route.rawValue): \(shortError(error))"
+    }
+
     // MARK: - Internal event handling
 
     private func activateFallback(_ reason: String) {
         let cb = onFallbackCallback
         stop(clearFallback: false)
+        lastFallbackReason = reason
         mode = .fallback(reason: reason)
         onFallbackCallback = nil
+        Self.log.notice("watch duplex fallback activated: \(reason, privacy: .public)")
         cb?(reason)
     }
 
@@ -355,7 +583,7 @@ final class WatchDuplexController: ObservableObject {
                 }
             } catch {
                 guard !Task.isCancelled, mode.isLive else { return }
-                activateFallback("Studio duplex disconnected")
+                activateFallback("Familiar duplex dropped (\(Self.shortError(error)))")
                 return
             }
         }

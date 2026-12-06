@@ -172,17 +172,24 @@ targets:
     sources:
       - path: Watch
       - path: Shared/DuplexVoiceCore.swift
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: Cantrip
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        CFBundleIconName: AppIcon
+        ITSAppUsesNonExemptEncryption: false
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.itzhoang.hermbot
+        WKRunsIndependentlyOfCompanionApp: true
+        UIBackgroundModes:
+          - audio
+        NSMicrophoneUsageDescription: "Cantrip uses the microphone for live voice conversations with Familiar."
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.itzhoang.hermbot.watchkitapp
-        GENERATE_INFOPLIST_FILE: YES
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
-        INFOPLIST_KEY_CFBundleDisplayName: Cantrip
-        INFOPLIST_KEY_WKApplication: YES
-        INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.itzhoang.hermbot
-        INFOPLIST_KEY_WKRunsIndependentlyOfCompanionApp: YES
-        INFOPLIST_KEY_NSMicrophoneUsageDescription: "Cantrip records what you say so your Mac can send it to Cantrip Home."
-        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
   CantripWatchTests:
     type: bundle.unit-test
     platform: watchOS

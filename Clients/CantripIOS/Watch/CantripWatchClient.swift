@@ -158,42 +158,84 @@ actor CantripWatchClient {
         return try JSONDecoder().decode(WatchSurfaceActionResponse.self, from: data)
     }
 
-    func buildSignedDuplexRequest() throws -> URLRequest {
+    func buildSignedDuplexRequests() throws -> [(route: CantripWatchRoute, request: URLRequest)] {
         let routes = CantripWatchRoute.order(
             tailnet: configuration.tailnet,
             internet: configuration.internet,
             lastWorking: confirmedRoute?.route ?? WatchSettings.lastRoute
         )
-        guard let (_, base) = routes.first,
-              var components = URLComponents(url: base, resolvingAgainstBaseURL: false),
-              let scheme = components.scheme?.lowercased() else {
+        guard !routes.isEmpty else { throw CantripWatchError.unreachable }
+
+        var built: [(route: CantripWatchRoute, request: URLRequest)] = []
+        let target = "/api/v1/voice/duplex"
+        for (route, base) in routes {
+            guard var components = URLComponents(url: base, resolvingAgainstBaseURL: false),
+                  let scheme = components.scheme?.lowercased() else { continue }
+            switch scheme {
+            case "https": components.scheme = "wss"
+            case "http": components.scheme = "ws"
+            case "wss", "ws": break
+            default: continue
+            }
+            var basePath = components.path
+            while basePath.hasSuffix("/") { basePath.removeLast() }
+            components.path = basePath + target
+            components.query = nil
+            components.fragment = nil
+            guard let wsURL = components.url else { continue }
+
+            var request = URLRequest(url: wsURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
+            request.httpMethod = "GET"
+            // Tag stream requests as avStreaming per TN3135 so watchOS permits low-level WebSocket
+            // networking alongside the active AVAudioSession.
+            request.networkServiceType = .avStreaming
+            let headers = try CantripDeviceSignature.headers(
+                deviceID: configuration.deviceID,
+                method: "GET",
+                target: basePath + target,
+                body: Data(),
+                sign: { try signer.signature(for: $0) }
+            )
+            for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+            built.append((route: route, request: request))
+        }
+        guard !built.isEmpty else { throw CantripWatchError.unreachable }
+        return built
+    }
+
+    func buildSignedDuplexRequest() throws -> URLRequest {
+        guard let first = try buildSignedDuplexRequests().first else {
             throw CantripWatchError.unreachable
         }
-        switch scheme {
-        case "https": components.scheme = "wss"
-        case "http": components.scheme = "ws"
-        case "wss", "ws": break
-        default: throw CantripWatchError.unreachable
-        }
-        let target = "/api/v1/voice/duplex"
-        var basePath = components.path
-        while basePath.hasSuffix("/") { basePath.removeLast() }
-        components.path = basePath + target
-        components.query = nil
-        components.fragment = nil
-        guard let wsURL = components.url else { throw CantripWatchError.unreachable }
+        return first.request
+    }
 
-        var request = URLRequest(url: wsURL, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
-        request.httpMethod = "GET"
-        let headers = try CantripDeviceSignature.headers(
-            deviceID: configuration.deviceID,
-            method: "GET",
-            target: basePath + target,
-            body: Data(),
-            sign: { try signer.signature(for: $0) }
+    func rememberConfirmedRoute(_ route: CantripWatchRoute) {
+        remember(route)
+    }
+
+    /// Best-effort diagnostic telemetry POST so Cantrip.log captures Watch duplex startup/fallback reasons.
+    func reportDuplexTelemetry(
+        event: String,
+        route: String? = nil,
+        reason: String? = nil,
+        detail: String? = nil,
+        audioRoute: String? = nil
+    ) async {
+        var payload: [String: Any] = ["event": event]
+        if let route, !route.isEmpty { payload["route"] = route }
+        if let reason, !reason.isEmpty { payload["reason"] = String(reason.prefix(120)) }
+        if let detail, !detail.isEmpty { payload["detail"] = String(detail.prefix(220)) }
+        if let audioRoute, !audioRoute.isEmpty { payload["audioRoute"] = String(audioRoute.prefix(80)) }
+        guard let body = try? JSONSerialization.data(withJSONObject: payload) else { return }
+        _ = try? await perform(
+            method: "POST",
+            target: "/api/v1/voice/duplex/telemetry",
+            body: body,
+            contentType: "application/json",
+            timeout: 4,
+            idempotent: true
         )
-        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
-        return request
     }
 
     private func startTurn(body: Data, contentType: String, timeout: TimeInterval) async throws -> CantripVoiceTurn {

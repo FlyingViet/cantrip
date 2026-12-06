@@ -802,4 +802,256 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         let updated = model.surfaces.first(where: { $0.id == "space-1" })
         XCTAssertEqual(updated?.boolState(for: "lamp", fallback: true), false)
     }
+
+    func testSignedDuplexWebSocketRequestsSetAVStreamingAndOrderBothRoutes() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: URL(string: "https://mac.example.test:10000"),
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        let requests = try await client.signedDuplexWebSocketRequests()
+        XCTAssertEqual(requests.map(\.route), [.tailnet, .internet])
+        XCTAssertEqual(requests[0].request.url?.absoluteString, "wss://mac.example.test/api/v1/voice/duplex")
+        XCTAssertEqual(requests[1].request.url?.absoluteString, "wss://mac.example.test:10000/api/v1/voice/duplex")
+        for (_, req) in requests {
+            XCTAssertEqual(req.networkServiceType, .avStreaming)
+            XCTAssertEqual(req.value(forHTTPHeaderField: "X-Cantrip-Device"), deviceID)
+            XCTAssertNotNil(req.value(forHTTPHeaderField: "X-Cantrip-Signature"))
+        }
+    }
+
+    @MainActor
+    func testWatchDuplexControllerActivatesAudioBeforeWebSocketAndTargetsFamiliar() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: URL(string: "https://mac.example.test:10000"),
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        let controller = WatchDuplexController()
+        controller.skipAudioEngineForTests = true
+        controller.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "copilot-voice")
+        }
+
+        var timeline: [String] = []
+        var sentStartJSON: String?
+        controller.audioStarter = {
+            timeline.append("audio_start")
+        }
+        controller.socketConnector = { request, startJSON in
+            timeline.append("ws_connect:\(request.url?.port ?? 443)")
+            sentStartJSON = startJSON
+            return nil
+        }
+        controller.telemetryReporter = { _, _, _, _ in }
+
+        let started = await controller.start(client: client) { reason in
+            XCTFail("Unexpected fallback: \(reason)")
+        }
+        XCTAssertTrue(started)
+        XCTAssertEqual(timeline, ["audio_start", "ws_connect:443"], "TN3135 requires activating AVAudioSession before WebSocket connect")
+        XCTAssertEqual(controller.mode, .live(model: "copilot-voice"))
+        XCTAssertEqual(controller.lastConnectedRoute, .tailnet)
+
+        let payloadData = try XCTUnwrap(sentStartJSON?.data(using: .utf8))
+        let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: payloadData) as? [String: Any])
+        let hint = try XCTUnwrap(payload["systemHint"] as? String)
+        XCTAssertTrue(hint.localizedCaseInsensitiveContains("familiar"), "Watch duplex must target Familiar pipeline: \(hint)")
+    }
+
+    @MainActor
+    func testWatchDuplexControllerFailsOverToInternetRouteAndReportsDiagnosticsOnTotalFailure() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: URL(string: "https://mac.example.test:10000"),
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        // 1. Tailnet fails -> automatically fails over to :10000 internet Funnel route and succeeds.
+        let failoverController = WatchDuplexController()
+        failoverController.skipAudioEngineForTests = true
+        failoverController.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "copilot-voice")
+        }
+        failoverController.audioStarter = {}
+        failoverController.telemetryReporter = { _, _, _, _ in }
+        var triedPorts: [Int] = []
+        failoverController.socketConnector = { request, _ in
+            let port = request.url?.port ?? 443
+            triedPorts.append(port)
+            if port == 443 { throw URLError(.cannotConnectToHost) }
+            return nil
+        }
+
+        let succeeded = await failoverController.start(client: client) { reason in
+            XCTFail("Should have failed over to internet route instead of falling back: \(reason)")
+        }
+        XCTAssertTrue(succeeded)
+        XCTAssertEqual(triedPorts, [443, 10000])
+        XCTAssertEqual(failoverController.lastConnectedRoute, .internet)
+        XCTAssertEqual(WatchSettings.lastRoute, .internet)
+
+        // 2. When both routes fail, surfaces explicit diagnostics and emits host telemetry.
+        WatchSettings.lastRoute = nil
+        let failingController = WatchDuplexController()
+        failingController.skipAudioEngineForTests = true
+        failingController.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "copilot-voice")
+        }
+        failingController.audioStarter = {}
+        failingController.socketConnector = { _, _ in
+            throw NSError(domain: NSPOSIXErrorDomain, code: 50, userInfo: nil)
+        }
+        var telemetryEvents: [(String, String?)] = []
+        failingController.telemetryReporter = { event, _, reason, _ in
+            telemetryEvents.append((event, reason))
+        }
+        var fallbackReason: String?
+        let failedStart = await failingController.start(client: client) { reason in
+            fallbackReason = reason
+        }
+        XCTAssertFalse(failedStart)
+        XCTAssertNotNil(fallbackReason)
+        XCTAssertTrue(fallbackReason?.contains("tailnet: POSIX 50") == true, "got: \(fallbackReason ?? "")")
+        XCTAssertTrue(fallbackReason?.contains("internet: POSIX 50") == true, "got: \(fallbackReason ?? "")")
+        XCTAssertEqual(failingController.lastFallbackReason, fallbackReason)
+        XCTAssertEqual(telemetryEvents.first?.0, "duplex_fallback")
+    }
+
+    @MainActor
+    func testWatchDuplexControllerAbortsBeforeSocketWhenAudioActivationFails() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        let controller = WatchDuplexController()
+        controller.skipAudioEngineForTests = true
+        controller.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "copilot-voice")
+        }
+        controller.audioStarter = { throw CantripWatchError.recordingFailed }
+        var socketCalled = false
+        controller.socketConnector = { _, _ in
+            socketCalled = true
+            return nil
+        }
+        controller.telemetryReporter = { _, _, _, _ in }
+
+        var reason: String?
+        let started = await controller.start(client: client) { reason = $0 }
+        XCTAssertFalse(started)
+        XCTAssertFalse(socketCalled, "Must never open WebSocket if TN3135 audio session activation fails")
+        XCTAssertTrue(reason?.contains("Audio session failed") == true)
+    }
+
+    func testWatchFaceDisplayStateTransitionsAcrossAllThreeStates() {
+        // State 1: Wrist raised, idle -> Idle cosmic Pip clock
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
+                phase: .ready, hasPendingApproval: false, hasExpandedSurface: false, hasActiveSurfaces: false
+            ),
+            .idleClock
+        )
+        // Pinned surfaces stay in dock when not expanded -> still Idle clock
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
+                phase: .ready, hasPendingApproval: false, hasExpandedSurface: false, hasActiveSurfaces: true
+            ),
+            .idleClock
+        )
+        // State 2: Active Familiar duplex -> Active Surface / Voice Mode
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: true, isDuplexConnecting: false,
+                phase: .listening, hasPendingApproval: false, hasExpandedSurface: false, hasActiveSurfaces: false
+            ),
+            .activeSurface
+        )
+        // State 2: Pending approval automatically morphs into Active Card Mode
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
+                phase: .ready, hasPendingApproval: true, hasExpandedSurface: false, hasActiveSurfaces: true
+            ),
+            .activeSurface
+        )
+        // State 2: User tapped dock card -> Expanded Active Surface Mode
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: false, isDuplexLive: false, isDuplexConnecting: false,
+                phase: .ready, hasPendingApproval: false, hasExpandedSurface: true, hasActiveSurfaces: true
+            ),
+            .activeSurface
+        )
+        // State 3: Wrist down (isLuminanceReduced) ALWAYS shows OLED Always-On Display
+        XCTAssertEqual(
+            WatchFaceDisplayState.resolve(
+                isLuminanceReduced: true, isDuplexLive: true, isDuplexConnecting: false,
+                phase: .speaking, hasPendingApproval: true, hasExpandedSurface: true, hasActiveSurfaces: true
+            ),
+            .alwaysOn
+        )
+    }
+
+    func testWatchFaceFormattersAndDockReflectLiveData() {
+        XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 3, totalTabCount: 5, duplexReady: true), "3 TABS")
+        XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 0, totalTabCount: 1, duplexReady: true), "1 TAB")
+        XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 0, totalTabCount: 0, duplexReady: true), "DUPLEX")
+        XCTAssertEqual(WatchFaceFormatter.statusPillText(workingTabCount: 0, totalTabCount: 0, duplexReady: false), "READY")
+
+        XCTAssertEqual(
+            WatchFaceFormatter.alwaysOnStatusLine(
+                hasPendingApproval: false, isDuplexLive: false, workingTabCount: 3, totalTabCount: 4, duplexReady: true
+            ),
+            "3 tabs working · duplex ready"
+        )
+        XCTAssertEqual(
+            WatchFaceFormatter.alwaysOnStatusLine(
+                hasPendingApproval: true, isDuplexLive: false, workingTabCount: 3, totalTabCount: 4, duplexReady: true
+            ),
+            "Approval waiting"
+        )
+
+        let weatherSurface = WatchSurface(
+            id: "weather-seattle", kind: "weather", title: "Seattle, WA", subtitle: "58° Partly Cloudy",
+            priority: 60, status: "active", blocks: []
+        )
+        let dock = WatchFaceDockItem.build(
+            surfaces: [weatherSurface],
+            duplexReady: true,
+            workingTabCount: 2,
+            totalTabCount: 3,
+            lastReply: "Looks sunny this afternoon.",
+            fallbackReason: nil
+        )
+        XCTAssertEqual(dock.first?.action, .openSurface("weather-seattle"))
+        XCTAssertTrue(dock.contains(where: { $0.action == .startVoice }))
+        XCTAssertTrue(dock.contains(where: { $0.action == .openSettings }))
+    }
 }

@@ -84,9 +84,11 @@ struct WatchSurfaceCardView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle = surface.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        .lineLimit(surface.kind == "approval" ? 1 : nil)
+                        .minimumScaleFactor(surface.kind == "approval" ? 0.82 : 1.0)
+                        .fixedSize(horizontal: false, vertical: surface.kind != "approval")
                 }
             }
             Spacer(minLength: 4)
@@ -276,16 +278,18 @@ struct WatchApprovalBlockView: View {
     private var requestID: String? { block.requestId }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 5) {
             if let detail = block.detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 11, design: looksLikeCommand(detail) ? .monospaced : .default))
-                    .foregroundStyle(.primary.opacity(0.92))
+                    .font(.system(size: 10, design: looksLikeCommand(detail) ? .monospaced : .default))
+                    .foregroundStyle(.primary.opacity(0.90))
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.88)
                     .fixedSize(horizontal: false, vertical: true)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 5)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
 
             if let resolved {
@@ -295,7 +299,7 @@ struct WatchApprovalBlockView: View {
                     Button(role: .destructive) {
                         onDeny(requestID)
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             Image(systemName: "xmark")
                                 .font(.caption2.weight(.bold))
                             Text(block.denyLabel ?? "Deny")
@@ -303,7 +307,7 @@ struct WatchApprovalBlockView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
@@ -313,7 +317,7 @@ struct WatchApprovalBlockView: View {
                     Button {
                         onApprove(requestID)
                     } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 3) {
                             if isBusy {
                                 ProgressView().controlSize(.mini)
                             } else {
@@ -325,7 +329,7 @@ struct WatchApprovalBlockView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 36)
+                        .frame(maxWidth: .infinity, minHeight: 32)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.green)
@@ -442,36 +446,36 @@ struct WatchWeatherCardView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Top Hero Row
-            HStack(alignment: .top, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 4) {
+                VStack(alignment: .leading, spacing: 1.5) {
                     Text(weather.place)
-                        .font(.caption.weight(.bold))
+                        .font(.system(size: 12, weight: .bold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.82)
+                        .minimumScaleFactor(0.72)
                     if let condition = weather.condition {
                         Text(condition)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: 10.5, weight: .medium))
                             .foregroundStyle(.white.opacity(0.86))
                             .lineLimit(1)
-                            .minimumScaleFactor(0.82)
+                            .minimumScaleFactor(0.8)
                     }
                     if let high = weather.high, let low = weather.low {
                         Text("H:\(high)°  L:\(low)°")
-                            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+                            .font(.system(size: 9.5, weight: .semibold).monospacedDigit())
                             .foregroundStyle(.white.opacity(0.82))
                             .lineLimit(1)
                     }
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 2)
                 if let temp = weather.currentTemp {
                     VStack(alignment: .trailing, spacing: 1) {
-                        HStack(spacing: 3) {
+                        HStack(spacing: 2) {
                             Image(systemName: weather.symbol ?? "cloud.sun.fill")
                                 .symbolRenderingMode(.multicolor)
-                                .font(.callout)
+                                .font(.footnote)
                             Text("\(temp)°")
-                                .font(.system(size: 26, weight: .bold, design: .rounded).monospacedDigit())
+                                .font(.system(size: 22, weight: .bold, design: .rounded).monospacedDigit())
                                 .foregroundStyle(.white)
                                 .minimumScaleFactor(0.75)
                                 .lineLimit(1)
