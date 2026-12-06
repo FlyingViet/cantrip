@@ -18,6 +18,7 @@ struct CantripHomeSpacesView: View {
     @Binding var isSpaceOpen: Bool
 
     @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.cantripDuoTopBar) private var usesDuoTopBar
     @State private var spaces: [CantripSpaceSummary]
     @State private var spacesSupported: Bool
     @State private var spacesError: String?
@@ -192,7 +193,7 @@ struct CantripHomeSpacesView: View {
     private var spacesGrid: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                if displayTraits.hasDuoBar {
+                if displayTraits.hasDuoBar && !usesDuoTopBar {
                     HStack(alignment: .center) {
                         Text("Spaces")
                             .font(.title2.weight(.bold))
@@ -571,6 +572,8 @@ struct CantripSpaceRunnerScreen: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.cantripDuoTopBar) private var usesDuoTopBar
+    @Environment(\.cantripDuoSpaceTrailingInset) private var duoTrailingInset
 
     @State private var detail: CantripSpaceDetail?
     @State private var loadError: String?
@@ -603,10 +606,15 @@ struct CantripSpaceRunnerScreen: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea()
+        VStack(spacing: 0) {
+            if usesDuoTopBar {
+                duoInlineHeaderBar
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            ZStack(alignment: .bottom) {
+                Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea()
 
-            if let detail {
+                if let detail {
                 GeometryReader { geo in
                     #if os(macOS)
                     let viewport = CantripSpaceViewport.resolve(
@@ -707,53 +715,35 @@ struct CantripSpaceRunnerScreen: View {
                     .padding(.bottom, 20)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
+            }
         }
         .animation(.easeInOut(duration: 0.2), value: toastMessage)
         .navigationTitle(summary?.name ?? "Space")
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(usesDuoTopBar ? .hidden : .visible, for: .navigationBar)
         #endif
         .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    editRequestText = ""
-                    showingEditSheet = true
-                } label: {
-                    Image(systemName: "wand.and.stars")
-                }
-                .accessibilityLabel("Edit Space with Cantrip")
-                .accessibilityIdentifier("home.space.edit")
-            }
-            ToolbarItem(placement: .primaryAction) {
-                Menu {
+            if !usesDuoTopBar {
+                ToolbarItem(placement: .primaryAction) {
                     Button {
-                        Task { await handleDataRefresh(reqID: nil) }
+                        editRequestText = ""
+                        showingEditSheet = true
                     } label: {
-                        Label(isRefreshingData ? "Refreshing…" : "Refresh Data", systemImage: "arrow.clockwise")
+                        Image(systemName: "wand.and.stars")
                     }
-                    .disabled(isRefreshingData)
-
-                    Button {
-                        Task { await togglePin() }
-                    } label: {
-                        Label(
-                            summary?.pinned == true ? "Unpin" : "Pin",
-                            systemImage: summary?.pinned == true ? "pin.slash" : "pin"
-                        )
-                    }
-
-                    Divider()
-
-                    Button(role: .destructive) {
-                        showingDeleteConfirm = true
-                    } label: {
-                        Label("Delete Space", systemImage: "trash")
-                    }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
+                    .accessibilityLabel("Edit Space with Cantrip")
+                    .accessibilityIdentifier("home.space.edit")
                 }
-                .accessibilityLabel("Space options")
-                .accessibilityIdentifier("home.space.options")
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        spaceOptionsMenuContent
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("Space options")
+                    .accessibilityIdentifier("home.space.options")
+                }
             }
         }
         .task(id: spaceID) {
@@ -804,6 +794,141 @@ struct CantripSpaceRunnerScreen: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This removes the Space and its saved state from your Mac.")
+        }
+    }
+
+    /// Inline top header bar used when a Space runs on iPhone Duo (matching FamiliarSpaceRunnerView):
+    /// top-left `< Back`, centered Space title/icon, and right-aligned Edit / Refresh / More actions
+    /// clear of any top-right camera cutout.
+    private var duoInlineHeaderBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                dismiss()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 15, weight: .semibold))
+                    Text("Back")
+                        .font(.system(size: 16, weight: .medium))
+                }
+                .foregroundStyle(.white)
+                .padding(.vertical, 6)
+                .padding(.trailing, 8)
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("home.space.back")
+
+            Spacer(minLength: 4)
+
+            VStack(spacing: 1) {
+                HStack(spacing: 5) {
+                    if let summary {
+                        Image(systemName: summary.symbol)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(Color(cantripSpaceHex: summary.accent) ?? .accentColor)
+                        Text(summary.name)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        if summary.isPrivate {
+                            Image(systemName: "lock.fill")
+                                .font(.system(size: 11))
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Text("Space")
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.white)
+                    }
+                }
+                if let subtitle = summary?.subtitle, !subtitle.isEmpty {
+                    Text(subtitle)
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+
+            Spacer(minLength: 4)
+
+            HStack(spacing: 2) {
+                Button {
+                    editRequestText = ""
+                    showingEditSheet = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Edit Space with Cantrip")
+                .accessibilityIdentifier("home.space.edit")
+
+                Button {
+                    Task { await handleDataRefresh(reqID: nil) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(isRefreshingData ? Color.secondary : Color.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isRefreshingData)
+                .accessibilityLabel("Refresh Space data")
+                .accessibilityIdentifier("home.space.refresh")
+
+                Menu {
+                    spaceOptionsMenuContent
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("Space options")
+                .accessibilityIdentifier("home.space.options")
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
+            .background(Color.white.opacity(0.07), in: Capsule())
+            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+        }
+        .padding(.leading, 12)
+        .padding(.trailing, max(12, duoTrailingInset))
+        .padding(.vertical, 6)
+        .background(Color(.secondarySystemBackground))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.space.duoHeader")
+    }
+
+    @ViewBuilder
+    private var spaceOptionsMenuContent: some View {
+        Button {
+            Task { await handleDataRefresh(reqID: nil) }
+        } label: {
+            Label(isRefreshingData ? "Refreshing…" : "Refresh Data", systemImage: "arrow.clockwise")
+        }
+        .disabled(isRefreshingData)
+
+        Button {
+            Task { await togglePin() }
+        } label: {
+            Label(
+                summary?.pinned == true ? "Unpin" : "Pin",
+                systemImage: summary?.pinned == true ? "pin.slash" : "pin"
+            )
+        }
+
+        Divider()
+
+        Button(role: .destructive) {
+            showingDeleteConfirm = true
+        } label: {
+            Label("Delete Space", systemImage: "trash")
         }
     }
 

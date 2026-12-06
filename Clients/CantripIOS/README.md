@@ -1473,28 +1473,31 @@ The `HermesUITests` scheme runs real-touch UI checks against DEBUG-only fixture 
 ### Adaptive layouts and iPhone Duo
 
 The app supports portrait and both landscape orientations on iPhone, plus all
-orientations on iPad. On iPhone Duo, in every pose, the side controls are **one bar** along the
-screen's edge, always open: **Tabs** (folded) or a **sidebar toggle** (unfolded), **Settings**,
-**View Mac** and the tab's menu, whose first item is **Model Settings**, and nothing else. Home's
-sections (Chat, Tasks, Artifacts, Builds) are rows in the left menu, which looks the same in every
-pose: the tab drawer (**Tabs** opens it when folded; unfolded, a swipe right while the sidebar is
-closed) and the sidebar when unfolded. Never a bottom bar. When the folded bar is short
-(on its side, or beside a Live Activity), **Tabs** stays and the other actions move into the
-system's **…** button. The sidebar toggle opens
-and closes Gateway Mac's left sidebar with Pip, Home's sections, the tabs (with **+**), the open
-chat's **Skills** and the connection; the chat header keeps the title and state on the left and
-Stop and delivery on the right. The sidebar stays open or closed as you left it through folding,
-unfolding, rotating and typing, and the bar stays open while you toggle it. With the sidebar
-closed, the toggle shows the working or needs-input count the Tabs button would. Folded Duo (in
-either orientation, and while the keyboard is up) keeps chat full-width with
-sessions in the drawer, and the bar uses Apple's native adaptive toolbar in the system's
-vertical bar, as unfolded Duo on its side does. The title, connection/usage row,
-and composer remain with the chat. Unfolded upright, where the status bar is an empty band across
-the top with the clock and camera ring at its end, the app draws the rail itself, with the bar at
-its bottom within thumb reach, and a tab's
-header sits in that band (its title level with the clock, clear of it), so the header and rail
-read as one bar. In other display configurations the familiar
-header returns; regular-width iPad windows retain their session sidebar.
+orientations on iPad. On iPhone Duo, across every pose (**folded**, **unfolded landscape**, and
+**unfolded upright**), Cantrip disables the right vertical column / right rail
+(`.toolbarVerticalBehavior(.disabled)` + root status-bar hiding) so the main screen expands to
+**100% full width** and collapses the top chrome into **one single inline horizontal row**
+(`CantripDuoTopBar`) clear of hardware camera cutouts:
+
+- **Left:** Menu / sidebar toggle (`line.3.horizontal` folded, `sidebar.left` unfolded, carrying
+  the working / needs-input badge while closed) + status dot + **time and battery grouped tightly
+  on the left**, away from the top-right camera.
+- **Center:** Compact live mascot + name on Home Chat (tap to customize), active section title on
+  Tasks / Spaces / Artifacts / Builds, or project tab title + live state.
+- **Right (clamped clear of the top-right camera):** Optional delivery picker on wide bars plus
+  one compact translucent capsule holding the section primary action (`+` / Safari when applicable),
+  **View Mac**, **Settings**, and the tab/chat **…** menu.
+- **Left navigation & gestures:** Home's sections (Chat, Tasks, Spaces, Artifacts, Builds),
+  Background jobs, project tabs, and Skills live in the left drawer/sidebar (`CantripDuoSidebar`),
+  never a bottom tab bar. On unfolded Duo the sidebar defaults to **closed** for maximum width;
+  **swipe right from anywhere** to open and **swipe left** to close work across both folded drawer
+  and unfolded sidebar poses.
+- **Interactive Spaces:** Opening a Space switches the top band to the compact left-aligned time &
+  battery strip and renders a full-width inline `< Back` + Space title + `Edit` / `Refresh` / `…`
+  header clear of the camera.
+
+Regular iPhones keep the classic floating mascot header and compact bottom Home bar; regular-width
+iPad windows keep their split navigation sidebar.
 
 All iPhones use one navigation stack and the session drawer, including landscape;
 iPad keeps its adaptive split navigation. This stable device-idiom choice avoids

@@ -1140,6 +1140,7 @@ struct ChatView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openURL) private var openURL
     @ObservedObject private var env: HermesEnv
     @ObservedObject private var remote: CantripRemoteModel
     /// Cantrip tabs' and Home's backend "/" commands, cached per session.
@@ -1169,13 +1170,16 @@ struct ChatView: View {
     @State private var chatAvailableHeight: CGFloat = 600
     /// Reported by `ChatDisplayObserver`; drives the iPhone Duo sidebar layout.
     @State private var displayTraits = ChatDisplayTraits()
+    @State private var hingeStatus: CantripHingeStatus = .none
+    @State private var containerSize: CGSize = .zero
     @State private var chatHeaderHeight: CGFloat = 0
     /// The window's top safe area (the status bar) without the header's inset.
     @State private var windowTopInset: CGFloat = 0
     @State private var showSettings = false
-    /// The unfolded iPhone Duo's sidebar, opened and closed from its rail. Saved, so folding,
-    /// unfolding, rotating and the keyboard never change it.
-    @AppStorage("cantrip.duoSidebar.open") private var duoSidebarOpen = true
+    /// The unfolded iPhone Duo's sidebar, closed by default for maximum width (matching Familiar).
+    /// Saved, so folding, unfolding, rotating and the keyboard preserve the user's choice.
+    @AppStorage("cantrip.duoSidebar.expanded") private var duoSidebarOpen = false
+    @State private var showNewSpaceSheet = false
     @State private var showVoiceMode = false
     @State private var dictationInsertion: DictationInsertion?
     @State private var handledDictationID: UUID?
@@ -1187,6 +1191,7 @@ struct ChatView: View {
     @State private var showCantripMemory = false
     @State private var showMascotCustomization = false
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
+    @AppStorage(CantripMascotOutfit.storageKey) private var mascotOutfit: CantripMascotOutfit = .starryPlush
     @State private var showCantripMaintenance = false
     @State private var showRemoteTabs = false
     /// The Duo sidebar slides over the chat (narrow window) rather than sitting beside it. Over the
@@ -1254,7 +1259,15 @@ struct ChatView: View {
             isReorderingTabs: remote.isReorderingTabs,
             showsPersistentSidebar: showsDuoSidebar,
             sidebarOverlays: $duoSidebarOverlays,
-            dismissPersistentSidebar: { withAnimation(.snappy) { isDuoSidebarOpen = false } }
+            dismissPersistentSidebar: { withAnimation(.snappy) { isDuoSidebarOpen = false } },
+            usesDuoTopBar: usesDuoTopBar,
+            showsDuoTopBar: !isSpaceFullWidth,
+            canSwipeOpenPersistentSidebar: effectiveTraits.isUnfoldedDuo && !isSpaceFullWidth && vm.activeLane.usesCantripRemote && remoteTabsEnabled,
+            openPersistentSidebar: {
+                composerFocused = false
+                withAnimation(.snappy) { isDuoSidebarOpen = true }
+            },
+            onContainerSizeChange: { containerSize = $0 }
         ) { isModal, dismiss in
             leftMenu(.drawer, isModal: isModal, dismiss: dismiss)
         } content: {
@@ -1263,7 +1276,7 @@ struct ChatView: View {
                     CantripHomeTabs(
                         selection: $homeSection,
                         runningTasks: remote.homeTasks.filter { $0.state == "running" }.count,
-                        chatTopClearance: chatHeaderHeight,
+                        chatTopClearance: usesDuoTopBar ? 0 : chatHeaderHeight,
                         hidesBottomBar: isSpaceFullWidth
                     ) {
                         conversationContent
@@ -1287,23 +1300,25 @@ struct ChatView: View {
                     }
                 } else {
                     conversationContent
+                        #if os(iOS)
+                        .toolbar(usesDuoTopBar ? .hidden : .automatic, for: .navigationBar)
+                        #endif
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                 chatAvailableHeight = $0
             }
             .onChange(of: visibleTabID, initial: true) { _, id in remote.setVisibleTab(id) }
-            // The Duo's one bar in the system's vertical bar, present in every Home section and tab. A
-            // fresh toolbar per item set (posture, Home or a tab, View Mac).
+            // Legacy Duo vertical bar path (disabled when the unified full-width inline top bar is active).
             .background {
-                if displayTraits.placesActionsInVerticalBar {
+                if !usesDuoTopBar && effectiveTraits.placesActionsInVerticalBar {
                     Color.clear
                         .modifier(CantripDuoVerticalBar(items: duoBarItems))
                         .id(duoBarLayout)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
-                if (vm.activeLane != .home || homeSection == .chat) && !headerInStatusBand {
+                if !usesDuoTopBar && (vm.activeLane != .home || homeSection == .chat) && !headerInStatusBand {
                     chatHeader()
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                             chatHeaderHeight = $0
@@ -1311,7 +1326,7 @@ struct ChatView: View {
                 }
             }
             .overlay(alignment: .top) {
-                if headerInStatusBand {
+                if !usesDuoTopBar && headerInStatusBand {
                     chatHeader(statusBand: windowTopInset)
                         .ignoresSafeArea(edges: .top)
                 }
@@ -1334,7 +1349,13 @@ struct ChatView: View {
                 }
             ) {
                 SettingsView(env: env, remote: remote, voice: voice,
-                             canChangeGateway: !vm.sending, displayTraits: displayTraits)
+                             canChangeGateway: !vm.sending, displayTraits: effectiveTraits)
+            }
+            .sheet(isPresented: $showNewSpaceSheet) {
+                CantripNewSpaceSheet { description in
+                    showNewSpaceSheet = false
+                    sendToHomeChat(CantripSpaceKit.createPrompt(description: description))
+                }
             }
             .sheet(isPresented: $showSkills) {
                 SkillsView(client: env.client) { skill in
@@ -1449,6 +1470,8 @@ struct ChatView: View {
             duoSidebar
         } persistentRail: {
             duoAppRail
+        } duoTopBar: { barWidth in
+            duoInlineTopBar(barWidth: barWidth)
         }
         // Inside a tab, the same swipe right (from anywhere) that opens the drawer in Home drags the tab
         // away to Home (on the iPhone Duo it opens the tab picker instead).
@@ -1637,7 +1660,22 @@ struct ChatView: View {
             await env.refreshGateway()
             reloadCommands()
         }
+        .environment(\.chatDisplayTraits, effectiveTraits)
+        .environment(\.cantripDuoTopBar, usesDuoTopBar)
         .modifier(ChatDisplayObserver { displayTraits = $0 })
+        .background {
+            Color.clear
+                .modifier(CantripDuoHingeObserver { hingeStatus = $0 })
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .modifier(CantripDuoDisableVerticalBar(disabled: isDuoDevice))
+        #if os(iOS)
+        .statusBarHidden(hidesSystemSideColumn)
+        #endif
+        .onChange(of: hidesSystemSideColumn, initial: true) { _, hidden in
+            CantripDuoSystemBars.setStatusBarHidden(hidden)
+        }
     }
 
     private var conversationContent: some View {
@@ -1666,12 +1704,28 @@ struct ChatView: View {
 
     /// The folded iPhone Duo's outer display is short: the running work above the composer (subagents,
     /// the queue, the status line) takes one line each, so the chat keeps most of the screen.
-    private var compactActivity: Bool { displayTraits.isFolded }
+    private var compactActivity: Bool { effectiveTraits.isFolded }
 
     /// Unfolded upright, the status bar's band across the top is empty but for the clock and camera
     /// ring at its trailing end: a tab's header sits in it instead of below it, as tall as the band.
     private var headerInStatusBand: Bool {
-        showsDuoAppRail && vm.activeLane == .cantrip && windowTopInset >= ChatHeaderMetrics.minimumStatusBand
+        !usesDuoTopBar && showsDuoAppRail && vm.activeLane == .cantrip && windowTopInset >= ChatHeaderMetrics.minimumStatusBand
+    }
+
+    private var homeMascotMood: CantripMascotMood {
+        .resolve(
+            isConnected: remote.isConnected,
+            isWorking: remote.selectedSession?.isStreaming == true,
+            activity: .current(
+                status: remote.selectedSession?.status,
+                transcript: remote.selectedSession?.transcript ?? []
+            ),
+            isListening: voice.isListening,
+            isSpeaking: voice.isSpeaking,
+            needsInput: (remote.selectedSession?.pendingInputCount ?? 0) > 0,
+            hasProblem: remote.errorMessage != nil
+                || remote.selectedSession?.transcript.last?.role == "error"
+        )
     }
 
     private func chatHeader(statusBand: CGFloat? = nil) -> some View {
@@ -1708,19 +1762,7 @@ struct ChatView: View {
                     env: env,
                     remote: remote,
                     centeredTitle: "Cantrip Home",
-                    mascotMood: .resolve(
-                        isConnected: remote.isConnected,
-                        isWorking: remote.selectedSession?.isStreaming == true,
-                        activity: .current(
-                            status: remote.selectedSession?.status,
-                            transcript: remote.selectedSession?.transcript ?? []
-                        ),
-                        isListening: voice.isListening,
-                        isSpeaking: voice.isSpeaking,
-                        needsInput: (remote.selectedSession?.pendingInputCount ?? 0) > 0,
-                        hasProblem: remote.errorMessage != nil
-                            || remote.selectedSession?.transcript.last?.role == "error"
-                    )
+                    mascotMood: homeMascotMood
                 )
                 .disabled(vm.sending || importingImages || submittingRemote)
             } else {
@@ -1836,6 +1878,10 @@ struct ChatView: View {
     }
 
     private var chatMenu: some View {
+        chatMenuButton(compactInDuoTopBar: false)
+    }
+
+    private func chatMenuButton(compactInDuoTopBar: Bool) -> some View {
         let state = chatMenuState
         return StableMenu(state: state) {
             // Only this tab's actions, in labeled sections; Memory, Builds, Background, Usage Limits
@@ -1934,7 +1980,24 @@ struct ChatView: View {
                 }
             }
         } label: {
-            ChatMenuIcon(isPaused: state.paused, systemName: state.isCantrip ? "ellipsis" : "line.3.horizontal")
+            if compactInDuoTopBar {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .overlay(alignment: .bottomTrailing) {
+                        if state.paused {
+                            Image(systemName: "pause.circle.fill")
+                                .symbolRenderingMode(.palette)
+                                .foregroundStyle(.black, .orange)
+                                .font(.system(size: 12))
+                                .accessibilityHidden(true)
+                        }
+                    }
+                    .contentShape(Circle())
+            } else {
+                ChatMenuIcon(isPaused: state.paused, systemName: state.isCantrip ? "ellipsis" : "line.3.horizontal")
+            }
         }
         .equatable()
         .accessibilityLabel(state.isCantrip ? "Tab menu" : "Chat menu")
@@ -2494,10 +2557,51 @@ struct ChatView: View {
         #endif
     }
 
+    private var isPad: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    private var effectiveTraits: ChatDisplayTraits {
+        CantripDuoLayoutMetrics.effectiveTraits(
+            displayTraits: displayTraits,
+            hingeStatus: hingeStatus,
+            windowSize: containerSize,
+            isPad: isPad
+        )
+    }
+
+    private var isDuoDevice: Bool {
+        CantripDuoLayoutMetrics.isDuoDevice(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    private var usesDuoTopBar: Bool {
+        CantripDuoLayoutMetrics.usesTopHorizontalBar(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    private var hidesSystemSideColumn: Bool {
+        CantripDuoLayoutMetrics.hidesSystemSideColumn(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
     /// A tab on the iPhone Duo, folded or not: no way back to Home. The left-edge swipe and the Tabs
     /// button (folded; unfolded, the sidebar toggle) bring out the tab picker, with Home pinned first.
     private var usesDuoTabPicker: Bool {
-        vm.activeLane == .cantrip && (displayTraits.hasVerticalBar || displayTraits.isUnfoldedDuo)
+        vm.activeLane == .cantrip && isDuoDevice
     }
 
     /// True while an interactive Space is open in Home so it gets full screen width (matching Familiar).
@@ -2508,7 +2612,7 @@ struct ChatView: View {
     /// iPhone Duo unfolded, in Cantrip, with its sidebar open: Gateway Mac's sidebar beside the chat.
     /// Automatically hidden while an interactive Space is open so the Space uses the full Duo canvas.
     private var showsDuoSidebar: Bool {
-        displayTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote && !isSpaceFullWidth
+        effectiveTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote && !isSpaceFullWidth
     }
 
     /// Whichever open state applies: over the chat (narrow) or beside it (saved).
@@ -2519,9 +2623,272 @@ struct ChatView: View {
         }
     }
 
-    /// Unfolded upright, where the system's bar runs along the top: the app draws the rail.
+    /// Legacy unfolded upright right app rail (superseded on Duo by `usesDuoTopBar`).
     private var showsDuoAppRail: Bool {
-        displayTraits.usesAppRail && vm.activeLane.usesCantripRemote
+        !usesDuoTopBar && effectiveTraits.usesAppRail && vm.activeLane.usesCantripRemote
+    }
+
+    private var duoTopBarStatusColor: Color {
+        if remote.selectedSession?.isStreaming == true {
+            return Color(red: 0.96, green: 0.76, blue: 0.42)
+        }
+        switch remote.connectionState {
+        case .connected: return .green
+        case .reconnecting: return .orange
+        case .disconnected: return .gray
+        }
+    }
+
+    private var buildsPageURL: URL? {
+        remote.homeBuilds?.pageURL.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
+    }
+
+    private func toggleDuoNavigation() {
+        composerFocused = false
+        if effectiveTraits.isUnfoldedDuo {
+            withAnimation(.snappy) { isDuoSidebarOpen.toggle() }
+        } else {
+            showRemoteTabs.toggle()
+        }
+    }
+
+    /// Single-row inline Duo top bar (matching Familiar): menu/sidebar button + status dot + left-aligned
+    /// time & battery + compact context title + right action capsule clear of the top-right camera.
+    private func duoInlineTopBar(barWidth: CGFloat) -> some View {
+        let busy = vm.sending || importingImages || submittingRemote
+        let working = CantripHomeTabCounts.working(in: remote.sessions)
+        let needingInput = CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount
+        let navOpen = effectiveTraits.isUnfoldedDuo ? isDuoSidebarOpen : showRemoteTabs
+        let showsWideAux = barWidth >= 560
+
+        return CantripDuoTopBar(
+            isUnfolded: effectiveTraits.isUnfoldedDuo,
+            isSidebarOpen: navOpen,
+            workingCount: working,
+            inputCount: needingInput,
+            statusColor: duoTopBarStatusColor,
+            showsInlineClockAndBattery: hidesSystemSideColumn,
+            isNavigationEnabled: effectiveTraits.isUnfoldedDuo ? vm.activeLane.usesCantripRemote : remoteTabsEnabled,
+            onToggleNavigation: toggleDuoNavigation
+        ) {
+            duoTopBarTitle(barWidth: barWidth)
+        } auxiliary: {
+            if showsWideAux,
+               vm.activeLane.usesCantripRemote,
+               vm.activeLane == .cantrip || homeSection == .chat,
+               let session = remote.selectedSession,
+               session.isStreaming || session.queuedCount > 0 || vm.remoteDeliveryMode != .auto {
+                CantripDeliveryPicker(deliveryMode: $vm.remoteDeliveryMode, compact: true)
+                    .disabled(remote.isMutating || busy)
+            }
+        } capsuleActions: {
+            duoTopBarSectionAction(busy: busy)
+
+            if vm.activeLane.usesCantripRemote {
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    composerFocused = false
+                    #if os(iOS)
+                    CantripViewMacPresenter.present(remote: remote)
+                    #else
+                    remote.showingMacAccess = true
+                    #endif
+                } label: {
+                    Image(systemName: "display")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(remote.isConfigured ? .white : .white.opacity(0.35))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!remote.isConfigured)
+                .accessibilityLabel("View Mac")
+                .accessibilityIdentifier("chat.viewMac")
+            }
+
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                composerFocused = false
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("chat.settings")
+
+            chatMenuButton(compactInDuoTopBar: true)
+        }
+    }
+
+    @ViewBuilder
+    private func duoTopBarTitle(barWidth: CGFloat) -> some View {
+        if vm.activeLane == .home && homeSection == .chat {
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                composerFocused = false
+                showMascotCustomization = true
+            } label: {
+                HStack(spacing: 6) {
+                    CantripMascotView(mood: homeMascotMood, outfit: mascotOutfit, size: 26)
+                    if barWidth >= 340 {
+                        Text(CantripMascotName.display(mascotName))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    if barWidth >= 560 {
+                        Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(CantripMascotName.display(mascotName))
+            .accessibilityHint("Customizes the mascot")
+            .accessibilityIdentifier("chat.header.title")
+        } else if vm.activeLane == .cantrip {
+            let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState)
+            HStack(spacing: 5) {
+                if remote.selectedSession?.isLocalPrivate == true {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if remote.selectedSession?.isLocked == true {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text(remote.selectedSession?.title ?? "Tab")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if barWidth >= 520 {
+                    Text(state.text)
+                        .font(.caption)
+                        .foregroundStyle(state.isActive ? CantripHomeBackgroundStyle.activeTint : .secondary)
+                        .lineLimit(1)
+                } else if remote.selectedSession?.isStreaming == true {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(CantripHomeBackgroundStyle.activeTint)
+                }
+            }
+            .padding(.leading, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("chat.header.title")
+        } else if vm.activeLane == .home {
+            HStack(spacing: 6) {
+                Text(homeSection.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if barWidth >= 560 {
+                    Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.leading, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("chat.header.title")
+        } else {
+            Text(vm.tabTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("chat.header.title")
+        }
+    }
+
+    @ViewBuilder
+    private func duoTopBarSectionAction(busy: Bool) -> some View {
+        if vm.activeLane == .home {
+            switch homeSection {
+            case .chat:
+                EmptyView()
+            case .tasks:
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    openHomeChat(prefill: "Create a task to ")
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel("Create task in Chat")
+                .accessibilityIdentifier("home.tasks.new")
+            case .spaces:
+                let canCreate = remote.selectedSession?.isCantripHome == true && remote.homeSpacesSupported
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    composerFocused = false
+                    showNewSpaceSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(canCreate ? .white : .white.opacity(0.35))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canCreate || busy)
+                .accessibilityLabel("New Space")
+                .accessibilityIdentifier("home.spaces.new")
+            case .artifacts:
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    openHomeChat(prefill: "Create a ")
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel("Create artifact in Chat")
+                .accessibilityIdentifier("home.artifacts.new")
+            #if os(iOS)
+            case .builds:
+                if let page = buildsPageURL {
+                    Button {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        openURL(page)
+                    } label: {
+                        Image(systemName: "safari")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open install page in Safari")
+                    .accessibilityIdentifier("home.builds.openPage")
+                }
+            #endif
+            }
+        }
     }
 
     /// The unfolded iPhone Duo's rail when the app draws it: the same items, in the same order, as
@@ -2538,7 +2905,7 @@ struct ChatView: View {
     /// menu.
     private var duoBarItems: CantripDuoBarItems {
         let busy = vm.sending || importingImages || submittingRemote
-        let leading: AnyView? = displayTraits.isUnfoldedDuo ? duoSidebarToggle
+        let leading: AnyView? = effectiveTraits.isUnfoldedDuo ? duoSidebarToggle
             : vm.activeLane.usesCantripRemote ? AnyView(remoteTabsButton()) : nil
         return CantripDuoBarItems(
             leading: leading,
@@ -2550,8 +2917,8 @@ struct ChatView: View {
 
     private var duoBarLayout: CantripDuoBarLayout {
         CantripDuoBarLayout(
-            toolbar: ChatToolbarLayout(traits: displayTraits),
-            hasLeading: displayTraits.isUnfoldedDuo ? duoSidebarToggle != nil : vm.activeLane.usesCantripRemote,
+            toolbar: ChatToolbarLayout(traits: effectiveTraits),
+            hasLeading: effectiveTraits.isUnfoldedDuo ? duoSidebarToggle != nil : vm.activeLane.usesCantripRemote,
             hasMac: viewMacButton != nil
         )
     }
@@ -2655,8 +3022,8 @@ struct ChatView: View {
             },
             placement: placement,
             isModal: isModal,
-            // On an iPhone Duo its bar holds Settings; elsewhere the menu's footer is the way there.
-            onOpenSettings: displayTraits.hasDuoBar ? nil : {
+            // On an iPhone Duo its top bar holds Settings; elsewhere the menu's footer is the way there.
+            onOpenSettings: (effectiveTraits.hasDuoBar || usesDuoTopBar) ? nil : {
                 beforeOpening()
                 composerFocused = false
                 showSettings = true

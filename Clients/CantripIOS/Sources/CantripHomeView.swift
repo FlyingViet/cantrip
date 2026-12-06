@@ -94,6 +94,7 @@ enum CantripHomeBadgeTone: Equatable {
 
 struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: View, ArtifactsContent: View, BuildsContent: View>: View {
     @Environment(\.chatDisplayTraits) private var displayTraits
+    @Environment(\.cantripDuoTopBar) private var usesDuoTopBar
     @Binding var selection: CantripHomeSection
     let runningTasks: Int
     /// The shared header sits outside the TabView, whose children do not inherit its inset.
@@ -214,8 +215,11 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
     private func tabContent<Content: View>(_ content: Content) -> some View {
         content
             .safeAreaPadding(.bottom, (sectionsInRail || hidesBottomBar) ? 0 : CantripHomeLayout.compactContentBottomClearance)
-            // On a Duo the sections are in the left menu.
+            // On a Duo the sections are in the left menu and the unified top bar replaces the root nav bar.
             .toolbar(.hidden, for: .tabBar)
+            #if os(iOS)
+            .toolbar(usesDuoTopBar ? .hidden : .automatic, for: .navigationBar)
+            #endif
     }
 }
 

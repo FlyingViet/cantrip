@@ -1,24 +1,35 @@
 import SwiftUI
 
-struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View, PersistentRail: View>: View {
+struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View, PersistentRail: View, DuoTopBar: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var isTabListPresented: Bool
     let hasTabs: Bool
     let canSelectTabs: Bool
     var isReorderingTabs = false
     var allowsSidebar = UIDevice.current.userInterfaceIdiom == .pad
-    /// iPhone Duo unfolded on its side: a Gateway Mac-style sidebar beside the one stack, in place
+    /// iPhone Duo unfolded: a Gateway Mac-style sidebar beside (or over) the one stack, in place
     /// of the drawer. The stack keeps its identity, so drafts and scroll positions survive folding.
     var showsPersistentSidebar = false
     /// The persistent sidebar slides over the chat instead of narrowing it when the window can't
     /// fit both (split screen, or unfolded upright); this reports which, and closes it on a tap outside.
     var sidebarOverlays: Binding<Bool> = .constant(false)
     var dismissPersistentSidebar: () -> Void = {}
+    /// True on every iPhone Duo pose: replaces the right vertical bar / rail with a single full-width
+    /// inline top bar (or compact left-aligned time + battery strip while a Space is open).
+    var usesDuoTopBar = false
+    /// True to show the full inline top bar; false while an interactive Space owns its own header.
+    var showsDuoTopBar = true
+    /// Allows swiping right from anywhere to open the unfolded Duo sidebar when closed.
+    var canSwipeOpenPersistentSidebar = false
+    var openPersistentSidebar: () -> Void = {}
+    var onContainerSizeChange: (CGSize) -> Void = { _ in }
     @ViewBuilder var sidebar: (_ isModal: Bool, _ dismiss: @escaping () -> Void) -> Sidebar
     @ViewBuilder var content: () -> Content
     @ViewBuilder var persistentSidebar: () -> PersistentSidebar
-    /// iPhone Duo unfolded upright: the app's navigation rail on the right edge (empty otherwise).
+    /// iPhone Duo unfolded upright legacy rail slot (empty when `usesDuoTopBar` is active).
     @ViewBuilder var persistentRail: () -> PersistentRail
+    /// Single-row inline horizontal top bar rendered on iPhone Duo with its camera-safe width.
+    @ViewBuilder var duoTopBar: (_ barWidth: CGFloat) -> DuoTopBar
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var containerWidth: CGFloat = 0
@@ -57,24 +68,15 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
             // recreate the transcript and its scroll position.
             if allowsSidebar {
                 splitNavigation
+            } else if usesDuoTopBar {
+                duoShell
             } else {
-                HStack(spacing: 0) {
-                    if showsPersistentSidebar, !overlays {
-                        persistentSidebar()
-                        Divider().ignoresSafeArea()
-                    }
-                    NavigationStack { content() }
-                    persistentRail()
-                }
-                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { containerWidth = $0 }
-                .overlay(alignment: .leading) { overlaySidebar }
-                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && overlays)
-                .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
+                standardPhoneShell
             }
         }
         .cantripTabDrawer(
             isPresented: drawerPresentation,
-            isEnabled: hasTabs && (canSelectTabs || isReorderingTabs) && !usesSidebar && !showsPersistentSidebar
+            isEnabled: hasTabs && (canSelectTabs || isReorderingTabs) && !usesSidebar && !showsPersistentSidebar && !canSwipeOpenPersistentSidebar
         ) {
             sidebar(true, { isTabListPresented = false })
         }
@@ -94,6 +96,103 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                 isTabListPresented = false
             }
         }
+    }
+
+    private var standardPhoneShell: some View {
+        HStack(spacing: 0) {
+            if showsPersistentSidebar, !overlays {
+                persistentSidebar()
+                Divider().ignoresSafeArea()
+            }
+            NavigationStack { content() }
+            persistentRail()
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+            containerWidth = size.width
+            onContainerSizeChange(size)
+        }
+        .overlay(alignment: .leading) { overlaySidebar }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && overlays)
+        .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
+    }
+
+    /// Full-width iPhone Duo shell matching Familiar: single inline horizontal top bar clear of
+    /// hardware cameras, left-aligned time & battery, and swipe-right/swipe-left sidebar navigation.
+    private var duoShell: some View {
+        GeometryReader { geo in
+            let safe = geo.safeAreaInsets
+            let screen = CGSize(
+                width: geo.size.width + safe.leading + safe.trailing,
+                height: geo.size.height + safe.top + safe.bottom
+            )
+            let occlusions = CantripDuoLayoutMetrics.screenOcclusions(in: geo)
+            let topLayout = CantripDuoLayoutMetrics.topBarLayout(
+                screen: screen,
+                safe: safe,
+                occlusions: occlusions,
+                isLandscape: screen.width > screen.height
+            )
+            let topChromeHeight = showsDuoTopBar
+                ? topLayout.headerBackgroundHeight
+                : (safe.top + topLayout.spaceStatusTopPadding)
+            let spaceHeaderTrailingCameraInset: CGFloat = (safe.top < 60 && topLayout.spaceStatusRect.maxX < screen.width)
+                ? max(0, screen.width - topLayout.spaceStatusRect.maxX)
+                : 0
+
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    Color(.secondarySystemBackground)
+                        .frame(height: topChromeHeight)
+                    if showsDuoTopBar {
+                        Divider().overlay(Color.white.opacity(0.08))
+                    }
+
+                    HStack(spacing: 0) {
+                        if showsPersistentSidebar, !overlays {
+                            persistentSidebar()
+                                .cantripSwipeAwayGesture(dismissPersistentSidebar)
+                            Divider().ignoresSafeArea()
+                        }
+                        NavigationStack { content() }
+                            .environment(\.cantripDuoSpaceTrailingInset, spaceHeaderTrailingCameraInset)
+                    }
+                    .padding(.leading, safe.leading)
+                    .padding(.trailing, safe.trailing)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if showsDuoTopBar {
+                    duoTopBar(topLayout.barRect.width)
+                        .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
+                        .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+                } else {
+                    CantripDuoStatusStrip()
+                        .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
+                        .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
+                        .allowsHitTesting(false)
+                }
+            }
+            .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
+            .onChange(of: geo.size, initial: true) { _, newSize in
+                containerWidth = newSize.width
+                onContainerSizeChange(newSize)
+            }
+        }
+        .overlay(alignment: .leading) { overlaySidebar }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && overlays)
+        .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                .onEnded { value in
+                    guard canSwipeOpenPersistentSidebar,
+                          !showsPersistentSidebar,
+                          CantripDrawerGesture.shouldOpen(
+                            start: value.startLocation,
+                            translation: value.translation
+                          ) else { return }
+                    openPersistentSidebar()
+                }
+        )
     }
 
     /// The sidebar over a dimmed chat, for windows too narrow to show both side by side.
@@ -141,7 +240,43 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     }
 }
 
-extension ChatNavigationView where PersistentSidebar == EmptyView, PersistentRail == EmptyView {
+extension ChatNavigationView where DuoTopBar == EmptyView {
+    @MainActor
+    init(
+        isTabListPresented: Binding<Bool>,
+        hasTabs: Bool,
+        canSelectTabs: Bool,
+        isReorderingTabs: Bool = false,
+        allowsSidebar: Bool? = nil,
+        showsPersistentSidebar: Bool = false,
+        sidebarOverlays: Binding<Bool> = .constant(false),
+        dismissPersistentSidebar: @escaping () -> Void = {},
+        @ViewBuilder sidebar: @escaping (_ isModal: Bool, _ dismiss: @escaping () -> Void) -> Sidebar,
+        @ViewBuilder content: @escaping () -> Content,
+        @ViewBuilder persistentSidebar: @escaping () -> PersistentSidebar,
+        @ViewBuilder persistentRail: @escaping () -> PersistentRail
+    ) {
+        self.init(
+            isTabListPresented: isTabListPresented, hasTabs: hasTabs, canSelectTabs: canSelectTabs,
+            isReorderingTabs: isReorderingTabs,
+            allowsSidebar: allowsSidebar ?? (UIDevice.current.userInterfaceIdiom == .pad),
+            showsPersistentSidebar: showsPersistentSidebar,
+            sidebarOverlays: sidebarOverlays,
+            dismissPersistentSidebar: dismissPersistentSidebar,
+            usesDuoTopBar: false,
+            showsDuoTopBar: false,
+            canSwipeOpenPersistentSidebar: false,
+            openPersistentSidebar: {},
+            onContainerSizeChange: { _ in },
+            sidebar: sidebar, content: content,
+            persistentSidebar: persistentSidebar,
+            persistentRail: persistentRail,
+            duoTopBar: { _ in EmptyView() }
+        )
+    }
+}
+
+extension ChatNavigationView where PersistentSidebar == EmptyView, PersistentRail == EmptyView, DuoTopBar == EmptyView {
     @MainActor
     init(
         isTabListPresented: Binding<Bool>,

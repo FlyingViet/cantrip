@@ -26,9 +26,9 @@ struct ChatDisplayTraits: Equatable {
     /// Unfolded upright, the system's bar runs along the top, so the app draws the rail itself.
     var usesAppRail: Bool { isUnfoldedDuo && !hasVerticalBar }
 
-    /// An iPhone Duo in any pose: its one bar (the system's vertical bar, or the app-drawn rail upright)
-    /// holds the actions, Settings included, and Home's sections are in the left menu, not a bottom bar.
-    var hasDuoBar: Bool { hasVerticalBar || usesAppRail }
+    /// An iPhone Duo in any pose: its navigation bar holds the actions (Settings included) and Home's
+    /// sections live in the left menu, not a bottom bar — even when the system vertical bar is disabled.
+    var hasDuoBar: Bool { hasVerticalBar || usesAppRail || (allowsSidebarLayout && isFolded) }
 }
 
 private struct ChatDisplayTraitsKey: EnvironmentKey {
