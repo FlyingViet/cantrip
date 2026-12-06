@@ -455,7 +455,8 @@ final class WatchVoiceModel: ObservableObject {
             if startedDuplex {
                 duplexFallbackReason = nil
                 duplexReady = true
-                play(.start)
+                // Avoid playing WKHapticType.start AFTER AVAudioEngine is live — its system sound
+                // triggers watchOS AVAudioEngineConfigurationChange restarts right as speech begins.
                 return
             }
             if let reason = fallbackReason {
@@ -568,7 +569,7 @@ final class WatchVoiceModel: ObservableObject {
     // MARK: Interactive Watch Surfaces
 
     func upsertSurface(_ surface: WatchSurface, notifyIfNewApproval: Bool = false) {
-        if notifyIfNewApproval, surface.isPendingApprovalOrQuestion, knownApprovalIDs.insert(surface.id).inserted {
+        if notifyIfNewApproval, !isDuplexLive, surface.isPendingApprovalOrQuestion, knownApprovalIDs.insert(surface.id).inserted {
             play(.notification)
         }
         if let index = surfaces.firstIndex(where: { $0.id == surface.id }) {
@@ -961,6 +962,9 @@ final class WatchVoiceModel: ObservableObject {
         case .active:
             isActive = true
             configuration = WatchSettings.configuration
+            if isDuplexLive {
+                duplex.resumeAudioIfInterrupted()
+            }
             WatchLocationSharing.shared.warmIfEnabled()
             Task { [weak self] in
                 if let loc = await WatchLocationSharing.provider() {

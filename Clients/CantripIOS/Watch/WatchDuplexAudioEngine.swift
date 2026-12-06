@@ -54,6 +54,7 @@ protocol WatchDuplexAudioBackend: AnyObject {
         mode: AVAudioSession.Mode,
         options: AVAudioSession.CategoryOptions
     ) throws
+    func setPrefersNoInterruptionsFromSystemAlerts(_ prefers: Bool)
     func activateSessionAsync() async throws
     func setSessionActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws
     func startGraph(
@@ -75,6 +76,10 @@ protocol WatchDuplexAudioBackend: AnyObject {
     func removeObservers()
 }
 
+extension WatchDuplexAudioBackend {
+    func setPrefersNoInterruptionsFromSystemAlerts(_ prefers: Bool) {}
+}
+
 private final class LiveWatchDuplexAudioBackend: WatchDuplexAudioBackend {
     private static let log = Logger(
         subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch",
@@ -87,6 +92,8 @@ private final class LiveWatchDuplexAudioBackend: WatchDuplexAudioBackend {
     private var configChangeObserver: NSObjectProtocol?
     private var routeObserver: NSObjectProtocol?
     private var interruptionObserver: NSObjectProtocol?
+    private var deactivationObserver: NSObjectProtocol?
+    private var resumptionObserver: NSObjectProtocol?
     private var mediaResetObserver: NSObjectProtocol?
 
     var isEngineRunning: Bool {
@@ -109,6 +116,16 @@ private final class LiveWatchDuplexAudioBackend: WatchDuplexAudioBackend {
         options: AVAudioSession.CategoryOptions
     ) throws {
         try AVAudioSession.sharedInstance().setCategory(category, mode: mode, options: options)
+    }
+
+    func setPrefersNoInterruptionsFromSystemAlerts(_ prefers: Bool) {
+        do {
+            try AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(prefers)
+        } catch {
+            Self.log.notice(
+                "watchOS setPrefersNoInterruptionsFromSystemAlerts(\(prefers)) failed: \(error.localizedDescription, privacy: .public)"
+            )
+        }
     }
 
     func activateSessionAsync() async throws {
@@ -309,22 +326,46 @@ private final class LiveWatchDuplexAudioBackend: WatchDuplexAudioBackend {
             let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
             onRouteChange(reason)
         }
-        interruptionObserver = nc.addObserver(
-            forName: AVAudioSession.interruptionNotification,
-            object: session,
-            queue: nil
-        ) { notification in
-            guard let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
-                  let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
-            switch type {
-            case .began:
+        if #available(watchOS 27.0, *) {
+            deactivationObserver = nc.addObserver(
+                forName: AVAudioSession.didBecomeInactiveNotification,
+                object: session,
+                queue: nil
+            ) { notification in
+                guard let context = notification.userInfo?[AVAudioSession.deactivationContextKey]
+                    as? AVAudioSession.DeactivationContext,
+                    context.source == .system
+                else { return }
                 onInterruptionBegan()
-            case .ended:
-                let optsRaw = (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
-                let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume)
+            }
+            resumptionObserver = nc.addObserver(
+                forName: AVAudioSession.resumptionRecommendationNotification,
+                object: session,
+                queue: nil
+            ) { notification in
+                let context = notification.userInfo?[AVAudioSession.resumptionContextKey]
+                    as? AVAudioSession.ResumptionContext
+                let shouldResume = (context?.recommendation == .shouldResume)
                 onInterruptionEnded(shouldResume)
-            @unknown default:
-                break
+            }
+        } else {
+            interruptionObserver = nc.addObserver(
+                forName: AVAudioSession.interruptionNotification,
+                object: session,
+                queue: nil
+            ) { notification in
+                guard let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                      let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+                switch type {
+                case .began:
+                    onInterruptionBegan()
+                case .ended:
+                    let optsRaw = (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+                    let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume)
+                    onInterruptionEnded(shouldResume)
+                @unknown default:
+                    break
+                }
             }
         }
         mediaResetObserver = nc.addObserver(
@@ -341,10 +382,14 @@ private final class LiveWatchDuplexAudioBackend: WatchDuplexAudioBackend {
         if let configChangeObserver { nc.removeObserver(configChangeObserver) }
         if let routeObserver { nc.removeObserver(routeObserver) }
         if let interruptionObserver { nc.removeObserver(interruptionObserver) }
+        if let deactivationObserver { nc.removeObserver(deactivationObserver) }
+        if let resumptionObserver { nc.removeObserver(resumptionObserver) }
         if let mediaResetObserver { nc.removeObserver(mediaResetObserver) }
         configChangeObserver = nil
         routeObserver = nil
         interruptionObserver = nil
+        deactivationObserver = nil
+        resumptionObserver = nil
         mediaResetObserver = nil
     }
 }
@@ -398,10 +443,26 @@ final class WatchDuplexAudioEngine {
 
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
-    private static let maxQueuedPlaybackBuffers = 20
+    /// 120 × 20 ms = 2.4 s ceiling so multi-sentence replies and cellular/Tailscale jitter never
+    /// prematurely reset AVAudioPlayerNode and clip mid-sentence speech.
+    private static let maxQueuedPlaybackBuffers = 120
     private static let defaultWatchdogInterval: TimeInterval = 1.5
+    /// watchOS revokes the TN3135 audio-session low-level networking grant ~34–36 s after
+    /// `AVAudioSession.activate(options:completionHandler:)`, silently black-holing open
+    /// WebSockets even while audio is actively streaming. Renewing every 24 s resets the
+    /// grant in-place without interrupting `AVAudioEngine` or open connections.
+    private static let defaultSessionRenewalInterval: TimeInterval = 24.0
+    private static let defaultInterruptionProbeDelays: [TimeInterval] = [1.2, 2.5, 5.0]
     private static let recoveryDelays: [TimeInterval] = [0.0, 0.15, 0.4, 1.0]
     private static let maxBufferedTelemetry = 32
+    /// Calibrated for Apple Watch's ~1 cm speaker-to-mic enclosure: human voice on Watch hits
+    /// ~0.17–0.29 RMS while brief notification pings/speaker transients stay shorter or softer.
+    private static let aecActiveBargeInRMS: Float = 0.075
+    private static let aecActiveBargeInFrames: Int = 5
+    private static let aecActiveBargeInCooldown: Int = 20
+    private static let aecDegradedBargeInRMS: Float = 0.14
+    private static let aecDegradedBargeInFrames: Int = 8
+    private static let aecDegradedBargeInCooldown: Int = 25
 
     var onCapturedFrame: ((Data, Float) -> Void)?
     var onPlaybackLevel: ((Float) -> Void)?
@@ -443,10 +504,16 @@ final class WatchDuplexAudioEngine {
 
     private let backend: WatchDuplexAudioBackend
     private let watchdogInterval: TimeInterval
+    private let sessionRenewalInterval: TimeInterval
+    private let interruptionProbeDelays: [TimeInterval]
     private let audioQueue = DispatchQueue(label: "com.cantrip.watch.duplex-audio", qos: .userInteractive)
     private let pcmResampler: DuplexPCMResampler
     private var captureAccumulator = Data()
-    private var bargeInDetector = DuplexBargeInDetector()
+    private var bargeInDetector = DuplexBargeInDetector(
+        rmsThreshold: WatchDuplexAudioEngine.aecActiveBargeInRMS,
+        requiredConsecutiveFrames: WatchDuplexAudioEngine.aecActiveBargeInFrames,
+        cooldownFrames: WatchDuplexAudioEngine.aecActiveBargeInCooldown
+    )
     private var silenceWatchdog: DuplexCaptureSilenceWatchdog
     private var queuedPlaybackBuffers = 0
     private var segmentGeneration: Int = 0
@@ -456,7 +523,10 @@ final class WatchDuplexAudioEngine {
     private var reportedHealthInSegment = false
     private var watchdogWorkItem: DispatchWorkItem?
     private var recoveryWorkItem: DispatchWorkItem?
+    private var interruptionProbeWorkItem: DispatchWorkItem?
+    private var sessionRenewalTask: Task<Void, Never>?
     private var transitionTask: Task<Void, Never>?
+    private var sessionRenewalCount: Int = 0
 
     private let stateLock = NSLock()
     private var _isRunning = false
@@ -472,17 +542,23 @@ final class WatchDuplexAudioEngine {
         self.init(
             backend: LiveWatchDuplexAudioBackend(),
             watchdogInterval: Self.defaultWatchdogInterval,
-            midCallZeroFrameLimit: DuplexCaptureSilenceWatchdog().midCallZeroFrameLimit
+            midCallZeroFrameLimit: DuplexCaptureSilenceWatchdog().midCallZeroFrameLimit,
+            sessionRenewalInterval: Self.defaultSessionRenewalInterval,
+            interruptionProbeDelays: Self.defaultInterruptionProbeDelays
         )
     }
 
     init(
         backend: WatchDuplexAudioBackend,
         watchdogInterval: TimeInterval = WatchDuplexAudioEngine.defaultWatchdogInterval,
-        midCallZeroFrameLimit: Int = DuplexCaptureSilenceWatchdog().midCallZeroFrameLimit
+        midCallZeroFrameLimit: Int = DuplexCaptureSilenceWatchdog().midCallZeroFrameLimit,
+        sessionRenewalInterval: TimeInterval = WatchDuplexAudioEngine.defaultSessionRenewalInterval,
+        interruptionProbeDelays: [TimeInterval] = WatchDuplexAudioEngine.defaultInterruptionProbeDelays
     ) {
         self.backend = backend
         self.watchdogInterval = watchdogInterval
+        self.sessionRenewalInterval = sessionRenewalInterval
+        self.interruptionProbeDelays = interruptionProbeDelays
         self.silenceWatchdog = DuplexCaptureSilenceWatchdog(midCallZeroFrameLimit: midCallZeroFrameLimit)
         self.pcmResampler = DuplexPCMResampler(targetSampleRate: Double(DuplexVoiceAudioPacket.defaultSampleRate))
     }
@@ -556,9 +632,61 @@ final class WatchDuplexAudioEngine {
                 resetSession: false,
                 runToken: runToken
             )
+            startSessionRenewalLoop(runToken: runToken)
         } catch {
             stop()
             throw error
+        }
+    }
+
+    /// Renews the watchOS TN3135 audio-session network grant in-place without disturbing
+    /// `AVAudioEngine` capture/playback or open WebSockets.
+    func renewNetworkGrant() async {
+        guard isRunning, !isInterrupted else { return }
+        do {
+            try await backend.activateSessionAsync()
+            audioQueue.async { [weak self] in
+                guard let self, self.isRunning else { return }
+                self.sessionRenewalCount += 1
+                let count = self.sessionRenewalCount
+                if count == 1 || count % 4 == 0 {
+                    self.emitTelemetry(
+                        event: "session_renewed",
+                        strategy: self.currentStrategy.rawValue,
+                        detail: "count=\(count) running=\(self.backend.isEngineRunning)"
+                    )
+                }
+            }
+        } catch {
+            emitTelemetry(
+                event: "session_renew_failed",
+                strategy: currentStrategy.rawValue,
+                detail: "err=\(error.localizedDescription)"
+            )
+        }
+    }
+
+    /// Recovers immediately if watchOS paused the audio engine for a notification banner and
+    /// never delivered a resumption callback before the Watch returned to foreground active state.
+    func resumeFromInterruptionIfNeeded() {
+        audioQueue.async { [weak self] in
+            guard let self, self.isRunning else { return }
+            let token = self.currentRunToken
+            if self.isInterrupted {
+                self.interruptionProbeWorkItem?.cancel()
+                self.interruptionProbeWorkItem = nil
+                self.stateLock.lock()
+                self._isInterrupted = false
+                self.stateLock.unlock()
+                self.emitTelemetry(
+                    event: "interruption_manual_resume",
+                    strategy: self.currentStrategy.rawValue,
+                    detail: "reason=scene_active"
+                )
+                self.scheduleRecovery(reason: "scene_active_resume", attempt: 0, runToken: token)
+            } else if !self.backend.isEngineRunning, self.recoveryWorkItem == nil, self.transitionTask == nil {
+                self.scheduleRecovery(reason: "scene_active_stopped", attempt: 0, runToken: token)
+            }
         }
     }
 
@@ -577,6 +705,11 @@ final class WatchDuplexAudioEngine {
             let resetPlayer = self.queuedPlaybackBuffers >= Self.maxQueuedPlaybackBuffers
             if resetPlayer {
                 self.queuedPlaybackBuffers = 0
+                self.emitTelemetry(
+                    event: "playback_overflow_reset",
+                    strategy: self.currentStrategy.rawValue,
+                    detail: "limit=\(Self.maxQueuedPlaybackBuffers)"
+                )
             }
             self.queuedPlaybackBuffers += 1
             self.backend.schedulePlayback(buffer: buffer, resetPlayer: resetPlayer) { [weak self] in
@@ -615,6 +748,11 @@ final class WatchDuplexAudioEngine {
             self.watchdogWorkItem = nil
             self.recoveryWorkItem?.cancel()
             self.recoveryWorkItem = nil
+            self.interruptionProbeWorkItem?.cancel()
+            self.interruptionProbeWorkItem = nil
+            self.sessionRenewalTask?.cancel()
+            self.sessionRenewalTask = nil
+            self.sessionRenewalCount = 0
             self.transitionTask?.cancel()
             self.transitionTask = nil
             self.segmentGeneration += 1
@@ -625,6 +763,7 @@ final class WatchDuplexAudioEngine {
         clearBufferedTelemetry()
 
         if wasRunning {
+            backend.setPrefersNoInterruptionsFromSystemAlerts(false)
             try? backend.setSessionActive(false, options: .notifyOthersOnDeactivation)
         }
     }
@@ -635,8 +774,30 @@ final class WatchDuplexAudioEngine {
         stateLock.lock(); defer { stateLock.unlock() }; return _isInterrupted
     }
 
+    private var currentRunToken: Int {
+        stateLock.lock(); defer { stateLock.unlock() }; return _runToken
+    }
+
     private func isRunTokenCurrent(_ token: Int) -> Bool {
         stateLock.lock(); defer { stateLock.unlock() }; return _isRunning && _runToken == token
+    }
+
+    private func startSessionRenewalLoop(runToken: Int) {
+        let interval = sessionRenewalInterval
+        guard interval > 0 else { return }
+        audioQueue.async { [weak self] in
+            guard let self, self.isRunTokenCurrent(runToken) else { return }
+            self.sessionRenewalTask?.cancel()
+            self.sessionRenewalCount = 0
+            self.sessionRenewalTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(interval))
+                    guard !Task.isCancelled, let self, self.isRunTokenCurrent(runToken) else { return }
+                    if self.isInterrupted { continue }
+                    await self.renewNetworkGrant()
+                }
+            }
+        }
     }
 
     private func emitTelemetry(event: String, strategy: String, detail: String) {
@@ -698,6 +859,8 @@ final class WatchDuplexAudioEngine {
         }
 
         try backend.setCategory(.playAndRecord, mode: strategy.sessionMode, options: strategy.sessionOptions)
+        // Tell watchOS not to interrupt live duplex speech with notification chimes or system alerts.
+        backend.setPrefersNoInterruptionsFromSystemAlerts(true)
         // TN3135: always activate asynchronously so watchOS unlocks URLSessionWebSocketTask.
         try await backend.activateSessionAsync()
 
@@ -785,6 +948,16 @@ final class WatchDuplexAudioEngine {
                 self._activeStrategy = strategy
                 self._hardwareAECEnabled = formats.hardwareAECEnabled
                 self._voiceProcessingDegraded = formats.voiceProcessingDegraded
+                self.bargeInDetector.rmsThreshold = formats.hardwareAECEnabled
+                    ? Self.aecActiveBargeInRMS
+                    : Self.aecDegradedBargeInRMS
+                self.bargeInDetector.requiredConsecutiveFrames = formats.hardwareAECEnabled
+                    ? Self.aecActiveBargeInFrames
+                    : Self.aecDegradedBargeInFrames
+                self.bargeInDetector.cooldownFrames = formats.hardwareAECEnabled
+                    ? Self.aecActiveBargeInCooldown
+                    : Self.aecDegradedBargeInCooldown
+                self.bargeInDetector.reset()
                 self.stateLock.unlock()
 
                 self.installObserversLocked(runToken: runToken)
@@ -903,23 +1076,36 @@ final class WatchDuplexAudioEngine {
                 self.audioQueue.async { [weak self] in
                     guard let self, self.isRunTokenCurrent(runToken) else { return }
                     self.stateLock.lock()
+                    let alreadyInterrupted = self._isInterrupted
                     self._isInterrupted = true
                     self.stateLock.unlock()
+                    guard !alreadyInterrupted else { return }
                     self.watchdogWorkItem?.cancel()
                     self.recoveryWorkItem?.cancel()
                     self.transitionTask?.cancel()
                     self.backend.pauseGraph()
                     self.emitTelemetry(event: "interrupted", strategy: self.currentStrategy.rawValue, detail: "began")
+                    self.scheduleInterruptionAutoResumeProbeLocked(runToken: runToken, attempt: 0)
                 }
             },
             onInterruptionEnded: { [weak self] shouldResume in
                 guard let self else { return }
                 self.audioQueue.async { [weak self] in
                     guard let self, self.isRunTokenCurrent(runToken) else { return }
+                    self.interruptionProbeWorkItem?.cancel()
+                    self.interruptionProbeWorkItem = nil
                     self.stateLock.lock()
+                    let wasInterrupted = self._isInterrupted
                     self._isInterrupted = false
                     self.stateLock.unlock()
-                    if shouldResume {
+                    self.emitTelemetry(
+                        event: "interrupted",
+                        strategy: self.currentStrategy.rawValue,
+                        detail: "ended shouldResume=\(shouldResume)"
+                    )
+                    // Always recover an active Watch duplex call when a notification/system
+                    // interruption ends — watchOS routinely omits `.shouldResume` after brief alerts.
+                    if wasInterrupted || !self.backend.isEngineRunning {
                         self.scheduleRecovery(reason: "interruption_ended", attempt: 0, runToken: runToken)
                     }
                 }
@@ -928,6 +1114,51 @@ final class WatchDuplexAudioEngine {
                 self?.scheduleRecovery(reason: "media_reset", attempt: 0, runToken: runToken)
             }
         )
+    }
+
+    /// Probes recovery if watchOS paused the audio session for a brief notification banner and
+    /// never delivered an `.ended` / `resumptionRecommendation` callback.
+    private func scheduleInterruptionAutoResumeProbeLocked(runToken: Int, attempt: Int) {
+        guard attempt < interruptionProbeDelays.count else { return }
+        interruptionProbeWorkItem?.cancel()
+        let delay = interruptionProbeDelays[attempt]
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunTokenCurrent(runToken), self.isInterrupted else { return }
+            self.emitTelemetry(
+                event: "interruption_probe",
+                strategy: self.currentStrategy.rawValue,
+                detail: "attempt=\(attempt)"
+            )
+            self.transitionTask?.cancel()
+            self.transitionTask = Task { [weak self] in
+                guard let self, self.isRunTokenCurrent(runToken), self.isInterrupted else { return }
+                let strategy = self.currentStrategy
+                do {
+                    self.stateLock.lock()
+                    self._isInterrupted = false
+                    self.stateLock.unlock()
+                    try await self.startWithFallbackChain(startingAt: strategy, resetSession: false, runToken: runToken)
+                    guard self.isRunTokenCurrent(runToken) else { return }
+                    let route = self.backend.routeSnapshot()
+                    self.emitTelemetry(
+                        event: "recovered",
+                        strategy: self.currentStrategy.rawValue,
+                        detail: "reason=interruption_probe attempt=\(attempt) inputs=\(route.inputsSummary) route=\(route.routeSummary)"
+                    )
+                    self.onRouteChanged?(self.hardwareAECEnabled, route.primaryOutputName)
+                } catch {
+                    self.audioQueue.async { [weak self] in
+                        guard let self, self.isRunTokenCurrent(runToken) else { return }
+                        self.stateLock.lock()
+                        self._isInterrupted = true
+                        self.stateLock.unlock()
+                        self.scheduleInterruptionAutoResumeProbeLocked(runToken: runToken, attempt: attempt + 1)
+                    }
+                }
+            }
+        }
+        interruptionProbeWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + delay, execute: item)
     }
 
     private func scheduleRecovery(reason: String, attempt: Int, runToken: Int) {

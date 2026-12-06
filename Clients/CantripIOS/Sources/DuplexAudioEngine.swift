@@ -42,7 +42,7 @@ final class DuplexAudioEngine {
 
     let sampleRate: Double = Double(DuplexVoiceAudioPacket.defaultSampleRate)
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
-    private static let maxQueuedPlaybackBuffers = 60 // ~1.2 s ceiling for cellular/Tailscale jitter
+    private static let maxQueuedPlaybackBuffers = 120 // ~2.4 s ceiling for multi-sentence / cellular jitter
     private static let watchdogInterval: TimeInterval = 1.8
     private static let recoveryDelays: [TimeInterval] = [0.15, 0.35, 0.75, 1.5]
     private static let interruptionProbeDelays: [TimeInterval] = [2.0, 4.0, 8.0]
@@ -238,6 +238,7 @@ final class DuplexAudioEngine {
 
         #if os(iOS)
         if wasRunning, testGraphStarter == nil {
+            try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(false)
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         #endif
@@ -315,6 +316,8 @@ final class DuplexAudioEngine {
         // Prefer native 48 kHz on built-in iPhone hardware (HFP/CarAudio negotiate 16/24 kHz automatically).
         try? session.setPreferredSampleRate(48_000)
         try? session.setPreferredIOBufferDuration(Double(DuplexVoiceAudioPacket.defaultFrameMs) / 1000.0)
+        // Ask iOS not to interrupt live duplex speech with system alert/notification chimes.
+        try? session.setPrefersNoInterruptionsFromSystemAlerts(true)
         try session.setActive(true, options: [])
         #endif
 

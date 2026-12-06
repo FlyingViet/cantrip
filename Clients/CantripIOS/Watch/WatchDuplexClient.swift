@@ -9,8 +9,21 @@ import WatchKit
 @MainActor
 protocol WatchExtendedRuntimeKeeping: AnyObject {
     var isActive: Bool { get }
-    func start(onWillExpire: @escaping @MainActor () -> Void, onInvalidated: @escaping @MainActor (String) -> Void)
+    func start(
+        onStarted: @escaping @MainActor (Date?) -> Void,
+        onWillExpire: @escaping @MainActor () -> Void,
+        onInvalidated: @escaping @MainActor (String) -> Void
+    )
     func stop()
+}
+
+extension WatchExtendedRuntimeKeeping {
+    func start(
+        onWillExpire: @escaping @MainActor () -> Void,
+        onInvalidated: @escaping @MainActor (String) -> Void
+    ) {
+        start(onStarted: { _ in }, onWillExpire: onWillExpire, onInvalidated: onInvalidated)
+    }
 }
 
 /// Holds a Frontmost `WKExtendedRuntimeSession` (`WKBackgroundModes: mindfulness`, up to 1 hour)
@@ -20,6 +33,7 @@ protocol WatchExtendedRuntimeKeeping: AnyObject {
 final class WatchExtendedRuntimeKeeper: NSObject, WatchExtendedRuntimeKeeping, WKExtendedRuntimeSessionDelegate {
     private static let log = Logger(subsystem: Bundle.main.bundleIdentifier ?? "CantripWatch", category: "watch-runtime")
     private var session: WKExtendedRuntimeSession?
+    private var onStarted: (@MainActor (Date?) -> Void)?
     private var onWillExpire: (@MainActor () -> Void)?
     private var onInvalidated: (@MainActor (String) -> Void)?
     private var intentionalStop = false
@@ -30,11 +44,13 @@ final class WatchExtendedRuntimeKeeper: NSObject, WatchExtendedRuntimeKeeping, W
     }
 
     func start(
+        onStarted: @escaping @MainActor (Date?) -> Void,
         onWillExpire: @escaping @MainActor () -> Void,
         onInvalidated: @escaping @MainActor (String) -> Void
     ) {
         stop()
         intentionalStop = false
+        self.onStarted = onStarted
         self.onWillExpire = onWillExpire
         self.onInvalidated = onInvalidated
         let created = WKExtendedRuntimeSession()
@@ -46,6 +62,7 @@ final class WatchExtendedRuntimeKeeper: NSObject, WatchExtendedRuntimeKeeping, W
 
     func stop() {
         intentionalStop = true
+        onStarted = nil
         onWillExpire = nil
         onInvalidated = nil
         if let existing = session {
@@ -58,8 +75,11 @@ final class WatchExtendedRuntimeKeeper: NSObject, WatchExtendedRuntimeKeeping, W
     }
 
     nonisolated func extendedRuntimeSessionDidStart(_ extendedRuntimeSession: WKExtendedRuntimeSession) {
-        Task { @MainActor in
-            Self.log.info("WKExtendedRuntimeSession active (expires \(String(describing: extendedRuntimeSession.expirationDate), privacy: .public))")
+        let expires = extendedRuntimeSession.expirationDate
+        Task { @MainActor [weak self] in
+            guard let self, self.session === extendedRuntimeSession, !self.intentionalStop else { return }
+            Self.log.info("WKExtendedRuntimeSession active (expires \(String(describing: expires), privacy: .public))")
+            self.onStarted?(expires)
         }
     }
 
@@ -341,6 +361,7 @@ final class WatchDuplexController: ObservableObject {
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
     private var keepaliveTask: Task<Void, Never>?
+    private var lastInboundActivityAt: Date = .distantPast
     private var activeClient: CantripWatchClient?
     private var activeModelLabel: String = "Familiar Duplex"
     private var lastClientLocation: CantripWatchLocation?
@@ -589,9 +610,9 @@ final class WatchDuplexController: ObservableObject {
             detail: "route=\(activeRoute.rawValue) aec=\(hardwareAECActive) inputs=\(connectedInputs) audio=\(connectedAudioRoute)"
         )
 
-        // Start a Frontmost WKExtendedRuntimeSession (up to 1 hour) so watchOS does NOT suspend
-        // the app, mic, speaker, or WebSocket after ~30 seconds of dimmed/pendant wear or thinking.
-        startExtendedRuntimeSessionIfNeeded()
+        mode = .live(model: activeModelLabel)
+        assistantState = .listening
+        lastInboundActivityAt = Date()
 
         if let task = connectedTask {
             webSocket = task
@@ -607,8 +628,9 @@ final class WatchDuplexController: ObservableObject {
             startKeepaliveLoop(for: nil)
         }
 
-        mode = .live(model: activeModelLabel)
-        assistantState = .listening
+        // Start a Frontmost WKExtendedRuntimeSession (up to 1 hour) AFTER `mode = .live` and
+        // socket attach so lifecycle telemetry (`started`/`invalidated`) is captured reliably.
+        startExtendedRuntimeSessionIfNeeded()
         Self.log.info("watch Familiar duplex live: route=\(activeRoute.rawValue, privacy: .public) strategy=\(connectedStrategy, privacy: .public) model=\(self.activeModelLabel, privacy: .public) aec=\(self.hardwareAECActive) inputs=\(connectedInputs, privacy: .public)")
 
         Task {
@@ -666,6 +688,17 @@ final class WatchDuplexController: ObservableObject {
             return
         }
         keeper.start(
+            onStarted: { [weak self] expires in
+                guard let self, self.mode.isLive else { return }
+                let detail = expires.map { "expiresIn=\(Int(max(0, $0.timeIntervalSinceNow)))s" } ?? "active"
+                self.audioTransport.sendControlText(
+                    DuplexVoiceControlEvent.audioTelemetryJSON(
+                        event: "runtime_session_started",
+                        strategy: self.audioEngine.currentStrategy.rawValue,
+                        detail: detail
+                    )
+                )
+            },
             onWillExpire: { [weak self] in
                 guard let self, self.mode.isLive else { return }
                 self.audioTransport.sendControlText(
@@ -694,6 +727,9 @@ final class WatchDuplexController: ObservableObject {
     private func startKeepaliveLoop(for task: URLSessionWebSocketTask?) {
         keepaliveTask?.cancel()
         let interval = max(0.02, keepaliveInterval)
+        // Treat a WebSocket with no inbound audio, control frame, or pong across ~2 keepalive
+        // intervals as silently black-holed and force clean reconnect instead of hanging forever.
+        let staleThreshold = max(25.0, interval * 2.2)
         keepaliveTask = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
@@ -701,10 +737,31 @@ final class WatchDuplexController: ObservableObject {
                 let pingJSON = DuplexVoiceControlEvent.pingJSON()
                 self.audioTransport.sendControlText(pingJSON)
                 if let task, self.webSocket === task {
-                    task.sendPing { _ in }
+                    let silentFor = Date().timeIntervalSince(self.lastInboundActivityAt)
+                    if silentFor > staleThreshold {
+                        Self.log.notice("watch duplex socket silent for \(Int(silentFor))s; forcing reconnect")
+                        task.cancel(with: .goingAway, reason: nil)
+                        return
+                    }
+                    task.sendPing { [weak self] error in
+                        Task { @MainActor [weak self] in
+                            guard let self, self.webSocket === task else { return }
+                            if let error {
+                                Self.log.notice("watch duplex ping failed (\(Self.shortError(error), privacy: .public)); forcing reconnect")
+                                task.cancel(with: .goingAway, reason: nil)
+                            } else {
+                                self.lastInboundActivityAt = Date()
+                            }
+                        }
+                    }
                 }
             }
         }
+    }
+
+    func resumeAudioIfInterrupted() {
+        guard mode.isLive, !skipAudioEngineForTests else { return }
+        audioEngine.resumeFromInterruptionIfNeeded()
     }
 
     func toggleMute() {
@@ -847,6 +904,7 @@ final class WatchDuplexController: ObservableObject {
         while !Task.isCancelled {
             do {
                 let message = try await task.receive()
+                lastInboundActivityAt = Date()
                 switch message {
                 case .data(let data):
                     handleIncomingAudio(data)
@@ -896,6 +954,11 @@ final class WatchDuplexController: ObservableObject {
                 return false
             }
 
+            // Refresh watchOS's TN3135 audio-session networking grant before opening a fresh socket.
+            if !skipAudioEngineForTests && audioStarter == nil {
+                await audioEngine.renewNetworkGrant()
+            }
+
             let candidateRequests: [(route: CantripWatchRoute, request: URLRequest)]
             do {
                 if let multiBuilder = requestsBuilder {
@@ -937,6 +1000,7 @@ final class WatchDuplexController: ObservableObject {
             )
             if let task = newTask {
                 webSocket = task
+                lastInboundActivityAt = Date()
                 audioTransport.attach(task, observer: controlMessageSink)
                 audioTransport.sendControlText(reconnectedJSON)
                 startKeepaliveLoop(for: task)

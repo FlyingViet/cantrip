@@ -653,12 +653,14 @@ final class WatchDuplexVoiceTests: XCTestCase {
             var invalidatedHandler: (@MainActor (String) -> Void)?
 
             func start(
+                onStarted: @escaping @MainActor (Date?) -> Void,
                 onWillExpire: @escaping @MainActor () -> Void,
                 onInvalidated: @escaping @MainActor (String) -> Void
             ) {
                 startCount += 1
                 isActive = true
                 invalidatedHandler = onInvalidated
+                onStarted(Date().addingTimeInterval(3_600))
             }
 
             func stop() {
@@ -1340,10 +1342,15 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         private var _events: [String] = []
         private var _startedStrategies: [WatchDuplexAudioEngine.CaptureStrategy] = []
         private var _captureCallback: ((AVAudioPCMBuffer) -> Void)?
+        private var _playbackResetFlags: [Bool] = []
+        private var _onInterruptionBegan: (() -> Void)?
+        private var _onInterruptionEnded: ((Bool) -> Void)?
 
         var onActivateAsync: (() -> WatchAudioRouteSnapshot?)?
         var onSetActive: ((Bool, Int) -> WatchAudioRouteSnapshot?)?
         var onStartGraph: ((WatchDuplexAudioEngine.CaptureStrategy, @escaping (AVAudioPCMBuffer) -> Void) throws -> WatchAudioStartedFormats)?
+        var holdPlaybackCompletions = false
+        private var pendingPlaybackCompletions: [() -> Void] = []
         private var setActiveTrueCalls = 0
 
         var isEngineRunning: Bool {
@@ -1352,6 +1359,10 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
 
         var events: [String] {
             lock.lock(); defer { lock.unlock() }; return _events
+        }
+
+        var playbackResetFlags: [Bool] {
+            lock.lock(); defer { lock.unlock() }; return _playbackResetFlags
         }
 
         var startedStrategies: [WatchDuplexAudioEngine.CaptureStrategy] {
@@ -1373,6 +1384,12 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         ) throws {
             lock.lock()
             _events.append("setCategory:\(mode.rawValue):\(options.rawValue)")
+            lock.unlock()
+        }
+
+        func setPrefersNoInterruptionsFromSystemAlerts(_ prefers: Bool) {
+            lock.lock()
+            _events.append("prefersNoInterruptions:\(prefers)")
             lock.unlock()
         }
 
@@ -1452,7 +1469,16 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         }
 
         func schedulePlayback(buffer: AVAudioPCMBuffer, resetPlayer: Bool, completion: @escaping () -> Void) {
-            completion()
+            lock.lock()
+            _playbackResetFlags.append(resetPlayer)
+            let hold = holdPlaybackCompletions
+            if hold {
+                pendingPlaybackCompletions.append(completion)
+            }
+            lock.unlock()
+            if !hold {
+                completion()
+            }
         }
 
         func flushPlayback(resumeIfRunning: Bool) {}
@@ -1463,9 +1489,33 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
             onInterruptionBegan: @escaping () -> Void,
             onInterruptionEnded: @escaping (Bool) -> Void,
             onMediaReset: @escaping () -> Void
-        ) {}
+        ) {
+            lock.lock()
+            _onInterruptionBegan = onInterruptionBegan
+            _onInterruptionEnded = onInterruptionEnded
+            lock.unlock()
+        }
 
-        func removeObservers() {}
+        func removeObservers() {
+            lock.lock()
+            _onInterruptionBegan = nil
+            _onInterruptionEnded = nil
+            lock.unlock()
+        }
+
+        func simulateInterruptionBegan() {
+            lock.lock()
+            let cb = _onInterruptionBegan
+            lock.unlock()
+            cb?()
+        }
+
+        func simulateInterruptionEnded(shouldResume: Bool) {
+            lock.lock()
+            let cb = _onInterruptionEnded
+            lock.unlock()
+            cb?(shouldResume)
+        }
     }
 
     private static func makeMonoFloatBuffer(sampleRate: Double = 24_000, frames: Int = 480, amplitude: Float) throws -> AVAudioPCMBuffer {
@@ -2137,5 +2187,154 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         XCTAssertEqual(sentName, "Luma")
         XCTAssertEqual(CantripWatchURL.mascotPackTarget(id: "ember-owl", revision: "rev-1", maxDim: 420),
                        "/api/v1/voice/mascots/ember-owl?maxDim=420&revision=rev-1")
+    }
+
+    func testAudioEngineRenewsTN3135NetworkGrantPeriodicallyWithoutRestartingGraph() async throws {
+        let backend = StubWatchAudioBackend()
+        let engine = WatchDuplexAudioEngine(
+            backend: backend,
+            watchdogInterval: 5.0,
+            sessionRenewalInterval: 0.04
+        )
+        let lock = NSLock()
+        var renewedCount = 0
+        let renewed = expectation(description: "TN3135 session_renewed emitted")
+        engine.onTelemetry = { event, _, _ in
+            guard event == "session_renewed" else { return }
+            lock.lock()
+            renewedCount += 1
+            let shouldFulfill = (renewedCount == 1)
+            lock.unlock()
+            if shouldFulfill { renewed.fulfill() }
+        }
+
+        try await engine.start()
+        XCTAssertTrue(backend.events.contains("prefersNoInterruptions:true"))
+        XCTAssertEqual(backend.startedStrategies.count, 1)
+
+        await fulfillment(of: [renewed], timeout: 2.0)
+        try await Task.sleep(for: .milliseconds(70))
+
+        // Renewal must call activateSessionAsync repeatedly while keeping the single live audio graph intact.
+        let activateCalls = backend.events.filter { $0 == "activateAsync" }.count
+        XCTAssertGreaterThanOrEqual(activateCalls, 3, "Periodic TN3135 renewal must call activateAsync repeatedly")
+        XCTAssertEqual(backend.startedStrategies.count, 1, "TN3135 renewal must not tear down or restart AVAudioEngine")
+        XCTAssertTrue(backend.isEngineRunning)
+
+        engine.stop()
+        XCTAssertTrue(backend.events.contains("prefersNoInterruptions:false"))
+        let activateCountAtStop = backend.events.filter { $0 == "activateAsync" }.count
+        try await Task.sleep(for: .milliseconds(90))
+        XCTAssertEqual(
+            backend.events.filter { $0 == "activateAsync" }.count,
+            activateCountAtStop,
+            "TN3135 renewal timer must stop after stop()"
+        )
+    }
+
+    func testAudioEngineRecoversFromNotificationInterruptionWithoutShouldResumeAndAutoProbesDroppedEnded() async throws {
+        // Case 1: Notification interruption ends with shouldResume=false -> still recovers immediately.
+        let backend = StubWatchAudioBackend()
+        let engine = WatchDuplexAudioEngine(
+            backend: backend,
+            watchdogInterval: 5.0,
+            sessionRenewalInterval: 60.0,
+            interruptionProbeDelays: [5.0]
+        )
+        let recovered = expectation(description: "recovers when notification interruption ends with shouldResume=false")
+        let lock = NSLock()
+        var beganEvents = 0
+        engine.onTelemetry = { event, _, detail in
+            lock.lock()
+            if event == "interrupted" && detail == "began" {
+                beganEvents += 1
+            }
+            let done = (event == "recovered" && detail.contains("reason=interruption_ended"))
+            lock.unlock()
+            if done { recovered.fulfill() }
+        }
+
+        try await engine.start()
+        defer { engine.stop() }
+        XCTAssertEqual(backend.startedStrategies.count, 1)
+
+        // Duplicate .began events must deduplicate cleanly.
+        backend.simulateInterruptionBegan()
+        backend.simulateInterruptionBegan()
+        backend.simulateInterruptionEnded(shouldResume: false)
+
+        await fulfillment(of: [recovered], timeout: 2.0)
+        XCTAssertEqual(lock.withLock { beganEvents }, 1)
+        XCTAssertEqual(backend.startedStrategies.count, 2)
+        XCTAssertTrue(backend.isEngineRunning)
+
+        // Case 2: Dropped .ended after a brief notification banner -> interruption probe auto-recovers.
+        let probeBackend = StubWatchAudioBackend()
+        let probeEngine = WatchDuplexAudioEngine(
+            backend: probeBackend,
+            watchdogInterval: 5.0,
+            sessionRenewalInterval: 60.0,
+            interruptionProbeDelays: [0.05]
+        )
+        let probeRecovered = expectation(description: "interruption probe recovers when .ended never arrives")
+        probeEngine.onTelemetry = { event, _, detail in
+            if event == "recovered" && detail.contains("reason=interruption_probe") {
+                probeRecovered.fulfill()
+            }
+        }
+        try await probeEngine.start()
+        defer { probeEngine.stop() }
+
+        probeBackend.simulateInterruptionBegan()
+        await fulfillment(of: [probeRecovered], timeout: 2.0)
+        XCTAssertEqual(probeBackend.startedStrategies.count, 2)
+        XCTAssertTrue(probeBackend.isEngineRunning)
+    }
+
+    func testAudioEngineAllowsDeepPlaybackQueueAndRejectsBriefChimeBargeIn() async throws {
+        let backend = StubWatchAudioBackend()
+        backend.holdPlaybackCompletions = true
+        let engine = WatchDuplexAudioEngine(
+            backend: backend,
+            watchdogInterval: 5.0,
+            sessionRenewalInterval: 60.0
+        )
+        try await engine.start()
+        defer { engine.stop() }
+
+        // Enqueue 40 consecutive 20 ms playback frames (800 ms, 2x the old 20-buffer ceiling) without reset.
+        let pcmFrame = Data(repeating: 0x10, count: DuplexVoiceAudioPacket.defaultPCM16FrameBytes)
+        for _ in 0..<40 {
+            engine.enqueuePlayback(pcm16Data: pcmFrame)
+        }
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(backend.playbackResetFlags.count, 40)
+        XCTAssertTrue(
+            backend.playbackResetFlags.allSatisfy { !$0 },
+            "Multi-sentence playback buffer must not reset player mid-speech at 20–40 frames"
+        )
+
+        // Brief 3-frame (60 ms) ~0.055 RMS chime/bleed must NOT trigger false Watch barge-in,
+        // while sustained 5-frame (100 ms) ~0.20 RMS voice DOES trigger barge-in.
+        let bargeInFired = expectation(description: "sustained voice triggers barge-in")
+        var bargeInCount = 0
+        engine.onBargeIn = {
+            bargeInCount += 1
+            if bargeInCount == 1 { bargeInFired.fulfill() }
+        }
+        engine.isAssistantSpeaking = true
+        let chimeBleed = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.08) // rms ~0.056
+        for _ in 0..<4 {
+            backend.emitMonoBuffer(chimeBleed)
+        }
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(bargeInCount, 0, "Brief chime/speaker bleed must not interrupt Watch speech")
+
+        let userVoice = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.28) // rms ~0.198
+        for _ in 0..<6 {
+            backend.emitMonoBuffer(userVoice)
+        }
+        await fulfillment(of: [bargeInFired], timeout: 2.0)
+        XCTAssertEqual(bargeInCount, 1)
     }
 }
