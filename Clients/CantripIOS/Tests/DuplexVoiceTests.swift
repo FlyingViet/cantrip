@@ -546,4 +546,138 @@ final class DuplexVoiceTests: XCTestCase {
         XCTAssertNil(offStartObj["location"])
         offController.stop()
     }
+
+    func testInterruptionEndedWithoutShouldResumeRecoversAndDeduplicatesBegan() throws {
+        let engine = DuplexAudioEngine()
+        engine.interruptionProbeDelaysForTests = [5.0] // keep auto-probe out of the way of explicit .ended test
+
+        let lock = NSLock()
+        var startCount = 0
+        var captureCallback: ((AVAudioPCMBuffer) -> Void)?
+        var telemetry: [(String, String, String)] = []
+        var interruptionStates: [Bool] = []
+        var recoveredExp: XCTestExpectation?
+
+        engine.testGraphStarter = { _, onCapturedMono in
+            lock.lock()
+            startCount += 1
+            captureCallback = onCapturedMono
+            lock.unlock()
+        }
+        engine.onTelemetry = { event, strategy, detail in
+            lock.lock()
+            telemetry.append((event, strategy, detail))
+            let exp = (event == "recovered") ? recoveredExp : nil
+            if exp != nil { recoveredExp = nil }
+            lock.unlock()
+            exp?.fulfill()
+        }
+        engine.onInterruptionChanged = { interrupted in
+            lock.lock()
+            interruptionStates.append(interrupted)
+            lock.unlock()
+        }
+
+        try engine.start()
+        defer { engine.stop() }
+
+        // 1. Suspended-app wake `.began` is ignored and never freezes a live session.
+        engine.handleInterruptionEvent(began: true, reasonRaw: 1, wasSuspended: true)
+        XCTAssertFalse(engine.isAudioInterrupted)
+
+        // 2. Duplicate `.began` burst (e.g. CarPlay 3x burst) deduplicates cleanly.
+        engine.handleInterruptionEvent(began: true, reasonRaw: 0, wasSuspended: false)
+        engine.handleInterruptionEvent(began: true, reasonRaw: 0, wasSuspended: false)
+        engine.handleInterruptionEvent(began: true, reasonRaw: 0, wasSuspended: false)
+        XCTAssertTrue(engine.isAudioInterrupted)
+
+        lock.lock()
+        let beganEvents = telemetry.filter { $0.0 == "interrupted" && $0.2.hasPrefix("began ") }
+        let statesAfterBegan = interruptionStates
+        lock.unlock()
+        XCTAssertEqual(beganEvents.count, 1, "Duplicate .began notifications should be deduplicated")
+        XCTAssertEqual(statesAfterBegan, [true])
+
+        // 3. `.ended` WITHOUT `.shouldResume` still recovers the live duplex engine immediately.
+        let exp = expectation(description: "Engine recovers on interruption ended even with shouldResume=false")
+        lock.lock(); recoveredExp = exp; lock.unlock()
+        engine.handleInterruptionEvent(began: false, shouldResume: false)
+        wait(for: [exp], timeout: 2.0)
+
+        XCTAssertFalse(engine.isAudioInterrupted)
+        lock.lock()
+        let startsAfterRecover = startCount
+        let statesAfterEnd = interruptionStates
+        let cb = captureCallback
+        lock.unlock()
+        XCTAssertGreaterThanOrEqual(startsAfterRecover, 2)
+        XCTAssertEqual(statesAfterEnd, [true, false])
+        XCTAssertNotNil(cb)
+    }
+
+    func testDroppedInterruptionEndedAutoRecoversInForegroundAndEscalatesWithoutAudio() throws {
+        let engine = DuplexAudioEngine()
+        engine.interruptionProbeDelaysForTests = [0.05]
+        engine.foregroundCheckForTests = { true }
+
+        let lock = NSLock()
+        var strategiesStarted: [DuplexAudioEngine.CaptureStrategy] = []
+        var autoResumedDetail: String?
+        let autoResumedExp = expectation(description: "Foreground auto-resume probe recovers and escalates")
+
+        engine.testGraphStarter = { strategy, _ in
+            lock.lock()
+            strategiesStarted.append(strategy)
+            lock.unlock()
+        }
+        engine.onTelemetry = { event, _, detail in
+            guard event == "interruption_auto_resumed" else { return }
+            lock.lock()
+            autoResumedDetail = detail
+            lock.unlock()
+            autoResumedExp.fulfill()
+        }
+
+        try engine.start()
+        defer { engine.stop() }
+        XCTAssertEqual(engine.currentStrategy, .sinkVoiceProcessing)
+
+        // Simulate CarAudio interruption hitting before any non-zero audio arrived, with no `.ended` ever sent.
+        engine.handleInterruptionEvent(began: true, reasonRaw: 0, wasSuspended: false)
+        wait(for: [autoResumedExp], timeout: 2.0)
+
+        XCTAssertFalse(engine.isAudioInterrupted)
+        XCTAssertEqual(engine.currentStrategy, .tapVoiceProcessing, "Should escalate past sink+vpio when interrupted before any audio")
+        lock.lock()
+        let started = strategiesStarted
+        let detail = autoResumedDetail ?? ""
+        lock.unlock()
+        XCTAssertEqual(started, [.sinkVoiceProcessing, .tapVoiceProcessing])
+        XCTAssertTrue(detail.contains("escalated=true"), "Expected escalated=true telemetry, got: \(detail)")
+    }
+
+    @MainActor
+    func testControllerSurfacesAudioInterruptionAndTapMicResumesInsteadOfMuting() async throws {
+        let engine = DuplexAudioEngine()
+        engine.interruptionProbeDelaysForTests = [10.0]
+        engine.testGraphStarter = { _, _ in }
+
+        let controller = DuplexVoiceController(audioEngine: engine)
+        controller.skipAudioEngineForTests = true
+        controller.handleControlEvent(.sessionReady(sessionID: "s-int", model: "cantrip-voice", sampleRate: 24_000, epoch: 0))
+        try engine.start()
+        defer { controller.stop() }
+
+        engine.handleInterruptionEvent(began: true, reasonRaw: 0, wasSuspended: false)
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertTrue(controller.isAudioInterrupted)
+        XCTAssertFalse(controller.isMuted)
+
+        // Tapping mic while interrupted resumes listening instead of flipping muted=true.
+        controller.toggleMute()
+        try await Task.sleep(for: .milliseconds(120))
+        XCTAssertFalse(controller.isAudioInterrupted)
+        XCTAssertFalse(controller.isMuted)
+        XCTAssertFalse(engine.isAudioInterrupted)
+    }
 }

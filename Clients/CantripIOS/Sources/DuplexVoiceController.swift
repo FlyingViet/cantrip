@@ -50,6 +50,7 @@ final class DuplexVoiceController: ObservableObject {
     @Published private(set) var playbackLevel: Float = 0
     @Published private(set) var capturedFrameCount: Int = 0
     @Published private(set) var isMuted: Bool = false
+    @Published private(set) var isAudioInterrupted: Bool = false
     @Published private(set) var hardwareAECActive: Bool = false
     @Published private(set) var bargeInCount: Int = 0
     @Published private(set) var statusSnapshot: CantripDuplexVoiceStatus?
@@ -186,6 +187,16 @@ final class DuplexVoiceController: ObservableObject {
         audioEngine.onRouteChanged = { [weak self] aecActive in
             Task { @MainActor [weak self] in
                 self?.hardwareAECActive = aecActive
+            }
+        }
+        audioEngine.onInterruptionChanged = { [weak self] interrupted in
+            Task { @MainActor [weak self] in
+                guard let self, self.mode.isLiveDuplex else { return }
+                self.isAudioInterrupted = interrupted
+                if interrupted {
+                    self.micLevel = 0
+                    self.playbackLevel = 0
+                }
             }
         }
         audioEngine.onTelemetry = { event, strategy, detail in
@@ -355,10 +366,19 @@ final class DuplexVoiceController: ObservableObject {
     }
 
     func toggleMute() {
+        if isAudioInterrupted {
+            resumeFromInterruption()
+            return
+        }
         isMuted.toggle()
         audioEngine.isMuted = isMuted
         if isMuted { micLevel = 0 }
         sendControl(DuplexVoiceControlEvent.audioMuteJSON(isMuted))
+    }
+
+    func resumeFromInterruption() {
+        guard mode.isLiveDuplex else { return }
+        audioEngine.resumeFromInterruption()
     }
 
     /// Manual tap-to-interrupt or automatic AEC barge-in: cuts playback immediately and advances epoch.
@@ -403,6 +423,7 @@ final class DuplexVoiceController: ObservableObject {
         playbackLevel = 0
         capturedFrameCount = 0
         isMuted = false
+        isAudioInterrupted = false
         assistantState = .listening
         activeDelegation = nil
         if !notifyFallback {

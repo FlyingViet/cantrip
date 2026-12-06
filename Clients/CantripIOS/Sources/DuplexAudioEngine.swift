@@ -1,5 +1,8 @@
 import AVFoundation
 import Foundation
+#if os(iOS)
+import UIKit
+#endif
 
 // Full-duplex hardware-AEC audio engine shared by Cantrip iOS and Familiar.
 // Uses DuplexBargeInDetector and DuplexPCMHelper from Shared/DuplexVoiceCore.swift.
@@ -41,17 +44,23 @@ final class DuplexAudioEngine {
     let frameBytes: Int = DuplexVoiceAudioPacket.defaultPCM16FrameBytes
     private static let maxQueuedPlaybackBuffers = 60 // ~1.2 s ceiling for cellular/Tailscale jitter
     private static let watchdogInterval: TimeInterval = 1.8
-    private static let recoveryDelays: [TimeInterval] = [0.0, 0.15, 0.4, 1.0]
+    private static let recoveryDelays: [TimeInterval] = [0.15, 0.35, 0.75, 1.5]
+    private static let interruptionProbeDelays: [TimeInterval] = [2.0, 4.0, 8.0]
 
     var onCapturedFrame: ((Data, Float) -> Void)?
     var onPlaybackLevel: ((Float) -> Void)?
     var onBargeIn: (() -> Void)?
     var onRouteChanged: ((Bool) -> Void)?
+    var onInterruptionChanged: ((Bool) -> Void)?
     var onTelemetry: ((String, String, String) -> Void)?
     var onCaptureFailed: ((String) -> Void)?
     /// Optional test seam replacing hardware AVAudioSession/AVAudioEngine setup while exercising
     /// the real start/stop mute lifecycle, capture pipeline, silence watchdog, and telemetry.
     var testGraphStarter: ((CaptureStrategy, @escaping (AVAudioPCMBuffer) -> Void) throws -> Void)?
+    /// Overrideable in tests to verify foreground auto-recovery from dropped `.ended` interruptions quickly.
+    var interruptionProbeDelaysForTests: [TimeInterval]?
+    /// Overrideable in tests to control whether foreground interruption auto-recovery is permitted.
+    var foregroundCheckForTests: (() -> Bool)?
 
     private let audioQueue = DispatchQueue(label: "com.cantrip.duplex-audio", qos: .userInteractive)
     private let pcmResampler: DuplexPCMResampler
@@ -65,10 +74,13 @@ final class DuplexAudioEngine {
     private var queuedPlaybackBuffers = 0
     private var watchdogWorkItem: DispatchWorkItem?
     private var recoveryWorkItem: DispatchWorkItem?
+    private var interruptionProbeWorkItem: DispatchWorkItem?
     private var engineGeneration: Int = 0
     private var activeStrategy: CaptureStrategy = .sinkVoiceProcessing
     private var buffersInCurrentSegment: Int = 0
     private var convertDropsInCurrentSegment: Int = 0
+    private var consecutiveRecoveriesWithoutAudio: Int = 0
+    private var isReconfiguring = false
     private var reportedFirstFrame = false
     private var reportedHealthInSegment = false
 
@@ -113,6 +125,10 @@ final class DuplexAudioEngine {
         audioQueue.sync { activeStrategy }
     }
 
+    var isAudioInterrupted: Bool {
+        audioQueue.sync { _isInterrupted }
+    }
+
     func start() throws {
         stateLock.lock()
         guard !_isRunning else { stateLock.unlock(); return }
@@ -125,6 +141,7 @@ final class DuplexAudioEngine {
         var startError: Error?
         audioQueue.sync {
             self.activeStrategy = .sinkVoiceProcessing
+            self.consecutiveRecoveriesWithoutAudio = 0
             self.reportedFirstFrame = false
             do {
                 try self.startWithFallbackChain(startingAt: .sinkVoiceProcessing)
@@ -135,6 +152,19 @@ final class DuplexAudioEngine {
         if let startError {
             stop()
             throw startError
+        }
+    }
+
+    /// Manually resumes audio capture after an interruption (e.g., tapping the mic or returning to foreground).
+    func resumeFromInterruption() {
+        audioQueue.async { [weak self] in
+            guard let self, self.isRunning, self._isInterrupted else { return }
+            self.interruptionProbeWorkItem?.cancel()
+            self.interruptionProbeWorkItem = nil
+            self._isInterrupted = false
+            self.onInterruptionChanged?(false)
+            self.onTelemetry?("interruption_manual_resume", self.activeStrategy.rawValue, "route=\(self.currentRouteSummary())")
+            self.scheduleRecovery(reason: "manual_resume", attempt: 0, resetSession: false, immediate: true)
         }
     }
 
@@ -196,6 +226,10 @@ final class DuplexAudioEngine {
             self.watchdogWorkItem = nil
             self.recoveryWorkItem?.cancel()
             self.recoveryWorkItem = nil
+            self.interruptionProbeWorkItem?.cancel()
+            self.interruptionProbeWorkItem = nil
+            self.consecutiveRecoveriesWithoutAudio = 0
+            self.isReconfiguring = false
             self.engineGeneration += 1
             self.removeObservers()
             self.teardownEngine()
@@ -234,6 +268,11 @@ final class DuplexAudioEngine {
     }
 
     private func configureAndStartEngine(strategy: CaptureStrategy, resetSession: Bool) throws {
+        // Detach observers BEFORE tearing down the engine or touching AVAudioSession so our own
+        // category/active transitions never trigger self-inflicted recovery loops.
+        isReconfiguring = true
+        defer { isReconfiguring = false }
+        removeObservers()
         teardownEngine()
         engineGeneration += 1
         let generation = engineGeneration
@@ -256,8 +295,9 @@ final class DuplexAudioEngine {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         if resetSession || !strategy.wantsVoiceProcessing {
-            // Deactivating briefly clears wedged VPIO / CarAudio all-zero capture states on iOS.
-            try? session.setActive(false, options: .notifyOthersOnDeactivation)
+            // Deactivate WITHOUT `.notifyOthersOnDeactivation`: notifying other apps mid-call
+            // causes CarPlay / music apps to immediately reclaim the audio session and interrupt us.
+            try? session.setActive(false, options: [])
         }
         if strategy == .tapSpokenAudio {
             try session.setCategory(
@@ -413,13 +453,18 @@ final class DuplexAudioEngine {
     private func installObservers() {
         removeObservers()
         let nc = NotificationCenter.default
+        let observedGeneration = engineGeneration
         if let engine {
             configChangeObserver = nc.addObserver(
                 forName: .AVAudioEngineConfigurationChange,
                 object: engine,
                 queue: nil
             ) { [weak self] _ in
-                self?.scheduleRecovery(reason: "config_change", attempt: 0)
+                self?.audioQueue.async { [weak self] in
+                    guard let self, self.isRunning, !self._isInterrupted,
+                          !self.isReconfiguring, self.engineGeneration == observedGeneration else { return }
+                    self.scheduleRecovery(reason: "config_change", attempt: 0, resetSession: false)
+                }
             }
         }
         #if os(iOS)
@@ -434,12 +479,19 @@ final class DuplexAudioEngine {
             let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
             let needsRebuild = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override
             if needsRebuild {
-                self.scheduleRecovery(reason: "route_\(reason.rawValue)", attempt: 0)
-            } else if reason == .categoryChange || reason == .routeConfigurationChange {
                 self.audioQueue.async { [weak self] in
-                    guard let self, self.isRunning, !self._isInterrupted else { return }
+                    guard let self, self.isRunning, !self._isInterrupted,
+                          !self.isReconfiguring, self.engineGeneration == observedGeneration else { return }
+                    self.scheduleRecovery(reason: "route_\(reason.rawValue)", attempt: 0, resetSession: false)
+                }
+            } else if reason == .categoryChange || reason == .routeConfigurationChange {
+                // Allow brief route transitions (e.g., CarPlay/HFP negotiation) to settle before
+                // deciding whether the engine actually stopped.
+                self.audioQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                    guard let self, self.isRunning, !self._isInterrupted,
+                          !self.isReconfiguring, self.engineGeneration == observedGeneration else { return }
                     if self.engine?.isRunning != true {
-                        self.scheduleRecovery(reason: "route_stopped_\(reason.rawValue)", attempt: 0)
+                        self.scheduleRecovery(reason: "route_stopped_\(reason.rawValue)", attempt: 0, resetSession: false)
                     }
                 }
             }
@@ -456,7 +508,7 @@ final class DuplexAudioEngine {
             object: session,
             queue: nil
         ) { [weak self] _ in
-            self?.scheduleRecovery(reason: "media_reset", attempt: 0)
+            self?.scheduleRecovery(reason: "media_reset", attempt: 0, resetSession: true)
         }
         #endif
     }
@@ -475,7 +527,12 @@ final class DuplexAudioEngine {
         #endif
     }
 
-    private func scheduleRecovery(reason: String, attempt: Int) {
+    private func scheduleRecovery(
+        reason: String,
+        attempt: Int,
+        resetSession: Bool = false,
+        immediate: Bool = false
+    ) {
         audioQueue.async { [weak self] in
             guard let self, self.isRunning, !self._isInterrupted else { return }
             guard attempt < Self.recoveryDelays.count else {
@@ -484,16 +541,33 @@ final class DuplexAudioEngine {
                 return
             }
             self.recoveryWorkItem?.cancel()
-            let delay = Self.recoveryDelays[attempt]
+            let delay = immediate ? 0.0 : Self.recoveryDelays[attempt]
             let item = DispatchWorkItem { [weak self] in
                 guard let self, self.isRunning, !self._isInterrupted else { return }
+                let hadAudio = self.silenceWatchdog.nonZeroFrames > 0
+                if !hadAudio {
+                    self.consecutiveRecoveriesWithoutAudio += 1
+                } else {
+                    self.consecutiveRecoveriesWithoutAudio = 0
+                }
+                let shouldEscalate = !hadAudio && self.consecutiveRecoveriesWithoutAudio >= 2
+                let targetStrategy: CaptureStrategy
+                let shouldResetSession: Bool
+                if shouldEscalate, let next = self.activeStrategy.nextFallback {
+                    targetStrategy = next
+                    shouldResetSession = true
+                    self.consecutiveRecoveriesWithoutAudio = 0
+                } else {
+                    targetStrategy = self.activeStrategy
+                    shouldResetSession = resetSession || attempt > 0
+                }
                 do {
-                    try self.startWithFallbackChain(startingAt: self.activeStrategy, resetSession: true)
-                    self.onTelemetry?("recovered", self.activeStrategy.rawValue, "reason=\(reason) attempt=\(attempt)")
+                    try self.startWithFallbackChain(startingAt: targetStrategy, resetSession: shouldResetSession)
+                    self.onTelemetry?("recovered", self.activeStrategy.rawValue, "reason=\(reason) attempt=\(attempt) escalated=\(shouldEscalate)")
                     self.onRouteChanged?(self.hardwareAECEnabled)
                 } catch {
-                    self.onTelemetry?("recovery_retry", self.activeStrategy.rawValue, "reason=\(reason) attempt=\(attempt) err=\(error.localizedDescription)")
-                    self.scheduleRecovery(reason: reason, attempt: attempt + 1)
+                    self.onTelemetry?("recovery_retry", targetStrategy.rawValue, "reason=\(reason) attempt=\(attempt) err=\(error.localizedDescription)")
+                    self.scheduleRecovery(reason: reason, attempt: attempt + 1, resetSession: true)
                 }
             }
             self.recoveryWorkItem = item
@@ -510,28 +584,153 @@ final class DuplexAudioEngine {
         guard isRunning,
               let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
               let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else { return }
+        let reasonRaw = notification.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+        let wasSuspended = (notification.userInfo?[AVAudioSessionInterruptionWasSuspendedKey] as? Bool) ?? false
+        let optsRaw = (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
+        let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume)
+        handleInterruptionEvent(
+            began: type == .began,
+            reasonRaw: reasonRaw,
+            wasSuspended: wasSuspended,
+            shouldResume: shouldResume
+        )
+    }
+    #endif
+
+    /// Exposed internally for unit testing interruption handling, deduplication, and foreground auto-recovery.
+    func handleInterruptionEvent(
+        began: Bool,
+        reasonRaw: UInt? = nil,
+        wasSuspended: Bool = false,
+        shouldResume: Bool = false
+    ) {
+        guard isRunning else { return }
         audioQueue.async { [weak self] in
             guard let self, self.isRunning else { return }
-            switch type {
-            case .began:
+            if began {
+                #if os(iOS)
+                let appSuspendedReason = AVAudioSession.InterruptionReason.appWasSuspended.rawValue
+                #else
+                let appSuspendedReason: UInt = 1
+                #endif
+                if wasSuspended || reasonRaw == appSuspendedReason {
+                    self.onTelemetry?(
+                        "interrupted",
+                        self.activeStrategy.rawValue,
+                        "began_ignored_suspended reason=\(reasonRaw.map(String.init) ?? "-") route=\(self.currentRouteSummary())"
+                    )
+                    return
+                }
+                // Deduplicate bursty iOS/CarPlay `.began` notifications while already interrupted.
+                guard !self._isInterrupted else { return }
                 self._isInterrupted = true
                 self.watchdogWorkItem?.cancel()
                 self.recoveryWorkItem?.cancel()
                 self.playerNode?.pause()
                 self.engine?.pause()
-                self.onTelemetry?("interrupted", self.activeStrategy.rawValue, "began")
-            case .ended:
+                self.onInterruptionChanged?(true)
+                self.onTelemetry?(
+                    "interrupted",
+                    self.activeStrategy.rawValue,
+                    "began reason=\(reasonRaw.map(String.init) ?? "-") route=\(self.currentRouteSummary())"
+                )
+                self.scheduleInterruptionAutoResumeProbe(generation: self.engineGeneration, attempt: 0)
+            } else {
+                self.interruptionProbeWorkItem?.cancel()
+                self.interruptionProbeWorkItem = nil
+                let wasInterrupted = self._isInterrupted
                 self._isInterrupted = false
-                let optsRaw = (notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt) ?? 0
-                if AVAudioSession.InterruptionOptions(rawValue: optsRaw).contains(.shouldResume) {
-                    self.scheduleRecovery(reason: "interruption_ended", attempt: 0)
+                if wasInterrupted {
+                    self.onInterruptionChanged?(false)
                 }
-            @unknown default:
-                break
+                self.onTelemetry?(
+                    "interrupted",
+                    self.activeStrategy.rawValue,
+                    "ended shouldResume=\(shouldResume) route=\(self.currentRouteSummary())"
+                )
+                // Always recover an active live duplex call when an interruption ends — iOS and
+                // CarPlay routinely omit `.shouldResume` after brief nav/Siri/route chimes.
+                self.scheduleRecovery(reason: "interruption_ended", attempt: 0, resetSession: false, immediate: true)
             }
         }
     }
-    #endif
+
+    private func scheduleInterruptionAutoResumeProbe(generation: Int, attempt: Int) {
+        let delays = interruptionProbeDelaysForTests ?? Self.interruptionProbeDelays
+        guard attempt < delays.count else { return }
+        interruptionProbeWorkItem?.cancel()
+        let item = DispatchWorkItem { [weak self] in
+            guard let self, self.isRunning, self._isInterrupted, self.engineGeneration == generation else { return }
+            self.checkForegroundActive { [weak self] isForeground in
+                guard let self else { return }
+                self.audioQueue.async { [weak self] in
+                    guard let self, self.isRunning, self._isInterrupted, self.engineGeneration == generation else { return }
+                    guard isForeground else {
+                        self.scheduleInterruptionAutoResumeProbe(generation: generation, attempt: attempt + 1)
+                        return
+                    }
+                    #if os(iOS)
+                    if self.testGraphStarter == nil {
+                        do {
+                            try AVAudioSession.sharedInstance().setActive(true, options: [])
+                        } catch {
+                            // Genuine phone call or Siri still holds priority; wait and probe again.
+                            self.onTelemetry?(
+                                "interruption_probe_busy",
+                                self.activeStrategy.rawValue,
+                                "attempt=\(attempt) err=\(error.localizedDescription)"
+                            )
+                            self.scheduleInterruptionAutoResumeProbe(generation: generation, attempt: attempt + 1)
+                            return
+                        }
+                    }
+                    #endif
+                    self.interruptionProbeWorkItem = nil
+                    self._isInterrupted = false
+                    self.onInterruptionChanged?(false)
+                    // If the interruption hit before we received any live audio (e.g. CarAudio VPIO lock),
+                    // escalate to the next capture strategy so we don't repeat the same failure.
+                    let previousStrategy = self.activeStrategy
+                    let hadAudio = self.silenceWatchdog.nonZeroFrames > 0
+                    let targetStrategy = (!hadAudio ? previousStrategy.nextFallback : nil) ?? previousStrategy
+                    let escalated = targetStrategy != previousStrategy
+                    do {
+                        try self.startWithFallbackChain(startingAt: targetStrategy, resetSession: escalated)
+                        self.onTelemetry?(
+                            "interruption_auto_resumed",
+                            self.activeStrategy.rawValue,
+                            "attempt=\(attempt) escalated=\(escalated) route=\(self.currentRouteSummary())"
+                        )
+                        self.onRouteChanged?(self.hardwareAECEnabled)
+                    } catch {
+                        self._isInterrupted = true
+                        self.onInterruptionChanged?(true)
+                        self.scheduleInterruptionAutoResumeProbe(generation: generation, attempt: attempt + 1)
+                    }
+                }
+            }
+        }
+        interruptionProbeWorkItem = item
+        audioQueue.asyncAfter(deadline: .now() + delays[attempt], execute: item)
+    }
+
+    private func checkForegroundActive(_ completion: @escaping (Bool) -> Void) {
+        if let custom = foregroundCheckForTests {
+            completion(custom())
+            return
+        }
+        if testGraphStarter != nil {
+            completion(true)
+            return
+        }
+        #if os(iOS)
+        DispatchQueue.main.async {
+            completion(UIApplication.shared.applicationState == .active)
+        }
+        #else
+        completion(true)
+        #endif
+    }
 
     private func enqueueCapturedMono(_ mono: AVAudioPCMBuffer, generation: Int) {
         audioQueue.async { [weak self] in
@@ -558,6 +757,7 @@ final class DuplexAudioEngine {
                     )
                 }
                 if self.silenceWatchdog.nonZeroFrames == 1 {
+                    self.consecutiveRecoveriesWithoutAudio = 0
                     self.watchdogWorkItem?.cancel()
                 }
                 if !self.reportedHealthInSegment, self.silenceWatchdog.emittedFrames >= 150 {

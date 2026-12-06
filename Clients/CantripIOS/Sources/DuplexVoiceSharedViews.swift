@@ -84,8 +84,10 @@ struct DuplexVoiceDelegationBanner: View {
 struct DuplexVoiceLiveSurface: View {
     @ObservedObject var duplex: DuplexVoiceController
     let onClose: () -> Void
+    @Environment(\.scenePhase) private var scenePhase
 
     private var statusText: String {
+        if duplex.isAudioInterrupted { return "Audio interrupted — tap mic to resume" }
         if duplex.isMuted { return "Muted — tap mic to resume" }
         switch duplex.assistantState {
         case .speaking: return "Speaking — talk anytime to interrupt"
@@ -101,6 +103,7 @@ struct DuplexVoiceLiveSurface: View {
     }
 
     private var levelColor: Color {
+        if duplex.isAudioInterrupted { return .orange }
         if duplex.isMuted { return .gray }
         switch duplex.assistantState {
         case .speaking: return .green
@@ -147,6 +150,11 @@ struct DuplexVoiceLiveSurface: View {
                 replyPanel
             } controls: {
                 liveControls
+            }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active, duplex.mode.isLiveDuplex, duplex.isAudioInterrupted {
+                duplex.resumeFromInterruption()
             }
         }
     }
@@ -197,13 +205,22 @@ struct DuplexVoiceLiveSurface: View {
             Button {
                 duplex.toggleMute()
             } label: {
-                Image(systemName: duplex.isMuted ? "mic.slash.fill" : "mic.fill")
+                Image(systemName: duplex.isMuted && !duplex.isAudioInterrupted ? "mic.slash.fill" : "mic.fill")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(duplex.isMuted ? .white : .black)
+                    .foregroundStyle((duplex.isMuted || duplex.isAudioInterrupted) ? .white : .black)
                     .frame(width: 60, height: 60)
-                    .background(duplex.isMuted ? Color.red.opacity(0.85) : Color.white, in: Circle())
+                    .background(
+                        duplex.isAudioInterrupted
+                            ? Color.orange
+                            : (duplex.isMuted ? Color.red.opacity(0.85) : Color.white),
+                        in: Circle()
+                    )
             }
-            .accessibilityLabel(duplex.isMuted ? "Unmute microphone" : "Mute microphone")
+            .accessibilityLabel(
+                duplex.isAudioInterrupted
+                    ? "Resume listening"
+                    : (duplex.isMuted ? "Unmute microphone" : "Mute microphone")
+            )
             .accessibilityIdentifier("duplex.mute")
 
             Button {
