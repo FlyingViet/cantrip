@@ -1319,6 +1319,114 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         XCTAssertNil(model.activeMascotSummary, "Built-in plush outfit must not be overridden by .lumaSummary fallback")
         XCTAssertEqual(model.mascotName, "Perry")
     }
+
+    @MainActor
+    func testSubsequentWeatherSurfacePushReexpandsCardAfterCollapseWithoutPollReopening() async throws {
+        func makeWeatherJSON(id: String, place: String, temp: Int, updatedAt: String) -> String {
+            """
+            {"version":1,"id":"\(id)","kind":"weather","title":"\(place)","priority":60,"status":"active","updatedAt":"\(updatedAt)","blocks":[{"type":"weather","weather":{"place":"\(place)","unit":"F","isDay":true,"conditionCode":0,"currentTemp":\(temp),"condition":"Clear","symbol":"sun.max.fill","high":\(temp),"low":40,"hourly":[],"daily":[],"attribution":"Weather data by Open-Meteo.com"}}]}
+            """
+        }
+
+        let initialJSON = makeWeatherJSON(id: "weather-portland", place: "Portland, OR", temp: 56, updatedAt: "2026-12-06T22:08:13.000Z")
+        var polledSurfaceJSON = initialJSON
+        let mac = StubMac { request, _ in
+            if request.url?.path == "/api/v1/voice/surfaces" {
+                let body = #"{"version":1,"pendingInputCount":0,"surfaces":["# + polledSurfaceJSON + #"]}"#
+                return (200, Data(body.utf8))
+            }
+            return (200, Data(#"{"ok":true}"#.utf8))
+        }
+        let testConfig = CantripWatchConfiguration(
+            deviceID: deviceID,
+            tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+            internet: nil,
+            serverName: "Mac"
+        )
+        let savedConfig = WatchSettings.configuration
+        WatchSettings.save(testConfig)
+        defer {
+            if let savedConfig { WatchSettings.save(savedConfig) } else { WatchSettings.clear() }
+        }
+        let client = CantripWatchClient(
+            configuration: testConfig,
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { try mac.answer($0) }
+        )
+
+        let model = WatchVoiceModel()
+        model.setClientForTests(client)
+        model.duplex.skipAudioEngineForTests = true
+        model.duplex.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "Copilot · haiku-5.5")
+        }
+        model.duplex.requestBuilder = {
+            URLRequest(url: URL(string: "wss://mac.example.test/api/v1/voice/duplex")!)
+        }
+        model.duplex.socketConnector = { _, _ in nil }
+        model.duplex.telemetryReporter = { _, _, _, _ in }
+
+        let started = await model.duplex.start(client: client) { reason in
+            XCTFail("Unexpected fallback: \(reason)")
+        }
+        XCTAssertTrue(started)
+        XCTAssertTrue(model.isDuplexLive)
+        XCTAssertFalse(model.isCardModeExpanded)
+
+        // 1. First weather ask pushes weather-portland -> expands card mode.
+        let event1 = try XCTUnwrap(DuplexVoiceControlEvent.parse(#"{"type":"watch.surface","surface":\#(initialJSON)}"#))
+        model.duplex.handleControlEvent(event1)
+        XCTAssertTrue(model.isCardModeExpanded)
+        XCTAssertEqual(model.faceDisplayState(isLuminanceReduced: false), .activeSurface)
+        XCTAssertEqual(model.surfacePresentationToken, 1)
+
+        // 2. User taps back to mascot -> collapses card mode while surface stays cached.
+        model.isCardModeExpanded = false
+        XCTAssertEqual(model.faceDisplayState(isLuminanceReduced: false), .activeVoice)
+
+        // 3. Background 5s poll returns the SAME unchanged surface -> must NOT re-open card mode.
+        let pollsBeforeUnchanged = mac.requests.count
+        await model.syncSurfaces()
+        XCTAssertEqual(mac.requests.count, pollsBeforeUnchanged + 1)
+        XCTAssertFalse(model.isCardModeExpanded, "Unchanged background poll must not pop dismissed card back open")
+
+        // 4. Subsequent weather ask pushes the same surface ID again over WebSocket -> MUST re-expand!
+        let secondJSON = makeWeatherJSON(id: "weather-portland", place: "Portland, OR", temp: 56, updatedAt: "2026-12-06T22:08:40.000Z")
+        let event2 = try XCTUnwrap(DuplexVoiceControlEvent.parse(#"{"type":"watch.surface","surface":\#(secondJSON)}"#))
+        model.duplex.handleControlEvent(event2)
+        XCTAssertTrue(model.isCardModeExpanded, "Repeat live weather push with same surface ID must re-expand card mode")
+        XCTAssertEqual(model.faceDisplayState(isLuminanceReduced: false), .activeSurface)
+        XCTAssertEqual(model.surfacePresentationToken, 2)
+
+        // 5. Collapse again; if a WebSocket push is missed, a newer updatedAt on poll still re-expands while live.
+        model.isCardModeExpanded = false
+        polledSurfaceJSON = makeWeatherJSON(id: "weather-portland", place: "Portland, OR", temp: 57, updatedAt: "2026-12-06T22:09:10.000Z")
+        let pollsBeforeFresh = mac.requests.count
+        await model.syncSurfaces()
+        XCTAssertEqual(mac.requests.count, pollsBeforeFresh + 1)
+        XCTAssertTrue(model.isCardModeExpanded, "Freshly republished updatedAt on sync must re-expand during active voice")
+        XCTAssertEqual(model.surfacePresentationToken, 3)
+
+        // 6. Switching to another city and asking for Portland again sorts Portland back on top.
+        let denverJSON = makeWeatherJSON(id: "weather-denver", place: "Denver, CO", temp: 53, updatedAt: "2026-12-06T22:09:20.000Z")
+        let eventDenver = try XCTUnwrap(DuplexVoiceControlEvent.parse(#"{"type":"watch.surface","surface":\#(denverJSON)}"#))
+        model.duplex.handleControlEvent(eventDenver)
+        XCTAssertEqual(model.surfaces.first?.id, "weather-denver")
+
+        let thirdPortlandJSON = makeWeatherJSON(id: "weather-portland", place: "Portland, OR", temp: 56, updatedAt: "2026-12-06T22:09:30.000Z")
+        let eventPortland3 = try XCTUnwrap(DuplexVoiceControlEvent.parse(#"{"type":"watch.surface","surface":\#(thirdPortlandJSON)}"#))
+        model.duplex.handleControlEvent(eventPortland3)
+        XCTAssertEqual(model.surfaces.first?.id, "weather-portland")
+
+        // 7. When idle, background sync of a non-approval weather card must stay collapsed on the mascot face.
+        model.stopDuplex()
+        model.isCardModeExpanded = false
+        polledSurfaceJSON = makeWeatherJSON(id: "weather-seattle", place: "Seattle, WA", temp: 50, updatedAt: "2026-12-06T22:10:00.000Z")
+        let pollsBeforeIdle = mac.requests.count
+        await model.syncSurfaces()
+        XCTAssertEqual(mac.requests.count, pollsBeforeIdle + 1)
+        XCTAssertFalse(model.isCardModeExpanded, "Idle Watch must not auto-expand non-approval surfaces on poll")
+    }
 }
 
 final class WatchDuplexAudioEngineTests: XCTestCase {

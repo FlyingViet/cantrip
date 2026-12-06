@@ -73,6 +73,8 @@ final class WatchVoiceModel: ObservableObject {
     @Published private(set) var busySurfaceIDs: Set<String> = []
     @Published private(set) var surfaceFeedback: String?
     @Published private(set) var isCelebrating = false
+    /// Incremented whenever a surface is newly presented or re-pushed so WatchActiveFaceView scrolls to it.
+    @Published private(set) var surfacePresentationToken: Int = 0
     /// When true, Watch Face Mode displays Active Card / Voice mode even while idle so pinned/arrived
     /// surfaces remain visible until dismissed or returned to the clock.
     @Published var isCardModeExpanded = false
@@ -182,6 +184,7 @@ final class WatchVoiceModel: ObservableObject {
     private var isActive = false
     private var duplexCancellables: Set<AnyCancellable> = []
     private var knownApprovalIDs: Set<String> = []
+    private var presentedTurnSurfaceKeys: Set<String> = []
     #if DEBUG
     private var qaStarted = false
     #endif
@@ -287,7 +290,7 @@ final class WatchVoiceModel: ObservableObject {
 
     private func observeDuplex() {
         duplex.onSurfaceUpsert = { [weak self] surface in
-            self?.upsertSurface(surface, notifyIfNewApproval: true)
+            self?.upsertSurface(surface, notifyIfNewApproval: true, origin: .livePush)
         }
         duplex.onSurfaceState = { [weak self] surfaceID, status, detail in
             self?.applySurfaceState(surfaceID: surfaceID, status: status, detail: detail)
@@ -543,8 +546,17 @@ final class WatchVoiceModel: ObservableObject {
         let text = CantripWatchText.plain(turn.reply ?? "")
         if !text.isEmpty { reply = text }
         if !turn.surfaces.isEmpty {
+            if presentedTurnSurfaceKeys.count > 64 {
+                presentedTurnSurfaceKeys.removeAll(keepingCapacity: true)
+            }
             for surface in turn.surfaces {
-                upsertSurface(surface, notifyIfNewApproval: true)
+                let key = "\(turn.id):\(surface.id)"
+                let isFirstForTurn = presentedTurnSurfaceKeys.insert(key).inserted
+                upsertSurface(
+                    surface,
+                    notifyIfNewApproval: true,
+                    origin: isFirstForTurn ? .livePush : .localMutation
+                )
             }
         }
         if !turn.isFinished, phase == .sending { phase = .thinking }
@@ -567,19 +579,53 @@ final class WatchVoiceModel: ObservableObject {
 
     // MARK: Interactive Watch Surfaces
 
-    func upsertSurface(_ surface: WatchSurface, notifyIfNewApproval: Bool = false) {
+    enum SurfaceUpdateOrigin {
+        /// Live push from `/api/v1/voice/duplex` WebSocket or first surface delivery for a voice turn.
+        case livePush
+        /// Periodic background sync from `GET /api/v1/voice/surfaces`.
+        case backgroundSync
+        /// Local control mutation response, rollback, or duplicate poll tick within the same turn.
+        case localMutation
+    }
+
+    func upsertSurface(
+        _ surface: WatchSurface,
+        notifyIfNewApproval: Bool = false,
+        origin: SurfaceUpdateOrigin = .livePush
+    ) {
         if notifyIfNewApproval, surface.isPendingApprovalOrQuestion, knownApprovalIDs.insert(surface.id).inserted {
             play(.notification)
         }
-        if let index = surfaces.firstIndex(where: { $0.id == surface.id }) {
+        let existingIndex = surfaces.firstIndex(where: { $0.id == surface.id })
+        let previous = existingIndex.map { surfaces[$0] }
+        if let index = existingIndex {
             surfaces[index] = surface
         } else {
             surfaces.insert(surface, at: 0)
-            if isDuplexLive || phase != .ready || surface.isPendingApprovalOrQuestion {
-                isCardModeExpanded = true
-            }
         }
         sortSurfaces()
+
+        let isNew = previous == nil
+        let updatedTimestampChanged: Bool = {
+            guard let previous,
+                  let nextUpdated = surface.updatedAt, !nextUpdated.isEmpty else { return false }
+            return nextUpdated != previous.updatedAt
+        }()
+        let voiceActive = isDuplexLive || phase != .ready
+        let eligible = surface.isPendingApprovalOrQuestion || (surface.isActive && voiceActive)
+        let shouldExpand: Bool
+        switch origin {
+        case .livePush:
+            shouldExpand = eligible
+        case .backgroundSync:
+            shouldExpand = eligible && (isNew || updatedTimestampChanged)
+        case .localMutation:
+            shouldExpand = false
+        }
+        if shouldExpand {
+            isCardModeExpanded = true
+            surfacePresentationToken &+= 1
+        }
     }
 
     func applySurfaceState(surfaceID: String, status: String, detail: String?) {
@@ -617,7 +663,7 @@ final class WatchVoiceModel: ObservableObject {
             surfaces[idx].applyResolvedStatus("resolved", detail: "Resolved on another device")
         }
         for surface in fetched {
-            upsertSurface(surface, notifyIfNewApproval: true)
+            upsertSurface(surface, notifyIfNewApproval: true, origin: .backgroundSync)
         }
     }
 
@@ -673,11 +719,11 @@ final class WatchVoiceModel: ObservableObject {
                 let response = try await client.invokeSurfaceAction(
                     surfaceID: surfaceID, actionID: actionID, stateKey: stateKey, value: .bool(isOn)
                 )
-                if let updated = response.surface { self.upsertSurface(updated) }
+                if let updated = response.surface { self.upsertSurface(updated, origin: .localMutation) }
                 if let msg = response.message { self.showFeedback(msg) }
                 if let turn = response.turn { self.followActionTurn(turn, client: client) }
             } catch {
-                self.upsertSurface(previous)
+                self.upsertSurface(previous, origin: .localMutation)
                 self.showFeedback((error as? CantripWatchError)?.errorDescription ?? error.localizedDescription)
                 self.play(.failure)
             }
@@ -703,11 +749,11 @@ final class WatchVoiceModel: ObservableObject {
                 let response = try await client.invokeSurfaceAction(
                     surfaceID: surfaceID, actionID: actionID, stateKey: stateKey, value: .number(value)
                 )
-                if let updated = response.surface { self.upsertSurface(updated) }
+                if let updated = response.surface { self.upsertSurface(updated, origin: .localMutation) }
                 if let msg = response.message { self.showFeedback(msg) }
                 if let turn = response.turn { self.followActionTurn(turn, client: client) }
             } catch {
-                self.upsertSurface(previous)
+                self.upsertSurface(previous, origin: .localMutation)
                 self.showFeedback((error as? CantripWatchError)?.errorDescription ?? error.localizedDescription)
                 self.play(.failure)
             }
@@ -727,7 +773,7 @@ final class WatchVoiceModel: ObservableObject {
                     self.surfaces.removeAll { $0.id == surfaceID }
                     return
                 }
-                if let updated = response.surface { self.upsertSurface(updated) }
+                if let updated = response.surface { self.upsertSurface(updated, origin: .localMutation) }
                 if let msg = response.message { self.showFeedback(msg) }
                 if let turn = response.turn { self.followActionTurn(turn, client: client) }
             } catch {

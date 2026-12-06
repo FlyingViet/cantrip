@@ -435,6 +435,11 @@ struct WatchSurface: Codable, Equatable, Identifiable, Sendable {
 
 enum WatchSurfaceBuilder {
     static let isoFormatter = ISO8601DateFormatter()
+    static let publishISOFormatter: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
 
     static func inputSurfaceID(for requestID: UUID) -> String {
         "input-\(requestID.uuidString)"
@@ -453,6 +458,7 @@ enum WatchSurfaceBuilder {
         guard request.kind != .secret else { return nil }
         let surfaceID = inputSurfaceID(for: request.id)
         let nowISO = isoFormatter.string(from: now)
+        let publishISO = publishISOFormatter.string(from: now)
         let expired = resolvedState == nil && request.expiresAt <= now.timeIntervalSince1970
         let effectiveStatus = resolvedState ?? (expired ? "expired" : "active")
 
@@ -488,7 +494,7 @@ enum WatchSurfaceBuilder {
                 expiresAt: request.expiresAt,
                 source: .init(kind: "policy", name: request.source, updatedAt: nowISO),
                 blocks: [block],
-                updatedAt: nowISO
+                updatedAt: publishISO
             ).withFallbackText()
 
         case .question:
@@ -524,7 +530,7 @@ enum WatchSurfaceBuilder {
                 expiresAt: request.expiresAt,
                 source: .init(kind: "session", name: request.source, updatedAt: nowISO),
                 blocks: blocks,
-                updatedAt: nowISO
+                updatedAt: publishISO
             ).withFallbackText()
 
         case .secret:
@@ -535,7 +541,8 @@ enum WatchSurfaceBuilder {
     /// Converts a verified Open-Meteo `WeatherCard` into a rich native Watch Weather surface.
     static func fromWeather(_ card: WeatherCard, id: String? = nil, now: Date = Date()) -> WatchSurface {
         let presented = WeatherPresentation(card)
-        let nowISO = isoFormatter.string(from: card.updatedAt ?? now)
+        let forecastISO = isoFormatter.string(from: card.updatedAt ?? now)
+        let publishISO = publishISOFormatter.string(from: now)
         let hourly = presented.hours.prefix(10).map { hour in
             WatchSurface.WeatherHour(
                 label: hour.label,
@@ -587,15 +594,16 @@ enum WatchSurfaceBuilder {
             accent: "info",
             priority: 60,
             status: "active",
-            source: .init(kind: "resolver", name: "Open-Meteo", attribution: WeatherCard.attribution, updatedAt: nowISO),
+            source: .init(kind: "resolver", name: "Open-Meteo", attribution: WeatherCard.attribution, updatedAt: forecastISO),
             blocks: [block],
-            updatedAt: nowISO
+            updatedAt: publishISO
         ).withFallbackText()
     }
 
     /// Converts a verified MapKit/OSM `PlaceCard` into a Watch Places surface.
     static func fromPlaces(_ card: PlaceCard, id: String? = nil, now: Date = Date()) -> WatchSurface {
         let nowISO = isoFormatter.string(from: now)
+        let publishISO = publishISOFormatter.string(from: now)
         let entries: [WatchSurface.PlaceEntry] = card.places.prefix(6).enumerated().map { idx, pin in
             let actionID = "place-info-\(idx)"
             return WatchSurface.PlaceEntry(
@@ -647,13 +655,14 @@ enum WatchSurfaceBuilder {
             status: "active",
             source: .init(kind: "resolver", name: "Places", attribution: card.attribution, updatedAt: nowISO),
             blocks: blocks,
-            updatedAt: nowISO
+            updatedAt: publishISO
         ).withFallbackText()
     }
 
     /// Bridges an existing verified `CardDocument` into a native `WatchSurface`.
     static func fromCardDocument(_ card: CardDocument, now: Date = Date()) -> WatchSurface {
         let nowISO = isoFormatter.string(from: card.source?.updatedAt ?? now)
+        let publishISO = publishISOFormatter.string(from: now)
         var title = card.accessibilityLabel ?? card.type.capitalized
         var subtitle: String?
         var blocks: [WatchSurface.Block] = []
@@ -789,7 +798,7 @@ enum WatchSurfaceBuilder {
             },
             blocks: blocks,
             fallbackText: card.fallbackText,
-            updatedAt: nowISO
+            updatedAt: publishISO
         ).withFallbackText()
     }
 }
@@ -888,7 +897,7 @@ enum WatchSurfaceValidator {
         copy.accent = safeTone(surface.accent) ?? "accent"
         copy.priority = min(max(surface.priority, 10), 80)
         copy.status = "active"
-        copy.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: Date())
+        copy.updatedAt = WatchSurfaceBuilder.publishISOFormatter.string(from: Date())
 
         var initialState = surface.state ?? [:]
         var cleanBlocks: [WatchSurface.Block] = []
@@ -984,7 +993,7 @@ enum WatchSurfaceValidator {
                 b.label = rawBlock.label.map { clip($0, 64) } ?? b.title ?? "Timer"
                 b.mode = rawBlock.mode == "elapsed" ? "elapsed" : "countdown"
                 guard let target = rawBlock.targetDate?.trimmingCharacters(in: .whitespacesAndNewlines),
-                      WatchSurfaceBuilder.isoFormatter.date(from: target) != nil else { continue }
+                      ISODate.date(from: target) != nil else { continue }
                 b.targetDate = target
             case "toggle":
                 guard let label = rawBlock.label.map({ clip($0, 64) }), !label.isEmpty else { continue }
@@ -1255,7 +1264,26 @@ final class WatchSurfaceStore {
 
     private var records: [String: Record] = [:]
     private var subscribers: [UUID: @Sendable (WatchSurfaceEvent) -> Void] = [:]
+    private var lastPublishedAt: Date?
+    private var lastPublishedISO: String?
     var now: () -> Date = Date.init
+
+    /// Monotonic publish timestamp so republishing a surface (including a cached weather card)
+    /// always advances `updatedAt` lexicographically and sorts it ahead of older cards on Watch.
+    private func nextPublishStamp() -> (date: Date, iso: String) {
+        var date = now()
+        if let last = lastPublishedAt, date <= last {
+            date = last.addingTimeInterval(0.001)
+        }
+        var iso = WatchSurfaceBuilder.publishISOFormatter.string(from: date)
+        while let lastISO = lastPublishedISO, iso <= lastISO {
+            date = date.addingTimeInterval(0.001)
+            iso = WatchSurfaceBuilder.publishISOFormatter.string(from: date)
+        }
+        lastPublishedAt = date
+        lastPublishedISO = iso
+        return (date, iso)
+    }
 
     /// Registers a subscriber (e.g. a live `DuplexVoiceRelaySession`) for push events.
     @discardableResult
@@ -1278,10 +1306,10 @@ final class WatchSurfaceStore {
     /// Publishes or updates a Watch Surface and pushes it live to subscribed duplex clients.
     func publish(_ surface: WatchSurface, sessionID: UUID? = nil, requestID: UUID? = nil) {
         prune()
-        let date = now()
+        let stamp = nextPublishStamp()
         var copy = surface
-        if copy.updatedAt == nil { copy.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: date) }
-        records[copy.id] = Record(surface: copy, updatedAt: date, sessionID: sessionID, requestID: requestID)
+        copy.updatedAt = stamp.iso
+        records[copy.id] = Record(surface: copy, updatedAt: stamp.date, sessionID: sessionID, requestID: requestID)
         trimCapacity()
         broadcast(.upsert(copy.presented))
     }
@@ -1298,11 +1326,11 @@ final class WatchSurfaceStore {
     /// and notifies live Watch sessions immediately so buttons lock and can't be double-submitted.
     func markInputResolved(requestID: UUID, status: String, detail: String? = nil) {
         let surfaceID = WatchSurfaceBuilder.inputSurfaceID(for: requestID)
-        let date = now()
+        let stamp = nextPublishStamp()
         if var record = records[surfaceID] {
             record.surface.status = status
             record.surface.statusDetail = detail
-            record.surface.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: date)
+            record.surface.updatedAt = stamp.iso
             record.surface.accent = status == "approved" || status == "submitted" ? "positive" : "neutral"
             record.surface.blocks = record.surface.blocks.map { block in
                 var copy = block
@@ -1311,7 +1339,7 @@ final class WatchSurfaceStore {
                 }
                 return copy
             }
-            record.updatedAt = date
+            record.updatedAt = stamp.date
             records[surfaceID] = record
         }
         broadcast(.state(surfaceID: surfaceID, status: status, detail: detail))
@@ -1424,9 +1452,10 @@ final class WatchSurfaceStore {
                 surface.blocks[idx].selectedOptionId = option.id
                 surface.status = "submitted"
                 surface.statusDetail = "Selected \(option.label)"
-                surface.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: now())
+                let stamp = nextPublishStamp()
+                surface.updatedAt = stamp.iso
                 record.surface = surface
-                record.updatedAt = now()
+                record.updatedAt = stamp.date
                 records[surfaceID] = record
                 broadcast(.upsert(surface.presented))
                 let prompt = option.prompt ?? option.label
@@ -1445,9 +1474,10 @@ final class WatchSurfaceStore {
             state[key] = .bool(nextValue)
             surface.state = state
             surface.blocks[idx].isOn = nextValue
-            surface.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: now())
+            let stamp = nextPublishStamp()
+            surface.updatedAt = stamp.iso
             record.surface = surface
-            record.updatedAt = now()
+            record.updatedAt = stamp.date
             records[surfaceID] = record
             broadcast(.upsert(surface.presented))
             var turn: VoiceTurn?
@@ -1472,9 +1502,10 @@ final class WatchSurfaceStore {
             surface.state = state
             items[itemIdx].checked = nextValue
             surface.blocks[blockIdx].checklistItems = items
-            surface.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: now())
+            let stamp = nextPublishStamp()
+            surface.updatedAt = stamp.iso
             record.surface = surface
-            record.updatedAt = now()
+            record.updatedAt = stamp.date
             records[surfaceID] = record
             broadcast(.upsert(surface.presented))
             var turn: VoiceTurn?
@@ -1499,9 +1530,10 @@ final class WatchSurfaceStore {
             state[key] = .number(clamped)
             surface.state = state
             surface.blocks[idx].numericValue = clamped
-            surface.updatedAt = WatchSurfaceBuilder.isoFormatter.string(from: now())
+            let stamp = nextPublishStamp()
+            surface.updatedAt = stamp.iso
             record.surface = surface
-            record.updatedAt = now()
+            record.updatedAt = stamp.date
             records[surfaceID] = record
             broadcast(.upsert(surface.presented))
             var turn: VoiceTurn?
@@ -1569,6 +1601,8 @@ final class WatchSurfaceStore {
     func resetForTests() {
         records.removeAll()
         subscribers.removeAll()
+        lastPublishedAt = nil
+        lastPublishedISO = nil
         now = Date.init
     }
 
