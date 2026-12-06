@@ -1460,6 +1460,10 @@ final class DuplexVoiceGateway {
     var readMemoryConfig: () -> (enabled: Bool, path: String) = {
         (AppSettings.shared.memoryEnabled, AppSettings.shared.memoryPath)
     }
+    /// Provides Cantrip Home tasks for compact read-only voice seeding (tests override for isolation).
+    var tasksProvider: @MainActor () -> [CantripHomeTask] = {
+        CantripHomeStore.shared.tasks
+    }
 
     init() {
         let probeConfig = URLSessionConfiguration.ephemeral
@@ -1519,8 +1523,18 @@ final class DuplexVoiceGateway {
             limit: DuplexVoiceConversationContext.maxSeedTotalTurns
         )
         let memoryConfig = readMemoryConfig()
-        let coreMemory: String? = (memoryConfig.enabled && !isPrivateTarget)
+        let memoryAllowed = memoryConfig.enabled && !isPrivateTarget
+        let coreMemory: String? = memoryAllowed
             ? MemoryStore.coreMemorySnapshot(path: memoryConfig.path)
+            : nil
+        let memoryVaultPath: String? = memoryAllowed
+            ? DuplexVoiceToolPolicy.canonicalPath(memoryConfig.path)
+            : nil
+        let notesIndex: String? = memoryAllowed
+            ? MemoryStore.notesIndexSnapshot(path: memoryConfig.path, maxChars: 700)
+            : nil
+        let tasksSummary: String? = (!isPrivateTarget && AppSettings.shared.cantripHomeEnabled)
+            ? Self.compactTasksSummary(tasks: tasksProvider())
             : nil
         let seed = DuplexVoiceBrainSeed(
             delegationKind: normalizedKind,
@@ -1528,9 +1542,30 @@ final class DuplexVoiceGateway {
             locationLabel: locationLabelProvider?(),
             clientLocation: isPrivateTarget ? nil : clientLocation,
             coreMemory: coreMemory,
+            memoryVaultPath: memoryVaultPath,
+            notesIndex: notesIndex,
+            tasksSummary: tasksSummary,
             mascotName: MascotLibrary.shared.profile().name
         )
         return (seed, freshStarts)
+    }
+
+    /// Compact, bounded summary of Cantrip Home tasks (titles + schedules + latest run status)
+    /// so the fast voice brain can answer "what tasks/trackers do I have?" without a handoff.
+    static func compactTasksSummary(tasks: [CantripHomeTask], maxChars: Int = 700) -> String? {
+        guard !tasks.isEmpty, maxChars > 80 else { return nil }
+        var lines: [String] = []
+        var used = 0
+        for task in tasks.prefix(15) {
+            let mode = task.isScheduled ? task.schedule.summary : "workspace"
+            let last = task.runs.first.map { "; last: \($0.status)" } ?? ""
+            let line = "- \(DuplexVoiceConversationContext.clip(task.title, to: 60)) (\(mode)\(last))"
+            let cost = line.count + (lines.isEmpty ? 0 : 1)
+            if used + cost > maxChars, !lines.isEmpty { break }
+            lines.append(line)
+            used += cost
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
     }
 
     /// Appends a completed direct voice-only turn (`source == .voice`) to Cantrip Memory's daily

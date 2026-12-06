@@ -7,61 +7,149 @@ enum CantripHomeGuardrail: String {
     /// A `tab ask` question's temporary child: it may look (read files, run read-only commands)
     /// and nothing else, and never waits for the user (`TabAskPolicy`).
     case answerOnly
-    /// Local Full-Duplex Voice front-end: fast read-only MCPs and web lookup only; never runs
-    /// shell/file/write tools or waits on interactive approvals, delegating actions to Cantrip.
+    /// Local Full-Duplex Voice front-end: fast read-only & safe everyday tools only; never runs
+    /// arbitrary shell/write/spend tools or waits on interactive approvals, handing off gated actions.
     case voiceFrontEnd
+    /// Same as `voiceFrontEnd`, with all local file reads disabled (private sessions or memory off).
+    case voiceFrontEndPrivate
 }
 
-/// Host-enforced read-only tool policy for Cantrip's Full-Duplex Voice front-end across every
-/// Cantrip backend (Claude Code, Codex, Antigravity, Local Model, Copilot).
+/// Host-enforced tool policy for Cantrip's Full-Duplex Voice front-end across every Cantrip
+/// backend (Claude Code, Codex, Antigravity, Local Model, Copilot).
+///
+/// Permits fast read-only lookups, safe non-destructive Spotify playback/additions, scoped
+/// Cantrip Memory/task file reads (when non-private), and strictly allowlisted read-only
+/// `cantrip` CLI status/weather commands — while keeping all spend/checkout actions,
+/// destructive/external writes, arbitrary shell commands, secret stores, and code edits blocked.
 enum DuplexVoiceToolPolicy {
-    static let refusal = "Cantrip Voice front-end is read-only. Hand off this task to Cantrip using [[DELEGATE: ...]]."
+    static let refusal = "This action isn't allowed on the fast voice front-end. Hand it off to Cantrip using [[DELEGATE: ...]]."
 
-    /// Fast read-only MCP servers kept enabled for quick spoken lookups.
-    static let allowedMCPServers: Set<String> = ["homelab", "personal", "kiwi", "spotify", "uber"]
+    /// Deferred tool-search threshold on Copilot so expanded MCP schemas stay fast and lean.
+    static let copilotToolDeferThreshold = 30
 
-    /// Heavy / dev / write MCP servers disabled in voice sessions to keep prompt cache lean.
+    /// Directories and exact files that `.voiceFrontEnd` may read when memory is enabled & non-private.
+    struct ReadRoots: Equatable, Sendable {
+        var directories: [String] = []
+        var files: [String] = []
+
+        var isEmpty: Bool { directories.isEmpty && files.isEmpty }
+    }
+
+    /// Fast read-only and safe everyday MCP servers kept enabled for spoken turns.
+    static let allowedMCPServers: Set<String> = [
+        "homelab", "personal", "kiwi", "spotify", "uber", "seats_aero", "notion",
+    ]
+
+    /// Heavy / dev / browser / secret / admin MCP servers disabled in voice sessions to keep
+    /// prompt tokens small and prevent unapproved mutations or secret exposure.
     static let defaultDisabledMCPServers: Set<String> = [
         "agent_chrome", "bitwarden", "cantrip_code", "forms", "mobbin", "n8n",
-        "notion", "rea", "revenuecat", "seats_aero", "sentry", "supabase", "xcode",
+        "rea", "revenuecat", "sentry", "supabase", "xcode",
     ]
 
-    /// Spotify mutation tools stay gated in Cantrip Home (phone approval policy).
+    /// Destructive Spotify playlist/library mutations stay gated in Cantrip (approval policy).
+    /// Safe playback controls and reversible additions (`spotify_playback`, `spotify_save`,
+    /// `spotify_add_tracks`, `spotify_create_playlist`) are allowed directly on the voice model.
     static let blockedSpotifyTools: Set<String> = [
-        "spotify_add_tracks", "spotify_create_playlist", "spotify_dedupe_playlist",
-        "spotify_playback", "spotify_remove_from_library", "spotify_remove_tracks",
-        "spotify_restore_playlist", "spotify_save", "spotify_update_playlist",
+        "spotify_remove_tracks", "spotify_dedupe_playlist",
+        "spotify_update_playlist", "spotify_restore_playlist",
+        "spotify_remove_from_library",
     ]
 
-    /// Uber mutation/checkout tools stay gated in Cantrip Home (never run on fast voice).
+    /// Uber spend/checkout and account-mutation tools stay gated in Cantrip (never run on fast voice).
     static let blockedUberTools: Set<String> = [
         "uber_open_login", "uber_eats_set_address", "uber_eats_add_to_cart",
         "uber_eats_clear_cart", "uber_eats_place_order", "uber_rides_request",
     ]
 
-    /// Built-in local/dev tools hidden from voice front-end sessions.
-    static let excludedCopilotTools: [String] = [
-        "bash", "read_bash", "stop_bash", "list_bash",
-        "create", "edit", "view", "grep", "glob",
+    /// External write tools on Kiwi stay blocked; `search-flight` stays allowed.
+    static let blockedKiwiTools: Set<String> = [
+        "feedback-to-devs",
+    ]
+
+    /// Mutating alert/settings tools on `seats_aero` stay blocked; all read-only award flight,
+    /// deal, upgrade-space, and hotel searches stay allowed.
+    static let blockedSeatsAeroTools: Set<String> = [
+        "create_alert", "create_fare_class_alert", "create_hotel_alert",
+        "create_seatmap_alert", "create_united_upgrade_alert",
+        "delete_fare_class_alert", "delete_seatmap_alert",
+        "expire_alert", "expire_hotel_alert", "expire_united_upgrade_alert",
+        "request_route", "set_pricing_option", "update_account_settings",
+    ]
+
+    /// Fail-closed write-verb guard for `seats_aero` in case the remote server adds new write tools.
+    private static let seatsAeroWriteVerbs: Set<String> = [
+        "create", "delete", "remove", "update", "set", "expire", "request",
+        "post", "put", "patch", "send", "book", "purchase", "buy", "pay", "order",
+    ]
+
+    /// Explicit fail-closed allowlist of read-only Notion MCP tools (lowercased).
+    static let allowedNotionTools: Set<String> = [
+        "api-post-search", "api-query-data-source", "api-retrieve-a-page",
+        "api-retrieve-page-markdown", "api-retrieve-a-page-property",
+        "api-retrieve-a-block", "api-get-block-children", "api-retrieve-a-comment",
+        "api-retrieve-a-database", "api-retrieve-a-data-source",
+        "api-list-data-source-templates", "api-get-self", "api-get-user", "api-get-users",
+    ]
+
+    /// Notion write/mutation tools explicitly hidden from Copilot and Claude voice sessions.
+    static let blockedNotionTools: Set<String> = [
+        "API-post-page", "API-patch-page", "API-update-page-markdown",
+        "API-patch-block-children", "API-update-a-block", "API-delete-a-block",
+        "API-move-page", "API-create-a-comment", "API-create-a-data-source",
+        "API-update-a-data-source",
+    ]
+
+    private static let baseExcludedCopilotTools: [String] = [
+        "read_bash", "stop_bash", "list_bash",
+        "create", "edit",
         "sql", "task", "read_agent", "write_agent", "list_agents",
         "ask_user", "run_dynamic_workflow", "dynamic_workflows_manage",
         "semantic_code_search", "lexical_code_search", "skill",
-        "spotify-spotify_add_tracks", "spotify-spotify_create_playlist",
-        "spotify-spotify_dedupe_playlist", "spotify-spotify_playback",
-        "spotify-spotify_remove_from_library", "spotify-spotify_remove_tracks",
-        "spotify-spotify_restore_playlist", "spotify-spotify_save",
-        "spotify-spotify_update_playlist",
-        "uber-uber_open_login", "uber-uber_eats_set_address",
-        "uber-uber_eats_add_to_cart", "uber-uber_eats_clear_cart",
-        "uber-uber_eats_place_order", "uber-uber_rides_request",
     ]
 
-    static let disallowedClaudeTools: [String] = [
-        "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit",
-        "Read", "Glob", "Grep", "LS",
+    private static let copilotReadTools: [String] = ["view", "grep", "glob"]
+
+    private static let baseDisallowedClaudeTools: [String] = [
+        "Edit", "Write", "MultiEdit", "NotebookEdit",
         "Agent", "Task", "AskUserQuestion", "TodoWrite", "Skill",
-    ] + blockedSpotifyTools.sorted().map { "mcp__spotify__\($0)" }
-      + blockedUberTools.sorted().map { "mcp__uber__\($0)" }
+    ]
+
+    private static let claudeReadTools: [String] = ["Read", "Glob", "Grep", "LS"]
+
+    private static var blockedMCPCopilotTools: [String] {
+        blockedSpotifyTools.sorted().map { "spotify-\($0)" }
+            + blockedUberTools.sorted().map { "uber-\($0)" }
+            + blockedKiwiTools.sorted().map { "kiwi-\($0)" }
+            + blockedSeatsAeroTools.sorted().map { "seats_aero-\($0)" }
+            + blockedNotionTools.sorted().map { "notion-\($0)" }
+    }
+
+    private static var blockedMCPClaudeTools: [String] {
+        blockedSpotifyTools.sorted().map { "mcp__spotify__\($0)" }
+            + blockedUberTools.sorted().map { "mcp__uber__\($0)" }
+            + blockedKiwiTools.sorted().map { "mcp__kiwi__\($0)" }
+            + blockedSeatsAeroTools.sorted().map { "mcp__seats_aero__\($0)" }
+            + blockedNotionTools.sorted().map { "mcp__notion__\($0)" }
+    }
+
+    /// Built-in local/dev tools and blocked MCP mutations hidden from Copilot voice sessions.
+    static let excludedCopilotTools: [String] = excludedCopilotTools(allowMemoryReads: true)
+
+    static func excludedCopilotTools(allowMemoryReads: Bool) -> [String] {
+        baseExcludedCopilotTools
+            + (allowMemoryReads ? [] : copilotReadTools)
+            + blockedMCPCopilotTools
+    }
+
+    /// Built-in local/dev tools and blocked MCP mutations hidden from Claude Code voice sessions.
+    static let disallowedClaudeTools: [String] = disallowedClaudeTools(allowMemoryReads: true)
+
+    static func disallowedClaudeTools(allowMemoryReads: Bool) -> [String] {
+        baseDisallowedClaudeTools
+            + (allowMemoryReads ? [] : claudeReadTools)
+            + blockedMCPClaudeTools
+    }
 
     /// Every MCP server in `snapshot` outside `allowedMCPServers`, plus `defaultDisabledMCPServers`.
     static func excludedMCPServers(from snapshot: MCPRegistry.Snapshot?) -> Set<String> {
@@ -82,37 +170,208 @@ enum DuplexVoiceToolPolicy {
         return lower.hasSuffix("_mcp") ? String(lower.dropLast(4)) : lower
     }
 
+    private static func normalizedToolName(_ tool: String?, server: String) -> String {
+        var name = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let dashPrefix = "\(server)-"
+        let mcpPrefix = "mcp__\(server)__"
+        if name.hasPrefix(mcpPrefix) {
+            name = String(name.dropFirst(mcpPrefix.count))
+        } else if name.hasPrefix(dashPrefix) {
+            name = String(name.dropFirst(dashPrefix.count))
+        }
+        return name
+    }
+
     static func isAllowedMCPTool(server: String?, tool: String?) -> Bool {
         guard let server, !server.isEmpty else { return false }
         let normalizedServer = normalizeServerName(server)
         guard allowedMCPServers.contains(normalizedServer) else { return false }
-        if normalizedServer == "spotify" {
-            var normalizedTool = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if normalizedTool.hasPrefix("spotify-") {
-                normalizedTool = String(normalizedTool.dropFirst("spotify-".count))
-            }
-            if blockedSpotifyTools.contains(normalizedTool) { return false }
+        let name = normalizedToolName(tool, server: normalizedServer)
+
+        switch normalizedServer {
+        case "spotify":
+            return !blockedSpotifyTools.contains(name)
+        case "uber":
+            return !blockedUberTools.contains(name)
+        case "kiwi":
+            return !blockedKiwiTools.contains(name)
+        case "seats_aero":
+            guard !name.isEmpty, !blockedSeatsAeroTools.contains(name) else { return false }
+            let words = Set(name.split { !$0.isLetter && !$0.isNumber }.map(String.init))
+            return words.isDisjoint(with: seatsAeroWriteVerbs)
+        case "notion":
+            return allowedNotionTools.contains(name)
+        default:
+            return true
         }
-        if normalizedServer == "uber" {
-            var normalizedTool = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-            if normalizedTool.hasPrefix("uber-") {
-                normalizedTool = String(normalizedTool.dropFirst("uber-".count))
-            } else if normalizedTool.hasPrefix("mcp__uber__") {
-                normalizedTool = String(normalizedTool.dropFirst("mcp__uber__".count))
+    }
+
+    /// True for known read-only MCP endpoints whose name happens to contain an HTTP method verb
+    /// like `post` (e.g. Notion's `API-post-search`), preventing false positives in `outbound-messages`.
+    static func isKnownReadOnlyMCPTool(server: String?, tool: String?) -> Bool {
+        guard let server, !server.isEmpty else { return false }
+        let normalizedServer = normalizeServerName(server)
+        let name = normalizedToolName(tool, server: normalizedServer)
+        if normalizedServer == "notion" {
+            return allowedNotionTools.contains(name)
+        }
+        return false
+    }
+
+    /// Strictly allowlisted single-command read-only `cantrip` CLI lookups for fast voice turns
+    /// (live Open-Meteo weather, open tab inspection, Upcoming schedule, handoffs, build queue,
+    /// simulator pool list, mascot status, and read-only Muse state). Rejects any shell chaining,
+    /// pipes, redirects, variable/command substitutions, or mutating subcommands.
+    static func isAllowedVoiceShellCommand(_ command: String) -> Bool {
+        let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, trimmed.count <= 400 else { return false }
+        if trimmed.contains("\n") || trimmed.contains("\r") || trimmed.contains("`")
+            || trimmed.contains("$") || trimmed.contains("|") || trimmed.contains(";")
+            || trimmed.contains("&") || trimmed.contains(">") || trimmed.contains("<") {
+            return false
+        }
+        let split = ShellCommandText.splitHeredocs(trimmed)
+        guard split.heredocs.isEmpty,
+              ShellCommandText.redirectTargets(split.code).isEmpty else { return false }
+        let segments = ShellCommandText.scopedSegments(of: split.code)
+        guard segments.count == 1, segments[0].depth == 0 else { return false }
+        let words = ShellCommandText.commandWords(segments[0].text)
+        guard let executable = words.first else { return false }
+        guard ShellCommandText.baseName(executable).lowercased() == "cantrip" else { return false }
+
+        let args = Array(words.dropFirst())
+        guard let subcommand = args.first?.lowercased() else { return false }
+        let rest = Array(args.dropFirst())
+
+        switch subcommand {
+        case "weather":
+            return true
+        case "status", "build-queue":
+            return rest.allSatisfy { $0 == "--json" }
+        case "tab", "tabs":
+            let action = rest.first?.lowercased() ?? "list"
+            if action == "list" {
+                return rest.dropFirst().allSatisfy { $0 == "--json" }
             }
-            if blockedUberTools.contains(normalizedTool) { return false }
+            if action == "read" {
+                return rest.count >= 2
+            }
+            return false
+        case "handoffs":
+            let sub = rest.first?.lowercased()
+            if sub == "fork" { return false }
+            return rest.allSatisfy { $0 == "--json" || $0 == "--notes" || $0 == "--days" || Int($0) != nil }
+        case "schedule":
+            let action = rest.first?.lowercased() ?? "list"
+            guard action == "list" else { return false }
+            return rest.dropFirst().allSatisfy { $0 == "--json" }
+        case "sim":
+            guard rest.first?.lowercased() == "list" else { return false }
+            return rest.dropFirst().allSatisfy { $0 == "--json" }
+        case "mascot":
+            let action = rest.first?.lowercased() ?? "list"
+            guard action == "list" || action == "status" else { return false }
+            return rest.dropFirst().allSatisfy { $0 == "--json" }
+        case "muse":
+            let action = rest.first?.lowercased() ?? "status"
+            return ["status", "feeds", "requests", "log"].contains(action)
+        default:
+            return false
+        }
+    }
+
+    static func canonicalPath(_ raw: String, workdir: String = "") -> String? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let expanded = (trimmed as NSString).expandingTildeInPath
+        let url: URL
+        if expanded.hasPrefix("/") {
+            url = URL(fileURLWithPath: expanded)
+        } else {
+            let base = workdir.isEmpty
+                ? FileManager.default.homeDirectoryForCurrentUser.path
+                : (workdir as NSString).expandingTildeInPath
+            url = URL(fileURLWithPath: expanded, relativeTo: URL(fileURLWithPath: base))
+        }
+        return url.standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    /// True when every target path resolves inside an allowed read-only directory or exact file.
+    /// Empty `paths` (e.g. a bare `glob`/`grep` against `workdir`) is allowed ONLY when `workdir`
+    /// itself is inside an allowed directory.
+    static func isAllowedVoiceRead(
+        paths: [String],
+        workdir: String,
+        allowedReadRoots: ReadRoots
+    ) -> Bool {
+        guard !allowedReadRoots.isEmpty else { return false }
+        let dirs = allowedReadRoots.directories.compactMap { canonicalPath($0) }
+        let files = Set(allowedReadRoots.files.compactMap { canonicalPath($0) })
+        guard !dirs.isEmpty || !files.isEmpty else { return false }
+
+        func isInsideAllowed(_ resolved: String) -> Bool {
+            if files.contains(resolved) { return true }
+            return dirs.contains { dir in
+                resolved == dir || resolved.hasPrefix(dir.hasSuffix("/") ? dir : dir + "/")
+            }
+        }
+
+        if paths.isEmpty {
+            guard !workdir.isEmpty, let resolvedWorkdir = canonicalPath(workdir) else { return false }
+            return dirs.contains { dir in
+                resolvedWorkdir == dir || resolvedWorkdir.hasPrefix(dir.hasSuffix("/") ? dir : dir + "/")
+            }
+        }
+        for raw in paths {
+            guard let resolved = canonicalPath(raw, workdir: workdir), isInsideAllowed(resolved) else {
+                return false
+            }
         }
         return true
     }
 
+    /// Live read roots for non-private `.voiceFrontEnd` sessions: the configured memory vault
+    /// (when Memory vault is enabled) plus Cantrip Home's tasks index file (when Home is enabled).
+    static func defaultReadRoots(
+        memoryEnabled: Bool = UserDefaults.standard.bool(forKey: "memoryEnabled"),
+        memoryPath: String? = UserDefaults.standard.string(forKey: "memoryPath"),
+        homeEnabled: Bool = UserDefaults.standard.object(forKey: "cantripHomeEnabled") as? Bool ?? true,
+        tasksFilePath: String = CantripHomeStore.tasksFile.path
+    ) -> ReadRoots {
+        var dirs: [String] = []
+        if memoryEnabled {
+            let fallback = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Cantrip Memory").path
+            let raw = (memoryPath?.trimmingCharacters(in: .whitespacesAndNewlines)).flatMap { $0.isEmpty ? nil : $0 } ?? fallback
+            if let canonical = canonicalPath(raw) {
+                dirs.append(canonical)
+            }
+        }
+        var files: [String] = []
+        if homeEnabled, let canonical = canonicalPath(tasksFilePath) {
+            files.append(canonical)
+        }
+        return ReadRoots(directories: dirs, files: files)
+    }
+
     /// Why `request` is refused in voice front-end mode, or nil when it may run automatically.
-    static func denial(for request: CantripHomeActionRequest) -> String? {
+    static func denial(
+        for request: CantripHomeActionRequest,
+        workdir: String = "",
+        allowedReadRoots: ReadRoots = ReadRoots()
+    ) -> String? {
         switch request.kind {
         case .url:
             return nil
         case .mcp:
             return isAllowedMCPTool(server: request.server, tool: request.tool) ? nil : refusal
-        case .shell, .write, .read, .other:
+        case .read:
+            return isAllowedVoiceRead(paths: request.paths, workdir: workdir, allowedReadRoots: allowedReadRoots)
+                ? nil : refusal
+        case .shell:
+            return (!request.taskInput && !request.writesFiles && isAllowedVoiceShellCommand(request.command))
+                ? nil : refusal
+        case .write, .other:
             return refusal
         }
     }

@@ -38,15 +38,35 @@ enum AgentPolicyGate {
             return .deny(reason: reason, by: "Privacy Gate")
         }
         let document = policy ?? store.current()
-        // Full-Duplex Voice front-end: fast read-only MCPs and web lookup only; never asks interactively.
-        if guardrail == .voiceFrontEnd {
-            if let reason = DuplexVoiceToolPolicy.denial(for: request) {
+        // Full-Duplex Voice front-end: fast read-only & safe everyday tools only; never asks interactively.
+        if guardrail == .voiceFrontEnd || guardrail == .voiceFrontEndPrivate {
+            let readRoots = guardrail == .voiceFrontEnd
+                ? DuplexVoiceToolPolicy.defaultReadRoots()
+                : DuplexVoiceToolPolicy.ReadRoots()
+            if let reason = DuplexVoiceToolPolicy.denial(for: request, workdir: workdir, allowedReadRoots: readRoots) {
                 Log.write("voice policy: denied \(request.kind.rawValue): \((request.server ?? request.command).prefix(160))")
                 return .deny(reason: reason, by: "Cantrip Voice")
             }
             if document.enabled {
                 let user = document.evaluate(request, context: context ?? .current(workdir: workdir))
-                if user.verdict == .deny { return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))") }
+                if user.verdict == .deny {
+                    return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))")
+                }
+                if user.verdict == .ask {
+                    // Notion's read-only search tool (`API-post-search`) uses HTTP POST in its name,
+                    // which trips the starter `outbound-messages` verb rule on "post". Never bypass
+                    // any other approval-gated rule on the fast voice front-end.
+                    let benignReadOnlyMatch = user.ruleID == "outbound-messages"
+                        && request.kind == .mcp
+                        && DuplexVoiceToolPolicy.isKnownReadOnlyMCPTool(server: request.server, tool: request.tool)
+                    if !benignReadOnlyMatch {
+                        Log.write("voice policy: denied approval-gated \(request.kind.rawValue) (\(user.ruleID))")
+                        return .deny(
+                            reason: "This action requires explicit approval (\(user.reason)). Hand it off to Cantrip using [[DELEGATE: ...]].",
+                            by: "Cantrip Voice (\(user.ruleID))"
+                        )
+                    }
+                }
             }
             return .allow(by: "Cantrip Voice")
         }

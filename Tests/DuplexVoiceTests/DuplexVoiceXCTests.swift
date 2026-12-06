@@ -446,6 +446,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         let coreMemory = try XCTUnwrap(homeSeed.coreMemory)
         XCTAssertTrue(coreMemory.contains("Mac mini control plane"))
         XCTAssertTrue(coreMemory.contains("Alex prefers concise spoken replies"))
+        XCTAssertNotNil(homeSeed.memoryVaultPath)
 
         let homePrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: homeSeed)
         XCTAssertTrue(homePrompt.contains("MEMORY.md"))
@@ -453,34 +454,48 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertTrue(homePrompt.contains("Mac mini control plane"))
         XCTAssertTrue(homePrompt.contains("aisle seats"))
         XCTAssertTrue(homePrompt.contains("READ-ONLY background context"))
-        XCTAssertTrue(homePrompt.contains("~/Cantrip Memory/*.md"))
+        XCTAssertTrue(homePrompt.contains("view/grep/glob"))
         XCTAssertTrue(homePrompt.contains("[[DELEGATE:"))
 
-        // Voice front-end policy must still exclude local file/shell tools and keep heavy/write MCPs disabled.
-        for forbidden in ["view", "grep", "glob", "bash", "edit", "create"] {
+        // Voice front-end policy must always exclude code-edit/agent tools, hide file read tools when
+        // memory reads are disabled, and keep heavy/write/secret MCPs disabled.
+        for forbidden in ["edit", "create", "task", "sql", "ask_user", "skill"] {
             XCTAssertTrue(DuplexVoiceToolPolicy.excludedCopilotTools.contains(forbidden), "\(forbidden) must stay excluded")
         }
-        for forbidden in ["Bash", "Edit", "Write", "Read", "Glob", "Grep"] {
+        for forbidden in ["Edit", "Write", "MultiEdit", "NotebookEdit", "Agent", "Task", "AskUserQuestion", "Skill"] {
             XCTAssertTrue(DuplexVoiceToolPolicy.disallowedClaudeTools.contains(forbidden), "\(forbidden) must stay disallowed")
+        }
+        for readTool in ["view", "grep", "glob"] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.excludedCopilotTools(allowMemoryReads: true).contains(readTool))
+            XCTAssertTrue(DuplexVoiceToolPolicy.excludedCopilotTools(allowMemoryReads: false).contains(readTool))
+        }
+        for readTool in ["Read", "Glob", "Grep", "LS"] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.disallowedClaudeTools(allowMemoryReads: true).contains(readTool))
+            XCTAssertTrue(DuplexVoiceToolPolicy.disallowedClaudeTools(allowMemoryReads: false).contains(readTool))
         }
         XCTAssertTrue(DuplexVoiceToolPolicy.defaultDisabledMCPServers.contains("bitwarden"))
         XCTAssertTrue(DuplexVoiceToolPolicy.defaultDisabledMCPServers.contains("xcode"))
 
-        // 2. Memory disabled -> coreMemory is nil and system prompt contains none of MEMORY.md/USER.md.
+        // 2. Memory disabled -> coreMemory/memoryVaultPath/notesIndex are nil and system prompt contains none of MEMORY.md/USER.md.
         gateway.readMemoryConfig = { (false, tmpVault.path) }
         let disabledSeed = gateway.buildBrainSeed(for: "home").seed
         XCTAssertNil(disabledSeed.coreMemory)
+        XCTAssertNil(disabledSeed.memoryVaultPath)
+        XCTAssertNil(disabledSeed.notesIndex)
         let disabledPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: disabledSeed)
         XCTAssertFalse(disabledPrompt.contains("Mac mini control plane"))
         XCTAssertFalse(disabledPrompt.contains("aisle seats"))
         XCTAssertFalse(disabledPrompt.contains("MEMORY.md"))
         XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Secret question", assistant: "Secret answer", targetKind: "home"))
 
-        // 3. Private session suppresses coreMemory & logging while preserving Home vs Familiar isolation.
+        // 3. Private session suppresses coreMemory, vault path, tasks summary & logging while preserving Home vs Familiar isolation.
         gateway.readMemoryConfig = { (true, tmpVault.path) }
         manager.homeSession.isPrivate = true
         let privateHomeSeed = gateway.buildBrainSeed(for: "home").seed
         XCTAssertNil(privateHomeSeed.coreMemory)
+        XCTAssertNil(privateHomeSeed.memoryVaultPath)
+        XCTAssertNil(privateHomeSeed.notesIndex)
+        XCTAssertNil(privateHomeSeed.tasksSummary)
         XCTAssertFalse(CantripDuplexVoiceBrain.buildSystemPrompt(seed: privateHomeSeed).contains("Mac mini control plane"))
         XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Private home question", assistant: "Private home answer", targetKind: "home"))
 
@@ -1242,12 +1257,22 @@ final class DuplexVoiceHostXCTests: XCTestCase {
     }
 
     func testCantripVoiceModelOptionsPlannerToolPolicyAndBackendFailover() async throws {
-        // 1. Voice front-end policy allows web lookups and read-only MCPs, denies shell/file/write/Spotify mutations.
+        // 1. Voice front-end policy allows web lookups, read-only MCPs, safe music playback/adds,
+        //    scoped memory/task reads, and strictly allowlisted read-only cantrip CLI commands —
+        //    while blocking spend actions, destructive/external writes, arbitrary shell, and secret stores.
         XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .url, url: "https://example.com")))
         XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "homelab", tool: "ha_states")))
         XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "personal", tool: "calendar_events")))
         XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_now_playing")))
-        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_playback")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_playback")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_save")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_add_tracks")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_create_playlist")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_remove_tracks")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_dedupe_playlist")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_update_playlist")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_restore_playlist")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_remove_from_library")))
         XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "bitwarden", tool: "get")))
         XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: .shell("ls")))
         XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: .write("/tmp/test.txt")))
@@ -1466,6 +1491,258 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         } catch is DuplexVoiceURLPolicy.ValidationError {
             // expected
         }
+    }
+
+    func testExpandedFastVoiceToolsScopedReadsCantripCLIAndApprovalGuardrails() throws {
+        // 1. Expanded MCP server allowlist & per-server read/safe-control vs write/spend boundaries.
+        for server in ["homelab", "personal", "kiwi", "spotify", "uber", "seats_aero", "notion"] {
+            XCTAssertTrue(DuplexVoiceToolPolicy.allowedMCPServers.contains(server), "\(server) must be enabled")
+            XCTAssertFalse(DuplexVoiceToolPolicy.defaultDisabledMCPServers.contains(server), "\(server) must not be disabled")
+        }
+        for blockedServer in ["bitwarden", "agent_chrome", "xcode", "supabase", "sentry", "n8n", "rea", "forms"] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.allowedMCPServers.contains(blockedServer))
+            XCTAssertTrue(DuplexVoiceToolPolicy.defaultDisabledMCPServers.contains(blockedServer))
+        }
+
+        // spotify: safe playback & reversible additions allowed; destructive mutations blocked.
+        for safeSpotify in ["spotify_playback", "spotify_save", "spotify_add_tracks", "spotify_create_playlist", "spotify_now_playing", "spotify_search"] {
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "spotify", tool: safeSpotify))
+            XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: safeSpotify)))
+            XCTAssertFalse(DuplexVoiceToolPolicy.excludedCopilotTools.contains("spotify-\(safeSpotify)"))
+            XCTAssertFalse(DuplexVoiceToolPolicy.disallowedClaudeTools.contains("mcp__spotify__\(safeSpotify)"))
+        }
+        for destructiveSpotify in ["spotify_remove_tracks", "spotify_dedupe_playlist", "spotify_update_playlist", "spotify_restore_playlist", "spotify_remove_from_library"] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "spotify", tool: destructiveSpotify))
+            XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: destructiveSpotify)))
+            XCTAssertTrue(DuplexVoiceToolPolicy.excludedCopilotTools.contains("spotify-\(destructiveSpotify)"))
+            XCTAssertTrue(DuplexVoiceToolPolicy.disallowedClaudeTools.contains("mcp__spotify__\(destructiveSpotify)"))
+        }
+
+        // kiwi: search-flight allowed; feedback-to-devs blocked.
+        XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "kiwi", tool: "search-flight"))
+        XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "kiwi", tool: "feedback-to-devs"))
+        XCTAssertTrue(DuplexVoiceToolPolicy.excludedCopilotTools.contains("kiwi-feedback-to-devs"))
+
+        // seats_aero: read-only searches allowed; alert/settings writes & unknown write verbs fail closed.
+        for readSeats in ["get_flights", "live_search", "find_deals", "search_hotels", "united_upgrade_space", "list_active_alerts", "search_airports"] {
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "seats_aero", tool: readSeats), "\(readSeats) should be allowed")
+        }
+        for writeSeats in ["create_alert", "create_united_upgrade_alert", "delete_fare_class_alert", "expire_alert", "request_route", "set_pricing_option", "update_account_settings", "create_new_future_thing"] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "seats_aero", tool: writeSeats), "\(writeSeats) must be blocked")
+        }
+
+        // notion: fail-closed read-only allowlist; API-post-search must pass AgentPolicyGate even with starter outbound-messages rule.
+        for readNotion in ["API-post-search", "API-query-data-source", "API-retrieve-a-page", "API-retrieve-page-markdown", "API-get-block-children"] {
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "notion", tool: readNotion), "\(readNotion) should be allowed")
+        }
+        for writeNotion in ["API-post-page", "API-patch-page", "API-update-page-markdown", "API-delete-a-block", "API-create-a-comment", "API-move-page", "API-unknown-future-tool"] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedMCPTool(server: "notion", tool: writeNotion), "\(writeNotion) must be blocked")
+        }
+        let notionSearchGate = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .mcp, server: "notion", tool: "API-post-search"),
+            guardrail: .voiceFrontEnd, approval: .ask, label: "Cantrip Voice", workdir: "/tmp",
+            policy: .starter
+        )
+        XCTAssertEqual(notionSearchGate, .allow(by: "Cantrip Voice"), "Read-only notion search must not trip outbound-messages 'post' verb match")
+
+        // 2. Approval-gate non-bypass: any user `.ask` policy rule denies on fast voice instead of running silently.
+        let customAskPolicy = AgentPolicyDocument(rules: AgentPolicyRule.starter + [
+            AgentPolicyRule(id: "live-search-ask", effect: .ask, reason: "Confirm Pro quota use.",
+                            mcp: ["seats_aero/live_search"], askEveryTime: true),
+        ])
+        let askDenied = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .mcp, server: "seats_aero", tool: "live_search"),
+            guardrail: .voiceFrontEnd, approval: .automatic, label: "Cantrip Voice", workdir: "/tmp",
+            policy: customAskPolicy
+        )
+        if case .deny(let reason, let by) = askDenied {
+            XCTAssertTrue(reason.contains("approval") && reason.contains("[[DELEGATE:"))
+            XCTAssertTrue(by.contains("live-search-ask"))
+        } else {
+            XCTFail("Expected .voiceFrontEnd to deny approval-gated rules instead of bypassing them: \(askDenied)")
+        }
+
+        // 3. Strictly allowlisted read-only `cantrip` CLI shell commands vs blocked commands & injection attempts.
+        for allowedCmd in [
+            "cantrip weather \"Portland, OR\"",
+            "/Applications/Cantrip.app/Contents/MacOS/Cantrip weather Tokyo --json",
+            "cantrip status",
+            "cantrip status --json",
+            "cantrip tab list",
+            "cantrip tabs list --json",
+            "cantrip tab read 12345678 --turns 5",
+            "cantrip handoffs --days 3",
+            "cantrip schedule list",
+            "cantrip schedule list --json",
+            "cantrip build-queue",
+            "cantrip sim list --json",
+            "cantrip mascot list",
+            "cantrip muse status",
+            "cantrip muse feeds",
+        ] {
+            XCTAssertTrue(DuplexVoiceToolPolicy.isAllowedVoiceShellCommand(allowedCmd), "Expected allowed: \(allowedCmd)")
+            XCTAssertNil(DuplexVoiceToolPolicy.denial(for: .shell(allowedCmd)), "Expected no denial: \(allowedCmd)")
+        }
+
+        for deniedCmd in [
+            "ls",
+            "cat /etc/passwd",
+            "curl https://example.com",
+            "git status",
+            "cantrip weather SF; id",
+            "cantrip weather SF && whoami",
+            "cantrip weather $(whoami)",
+            "cantrip weather `id`",
+            "cantrip weather $HOME",
+            "cantrip weather SF > /tmp/out.txt",
+            "cantrip tab list | cat",
+            "cantrip tab ask 12345678 \"do work\"",
+            "cantrip handoffs fork 12345678",
+            "cantrip schedule add --at +1h --title x -- hi",
+            "cantrip schedule cancel 12345678",
+            "cantrip secret get foo",
+            "cantrip config set backend codex",
+            "cantrip daemon stop",
+            "cantrip sim acquire --device iPhone",
+            "cantrip mascot delete test",
+            "cantrip muse send hello",
+            "cantrip pair",
+            "cantrip weather SF\nid",
+        ] {
+            XCTAssertFalse(DuplexVoiceToolPolicy.isAllowedVoiceShellCommand(deniedCmd), "Must block shell command: \(deniedCmd)")
+            XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: .shell(deniedCmd)), "Must deny shell command: \(deniedCmd)")
+        }
+
+        // 4. Scoped read-only file access: allows files strictly inside memory vault + tasks file;
+        //    blocks traversal, symlinks escaping the vault, arbitrary paths, and all reads under `.voiceFrontEndPrivate`.
+        let tmpRoot = FileManager.default.temporaryDirectory
+            .appendingPathComponent("voice-read-scope-\(UUID().uuidString)", isDirectory: true)
+        let vaultDir = tmpRoot.appendingPathComponent("Vault", isDirectory: true)
+        let sessionsDir = vaultDir.appendingPathComponent("sessions", isDirectory: true)
+        let secretDir = tmpRoot.appendingPathComponent("Secrets", isDirectory: true)
+        let tasksFile = tmpRoot.appendingPathComponent("tasks.json")
+        try FileManager.default.createDirectory(at: sessionsDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: secretDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpRoot) }
+
+        let noteFile = vaultDir.appendingPathComponent("travel.md")
+        let sessionFile = sessionsDir.appendingPathComponent("2026-12-05.md")
+        let secretFile = secretDir.appendingPathComponent("token.env")
+        let symlinkEscape = vaultDir.appendingPathComponent("escape.md")
+        try "# Travel\nPacking checklist.\n".write(to: noteFile, atomically: true, encoding: .utf8)
+        try "## 10:00\nChecked flight.\n".write(to: sessionFile, atomically: true, encoding: .utf8)
+        try "TOKEN=secret\n".write(to: secretFile, atomically: true, encoding: .utf8)
+        try "[]".write(to: tasksFile, atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: symlinkEscape, withDestinationURL: secretFile)
+
+        let roots = DuplexVoiceToolPolicy.ReadRoots(directories: [vaultDir.path], files: [tasksFile.path])
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: [noteFile.path]),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: ["sessions/2026-12-05.md"]),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: [tasksFile.path]),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        // Empty paths (e.g. bare glob) allowed ONLY when workdir itself is inside vaultDir.
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: []),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: []),
+            workdir: tmpRoot.path, allowedReadRoots: roots
+        ))
+        // Reject out-of-vault, traversal, and symlink escape!
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: [secretFile.path]),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: ["../Secrets/token.env"]),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(
+            for: CantripHomeActionRequest(kind: .read, paths: [symlinkEscape.path]),
+            workdir: vaultDir.path, allowedReadRoots: roots
+        ))
+        // Private guardrail denies all file reads even inside vaultDir.
+        let privateRead = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .read, paths: [noteFile.path]),
+            guardrail: .voiceFrontEndPrivate, approval: .automatic, label: "Cantrip Voice", workdir: vaultDir.path
+        )
+        if case .deny = privateRead {} else {
+            XCTFail("Expected .voiceFrontEndPrivate to deny all local file reads")
+        }
+
+        // 5. Workdir scoping, Copilot deferred tool loading, and expanded prompt guidance.
+        XCTAssertEqual(
+            CantripDuplexVoiceBrain.voiceWorkdir(memoryVaultPath: vaultDir.path),
+            DuplexVoiceToolPolicy.canonicalPath(vaultDir.path)
+        )
+        let sandboxDir = CantripDuplexVoiceBrain.voiceWorkdir(memoryVaultPath: nil)
+        XCTAssertNotEqual(sandboxDir, FileManager.default.homeDirectoryForCurrentUser.path)
+        XCTAssertTrue(sandboxDir.contains("voice-sandbox"))
+
+        let target = DuplexVoiceBrainTarget(
+            backend: .copilot, model: "claude-haiku-5.5", effort: "low", tier: .fast,
+            displayLabel: "Copilot · claude-haiku-5.5 · low", shortLabel: "Copilot · haiku-5.5"
+        )
+        let copilot = try XCTUnwrap(
+            CantripDuplexVoiceBrain.defaultBackendBuilder(
+                target: target, systemPrompt: "Test", workdir: vaultDir.path, allowMemoryReads: true
+            ) as? CopilotBackend
+        )
+        XCTAssertEqual(copilot.guardrail, .voiceFrontEnd)
+        XCTAssertFalse(copilot.toolSearchDisabled)
+        XCTAssertEqual(copilot.toolDeferThreshold, DuplexVoiceToolPolicy.copilotToolDeferThreshold)
+        XCTAssertFalse((copilot.excludedTools ?? []).contains("view"))
+        XCTAssertFalse((copilot.excludedTools ?? []).contains("bash"))
+        XCTAssertTrue((copilot.excludedTools ?? []).contains("uber-uber_rides_request"))
+        XCTAssertTrue((copilot.excludedTools ?? []).contains("uber-uber_eats_place_order"))
+        XCTAssertTrue((copilot.excludedTools ?? []).contains("spotify-spotify_remove_tracks"))
+        XCTAssertFalse((copilot.excludedTools ?? []).contains("spotify-spotify_playback"))
+
+        let privateCopilot = try XCTUnwrap(
+            CantripDuplexVoiceBrain.defaultBackendBuilder(
+                target: target, systemPrompt: "Test", workdir: sandboxDir, allowMemoryReads: false
+            ) as? CopilotBackend
+        )
+        XCTAssertEqual(privateCopilot.guardrail, .voiceFrontEndPrivate)
+        XCTAssertTrue((privateCopilot.excludedTools ?? []).contains("view"))
+
+        let notesIndex = try XCTUnwrap(MemoryStore.notesIndexSnapshot(path: vaultDir.path))
+        XCTAssertTrue(notesIndex.contains("travel.md"))
+        let prompt = CantripDuplexVoiceBrain.buildSystemPrompt(
+            seed: DuplexVoiceBrainSeed(
+                delegationKind: "familiar",
+                coreMemory: "USER.md:\nPrefers aisle seats.",
+                memoryVaultPath: vaultDir.path,
+                notesIndex: notesIndex,
+                tasksSummary: "- Morning Briefing (Daily 8:00 AM; last: succeeded)"
+            )
+        )
+        XCTAssertTrue(prompt.contains("USE THESE YOURSELF FIRST"))
+        XCTAssertTrue(prompt.contains("spotify_playback"))
+        XCTAssertTrue(prompt.contains("seats_aero"))
+        XCTAssertTrue(prompt.contains("notion"))
+        XCTAssertTrue(prompt.contains("cantrip weather"))
+        XCTAssertTrue(prompt.contains("cantrip tab list"))
+        XCTAssertTrue(prompt.contains("travel.md"))
+        XCTAssertTrue(prompt.contains("Morning Briefing"))
+        XCTAssertTrue(prompt.lowercased().contains("placing uber eats orders"))
+        XCTAssertTrue(prompt.lowercased().contains("booking uber rides"))
+
+        // Friendly tool labels for newly added tools.
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("seats_aero-get_flights"), "Checking award flights…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("notion-API-post-search").lowercased(), "checking notion…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("spotify-spotify_playback").lowercased(), "updating spotify…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("view"), "Checking your notes…")
+        XCTAssertEqual(CantripDuplexVoiceBrain.friendlyToolLabel("bash"), "Checking Cantrip…")
     }
 
     // MARK: - Helpers

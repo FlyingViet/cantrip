@@ -114,6 +114,26 @@ final class MemoryStore {
         return MemoryStore(directory: dir).coreMemoryBlock(includeCapWarning: false)
     }
 
+    /// Compact read-only index of recent memory note filenames and titles for voice sessions,
+    /// capped at `maxChars` so it never bloats fast-model prompt tokens.
+    static func notesIndexSnapshot(
+        path: String = AppSettings.shared.memoryPath,
+        maxChars: Int = 700
+    ) -> String? {
+        let trimmed = (path as NSString).expandingTildeInPath
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, maxChars > 40 else { return nil }
+        let dir = URL(fileURLWithPath: trimmed)
+        let line = MemoryStore(directory: dir).indexLine()
+        guard !line.isEmpty, line != "none yet" else { return nil }
+        if line.count <= maxChars { return line }
+        let clipped = String(line.prefix(maxChars - 1))
+        if let comma = clipped.lastIndex(of: ",") {
+            return String(clipped[..<comma]).trimmingCharacters(in: .whitespaces) + "…"
+        }
+        return clipped.trimmingCharacters(in: .whitespaces) + "…"
+    }
+
     /// Core memory (always injected): MEMORY.md + USER.md with cap status.
     func coreMemoryBlock(includeCapWarning: Bool = true) -> String {
         let memory = (try? String(contentsOf: dirURL.appendingPathComponent("MEMORY.md"),

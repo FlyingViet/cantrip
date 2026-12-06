@@ -412,9 +412,10 @@ the network.
 | `sessions/` | Saved daily conversation logs (including completed direct Dual-Brain voice turns when memory is on and the target session is not private) |
 
 When **Memory vault** is on and the target Home or Familiar session is not
-private, Dual-Brain full-duplex voice also loads `MEMORY.md` and `USER.md` as
-read-only background context in the Cantrip voice brain while handing off deeper
-note lookups and memory edits to Cantrip Home.
+private, Dual-Brain full-duplex voice loads `MEMORY.md` and `USER.md` (plus a
+compact notes index) as read-only background context, lets the fast voice brain
+read saved notes and daily session logs inside the vault directly, and hands off
+memory edits to Cantrip Home.
 
 Keep the two core files concise; consolidate old entries rather than
 continually appending. Detailed instructions belong in separate notes.

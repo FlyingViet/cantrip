@@ -357,6 +357,9 @@ struct DuplexVoiceBrainSeed: Equatable, Sendable {
     var locationLabel: String? = nil
     var clientLocation: RemoteClientLocation? = nil
     var coreMemory: String? = nil
+    var memoryVaultPath: String? = nil
+    var notesIndex: String? = nil
+    var tasksSummary: String? = nil
     var mascotName: String = MascotLibrary.defaultName
 }
 
@@ -1025,14 +1028,33 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     @MainActor
     static func makeDefault(seed: DuplexVoiceBrainSeed, settings: AppSettings = .shared) -> CantripDuplexVoiceBrain {
         let targets = DuplexVoiceBrainPlanner.plan(settings: settings)
-        let workdir = FileManager.default.homeDirectoryForCurrentUser.path
+        let allowMemoryReads = seed.memoryVaultPath.map { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } ?? false
+        let workdir = voiceWorkdir(memoryVaultPath: allowMemoryReads ? seed.memoryVaultPath : nil)
         let prompt = buildSystemPrompt(seed: seed)
         return CantripDuplexVoiceBrain(
             targets: targets,
             workdir: workdir,
             delegationKind: seed.delegationKind,
-            systemPrompt: prompt
+            systemPrompt: prompt,
+            allowMemoryReads: allowMemoryReads
         )
+    }
+
+    /// Scopes voice sessions to the memory vault directory when memory reads are enabled, or to an
+    /// empty cache directory when memory is off or the session is private — never `$HOME`.
+    static func voiceWorkdir(memoryVaultPath: String?) -> String {
+        let fm = FileManager.default
+        if let raw = memoryVaultPath?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty,
+           let canonical = DuplexVoiceToolPolicy.canonicalPath(raw) {
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: canonical, isDirectory: &isDir), isDir.boolValue {
+                return canonical
+            }
+        }
+        let sandbox = CantripPaths.cache("voice-sandbox")
+        try? fm.createDirectory(at: sandbox, withIntermediateDirectories: true,
+                                attributes: [.posixPermissions: 0o700])
+        return sandbox.path
     }
 
     init(
@@ -1040,6 +1062,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         workdir: String = FileManager.default.homeDirectoryForCurrentUser.path,
         delegationKind: String = "home",
         systemPrompt: String,
+        allowMemoryReads: Bool = false,
         limitTracker: BackendLimitTracker = .shared,
         backendBuilder: BackendBuilder? = nil
     ) {
@@ -1048,7 +1071,14 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         self.delegationKind = delegationKind
         self.systemPrompt = systemPrompt
         self.limitTracker = limitTracker
-        self.backendBuilder = backendBuilder ?? Self.defaultBackendBuilder
+        self.backendBuilder = backendBuilder ?? { target, prompt, dir in
+            Self.defaultBackendBuilder(
+                target: target,
+                systemPrompt: prompt,
+                workdir: dir,
+                allowMemoryReads: allowMemoryReads
+            )
+        }
     }
 
     deinit {
@@ -1344,10 +1374,12 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     static func defaultBackendBuilder(
         target: DuplexVoiceBrainTarget,
         systemPrompt: String,
-        workdir: String
+        workdir: String,
+        allowMemoryReads: Bool = false
     ) -> any Backend {
         let excludedMCP = DuplexVoiceToolPolicy.excludedMCPServers(from: MCPRegistry.load())
         let voiceSessionID = UUID()
+        let guardrail: CantripHomeGuardrail = allowMemoryReads ? .voiceFrontEnd : .voiceFrontEndPrivate
 
         switch target.backend {
         case .claudeCode:
@@ -1358,10 +1390,10 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             claude.tabID = voiceSessionID
             claude.modelOverride = target.model.isEmpty ? nil : target.model
             claude.effortOverride = target.effort
-            claude.guardrail = .voiceFrontEnd
+            claude.guardrail = guardrail
             claude.guardrailLabel = "Cantrip Voice"
             claude.systemPromptOverride = systemPrompt
-            claude.disallowedTools = DuplexVoiceToolPolicy.disallowedClaudeTools
+            claude.disallowedTools = DuplexVoiceToolPolicy.disallowedClaudeTools(allowMemoryReads: allowMemoryReads)
             claude.strictMCPConfig = true
             claude.excludedMcpServers = excludedMCP
             return claude
@@ -1375,7 +1407,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
                 persistsSession: false
             )
             codex.tabID = voiceSessionID
-            codex.guardrail = .voiceFrontEnd
+            codex.guardrail = guardrail
             codex.guardrailLabel = "Cantrip Voice"
             codex.systemPromptOverride = systemPrompt
             codex.excludedMcpServers = excludedMCP
@@ -1389,14 +1421,14 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
                 effortOverride: target.effort.isEmpty ? nil : target.effort,
                 persistsSession: false
             )
-            agy.guardrail = .voiceFrontEnd
+            agy.guardrail = guardrail
             agy.guardrailLabel = "Cantrip Voice"
             return agy
 
         case .localModel:
             let local = OpenAICompatibleBackend()
             local.modelOverride = target.model.isEmpty ? nil : target.model
-            local.guardrail = .voiceFrontEnd
+            local.guardrail = guardrail
             local.guardrailLabel = "Cantrip Voice"
             local.systemPromptOverride = systemPrompt
             local.voiceReadOnlyMCPTools = true
@@ -1409,12 +1441,13 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             copilot.modelOverride = target.model.isEmpty ? nil : target.model
             copilot.effortOverride = target.effort.isEmpty ? nil : target.effort
             copilot.allowToolsOverride = true
-            copilot.guardrail = .voiceFrontEnd
+            copilot.guardrail = guardrail
             copilot.guardrailLabel = "Cantrip Voice"
             copilot.systemPromptOverride = systemPrompt
-            copilot.toolSearchDisabled = true
+            copilot.toolSearchDisabled = false
+            copilot.toolDeferThreshold = DuplexVoiceToolPolicy.copilotToolDeferThreshold
             copilot.disabledMcpServers = Array(excludedMCP).sorted()
-            copilot.excludedTools = DuplexVoiceToolPolicy.excludedCopilotTools
+            copilot.excludedTools = DuplexVoiceToolPolicy.excludedCopilotTools(allowMemoryReads: allowMemoryReads)
             copilot.sessionStorageKey = nil
             return copilot
         }
@@ -1423,6 +1456,9 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
     static func friendlyToolLabel(_ rawName: String) -> String {
         let lower = rawName.lowercased()
         if lower.contains("calendar") || lower.contains("trip_calendar") { return "Checking your calendar…" }
+        if lower.contains("seats_aero") || lower.contains("upgrade_space") || lower.contains("award_calendar") {
+            return "Checking award flights…"
+        }
         if lower.contains("flight") || lower.contains("kiwi") { return "Checking flights…" }
         if lower.contains("mail") { return "Checking email…" }
         if lower.contains("message") { return "Checking messages…" }
@@ -1430,10 +1466,20 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         if lower.contains("firefly") || lower.contains("expense") { return "Checking finances…" }
         if lower.contains("ha_") || lower.contains("homelab") { return "Checking your smart home…" }
         if lower.contains("paperless") { return "Searching documents…" }
+        if lower.contains("notion") { return "Checking Notion…" }
+        if lower.contains("spotify_playback") || lower.contains("spotify_save")
+            || lower.contains("spotify_add_tracks") || lower.contains("spotify_create_playlist") {
+            return "Updating Spotify…"
+        }
         if lower.contains("spotify") { return "Checking Spotify…" }
         if lower.contains("uber_eats") { return "Checking Uber Eats…" }
         if lower == "uber" || lower.hasPrefix("uber-") || lower.hasPrefix("uber_") || lower.contains("__uber__") { return "Checking Uber…" }
         if lower.contains("web_search") || lower.contains("web_fetch") || lower.contains("search_web") { return "Searching the web…" }
+        if lower == "view" || lower == "read" || lower == "grep" || lower == "glob" || lower == "ls"
+            || lower.contains("read_file") || lower.contains("grep_search") {
+            return "Checking your notes…"
+        }
+        if lower == "bash" || lower == "run_command" { return "Checking Cantrip…" }
         return "Looking that up…"
     }
 
@@ -1452,8 +1498,17 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let delegationDestination = isWatch ? "the dedicated Watch Voice tab" : "Cantrip (Cantrip Home)"
         let coreMemory = seed.coreMemory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasCoreMemory = coreMemory.map { !$0.isEmpty } ?? false
+        let memoryVaultPath = seed.memoryVaultPath?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canReadMemoryNotes = memoryVaultPath.map { !$0.isEmpty } ?? false
+        let notesIndex = seed.notesIndex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tasksSummary = seed.tasksSummary?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let memoryDirectBullet = canReadMemoryNotes
+            ? "\n  - Memory notes & past sessions (read-only): read or search saved Markdown notes and daily session logs directly inside the memory vault (\(memoryVaultPath!)) using view/grep/glob, and read Cantrip Home's tasks file when needed."
+            : ""
         let memoryDelegationRule = hasCoreMemory
-            ? "\n  4. Reading deeper Cantrip Memory notes (~/Cantrip Memory/*.md) or past session logs, or updating persistent memory (MEMORY.md, USER.md, or notes — e.g. \"remember this\", preferences, or procedures)."
+            ? (canReadMemoryNotes
+                ? "\n  4. Updating persistent memory (editing MEMORY.md, USER.md, or notes — e.g. \"remember this\", saving preferences, or writing procedure notes)."
+                : "\n  4. Reading deeper Cantrip Memory notes or past session logs, or updating persistent memory (MEMORY.md, USER.md, or notes — e.g. \"remember this\", preferences, or procedures).")
             : ""
         let targetSpecificDelegationRule: String = if isWatch {
             "\n- Default handoffs via [[DELEGATE: ...]] run inside the dedicated Watch Voice tab (which has full access to Cantrip CLI, MCP tools, and open project tabs via `tab list`/`tab read`/`tab ask`) so Watch requests stay out of Cantrip Home's main history. Only use [[DELEGATE_CANTRIP: <self-contained request>]] when the user explicitly asks to send something directly to Cantrip Home, or [[DELEGATE_FAMILIAR: <self-contained request>]] when explicitly targeting Familiar chat."
@@ -1476,27 +1531,50 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             - Always carry forward the active topic, entity, and location from the immediately preceding turn (including prior chat/voice context below) unless the user clearly changes subject.
             - Interpret short or elliptical follow-ups ("for the week", "weekly readout", "what about tomorrow?", "and there?", "tell me more", "do that") strictly in the context of the most recent exchange.
             - Never jump to an unrelated tool (such as project briefings, finances, or indoor sensors) just because a generic word like "weekly" or "readout" appears when the active conversation is about weather, travel, or another topic.
-            - For weather forecasts (daily or weekly), always look up the most recently discussed city/location and fetch concrete day-by-day highs, lows, and conditions (e.g. a 7-day daily forecast for that exact city) rather than falling back to an earlier location or generic monthly averages.
+            - For weather forecasts (daily or weekly), always prefer running `cantrip weather "<City, Region>"` (or `cantrip weather` for the current area) so you get exact current conditions plus 12-hour and 10-day highs, lows, and rain chances for the most recently discussed city rather than guessing or falling back to generic averages.
 
-            Direct fast tools vs. handing off tasks to \(delegationDestination):
-            - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, Uber/Uber Eats lookups, and web search.
-            - Hand off to \(delegationDestination) whenever the user asks for:
-              1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, Uber Eats cart edits or ordering, Uber ride bookings, sending messages, scheduling tasks, git/deploy/publishing).
-              2. Coding, debugging, reading/editing repositories, running commands, checking builds/CI, or handing work to any Cantrip project tab.
-              3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
+            Direct fast tools — USE THESE YOURSELF FIRST instead of transferring to \(delegationDestination):
+            Handle routine lookups, status checks, multi-tool reads, and safe everyday controls directly right here so the user gets an immediate answer without waiting on a handoff:
+              - Personal data (`personal`): calendar events, trips, flight status, email search/read, travel mail, iMessage chats/read, and contacts.
+              - Smart home, finances & docs (`homelab`, read-only): Home Assistant sensor/device states & history, personal finance accounts/spending/transactions, Paperless documents, and homelab status.
+              - Spotify (`spotify`, read + safe controls): check now playing, playlists, top artists/tracks, history, and catalog search; AND directly control playback (play, pause, skip, previous, queue, shuffle via `spotify_playback`), save/like tracks or albums (`spotify_save`), add tracks to playlists (`spotify_add_tracks`), or create playlists (`spotify_create_playlist`).
+              - Travel & Uber (`seats_aero`, `kiwi`, `uber`, read-only): search award flights, deals, upgrade space, and hotel points (`seats_aero`), cash flights (`kiwi`), Uber Eats restaurants, menus, cart preview, and live order tracking, and Uber Rides status & live price/ETA estimates (`uber`).
+              - Notion (`notion`, read-only): search and read Notion pages, markdown, blocks, comments, and databases.
+              - Live weather & Cantrip status (`bash` with read-only `cantrip` commands only): `cantrip weather "<place>"`, `cantrip tab list`, `cantrip tab read <ID>`, `cantrip schedule list`, `cantrip handoffs`, `cantrip build-queue`, `cantrip sim list`, `cantrip mascot list`, `cantrip muse status|feeds|requests|log`, and `cantrip status`.\(memoryDirectBullet)
+              - Web (`web_search`, `web_fetch`): quick facts, hours, directions/place info, and current news.
+            Note: if a tool is deferred, load it with `tool_search_tool` and call it directly — do NOT claim a tool is unavailable without checking.
+
+            When to hand off to \(delegationDestination) via [[DELEGATE: ...]] (ONLY for these):
+              1. Real-money / spend or approval-gated actions (placing Uber Eats orders, booking Uber rides, purchases, or secret/vault access).
+              2. Destructive or external write actions (sending messages/emails, controlling/toggling smart-home devices or scenes, destructive Spotify removals/renames/deduping/restores, editing Uber Eats carts, editing Notion, creating/modifying Cantrip tasks/schedules/Spaces, or git/deploy/publishing).
+              3. Coding, debugging, editing files/repositories, running arbitrary shell commands, running builds/tests, or instructing an open Cantrip project tab to do work.
+              4. Deep multi-step research or long analytical reports that would stall a live voice call.\(memoryDelegationRule)
             - When handing off, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:
               [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]\(targetSpecificDelegationRule)
             - Interactive Apple Watch cards (non-spoken tags placed at the very end of your reply; never mention the bracket syntax aloud):
               * When answering a weather question, append [[WATCH_WEATHER: <City, Region>]] (or [[WATCH_WEATHER:]] for the user's current local area) so Cantrip pushes a verified live Open-Meteo weather card to Apple Watch while you speak.
               * When a quick glanceable interactive card helps (such as KPI stats from a tool result, a list/schedule, a checklist, smart-home toggles/steppers, quick choices, or a countdown timer), append [[WATCH_SURFACE: {"title":"...","kind":"space","cite":{"tool":"<tool_name>"},"blocks":[...]}]] using only real numbers returned by your tool calls or spoken by the user—never invent figures.
-            - Never mention the bracket syntax aloud. Only hand off when the request genuinely needs Cantrip actions, code, tabs, or deep work—handle normal conversation and quick lookups yourself right away.
+            - Never mention the bracket syntax aloud. Do NOT transfer requests that your allowed tools above can answer directly.
             """
         ]
 
         if let coreMemory, !coreMemory.isEmpty {
+            let notesHint = canReadMemoryNotes
+                ? "You MAY read or search saved Markdown notes and daily session logs inside \(memoryVaultPath!) directly using view/grep/glob; hand off any updates to MEMORY.md, USER.md, or notes via [[DELEGATE: ...]]."
+                : "You have no local file tools in this session, so hand off deeper note lookups or any updates to MEMORY.md, USER.md, or notes to Cantrip via [[DELEGATE: ...]]."
+            let indexBlock = (canReadMemoryNotes && notesIndex?.isEmpty == false)
+                ? "\nAvailable notes (read-only): \(notesIndex!)"
+                : ""
             sections.append("""
-            Persistent core memory (READ-ONLY background context from Cantrip Memory — use MEMORY.md and USER.md naturally to recognize people, devices, preferences, and conventions without mentioning the vault unless asked; you have no local file tools, so hand off deeper note lookups in ~/Cantrip Memory/*.md or any updates to MEMORY.md, USER.md, or notes to Cantrip via [[DELEGATE: ...]]):
+            Persistent core memory (READ-ONLY background context from Cantrip Memory — use MEMORY.md and USER.md naturally to recognize people, devices, preferences, and conventions without mentioning the vault unless asked; \(notesHint)):\(indexBlock)
             \(coreMemory)
+            """)
+        }
+
+        if let tasksSummary, !tasksSummary.isEmpty {
+            sections.append("""
+            Cantrip Home tasks & trackers (read-only snapshot — for full workspace records, read \(CantripHomeStore.tasksFile.path) or run `cantrip schedule list`; hand off task edits or runs via [[DELEGATE: ...]]):
+            \(tasksSummary)
             """)
         }
 

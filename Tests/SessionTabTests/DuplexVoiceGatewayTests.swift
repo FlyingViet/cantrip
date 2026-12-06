@@ -444,8 +444,8 @@ extension SessionTabTests {
             try duplexCheck(seeds[0].coreMemory?.contains("Control plane on Mac mini") == true, "coreMemory loaded MEMORY.md")
             try duplexCheck(seeds[0].coreMemory?.contains("Alex Rivera prefers concise") == true, "coreMemory loaded USER.md")
             let prompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: seeds[0])
-            try duplexCheck(prompt.contains("READ-ONLY background context") && prompt.contains("~/Cantrip Memory/*.md"),
-                            "system prompt guides voice brain to treat core memory as background context and hand off deeper reads/writes")
+            try duplexCheck(prompt.contains("READ-ONLY background context") && prompt.contains("view/grep/glob"),
+                            "system prompt guides voice brain to treat core memory as background context and read saved notes directly")
             try duplexCheck(!prompt.contains("main Copilot"), "system prompt hands off to Cantrip, not Copilot")
 
             // Delegated turn must NOT log from DuplexVoiceRelaySession.
