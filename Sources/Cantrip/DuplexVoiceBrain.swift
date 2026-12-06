@@ -1405,6 +1405,8 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         if lower.contains("ha_") || lower.contains("homelab") { return "Checking your smart home…" }
         if lower.contains("paperless") { return "Searching documents…" }
         if lower.contains("spotify") { return "Checking Spotify…" }
+        if lower.contains("uber_eats") { return "Checking Uber Eats…" }
+        if lower == "uber" || lower.hasPrefix("uber-") || lower.hasPrefix("uber_") || lower.contains("__uber__") { return "Checking Uber…" }
         if lower.contains("web_search") || lower.contains("web_fetch") || lower.contains("search_web") { return "Searching the web…" }
         return "Looking that up…"
     }
@@ -1444,9 +1446,9 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             - For weather forecasts (daily or weekly), always look up the most recently discussed city/location and fetch concrete day-by-day highs, lows, and conditions (e.g. a 7-day daily forecast for that exact city) rather than falling back to an earlier location or generic monthly averages.
 
             Direct fast tools vs. handing off tasks to Cantrip:
-            - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, and web search.
+            - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, Uber/Uber Eats lookups, and web search.
             - Hand off to Cantrip (Cantrip Home) whenever the user asks for:
-              1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, sending messages, scheduling tasks, git/deploy/publishing).
+              1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, Uber Eats cart edits or ordering, sending messages, scheduling tasks, git/deploy/publishing).
               2. Coding, debugging, reading/editing repositories, running commands, checking builds/CI, or handing work to any Cantrip project tab.
               3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
             - When handing off to Cantrip, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:

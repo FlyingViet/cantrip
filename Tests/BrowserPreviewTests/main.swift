@@ -19,6 +19,10 @@ expect(!BrowserPreview.isBrowserTool("agent_chromecast-play"), "other server wit
 expect(BrowserPreview.isBrowserTool("browser-click"), "legacy Copilot naming in older history")
 expect(BrowserPreview.isBrowserTool("mcp__browser__page_read"), "legacy Claude naming in older history")
 expect(!BrowserPreview.isBrowserTool("browsers-click"), "other server with a similar prefix")
+expect(BrowserPreview.isBrowserTool("uber-uber_eats_search"), "Uber MCP Copilot naming")
+expect(BrowserPreview.isBrowserTool("mcp__uber__uber_eats_menu"), "Uber MCP Claude / Cantrip naming")
+expect(!BrowserPreview.isBrowserTool("ubers-status"), "other server with a similar prefix to uber")
+expect(!BrowserPreview.isBrowserTool("uber_eats-search"), "other server with uber_ prefix")
 expect(!BrowserPreview.isBrowserTool("mcp__personal__mail_search"), "other MCP server")
 expect(!BrowserPreview.isBrowserTool("bash"), "built-in tool")
 
