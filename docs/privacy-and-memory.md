@@ -413,8 +413,8 @@ the network.
 
 When **Memory vault** is on and the target Home or Familiar session is not
 private, Dual-Brain full-duplex voice also loads `MEMORY.md` and `USER.md` as
-read-only background context in the fast voice brain while delegating deeper
-note lookups and memory edits to the main Copilot session.
+read-only background context in the Cantrip voice brain while handing off deeper
+note lookups and memory edits to Cantrip Home.
 
 Keep the two core files concise; consolidate old entries rather than
 continually appending. Detailed instructions belong in separate notes.

@@ -7,6 +7,96 @@ enum CantripHomeGuardrail: String {
     /// A `tab ask` question's temporary child: it may look (read files, run read-only commands)
     /// and nothing else, and never waits for the user (`TabAskPolicy`).
     case answerOnly
+    /// Local Full-Duplex Voice front-end: fast read-only MCPs and web lookup only; never runs
+    /// shell/file/write tools or waits on interactive approvals, delegating actions to Cantrip.
+    case voiceFrontEnd
+}
+
+/// Host-enforced read-only tool policy for Cantrip's Full-Duplex Voice front-end across every
+/// Cantrip backend (Claude Code, Codex, Antigravity, Local Model, Copilot).
+enum DuplexVoiceToolPolicy {
+    static let refusal = "Cantrip Voice front-end is read-only. Hand off this task to Cantrip using [[DELEGATE: ...]]."
+
+    /// Fast read-only MCP servers kept enabled for quick spoken lookups.
+    static let allowedMCPServers: Set<String> = ["homelab", "personal", "kiwi", "spotify"]
+
+    /// Heavy / dev / write MCP servers disabled in voice sessions to keep prompt cache lean.
+    static let defaultDisabledMCPServers: Set<String> = [
+        "agent_chrome", "bitwarden", "cantrip_code", "forms", "mobbin", "n8n",
+        "notion", "rea", "revenuecat", "seats_aero", "sentry", "supabase", "xcode",
+    ]
+
+    /// Spotify mutation tools stay gated in Cantrip Home (phone approval policy).
+    static let blockedSpotifyTools: Set<String> = [
+        "spotify_add_tracks", "spotify_create_playlist", "spotify_dedupe_playlist",
+        "spotify_playback", "spotify_remove_from_library", "spotify_remove_tracks",
+        "spotify_restore_playlist", "spotify_save", "spotify_update_playlist",
+    ]
+
+    /// Built-in local/dev tools hidden from voice front-end sessions.
+    static let excludedCopilotTools: [String] = [
+        "bash", "read_bash", "stop_bash", "list_bash",
+        "create", "edit", "view", "grep", "glob",
+        "sql", "task", "read_agent", "write_agent", "list_agents",
+        "ask_user", "run_dynamic_workflow", "dynamic_workflows_manage",
+        "semantic_code_search", "lexical_code_search", "skill",
+        "spotify-spotify_add_tracks", "spotify-spotify_create_playlist",
+        "spotify-spotify_dedupe_playlist", "spotify-spotify_playback",
+        "spotify-spotify_remove_from_library", "spotify-spotify_remove_tracks",
+        "spotify-spotify_restore_playlist", "spotify-spotify_save",
+        "spotify-spotify_update_playlist",
+    ]
+
+    static let disallowedClaudeTools: [String] = [
+        "Bash", "Edit", "Write", "MultiEdit", "NotebookEdit",
+        "Read", "Glob", "Grep", "LS",
+        "Agent", "Task", "AskUserQuestion", "TodoWrite", "Skill",
+    ] + blockedSpotifyTools.sorted().map { "mcp__spotify__\($0)" }
+
+    /// Every MCP server in `snapshot` outside `allowedMCPServers`, plus `defaultDisabledMCPServers`.
+    static func excludedMCPServers(from snapshot: MCPRegistry.Snapshot?) -> Set<String> {
+        var excluded = defaultDisabledMCPServers
+        if let snapshot {
+            for server in snapshot.servers {
+                let normalized = normalizeServerName(server.name)
+                if !allowedMCPServers.contains(normalized) {
+                    excluded.insert(server.name)
+                }
+            }
+        }
+        return excluded
+    }
+
+    static func normalizeServerName(_ raw: String) -> String {
+        let lower = raw.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return lower.hasSuffix("_mcp") ? String(lower.dropLast(4)) : lower
+    }
+
+    static func isAllowedMCPTool(server: String?, tool: String?) -> Bool {
+        guard let server, !server.isEmpty else { return false }
+        let normalizedServer = normalizeServerName(server)
+        guard allowedMCPServers.contains(normalizedServer) else { return false }
+        if normalizedServer == "spotify" {
+            var normalizedTool = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            if normalizedTool.hasPrefix("spotify-") {
+                normalizedTool = String(normalizedTool.dropFirst("spotify-".count))
+            }
+            if blockedSpotifyTools.contains(normalizedTool) { return false }
+        }
+        return true
+    }
+
+    /// Why `request` is refused in voice front-end mode, or nil when it may run automatically.
+    static func denial(for request: CantripHomeActionRequest) -> String? {
+        switch request.kind {
+        case .url:
+            return nil
+        case .mcp:
+            return isAllowedMCPTool(server: request.server, tool: request.tool) ? nil : refusal
+        case .shell, .write, .read, .other:
+            return refusal
+        }
+    }
 }
 
 /// The approval setting the user chose in Cantrip for the backend running Home. Cantrip's blocked

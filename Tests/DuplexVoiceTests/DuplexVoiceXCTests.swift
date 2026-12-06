@@ -399,11 +399,13 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertTrue(store.recentTurns(for: "familiar", freshStartCount: 2).isEmpty)
 
         let homeTurns = DuplexVoiceConversationContext.extractChatTurns(from: homeMessages, limit: 4)
-        let famSystemPrompt = CopilotDuplexVoiceBrain.buildSystemPrompt(
+        let famSystemPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(
             seed: DuplexVoiceBrainSeed(delegationKind: "familiar", priorTurns: famTurns, locationLabel: "Santa Clara, CA")
         )
         XCTAssertTrue(famSystemPrompt.contains("What's the weather in Toronto?"))
         XCTAssertFalse(famSystemPrompt.contains("router firmware"))
+        XCTAssertTrue(famSystemPrompt.contains("handing that off to Cantrip"))
+        XCTAssertFalse(famSystemPrompt.contains("main Copilot"))
         XCTAssertEqual(homeTurns.count, 1)
     }
 
@@ -445,7 +447,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertTrue(coreMemory.contains("Mac mini control plane"))
         XCTAssertTrue(coreMemory.contains("Alex prefers concise spoken replies"))
 
-        let homePrompt = CopilotDuplexVoiceBrain.buildSystemPrompt(seed: homeSeed)
+        let homePrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: homeSeed)
         XCTAssertTrue(homePrompt.contains("MEMORY.md"))
         XCTAssertTrue(homePrompt.contains("USER.md"))
         XCTAssertTrue(homePrompt.contains("Mac mini control plane"))
@@ -454,18 +456,21 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertTrue(homePrompt.contains("~/Cantrip Memory/*.md"))
         XCTAssertTrue(homePrompt.contains("[[DELEGATE:"))
 
-        // Fast voice brain must still exclude local file/shell tools and keep heavy/write MCPs disabled.
+        // Voice front-end policy must still exclude local file/shell tools and keep heavy/write MCPs disabled.
         for forbidden in ["view", "grep", "glob", "bash", "edit", "create"] {
-            XCTAssertTrue(CopilotDuplexVoiceBrain.excludedTools.contains(forbidden), "\(forbidden) must stay excluded")
+            XCTAssertTrue(DuplexVoiceToolPolicy.excludedCopilotTools.contains(forbidden), "\(forbidden) must stay excluded")
         }
-        XCTAssertTrue(CopilotDuplexVoiceBrain.disabledMCPServers.contains("bitwarden"))
-        XCTAssertTrue(CopilotDuplexVoiceBrain.disabledMCPServers.contains("xcode"))
+        for forbidden in ["Bash", "Edit", "Write", "Read", "Glob", "Grep"] {
+            XCTAssertTrue(DuplexVoiceToolPolicy.disallowedClaudeTools.contains(forbidden), "\(forbidden) must stay disallowed")
+        }
+        XCTAssertTrue(DuplexVoiceToolPolicy.defaultDisabledMCPServers.contains("bitwarden"))
+        XCTAssertTrue(DuplexVoiceToolPolicy.defaultDisabledMCPServers.contains("xcode"))
 
         // 2. Memory disabled -> coreMemory is nil and system prompt contains none of MEMORY.md/USER.md.
         gateway.readMemoryConfig = { (false, tmpVault.path) }
         let disabledSeed = gateway.buildBrainSeed(for: "home").seed
         XCTAssertNil(disabledSeed.coreMemory)
-        let disabledPrompt = CopilotDuplexVoiceBrain.buildSystemPrompt(seed: disabledSeed)
+        let disabledPrompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: disabledSeed)
         XCTAssertFalse(disabledPrompt.contains("Mac mini control plane"))
         XCTAssertFalse(disabledPrompt.contains("aisle seats"))
         XCTAssertFalse(disabledPrompt.contains("MEMORY.md"))
@@ -476,13 +481,13 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         manager.homeSession.isPrivate = true
         let privateHomeSeed = gateway.buildBrainSeed(for: "home").seed
         XCTAssertNil(privateHomeSeed.coreMemory)
-        XCTAssertFalse(CopilotDuplexVoiceBrain.buildSystemPrompt(seed: privateHomeSeed).contains("Mac mini control plane"))
+        XCTAssertFalse(CantripDuplexVoiceBrain.buildSystemPrompt(seed: privateHomeSeed).contains("Mac mini control plane"))
         XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Private home question", assistant: "Private home answer", targetKind: "home"))
 
         // Familiar (non-private) still loads core memory independently from private Home!
         let familiarSeed = gateway.buildBrainSeed(for: "familiar").seed
         XCTAssertNotNil(familiarSeed.coreMemory)
-        XCTAssertTrue(CopilotDuplexVoiceBrain.buildSystemPrompt(seed: familiarSeed).contains("aisle seats"))
+        XCTAssertTrue(CantripDuplexVoiceBrain.buildSystemPrompt(seed: familiarSeed).contains("aisle seats"))
 
         // 4. Local-private session suppresses coreMemory & logging as well.
         manager.homeSession.isPrivate = false
@@ -493,7 +498,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         }
         let localPrivateFamSeed = gateway.buildBrainSeed(for: "familiar").seed
         XCTAssertNil(localPrivateFamSeed.coreMemory)
-        XCTAssertFalse(CopilotDuplexVoiceBrain.buildSystemPrompt(seed: localPrivateFamSeed).contains("aisle seats"))
+        XCTAssertFalse(CantripDuplexVoiceBrain.buildSystemPrompt(seed: localPrivateFamSeed).contains("aisle seats"))
         XCTAssertFalse(gateway.logDirectVoiceTurn(user: "Local private prompt", assistant: "Local private reply", targetKind: "familiar"))
 
         // Confirm zero session files were written during any suppressed attempt.
@@ -638,7 +643,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
                 try await Task.sleep(for: .milliseconds(25))
             }
             let logAfterDirect = try String(contentsOf: todayLogURL, encoding: .utf8)
-            XCTAssertTrue(logAfterDirect.contains("· Copilot Voice (Familiar)"))
+            XCTAssertTrue(logAfterDirect.contains("· Cantrip Voice (Familiar)"))
             XCTAssertTrue(logAfterDirect.contains("**User:** What is on my schedule tomorrow morning?"))
             XCTAssertTrue(logAfterDirect.contains("**Assistant:** You have a design review at 10 AM tomorrow."))
             XCTAssertFalse(logAfterDirect.contains("[Conversation continuity"), "Logged user text must not include internal continuity wrapper")
@@ -808,6 +813,233 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertFalse(HostServices.shouldPostCantripNotification(for: manager.familiarSession))
         XCTAssertTrue(HostServices.shouldPostCantripNotification(for: manager.homeSession))
         XCTAssertNil(manager.familiarSession.remoteCompletion)
+    }
+
+    func testCantripVoiceModelOptionsPlannerToolPolicyAndBackendFailover() async throws {
+        // 1. Voice front-end policy allows web lookups and read-only MCPs, denies shell/file/write/Spotify mutations.
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .url, url: "https://example.com")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "homelab", tool: "ha_states")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "personal", tool: "calendar_events")))
+        XCTAssertNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_now_playing")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "spotify", tool: "spotify_playback")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .mcp, server: "bitwarden", tool: "get")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: .shell("ls")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: .write("/tmp/test.txt")))
+        XCTAssertNotNil(DuplexVoiceToolPolicy.denial(for: CantripHomeActionRequest(kind: .read, paths: ["/tmp/test.txt"])))
+
+        let gateAllow = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .mcp, server: "personal", tool: "calendar_events"),
+            guardrail: .voiceFrontEnd, approval: .ask, label: "Cantrip Voice", workdir: "/tmp"
+        )
+        XCTAssertEqual(gateAllow, .allow(by: "Cantrip Voice"))
+        XCTAssertTrue(gateAllow.explicitlyAllowed)
+
+        let gateDeny = AgentPolicyGate.decide(
+            .shell("echo hi"),
+            guardrail: .voiceFrontEnd, approval: .automatic, label: "Cantrip Voice", workdir: "/tmp"
+        )
+        if case .deny(let reason, _) = gateDeny {
+            XCTAssertTrue(reason.contains("Cantrip"))
+            XCTAssertTrue(reason.contains("[[DELEGATE:"))
+        } else {
+            XCTFail("Expected voiceFrontEnd guardrail to deny shell commands")
+        }
+
+        // 2. Planner honors Cantrip backend + Model Tiers + explicit Cantrip model selections + usage limits.
+        let settings = AppSettings.shared
+        let savedBackend = settings.backend
+        let savedFallback = settings.limitFallbackEntries
+        let savedVoiceModel = settings.duplexVoiceModel
+        let savedVoiceEffort = settings.duplexVoiceEffort
+        let savedLocalURL = settings.localBaseURL
+        let savedLocalModel = settings.localModel
+        defer {
+            settings.backend = savedBackend
+            settings.limitFallbackEntries = savedFallback
+            settings.duplexVoiceModel = savedVoiceModel
+            settings.duplexVoiceEffort = savedVoiceEffort
+            settings.localBaseURL = savedLocalURL
+            settings.localModel = savedLocalModel
+        }
+
+        let tracker = BackendLimitTracker()
+        settings.backend = .claudeCode
+        settings.limitFallbackEntries = [
+            FallbackEntry(backend: BackendKind.antigravity.rawValue, model: "gemini-4-argon-high"),
+            FallbackEntry(backend: BackendKind.codex.rawValue, model: "deep"),
+        ]
+        settings.localBaseURL = "http://127.0.0.1:8000/v1"
+        settings.localModel = "gemma-4-e4b"
+
+        // Default ("") resolves Fast tier on active Cantrip backend (Claude Code), then fast tier on backups!
+        let defaultPlan = DuplexVoiceBrainPlanner.plan(
+            modelSpec: "",
+            settings: settings,
+            tracker: tracker,
+            checkAvailability: { $0 != .copilotRemote }
+        )
+        XCTAssertEqual(defaultPlan.first?.backend, .claudeCode)
+        XCTAssertEqual(defaultPlan.first?.tier, .fast)
+        XCTAssertEqual(defaultPlan.first?.model, "haiku")
+        XCTAssertTrue(defaultPlan.contains(where: { $0.backend == .antigravity && $0.tier == .fast }))
+        XCTAssertTrue(defaultPlan.contains(where: { $0.backend == .codex && $0.tier == .fast }))
+
+        // Explicit Cantrip model options work across every backend without Copilot CLI.
+        let agyPlan = DuplexVoiceBrainPlanner.plan(
+            modelSpec: "antigravity:fast",
+            settings: settings,
+            tracker: tracker,
+            checkAvailability: { $0 != .copilotRemote }
+        )
+        XCTAssertEqual(agyPlan.first?.backend, .antigravity)
+        XCTAssertEqual(agyPlan.first?.model, "gemini-3.8-flash-medium")
+
+        let localPlan = DuplexVoiceBrainPlanner.plan(
+            modelSpec: "local",
+            settings: settings,
+            tracker: tracker,
+            checkAvailability: { $0 != .copilotRemote }
+        )
+        XCTAssertEqual(localPlan.first?.backend, .localModel)
+        XCTAssertEqual(localPlan.first?.model, "gemma-4-e4b")
+
+        // When Claude Code is at its usage limit, planner automatically promotes Antigravity Fast ahead of it.
+        tracker.markLimited(.claudeCode, model: "haiku", message: "rate_limit",
+                            report: UsageLimitReport(code: "rate_limit", resetsAt: Date().addingTimeInterval(600)))
+        let limitedPlan = DuplexVoiceBrainPlanner.plan(
+            modelSpec: "",
+            settings: settings,
+            tracker: tracker,
+            checkAvailability: { $0 != .copilotRemote }
+        )
+        XCTAssertEqual(limitedPlan.first?.backend, .antigravity)
+
+        // Choices list exposes Cantrip tiers + non-Copilot backends cleanly.
+        let choices = DuplexVoiceBrainPlanner.choices(settings: settings, tracker: tracker, checkAvailability: { $0 != .copilotRemote })
+        XCTAssertTrue(choices.contains(where: { $0.id == "" && $0.label.contains("Fast tier") }))
+        XCTAssertTrue(choices.contains(where: { $0.id == "claude:fast" }))
+        XCTAssertTrue(choices.contains(where: { $0.id == "antigravity:fast" }))
+        XCTAssertTrue(choices.contains(where: { $0.id == "codex:fast" }))
+        XCTAssertTrue(choices.contains(where: { $0.id == "local" }))
+
+        // 3. CantripDuplexVoiceBrain streams deltas, forwards tool results, handles barge-in interruptTurn(),
+        //    and fails over automatically when the primary Cantrip backend reports a usage limit.
+        final class FakeVoiceBackend: Backend, @unchecked Sendable {
+            let mode: String
+            var interrupted = false
+            var sentPrompts: [String] = []
+            init(mode: String) { self.mode = mode }
+            func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+                sentPrompts.append(request.prompt)
+                DispatchQueue.global().async {
+                    if self.mode == "rate_limit" {
+                        onEvent(.usageLimit(UsageLimitReport(code: "rate_limit", resetsAt: Date().addingTimeInterval(300))))
+                        onEvent(.failure("Rate limited"))
+                    } else if self.mode == "slow" {
+                        Thread.sleep(forTimeInterval: 0.5)
+                        onEvent(.textDelta("Late"))
+                        onEvent(.done)
+                    } else {
+                        let act = ToolActivity(id: "t1", title: "Checking calendar", toolName: "personal-calendar_events",
+                                               state: .running, input: nil, output: nil, fileChanges: [], terminalCommand: nil)
+                        onEvent(.activity(act))
+                        var doneAct = act
+                        doneAct.state = .succeeded
+                        doneAct.output = #"{"events":["Design Review 10am"]}"#
+                        onEvent(.activity(doneAct))
+                        onEvent(.textDelta("You have Design Review at 10 AM. "))
+                        onEvent(.textDelta("[[DELEGATE: Prepare meeting notes]]"))
+                        onEvent(.done)
+                    }
+                }
+            }
+            func cancel() {}
+            func reset() {}
+            func interruptTurn() -> Bool { interrupted = true; return true }
+        }
+
+        let createdOrder = XCTLockedBox<[BackendKind]>([])
+        let secondBackendRef = XCTLockedBox<FakeVoiceBackend?>(nil)
+        let failTracker = BackendLimitTracker()
+        let brain = CantripDuplexVoiceBrain(
+            targets: [
+                DuplexVoiceBrainTarget(backend: .claudeCode, model: "haiku", effort: "low", tier: .fast,
+                                       displayLabel: "Claude Code · haiku · low", shortLabel: "Claude · haiku"),
+                DuplexVoiceBrainTarget(backend: .antigravity, model: "gemini-3.8-flash-medium", effort: "", tier: .fast,
+                                       displayLabel: "Antigravity · Gemini 3.8 Flash (Medium)", shortLabel: "Antigravity · gemini-3.8-flash-medium"),
+            ],
+            workdir: "/tmp",
+            delegationKind: "familiar",
+            systemPrompt: "VOICE_SYSTEM_PROMPT",
+            limitTracker: failTracker,
+            backendBuilder: { target, _, _ in
+                var list = createdOrder.get(); list.append(target.backend); createdOrder.set(list)
+                if target.backend == .claudeCode {
+                    return FakeVoiceBackend(mode: "rate_limit")
+                }
+                let fb = FakeVoiceBackend(mode: "ok")
+                secondBackendRef.set(fb)
+                return fb
+            }
+        )
+
+        let events = XCTLockedBox<[DuplexVoiceBrainEvent]>([])
+        let doneExp = expectation(description: "CantripDuplexVoiceBrain failover completed")
+        brain.respond(utterance: "What is on my calendar?", epoch: 0) { ev in
+            var list = events.get(); list.append(ev); events.set(list)
+            if ev == .finished { doneExp.fulfill() }
+        }
+        await fulfillment(of: [doneExp], timeout: 5)
+
+        XCTAssertEqual(createdOrder.get(), [.claudeCode, .antigravity])
+        XCTAssertEqual(brain.modelLabel, "Antigravity · gemini-3.8-flash-medium")
+        XCTAssertTrue(secondBackendRef.get()?.sentPrompts.first?.hasPrefix("VOICE_SYSTEM_PROMPT") == true,
+                      "Antigravity receives voice system prompt on first turn")
+        let evs = events.get()
+        XCTAssertTrue(evs.contains(.toolActivity("Checking your calendar…")))
+        XCTAssertTrue(evs.contains(where: { if case .toolResult(let name, let output) = $0 { return name == "personal-calendar_events" && output.contains("Design Review") } else { return false } }))
+        XCTAssertTrue(evs.contains(.delta("You have Design Review at 10 AM. ")))
+
+        // Barge-in calls interruptTurn() on the active backend.
+        brain.abortCurrentTurn()
+        XCTAssertEqual(secondBackendRef.get()?.interrupted, true)
+        brain.stop()
+
+        // 4. Verify /api/v1/voice/duplex/config persists brainModel and exposes resolvedBrain + brainChoices.
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedReadBrain = gateway.readBrainConfig
+        let savedWriteBrain = gateway.writeBrainConfig
+        var memEnabled = false
+        var memURL = ""
+        var memBrainModel = ""
+        var memBrainEffort = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memURL) }
+        gateway.writeConfig = { memEnabled = $0; memURL = $1 }
+        gateway.readBrainConfig = { (memBrainModel, memBrainEffort) }
+        gateway.writeBrainConfig = { memBrainModel = $0; memBrainEffort = $1 }
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.readBrainConfig = savedReadBrain
+            gateway.writeBrainConfig = savedWriteBrain
+        }
+
+        let updated = try await gateway.updateConfiguration(enabled: false, workerURL: nil, brainModel: "antigravity:fast", brainEffort: "low")
+        XCTAssertEqual(updated.brainModel, "antigravity:fast")
+        XCTAssertEqual(updated.brainEffort, "low")
+        XCTAssertTrue(updated.resolvedBrain?.contains("Antigravity") == true)
+        XCTAssertFalse((updated.brainChoices ?? []).isEmpty)
+
+        do {
+            _ = try await gateway.updateConfiguration(enabled: nil, workerURL: nil, brainModel: "not-a-backend:foo")
+            XCTFail("Expected invalid brainModel to throw ValidationError")
+        } catch is DuplexVoiceURLPolicy.ValidationError {
+            // expected
+        }
     }
 
     // MARK: - Helpers

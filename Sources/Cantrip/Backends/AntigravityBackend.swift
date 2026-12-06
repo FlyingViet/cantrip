@@ -63,6 +63,8 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
     }
     var guardrail: CantripHomeGuardrail?
     var guardrailLabel = "Cantrip Home"
+    /// Set false for ephemeral voice sessions so UserDefaults isn't polluted.
+    var persistsSession = true
 
     private let stateLock = NSLock()
     private var currentProcess: Process?
@@ -71,6 +73,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
     private var activeLaunchSignature: String = ""
     private var sessionID: String? {
         didSet {
+            guard persistsSession else { return }
             UserDefaults.standard.set(sessionID, forKey: persistKey)
             // agy keeps a conversation in the folder it started in, so remember which one.
             if sessionID == nil {
@@ -138,13 +141,15 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         persistKey: String = "agySessionID",
         readOnly: Bool = false,
         modelOverride: String? = nil,
-        effortOverride: String? = nil
+        effortOverride: String? = nil,
+        persistsSession: Bool = true
     ) {
         self.persistKey = persistKey
         self.readOnly = readOnly
         self.storedModelOverride = modelOverride
         self.storedEffortOverride = effortOverride
-        self.sessionID = UserDefaults.standard.string(forKey: persistKey)
+        self.persistsSession = persistsSession
+        self.sessionID = persistsSession ? UserDefaults.standard.string(forKey: persistKey) : nil
     }
 
     deinit {

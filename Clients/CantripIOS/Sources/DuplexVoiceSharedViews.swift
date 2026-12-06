@@ -297,16 +297,29 @@ private struct DuplexAudioLevelOrb: View {
     }
 }
 
-/// Shared Settings section for configuring the Mac host's local Studio duplex worker URL & health check.
+/// Shared Settings section for configuring the Mac host's local Studio duplex worker URL,
+/// Cantrip model option for the Full-Duplex Voice brain, and health check.
 struct DuplexVoiceSettingsSection: View {
     @ObservedObject var remote: CantripRemoteModel
 
     @State private var enabled = false
     @State private var workerURL = ""
+    @State private var brainModel = ""
     @State private var status: CantripDuplexVoiceStatus?
     @State private var isLoading = false
     @State private var isSaving = false
     @State private var errorMessage: String?
+
+    private var availableBrainChoices: [CantripDuplexBrainChoice] {
+        let choices = status?.brainChoices ?? []
+        if choices.isEmpty {
+            return [CantripDuplexBrainChoice(id: "", label: "Fast tier (Cantrip default)", detail: status?.resolvedBrain)]
+        }
+        if !choices.contains(where: { $0.id == brainModel }) {
+            return choices + [CantripDuplexBrainChoice(id: brainModel, label: brainModel)]
+        }
+        return choices
+    }
 
     var body: some View {
         Section {
@@ -320,6 +333,23 @@ struct DuplexVoiceSettingsSection: View {
                 .keyboardType(.URL)
                 #endif
                 .disabled(!remote.isConfigured || isSaving)
+
+            if status?.brainChoices?.isEmpty == false || status?.resolvedBrain != nil {
+                Picker("Voice Brain Model", selection: $brainModel) {
+                    ForEach(availableBrainChoices) { choice in
+                        Text(choice.detail.map { "\(choice.label) (\($0))" } ?? choice.label)
+                            .tag(choice.id)
+                    }
+                }
+                .disabled(!remote.isConfigured || isSaving)
+                .accessibilityIdentifier("duplex.brainModel.picker")
+
+                if let resolved = status?.resolvedBrain, !resolved.isEmpty {
+                    LabeledContent("Active Brain", value: resolved)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             HStack {
                 Button {
@@ -355,7 +385,7 @@ struct DuplexVoiceSettingsSection: View {
         } header: {
             Text("Local Full-Duplex Voice")
         } footer: {
-            Text("Streams audio only over your local network or Tailscale to your Studio MLX worker—never to cloud voice APIs. Automatically falls back to on-device voice whenever the Studio worker is offline.")
+            Text("Streams audio only over your local network or Tailscale to your Studio worker, runs the voice brain on Cantrip's configured model options, and hands off tasks to Cantrip Home. Automatically falls back to on-device voice whenever the Studio worker is offline.")
         }
         .task {
             await loadStatus()
@@ -371,6 +401,7 @@ struct DuplexVoiceSettingsSection: View {
             status = fetched
             enabled = fetched.enabled
             workerURL = fetched.workerURL ?? ""
+            brainModel = fetched.brainModel ?? ""
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
@@ -382,9 +413,14 @@ struct DuplexVoiceSettingsSection: View {
         isSaving = true
         defer { isSaving = false }
         do {
-            let updated = try await remote.updateDuplexVoiceConfig(enabled: enabled, workerURL: workerURL)
+            let updated = try await remote.updateDuplexVoiceConfig(
+                enabled: enabled,
+                workerURL: workerURL,
+                brainModel: brainModel
+            )
             status = updated
             workerURL = updated.workerURL ?? workerURL
+            brainModel = updated.brainModel ?? brainModel
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription

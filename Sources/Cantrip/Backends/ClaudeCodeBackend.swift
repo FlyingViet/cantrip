@@ -9,8 +9,12 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     var tabID: UUID?
     /// Persisted so conversations resume across app restarts.
     private let persistKey: String
+    /// Set false for ephemeral voice sessions so UserDefaults isn't polluted.
+    var persistsSession = true
     private var sessionID: String? {
-        didSet { UserDefaults.standard.set(sessionID, forKey: persistKey) }
+        didSet {
+            if persistsSession { UserDefaults.standard.set(sessionID, forKey: persistKey) }
+        }
     }
     private var activities: [String: ToolActivity] = [:]
     /// child tool_use id → parent Task activity id (subagent steps).
@@ -82,6 +86,12 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     var effortOverride: String?
     /// Attended Home's static protocol, kept in the system prompt instead of every message.
     var homeProtocol: String?
+    /// Replaces Claude's default coding system prompt (used by Full-Duplex Voice for lean prompt cache).
+    var systemPromptOverride: String?
+    /// Explicit tool names hidden from the session (`--disallowedTools`).
+    var disallowedTools: [String] = []
+    /// When true, uses `--strict-mcp-config` and omits plugin MCP servers so only fast read-only MCPs load.
+    var strictMCPConfig = false
     /// Shared MCP servers this run doesn't get (a scheduled task's limits).
     var excludedMcpServers: Set<String> = []
     /// Seconds an idle process is kept before it's stopped to free memory; nil = the setting.
@@ -105,9 +115,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         set { guardrailLock.withLock { storedGuardrailLabel = newValue } }
     }
 
-    init(persistKey: String = "claudeSessionID") {
+    init(persistKey: String = "claudeSessionID", persistsSession: Bool = true) {
         self.persistKey = persistKey
-        sessionID = UserDefaults.standard.string(forKey: persistKey)
+        self.persistsSession = persistsSession
+        sessionID = persistsSession ? UserDefaults.standard.string(forKey: persistKey) : nil
     }
 
     func send(
@@ -171,7 +182,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
 
     private func commitSeenTurns() {
         guard let pendingSeenTurns else { return }
-        UserDefaults.standard.set(pendingSeenTurns, forKey: seenTurnsKey)
+        if persistsSession { UserDefaults.standard.set(pendingSeenTurns, forKey: seenTurnsKey) }
         self.pendingSeenTurns = nil
     }
 
@@ -183,7 +194,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         let rules = FolderInstructions()
         return [workdir, String(settings.allowActions), settings.claudePermissionMode, model, effort, guardrail?.rawValue ?? "",
                 String(checksToolCalls),
-                String(readOnly), homeProtocol ?? "", rules.guidance(for: workdir) ?? "", rules.claudeSettings(for: workdir) ?? "",
+                String(readOnly), homeProtocol ?? "", systemPromptOverride ?? "", disallowedTools.joined(separator: ","),
+                String(strictMCPConfig), excludedMcpServers.sorted().joined(separator: ","),
+                rules.guidance(for: workdir) ?? "", rules.claudeSettings(for: workdir) ?? "",
                 EnvironmentProfiles.resolved(for: workdir)?.fingerprint ?? ""]
             .map { "\($0.utf8.count):\($0)" }.joined()
     }
@@ -747,27 +760,37 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             args += ["--permission-mode", settings.claudePermissionMode]
         }
         if let sessionID { args += ["--resume", sessionID] }
-        // Claude Code has no per-session files folder, so images go to Cantrip's output folder.
-        var guidance = RemoteGeneratedImages.agentGuidance(sessionFilesFolder: false) + "\n\n" + ReplyVisibility.guidance
-            + "\n\n" + CardComposer.richCardGuidance(command: TabInsight.command)
-        if !readOnly {
-            guidance += "\n\n" + Self.subagentGuidance
-            guidance += "\n\n" + SimulatorPool.agentGuidance(command: TabInsight.command)
-            guidance += "\n\n" + HomeUpcoming.agentGuidance(command: TabInsight.command)
+        if !disallowedTools.isEmpty {
+            args += ["--disallowedTools", disallowedTools.joined(separator: ",")]
         }
-        if let homeProtocol { guidance += "\n\n" + homeProtocol }
-        // Rules for this folder kept in Cantrip; their CLAUDE.md mirrors (for Claude in a terminal) are skipped.
-        let folderRules = FolderInstructions()
-        if let rules = folderRules.guidance(for: workdir) { guidance += "\n\n" + rules }
-        if let settings = folderRules.claudeSettings(for: workdir) { args += ["--settings", settings] }
-        args += ["--append-system-prompt", guidance]
+        if let systemPromptOverride, !systemPromptOverride.isEmpty {
+            args += ["--system-prompt", systemPromptOverride]
+        } else {
+            // Claude Code has no per-session files folder, so images go to Cantrip's output folder.
+            var guidance = RemoteGeneratedImages.agentGuidance(sessionFilesFolder: false) + "\n\n" + ReplyVisibility.guidance
+                + "\n\n" + CardComposer.richCardGuidance(command: TabInsight.command)
+            if !readOnly {
+                guidance += "\n\n" + Self.subagentGuidance
+                guidance += "\n\n" + SimulatorPool.agentGuidance(command: TabInsight.command)
+                guidance += "\n\n" + HomeUpcoming.agentGuidance(command: TabInsight.command)
+            }
+            if let homeProtocol { guidance += "\n\n" + homeProtocol }
+            // Rules for this folder kept in Cantrip; their CLAUDE.md mirrors (for Claude in a terminal) are skipped.
+            let folderRules = FolderInstructions()
+            if let rules = folderRules.guidance(for: workdir) { guidance += "\n\n" + rules }
+            if let settings = folderRules.claudeSettings(for: workdir) { args += ["--settings", settings] }
+            args += ["--append-system-prompt", guidance]
+        }
         // MCP servers from enabled+approved plugins (see Plugins.swift), and Cantrip's shared list
         // (before it exists, the Copilot CLI's own local servers), so every backend reaches the same tools.
         let shared = MCPRegistry.load().flatMap { $0.importedAt == nil ? nil : $0 }.map {
             MCPBackendConfig.claudeConfigPath(tab: tabID, excluded: excludedMcpServers.union(MCPBackendConfig.tabDisabled(tabID)),
                                               snapshot: $0)
-        } ?? ClaudeSharedMCP.configPath()
-        let mcpConfigs = [PluginManager.claudeMCPConfigPath(), shared].compactMap { $0 }
+        } ?? (strictMCPConfig ? nil : ClaudeSharedMCP.configPath())
+        let mcpConfigs = strictMCPConfig ? [shared].compactMap { $0 } : [PluginManager.claudeMCPConfigPath(), shared].compactMap { $0 }
+        if strictMCPConfig {
+            args.append("--strict-mcp-config")
+        }
         if !mcpConfigs.isEmpty {
             args += ["--mcp-config"] + mcpConfigs
         }

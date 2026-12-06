@@ -184,6 +184,14 @@ struct DuplexVoiceStatus: Codable, Equatable, Sendable {
     var reason: String?
     var activeSessions: Int
     var checkedAt: String
+    /// Configured Cantrip model option (`AppSettings.duplexVoiceModel`, "" = Fast tier).
+    var brainModel: String? = nil
+    /// Configured effort override (`AppSettings.duplexVoiceEffort`, "" = tier/model default).
+    var brainEffort: String? = nil
+    /// Resolved active Cantrip backend/model/effort label (e.g. "Claude Code · haiku · low").
+    var resolvedBrain: String? = nil
+    /// Available Cantrip model options for Settings pickers (tiers + installed backends/models).
+    var brainChoices: [DuplexVoiceModelChoice]? = nil
 }
 
 // MARK: - Async Cantrip Home Delegation Bridge
@@ -372,8 +380,9 @@ final class DuplexHomeDelegationBridge {
 ///
 /// When the Studio worker advertises `speechIO: true` (Silero VAD + Parakeet STT + Kokoro TTS),
 /// this session activates Dual-Brain Streaming Voice orchestration:
-///   Studio STT (`stt.partial`/`stt.final`) -> Warm Fast Copilot Brain (`DuplexVoiceBrain`)
-///   -> Sentence-streamed Studio Kokoro TTS (`tts.speak`) + Async Main Copilot delegation.
+///   Studio STT (`stt.partial`/`stt.final`) -> Cantrip Voice Brain (`CantripDuplexVoiceBrain`,
+///   using Cantrip's configured model options & backends)
+///   -> Sentence-streamed Studio Kokoro TTS (`tts.speak`) + Async Cantrip Home task handoff.
 final class DuplexVoiceRelaySession: @unchecked Sendable {
     private struct PendingDelegationAnnouncement {
         let prompt: String
@@ -633,7 +642,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 let seedAndFreshStarts = DuplexVoiceGateway.shared.buildBrainSeed(for: kind)
                 let seed = seedAndFreshStarts.seed
                 let freshStarts = seedAndFreshStarts.freshStartCount
-                let created: any DuplexVoiceBrain = factory?(seed) ?? CopilotDuplexVoiceBrain.makeDefault(seed: seed)
+                let created: any DuplexVoiceBrain = factory?(seed) ?? CantripDuplexVoiceBrain.makeDefault(seed: seed)
                 created.warmUp()
                 readyPayload["model"] = created.modelLabel
                 self.queue.async { [weak self] in
@@ -823,7 +832,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
 
     private func startDelegationAnnouncementLocked(_ announcement: PendingDelegationAnnouncement, epoch: Int) {
         guard let brain else {
-            let fallback = announcement.spoken.isEmpty ? "Your Copilot task finished." : announcement.spoken
+            let fallback = announcement.spoken.isEmpty ? "Your Cantrip task finished." : announcement.spoken
             sendClientJSON([
                 "type": "transcript.delta",
                 "role": "assistant",
@@ -910,9 +919,9 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                 ])
             }
             if allowDelegation {
-                for prompt in parsed.delegations {
+                for item in parsed.delegationItems {
                     activeTurnDidDelegate = true
-                    dispatchVoiceDelegationLocked(prompt: prompt)
+                    dispatchVoiceDelegationLocked(prompt: item.prompt, targetKind: item.target.rawValue)
                 }
             }
             for place in parsed.watchWeatherPlaces {
@@ -929,10 +938,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             let parsed = activeTurnParser.finish()
             var emittedDelegation = false
             if allowDelegation {
-                for prompt in parsed.delegations {
+                for item in parsed.delegationItems {
                     emittedDelegation = true
                     activeTurnDidDelegate = true
-                    dispatchVoiceDelegationLocked(prompt: prompt)
+                    dispatchVoiceDelegationLocked(prompt: item.prompt, targetKind: item.target.rawValue)
                 }
             }
             for place in parsed.watchWeatherPlaces {
@@ -949,7 +958,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             var transcript = parsed.visibleTranscript
             if finalSentences.isEmpty, activeTurnTTSSeq == 0 {
                 if emittedDelegation || activeTurnDidDelegate || !delegationPrompts.isEmpty {
-                    let ack = "On it, I'm handing that to Copilot now."
+                    let ack = "On it, I'm handing that off to Cantrip now."
                     finalSentences = [ack]
                     if transcript.isEmpty { transcript = ack }
                 }
@@ -1032,7 +1041,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             activeTurnIsDelegationAnnouncement = false
             activeTurnDidDelegate = false
             brainBusy = false
-            let spoken = "Sorry, I hit a quick snag talking to Copilot. Try saying that again."
+            let spoken = "Sorry, I hit a quick snag talking to Cantrip. Try saying that again."
             sendClientJSON([
                 "type": "transcript.delta",
                 "role": "assistant",
@@ -1051,11 +1060,11 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         }
     }
 
-    private func dispatchVoiceDelegationLocked(prompt: String) {
+    private func dispatchVoiceDelegationLocked(prompt: String, targetKind: String = "home") {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         let callID = "voice-\(UUID().uuidString.prefix(8))"
-        let kind = delegationKind
+        let kind = targetKind == "familiar" ? "familiar" : "home"
         delegationPrompts[callID] = trimmed
         let enrichedPrompt = DuplexVoiceConversationContext.composeDelegationPrompt(
             prompt: trimmed,
@@ -1308,6 +1317,14 @@ final class DuplexVoiceGateway {
         AppSettings.shared.duplexVoiceEnabled = enabled
         AppSettings.shared.duplexVoiceWorkerURL = workerURL
     }
+    /// Reads/writes Cantrip's Full-Duplex Voice brain model option (tests may override).
+    var readBrainConfig: () -> (model: String, effort: String) = {
+        (AppSettings.shared.duplexVoiceModel, AppSettings.shared.duplexVoiceEffort)
+    }
+    var writeBrainConfig: (String, String) -> Void = { model, effort in
+        AppSettings.shared.duplexVoiceModel = model
+        AppSettings.shared.duplexVoiceEffort = effort
+    }
     /// Reads Cantrip's memory vault setting + path (tests override to isolate from UserDefaults / live vault).
     var readMemoryConfig: () -> (enabled: Bool, path: String) = {
         (AppSettings.shared.memoryEnabled, AppSettings.shared.memoryPath)
@@ -1386,7 +1403,7 @@ final class DuplexVoiceGateway {
         let normalizedKind = Self.normalizeTargetKind(targetKind)
         let memoryConfig = readMemoryConfig()
         guard memoryConfig.enabled, !isTargetPrivate(normalizedKind) else { return false }
-        let backendTag = normalizedKind == "familiar" ? "Copilot Voice (Familiar)" : "Copilot Voice (Home)"
+        let backendTag = normalizedKind == "familiar" ? "Cantrip Voice (Familiar)" : "Cantrip Voice (Home)"
         MemoryStore.logExchange(
             user: trimmedUser,
             assistant: trimmedAssistant,
@@ -1407,7 +1424,12 @@ final class DuplexVoiceGateway {
         DuplexVoiceHistoryStore.shared.resetForTests()
     }
 
-    func updateConfiguration(enabled: Bool?, workerURL: String?) async throws -> DuplexVoiceStatus {
+    func updateConfiguration(
+        enabled: Bool?,
+        workerURL: String?,
+        brainModel: String? = nil,
+        brainEffort: String? = nil
+    ) async throws -> DuplexVoiceStatus {
         let current = readConfig()
         let nextEnabled = enabled ?? current.enabled
         let nextURL: String
@@ -1422,18 +1444,45 @@ final class DuplexVoiceGateway {
         } else {
             nextURL = current.workerURL
         }
+
+        let currentBrain = readBrainConfig()
+        let nextBrainModel: String
+        if let brainModel {
+            let trimmed = brainModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard DuplexVoiceBrainPlanner.isValidModelSpec(trimmed) else {
+                throw DuplexVoiceURLPolicy.ValidationError(
+                    message: "Unsupported voice brain model “\(trimmed)”. Choose a Cantrip tier (fast, standard, deep, auto) or a Cantrip backend/model."
+                )
+            }
+            nextBrainModel = trimmed
+        } else {
+            nextBrainModel = currentBrain.model
+        }
+        let nextBrainEffort = brainEffort?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? currentBrain.effort
+
         writeConfig(nextEnabled, nextURL)
+        if brainModel != nil || brainEffort != nil {
+            writeBrainConfig(nextBrainModel, nextBrainEffort)
+        }
         cachedStatus = nil
         return await status(forceRefresh: true)
     }
 
     func status(forceRefresh: Bool = false, now: Date = Date()) async -> DuplexVoiceStatus {
         let config = readConfig()
-        let cacheKey = "\(config.enabled)|\(config.workerURL)"
+        let brainCfg = readBrainConfig()
+        let resolvedBrain = DuplexVoiceBrainPlanner.resolvedLabel(
+            modelSpec: brainCfg.model,
+            effortOverride: brainCfg.effort,
+            now: now
+        )
+        let brainChoices = DuplexVoiceBrainPlanner.choices(now: now)
+        let cacheKey = "\(config.enabled)|\(config.workerURL)|\(brainCfg.model)|\(brainCfg.effort)|\(resolvedBrain)"
         if !forceRefresh, let cached = cachedStatus, cached.key == cacheKey,
            now.timeIntervalSince(cached.at) < Self.healthCacheTTL {
             var copy = cached.status
             copy.activeSessions = activeSessions.count
+            copy.brainChoices = brainChoices
             return copy
         }
         let iso = ISO8601DateFormatter().string(from: now)
@@ -1451,7 +1500,11 @@ final class DuplexVoiceGateway {
                 latencyMs: nil,
                 reason: "No Studio duplex voice worker URL configured.",
                 activeSessions: activeSessions.count,
-                checkedAt: iso
+                checkedAt: iso,
+                brainModel: brainCfg.model,
+                brainEffort: brainCfg.effort,
+                resolvedBrain: resolvedBrain,
+                brainChoices: brainChoices
             )
             cachedStatus = (result, now, cacheKey)
             return result
@@ -1473,7 +1526,11 @@ final class DuplexVoiceGateway {
                 latencyMs: nil,
                 reason: error.localizedDescription,
                 activeSessions: activeSessions.count,
-                checkedAt: iso
+                checkedAt: iso,
+                brainModel: brainCfg.model,
+                brainEffort: brainCfg.effort,
+                resolvedBrain: resolvedBrain,
+                brainChoices: brainChoices
             )
             cachedStatus = (result, now, cacheKey)
             return result
@@ -1492,26 +1549,37 @@ final class DuplexVoiceGateway {
                 latencyMs: nil,
                 reason: "Local duplex voice is turned off.",
                 activeSessions: activeSessions.count,
-                checkedAt: iso
+                checkedAt: iso,
+                brainModel: brainCfg.model,
+                brainEffort: brainCfg.effort,
+                resolvedBrain: resolvedBrain,
+                brainChoices: brainChoices
             )
             cachedStatus = (result, now, cacheKey)
             return result
         }
 
         let probe = await Self.probeHealth(url: validated.healthURL, session: probeSession)
+        // When connected to a Speech I/O worker (Dual-Brain mode), report Cantrip's resolved
+        // model option instead of the worker's static label (e.g. legacy "copilot-voice").
+        let advertisedModel = (probe.capabilities?.speechIO == true) ? resolvedBrain : probe.model
         let result = DuplexVoiceStatus(
             enabled: true,
             configured: true,
             reachable: probe.reachable,
             fallbackToOnDevice: !probe.reachable,
             workerURL: validated.baseURL.absoluteString,
-            model: probe.model,
+            model: advertisedModel,
             protocolVersion: probe.protocolVersion ?? Self.protocolVersion,
             capabilities: probe.capabilities,
             latencyMs: probe.latencyMs,
             reason: probe.reason,
             activeSessions: activeSessions.count,
-            checkedAt: iso
+            checkedAt: iso,
+            brainModel: brainCfg.model,
+            brainEffort: brainCfg.effort,
+            resolvedBrain: resolvedBrain,
+            brainChoices: brainChoices
         )
         cachedStatus = (result, now, cacheKey)
         return result

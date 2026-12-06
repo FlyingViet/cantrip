@@ -8,6 +8,12 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     /// Per-instance model override (council members run models different
     /// from the session's setting). Nil = use the configured model.
     var modelOverride: String?
+    /// Replaces `settings.localSystemPrompt` for this instance (used by Full-Duplex Voice).
+    var systemPromptOverride: String?
+    /// When true, exposes only voice-safe read-only MCP tools (no `run_shell`).
+    var voiceReadOnlyMCPTools = false
+    /// When true, keeps multi-turn message history across `send` calls (used by Full-Duplex Voice).
+    var preservesHistoryAcrossTurns = false
     /// The server's base URL for this run instead of the Local Model setting (Privacy Gate local routes).
     var baseURLOverride: String?
     /// A hard input budget for this run (the Privacy Gate's local route): older tool output is left
@@ -70,13 +76,17 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         iterations = 0
         shadowReplyText = ""
         guardrailLock.withLock { approvedScopes = [] }
-        history = ConversationContextBuilder.chatMessages(
-            for: request.userMessage,
-            turns: request.previousTurns
-        ).map {
-            ["role": $0.role, "content": $0.content]
+        if !preservesHistoryAcrossTurns || history.isEmpty {
+            history = ConversationContextBuilder.chatMessages(
+                for: request.userMessage,
+                turns: request.previousTurns
+            ).map {
+                ["role": $0.role, "content": $0.content]
+            }
+            replayedMessages = history.count
+        } else if history.count > 24 {
+            history = Array(history.suffix(24))
         }
-        replayedMessages = history.count
         history.append(["role": "user", "content": request.prompt])
         onEvent(.status("Thinking…"))
         startRequest()
@@ -141,14 +151,26 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
 
         var messages: [[String: Any]] = []
-        var system = settings.localSystemPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+        var system = (systemPromptOverride ?? settings.localSystemPrompt).trimmingCharacters(in: .whitespacesAndNewlines)
         if let extra = shadow?.run.config.instructions.trimmingCharacters(in: .whitespacesAndNewlines), !extra.isEmpty {
             system = system.isEmpty ? extra : system + "\n\n" + extra
         }
         if !system.isEmpty {
             messages.append(["role": "system", "content": system])
         }
-        var tools = shadow.map { $0.tools.openAITools() } ?? (settings.allowActions && !readOnly ? Self.tools() : [])
+        var tools: [[String: Any]]
+        if let shadow {
+            tools = shadow.tools.openAITools()
+        } else if voiceReadOnlyMCPTools {
+            tools = MCPManager.shared.openAITools().filter { entry in
+                guard let fn = entry["function"] as? [String: Any],
+                      let name = fn["name"] as? String else { return false }
+                let req = CantripHomeActionRequest(claudeTool: name, input: [:])
+                return DuplexVoiceToolPolicy.denial(for: req) == nil
+            }
+        } else {
+            tools = settings.allowActions && !readOnly ? Self.tools() : []
+        }
         if shadow?.run.config.recordsTool == true { tools.append(CantripHomeShadowRun.recordsToolSchema) }
         if shadow?.run.config.memoryTools == true { tools += CantripHomeShadowRun.memoryToolSchemas }
         if let budget = contextBudgetTokens {
@@ -299,7 +321,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     // MARK: - Tool execution loop
 
     private func executeToolCallsAndContinue() {
-        guard settings.allowActions || shadow != nil else {
+        guard settings.allowActions || shadow != nil || voiceReadOnlyMCPTools else {
             onEvent?(.failure("Model requested tool use, but \"Act on my behalf\" is off."))
             return
         }

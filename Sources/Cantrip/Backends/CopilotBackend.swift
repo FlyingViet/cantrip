@@ -15,6 +15,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
     /// Attended Cantrip Home's static protocol, kept in the system instructions so it is sent once
     /// per session and survives compaction; each message then carries only that turn's data.
     var homeProtocol: String?
+    /// Replaces Copilot's default system prompt (used by Full-Duplex Voice).
+    var systemPromptOverride: String?
+    /// Explicitly disables Copilot toolSearch (used by Full-Duplex Voice with lean MCPs).
+    var toolSearchDisabled = false
     var readOnly = false
     /// Tools on or off whatever Settings say (a `tab ask` question's child: on, its guardrail decides).
     var allowToolsOverride: Bool?
@@ -144,7 +148,9 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         var disabledMcpServers: [String]?
         var excludedTools: [String]?
         var toolDeferThreshold: Int?
+        var toolSearchDisabled = false
         var homeProtocol: String?
+        var systemPromptOverride: String?
         /// Rules Cantrip keeps for the folder (part of the configuration, so an edit restarts the runtime).
         var folderRules: String?
         /// The workdir's environment profile (a change restarts the runtime, which resumes).
@@ -174,6 +180,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             }
             if let excludedTools, !excludedTools.isEmpty { object["excludedTools"] = excludedTools }
             if let toolDeferThreshold { object["toolDeferThreshold"] = toolDeferThreshold }
+            if toolSearchDisabled { object["toolSearchDisabled"] = true }
+            if let systemPromptOverride, !systemPromptOverride.isEmpty {
+                object["systemPromptOverride"] = systemPromptOverride
+            }
             if let compactionThreshold { object["compactionThreshold"] = compactionThreshold }
             object["blockedCommands"] = BackendCommandPolicy.blockedNames(family: .copilot)
             return object
@@ -265,8 +275,10 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             disabledMcpServers: MCPBackendConfig.disabledForRun(disabledMcpServers, tab: tabID),
             excludedTools: excludedTools,
             toolDeferThreshold: toolDeferThreshold,
+            toolSearchDisabled: toolSearchDisabled,
             homeProtocol: homeProtocol,
-            folderRules: FolderInstructions().guidance(for: workdir, readsClaudeMdHere: true),
+            systemPromptOverride: systemPromptOverride,
+            folderRules: systemPromptOverride == nil ? FolderInstructions().guidance(for: workdir, readsClaudeMdHere: true) : nil,
             environmentFingerprint: EnvironmentProfiles.resolved(for: workdir)?.fingerprint,
             compactionThreshold: (tabID == ChatSession.cantripHomeID || tabID == ChatSession.familiarID) ? Self.homeCompactionThreshold : nil
         )
@@ -446,6 +458,27 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 self.finishIfIdle()
             }
         }
+    }
+
+    /// Gracefully aborts the current turn in-band via `session.abort()` while keeping the warm
+    /// Copilot session alive for the next spoken turn (used by Full-Duplex Voice barge-in).
+    func interruptTurn() -> Bool {
+        var didInterrupt = false
+        queue.sync {
+            guard let current = self.runID, self.process?.isRunning == true else { return }
+            self.runID = nil
+            self.attempt = nil
+            self.onEvent = nil
+            self.ready = false
+            self.idle = true
+            self.availabilityLock.withLock { self.injectionAvailable = false }
+            let pending = Array(self.inputRequests.values)
+            self.inputRequests.removeAll()
+            for req in pending { req.cancel() }
+            try? self.write(["kind": "abortTurn", "runID": current])
+            didInterrupt = true
+        }
+        return didInterrupt
     }
 
     func cancel() {

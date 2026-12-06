@@ -98,16 +98,19 @@ extension SessionTabTests {
         try duplexCheck(delegations == ["Inspect the project build logs and report errors"], "extracted delegation prompt: \(delegations)")
         try duplexCheck(!tail.visibleTranscript.contains("DELEGATE"), "final transcript excludes delegation syntax")
 
-        // Regression test: stopping and releasing CopilotDuplexVoiceBrain must never resurrect `self` in `deinit`.
-        var brain: CopilotDuplexVoiceBrain? = CopilotDuplexVoiceBrain(
-            config: .init(
-                copilotCommand: "/nonexistent/copilot",
-                workdir: "/tmp",
-                model: "claude-haiku-5.5",
+        // Regression test: stopping and releasing CantripDuplexVoiceBrain must never resurrect `self` in `deinit`.
+        var brain: CantripDuplexVoiceBrain? = CantripDuplexVoiceBrain(
+            targets: [DuplexVoiceBrainTarget(
+                backend: .claudeCode,
+                model: "haiku",
                 effort: "low",
-                delegationKind: "home",
-                systemPrompt: "Test"
-            )
+                tier: .fast,
+                displayLabel: "Claude Code · haiku · low",
+                shortLabel: "Claude · haiku"
+            )],
+            workdir: "/tmp",
+            delegationKind: "home",
+            systemPrompt: "Test"
         )
         weak var weakBrain = brain
         brain?.stop()
@@ -116,11 +119,22 @@ extension SessionTabTests {
         while weakBrain != nil && Date() < deadline {
             Thread.sleep(forTimeInterval: 0.01)
         }
-        try duplexCheck(weakBrain == nil, "CopilotDuplexVoiceBrain deallocated cleanly after stop()")
+        try duplexCheck(weakBrain == nil, "CantripDuplexVoiceBrain deallocated cleanly after stop()")
         try duplexCheck(
             DuplexVoiceStreamParser.sanitizeForSpeech("It is 71°F inside and 18°C outside.") == "It is 71 degrees inside and 18 degrees Celsius outside.",
             "temperature units sanitized for TTS"
         )
+
+        // Verify explicit delegation targets: bare DELEGATE and DELEGATE_CANTRIP go to Cantrip ("home");
+        // DELEGATE_FAMILIAR and "familiar | ..." target Familiar ("familiar").
+        var targetParser = DuplexVoiceStreamParser()
+        let midOut = targetParser.append("On it! [[DELEGATE: Fix the scroll bug]] [[DELEGATE_FAMILIAR: Save Space note]] [[DELEGATE: familiar | Add trip card]]")
+        let targetOut = targetParser.finish()
+        let allItems = midOut.delegationItems + targetOut.delegationItems
+        try duplexCheck(allItems.count == 3, "parsed 3 delegation directives (got \(allItems))")
+        try duplexCheck(allItems[0] == .init(prompt: "Fix the scroll bug", target: .cantrip), "bare DELEGATE targets Cantrip")
+        try duplexCheck(allItems[1] == .init(prompt: "Save Space note", target: .familiar), "DELEGATE_FAMILIAR targets Familiar")
+        try duplexCheck(allItems[2] == .init(prompt: "Add trip card", target: .familiar), "familiar | prefix targets Familiar")
     }
 
     private static func testDuplexVoiceConversationContextAndIsolation() throws {
@@ -291,8 +305,8 @@ extension SessionTabTests {
 
             let delPrompts = delegatedPrompts.get()
             try duplexCheck(delPrompts.count == 1, "delegated Turn 3 once")
-            try duplexCheck(delegatedKinds.get() == ["familiar"], "delegation stayed in Familiar")
-            try duplexCheck(delPrompts[0].contains("Montreal next weekend"), "delegated prompt carried live voice turns into main Copilot: \(delPrompts[0])")
+            try duplexCheck(delegatedKinds.get() == ["home"], "bare DELEGATE from Familiar hands off to Cantrip Home")
+            try duplexCheck(delPrompts[0].contains("Montreal next weekend"), "delegated prompt carried live voice turns into Cantrip Home: \(delPrompts[0])")
 
             try await ws1.send(.string(#"{"type":"session.stop","reason":"done"}"#))
         }
@@ -429,9 +443,10 @@ extension SessionTabTests {
             try duplexCheck(seeds.count == 1, "Home session seeded")
             try duplexCheck(seeds[0].coreMemory?.contains("Control plane on Mac mini") == true, "coreMemory loaded MEMORY.md")
             try duplexCheck(seeds[0].coreMemory?.contains("Alex Rivera prefers concise") == true, "coreMemory loaded USER.md")
-            let prompt = CopilotDuplexVoiceBrain.buildSystemPrompt(seed: seeds[0])
+            let prompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: seeds[0])
             try duplexCheck(prompt.contains("READ-ONLY background context") && prompt.contains("~/Cantrip Memory/*.md"),
-                            "system prompt guides fast brain to treat core memory as background context and delegate deeper reads/writes")
+                            "system prompt guides voice brain to treat core memory as background context and hand off deeper reads/writes")
+            try duplexCheck(!prompt.contains("main Copilot"), "system prompt hands off to Cantrip, not Copilot")
 
             // Delegated turn must NOT log from DuplexVoiceRelaySession.
             try await ws.send(.string(#"{"type":"test.emit_stt","text":"DELEGATE_TEST update my preferences","epoch":0}"#))
@@ -449,7 +464,7 @@ extension SessionTabTests {
                 try await Task.sleep(for: .milliseconds(25))
             }
             let logText = try String(contentsOf: todayLogURL, encoding: .utf8)
-            try duplexCheck(logText.contains("· Copilot Voice (Home)"), "logged under Copilot Voice (Home): \(logText)")
+            try duplexCheck(logText.contains("· Cantrip Voice (Home)"), "logged under Cantrip Voice (Home): \(logText)")
             try duplexCheck(logText.contains("**User:** What about Montreal next weekend?"), "logged clean user utterance")
             try duplexCheck(logText.contains("**Assistant:** Montreal next weekend looks crisp"), "logged assistant reply")
             try duplexCheck(!logText.contains("DELEGATE_TEST"), "delegated prompt absent from relay session log")
@@ -579,7 +594,7 @@ extension SessionTabTests {
         gateway.delegationExecutor = { req, onProgress in
             delegatedPrompt.set(req.prompt)
             delegatedKind.set(req.kind)
-            onProgress("thinking", "Analyzing in main Copilot…")
+            onProgress("thinking", "Working in Cantrip Home…")
             try? await Task.sleep(for: .milliseconds(180))
             return DuplexHomeDelegationBridge.ResultPayload(
                 callID: req.callID,
@@ -605,9 +620,9 @@ extension SessionTabTests {
 
         try await ws.send(.string(#"{"type":"session.start","sessionId":"dual-s1","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar personal voice assistant"}"#))
         let ready = try await receiveTextEvent(ws, matching: "session.ready")
-        try duplexCheck(ready["model"] as? String == "Copilot · mock-fast", "session.ready reports Fast Brain model label: \(ready)")
-        try duplexCheck(mockBrain.warmCount.get() == 1, "Fast Brain pre-warmed on session.ready")
-        try duplexCheck(mockBrain.lastTargetKind.get() == "familiar", "Familiar hint selects familiar delegation target")
+        try duplexCheck(ready["model"] as? String == "Claude · mock-fast", "session.ready reports Cantrip Voice Brain model label: \(ready)")
+        try duplexCheck(mockBrain.warmCount.get() == 1, "Voice Brain pre-warmed on session.ready")
+        try duplexCheck(mockBrain.lastTargetKind.get() == "familiar", "Familiar hint seeds Familiar session context")
 
         // Trigger simulated STT final utterance from mock Studio Speech I/O worker.
         try await ws.send(.string(#"{"type":"test.emit_stt","text":"Check the latest build for me","epoch":0}"#))
@@ -636,17 +651,17 @@ extension SessionTabTests {
             }
         }
         try duplexCheck(sawUserFinal, "received final user transcript from Speech I/O worker")
-        try duplexCheck(delegatedPrompt.get() == "Check latest TestFlight build status", "main Copilot received clean delegated prompt")
-        try duplexCheck(delegatedKind.get() == "familiar", "delegation routed to familiar session")
-        try duplexCheck(sawDelegateResult, "client received main Copilot delegate.result")
-        try duplexCheck(sawSummaryTranscript, "Fast Brain summarized main Copilot result aloud")
+        try duplexCheck(delegatedPrompt.get() == "Check latest TestFlight build status", "Cantrip Home received clean delegated prompt")
+        try duplexCheck(delegatedKind.get() == "home", "task handoff routed to Cantrip Home (not trapped in Familiar)")
+        try duplexCheck(sawDelegateResult, "client received Cantrip Home delegate.result")
+        try duplexCheck(sawSummaryTranscript, "Voice Brain summarized Cantrip result aloud")
 
         let ttsDeadline = Date().addingTimeInterval(1.0)
         while !mockWorker.receivedTTSTexts.contains(where: { $0.contains("Build 100250 succeeded") }) && Date() < ttsDeadline {
             try? await Task.sleep(for: .milliseconds(25))
         }
         let ttsReceived = mockWorker.receivedTTSTexts
-        try duplexCheck(ttsReceived.contains(where: { $0.contains("On it, having Copilot check") }), "Studio TTS received fast ack sentence: \(ttsReceived)")
+        try duplexCheck(ttsReceived.contains(where: { $0.contains("On it, handing that off to Cantrip") }), "Studio TTS received fast ack sentence: \(ttsReceived)")
         try duplexCheck(ttsReceived.allSatisfy { !$0.contains("[[DELEGATE") }, "Studio TTS never received raw DELEGATE tag")
         try duplexCheck(ttsReceived.contains(where: { $0.contains("Build 100250 succeeded") }), "Studio TTS received spoken summary readout: \(ttsReceived)")
 
@@ -1178,7 +1193,7 @@ private final class LocalMockDuplexWorker: @unchecked Sendable {
 }
 
 private final class MockDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
-    var modelLabel: String { "Copilot · mock-fast" }
+    var modelLabel: String { "Claude · mock-fast" }
     let warmCount = LockedBox(0)
     let abortCount = LockedBox(0)
     let lastTargetKind = LockedBox("")
@@ -1194,7 +1209,7 @@ private final class MockDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable 
     ) {
         DispatchQueue.global().async {
             onEvent(.toolActivity("Checking build status…"))
-            onEvent(.delta("On it, having Copilot check that right now. "))
+            onEvent(.delta("On it, handing that off to Cantrip right now. "))
             onEvent(.delta("[[DELEGATE: Check latest TestFlight build status]]"))
             onEvent(.finished)
         }
@@ -1222,7 +1237,7 @@ private final class MockDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable 
 }
 
 private final class ContextRecordingMockBrain: DuplexVoiceBrain, @unchecked Sendable {
-    var modelLabel: String { "Copilot · mock-context" }
+    var modelLabel: String { "Claude · mock-context" }
     let capturedPrompts: LockedBox<[String]>
 
     init(capturedPrompts: LockedBox<[String]>) {
@@ -1243,7 +1258,7 @@ private final class ContextRecordingMockBrain: DuplexVoiceBrain, @unchecked Send
         let current = utterance.components(separatedBy: "\nUser says: ").last ?? utterance
         DispatchQueue.global().async {
             if current.contains("DELEGATE_TEST") {
-                onEvent(.delta("On it, I'm having Copilot build that travel Space now. [[DELEGATE: Build a travel Space for the week]]"))
+                onEvent(.delta("On it, I'm handing that off to Cantrip now. [[DELEGATE: Build a travel Space for the week]]"))
             } else if current.contains("Montreal") {
                 onEvent(.delta("Montreal next weekend looks crisp around 28 degrees with light snow."))
             } else if utterance.contains("Toronto") && current.contains("for the week") {

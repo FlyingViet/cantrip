@@ -268,6 +268,8 @@ enum SettingsManifest {
             "openAIEndpointModel": .string(s.openAIEndpointModel),
             "openAIEndpointEffort": .string(s.openAIEndpointEffort),
             "openAIEndpointContextTier": .string(s.openAIEndpointContextTier),
+            "duplexVoiceModel": .string(s.duplexVoiceModel),
+            "duplexVoiceEffort": .string(s.duplexVoiceEffort),
             "cantripHomeEnabled": .bool(s.cantripHomeEnabled),
             "cantripHomeParallelRuns": .int(s.cantripHomeParallelRuns),
             "childTabsAutoFork": .bool(s.childTabsAutoFork),
@@ -687,6 +689,9 @@ enum SettingsManifest {
                 SettingsSection(id: "local", title: "Local model", link: true, summary: s.localModel,
                                 fields: [localURL, localModel, localKey, localPrompt]),
                 SettingsSection(id: "copilotRemote", title: "Copilot Remote", link: true, summary: s.acpAddress, fields: [acp]),
+                SettingsSection(id: "duplexVoice", title: "Full-Duplex Voice brain",
+                                footer: "Model option used for live full-duplex spoken turns. Actions, code, and tab handoffs delegate to Cantrip Home.",
+                                fields: Self.duplexVoiceModelFields(s, values: v)),
             ]),
             SettingsPageSpec(id: "tools", title: "Tools & sign-ins", sections: [
                 SettingsSection(id: "endpoint", title: "OpenAI-compatible API",
@@ -798,6 +803,17 @@ enum SettingsManifest {
             fields.append(line)
         }
         return fields
+    }
+
+    private static func duplexVoiceModelFields(_ s: AppSettings, values v: [String: SettingValue]) -> [SettingsField] {
+        var model = SettingsField(key: "duplexVoiceModel", kind: .choice, label: "Voice brain model", value: v["duplexVoiceModel"])
+        model.choices = DuplexVoiceBrainPlanner.choices(settings: s).map { choice in
+            let text = choice.detail.map { "\(choice.label) — \($0)" } ?? choice.label
+            return .init(value: .string(choice.id), label: text)
+        }
+        let resolved = DuplexVoiceBrainPlanner.resolvedLabel(settings: s)
+        let activeInfo = SettingsField(key: "duplexVoiceResolvedBrain", kind: .info, label: "Active model", value: .string(resolved))
+        return [model, activeInfo]
     }
 
     private static func endpointModelFields(_ s: AppSettings, values v: [String: SettingValue],

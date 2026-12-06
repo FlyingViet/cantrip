@@ -1,35 +1,53 @@
 import Foundation
 
-// Dual-Brain Streaming Voice Orchestrator (Fast Copilot Voice Brain + Main Copilot Delegation).
+// Dual-Brain Streaming Voice Orchestrator (Cantrip Model-Options Voice Brain + Cantrip Task Handoff).
 //
-// Keeps a single warm GitHub Copilot SDK session on Cantrip's `.fast` model tier (e.g.
-// `claude-haiku-5.5` low effort) for fluid ~1 s spoken turns and direct read-only MCP tool lookups
-// (`homelab`, `personal`, `spotify` read-only, `kiwi`, `web_search`/`web_fetch`), while delegating
-// write actions, coding, builds, and deep multi-step requests asynchronously to the main Cantrip
-// Home or Familiar Copilot session via `[[DELEGATE: ...]]`.
+// Runs the spoken voice front-end through Cantrip's own configured backends & model options
+// (Claude Code, Codex, Antigravity, Local Model, or Copilot — resolving Cantrip's Model Tiers,
+// per-backend catalogs, and usage-limit backup chain) with host-enforced read-only voice MCPs
+// (`DuplexVoiceToolPolicy`), while handing off write actions, coding, builds, project-tab work,
+// and deep multi-step tasks asynchronously to Cantrip Home via `[[DELEGATE: ...]]` (or to
+// Familiar's personal chat via `[[DELEGATE_FAMILIAR: ...]]`).
 
 // MARK: - Streaming Sentence & Delegation Tag Parser
 
 /// Parses streamed LLM text deltas into natural spoken sentences for low-latency Kokoro TTS while
-/// stripping `[[DELEGATE: ...]]`, `[[WATCH_WEATHER: ...]]`, and `[[WATCH_SURFACE: ...]]` directives
-/// cleanly so control syntax is never spoken or displayed.
+/// stripping `[[DELEGATE: ...]]`, `[[DELEGATE_CANTRIP: ...]]`, `[[DELEGATE_FAMILIAR: ...]]`,
+/// `[[WATCH_WEATHER: ...]]`, and `[[WATCH_SURFACE: ...]]` directives cleanly so control syntax is
+/// never spoken or displayed.
 struct DuplexVoiceStreamParser: Sendable {
+    struct Delegation: Equatable, Sendable {
+        enum Target: String, Equatable, Sendable {
+            case cantrip = "home"
+            case familiar = "familiar"
+        }
+
+        let prompt: String
+        let target: Target
+    }
+
     struct Output: Equatable, Sendable {
         var sentences: [String] = []
-        var delegations: [String] = []
+        var delegationItems: [Delegation] = []
         var watchWeatherPlaces: [String] = []
         var watchSurfaces: [String] = []
         var visibleTranscript: String = ""
+
+        var delegations: [String] { delegationItems.map(\.prompt) }
     }
 
     private enum TagKind: Equatable {
         case delegate
+        case delegateCantrip
+        case delegateFamiliar
         case watchWeather
         case watchSurface
     }
 
     private static let openMarkers: [(prefix: String, kind: TagKind)] = [
         ("[[DELEGATE:", .delegate),
+        ("[[DELEGATE_CANTRIP:", .delegateCantrip),
+        ("[[DELEGATE_FAMILIAR:", .delegateFamiliar),
         ("[[WATCH_WEATHER:", .watchWeather),
         ("[[WATCH_SURFACE:", .watchSurface),
     ]
@@ -87,13 +105,48 @@ struct DuplexVoiceStreamParser: Sendable {
     private mutating func emitTag(_ tag: TagKind, payload: String, into out: inout Output) {
         switch tag {
         case .delegate:
-            if !payload.isEmpty { out.delegations.append(payload) }
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: nil) {
+                out.delegationItems.append(parsed)
+            }
+        case .delegateCantrip:
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .cantrip) {
+                out.delegationItems.append(parsed)
+            }
+        case .delegateFamiliar:
+            if let parsed = Self.parseDelegationPayload(payload, forcedTarget: .familiar) {
+                out.delegationItems.append(parsed)
+            }
         case .watchWeather:
             // Empty payload means "use current local area"
             out.watchWeatherPlaces.append(payload)
         case .watchSurface:
             if !payload.isEmpty { out.watchSurfaces.append(payload) }
         }
+    }
+
+    /// Parses an optional target prefix (`familiar | ...`, `cantrip | ...`, `home | ...`).
+    /// Unprefixed `[[DELEGATE: ...]]` always hands off to Cantrip (`.cantrip` -> Cantrip Home).
+    static func parseDelegationPayload(_ raw: String, forcedTarget: Delegation.Target?) -> Delegation? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if let forcedTarget {
+            return Delegation(prompt: trimmed, target: forcedTarget)
+        }
+        if let bar = trimmed.firstIndex(of: "|") {
+            let prefix = trimmed[..<bar].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let rest = trimmed[trimmed.index(after: bar)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !rest.isEmpty {
+                switch prefix {
+                case "cantrip", "home", "cantrip home":
+                    return Delegation(prompt: rest, target: .cantrip)
+                case "familiar":
+                    return Delegation(prompt: rest, target: .familiar)
+                default:
+                    break
+                }
+            }
+        }
+        return Delegation(prompt: trimmed, target: .cantrip)
     }
 
     private mutating func consumeCharacter(_ ch: Character, into out: inout Output) {
@@ -460,7 +513,7 @@ enum DuplexVoiceConversationContext {
         var kept: [String] = []
         var used = 0
         for turn in turns.reversed() {
-            let tag = turn.source == .chat ? "Prior chat" : (turn.source == .delegation ? "Prior Copilot task" : "Prior voice")
+            let tag = turn.source == .chat ? "Prior chat" : (turn.source == .delegation ? "Prior Cantrip task" : "Prior voice")
             let line = "[\(tag)]\nUser: \(clip(turn.user, to: 220))\nAssistant: \(clip(turn.assistant, to: 340))"
             let cost = line.count + (kept.isEmpty ? 0 : 2)
             if used + cost > maxChars, !kept.isEmpty { break }
@@ -504,9 +557,9 @@ enum DuplexVoiceConversationContext {
         """
     }
 
-    /// Prepends bounded live voice conversation context to a delegated prompt so main Copilot in
-    /// Cantrip Home or Familiar has full visibility into recent voice-only turns that are not in
-    /// the chat transcript yet. Returns `prompt` unchanged when there are no prior voice turns.
+    /// Prepends bounded live voice conversation context to a delegated prompt so Cantrip Home or
+    /// Familiar has full visibility into recent voice-only turns that are not in the chat
+    /// transcript yet. Returns `prompt` unchanged when there are no prior voice turns.
     static func composeDelegationPrompt(
         prompt: String,
         recentVoiceTurns: [DuplexVoiceTurn],
@@ -576,93 +629,418 @@ protocol DuplexVoiceBrain: AnyObject, Sendable {
     func stop()
 }
 
-// MARK: - Persistent Warm Fast Copilot Voice Brain
+// MARK: - Cantrip Model Options & Planner for Full-Duplex Voice
 
-/// Keeps a warm persistent GitHub Copilot SDK session running on Cantrip's `.fast` model tier
-/// (`claude-haiku-5.5` low effort by default) with fast read-only MCPs enabled and write/coding
-/// tasks delegated cleanly to the main Cantrip Home / Familiar Copilot session.
-final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
-    struct Configuration: Sendable {
-        var copilotCommand: String
-        var workdir: String
-        var model: String
-        var effort: String
-        var delegationKind: String
-        var systemPrompt: String
+/// One selectable Cantrip model option exposed by `/api/v1/voice/duplex/status` for Settings UIs.
+struct DuplexVoiceModelChoice: Codable, Equatable, Hashable, Identifiable, Sendable {
+    /// Stored value for `AppSettings.duplexVoiceModel` (e.g. "", "standard", "deep", "auto",
+    /// "claude:fast", "antigravity:fast", "codex:fast", "local", "copilot:fast", or "<backend>:<model>").
+    var id: String
+    /// Short display title for the picker row.
+    var label: String
+    /// Optional resolved model / backend detail shown alongside the title.
+    var detail: String? = nil
+}
+
+/// One resolved Cantrip backend + model + effort attempt for the Full-Duplex Voice brain.
+struct DuplexVoiceBrainTarget: Equatable, Sendable {
+    let backend: BackendKind
+    let model: String
+    let effort: String
+    let tier: ModelTier?
+    let displayLabel: String
+    let shortLabel: String
+}
+
+/// Resolves Cantrip's configured backends, Model Tiers (`fast`/`standard`/`deep`), per-backend
+/// model catalogs, and usage-limit backup chain into an ordered list of `DuplexVoiceBrainTarget`s.
+enum DuplexVoiceBrainPlanner {
+    /// Supported backends for the local full-duplex voice brain (every Cantrip backend except
+    /// Copilot Remote, which proxies sessions to another machine).
+    static let supportedBackends: [BackendKind] = [.claudeCode, .antigravity, .codex, .localModel, .copilot]
+
+    static func isSupported(_ kind: BackendKind) -> Bool {
+        kind != .copilotRemote
     }
 
-    private let config: Configuration
-    private let queue = DispatchQueue(label: "com.cantrip.duplex-brain")
-    private var process: Process?
-    private var stdinHandle: FileHandle?
-    private var stdoutHandle: FileHandle?
-    private var stderrHandle: FileHandle?
-    private var readBuffer = Data()
-    private var stopped = false
-    private var warmed = false
-    private var activeTurnID: String?
-    private var activeCallback: (@Sendable (DuplexVoiceBrainEvent) -> Void)?
-
-    var modelLabel: String {
-        let short = config.model
-            .replacingOccurrences(of: "claude-", with: "")
-            .replacingOccurrences(of: "-fast", with: "")
-        return short.isEmpty ? "Copilot Voice" : "Copilot · \(short)"
+    static func isValidModelSpec(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        let lower = trimmed.lowercased()
+        if lower == "auto" || ModelTier(model: lower) != nil { return true }
+        let parts = trimmed.split(separator: ":", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        guard let kind = HostControl.backend(named: parts[0]), isSupported(kind) else { return false }
+        return true
     }
 
     @MainActor
-    static func makeDefault(delegationKind: String) -> CopilotDuplexVoiceBrain {
+    static func isBackendAvailable(_ kind: BackendKind, settings: AppSettings = .shared) -> Bool {
+        switch kind {
+        case .claudeCode:
+            return ToolLocator.shared.claude(configured: settings.claudePath) != nil
+        case .codex:
+            return ToolLocator.shared.codex(configured: settings.codexPath) != nil
+        case .antigravity:
+            return ToolLocator.shared.path(for: "agy", configured: settings.agyPath) != nil
+        case .copilot:
+            return ToolLocator.shared.copilot(configured: settings.copilotPath) != nil
+        case .localModel:
+            return !settings.localBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .copilotRemote:
+            return false
+        }
+    }
+
+    /// Ordered candidate targets for the Full-Duplex Voice brain, honoring Cantrip's model option
+    /// (`duplexVoiceModel` / `duplexVoiceEffort`), Model Tiers, backup chain, availability, and
+    /// active usage limits.
+    @MainActor
+    static func plan(
+        modelSpec: String? = nil,
+        effortOverride: String? = nil,
+        settings: AppSettings = .shared,
+        tracker: BackendLimitTracker = .shared,
+        now: Date = Date(),
+        checkAvailability: ((BackendKind) -> Bool)? = nil
+    ) -> [DuplexVoiceBrainTarget] {
+        let rawSpec = (modelSpec ?? settings.duplexVoiceModel).trimmingCharacters(in: .whitespacesAndNewlines)
+        let requestedEffort = (effortOverride ?? settings.duplexVoiceEffort)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let parsed: OpenAIEndpointModel = rawSpec.isEmpty ? .tier(.fast) : OpenAIEndpointModel.parse(rawSpec)
+        let available: (BackendKind) -> Bool = checkAvailability ?? { isBackendAvailable($0, settings: settings) }
+
+        var rawCandidates: [OneShotTarget] = []
+        switch parsed {
+        case .tier(let tier):
+            // Walk Cantrip's active backend first, then each distinct backup backend, running the
+            // requested tier on every tier-capable backend so voice stays responsive after failover.
+            var orderedBackends: [BackendKind] = []
+            func appendBackend(_ kind: BackendKind) {
+                guard isSupported(kind), !orderedBackends.contains(kind) else { return }
+                orderedBackends.append(kind)
+            }
+            appendBackend(settings.backend)
+            for entry in settings.limitFallbackEntries {
+                if let kind = entry.kind { appendBackend(kind) }
+            }
+            if orderedBackends.isEmpty {
+                for kind in supportedBackends { appendBackend(kind) }
+            }
+            for kind in orderedBackends {
+                if kind == .localModel {
+                    rawCandidates.append(OneShotTarget(backend: .localModel, model: settings.localModel, tier: tier))
+                } else if AppSettings.tierBackends.contains(kind) {
+                    rawCandidates.append(OneShotTarget(backend: kind, model: tier.rawValue, effort: requestedEffort, tier: tier))
+                }
+            }
+
+        case .auto:
+            for target in settings.openAIEndpointChain() where isSupported(target.backend) {
+                var copy = target
+                if !requestedEffort.isEmpty, copy.backend != .localModel {
+                    copy.effort = requestedEffort
+                }
+                rawCandidates.append(copy)
+            }
+
+        case .backend(let kind, let model):
+            if isSupported(kind) {
+                if kind == .localModel {
+                    let resolvedModel = model.isEmpty ? settings.localModel : model
+                    rawCandidates.append(OneShotTarget(backend: .localModel, model: resolvedModel))
+                } else if let tier = ModelTier(model: model), AppSettings.tierBackends.contains(kind) {
+                    rawCandidates.append(OneShotTarget(backend: kind, model: tier.rawValue, effort: requestedEffort, tier: tier))
+                } else if model.isEmpty {
+                    let defaults = settings.tabModelDefaults(for: kind)
+                    let eff = requestedEffort.isEmpty ? defaults.effort : requestedEffort
+                    rawCandidates.append(OneShotTarget(backend: kind, model: defaults.model, effort: eff))
+                } else {
+                    rawCandidates.append(OneShotTarget(backend: kind, model: model, effort: requestedEffort))
+                }
+            }
+        }
+
+        // Expand model tiers into ordered per-backend models and deduplicate.
+        var seen = Set<FallbackEntry>()
+        let expanded: [OneShotTarget] = rawCandidates.flatMap { target in
+            settings.expandedTargets(target)
+        }.filter { target in
+            guard isSupported(target.backend) else { return false }
+            let effective = settings.effectiveModel(target.backend, chosen: target.model)
+            return seen.insert(FallbackEntry(backend: target.backend.rawValue, model: effective)).inserted
+        }
+
+        // Filter out unavailable backends unless nothing is available.
+        let installed = expanded.filter { available($0.backend) }
+        let usable = installed.isEmpty ? expanded : installed
+
+        // Prioritize targets that aren't currently at their usage limit while keeping limited ones as last resort.
+        var healthy: [DuplexVoiceBrainTarget] = []
+        var limited: [DuplexVoiceBrainTarget] = []
+        for var candidate in usable {
+            if !requestedEffort.isEmpty, candidate.backend != .localModel {
+                let catalog = settings.tabModelCatalog(for: candidate.backend)
+                let supported = catalog.info(candidate.model)?.reasoningEfforts
+                if supported == nil || supported?.contains(requestedEffort) == true {
+                    candidate.effort = requestedEffort
+                }
+            }
+            let effectiveModel = settings.effectiveModel(candidate.backend, chosen: candidate.model)
+            let resolved = makeTarget(candidate, effectiveModel: effectiveModel, settings: settings)
+            if tracker.limitedUntil(candidate.backend, model: effectiveModel, now: now) != nil {
+                limited.append(resolved)
+            } else {
+                healthy.append(resolved)
+            }
+        }
+
+        let finalTargets = healthy + limited
+        if !finalTargets.isEmpty { return finalTargets }
+
+        // Last-resort fallback if settings had no valid backend (e.g. copilotRemote with empty chain).
+        let fallbackKind: BackendKind = available(.claudeCode) ? .claudeCode
+            : available(.antigravity) ? .antigravity
+            : available(.codex) ? .codex
+            : available(.localModel) ? .localModel
+            : .copilot
+        let resolved = settings.resolveTier(.fast, on: fallbackKind, tracker: tracker, now: now)
+        let candidate = OneShotTarget(backend: fallbackKind, model: resolved.model, effort: resolved.effort, tier: .fast)
+        return [makeTarget(candidate, effectiveModel: settings.effectiveModel(fallbackKind, chosen: resolved.model), settings: settings)]
+    }
+
+    @MainActor
+    static func resolvedLabel(
+        modelSpec: String? = nil,
+        effortOverride: String? = nil,
+        settings: AppSettings = .shared,
+        tracker: BackendLimitTracker = .shared,
+        now: Date = Date(),
+        checkAvailability: ((BackendKind) -> Bool)? = nil
+    ) -> String {
+        plan(
+            modelSpec: modelSpec,
+            effortOverride: effortOverride,
+            settings: settings,
+            tracker: tracker,
+            now: now,
+            checkAvailability: checkAvailability
+        ).first?.displayLabel ?? "Cantrip Voice"
+    }
+
+    /// Picker choices matching Cantrip's own model options: Cantrip tiers (`Fast`, `Standard`,
+    /// `Deep`, `Same as tabs`) plus each available Cantrip backend's tiers and models.
+    @MainActor
+    static func choices(
+        settings: AppSettings = .shared,
+        tracker: BackendLimitTracker = .shared,
+        now: Date = Date(),
+        checkAvailability: ((BackendKind) -> Bool)? = nil
+    ) -> [DuplexVoiceModelChoice] {
+        let available: (BackendKind) -> Bool = checkAvailability ?? { isBackendAvailable($0, settings: settings) }
+        var result: [DuplexVoiceModelChoice] = []
+        var seenIDs = Set<String>()
+
+        func appendChoice(_ id: String, label: String, detail: String? = nil) {
+            guard seenIDs.insert(id).inserted else { return }
+            result.append(DuplexVoiceModelChoice(id: id, label: label, detail: detail))
+        }
+
+        appendChoice(
+            "",
+            label: "Fast tier (Cantrip default)",
+            detail: plan(modelSpec: "", settings: settings, tracker: tracker, now: now, checkAvailability: available).first?.displayLabel
+        )
+        appendChoice(
+            "standard",
+            label: "Standard tier",
+            detail: plan(modelSpec: "standard", settings: settings, tracker: tracker, now: now, checkAvailability: available).first?.displayLabel
+        )
+        appendChoice(
+            "deep",
+            label: "Deep tier",
+            detail: plan(modelSpec: "deep", settings: settings, tracker: tracker, now: now, checkAvailability: available).first?.displayLabel
+        )
+        appendChoice(
+            "auto",
+            label: "Same as Cantrip tabs",
+            detail: plan(modelSpec: "auto", settings: settings, tracker: tracker, now: now, checkAvailability: available).first?.displayLabel
+        )
+
+        var orderedBackends: [BackendKind] = []
+        if isSupported(settings.backend) { orderedBackends.append(settings.backend) }
+        for kind in supportedBackends where !orderedBackends.contains(kind) {
+            orderedBackends.append(kind)
+        }
+
+        for kind in orderedBackends where available(kind) {
+            let alias = OpenAIEndpointModel.alias(kind)
+            if kind == .localModel {
+                let modelName = settings.localModel.trimmingCharacters(in: .whitespacesAndNewlines)
+                appendChoice(
+                    alias,
+                    label: "Local Model",
+                    detail: modelName.isEmpty ? settings.localBaseURL : modelName
+                )
+                continue
+            }
+            for tier in ModelTier.allCases {
+                let res = settings.resolveTier(tier, on: kind, tracker: tracker, now: now)
+                let modelLabel = res.model.isEmpty ? "default model" : settings.fallbackModelLabel(kind, res.model)
+                let detail = res.effort.isEmpty ? modelLabel : "\(modelLabel) · \(res.effort)"
+                appendChoice("\(alias):\(tier.rawValue)", label: "\(kind.rawValue) · \(tier.label)", detail: detail)
+            }
+            for model in settings.tabModelCatalog(for: kind).models where !model.id.isEmpty {
+                let display = settings.fallbackModelLabel(kind, model.id)
+                appendChoice("\(alias):\(model.id)", label: "\(kind.rawValue) · \(display)")
+            }
+        }
+
+        // Preserve a saved custom model choice even if its backend/model isn't currently advertised.
+        let current = settings.duplexVoiceModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !current.isEmpty, !seenIDs.contains(current) {
+            appendChoice(current, label: current, detail: "Saved selection")
+        }
+
+        return result
+    }
+
+    @MainActor
+    private static func makeTarget(
+        _ candidate: OneShotTarget,
+        effectiveModel: String,
+        settings: AppSettings
+    ) -> DuplexVoiceBrainTarget {
+        let modelName = candidate.model.isEmpty ? effectiveModel : candidate.model
+        let friendlyModel = modelName.isEmpty ? "default" : settings.fallbackModelLabel(candidate.backend, modelName)
+        var parts = [candidate.backend.rawValue]
+        if !modelName.isEmpty { parts.append(friendlyModel) }
+        if !candidate.effort.isEmpty { parts.append(candidate.effort) }
+        let display = parts.joined(separator: " · ")
+
+        let backendShort: String
+        switch candidate.backend {
+        case .claudeCode: backendShort = "Claude"
+        case .antigravity: backendShort = "Antigravity"
+        case .codex: backendShort = "Codex"
+        case .localModel: backendShort = "Local"
+        case .copilot: backendShort = "Copilot"
+        case .copilotRemote: backendShort = "Remote"
+        }
+        let compactModel = modelName
+            .replacingOccurrences(of: "claude-", with: "")
+            .replacingOccurrences(of: "-fast", with: "")
+        let short = compactModel.isEmpty ? "\(backendShort) Voice" : "\(backendShort) · \(compactModel)"
+
+        return DuplexVoiceBrainTarget(
+            backend: candidate.backend,
+            model: candidate.model,
+            effort: candidate.effort,
+            tier: candidate.tier,
+            displayLabel: display,
+            shortLabel: short
+        )
+    }
+}
+
+// MARK: - Unified Cantrip Multi-Backend Full-Duplex Voice Brain
+
+/// Runs the Full-Duplex Voice brain directly on Cantrip's own backends (`ClaudeCodeBackend`,
+/// `CodexBackend`, `AntigravityBackend`, `OpenAICompatibleBackend`, or `CopilotBackend`) selected
+/// via Cantrip's Model Options (`DuplexVoiceBrainPlanner`), with host-enforced read-only voice
+/// guardrails (`CantripHomeGuardrail.voiceFrontEnd`) and automatic usage-limit failover across
+/// Cantrip's backup chain.
+final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
+    typealias BackendBuilder = @MainActor (
+        _ target: DuplexVoiceBrainTarget,
+        _ systemPrompt: String,
+        _ workdir: String
+    ) -> any Backend
+
+    private let targets: [DuplexVoiceBrainTarget]
+    private let workdir: String
+    private let delegationKind: String
+    private let systemPrompt: String
+    private let backendBuilder: BackendBuilder
+    private let limitTracker: BackendLimitTracker
+
+    private let stateLock = NSLock()
+    private var targetIndex = 0
+    private var activeBackend: (any Backend)?
+    private var activeBackendIndex: Int?
+    private var antigravitySentSystemPrompt = false
+    private var stopped = false
+    private var activeTurnToken: UUID?
+    private var activeTurnCallback: (@Sendable (DuplexVoiceBrainEvent) -> Void)?
+    private var activeTurnEmittedText = false
+    private var activeTurnUsageLimit: UsageLimitReport?
+    private var activeTurnSeenActivities = Set<String>()
+    private var activeTurnCompletedToolOutputs = Set<String>()
+
+    var modelLabel: String {
+        stateLock.withLock {
+            let idx = min(targetIndex, max(0, targets.count - 1))
+            return targets.indices.contains(idx) ? targets[idx].shortLabel : "Cantrip Voice"
+        }
+    }
+
+    var activeTarget: DuplexVoiceBrainTarget? {
+        stateLock.withLock {
+            let idx = min(targetIndex, max(0, targets.count - 1))
+            return targets.indices.contains(idx) ? targets[idx] : nil
+        }
+    }
+
+    @MainActor
+    static func makeDefault(delegationKind: String) -> CantripDuplexVoiceBrain {
         makeDefault(seed: DuplexVoiceBrainSeed(delegationKind: delegationKind))
     }
 
     @MainActor
-    static func makeDefault(seed: DuplexVoiceBrainSeed) -> CopilotDuplexVoiceBrain {
-        let settings = AppSettings.shared
-        let resolved = settings.resolveTier(.fast, on: .copilot)
-        let model = resolved.model.isEmpty ? "claude-haiku-5.5" : resolved.model
-        let effort = resolved.effort.isEmpty ? "low" : resolved.effort
-        let command = ToolLocator.shared.copilotCommand(configured: settings.copilotPath)
+    static func makeDefault(seed: DuplexVoiceBrainSeed, settings: AppSettings = .shared) -> CantripDuplexVoiceBrain {
+        let targets = DuplexVoiceBrainPlanner.plan(settings: settings)
         let workdir = FileManager.default.homeDirectoryForCurrentUser.path
         let prompt = buildSystemPrompt(seed: seed)
-        return CopilotDuplexVoiceBrain(
-            config: Configuration(
-                copilotCommand: command,
-                workdir: workdir,
-                model: model,
-                effort: effort,
-                delegationKind: seed.delegationKind,
-                systemPrompt: prompt
-            )
+        return CantripDuplexVoiceBrain(
+            targets: targets,
+            workdir: workdir,
+            delegationKind: seed.delegationKind,
+            systemPrompt: prompt
         )
     }
 
-    init(config: Configuration) {
-        self.config = config
+    init(
+        targets: [DuplexVoiceBrainTarget],
+        workdir: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        delegationKind: String = "home",
+        systemPrompt: String,
+        limitTracker: BackendLimitTracker = .shared,
+        backendBuilder: BackendBuilder? = nil
+    ) {
+        self.targets = targets
+        self.workdir = workdir
+        self.delegationKind = delegationKind
+        self.systemPrompt = systemPrompt
+        self.limitTracker = limitTracker
+        self.backendBuilder = backendBuilder ?? Self.defaultBackendBuilder
     }
 
     deinit {
         // Never enqueue async work capturing `self` from `deinit` (object resurrection -> SIGABRT).
-        stdoutHandle?.readabilityHandler = nil
-        stderrHandle?.readabilityHandler = nil
-        stdinHandle?.closeFile()
-        if let proc = process, proc.isRunning {
-            proc.terminate()
+        let backend = stateLock.withLock { () -> (any Backend)? in
+            let b = activeBackend
+            activeBackend = nil
+            return b
         }
+        backend?.cancel()
     }
 
     func warmUp() {
-        queue.async { [self] in
-            guard !stopped, !warmed else { return }
-            do {
-                try ensureProcessLocked()
-                try sendBridgeCommandLocked([
-                    "kind": "warm",
-                    "config": bridgeConfigJSON(),
-                ])
-                warmed = true
-            } catch {
-                Log.write("duplex-brain: warmUp failed: \(error.localizedDescription)")
-            }
+        // Pre-instantiate the primary Cantrip backend on the main actor so the first spoken turn
+        // launches immediately without settings/registry lookup overhead.
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            _ = self.ensureBackendOnMainActor()
         }
     }
 
@@ -671,7 +1049,7 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         epoch: Int,
         onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
     ) {
-        sendTurn(prompt: utterance, onEvent: onEvent)
+        startTurn(prompt: utterance, rawUserMessage: utterance, onEvent: onEvent)
     }
 
     func summarizeDelegation(
@@ -685,228 +1063,334 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let status = ok ? "completed" : "failed"
         let detail = summary.isEmpty ? spoken : summary
         let wrapped = """
-        [Background update from main Copilot — status: \(status)]
+        [Background update from Cantrip — status: \(status)]
         Original task: \(prompt)
         Result: \(String(detail.prefix(1500)))
 
         Report this update to the user in 1 to 3 natural, concise spoken sentences. Skip markdown, code, and raw tables—if there are rich details or code, briefly mention they are waiting in chat. Do not emit a DELEGATE tag.
         """
-        sendTurn(prompt: wrapped, onEvent: onEvent)
+        startTurn(prompt: wrapped, rawUserMessage: prompt, onEvent: onEvent)
     }
 
     func abortCurrentTurn() {
-        queue.async { [self] in
-            guard let turnID = activeTurnID else { return }
-            let cb = activeCallback
-            activeTurnID = nil
-            activeCallback = nil
-            cb?(.cancelled)
-            _ = try? sendBridgeCommandLocked(["kind": "abort", "turnID": turnID])
+        let (backend, callback) = stateLock.withLock { () -> ((any Backend)?, (@Sendable (DuplexVoiceBrainEvent) -> Void)?) in
+            let cb = activeTurnCallback
+            activeTurnToken = nil
+            activeTurnCallback = nil
+            activeTurnEmittedText = false
+            activeTurnUsageLimit = nil
+            activeTurnSeenActivities.removeAll()
+            activeTurnCompletedToolOutputs.removeAll()
+            return (activeBackend, cb)
+        }
+        callback?(.cancelled)
+        if let backend, !backend.interruptTurn() {
+            backend.cancel()
         }
     }
 
     func stop() {
-        queue.async { [self] in
-            guard !stopped else { return }
+        let (backend, callback) = stateLock.withLock { () -> ((any Backend)?, (@Sendable (DuplexVoiceBrainEvent) -> Void)?) in
+            guard !stopped else { return (nil, nil) }
             stopped = true
-            let cb = activeCallback
-            activeTurnID = nil
-            activeCallback = nil
-            cb?(.cancelled)
-            _ = try? sendBridgeCommandLocked(["kind": "stop"])
-            stdoutHandle?.readabilityHandler = nil
-            stdoutHandle = nil
-            stderrHandle?.readabilityHandler = nil
-            stderrHandle = nil
-            stdinHandle?.closeFile()
-            stdinHandle = nil
-            if let proc = process {
-                if proc.isRunning { proc.terminate() }
-                process = nil
-            }
+            let cb = activeTurnCallback
+            let b = activeBackend
+            activeBackend = nil
+            activeBackendIndex = nil
+            activeTurnToken = nil
+            activeTurnCallback = nil
+            activeTurnEmittedText = false
+            activeTurnUsageLimit = nil
+            activeTurnSeenActivities.removeAll()
+            activeTurnCompletedToolOutputs.removeAll()
+            return (b, cb)
+        }
+        callback?(.cancelled)
+        backend?.cancel()
+    }
+
+    // MARK: - Private Turn Execution & Failover
+
+    private func startTurn(
+        prompt: String,
+        rawUserMessage: String,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        let (prevBackend, prevCallback, token, isStopped) = stateLock.withLock {
+            () -> ((any Backend)?, (@Sendable (DuplexVoiceBrainEvent) -> Void)?, UUID, Bool) in
+            if stopped { return (nil, nil, UUID(), true) }
+            let prevCB = activeTurnCallback
+            let prevB = activeTurnToken != nil ? activeBackend : nil
+            let nextToken = UUID()
+            activeTurnToken = nextToken
+            activeTurnCallback = onEvent
+            activeTurnEmittedText = false
+            activeTurnUsageLimit = nil
+            activeTurnSeenActivities.removeAll()
+            activeTurnCompletedToolOutputs.removeAll()
+            return (prevB, prevCB, nextToken, false)
+        }
+
+        if isStopped {
+            onEvent(.cancelled)
+            return
+        }
+        prevCallback?(.cancelled)
+        if let prevBackend, !prevBackend.interruptTurn() {
+            prevBackend.cancel()
+        }
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.dispatchAttemptOnMainActor(
+                token: token,
+                prompt: prompt,
+                rawUserMessage: rawUserMessage,
+                onEvent: onEvent
+            )
         }
     }
 
-    // MARK: - Private Bridge Management
+    @MainActor
+    private func ensureBackendOnMainActor() -> (backend: any Backend, target: DuplexVoiceBrainTarget, index: Int)? {
+        let snapshot = stateLock.withLock { () -> (stopped: Bool, idx: Int, existing: (any Backend)?, existingIdx: Int?) in
+            (stopped, targetIndex, activeBackend, activeBackendIndex)
+        }
+        guard !snapshot.stopped, targets.indices.contains(snapshot.idx) else { return nil }
+        let target = targets[snapshot.idx]
+        if let existing = snapshot.existing, snapshot.existingIdx == snapshot.idx {
+            return (existing, target, snapshot.idx)
+        }
+        let created = backendBuilder(target, systemPrompt, workdir)
+        let oldBackend = stateLock.withLock { () -> (any Backend)? in
+            guard !stopped else { return created }
+            let prev = activeBackend
+            activeBackend = created
+            activeBackendIndex = snapshot.idx
+            antigravitySentSystemPrompt = false
+            return prev
+        }
+        oldBackend?.cancel()
+        Log.write("duplex-brain: ready on \(target.displayLabel) (target=\(delegationKind))")
+        return (created, target, snapshot.idx)
+    }
 
-    private func sendTurn(prompt: String, onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void) {
-        queue.async { [self] in
-            guard !stopped else {
-                onEvent(.cancelled)
-                return
+    @MainActor
+    private func dispatchAttemptOnMainActor(
+        token: UUID,
+        prompt: String,
+        rawUserMessage: String,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        guard let active = ensureBackendOnMainActor() else {
+            let stillCurrent = stateLock.withLock { activeTurnToken == token }
+            if stillCurrent {
+                clearTurn(token: token)
+                onEvent(.failed("No Cantrip model backend is available for duplex voice."))
             }
-            if let prevID = activeTurnID {
-                let prevCB = activeCallback
-                activeTurnID = nil
-                activeCallback = nil
-                prevCB?(.cancelled)
-                _ = try? sendBridgeCommandLocked(["kind": "abort", "turnID": prevID])
+            return
+        }
+
+        // Antigravity has no `--system-prompt` CLI flag, so prepend voice instructions on turn 1.
+        var outboundPrompt = prompt
+        if active.target.backend == .antigravity {
+            let needsSystemPrompt = stateLock.withLock { () -> Bool in
+                guard !antigravitySentSystemPrompt else { return false }
+                antigravitySentSystemPrompt = true
+                return true
             }
-            let turnID = UUID().uuidString
-            activeTurnID = turnID
-            activeCallback = onEvent
-            do {
-                try ensureProcessLocked()
-                try sendBridgeCommandLocked([
-                    "kind": "turn",
-                    "turnID": turnID,
-                    "config": bridgeConfigJSON(),
-                    "prompt": prompt,
-                ])
-                warmed = true
-            } catch {
-                activeTurnID = nil
-                activeCallback = nil
-                onEvent(.failed("Voice brain failed to start: \(error.localizedDescription)"))
+            if needsSystemPrompt {
+                outboundPrompt = systemPrompt + "\n\n---\n\n" + prompt
             }
+        }
+
+        let request = BackendRequest(
+            prompt: outboundPrompt,
+            userMessage: rawUserMessage,
+            previousTurns: []
+        )
+
+        active.backend.send(request, workdir: workdir) { [weak self] event in
+            self?.handleBackendEvent(
+                event,
+                token: token,
+                target: active.target,
+                targetIdx: active.index,
+                prompt: prompt,
+                rawUserMessage: rawUserMessage,
+                onEvent: onEvent
+            )
         }
     }
 
-    private func bridgeConfigJSON() -> [String: Any] {
-        [
-            "command": config.copilotCommand,
-            "workdir": config.workdir,
-            "model": config.model,
-            "effort": config.effort,
-            "systemPrompt": config.systemPrompt,
-            "disabledMcpServers": Self.disabledMCPServers,
-            "excludedTools": Self.excludedTools,
-        ]
-    }
+    private func handleBackendEvent(
+        _ event: BackendEvent,
+        token: UUID,
+        target: DuplexVoiceBrainTarget,
+        targetIdx: Int,
+        prompt: String,
+        rawUserMessage: String,
+        onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+    ) {
+        let isCurrent = stateLock.withLock { !stopped && activeTurnToken == token }
+        guard isCurrent else { return }
 
-    private func ensureProcessLocked() throws {
-        if let proc = process, proc.isRunning { return }
-        guard let node = ToolLocator.shared.path(for: "node") else {
-            throw NSError(domain: "CopilotDuplexVoiceBrain", code: 1, userInfo: [
-                NSLocalizedDescriptionKey: "Node.js runtime not found for Copilot voice brain.",
-            ])
-        }
-        let proc = Process()
-        proc.executableURL = URL(fileURLWithPath: node)
-        proc.arguments = ["--input-type=module", "-e", Self.bridgeScript]
-        proc.currentDirectoryURL = URL(fileURLWithPath: config.workdir)
-        proc.environment = ToolPath.environment()
+        switch event {
+        case .textDelta(let text):
+            guard !text.isEmpty else { return }
+            stateLock.withLock { activeTurnEmittedText = true }
+            onEvent(.delta(text))
 
-        let inPipe = Pipe()
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        proc.standardInput = inPipe
-        proc.standardOutput = outPipe
-        proc.standardError = errPipe
-
-        outPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
-            let chunk = handle.availableData
-            guard let self else {
-                handle.readabilityHandler = nil
-                return
-            }
-            if chunk.isEmpty {
-                handle.readabilityHandler = nil
-                return
-            }
-            self.queue.async { [weak self] in
-                self?.consumeStdoutLocked(chunk)
-            }
-        }
-        errPipe.fileHandleForReading.readabilityHandler = { handle in
-            let chunk = handle.availableData
-            if chunk.isEmpty {
-                handle.readabilityHandler = nil
-                return
-            }
-            if let text = String(data: chunk, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !text.isEmpty {
-                Log.write("duplex-brain stderr: \(String(text.prefix(400)))")
-            }
-        }
-        proc.terminationHandler = { [weak self] terminated in
-            self?.queue.async { [weak self] in
-                guard let self, self.process === terminated else { return }
-                self.process = nil
-                self.stdinHandle = nil
-                self.stdoutHandle?.readabilityHandler = nil
-                self.stdoutHandle = nil
-                self.stderrHandle?.readabilityHandler = nil
-                self.stderrHandle = nil
-                self.warmed = false
-                if let cb = self.activeCallback {
-                    self.activeTurnID = nil
-                    self.activeCallback = nil
-                    cb(.failed("Voice brain runtime exited unexpectedly."))
+        case .activity(let activity):
+            if activity.state == .running {
+                let isNew = stateLock.withLock { activeTurnSeenActivities.insert(activity.id).inserted }
+                if isNew {
+                    onEvent(.toolActivity(Self.friendlyToolLabel(activity.toolName)))
+                }
+            } else if activity.state == .succeeded, let output = activity.output, !output.isEmpty {
+                let isNew = stateLock.withLock { activeTurnCompletedToolOutputs.insert(activity.id).inserted }
+                if isNew {
+                    onEvent(.toolResult(name: activity.toolName, output: String(output.prefix(8_192))))
                 }
             }
-        }
 
-        try proc.run()
-        self.process = proc
-        self.stdinHandle = inPipe.fileHandleForWriting
-        self.stdoutHandle = outPipe.fileHandleForReading
-        self.stderrHandle = errPipe.fileHandleForReading
-    }
+        case .inputRequired(let pending):
+            // Voice front-end must never stall waiting for interactive desktop/phone approvals.
+            pending.cancel()
 
-    private func sendBridgeCommandLocked(_ obj: [String: Any]) throws {
-        guard let stdinHandle else {
-            throw NSError(domain: "CopilotDuplexVoiceBrain", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "Voice brain stdin unavailable.",
-            ])
-        }
-        var data = try JSONSerialization.data(withJSONObject: obj)
-        data.append(0x0A)
-        try stdinHandle.write(contentsOf: data)
-    }
+        case .usageLimit(let report):
+            stateLock.withLock { activeTurnUsageLimit = report }
+            limitTracker.markLimited(target.backend, model: target.model, message: report.code, report: report)
 
-    private func consumeStdoutLocked(_ chunk: Data) {
-        readBuffer.append(chunk)
-        while let newline = readBuffer.firstIndex(of: 0x0A) {
-            let line = Data(readBuffer[..<newline])
-            readBuffer.removeSubrange(...newline)
-            guard !line.isEmpty,
-                  let obj = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
-                  let kind = obj["kind"] as? String else { continue }
-            handleBridgeMessageLocked(kind: kind, obj: obj)
-        }
-    }
+        case .done:
+            clearTurn(token: token)
+            onEvent(.finished)
 
-    private func handleBridgeMessageLocked(kind: String, obj: [String: Any]) {
-        if kind == "ready" {
-            let ms = obj["ms"] as? Int ?? 0
-            Log.write("duplex-brain: warm Copilot session ready (\(config.model), \(ms)ms)")
-            return
-        }
-        if kind == "log", let msg = obj["message"] as? String {
-            Log.write("duplex-brain: \(msg)")
-            return
-        }
-        guard let turnID = obj["turnID"] as? String, turnID == activeTurnID,
-              let cb = activeCallback else { return }
-
-        switch kind {
-        case "delta":
-            if let text = obj["text"] as? String, !text.isEmpty {
-                cb(.delta(text))
+        case .failure(let message):
+            let failover = stateLock.withLock { () -> (canFailover: Bool, limit: UsageLimitReport?, nextIdx: Int) in
+                let limit = activeTurnUsageLimit
+                let emitted = activeTurnEmittedText
+                let nextIdx = targetIdx + 1
+                let shouldRetry = !emitted && targets.indices.contains(nextIdx)
+                if shouldRetry {
+                    targetIndex = nextIdx
+                    activeTurnUsageLimit = nil
+                    activeTurnSeenActivities.removeAll()
+                    activeTurnCompletedToolOutputs.removeAll()
+                }
+                return (shouldRetry, limit, nextIdx)
             }
-        case "tool":
-            if let name = obj["name"] as? String {
-                cb(.toolActivity(Self.friendlyToolLabel(name)))
+            if failover.canFailover {
+                let reason = failover.limit?.code ?? String(message.prefix(120))
+                Log.write("duplex-brain: \(target.displayLabel) failed (\(reason)); failing over to \(targets[failover.nextIdx].displayLabel)")
+                Task { @MainActor [weak self] in
+                    guard let self else { return }
+                    self.dispatchAttemptOnMainActor(
+                        token: token,
+                        prompt: prompt,
+                        rawUserMessage: rawUserMessage,
+                        onEvent: onEvent
+                    )
+                }
+                return
             }
-        case "tool_result":
-            if let name = obj["name"] as? String, let output = obj["output"] as? String, !output.isEmpty {
-                cb(.toolResult(name: name, output: output))
-            }
-        case "done":
-            activeTurnID = nil
-            activeCallback = nil
-            cb(.finished)
-        case "cancelled":
-            activeTurnID = nil
-            activeCallback = nil
-            cb(.cancelled)
-        case "error":
-            activeTurnID = nil
-            activeCallback = nil
-            cb(.failed((obj["message"] as? String) ?? "Voice brain error."))
-        default:
+            clearTurn(token: token)
+            onEvent(.failed(message))
+
+        case .thinkingDelta, .status, .usage, .context, .approval, .backgroundWake, .commandFinished, .heartbeat:
             break
+        }
+    }
+
+    private func clearTurn(token: UUID) {
+        stateLock.withLock {
+            guard activeTurnToken == token else { return }
+            activeTurnToken = nil
+            activeTurnCallback = nil
+            activeTurnEmittedText = false
+            activeTurnUsageLimit = nil
+            activeTurnSeenActivities.removeAll()
+            activeTurnCompletedToolOutputs.removeAll()
+        }
+    }
+
+    @MainActor
+    static func defaultBackendBuilder(
+        target: DuplexVoiceBrainTarget,
+        systemPrompt: String,
+        workdir: String
+    ) -> any Backend {
+        let excludedMCP = DuplexVoiceToolPolicy.excludedMCPServers(from: MCPRegistry.load())
+        let voiceSessionID = UUID()
+
+        switch target.backend {
+        case .claudeCode:
+            let claude = ClaudeCodeBackend(
+                persistKey: "duplexVoice.claude.\(voiceSessionID.uuidString)",
+                persistsSession: false
+            )
+            claude.tabID = voiceSessionID
+            claude.modelOverride = target.model.isEmpty ? nil : target.model
+            claude.effortOverride = target.effort
+            claude.guardrail = .voiceFrontEnd
+            claude.guardrailLabel = "Cantrip Voice"
+            claude.systemPromptOverride = systemPrompt
+            claude.disallowedTools = DuplexVoiceToolPolicy.disallowedClaudeTools
+            claude.strictMCPConfig = true
+            claude.excludedMcpServers = excludedMCP
+            return claude
+
+        case .codex:
+            let codex = CodexBackend(
+                persistKey: "duplexVoice.codex.\(voiceSessionID.uuidString)",
+                readOnly: false,
+                modelOverride: target.model.isEmpty ? nil : target.model,
+                effortOverride: target.effort.isEmpty ? nil : target.effort,
+                persistsSession: false
+            )
+            codex.tabID = voiceSessionID
+            codex.guardrail = .voiceFrontEnd
+            codex.guardrailLabel = "Cantrip Voice"
+            codex.systemPromptOverride = systemPrompt
+            codex.excludedMcpServers = excludedMCP
+            return codex
+
+        case .antigravity:
+            let agy = AntigravityBackend(
+                persistKey: "duplexVoice.agy.\(voiceSessionID.uuidString)",
+                readOnly: false,
+                modelOverride: target.model.isEmpty ? nil : target.model,
+                effortOverride: target.effort.isEmpty ? nil : target.effort,
+                persistsSession: false
+            )
+            agy.guardrail = .voiceFrontEnd
+            agy.guardrailLabel = "Cantrip Voice"
+            return agy
+
+        case .localModel:
+            let local = OpenAICompatibleBackend()
+            local.modelOverride = target.model.isEmpty ? nil : target.model
+            local.guardrail = .voiceFrontEnd
+            local.guardrailLabel = "Cantrip Voice"
+            local.systemPromptOverride = systemPrompt
+            local.voiceReadOnlyMCPTools = true
+            local.preservesHistoryAcrossTurns = true
+            return local
+
+        case .copilot, .copilotRemote:
+            let copilot = CopilotBackend()
+            copilot.tabID = voiceSessionID
+            copilot.modelOverride = target.model.isEmpty ? nil : target.model
+            copilot.effortOverride = target.effort.isEmpty ? nil : target.effort
+            copilot.allowToolsOverride = true
+            copilot.guardrail = .voiceFrontEnd
+            copilot.guardrailLabel = "Cantrip Voice"
+            copilot.systemPromptOverride = systemPrompt
+            copilot.toolSearchDisabled = true
+            copilot.disabledMcpServers = Array(excludedMCP).sorted()
+            copilot.excludedTools = DuplexVoiceToolPolicy.excludedCopilotTools
+            copilot.sessionStorageKey = nil
+            return copilot
         }
     }
 
@@ -921,7 +1405,7 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         if lower.contains("ha_") || lower.contains("homelab") { return "Checking your smart home…" }
         if lower.contains("paperless") { return "Searching documents…" }
         if lower.contains("spotify") { return "Checking Spotify…" }
-        if lower.contains("web_search") || lower.contains("web_fetch") { return "Searching the web…" }
+        if lower.contains("web_search") || lower.contains("web_fetch") || lower.contains("search_web") { return "Searching the web…" }
         return "Looking that up…"
     }
 
@@ -933,17 +1417,20 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let formatter = DateFormatter()
         formatter.dateFormat = "EEEE, MMM d, yyyy h:mm a zzz"
         let nowText = formatter.string(from: Date())
-        let assistantName = seed.delegationKind == "familiar" ? "Familiar" : "Cantrip"
-        let mainName = seed.delegationKind == "familiar" ? "Familiar's main Copilot agent" : "Cantrip Home's main Copilot agent"
+        let isFamiliar = seed.delegationKind == "familiar"
+        let assistantName = isFamiliar ? "Familiar" : "Cantrip"
         let coreMemory = seed.coreMemory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasCoreMemory = coreMemory.map { !$0.isEmpty } ?? false
         let memoryDelegationRule = hasCoreMemory
             ? "\n  4. Reading deeper Cantrip Memory notes (~/Cantrip Memory/*.md) or past session logs, or updating persistent memory (MEMORY.md, USER.md, or notes — e.g. \"remember this\", preferences, or procedures)."
             : ""
+        let familiarSpaceRule = isFamiliar
+            ? "\n- Every general task handoff, write action, coding/build/tab request, and explicit request to hand something off to Cantrip MUST use [[DELEGATE: ...]], which sends it directly to Cantrip Home. Only if the user specifically asks to keep a personal note or build a Space inside Familiar's own chat instead of Cantrip, use [[DELEGATE_FAMILIAR: <self-contained request>]]."
+            : ""
 
         var sections: [String] = [
             """
-            You are \(assistantName) Voice, a fast, intelligent spoken voice front-end (current time: \(nowText)).
+            You are \(assistantName) Voice, a fast, intelligent spoken voice front-end powered by Cantrip (current time: \(nowText)).
 
             Conversation style:
             - Speak like a sharp, warm, concise colleague in a live voice call—similar to ChatGPT or Claude Voice Mode.
@@ -956,24 +1443,24 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             - Never jump to an unrelated tool (such as project briefings, finances, or indoor sensors) just because a generic word like "weekly" or "readout" appears when the active conversation is about weather, travel, or another topic.
             - For weather forecasts (daily or weekly), always look up the most recently discussed city/location and fetch concrete day-by-day highs, lows, and conditions (e.g. a 7-day daily forecast for that exact city) rather than falling back to an earlier location or generic monthly averages.
 
-            Direct fast tools vs. delegating to \(mainName):
+            Direct fast tools vs. handing off tasks to Cantrip:
             - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, and web search.
-            - Delegate to \(mainName) whenever the user asks for:
+            - Hand off to Cantrip (Cantrip Home) whenever the user asks for:
               1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, sending messages, scheduling tasks, git/deploy/publishing).
-              2. Coding, debugging, reading/editing repositories, running commands, or checking builds/CI.
+              2. Coding, debugging, reading/editing repositories, running commands, checking builds/CI, or handing work to any Cantrip project tab.
               3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
-            - When delegating, speak ONE brief, natural acknowledgment sentence right away (e.g. "On it, I'm having Copilot look into that now—feel free to keep talking while it works.") and put this directive at the very end of your reply:
-              [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]
+            - When handing off to Cantrip, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:
+              [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]\(familiarSpaceRule)
             - Interactive Apple Watch cards (non-spoken tags placed at the very end of your reply; never mention the bracket syntax aloud):
               * When answering a weather question, append [[WATCH_WEATHER: <City, Region>]] (or [[WATCH_WEATHER:]] for the user's current local area) so Cantrip pushes a verified live Open-Meteo weather card to Apple Watch while you speak.
               * When a quick glanceable interactive card helps (such as KPI stats from a tool result, a list/schedule, a checklist, smart-home toggles/steppers, quick choices, or a countdown timer), append [[WATCH_SURFACE: {"title":"...","kind":"space","cite":{"tool":"<tool_name>"},"blocks":[...]}]] using only real numbers returned by your tool calls or spoken by the user—never invent figures.
-            - Never mention the bracket syntax aloud. Only delegate when the request genuinely needs actions, code, or deep work—handle normal conversation and quick lookups yourself right away.
+            - Never mention the bracket syntax aloud. Only hand off when the request genuinely needs Cantrip actions, code, tabs, or deep work—handle normal conversation and quick lookups yourself right away.
             """
         ]
 
         if let coreMemory, !coreMemory.isEmpty {
             sections.append("""
-            Persistent core memory (READ-ONLY background context from Cantrip Memory — use MEMORY.md and USER.md naturally to recognize people, devices, preferences, and conventions without mentioning the vault unless asked; you have no local file tools, so delegate deeper note lookups in ~/Cantrip Memory/*.md or any updates to MEMORY.md, USER.md, or notes to \(mainName) via [[DELEGATE: ...]]):
+            Persistent core memory (READ-ONLY background context from Cantrip Memory — use MEMORY.md and USER.md naturally to recognize people, devices, preferences, and conventions without mentioning the vault unless asked; you have no local file tools, so hand off deeper note lookups in ~/Cantrip Memory/*.md or any updates to MEMORY.md, USER.md, or notes to Cantrip via [[DELEGATE: ...]]):
             \(coreMemory)
             """)
         }
@@ -991,199 +1478,4 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
 
         return sections.joined(separator: "\n\n")
     }
-
-    // Fast read-only MCPs stay enabled (`homelab`, `personal`, `spotify` read-only, `kiwi`).
-    // Heavy / write / dev MCPs are disabled to keep prompt cache lean and startup fast.
-    static let disabledMCPServers: [String] = [
-        "agent_chrome", "bitwarden", "cantrip_code", "forms", "mobbin", "n8n",
-        "notion", "rea", "revenuecat", "seats_aero", "sentry", "supabase", "xcode",
-    ]
-
-    static let excludedTools: [String] = [
-        "bash", "read_bash", "stop_bash", "list_bash",
-        "create", "edit", "view", "grep", "glob",
-        "sql", "task", "read_agent", "write_agent", "list_agents",
-        "ask_user", "run_dynamic_workflow", "dynamic_workflows_manage",
-        "semantic_code_search", "lexical_code_search", "skill",
-        // Spotify mutations stay gated in main Copilot (phone approval policy)
-        "spotify-spotify_add_tracks", "spotify-spotify_create_playlist",
-        "spotify-spotify_dedupe_playlist", "spotify-spotify_playback",
-        "spotify-spotify_remove_from_library", "spotify-spotify_remove_tracks",
-        "spotify-spotify_restore_playlist", "spotify-spotify_save",
-        "spotify-spotify_update_playlist",
-    ]
-
-    static let bridgeScript = CopilotRuntime.discoveryScript + "\n" + CopilotRuntime.sdkScript + "\n" + #"""
-    import { createInterface } from 'node:readline';
-
-    let client = null, session = null, stopping = false;
-    let activeTurnID = null;
-    let turnSawEvent = false;
-    let turnIdleResolve = null;
-    let pendingAbort = Promise.resolve();
-    let commands = Promise.resolve();
-
-    const emit = msg => process.stdout.write(JSON.stringify(msg) + '\n');
-    const errorText = err => String(err?.message ?? err).slice(0, 1000);
-
-    const allowedReadMCPServers = new Set(['homelab', 'personal', 'kiwi', 'spotify']);
-    const blockedSpotifyTools = new Set([
-      'spotify_add_tracks', 'spotify_create_playlist', 'spotify_dedupe_playlist',
-      'spotify_playback', 'spotify_remove_from_library', 'spotify_remove_tracks',
-      'spotify_restore_playlist', 'spotify_save', 'spotify_update_playlist'
-    ]);
-
-    function isAllowedVoicePermission(request) {
-      const kind = String(request?.kind ?? '').toLowerCase();
-      if (kind === 'read' || kind === 'web_search' || kind === 'web_fetch' || kind === 'url') return true;
-      const server = String(request?.serverName ?? '').toLowerCase();
-      const tool = String(request?.toolName ?? '').toLowerCase();
-      if (allowedReadMCPServers.has(server)) {
-        if (server === 'spotify' && blockedSpotifyTools.has(tool)) return false;
-        return request?.readOnly !== false || server === 'homelab' || server === 'personal' || server === 'kiwi';
-      }
-      if (request?.readOnly === true && kind === 'mcp') return true;
-      return false;
-    }
-
-    function onEvent(event) {
-      if (stopping || !activeTurnID || event.agentId) return;
-      const turnID = activeTurnID;
-      if (event.type === 'user.message' || event.type === 'assistant.turn_start' || event.type === 'assistant.message_start') {
-        turnSawEvent = true;
-      } else if (event.type === 'assistant.message_delta') {
-        turnSawEvent = true;
-        const text = event.data?.deltaContent ?? '';
-        if (text) emit({ kind: 'delta', turnID, text });
-      } else if (event.type === 'tool.execution_start') {
-        turnSawEvent = true;
-        const name = String(event.data?.toolName ?? '');
-        if (name) emit({ kind: 'tool', turnID, name });
-      } else if (event.type === 'tool.execution_complete') {
-        const name = String(event.data?.toolName ?? '');
-        const rawResult = event.data?.result?.content ?? event.data?.result ?? '';
-        const text = typeof rawResult === 'string' ? rawResult : JSON.stringify(rawResult);
-        if (name && text) emit({ kind: 'tool_result', turnID, name, output: String(text).slice(0, 8192) });
-      } else if (event.type === 'session.error') {
-        const msg = event.data?.message ?? 'Copilot session error.';
-        activeTurnID = null;
-        turnSawEvent = false;
-        if (turnIdleResolve) { const r = turnIdleResolve; turnIdleResolve = null; r(); }
-        emit({ kind: 'error', turnID, message: String(msg) });
-      } else if (event.type === 'session.idle') {
-        if (!turnSawEvent) return;
-        activeTurnID = null;
-        turnSawEvent = false;
-        if (turnIdleResolve) { const r = turnIdleResolve; turnIdleResolve = null; r(); }
-        emit({ kind: 'done', turnID });
-      }
-    }
-
-    async function ensureSession(config) {
-      if (session) return;
-      const t0 = Date.now();
-      const paths = resolveCopilotRuntime(config.command);
-      const sdk = await import(paths.sdk);
-      client = createCopilotClient(sdk, paths, config.workdir);
-      await client.start();
-      const options = copilotSessionOptions(sdk, {
-        clientName: 'CantripVoice',
-        workingDirectory: config.workdir,
-        model: config.model || undefined,
-        reasoningEffort: config.effort || 'low',
-        streaming: true,
-        remoteSession: 'off',
-        mcpOAuthTokenStorage: 'persistent',
-        memory: { enabled: false },
-        enableMcpApps: false,
-        excludedTools: config.excludedTools ?? [],
-        disabledMcpServers: config.disabledMcpServers ?? [],
-        toolSearch: { enabled: false },
-        systemMessage: { mode: 'replace', content: String(config.systemPrompt ?? '') },
-        includeSubAgentStreamingEvents: false,
-        enableFileHooks: false,
-        onPermissionRequest: async request => {
-          if (isAllowedVoicePermission(request)) return { kind: 'approve-once' };
-          return {
-            kind: 'reject',
-            feedback: 'Cantrip Voice front-end is read-only. Delegate this action to main Copilot using [[DELEGATE: ...]].'
-          };
-        },
-        onEvent
-      });
-      session = await client.createSession(options);
-      // Wait briefly for the 4 fast MCP servers so the first tool call never races startup.
-      const deadline = Date.now() + 4000;
-      while (Date.now() < deadline && !stopping) {
-        try {
-          const servers = (await session.rpc?.mcp?.list?.())?.servers ?? [];
-          if (!servers.some(s => s.status === 'pending')) break;
-        } catch { break; }
-        await new Promise(r => setTimeout(r, 80));
-      }
-      emit({ kind: 'ready', ms: Date.now() - t0 });
-    }
-
-    async function handleCommand(cmd) {
-      if (stopping) return;
-      if (cmd.kind === 'warm') {
-        await ensureSession(cmd.config);
-      } else if (cmd.kind === 'turn') {
-        await pendingAbort;
-        await ensureSession(cmd.config);
-        activeTurnID = cmd.turnID;
-        turnSawEvent = false;
-        const done = new Promise(resolve => { turnIdleResolve = resolve; });
-        try {
-          await session.send({ prompt: String(cmd.prompt ?? ''), mode: 'enqueue' });
-          await done;
-        } catch (err) {
-          if (activeTurnID === cmd.turnID) {
-            activeTurnID = null;
-            turnSawEvent = false;
-            turnIdleResolve = null;
-            emit({ kind: 'error', turnID: cmd.turnID, message: errorText(err) });
-          }
-        }
-      } else if (cmd.kind === 'stop') {
-        stopping = true;
-        activeTurnID = null;
-        turnSawEvent = false;
-        if (turnIdleResolve) { const r = turnIdleResolve; turnIdleResolve = null; r(); }
-        try { await session?.abort?.(); } catch {}
-        try { await client?.stop?.(); } catch {}
-        process.exit(0);
-      }
-    }
-
-    const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
-    rl.on('line', line => {
-      if (!line.trim()) return;
-      let cmd;
-      try { cmd = JSON.parse(line); } catch { return; }
-      if (cmd.kind === 'abort') {
-        // Handle abort immediately (do NOT wait behind an in-flight turn in the command chain).
-        if (activeTurnID && (!cmd.turnID || activeTurnID === cmd.turnID)) {
-          const cancelledID = activeTurnID;
-          activeTurnID = null;
-          turnSawEvent = false;
-          if (turnIdleResolve) { const r = turnIdleResolve; turnIdleResolve = null; r(); }
-          emit({ kind: 'cancelled', turnID: cancelledID });
-          pendingAbort = Promise.resolve(session?.abort?.())
-            .catch(() => {})
-            .then(() => new Promise(r => setTimeout(r, 30)));
-        }
-        return;
-      }
-      commands = commands.then(() => handleCommand(cmd)).catch(err => {
-        emit({ kind: 'log', message: 'command error: ' + errorText(err) });
-        if (cmd.turnID) emit({ kind: 'error', turnID: cmd.turnID, message: errorText(err) });
-      });
-    });
-    rl.on('close', async () => {
-      stopping = true;
-      try { await client?.stop?.(); } catch {}
-      process.exit(0);
-    });
-    """#
 }

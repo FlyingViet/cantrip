@@ -10,10 +10,17 @@ extension CantripRemoteAPI {
         return try await request(path: path)
     }
 
-    func updateDuplexVoiceConfig(enabled: Bool?, workerURL: String?) async throws -> CantripDuplexVoiceStatus {
+    func updateDuplexVoiceConfig(
+        enabled: Bool?,
+        workerURL: String?,
+        brainModel: String? = nil,
+        brainEffort: String? = nil
+    ) async throws -> CantripDuplexVoiceStatus {
         var payload: [String: Any] = [:]
         if let enabled { payload["enabled"] = enabled }
         if let workerURL { payload["workerURL"] = workerURL }
+        if let brainModel { payload["brainModel"] = brainModel }
+        if let brainEffort { payload["brainEffort"] = brainEffort }
         let body = try JSONSerialization.data(withJSONObject: payload)
         return try await request(path: "/api/v1/voice/duplex/config", method: "POST", body: body)
     }
@@ -24,9 +31,19 @@ extension CantripRemoteModel {
         try await performHistoryRead { try await $0.duplexVoiceStatus(refresh: refresh) }
     }
 
-    func updateDuplexVoiceConfig(enabled: Bool?, workerURL: String?) async throws -> CantripDuplexVoiceStatus {
+    func updateDuplexVoiceConfig(
+        enabled: Bool?,
+        workerURL: String?,
+        brainModel: String? = nil,
+        brainEffort: String? = nil
+    ) async throws -> CantripDuplexVoiceStatus {
         try await performIndependentWrite {
-            try await $0.updateDuplexVoiceConfig(enabled: enabled, workerURL: workerURL)
+            try await $0.updateDuplexVoiceConfig(
+                enabled: enabled,
+                workerURL: workerURL,
+                brainModel: brainModel,
+                brainEffort: brainEffort
+            )
         }
     }
 }

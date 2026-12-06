@@ -212,6 +212,12 @@ struct CantripDuplexVoiceCapabilities: Codable, Equatable, Sendable {
     var toolDelegation: Bool = true
 }
 
+struct CantripDuplexBrainChoice: Codable, Equatable, Hashable, Identifiable, Sendable {
+    var id: String
+    var label: String
+    var detail: String? = nil
+}
+
 struct CantripDuplexVoiceStatus: Decodable, Equatable, Sendable {
     var enabled: Bool
     var configured: Bool
@@ -225,11 +231,17 @@ struct CantripDuplexVoiceStatus: Decodable, Equatable, Sendable {
     var reason: String?
     var activeSessions: Int
     var checkedAt: String?
+    var brainModel: String?
+    var brainEffort: String?
+    var resolvedBrain: String?
+    var brainChoices: [CantripDuplexBrainChoice]?
 
     init(enabled: Bool = false, configured: Bool = false, reachable: Bool = false,
          fallbackToOnDevice: Bool = true, workerURL: String? = nil, model: String? = nil,
          protocolVersion: Int = 1, capabilities: CantripDuplexVoiceCapabilities? = nil,
-         latencyMs: Int? = nil, reason: String? = nil, activeSessions: Int = 0, checkedAt: String? = nil) {
+         latencyMs: Int? = nil, reason: String? = nil, activeSessions: Int = 0, checkedAt: String? = nil,
+         brainModel: String? = nil, brainEffort: String? = nil, resolvedBrain: String? = nil,
+         brainChoices: [CantripDuplexBrainChoice]? = nil) {
         self.enabled = enabled
         self.configured = configured
         self.reachable = reachable
@@ -242,6 +254,10 @@ struct CantripDuplexVoiceStatus: Decodable, Equatable, Sendable {
         self.reason = reason
         self.activeSessions = activeSessions
         self.checkedAt = checkedAt
+        self.brainModel = brainModel
+        self.brainEffort = brainEffort
+        self.resolvedBrain = resolvedBrain
+        self.brainChoices = brainChoices
     }
 
     static let offline = CantripDuplexVoiceStatus(

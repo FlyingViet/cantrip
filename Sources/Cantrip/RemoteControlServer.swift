@@ -4001,14 +4001,21 @@ final class RemoteControlServer {
                 return
             }
             guard request.body.count <= 4_096, let body = request.json else {
-                sendError(400, "Send a JSON object with `enabled` and/or `workerURL`.", on: connection)
+                sendError(400, "Send a JSON object with `enabled`, `workerURL`, `brainModel`, and/or `brainEffort`.", on: connection)
                 return
             }
             let enabled = body["enabled"] as? Bool
             let workerURL = body["workerURL"] as? String
+            let brainModel = body["brainModel"] as? String
+            let brainEffort = body["brainEffort"] as? String
             Task { @MainActor in
                 do {
-                    let status = try await DuplexVoiceGateway.shared.updateConfiguration(enabled: enabled, workerURL: workerURL)
+                    let status = try await DuplexVoiceGateway.shared.updateConfiguration(
+                        enabled: enabled,
+                        workerURL: workerURL,
+                        brainModel: brainModel,
+                        brainEffort: brainEffort
+                    )
                     self.sendEncoded(on: connection) { try JSONEncoder().encode(status) }
                 } catch let error as DuplexVoiceURLPolicy.ValidationError {
                     self.sendError(422, error.message, on: connection)

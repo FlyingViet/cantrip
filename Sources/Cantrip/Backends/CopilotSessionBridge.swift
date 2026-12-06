@@ -15,6 +15,7 @@ enum CopilotSessionBridge {
     const subagentTools = ['task', 'read_agent', 'write_agent', 'list_agents'];
     const watcherCalls = new Map(), watcherAgents = new Map();
     let completedWatchers = [], watcherWakeScheduled = false, commands = Promise.resolve();
+    let pendingAbort = Promise.resolve();
     const emit = message => process.stdout.write(JSON.stringify(message) + '\n');
     const errorText = error => String(error?.message ?? error).slice(0, 2000);
     function detachedKind(args) {
@@ -287,12 +288,14 @@ enum CopilotSessionBridge {
           ? [...(config.allowSubagents === false ? subagentTools : []), ...(config.excludedTools ?? [])]
           : undefined,
         disabledMcpServers: config.disabledMcpServers?.length ? config.disabledMcpServers : undefined,
-        toolSearch: Number.isInteger(config.toolDeferThreshold)
+        toolSearch: config.toolSearchDisabled ? { enabled: false }
+          : Number.isInteger(config.toolDeferThreshold)
           ? { enabled: true, deferThreshold: config.toolDeferThreshold } : undefined,
         // Home chat compacts sooner than the CLI's 80% (CopilotBackend.homeCompactionThreshold).
         infiniteSessions: Number.isFinite(config.compactionThreshold)
           ? { enabled: true, backgroundCompactionThreshold: config.compactionThreshold } : undefined,
-        systemMessage: config.systemGuidance ? { mode: 'append', content: config.systemGuidance } : undefined,
+        systemMessage: config.systemPromptOverride ? { mode: 'replace', content: config.systemPromptOverride }
+          : config.systemGuidance ? { mode: 'append', content: config.systemGuidance } : undefined,
         includeSubAgentStreamingEvents: false,
         enableFileHooks: config.allowTools && !config.readOnly,
         onPermissionRequest: request => {
@@ -460,6 +463,7 @@ enum CopilotSessionBridge {
     }
     async function deliver(command) {
       if (command.kind === 'start') {
+        await pendingAbort;
         if (runID) throw new Error('A Copilot turn is already running.');
         runID = command.runID;
         idle = false;
@@ -615,6 +619,22 @@ enum CopilotSessionBridge {
       if (immediate.kind === 'appRequest') { void appRequest(immediate); return; }
       if (immediate.kind === 'cancelAgent') { void cancelAgent(immediate); return; }
       if (immediate.kind === 'activity') { void activity(immediate); return; }
+      if (immediate.kind === 'abortTurn') {
+        if (runID && (!immediate.runID || immediate.runID === runID)) {
+          const cancelledID = runID;
+          runID = undefined;
+          idle = true;
+          turnIdle = true;
+          for (const [id, pending] of inputs) {
+            if (pending.owner === cancelledID) answerInput({ id, runID: cancelledID, decision: 'cancel' });
+          }
+          emit({ kind: 'aborted', runID: cancelledID });
+          pendingAbort = Promise.resolve(session?.abort?.())
+            .catch(() => {})
+            .then(() => new Promise(r => setTimeout(r, 30)));
+        }
+        return;
+      }
       commands = commands.then(async () => {
         if (stopping) return;
         const command = JSON.parse(line);

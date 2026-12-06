@@ -395,6 +395,16 @@ final class AppSettings: ObservableObject {
     @Published var duplexVoiceWorkerURL: String {
         didSet { d.set(duplexVoiceWorkerURL, forKey: "duplexVoiceWorkerURL") }
     }
+    /// Cantrip model option for the Full-Duplex Voice brain: "" / "fast" / "standard" / "deep" /
+    /// "auto" / "<backend>" / "<backend>:<tier-or-model>" (e.g. "claude:fast", "antigravity:fast",
+    /// "codex:fast", "local"). Empty defaults to Cantrip's Fast tier on the active backend + backup chain.
+    @Published var duplexVoiceModel: String {
+        didSet { d.set(duplexVoiceModel, forKey: "duplexVoiceModel") }
+    }
+    /// Optional reasoning effort override for the Full-Duplex Voice brain ("" = tier/model default).
+    @Published var duplexVoiceEffort: String {
+        didSet { d.set(duplexVoiceEffort, forKey: "duplexVoiceEffort") }
+    }
     /// Child tabs one tab may run at once (`ChildTabCapacity`).
     @Published var childTabsPerParentLimit: Int {
         didSet {
@@ -953,6 +963,10 @@ final class AppSettings: ObservableObject {
             "openAIEndpointModel": openAIEndpointModel,
             "openAIEndpointEffort": openAIEndpointEffort,
             "openAIEndpointContextTier": openAIEndpointContextTier,
+            "duplexVoiceEnabled": duplexVoiceEnabled,
+            "duplexVoiceWorkerURL": duplexVoiceWorkerURL,
+            "duplexVoiceModel": duplexVoiceModel,
+            "duplexVoiceEffort": duplexVoiceEffort,
         ]
     }
 
@@ -1117,6 +1131,16 @@ final class AppSettings: ObservableObject {
         }
         str("openAIEndpointEffort") { self.openAIEndpointEffort = $0.trimmingCharacters(in: .whitespaces) }
         str("openAIEndpointContextTier") { self.openAIEndpointContextTier = $0.trimmingCharacters(in: .whitespaces) }
+        bool("duplexVoiceEnabled") { self.duplexVoiceEnabled = $0 }
+        str("duplexVoiceWorkerURL") { self.duplexVoiceWorkerURL = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let raw = dict["duplexVoiceModel"] as? String {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            if DuplexVoiceBrainPlanner.isValidModelSpec(trimmed) {
+                duplexVoiceModel = trimmed
+                applied.append("duplexVoiceModel")
+            }
+        }
+        str("duplexVoiceEffort") { self.duplexVoiceEffort = $0.trimmingCharacters(in: .whitespaces).lowercased() }
         int("remoteControlPort", 1...65535) { self.remoteControlPort = $0 }
         int("remoteLANPort", 0...65535) { self.remoteLANPort = $0 }
         if let opacity = dict["panelOpacity"] as? NSNumber, CFGetTypeID(opacity) != CFBooleanGetTypeID(),
@@ -1293,6 +1317,8 @@ final class AppSettings: ObservableObject {
         museDemo = d.bool(forKey: "museDemo")
         duplexVoiceEnabled = d.bool(forKey: "duplexVoiceEnabled")
         duplexVoiceWorkerURL = d.string(forKey: "duplexVoiceWorkerURL") ?? ""
+        duplexVoiceModel = d.string(forKey: "duplexVoiceModel") ?? ""
+        duplexVoiceEffort = d.string(forKey: "duplexVoiceEffort") ?? ""
         let storedPerParent = d.integer(forKey: "childTabsPerParentLimit")
         childTabsPerParentLimit = storedPerParent == 0
             ? ChildTabCapacity.defaultPerParent : min(max(storedPerParent, 1), ChildTabCapacity.maximumPerParent)

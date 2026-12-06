@@ -24,6 +24,10 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     private var storedChildPolicy: CopilotBackend.ChildPolicy?
     /// Cantrip Home's fixed protocol, sent once as the thread's developer instructions.
     var homeProtocol: String?
+    /// Replaces default developer instructions (used by Full-Duplex Voice).
+    var systemPromptOverride: String?
+    /// Set false for ephemeral voice sessions so UserDefaults isn't polluted.
+    var persistsSession = true
     /// Test seam: the app server to talk to (the default launches `codex app-server`).
     var makeServer: ((_ arguments: [String], _ environment: [String: String], _ workdir: String) throws -> CodexAppServer)?
 
@@ -36,7 +40,9 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     private var launchSignature: String?
     private var askpass: RemoteAskpass?
     private var threadID: String? {
-        didSet { UserDefaults.standard.set(threadID, forKey: persistKey) }
+        didSet {
+            if persistsSession { UserDefaults.standard.set(threadID, forKey: persistKey) }
+        }
     }
     private var threadFolderKey: String { persistKey + ".folder" }
     private var seenTurnsKey: String { persistKey + ".seenTurns" }
@@ -62,12 +68,13 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     private var workdir = NSHomeDirectory()
 
     init(persistKey: String = "codexSessionID", readOnly: Bool = false,
-         modelOverride: String? = nil, effortOverride: String? = nil) {
+         modelOverride: String? = nil, effortOverride: String? = nil, persistsSession: Bool = true) {
         self.persistKey = persistKey
         self.readOnly = readOnly
         self.modelOverride = modelOverride
         self.effortOverride = effortOverride
-        threadID = UserDefaults.standard.string(forKey: persistKey)
+        self.persistsSession = persistsSession
+        threadID = persistsSession ? UserDefaults.standard.string(forKey: persistKey) : nil
     }
 
     var model: String { (modelOverride ?? settings.codexModel).trimmingCharacters(in: .whitespaces) }
@@ -102,7 +109,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     /// The sandbox and approval policy Codex runs under for `access`.
     static func threadPolicy(_ access: Access) -> (sandbox: String, approval: String) {
         switch access {
-        case .readOnly, .guardrail(.answerOnly): return ("read-only", "untrusted")
+        case .readOnly, .guardrail(.answerOnly), .guardrail(.voiceFrontEnd): return ("read-only", "untrusted")
         case .full: return ("danger-full-access", "never")
         // Codex runs reads it knows are safe on its own and asks about everything else.
         case .policy: return ("danger-full-access", "untrusted")
@@ -123,6 +130,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     /// What the system message carries: reply visibility, images, simulators, Home's protocol and
     /// the rules Cantrip keeps for `workdir`.
     func developerInstructions(workdir: String) -> String {
+        if let systemPromptOverride, !systemPromptOverride.isEmpty { return systemPromptOverride }
         var parts = [RemoteGeneratedImages.agentGuidance(sessionFilesFolder: false), ReplyVisibility.guidance,
                      CardComposer.richCardGuidance(command: TabInsight.command)]
         if !readOnly {
@@ -256,8 +264,10 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             threadID = id
             loadedThread = id
         }
-        UserDefaults.standard.set(workdir, forKey: threadFolderKey)
-        UserDefaults.standard.removeObject(forKey: seenTurnsKey)
+        if persistsSession {
+            UserDefaults.standard.set(workdir, forKey: threadFolderKey)
+            UserDefaults.standard.removeObject(forKey: seenTurnsKey)
+        }
         return id
     }
     private var loadedThread: String?
@@ -440,7 +450,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         case "interrupted":
             finish(.done)
         default:
-            if let seen = pendingSeenTurns { UserDefaults.standard.set(seen, forKey: seenTurnsKey) }
+            if persistsSession, let seen = pendingSeenTurns { UserDefaults.standard.set(seen, forKey: seenTurnsKey) }
             pendingSeenTurns = nil
             finish(.done)
         }

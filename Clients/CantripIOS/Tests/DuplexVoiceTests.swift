@@ -283,4 +283,47 @@ final class DuplexVoiceTests: XCTestCase {
         XCTAssertTrue(telemetry.contains(#""type":"audio.telemetry""#))
         XCTAssertTrue(telemetry.contains(#""strategy":"sink+vpio""#))
     }
+
+    func testDuplexStatusDecodesCantripBrainModelOptionsAndLegacyPayloads() throws {
+        let modernJSON = Data("""
+        {
+          "enabled": true,
+          "configured": true,
+          "reachable": true,
+          "fallbackToOnDevice": false,
+          "workerURL": "https://studio.example.ts.net:8766",
+          "model": "Claude Code · haiku · low",
+          "protocolVersion": 1,
+          "activeSessions": 0,
+          "brainModel": "claude:fast",
+          "brainEffort": "low",
+          "resolvedBrain": "Claude Code · haiku · low",
+          "brainChoices": [
+            {"id": "", "label": "Fast tier (Cantrip default)", "detail": "Claude Code · haiku · low"},
+            {"id": "claude:fast", "label": "Claude Code · Fast", "detail": "haiku · low"},
+            {"id": "antigravity:fast", "label": "Antigravity · Fast", "detail": "Gemini 3.8 Flash (Medium)"}
+          ]
+        }
+        """.utf8)
+        let modern = try JSONDecoder().decode(CantripDuplexVoiceStatus.self, from: modernJSON)
+        XCTAssertEqual(modern.brainModel, "claude:fast")
+        XCTAssertEqual(modern.brainEffort, "low")
+        XCTAssertEqual(modern.resolvedBrain, "Claude Code · haiku · low")
+        XCTAssertEqual(modern.brainChoices?.count, 3)
+
+        // Older Mac host payload without brainModel/brainChoices still decodes cleanly.
+        let legacyJSON = Data("""
+        {
+          "enabled": true,
+          "configured": true,
+          "reachable": true,
+          "fallbackToOnDevice": false,
+          "protocolVersion": 1,
+          "activeSessions": 0
+        }
+        """.utf8)
+        let legacy = try JSONDecoder().decode(CantripDuplexVoiceStatus.self, from: legacyJSON)
+        XCTAssertNil(legacy.brainModel)
+        XCTAssertNil(legacy.brainChoices)
+    }
 }

@@ -13,7 +13,7 @@ enum AgentPolicyOutcome: Equatable {
 
     /// Allowed by one of the policy's allow rules (not just by "Act on my behalf").
     var explicitlyAllowed: Bool {
-        if case .allow(let by) = self { return by.hasPrefix("Cantrip policy (") }
+        if case .allow(let by) = self { return by.hasPrefix("Cantrip policy (") || by == "Cantrip Voice" }
         return false
     }
 }
@@ -38,6 +38,18 @@ enum AgentPolicyGate {
             return .deny(reason: reason, by: "Privacy Gate")
         }
         let document = policy ?? store.current()
+        // Full-Duplex Voice front-end: fast read-only MCPs and web lookup only; never asks interactively.
+        if guardrail == .voiceFrontEnd {
+            if let reason = DuplexVoiceToolPolicy.denial(for: request) {
+                Log.write("voice policy: denied \(request.kind.rawValue): \((request.server ?? request.command).prefix(160))")
+                return .deny(reason: reason, by: "Cantrip Voice")
+            }
+            if document.enabled {
+                let user = document.evaluate(request, context: context ?? .current(workdir: workdir))
+                if user.verdict == .deny { return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))") }
+            }
+            return .allow(by: "Cantrip Voice")
+        }
         // A question's temporary child only looks; nobody is there to approve anything.
         if guardrail == .answerOnly {
             if let reason = TabAskPolicy.denial(for: request) {
