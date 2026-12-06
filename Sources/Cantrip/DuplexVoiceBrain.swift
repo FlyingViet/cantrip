@@ -1133,6 +1133,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
 
     func abortCurrentTurn() {
         let (backend, callback) = stateLock.withLock { () -> ((any Backend)?, (@Sendable (DuplexVoiceBrainEvent) -> Void)?) in
+            let hadActiveTurn = (activeTurnToken != nil)
             let cb = activeTurnCallback
             activeTurnToken = nil
             activeTurnCallback = nil
@@ -1140,7 +1141,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             activeTurnUsageLimit = nil
             activeTurnSeenActivities.removeAll()
             activeTurnCompletedToolOutputs.removeAll()
-            return (activeBackend, cb)
+            return (hadActiveTurn ? activeBackend : nil, cb)
         }
         callback?(.cancelled)
         if let backend, !backend.interruptTurn() {

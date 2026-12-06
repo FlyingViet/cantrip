@@ -213,6 +213,11 @@ final class WatchDuplexController: ObservableObject {
     var reconnectBackoffSeconds: [TimeInterval] = [0.6, 1.5]
     /// Injectable extended-runtime keeper (uses real `WKExtendedRuntimeSession` on Watch hardware).
     var runtimeKeeper: (any WatchExtendedRuntimeKeeping)?
+    /// Injectable active-state check so `WKExtendedRuntimeSession` is only started/re-armed while
+    /// watchOS reports `.active` (prevents tight invalidation spin loops when dimmed/backgrounded).
+    var applicationIsActiveProvider: () -> Bool = { WKApplication.shared().applicationState == .active }
+    /// Minimum cooldown (seconds) between automatic `WKExtendedRuntimeSession` re-arms.
+    var runtimeSessionRearmCooldown: TimeInterval = 5.0
 
     private final class WatchAudioSendTransport {
         private static let maxBufferedControlTexts = 32
@@ -368,6 +373,8 @@ final class WatchDuplexController: ObservableObject {
     private var epoch: Int = 0
     private var workerControlsAssistantState = false
     private var bargeInSuppressUntil: Date?
+    private var needsRuntimeSessionRearm = false
+    private var lastRuntimeSessionStartAt: Date = .distantPast
     private var sessionID = UUID().uuidString
     private var onFallbackCallback: ((String) -> Void)?
     private(set) var reconnectCount: Int = 0
@@ -687,6 +694,12 @@ final class WatchDuplexController: ObservableObject {
         if skipAudioEngineForTests && keeper is WatchExtendedRuntimeKeeper {
             return
         }
+        guard applicationIsActiveProvider() else {
+            needsRuntimeSessionRearm = true
+            return
+        }
+        needsRuntimeSessionRearm = false
+        lastRuntimeSessionStartAt = Date()
         keeper.start(
             onStarted: { [weak self] expires in
                 guard let self, self.mode.isLive else { return }
@@ -718,8 +731,15 @@ final class WatchDuplexController: ObservableObject {
                         detail: detail
                     )
                 )
-                // Re-arm extended runtime session if duplex is still actively running.
-                self.startExtendedRuntimeSessionIfNeeded()
+                // Never spin-loop re-arming WKExtendedRuntimeSession while inactive or right after
+                // a failed start: watchOS requires `.active` state before `applicationWillResignActive`.
+                let requiresActiveError = detail.localizedCaseInsensitiveContains("must be active")
+                let cooledDown = Date().timeIntervalSince(self.lastRuntimeSessionStartAt) >= self.runtimeSessionRearmCooldown
+                if !requiresActiveError, cooledDown, self.applicationIsActiveProvider() {
+                    self.startExtendedRuntimeSessionIfNeeded()
+                } else {
+                    self.needsRuntimeSessionRearm = true
+                }
             }
         )
     }
@@ -760,8 +780,13 @@ final class WatchDuplexController: ObservableObject {
     }
 
     func resumeAudioIfInterrupted() {
-        guard mode.isLive, !skipAudioEngineForTests else { return }
-        audioEngine.resumeFromInterruptionIfNeeded()
+        guard mode.isLive else { return }
+        if !skipAudioEngineForTests {
+            audioEngine.resumeFromInterruptionIfNeeded()
+        }
+        if needsRuntimeSessionRearm || runtimeKeeper?.isActive == false {
+            startExtendedRuntimeSessionIfNeeded()
+        }
     }
 
     func toggleMute() {
@@ -809,6 +834,8 @@ final class WatchDuplexController: ObservableObject {
         routeDegraded = false
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
+        needsRuntimeSessionRearm = false
+        lastRuntimeSessionStartAt = .distantPast
         playbackIngress.reset()
         activeClient = nil
         level = 0

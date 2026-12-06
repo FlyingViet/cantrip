@@ -672,6 +672,9 @@ final class WatchDuplexVoiceTests: XCTestCase {
 
         let keeper = FakeRuntimeKeeper()
         let controller = WatchDuplexController(runtimeKeeper: keeper)
+        var appIsActive = true
+        controller.applicationIsActiveProvider = { appIsActive }
+        controller.runtimeSessionRearmCooldown = 0.0
         controller.skipAudioEngineForTests = true
         controller.keepaliveInterval = 0.04
         controller.statusFetcher = {
@@ -716,9 +719,19 @@ final class WatchDuplexVoiceTests: XCTestCase {
         let pings = sentControls.filter { $0.contains(#""type":"ping""#) }
         XCTAssertGreaterThanOrEqual(pings.count, 1, "Periodic keepalive pings must flow while duplex is live")
 
-        // Unexpected extended-runtime invalidation while live must automatically re-arm.
+        // Unexpected invalidation while inactive or with "must be active" must NOT spin-loop re-arm.
+        appIsActive = false
+        keeper.invalidatedHandler?("The app must be active and before applicationWillResignActive to start or schedule a WKExtendedRuntimeSession.")
+        XCTAssertEqual(keeper.startCount, 1, "Must NOT spin-loop re-arming WKExtendedRuntimeSession while inactive")
+
+        // Returning to active state cleanly re-arms WKExtendedRuntimeSession once.
+        appIsActive = true
+        controller.resumeAudioIfInterrupted()
+        XCTAssertEqual(keeper.startCount, 2, "Returning active must re-arm WKExtendedRuntimeSession")
+
+        // Invalidation while active (after cooldown) re-arms cleanly.
         keeper.invalidatedHandler?("expired")
-        XCTAssertEqual(keeper.startCount, 2, "Must re-arm WKExtendedRuntimeSession if invalidated while live")
+        XCTAssertEqual(keeper.startCount, 3, "Must re-arm WKExtendedRuntimeSession if invalidated while active")
 
         // Stopping duplex invalidates the extended runtime session cleanly.
         controller.stop()

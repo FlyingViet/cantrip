@@ -344,6 +344,88 @@ extension SessionTabTests {
                             "Home strictly isolated from Familiar chat and voice turns: \(seeds3[2].priorTurns)")
             try await ws3.send(.string(#"{"type":"session.stop","reason":"done"}"#))
         }
+
+        // Regression: calling abortCurrentTurn() on an idle CantripDuplexVoiceBrain (e.g. after
+        // warmUp or between Turn 1 and a follow-up turn) must NOT call backend.cancel() and tear
+        // down the warm multi-turn Copilot session.
+        do {
+            final class WarmSessionProbeBackend: Backend, @unchecked Sendable {
+                let sendCount = LockedBox(0)
+                let cancelCount = LockedBox(0)
+                let interruptCount = LockedBox(0)
+                let inFlight = LockedBox(false)
+
+                func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+                    sendCount.set(sendCount.get() + 1)
+                    inFlight.set(true)
+                    if request.prompt.contains("hang") { return }
+                    inFlight.set(false)
+                    onEvent(.textDelta("Reply."))
+                    onEvent(.done)
+                }
+
+                func interruptTurn() -> Bool {
+                    interruptCount.set(interruptCount.get() + 1)
+                    return inFlight.get()
+                }
+
+                func cancel() {
+                    cancelCount.set(cancelCount.get() + 1)
+                    inFlight.set(false)
+                }
+
+                func reset() { inFlight.set(false) }
+            }
+
+            let probe = WarmSessionProbeBackend()
+            let warmBrain = CantripDuplexVoiceBrain(
+                targets: [DuplexVoiceBrainTarget(
+                    backend: .copilot,
+                    model: "haiku-5.5",
+                    effort: "low",
+                    tier: .fast,
+                    displayLabel: "Copilot · haiku-5.5 · low",
+                    shortLabel: "Copilot · haiku-5.5"
+                )],
+                workdir: "/tmp",
+                delegationKind: "watch",
+                systemPrompt: "Test",
+                backendBuilder: { _, _, _ in probe }
+            )
+
+            // 1. Pre-warm, then idle abortCurrentTurn() before Turn 1 must NOT cancel the warm backend.
+            warmBrain.warmUp()
+            try await Task.sleep(for: .milliseconds(30))
+            warmBrain.abortCurrentTurn()
+            try duplexCheck(probe.cancelCount.get() == 0, "idle abortCurrentTurn() after warmUp must not cancel warm backend")
+
+            // 2. Complete Turn 1, then idle abortCurrentTurn() before Follow-up Turn 2 must NOT cancel.
+            let turn1Done = LockedBox(false)
+            warmBrain.respond(utterance: "Weather today?", epoch: 0) { event in
+                if event == .finished { turn1Done.set(true) }
+            }
+            let t1Deadline = Date().addingTimeInterval(1.0)
+            while !turn1Done.get() && Date() < t1Deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            try duplexCheck(turn1Done.get(), "Turn 1 completed")
+            warmBrain.abortCurrentTurn()
+            try duplexCheck(probe.cancelCount.get() == 0, "idle abortCurrentTurn() between Turn 1 and follow-up must not cancel live session")
+
+            // 3. Follow-up Turn 2 runs on the same warm backend with 0 cancels.
+            let turn2Done = LockedBox(false)
+            warmBrain.respond(utterance: "What about tomorrow?", epoch: 0) { event in
+                if event == .finished { turn2Done.set(true) }
+            }
+            let t2Deadline = Date().addingTimeInterval(1.0)
+            while !turn2Done.get() && Date() < t2Deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            try duplexCheck(turn2Done.get(), "Follow-up Turn 2 completed")
+            try duplexCheck(probe.sendCount.get() == 2 && probe.cancelCount.get() == 0, "follow-up reused warm backend without cancel")
+
+            warmBrain.stop()
+        }
     }
 
     @MainActor
