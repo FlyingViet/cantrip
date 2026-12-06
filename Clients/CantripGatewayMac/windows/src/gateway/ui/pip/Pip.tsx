@@ -2,7 +2,7 @@
 // TimelineView, pauses while hidden or scrolled away, and holds a still pose for reduced motion.
 import type { JSX } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { CELEBRATION_DURATION, drawMascot, isBusy, type MascotMood, type OutfitID } from "./mascot";
+import { CELEBRATION_DURATION, drawMascot, isBusy, spriteFrameForMood, type MascotMood, type OutfitID } from "./mascot";
 import { personalMascot } from "../../state/privateMascot";
 import {
   activeHostMascotSummary,
@@ -38,24 +38,6 @@ interface Live extends PipProps {
   hostSpriteBitmaps: Record<string, ImageBitmap> | null;
   /** `performance.now()` when the current celebration hop started. */
   celebrationStart: number | null;
-}
-
-function spriteFrameForMood(
-  mood: MascotMood,
-  time: number,
-  bitmaps: Record<string, ImageBitmap> | null,
-  fallback: ImageBitmap | null,
-): ImageBitmap | null {
-  if (!bitmaps) return fallback;
-  if (mood === "sleeping") return bitmaps.sleeping ?? bitmaps.idle ?? fallback;
-  if (mood === "listening") return bitmaps.listening ?? bitmaps.idle ?? fallback;
-  if (mood === "speaking") return bitmaps.speaking ?? bitmaps.idle ?? fallback;
-  if (mood === "thinking" || mood === "searching" || mood === "running" || mood === "editing") {
-    return bitmaps.thinking ?? bitmaps.idle ?? fallback;
-  }
-  const blinkPhase = ((time % 4.6) + 4.6) % 4.6;
-  if (blinkPhase > 4.35 && bitmaps.blink) return bitmaps.blink;
-  return bitmaps.idle ?? fallback;
 }
 
 /** Decorative: the caller labels the control that hosts Pip. */
@@ -124,7 +106,7 @@ export function Pip(props: PipProps): JSX.Element {
         reduceMotion: !motion && state.frameTime === undefined,
         celebration,
       };
-      const activeSprite = spriteFrameForMood(state.mood, time, state.hostSpriteBitmaps, state.hostSprite);
+      const activeSprite = spriteFrameForMood(state.mood, options.time, state.hostSpriteBitmaps, state.hostSprite);
       if (activeSprite && state.hostPack?.kind === "sprite") {
         const pal = state.hostPack.palette;
         ctx.save();

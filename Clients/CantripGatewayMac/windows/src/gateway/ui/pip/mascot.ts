@@ -54,6 +54,23 @@ export function isBusy(mood: MascotMood): boolean {
   return mood === "thinking" || mood === "searching" || mood === "working" || mood === "writing";
 }
 
+/** Selects the matching frame from a 6-state sprite pack for a mascot mood and frame time. */
+export function spriteFrameForMood<T>(
+  mood: MascotMood,
+  time: number,
+  frames: Record<string, T> | null,
+  fallback: T | null,
+): T | null {
+  if (!frames) return fallback;
+  if (mood === "sleeping") return frames.sleeping ?? frames.blink ?? frames.idle ?? fallback;
+  if (mood === "listening") return frames.listening ?? frames.idle ?? fallback;
+  if (mood === "speaking") return frames.speaking ?? frames.idle ?? fallback;
+  if (isBusy(mood)) return frames.thinking ?? frames.idle ?? fallback;
+  const blinkPhase = ((time % 4.6) + 4.6) % 4.6;
+  if (blinkPhase > 4.35 && frames.blink !== undefined) return frames.blink;
+  return frames.idle ?? fallback;
+}
+
 const MOOD_TITLES: Record<MascotMood, string> = {
   idle: "Resting",
   thinking: "Thinking",

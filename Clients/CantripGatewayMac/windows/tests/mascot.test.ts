@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_OUTFIT, MASCOT_NAME_KEY, MASCOT_NAME_MAX_LENGTH, MASCOT_OUTFIT_KEY, MOODS, OUTFITS, currentActivity, displayName,
-  isBusy, isLookup, isOutfitID, moodAccessibilityStatus, moodTitle, openness, outfitFor, resolveMood,
+  isBusy, isLookup, isOutfitID, moodAccessibilityStatus, moodTitle, openness, outfitFor, resolveMood, spriteFrameForMood,
   type MascotActivity, type TranscriptMessage,
 } from "../src/gateway/ui/pip/mascot";
 
@@ -130,3 +130,30 @@ describe("Pip outfits and name", () => {
     expect(displayName("👩‍👩‍👧".repeat(25))).toBe("👩‍👩‍👧".repeat(20));
   });
 });
+
+describe("Pip multi-state sprite selection", () => {
+  it("maps every mood and blink window to the matching 6-state frame", () => {
+    const mk = (tag: string) => ({ tag } as unknown as ImageBitmap);
+    const frames = {
+      idle: mk("idle"),
+      blink: mk("blink"),
+      listening: mk("listening"),
+      thinking: mk("thinking"),
+      speaking: mk("speaking"),
+      sleeping: mk("sleeping"),
+    };
+    const fallback = mk("fallback");
+
+    expect(spriteFrameForMood("idle", 1.0, frames, fallback)).toBe(frames.idle);
+    expect(spriteFrameForMood("idle", 4.5, frames, fallback)).toBe(frames.blink);
+    expect(spriteFrameForMood("listening", 4.5, frames, fallback)).toBe(frames.listening);
+    expect(spriteFrameForMood("speaking", 4.5, frames, fallback)).toBe(frames.speaking);
+    expect(spriteFrameForMood("sleeping", 1.0, frames, fallback)).toBe(frames.sleeping);
+    for (const busy of ["thinking", "searching", "working", "writing"] as const) {
+      expect(spriteFrameForMood(busy, 1.0, frames, fallback)).toBe(frames.thinking);
+    }
+    expect(spriteFrameForMood("sleeping", 1.0, { idle: frames.idle, blink: frames.blink }, fallback)).toBe(frames.blink);
+    expect(spriteFrameForMood("idle", 1.0, null, fallback)).toBe(fallback);
+  });
+});
+
