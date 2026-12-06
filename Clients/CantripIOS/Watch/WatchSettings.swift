@@ -20,6 +20,7 @@ enum WatchSettings {
     private static let mascotCatalogRevKey = "cantrip.watch.mascotCatalogRev"
     static let speakRepliesKey = "cantrip.watch.speakReplies"
     static let faceModeEnabledKey = "cantrip.watch.faceModeEnabled"
+    static let pendantAlwaysOnKey = "cantrip.watch.pendantAlwaysOnEnabled"
 
     private static var defaults: UserDefaults { .standard }
 
@@ -72,6 +73,13 @@ enum WatchSettings {
     static var faceModeEnabled: Bool {
         get { defaults.object(forKey: faceModeEnabledKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: faceModeEnabledKey) }
+    }
+
+    /// Keeps the active mascot (Luma / dynamic pack / plush outfit) full-screen and OLED-dimmed
+    /// while `isLuminanceReduced` is true — ideal when wearing Apple Watch off-wrist as a pendant.
+    static var pendantAlwaysOnEnabled: Bool {
+        get { defaults.object(forKey: pendantAlwaysOnKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: pendantAlwaysOnKey) }
     }
 
     static var cachedMascotProfile: CantripHostMascotProfile {

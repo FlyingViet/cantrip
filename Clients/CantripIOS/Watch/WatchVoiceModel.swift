@@ -82,13 +82,19 @@ final class WatchVoiceModel: ObservableObject {
     @Published var faceModeEnabled: Bool {
         didSet { WatchSettings.faceModeEnabled = faceModeEnabled }
     }
+    @Published var pendantAlwaysOnEnabled: Bool {
+        didSet { WatchSettings.pendantAlwaysOnEnabled = pendantAlwaysOnEnabled }
+    }
 
     var mascotName: String {
         CantripHostMascotProfile.sanitizeName(mascotProfile.name)
     }
 
-    var activeMascotSummary: CantripHostMascotSummary {
-        mascotCatalog.first(where: { $0.id == mascotProfile.activeMascotID }) ?? .lumaSummary
+    var activeMascotSummary: CantripHostMascotSummary? {
+        if let match = mascotCatalog.first(where: { $0.id == mascotProfile.activeMascotID }) {
+            return match
+        }
+        return mascotProfile.activeMascotID == "luma" ? .lumaSummary : nil
     }
 
     var hasPendingApproval: Bool {
@@ -184,6 +190,7 @@ final class WatchVoiceModel: ObservableObject {
         configuration = WatchSettings.configuration
         speakReplies = WatchSettings.speakReplies
         faceModeEnabled = WatchSettings.faceModeEnabled
+        pendantAlwaysOnEnabled = WatchSettings.pendantAlwaysOnEnabled
         restoreCachedMascotSprite()
         recorder.onLevel = { [weak self] level in self?.level = level }
         WatchLocationSharing.shared.onFixUpdated = { [weak self] location in
@@ -212,7 +219,7 @@ final class WatchVoiceModel: ObservableObject {
         do {
             let snapshot = try await client.fetchMascotCatalog()
             applyHostMascotCatalog(snapshot)
-            if force || activeMascotSummary.isSprite {
+            if force || activeMascotSummary?.isSprite == true {
                 await loadActiveMascotSpriteIfNeeded(client: client)
             }
         } catch {
@@ -256,8 +263,7 @@ final class WatchVoiceModel: ObservableObject {
     }
 
     private func loadActiveMascotSpriteIfNeeded(client: CantripWatchClient) async {
-        let summary = activeMascotSummary
-        guard summary.isSprite else {
+        guard let summary = activeMascotSummary, summary.isSprite else {
             activeMascotSprite = nil
             return
         }
@@ -851,6 +857,7 @@ final class WatchVoiceModel: ObservableObject {
     private func applyQAFixturesIfNeeded() {
         guard let qa = WatchQA.current else { return }
         if let face = qa.faceMode { faceModeEnabled = face }
+        if let pendant = qa.pendantAlwaysOn { pendantAlwaysOnEnabled = pendant }
         if let working = qa.workingTabCount { workingTabCount = working }
         if let total = qa.totalTabCount { totalTabCount = total }
         if let ready = qa.duplexReady { duplexReady = ready }
@@ -887,6 +894,7 @@ final class WatchVoiceModel: ObservableObject {
             isDuplexLive = true
             duplexReady = true
             duplexAECActive = true
+            duplexMuted = qa.duplexMuted
         }
         if let rawPhase = qa.phase {
             switch rawPhase {
@@ -916,6 +924,12 @@ final class WatchVoiceModel: ObservableObject {
 
     // MARK: App lifecycle
 
+    /// Live full-duplex voice relies on `UIBackgroundModes: [audio]` so conversations stay active
+    /// while the Watch dims off-wrist (e.g., worn as a pendant). Never tear down duplex on background.
+    static func shouldKeepDuplexAliveInBackground(isDuplexLive: Bool, isDuplexConnecting: Bool) -> Bool {
+        isDuplexLive || isDuplexConnecting
+    }
+
     func scenePhaseChanged(_ scenePhase: ScenePhase) {
         Self.log.debug("scene phase \(String(describing: scenePhase), privacy: .public), listen request \(WatchListenRequest.shared.pending)")
         switch scenePhase {
@@ -923,7 +937,12 @@ final class WatchVoiceModel: ObservableObject {
             isActive = false
             surfacePollTask?.cancel()
             surfacePollTask = nil
-            // Closing the app stops recording, speech, duplex stream and waiting; a pending turn resumes on return.
+            // Keep active full-duplex audio sessions alive while dimmed/off-wrist (pendant wear).
+            if Self.shouldKeepDuplexAliveInBackground(isDuplexLive: isDuplexLive, isDuplexConnecting: isDuplexConnecting) {
+                Self.log.info("Keeping active duplex voice session alive while backgrounded/dimmed")
+                return
+            }
+            // Closing the app while idle stops legacy recording/speech; a pending turn resumes on return.
             duplex.stop()
             isDuplexLive = false
             recorder.cancel()
@@ -932,6 +951,13 @@ final class WatchVoiceModel: ObservableObject {
             turnTask = nil
             turnGeneration += 1
             if pendingTurn == nil, phase == .listening || phase == .sending { phase = .ready }
+        case .inactive:
+            // Display dimmed into Always-On Display (isLuminanceReduced): keep active duplex audio
+            // and pending state intact; pause only non-essential background UI polling when idle.
+            if !Self.shouldKeepDuplexAliveInBackground(isDuplexLive: isDuplexLive, isDuplexConnecting: isDuplexConnecting) {
+                surfacePollTask?.cancel()
+                surfacePollTask = nil
+            }
         case .active:
             isActive = true
             configuration = WatchSettings.configuration

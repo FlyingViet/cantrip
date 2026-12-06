@@ -372,6 +372,8 @@ struct WatchMascotRenderer {
     let motion: Bool
     var isMuted: Bool = false
     var isDuplexLive: Bool = false
+    /// Pure `#000000` OLED backdrop mode for Pendant Always-On Display (zero stars/gradient fill).
+    var isAlwaysOnOLED: Bool = false
 
     private static let ink = Color(red: 0.15, green: 0.11, blue: 0.22)
 
@@ -385,13 +387,34 @@ struct WatchMascotRenderer {
     ]
 
     /// Full-bleed Watch canvas: fills the entire rectangular/rounded screen edge-to-edge with a
-    /// mood-reactive cosmic backdrop and full-scale animated Pip (no small circular crop or border).
+    /// mood-reactive cosmic backdrop (or pure `#000000` OLED in Always-On pendant mode) and
+    /// full-scale Pip (no small circular crop or border).
     func drawFullScreen(in context: inout GraphicsContext, size: CGSize) {
         let rect = CGRect(origin: .zero, size: size)
         let palette = outfit.palette
         let t = motion ? time : 1.0
         let energy = min(max(level, 0), 1)
         let auraColor: Color = isMuted ? Color(red: 0.92, green: 0.56, blue: 0.18) : mood.ringColor
+
+        if isAlwaysOnOLED {
+            // Pure #000000 OLED off-pixel background for burn-in safety & pendant battery life.
+            context.fill(Path(rect), with: .color(.black))
+            let isVoiceActive = !isMuted && (isDuplexLive || mood == .listening || mood == .speaking || mood == .thinking || mood == .waitingForApproval)
+            if isVoiceActive {
+                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.54)
+                let radius = min(size.width, size.height) * 0.44
+                context.stroke(
+                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
+                    with: .color(auraColor.opacity(0.28)),
+                    lineWidth: 2.0
+                )
+            }
+            let layout = WatchFullScreenMascotLayout(canvasSize: size)
+            var mascotContext = context
+            mascotContext.translateBy(x: layout.origin.x, y: layout.origin.y)
+            drawFigure(in: &mascotContext, s: layout.scale, fullScreen: true)
+            return
+        }
 
         // 1. Deep edge-to-edge backdrop (dark near top edge so watchOS system clock stays razor-sharp).
         context.fill(
@@ -846,6 +869,114 @@ struct WatchMascotRenderer {
 /// Minimal OLED Always-On Display wireframe Pip (`isLuminanceReduced`).
 /// Uses strictly thin muted lavender strokes on pure black with zero fills and zero animation
 /// to keep lit pixel area minimal and preserve Apple Watch Ultra battery life.
+/// Full-screen, OLED-friendly dimmed mascot renderer for Pendant Always-On Display
+/// (`isLuminanceReduced == true`). Uses zero high-frequency animation timers (`motion: false`),
+/// enforces a pure `#000000` background, and keeps Luma, any dynamic host mascot pack, or built-in
+/// plush outfit large, recognizable, and state-aware (calm idle vs. awake live voice).
+struct WatchPendantAlwaysOnMascotView: View {
+    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.luma.rawValue
+
+    let mood: WatchMascotMood
+    let isMuted: Bool
+    let isDuplexLive: Bool
+    let opacity: Double
+    let saturation: Double
+    var hostMascot: CantripHostMascotSummary? = nil
+    var hostSprite: CantripDecodedSpriteMascot? = nil
+
+    private var outfit: WatchMascotOutfit {
+        WatchMascotOutfit(rawValue: outfitRaw) ?? .luma
+    }
+
+    static func oledBlackPalette(from base: CantripHostMascotPalette) -> CantripHostMascotPalette {
+        CantripHostMascotPalette(
+            bgTop: "#000000",
+            bgBottom: "#000000",
+            primary: base.primary,
+            secondary: base.secondary,
+            accent: base.accent,
+            eye: base.eye,
+            cheek: base.cheek,
+            ink: base.ink
+        )
+    }
+
+    private var effectiveState: CantripDynamicMascotState {
+        if isMuted { return .idle }
+        return mood.dynamicState
+    }
+
+    private var staticVoiceLevel: Double {
+        guard !isMuted else { return 0 }
+        switch mood {
+        case .speaking: return 0.55
+        case .listening: return 0.42
+        case .thinking: return 0.25
+        default: return 0
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            Canvas { context, canvasSize in
+                if let hostSprite, hostMascot?.isSprite == true {
+                    CantripSpriteMascotRenderer(
+                        sprite: hostSprite,
+                        state: effectiveState,
+                        layout: .fullscreen,
+                        time: 1.0,
+                        audioLevel: staticVoiceLevel,
+                        motion: false,
+                        isAlwaysOn: false,
+                        dark: true
+                    ).draw(in: &context, size: canvasSize)
+                } else if let pack = hostMascot, pack.isDynamicVector {
+                    CantripDynamicMascotRenderer(
+                        spec: pack.vectorSpec ?? .luma,
+                        palette: Self.oledBlackPalette(from: pack.palette ?? .luma),
+                        state: effectiveState,
+                        layout: .fullscreen,
+                        time: 1.0,
+                        audioLevel: staticVoiceLevel,
+                        motion: false,
+                        isAlwaysOn: false
+                    ).draw(in: &context, size: canvasSize)
+                } else if outfit.isLuma {
+                    CantripDynamicMascotRenderer(
+                        spec: .luma,
+                        palette: Self.oledBlackPalette(from: .luma),
+                        state: effectiveState,
+                        layout: .fullscreen,
+                        time: 1.0,
+                        audioLevel: staticVoiceLevel,
+                        motion: false,
+                        isAlwaysOn: false
+                    ).draw(in: &context, size: canvasSize)
+                } else {
+                    WatchMascotRenderer(
+                        mood: isMuted ? .idle : mood,
+                        outfit: outfit,
+                        time: 1.0,
+                        level: staticVoiceLevel,
+                        motion: false,
+                        isMuted: isMuted,
+                        isDuplexLive: isDuplexLive,
+                        isAlwaysOnOLED: true
+                    ).drawFullScreen(in: &context, size: canvasSize)
+                }
+            }
+            .compositingGroup()
+            .saturation(saturation)
+            .opacity(opacity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
 struct WatchSleepyPipWireframeView: View {
     var size: CGFloat = 62
     var hostMascot: CantripHostMascotSummary? = nil

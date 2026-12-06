@@ -162,6 +162,174 @@ enum WatchFaceFormatter {
     }
 }
 
+/// Pure, unit-tested visual presentation model for Always-On Display (`isLuminanceReduced == true`).
+/// Keeps Luma or any host-synced mascot full-screen on pure `#000000` OLED in Pendant mode with
+/// reduced brightness/saturation, zero high-frequency animation, and clear idle vs. live-voice cues.
+struct WatchAlwaysOnAppearance: Equatable {
+    enum Style: Equatable {
+        case pendantFullScreen
+        case classicClock
+    }
+
+    enum VoiceStatus: Equatable {
+        case idle
+        case connecting
+        case listening
+        case thinking
+        case speaking
+        case muted
+        case approvalWaiting
+    }
+
+    let style: Style
+    let voiceStatus: VoiceStatus
+    let isLiveVoice: Bool
+    let mascotMood: WatchMascotMood
+    let mascotOpacity: Double
+    let mascotSaturation: Double
+    let badgeText: String?
+    let badgeAccent: Color
+    let bottomCaption: String
+    let showsLivePerimeterGlow: Bool
+    let usesPureBlackBackdrop: Bool
+    let allowsHighFrequencyAnimation: Bool
+
+    static func resolve(
+        pendantAlwaysOnEnabled: Bool,
+        mascotName: String,
+        isDuplexLive: Bool,
+        isDuplexConnecting: Bool,
+        duplexMuted: Bool,
+        phase: WatchVoiceModel.Phase,
+        hasPendingApproval: Bool,
+        workingTabCount: Int,
+        totalTabCount: Int,
+        duplexReady: Bool
+    ) -> Self {
+        let style: Style = pendantAlwaysOnEnabled ? .pendantFullScreen : .classicClock
+
+        let voiceStatus: VoiceStatus
+        if hasPendingApproval {
+            voiceStatus = .approvalWaiting
+        } else if isDuplexConnecting {
+            voiceStatus = .connecting
+        } else if isDuplexLive {
+            if duplexMuted {
+                voiceStatus = .muted
+            } else {
+                switch phase {
+                case .speaking: voiceStatus = .speaking
+                case .thinking, .sending: voiceStatus = .thinking
+                default: voiceStatus = .listening
+                }
+            }
+        } else {
+            switch phase {
+            case .listening: voiceStatus = .listening
+            case .sending, .thinking: voiceStatus = .thinking
+            case .speaking: voiceStatus = .speaking
+            default: voiceStatus = .idle
+            }
+        }
+
+        let isLiveVoice = [.connecting, .listening, .thinking, .speaking, .muted].contains(voiceStatus)
+
+        let mascotMood: WatchMascotMood
+        let opacity: Double
+        let saturation: Double
+        let badgeText: String?
+        let badgeAccent: Color
+        let bottomCaption: String
+        let showsGlow: Bool
+
+        switch voiceStatus {
+        case .approvalWaiting:
+            mascotMood = .waitingForApproval
+            opacity = 0.64
+            saturation = 0.85
+            badgeText = "APPROVAL"
+            badgeAccent = Color(red: 1.0, green: 0.68, blue: 0.24)
+            bottomCaption = "Approval waiting · Tap to review"
+            showsGlow = true
+
+        case .speaking:
+            mascotMood = .speaking
+            opacity = 0.68
+            saturation = 0.90
+            badgeText = "LIVE · SPEAKING"
+            badgeAccent = Color(red: 0.30, green: 0.88, blue: 0.82)
+            bottomCaption = "\(mascotName) speaking"
+            showsGlow = true
+
+        case .listening:
+            mascotMood = .listening
+            opacity = 0.66
+            saturation = 0.88
+            badgeText = "LIVE · LISTENING"
+            badgeAccent = Color(red: 0.28, green: 0.90, blue: 0.68)
+            bottomCaption = "Voice live · Tap to wake"
+            showsGlow = true
+
+        case .thinking:
+            mascotMood = .thinking
+            opacity = 0.64
+            saturation = 0.84
+            badgeText = "LIVE · THINKING"
+            badgeAccent = Color(red: 0.99, green: 0.78, blue: 0.32)
+            bottomCaption = "\(mascotName) thinking…"
+            showsGlow = true
+
+        case .connecting:
+            mascotMood = .thinking
+            opacity = 0.58
+            saturation = 0.78
+            badgeText = "CONNECTING"
+            badgeAccent = .cantripAccent
+            bottomCaption = "Connecting voice…"
+            showsGlow = true
+
+        case .muted:
+            mascotMood = .idle
+            opacity = 0.46
+            saturation = 0.55
+            badgeText = "LIVE · MUTED"
+            badgeAccent = Color(red: 0.96, green: 0.56, blue: 0.16)
+            bottomCaption = "Mic muted · Tap to unmute"
+            showsGlow = true
+
+        case .idle:
+            mascotMood = .idle
+            opacity = 0.52
+            saturation = 0.72
+            badgeText = nil
+            badgeAccent = Color(red: 0.36, green: 0.91, blue: 0.86)
+            if workingTabCount > 0 {
+                bottomCaption = "\(mascotName) · \(workingTabCount) \(workingTabCount == 1 ? "tab" : "tabs") working"
+            } else if duplexReady {
+                bottomCaption = "\(mascotName) · Ready"
+            } else {
+                bottomCaption = "\(mascotName) · Standby"
+            }
+            showsGlow = false
+        }
+
+        return WatchAlwaysOnAppearance(
+            style: style,
+            voiceStatus: voiceStatus,
+            isLiveVoice: isLiveVoice,
+            mascotMood: mascotMood,
+            mascotOpacity: opacity,
+            mascotSaturation: saturation,
+            badgeText: badgeText,
+            badgeAccent: badgeAccent,
+            bottomCaption: bottomCaption,
+            showsLivePerimeterGlow: showsGlow,
+            usesPureBlackBackdrop: true,
+            allowsHighFrequencyAnimation: false
+        )
+    }
+}
+
 // MARK: - Root Full-Screen Watch Face Container
 
 struct WatchFaceModeContainerView: View {
@@ -854,86 +1022,206 @@ struct WatchActiveFaceView: View {
     }
 }
 
-// MARK: - State 4: Wrist Down — True OLED Always-On Display
+// MARK: - State 4: Dimmed Always-On Display (Pendant Full-Screen OLED + Classic Clock Fallback)
 
 struct WatchAlwaysOnFaceView: View {
     @ObservedObject var model: WatchVoiceModel
     let fixedDate: Date?
 
+    private var appearance: WatchAlwaysOnAppearance {
+        WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: model.pendantAlwaysOnEnabled,
+            mascotName: model.mascotName,
+            isDuplexLive: model.isDuplexLive,
+            isDuplexConnecting: model.isDuplexConnecting,
+            duplexMuted: model.duplexMuted,
+            phase: model.phase,
+            hasPendingApproval: model.hasPendingApproval,
+            workingTabCount: model.workingTabCount,
+            totalTabCount: model.totalTabCount,
+            duplexReady: model.duplexReady
+        )
+    }
+
     var body: some View {
+        let current = appearance
+        TimelineView(.everyMinute) { timeline in
+            let now = fixedDate ?? timeline.date
+            if current.style == .pendantFullScreen {
+                pendantBody(appearance: current)
+            } else {
+                classicClockBody(now: now)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(
+            current.isLiveVoice
+                ? "\(model.mascotName) Always-On, \(current.bottomCaption)"
+                : "\(model.mascotName) Always-On Display"
+        )
+    }
+
+    /// Full-screen OLED pendant view: keeps Luma or any active host mascot large and recognizable
+    /// on pure `#000000` with dimmed brightness/saturation, zero high-frequency animation, and clear
+    /// live voice vs. idle visual indicators.
+    private func pendantBody(appearance: WatchAlwaysOnAppearance) -> some View {
+        GeometryReader { geo in
+            let metrics = WatchCornerButtonMetrics(screenSize: geo.size)
+            ZStack {
+                Color.black.ignoresSafeArea()
+
+                WatchPendantAlwaysOnMascotView(
+                    mood: appearance.mascotMood,
+                    isMuted: appearance.voiceStatus == .muted,
+                    isDuplexLive: appearance.isLiveVoice,
+                    opacity: appearance.mascotOpacity,
+                    saturation: appearance.mascotSaturation,
+                    hostMascot: model.activeMascotSummary,
+                    hostSprite: model.activeMascotSprite
+                )
+                .frame(width: geo.size.width, height: geo.size.height)
+
+                if appearance.showsLivePerimeterGlow {
+                    RoundedRectangle(cornerRadius: metrics.estimatedCornerRadius, style: .continuous)
+                        .strokeBorder(appearance.badgeAccent.opacity(0.38), lineWidth: 2.0)
+                        .padding(2)
+                        .allowsHitTesting(false)
+                }
+
+                VStack(spacing: 0) {
+                    if let badgeText = appearance.badgeText {
+                        HStack {
+                            HStack(spacing: 5) {
+                                Circle()
+                                    .fill(appearance.badgeAccent.opacity(0.88))
+                                    .frame(width: 6, height: 6)
+                                Text(badgeText)
+                                    .font(.system(size: 9.0, weight: .bold, design: .rounded))
+                                    .tracking(0.35)
+                                    .foregroundStyle(.white.opacity(0.80))
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3.5)
+                            .background(Color.black.opacity(0.72), in: Capsule())
+                            .overlay(
+                                Capsule().strokeBorder(appearance.badgeAccent.opacity(0.45), lineWidth: 0.8)
+                            )
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, metrics.topStatusInset)
+                        .padding(.leading, metrics.horizontalInset + 3)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(
+                                appearance.showsLivePerimeterGlow
+                                    ? appearance.badgeAccent.opacity(0.82)
+                                    : Color.white.opacity(0.36)
+                            )
+                            .frame(width: 5, height: 5)
+                        Text(appearance.bottomCaption)
+                            .font(.system(size: 10.0, weight: .medium, design: .rounded))
+                            .foregroundStyle(
+                                appearance.showsLivePerimeterGlow
+                                    ? Color.white.opacity(0.74)
+                                    : Color.white.opacity(0.52)
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                    }
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 3.5)
+                    .background(Color.black.opacity(0.72), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(
+                            appearance.showsLivePerimeterGlow
+                                ? appearance.badgeAccent.opacity(0.30)
+                                : Color.white.opacity(0.14),
+                            lineWidth: 0.6
+                        )
+                    )
+                    .padding(.bottom, max(8, metrics.bottomInset * 0.7))
+                }
+                .frame(width: geo.size.width, height: geo.size.height)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    /// Classic compact clock + dimmed wireframe Always-On view (used when Pendant Always-On is off).
+    private func classicClockBody(now: Date) -> some View {
         GeometryReader { geo in
             let height = geo.size.height
             let clockFontSize = min(46, max(34, height * 0.20))
             let pipSize = min(92, max(66, height * 0.36))
+            let parts = WatchFaceFormatter.clockComponents(now)
+            let statusLine = WatchFaceFormatter.alwaysOnStatusLine(
+                hasPendingApproval: model.hasPendingApproval,
+                isDuplexLive: model.isDuplexLive,
+                workingTabCount: model.workingTabCount,
+                totalTabCount: model.totalTabCount,
+                duplexReady: model.duplexReady
+            )
 
             ZStack {
                 Color.black.ignoresSafeArea()
 
-                TimelineView(.everyMinute) { timeline in
-                    let now = fixedDate ?? timeline.date
-                    let parts = WatchFaceFormatter.clockComponents(now)
-                    let statusLine = WatchFaceFormatter.alwaysOnStatusLine(
-                        hasPendingApproval: model.hasPendingApproval,
-                        isDuplexLive: model.isDuplexLive,
-                        workingTabCount: model.workingTabCount,
-                        totalTabCount: model.totalTabCount,
-                        duplexReady: model.duplexReady
-                    )
+                VStack(spacing: 0) {
+                    Text(WatchFaceFormatter.dateLabel(now, dotSeparator: true))
+                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                        .tracking(1.1)
+                        .foregroundStyle(Color.white.opacity(0.44))
+                        .padding(.top, 6)
 
-                    VStack(spacing: 0) {
-                        Text(WatchFaceFormatter.dateLabel(now, dotSeparator: true))
-                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                            .tracking(1.1)
-                            .foregroundStyle(Color.white.opacity(0.44))
-                            .padding(.top, 6)
-
-                        HStack(spacing: 1) {
-                            Text(parts.hour)
-                            Text(":")
-                                .foregroundStyle(Color.white.opacity(0.38))
-                            Text(parts.minute)
-                        }
-                        .font(.system(size: clockFontSize, weight: .ultraLight, design: .rounded).monospacedDigit())
-                        .foregroundStyle(Color.white.opacity(0.72))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.75)
-                        .padding(.top, 1)
-
-                        Spacer(minLength: 2)
-
-                        WatchSleepyPipWireframeView(
-                            size: pipSize,
-                            hostMascot: model.activeMascotSummary,
-                            hostSprite: model.activeMascotSprite
-                        )
-                        .frame(width: pipSize, height: pipSize)
-
-                        Spacer(minLength: 4)
-
-                        VStack(spacing: 2.5) {
-                            Text(statusLine)
-                                .font(.system(size: 10.5, weight: .regular, design: .rounded))
-                                .foregroundStyle(
-                                    model.hasPendingApproval
-                                        ? Color.orange.opacity(0.76)
-                                        : Color.white.opacity(0.50)
-                                )
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                            Text("✦ Tap or raise to wake \(model.mascotName)")
-                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(Color(red: 0.84, green: 0.68, blue: 0.34).opacity(0.74))
-                                .lineLimit(1)
-                        }
-                        .padding(.bottom, 10)
+                    HStack(spacing: 1) {
+                        Text(parts.hour)
+                        Text(":")
+                            .foregroundStyle(Color.white.opacity(0.38))
+                        Text(parts.minute)
                     }
-                    .padding(.horizontal, 10)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .font(.system(size: clockFontSize, weight: .ultraLight, design: .rounded).monospacedDigit())
+                    .foregroundStyle(Color.white.opacity(0.72))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .padding(.top, 1)
+
+                    Spacer(minLength: 2)
+
+                    WatchSleepyPipWireframeView(
+                        size: pipSize,
+                        hostMascot: model.activeMascotSummary,
+                        hostSprite: model.activeMascotSprite
+                    )
+                    .frame(width: pipSize, height: pipSize)
+
+                    Spacer(minLength: 4)
+
+                    VStack(spacing: 2.5) {
+                        Text(statusLine)
+                            .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                            .foregroundStyle(
+                                model.hasPendingApproval
+                                    ? Color.orange.opacity(0.76)
+                                    : Color.white.opacity(0.50)
+                            )
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                        Text("✦ Tap or raise to wake \(model.mascotName)")
+                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                            .foregroundStyle(Color(red: 0.84, green: 0.68, blue: 0.34).opacity(0.74))
+                            .lineLimit(1)
+                    }
+                    .padding(.bottom, 10)
                 }
+                .padding(.horizontal, 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Cantrip Always-On Display")
     }
 }
 

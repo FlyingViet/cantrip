@@ -1098,6 +1098,146 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
             "Approval waiting"
         )
     }
+
+    func testPendantAlwaysOnAppearanceDistinguishesIdleLiveVoiceAndApprovalOnPureOLED() {
+        // 1. Pendant idle: full-screen calm awake mascot on pure #000000 OLED, zero high-freq animation, no top badge clutter
+        let idle = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: true, mascotName: "Luma",
+            isDuplexLive: false, isDuplexConnecting: false, duplexMuted: false,
+            phase: .ready, hasPendingApproval: false,
+            workingTabCount: 0, totalTabCount: 3, duplexReady: true
+        )
+        XCTAssertEqual(idle.style, .pendantFullScreen)
+        XCTAssertEqual(idle.voiceStatus, .idle)
+        XCTAssertFalse(idle.isLiveVoice)
+        XCTAssertEqual(idle.mascotMood, .idle)
+        XCTAssertNil(idle.badgeText)
+        XCTAssertFalse(idle.showsLivePerimeterGlow)
+        XCTAssertTrue(idle.usesPureBlackBackdrop)
+        XCTAssertFalse(idle.allowsHighFrequencyAnimation)
+        XCTAssertEqual(idle.bottomCaption, "Luma · Ready")
+        XCTAssertLessThan(idle.mascotOpacity, 0.60)
+        XCTAssertLessThan(idle.mascotSaturation, 0.80)
+
+        // Idle with working tabs shows count cleanly
+        let idleWorking = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: true, mascotName: "Perry",
+            isDuplexLive: false, isDuplexConnecting: false, duplexMuted: false,
+            phase: .ready, hasPendingApproval: false,
+            workingTabCount: 2, totalTabCount: 4, duplexReady: true
+        )
+        XCTAssertEqual(idleWorking.bottomCaption, "Perry · 2 tabs working")
+
+        // 2. Live duplex listening: awake, higher OLED visibility than idle, clear LIVE · LISTENING pill & glow
+        let listening = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: true, mascotName: "Luma",
+            isDuplexLive: true, isDuplexConnecting: false, duplexMuted: false,
+            phase: .listening, hasPendingApproval: false,
+            workingTabCount: 0, totalTabCount: 3, duplexReady: true
+        )
+        XCTAssertEqual(listening.voiceStatus, .listening)
+        XCTAssertTrue(listening.isLiveVoice)
+        XCTAssertEqual(listening.mascotMood, .listening)
+        XCTAssertEqual(listening.badgeText, "LIVE · LISTENING")
+        XCTAssertTrue(listening.showsLivePerimeterGlow)
+        XCTAssertGreaterThan(listening.mascotOpacity, idle.mascotOpacity)
+        XCTAssertFalse(listening.allowsHighFrequencyAnimation)
+
+        // 3. Live duplex speaking: happy awake speaking pose & LIVE · SPEAKING badge
+        let speaking = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: true, mascotName: "Luma",
+            isDuplexLive: true, isDuplexConnecting: false, duplexMuted: false,
+            phase: .speaking, hasPendingApproval: false,
+            workingTabCount: 0, totalTabCount: 3, duplexReady: true
+        )
+        XCTAssertEqual(speaking.voiceStatus, .speaking)
+        XCTAssertEqual(speaking.mascotMood, .speaking)
+        XCTAssertEqual(speaking.badgeText, "LIVE · SPEAKING")
+        XCTAssertEqual(speaking.bottomCaption, "Luma speaking")
+
+        // 4. Live duplex muted: dimmed lower-saturation cue & LIVE · MUTED pill
+        let muted = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: true, mascotName: "Luma",
+            isDuplexLive: true, isDuplexConnecting: false, duplexMuted: true,
+            phase: .listening, hasPendingApproval: false,
+            workingTabCount: 0, totalTabCount: 3, duplexReady: true
+        )
+        XCTAssertEqual(muted.voiceStatus, .muted)
+        XCTAssertTrue(muted.isLiveVoice)
+        XCTAssertEqual(muted.mascotMood, .idle)
+        XCTAssertEqual(muted.badgeText, "LIVE · MUTED")
+        XCTAssertLessThan(muted.mascotOpacity, listening.mascotOpacity)
+
+        // 5. Pending approval overrides voice badge with high-visibility APPROVAL cue
+        let approval = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: true, mascotName: "Luma",
+            isDuplexLive: true, isDuplexConnecting: false, duplexMuted: false,
+            phase: .listening, hasPendingApproval: true,
+            workingTabCount: 1, totalTabCount: 3, duplexReady: true
+        )
+        XCTAssertEqual(approval.voiceStatus, .approvalWaiting)
+        XCTAssertEqual(approval.mascotMood, .waitingForApproval)
+        XCTAssertEqual(approval.badgeText, "APPROVAL")
+        XCTAssertTrue(approval.showsLivePerimeterGlow)
+
+        // 6. Disabling Pendant Always-On restores classic clock+wireframe style
+        let classic = WatchAlwaysOnAppearance.resolve(
+            pendantAlwaysOnEnabled: false, mascotName: "Luma",
+            isDuplexLive: false, isDuplexConnecting: false, duplexMuted: false,
+            phase: .ready, hasPendingApproval: false,
+            workingTabCount: 0, totalTabCount: 0, duplexReady: true
+        )
+        XCTAssertEqual(classic.style, .classicClock)
+
+        // 7. OLED palette override zeroes both background stops to #000000 while preserving mascot colors
+        let customPalette = CantripHostMascotPalette(
+            bgTop: "#33141E", bgBottom: "#120810", primary: "#FFF1E6",
+            secondary: "#E85D3F", accent: "#FFB703", eye: "#7BF1A8",
+            cheek: "#FF6B6B", ink: "#240B14"
+        )
+        let oledPalette = WatchPendantAlwaysOnMascotView.oledBlackPalette(from: customPalette)
+        XCTAssertEqual(oledPalette.bgTop, "#000000")
+        XCTAssertEqual(oledPalette.bgBottom, "#000000")
+        XCTAssertEqual(oledPalette.primary, customPalette.primary)
+        XCTAssertEqual(oledPalette.accent, customPalette.accent)
+        XCTAssertEqual(oledPalette.eye, customPalette.eye)
+    }
+
+    @MainActor
+    func testPendantSettingDefaultAndBackgroundDuplexAudioPreservation() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: WatchSettings.pendantAlwaysOnKey)
+        defer {
+            if let saved { defaults.set(saved, forKey: WatchSettings.pendantAlwaysOnKey) }
+            else { defaults.removeObject(forKey: WatchSettings.pendantAlwaysOnKey) }
+        }
+        defaults.removeObject(forKey: WatchSettings.pendantAlwaysOnKey)
+        XCTAssertTrue(WatchSettings.pendantAlwaysOnEnabled, "Pendant Always-On should default to enabled")
+        WatchSettings.pendantAlwaysOnEnabled = false
+        XCTAssertFalse(WatchSettings.pendantAlwaysOnEnabled)
+        WatchSettings.pendantAlwaysOnEnabled = true
+        XCTAssertTrue(WatchSettings.pendantAlwaysOnEnabled)
+
+        XCTAssertTrue(WatchVoiceModel.shouldKeepDuplexAliveInBackground(isDuplexLive: true, isDuplexConnecting: false))
+        XCTAssertTrue(WatchVoiceModel.shouldKeepDuplexAliveInBackground(isDuplexLive: false, isDuplexConnecting: true))
+        XCTAssertFalse(WatchVoiceModel.shouldKeepDuplexAliveInBackground(isDuplexLive: false, isDuplexConnecting: false))
+
+        // Selecting a built-in plush outfit (e.g. dinoHoodie) must NOT fall back to Luma dynamic vector summary
+        let savedProfile = WatchSettings.cachedMascotProfile
+        let savedCatalog = WatchSettings.cachedMascotCatalog
+        let savedOutfit = UserDefaults.standard.string(forKey: WatchMascotOutfit.storageKey)
+        defer {
+            WatchSettings.cachedMascotProfile = savedProfile
+            WatchSettings.cachedMascotCatalog = savedCatalog
+            if let savedOutfit { UserDefaults.standard.set(savedOutfit, forKey: WatchMascotOutfit.storageKey) }
+            else { UserDefaults.standard.removeObject(forKey: WatchMascotOutfit.storageKey) }
+        }
+        WatchSettings.cachedMascotCatalog = [.lumaSummary]
+        WatchSettings.cachedMascotProfile = CantripHostMascotProfile(name: "Perry", activeMascotID: "dinoHoodie", updatedAt: 1, revision: "r1")
+        let model = WatchVoiceModel()
+        XCTAssertNil(model.activeMascotSummary, "Built-in plush outfit must not be overridden by .lumaSummary fallback")
+        XCTAssertEqual(model.mascotName, "Perry")
+    }
 }
 
 final class WatchDuplexAudioEngineTests: XCTestCase {

@@ -135,10 +135,14 @@ struct WatchSettingsView: View {
             Section {
                 Toggle("Watch Face Mode", isOn: $model.faceModeEnabled)
                     .tint(.cantripAccent)
+                Toggle("Pendant Always-On", isOn: $model.pendantAlwaysOnEnabled)
+                    .tint(.cantripAccent)
+                    .disabled(!model.faceModeEnabled)
+                    .accessibilityIdentifier("watch.settings.pendantAlwaysOn")
                 Toggle("Speak fallback replies", isOn: $model.speakReplies)
                     .tint(.cantripAccent)
             } footer: {
-                Text("To keep \(model.mascotName) frontmost up to 1 hr: Settings › General › Return to Clock › Cantrip › Custom › After 1 hour.")
+                Text("Pendant Always-On keeps \(model.mascotName) full-screen on pure black OLED with live voice status when dimmed. For pendant wear: Wrist Detection off, Wake Duration 70s, Always On › Show Apps, and Return to Clock › Cantrip › After 1 hour.")
             }
             Section {
                 Toggle("Share location", isOn: $shareLocation)

@@ -29,11 +29,13 @@ struct WatchQA {
     let duplexReady: Bool?
     let fallbackReason: String?
     let faceMode: Bool?
+    let pendantAlwaysOn: Bool?
     let fixedDate: Date?
     let dockHint: String?
     let mascotName: String?
     let activeMascotID: String?
     let mascotPack: CantripHostMascotSummary?
+    let duplexMuted: Bool
 
     static let current: WatchQA? = parse(ProcessInfo.processInfo.environment["CANTRIP_WATCH_QA"])
 
@@ -84,11 +86,13 @@ struct WatchQA {
             duplexReady: json["duplexReady"] as? Bool,
             fallbackReason: json["fallbackReason"] as? String,
             faceMode: json["faceMode"] as? Bool,
+            pendantAlwaysOn: json["pendantAlwaysOn"] as? Bool,
             fixedDate: fixedEpoch.map { Date(timeIntervalSince1970: $0) },
             dockHint: json["dockHint"] as? String,
             mascotName: json["mascotName"] as? String,
             activeMascotID: json["activeMascotID"] as? String,
-            mascotPack: decodedPack
+            mascotPack: decodedPack,
+            duplexMuted: json["duplexMuted"] as? Bool ?? false
         )
     }
 
