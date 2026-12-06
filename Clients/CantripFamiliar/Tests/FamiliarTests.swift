@@ -166,11 +166,11 @@ final class FamiliarTests: XCTestCase {
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedLandscape, horizontalSizeClass: .regular, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 951))
 
-        // Unfolded Duo upright: horizontal top bar active, keeps native top iOS status bar (no side column to hide),
-        // no right app rail -> full 669 pt width (669 - 248 = 421 >= 400).
+        // Unfolded Duo upright: horizontal top bar active, hides system top-right status cluster so
+        // time + battery + actions sit inline on ONE row clear of the top-right inner camera.
         let unfoldedUpright = ChatDisplayTraits(hasVerticalBar: false, isLandscape: false, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true)
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: unfoldedUpright, hingeStatus: .open, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: unfoldedUpright, hingeStatus: .open, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: unfoldedUpright, hingeStatus: .open, isPad: false))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesSidebarNavigation(traits: unfoldedUpright, horizontalSizeClass: .compact, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 669))
         XCTAssertTrue(FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: 605))
@@ -184,27 +184,73 @@ final class FamiliarTests: XCTestCase {
         )
         XCTAssertTrue(coldUpright.isUnfoldedDuo)
         XCTAssertTrue(FamiliarDuoLayoutMetrics.usesTopHorizontalBar(traits: coldUpright, hingeStatus: .unknown, isPad: false))
-        XCTAssertFalse(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: coldUpright, hingeStatus: .unknown, isPad: false))
+        XCTAssertTrue(FamiliarDuoLayoutMetrics.hidesSystemSideColumn(traits: coldUpright, hingeStatus: .unknown, isPad: false))
         XCTAssertFalse(FamiliarDuoLayoutMetrics.showsBottomTabBar(traits: coldUpright, hingeStatus: .unknown, horizontalSizeClass: .compact, isPad: false))
 
-        // Status strip geometry: folded portrait avoids top-right camera cutout without adding height;
-        // unfolded landscape places a 24 pt strip cleanly across the top.
-        let camera = CGRect(x: 400, y: 29, width: 37, height: 37)
-        let foldedStrip = FamiliarDuoLayoutMetrics.statusStripRect(
+        // Unified inline top bar geometry:
+        // 1. Folded portrait places the single row inline inside safe.top (0 extra vertical chrome)
+        //    and clamps maxX left of the top-right camera cutout.
+        let foldedCamera = CGRect(x: 400, y: 29, width: 37, height: 37)
+        let foldedBar = FamiliarDuoLayoutMetrics.topBarLayout(
             screen: CGSize(width: 466, height: 678),
             safe: EdgeInsets(top: 82, leading: 0, bottom: 20, trailing: 0),
-            occlusions: [camera]
+            occlusions: [foldedCamera],
+            isLandscape: false
         )
-        XCTAssertEqual(foldedStrip.addsTopHeight, 0)
-        XCTAssertLessThan(foldedStrip.rect.maxX, camera.minX)
+        XCTAssertEqual(foldedBar.contentTopPadding, 0)
+        XCTAssertEqual(foldedBar.headerBackgroundHeight, 82)
+        XCTAssertLessThan(foldedBar.barRect.maxX, foldedCamera.minX)
+        XCTAssertLessThan(foldedBar.spaceStatusRect.maxX, foldedCamera.minX)
+        XCTAssertEqual(foldedBar.spaceStatusTopPadding, 0)
 
-        let landscapeStrip = FamiliarDuoLayoutMetrics.statusStripRect(
-            screen: CGSize(width: 951, height: 669),
-            safe: EdgeInsets(top: 0, leading: 0, bottom: 20, trailing: 0),
-            occlusions: []
+        // 2. Fallback clears the top-right camera across folded portrait, unfolded upright, AND
+        //    unfolded landscape even when occlusions aren't reported while status bar is hidden.
+        let fallbackFoldedBar = FamiliarDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 466, height: 678),
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 20, trailing: 0),
+            occlusions: [],
+            isLandscape: false
         )
-        XCTAssertEqual(landscapeStrip.addsTopHeight, FamiliarDuoLayoutMetrics.statusStripHeight)
-        XCTAssertEqual(landscapeStrip.rect.width, 951)
+        XCTAssertLessThanOrEqual(
+            fallbackFoldedBar.barRect.maxX,
+            466 - FamiliarDuoLayoutMetrics.topRightCameraFallbackInset
+        )
+
+        let unfoldedUprightBar = FamiliarDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 669, height: 951),
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0),
+            occlusions: [],
+            isLandscape: false
+        )
+        XCTAssertGreaterThanOrEqual(unfoldedUprightBar.barRect.minY, FamiliarDuoLayoutMetrics.compactTopOffset)
+        XCTAssertLessThanOrEqual(
+            unfoldedUprightBar.barRect.maxX,
+            669 - FamiliarDuoLayoutMetrics.topRightCameraFallbackInset
+        )
+
+        // 3. Unfolded landscape (safe.top == 0) reserves one compact inline row with top headroom and clears right camera.
+        let landscapeCamera = CGRect(x: 896, y: 12, width: 32, height: 32)
+        let landscapeBar = FamiliarDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 951, height: 669),
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0),
+            occlusions: [landscapeCamera],
+            isLandscape: true
+        )
+        XCTAssertGreaterThanOrEqual(landscapeBar.contentTopPadding, FamiliarDuoLayoutMetrics.topBarHeight)
+        XCTAssertGreaterThanOrEqual(landscapeBar.barRect.minY, FamiliarDuoLayoutMetrics.compactTopOffset)
+        XCTAssertEqual(landscapeBar.barRect.height, FamiliarDuoLayoutMetrics.topBarHeight)
+        XCTAssertLessThan(landscapeBar.barRect.maxX, landscapeCamera.minX)
+
+        // 4. Folded landscape with top-left camera occlusion shifts minX right of the camera.
+        let leftCamera = CGRect(x: 0, y: 0, width: 82, height: 84)
+        let foldedLandscapeBar = FamiliarDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 678, height: 466),
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            occlusions: [leftCamera],
+            isLandscape: true
+        )
+        XCTAssertGreaterThan(foldedLandscapeBar.barRect.minX, leftCamera.maxX)
+        XCTAssertEqual(foldedLandscapeBar.barRect.maxX, 678)
     }
 
     func testSpaceViewportResolutionAcrossDuoPostures() {

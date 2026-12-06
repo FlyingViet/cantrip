@@ -9,11 +9,11 @@ A focused iPhone and iPhone Duo personal-agent companion for your paired Cantrip
 
 ## iPhone Duo Support
 
-Familiar adapts natively across every iPhone Duo posture (iOS 27.1/27.2 SDK) with **full-width main screens** and a single **horizontal top navigation & action bar** (no right vertical rail):
-- **Folded:** Disables the 84 pt right vertical column (`toolbarVerticalBehavior(.disabled)` + root status-column hiding with a compact top time/battery strip avoiding camera occlusions), giving full 466 pt width with the horizontal top bar (menu drawer toggle, `Chat` / `Today` / `Spaces`, Voice, New Space, Settings) and swipe-from-left-edge drawer.
-- **Unfolded landscape:** Full 951 pt width with the horizontal top bar, live connection status, and a toggleable left sidebar (closed by default for maximum width).
-- **Unfolded upright:** Drops the right app rail so the main screen expands to full 669 pt width below the native top status bar and horizontal top bar, with a toggleable sidebar.
-- **Spaces, Book & Tabletop:** Launching a Space opens full-width with top-left `< Back` and top-right horizontal Space actions (`Edit`, `Refresh`, `…`). Spaces receive live hinge division crease geometry via `cantrip.viewport` and `.duo-split`, plus automatic overflow protection and locked WebKit text sizing across fold transitions.
+Familiar adapts natively across every iPhone Duo posture (iOS 27.1/27.2 SDK) with **full-width main screens** and a single **inline horizontal top bar** (no right vertical rail and no duplicate tab pills):
+- **Folded:** Disables the 84 pt right vertical column (`toolbarVerticalBehavior(.disabled)` + root status-bar hiding), giving full 466 pt width with one single inline top row inside the top camera band (menu drawer toggle with suggestions badge, time & battery grouped on the left, and Voice / New Space / Settings clamped cleanly clear of the top-right camera) plus swipe-right-from-anywhere left drawer navigation.
+- **Unfolded landscape:** Full 951 pt width with one compact 44 pt top row (sidebar toggle, left-aligned time & battery, inline connection status, and Voice / New Space / Settings clear of any camera cutout) plus swipe-right-to-open toggleable left sidebar (closed by default for maximum width).
+- **Unfolded upright:** Drops the right app rail and consolidates time, battery, sidebar toggle, and actions into one inline top row inside the top band, clear of the top-right inner camera, giving full 669 pt width with swipe-right-to-open sidebar.
+- **Spaces, Book & Tabletop:** Launching a Space opens full-width with left-aligned time & battery clear of the camera, top-left `< Back`, and top-right Space actions (`Edit`, `Refresh`, `…`). Spaces receive live hinge division crease geometry via `cantrip.viewport` and `.duo-split`, plus automatic overflow protection and locked WebKit text sizing across fold transitions.
 
 ## Building
 

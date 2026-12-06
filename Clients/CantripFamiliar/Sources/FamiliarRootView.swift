@@ -201,81 +201,15 @@ struct FamiliarRootView: View {
         remote.setVisibleTab(chatVisible ? CantripFamiliarIdentity.sessionID : nil)
     }
 
-    // MARK: - Paired Adaptive Shell (Full-Width Horizontal Top Bar on Duo)
+    // MARK: - Paired Adaptive Shell (Single Inline Top Bar on Duo)
 
+    @ViewBuilder
     private var pairedShell: some View {
-        GeometryReader { geo in
-            let screen = CGSize(
-                width: geo.size.width + geo.safeAreaInsets.leading + geo.safeAreaInsets.trailing,
-                height: geo.size.height + geo.safeAreaInsets.top + geo.safeAreaInsets.bottom
-            )
-            let occlusions = FamiliarDivisionReader.occlusions(in: geo)
-            let stripPlacement = hidesSystemSideColumn
-                ? FamiliarDuoLayoutMetrics.statusStripRect(
-                    screen: screen,
-                    safe: geo.safeAreaInsets,
-                    occlusions: occlusions
-                )
-                : nil
-
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    if let stripPlacement, stripPlacement.addsTopHeight > 0 {
-                        Color(red: 0.07, green: 0.078, blue: 0.115)
-                            .frame(height: stripPlacement.addsTopHeight)
-                    }
-
-                    HStack(spacing: 0) {
-                        if isSidebarCurrentlyOpen && !sidebarOverlays {
-                            FamiliarSidebarView(
-                                store: store,
-                                remote: remote,
-                                placement: isPad ? .iPad : .beside,
-                                showsFooterSettings: !usesTopHorizontalBar,
-                                onDismiss: {}
-                            )
-                            Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
-                        }
-
-                        VStack(spacing: 0) {
-                            if usesTopHorizontalBar && store.activeSpaceID == nil {
-                                FamiliarTopBar(
-                                    store: store,
-                                    remote: remote,
-                                    isUnfolded: effectiveTraits.isUnfoldedDuo,
-                                    isSidebarOpen: isSidebarCurrentlyOpen,
-                                    containerWidth: max(0, geo.size.width - (isSidebarCurrentlyOpen && !sidebarOverlays ? FamiliarDuoLayoutMetrics.sidebarWidth : 0)),
-                                    onToggleNavigation: toggleNavigationMenu
-                                )
-                            }
-
-                            centerContent
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if let stripPlacement {
-                    FamiliarStatusStrip()
-                        .frame(width: stripPlacement.rect.width, height: stripPlacement.rect.height)
-                        .offset(
-                            x: stripPlacement.rect.minX - geo.safeAreaInsets.leading,
-                            y: stripPlacement.rect.minY - geo.safeAreaInsets.top
-                        )
-                        .allowsHitTesting(false)
-                }
-            }
-            .background(alignment: .top) {
-                if usesTopHorizontalBar {
-                    Color(red: 0.07, green: 0.078, blue: 0.115)
-                        .frame(height: geo.safeAreaInsets.top)
-                        .offset(y: -geo.safeAreaInsets.top)
-                        .allowsHitTesting(false)
-                }
-            }
-            .onChange(of: geo.size, initial: true) { _, newSize in
-                containerSize = newSize
+        Group {
+            if usesTopHorizontalBar {
+                duoPairedShell
+            } else {
+                standardPairedShell
             }
         }
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
@@ -297,6 +231,124 @@ struct FamiliarRootView: View {
         }
     }
 
+    private var standardPairedShell: some View {
+        HStack(spacing: 0) {
+            if isSidebarCurrentlyOpen && !sidebarOverlays {
+                FamiliarSidebarView(
+                    store: store,
+                    remote: remote,
+                    placement: isPad ? .iPad : .beside,
+                    showsFooterSettings: true,
+                    onDismiss: {}
+                )
+                Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+            }
+
+            centerContent(spaceHeaderTrailingInset: 0)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
+    }
+
+    private var duoPairedShell: some View {
+        GeometryReader { geo in
+            let safe = geo.safeAreaInsets
+            let screen = CGSize(
+                width: geo.size.width + safe.leading + safe.trailing,
+                height: geo.size.height + safe.top + safe.bottom
+            )
+            let occlusions = FamiliarDivisionReader.screenOcclusions(in: geo)
+            let topLayout = FamiliarDuoLayoutMetrics.topBarLayout(
+                screen: screen,
+                safe: safe,
+                occlusions: occlusions,
+                isLandscape: screen.width > screen.height
+            )
+            let showingInlineRootTopBar = store.activeSpaceID == nil
+            let topChromeHeight = showingInlineRootTopBar
+                ? topLayout.headerBackgroundHeight
+                : (safe.top + topLayout.spaceStatusTopPadding)
+            let spaceHeaderTrailingCameraInset: CGFloat = (safe.top < 60 && topLayout.spaceStatusRect.maxX < screen.width)
+                ? max(0, screen.width - topLayout.spaceStatusRect.maxX)
+                : 0
+
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    Color(red: 0.07, green: 0.078, blue: 0.115)
+                        .frame(height: topChromeHeight)
+                    if showingInlineRootTopBar {
+                        Divider().overlay(Color.white.opacity(0.08))
+                    }
+
+                    HStack(spacing: 0) {
+                        if isSidebarCurrentlyOpen && !sidebarOverlays {
+                            FamiliarSidebarView(
+                                store: store,
+                                remote: remote,
+                                placement: .beside,
+                                showsFooterSettings: false,
+                                onDismiss: {}
+                            )
+                            .cantripSwipeAwayGesture {
+                                withAnimation(.snappy) { duoSidebarOpen = false }
+                            }
+                            Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                        }
+
+                        centerContent(spaceHeaderTrailingInset: spaceHeaderTrailingCameraInset)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.leading, safe.leading)
+                    .padding(.trailing, safe.trailing)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                if showingInlineRootTopBar {
+                    FamiliarTopBar(
+                        store: store,
+                        remote: remote,
+                        isUnfolded: effectiveTraits.isUnfoldedDuo,
+                        isSidebarOpen: isSidebarCurrentlyOpen,
+                        showsInlineClockAndBattery: hidesSystemSideColumn,
+                        barWidth: topLayout.barRect.width,
+                        onToggleNavigation: toggleNavigationMenu
+                    )
+                    .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
+                    .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+                } else if hidesSystemSideColumn {
+                    FamiliarStatusStrip()
+                        .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
+                        .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
+                        .allowsHitTesting(false)
+                }
+            }
+            .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
+            .onChange(of: geo.size, initial: true) { _, newSize in
+                containerSize = newSize
+            }
+        }
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 20, coordinateSpace: .global)
+                .onEnded { value in
+                    guard usesSidebarNavigation,
+                          !isPad,
+                          store.activeSpaceID == nil,
+                          !isSidebarCurrentlyOpen,
+                          CantripDrawerGesture.shouldOpen(
+                            start: value.startLocation,
+                            translation: value.translation
+                          ) else { return }
+                    withAnimation(.snappy) {
+                        if sidebarOverlays {
+                            overlaySidebarOpen = true
+                        } else {
+                            duoSidebarOpen = true
+                        }
+                    }
+                }
+        )
+    }
+
     private func toggleNavigationMenu() {
         if effectiveTraits.isUnfoldedDuo {
             withAnimation(.snappy) {
@@ -312,7 +364,7 @@ struct FamiliarRootView: View {
     }
 
     @ViewBuilder
-    private var centerContent: some View {
+    private func centerContent(spaceHeaderTrailingInset: CGFloat) -> some View {
         ZStack {
             // Keep the 3 tabs mounted in one stable TabView so drafts and scroll positions
             // survive folding, unfolding, rotation, and launching/closing Spaces.
@@ -344,7 +396,8 @@ struct FamiliarRootView: View {
                     remote: remote,
                     spaceID: openSpaceID,
                     showingEditSheet: $showingSpaceEditSheet,
-                    showingDeleteConfirm: $showingSpaceDeleteConfirm
+                    showingDeleteConfirm: $showingSpaceDeleteConfirm,
+                    headerTrailingClearance: spaceHeaderTrailingInset
                 )
                 .transition(.move(edge: .trailing).combined(with: .opacity))
             }

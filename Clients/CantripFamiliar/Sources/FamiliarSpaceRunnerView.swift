@@ -13,6 +13,7 @@ struct FamiliarSpaceRunnerView: View {
     let spaceID: String
     @Binding var showingEditSheet: Bool
     @Binding var showingDeleteConfirm: Bool
+    let headerTrailingClearance: CGFloat
 
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Environment(\.familiarHingeStatus) private var hingeStatus
@@ -30,13 +31,15 @@ struct FamiliarSpaceRunnerView: View {
         remote: CantripRemoteModel,
         spaceID: String,
         showingEditSheet: Binding<Bool> = .constant(false),
-        showingDeleteConfirm: Binding<Bool> = .constant(false)
+        showingDeleteConfirm: Binding<Bool> = .constant(false),
+        headerTrailingClearance: CGFloat = 0
     ) {
         self.store = store
         self.remote = remote
         self.spaceID = spaceID
         _showingEditSheet = showingEditSheet
         _showingDeleteConfirm = showingDeleteConfirm
+        self.headerTrailingClearance = headerTrailingClearance
     }
 
     private struct PendingSpaceAction: Identifiable {
@@ -239,7 +242,8 @@ struct FamiliarSpaceRunnerView: View {
                 .accessibilityIdentifier("space.menu")
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 14)
+        .padding(.trailing, max(14, headerTrailingClearance))
         .padding(.vertical, displayTraits.isFolded && displayTraits.isLandscape ? 6 : 10)
         .background(Color(red: 0.07, green: 0.078, blue: 0.115).ignoresSafeArea(edges: .top))
     }
