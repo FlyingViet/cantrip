@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import XCTest
 @testable import CantripWatch
@@ -1053,5 +1054,587 @@ final class WatchSurfaceAndMascotTests: XCTestCase {
         XCTAssertEqual(dock.first?.action, .openSurface("weather-seattle"))
         XCTAssertTrue(dock.contains(where: { $0.action == .startVoice }))
         XCTAssertTrue(dock.contains(where: { $0.action == .openSettings }))
+    }
+}
+
+final class WatchDuplexAudioEngineTests: XCTestCase {
+    private let key = P256.Signing.PrivateKey()
+    private let deviceID = "6F1C2A4E-0000-4000-8000-000000000002"
+
+    override func setUp() {
+        WatchSettings.lastRoute = nil
+    }
+
+    override func tearDown() {
+        WatchSettings.lastRoute = nil
+    }
+
+    private final class StubWatchAudioBackend: WatchDuplexAudioBackend {
+        private let lock = NSLock()
+        private var _isEngineRunning = false
+        private var _route = WatchAudioRouteSnapshot(inputs: ["MicrophoneBuiltIn"], outputs: ["Speaker"], isInputAvailable: true)
+        private var _events: [String] = []
+        private var _startedStrategies: [WatchDuplexAudioEngine.CaptureStrategy] = []
+        private var _captureCallback: ((AVAudioPCMBuffer) -> Void)?
+
+        var onActivateAsync: (() -> WatchAudioRouteSnapshot?)?
+        var onSetActive: ((Bool, Int) -> WatchAudioRouteSnapshot?)?
+        var onStartGraph: ((WatchDuplexAudioEngine.CaptureStrategy, @escaping (AVAudioPCMBuffer) -> Void) throws -> WatchAudioStartedFormats)?
+        private var setActiveTrueCalls = 0
+
+        var isEngineRunning: Bool {
+            lock.lock(); defer { lock.unlock() }; return _isEngineRunning
+        }
+
+        var events: [String] {
+            lock.lock(); defer { lock.unlock() }; return _events
+        }
+
+        var startedStrategies: [WatchDuplexAudioEngine.CaptureStrategy] {
+            lock.lock(); defer { lock.unlock() }; return _startedStrategies
+        }
+
+        func setRoute(_ route: WatchAudioRouteSnapshot) {
+            lock.lock(); _route = route; lock.unlock()
+        }
+
+        func routeSnapshot() -> WatchAudioRouteSnapshot {
+            lock.lock(); defer { lock.unlock() }; return _route
+        }
+
+        func setCategory(
+            _ category: AVAudioSession.Category,
+            mode: AVAudioSession.Mode,
+            options: AVAudioSession.CategoryOptions
+        ) throws {
+            lock.lock()
+            _events.append("setCategory:\(mode.rawValue):\(options.rawValue)")
+            lock.unlock()
+        }
+
+        func activateSessionAsync() async throws {
+            lock.lock()
+            _events.append("activateAsync")
+            let handler = onActivateAsync
+            lock.unlock()
+            if let nextRoute = handler?() {
+                setRoute(nextRoute)
+            }
+        }
+
+        func setSessionActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+            lock.lock()
+            _events.append("setActive:\(active)")
+            if active { setActiveTrueCalls += 1 }
+            let count = setActiveTrueCalls
+            let handler = onSetActive
+            lock.unlock()
+            if let nextRoute = handler?(active, count) {
+                setRoute(nextRoute)
+            }
+        }
+
+        func startGraph(
+            strategy: WatchDuplexAudioEngine.CaptureStrategy,
+            playbackSampleRate: Double,
+            onCapturedMono: @escaping (AVAudioPCMBuffer) -> Void
+        ) throws -> WatchAudioStartedFormats {
+            lock.lock()
+            _events.append("startGraph:\(strategy.rawValue)")
+            _startedStrategies.append(strategy)
+            _captureCallback = onCapturedMono
+            let handler = onStartGraph
+            lock.unlock()
+
+            let formats: WatchAudioStartedFormats
+            if let handler {
+                formats = try handler(strategy, onCapturedMono)
+            } else {
+                formats = WatchAudioStartedFormats(
+                    outputChannelCount: 1,
+                    outputSampleRate: 48_000,
+                    outputCommonFormatRaw: AVAudioCommonFormat.pcmFormatFloat32.rawValue,
+                    outputInterleaved: false,
+                    hwChannelCount: 1,
+                    hwSampleRate: 48_000,
+                    hardwareAECEnabled: strategy.wantsVoiceProcessing,
+                    voiceProcessingDegraded: !strategy.wantsVoiceProcessing
+                )
+            }
+            lock.lock()
+            _isEngineRunning = true
+            lock.unlock()
+            return formats
+        }
+
+        func emitMonoBuffer(_ buffer: AVAudioPCMBuffer) {
+            lock.lock()
+            let cb = _captureCallback
+            lock.unlock()
+            cb?(buffer)
+        }
+
+        func teardownGraph() {
+            lock.lock()
+            _isEngineRunning = false
+            _captureCallback = nil
+            lock.unlock()
+        }
+
+        func pauseGraph() {
+            lock.lock()
+            _isEngineRunning = false
+            lock.unlock()
+        }
+
+        func schedulePlayback(buffer: AVAudioPCMBuffer, resetPlayer: Bool, completion: @escaping () -> Void) {
+            completion()
+        }
+
+        func flushPlayback(resumeIfRunning: Bool) {}
+
+        func installObservers(
+            onConfigChange: @escaping () -> Void,
+            onRouteChange: @escaping (AVAudioSession.RouteChangeReason) -> Void,
+            onInterruptionBegan: @escaping () -> Void,
+            onInterruptionEnded: @escaping (Bool) -> Void,
+            onMediaReset: @escaping () -> Void
+        ) {}
+
+        func removeObservers() {}
+    }
+
+    private static func makeMonoFloatBuffer(sampleRate: Double = 24_000, frames: Int = 480, amplitude: Float) throws -> AVAudioPCMBuffer {
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: sampleRate,
+            channels: 1,
+            interleaved: false
+        ))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(frames)))
+        buffer.frameLength = AVAudioFrameCount(frames)
+        let dst = try XCTUnwrap(buffer.floatChannelData?[0])
+        if amplitude == 0 {
+            dst.initialize(repeating: 0, count: frames)
+        } else {
+            for i in 0..<frames {
+                dst[i] = Float(sin(2.0 * .pi * 440.0 * Double(i) / sampleRate)) * amplitude
+            }
+        }
+        return buffer
+    }
+
+    private static func parseTelemetryJSON(_ json: String) -> (event: String, strategy: String, detail: String)? {
+        guard let data = json.data(using: .utf8),
+              let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (obj["type"] as? String) == "audio.telemetry",
+              let event = obj["event"] as? String,
+              let strategy = obj["strategy"] as? String,
+              let detail = obj["detail"] as? String else { return nil }
+        return (event, strategy, detail)
+    }
+
+    func testCaptureStrategyFallbackChainOrderAndSessionSettings() {
+        typealias Strategy = WatchDuplexAudioEngine.CaptureStrategy
+
+        XCTAssertEqual(Strategy.sinkVoiceProcessing.rawValue, "sink+vpio")
+        XCTAssertEqual(Strategy.tapVoiceProcessing.rawValue, "tap+vpio")
+        XCTAssertEqual(Strategy.tapVoiceChat.rawValue, "tap+voiceChat")
+        XCTAssertEqual(Strategy.tapDefault.rawValue, "tap+default")
+
+        // Exact fallback order: sink+vpio -> tap+vpio -> tap+voiceChat -> tap+default -> nil.
+        XCTAssertEqual(Strategy.sinkVoiceProcessing.nextFallback, .tapVoiceProcessing)
+        XCTAssertEqual(Strategy.tapVoiceProcessing.nextFallback, .tapVoiceChat)
+        XCTAssertEqual(Strategy.tapVoiceChat.nextFallback, .tapDefault)
+        XCTAssertNil(Strategy.tapDefault.nextFallback)
+
+        // VPIO & AVAudioSinkNode flags.
+        XCTAssertTrue(Strategy.sinkVoiceProcessing.usesSinkNode)
+        XCTAssertTrue(Strategy.sinkVoiceProcessing.wantsVoiceProcessing)
+        XCTAssertFalse(Strategy.tapVoiceProcessing.usesSinkNode)
+        XCTAssertTrue(Strategy.tapVoiceProcessing.wantsVoiceProcessing)
+        XCTAssertFalse(Strategy.tapVoiceChat.wantsVoiceProcessing)
+        XCTAssertFalse(Strategy.tapDefault.wantsVoiceProcessing)
+
+        // Session mode & options: tap+default matches WatchRecorder (.default, no extra options).
+        XCTAssertEqual(Strategy.sinkVoiceProcessing.sessionMode, .voiceChat)
+        XCTAssertEqual(Strategy.tapVoiceProcessing.sessionMode, .voiceChat)
+        XCTAssertEqual(Strategy.tapVoiceChat.sessionMode, .voiceChat)
+        XCTAssertEqual(Strategy.tapDefault.sessionMode, .default)
+        XCTAssertEqual(Strategy.tapDefault.sessionOptions, [])
+    }
+
+    func testAudioEngineActivatesRecordingInputWhenAsyncActivateLeavesInputsEmpty() async throws {
+        // Case 1: async activate leaves inputs empty (`none->Speaker`), matching real Watch Ultra logs;
+        // explicit `setActive(true)` attaches MicrophoneBuiltIn while preserving TN3135 async activation first.
+        let backend = StubWatchAudioBackend()
+        backend.setRoute(WatchAudioRouteSnapshot(inputs: [], outputs: ["Speaker"], isInputAvailable: true))
+        backend.onActivateAsync = {
+            WatchAudioRouteSnapshot(inputs: [], outputs: ["Speaker"], isInputAvailable: true)
+        }
+        backend.onSetActive = { active, _ in
+            if active {
+                return WatchAudioRouteSnapshot(inputs: ["MicrophoneBuiltIn"], outputs: ["Speaker"], isInputAvailable: true)
+            }
+            return nil
+        }
+
+        let engine = WatchDuplexAudioEngine(backend: backend, watchdogInterval: 5.0)
+        var telemetry: [(event: String, strategy: String, detail: String)] = []
+        let telemetryLock = NSLock()
+        engine.onTelemetry = { event, strategy, detail in
+            telemetryLock.lock()
+            telemetry.append((event, strategy, detail))
+            telemetryLock.unlock()
+        }
+
+        try await engine.start()
+        defer { engine.stop() }
+
+        let events = backend.events
+        let activateIdx = try XCTUnwrap(events.firstIndex(of: "activateAsync"))
+        let setActiveIdx = try XCTUnwrap(events.firstIndex(of: "setActive:true"))
+        let graphIdx = try XCTUnwrap(events.firstIndex(of: "startGraph:sink+vpio"))
+        XCTAssertLessThan(activateIdx, setActiveIdx, "TN3135 async activate must run before sync setActive(true)")
+        XCTAssertLessThan(setActiveIdx, graphIdx, "Mic input must be activated before starting AVAudioEngine graph")
+
+        telemetryLock.lock()
+        let started = telemetry.first(where: { $0.event == "started" })
+        telemetryLock.unlock()
+        let startedEvent = try XCTUnwrap(started)
+        XCTAssertEqual(startedEvent.strategy, "sink+vpio")
+        XCTAssertTrue(startedEvent.detail.contains("aec=true"))
+        XCTAssertTrue(startedEvent.detail.contains("inFmt=1ch/48000Hz"))
+        XCTAssertTrue(startedEvent.detail.contains("hwFmt=1ch/48000Hz"))
+        XCTAssertTrue(startedEvent.detail.contains("inputs=MicrophoneBuiltIn"))
+        XCTAssertTrue(startedEvent.detail.contains("route=MicrophoneBuiltIn->Speaker"))
+        XCTAssertTrue(startedEvent.detail.contains("act=async+setActive"))
+
+        // Case 2: first setActive(true) still leaves inputs empty -> recycles session and keeps async activate.
+        let recycleBackend = StubWatchAudioBackend()
+        recycleBackend.setRoute(WatchAudioRouteSnapshot(inputs: [], outputs: ["Speaker"], isInputAvailable: true))
+        recycleBackend.onSetActive = { active, trueCallCount in
+            if active && trueCallCount >= 2 {
+                return WatchAudioRouteSnapshot(inputs: ["MicrophoneBuiltIn"], outputs: ["Speaker"], isInputAvailable: true)
+            }
+            return WatchAudioRouteSnapshot(inputs: [], outputs: ["Speaker"], isInputAvailable: true)
+        }
+        let recycleEngine = WatchDuplexAudioEngine(backend: recycleBackend, watchdogInterval: 5.0)
+        var recycleStartedDetail: String?
+        recycleEngine.onTelemetry = { event, _, detail in
+            if event == "started" { recycleStartedDetail = detail }
+        }
+        try await recycleEngine.start()
+        defer { recycleEngine.stop() }
+
+        XCTAssertGreaterThanOrEqual(recycleBackend.events.filter { $0 == "activateAsync" }.count, 2)
+        XCTAssertTrue(recycleBackend.events.contains("setActive:false"))
+        XCTAssertTrue(recycleStartedDetail?.contains("inputs=MicrophoneBuiltIn") == true)
+        XCTAssertTrue(recycleStartedDetail?.contains("act=async+recycle") == true)
+    }
+
+    func testAudioEngineZeroFrameWatchdogEscalatesThroughFallbackChainToTapDefault() async throws {
+        let backend = StubWatchAudioBackend()
+        let engine = WatchDuplexAudioEngine(backend: backend, watchdogInterval: 0.06)
+
+        let lock = NSLock()
+        var telemetry: [(event: String, strategy: String, detail: String)] = []
+        var routeChanges: [Bool] = []
+        var capturedFrames = 0
+        let healthReady = expectation(description: "tap+default emits audio_health")
+
+        engine.onTelemetry = { event, strategy, detail in
+            lock.lock()
+            telemetry.append((event, strategy, detail))
+            let shouldFulfill = (event == "audio_health" && strategy == "tap+default")
+            lock.unlock()
+            if shouldFulfill { healthReady.fulfill() }
+        }
+        engine.onRouteChanged = { aecActive, _ in
+            lock.lock(); routeChanges.append(aecActive); lock.unlock()
+        }
+        engine.onCapturedFrame = { frame, rms in
+            XCTAssertEqual(frame.count, DuplexVoiceAudioPacket.defaultPCM16FrameBytes)
+            XCTAssertGreaterThan(rms, 0.1)
+            lock.lock(); capturedFrames += 1; lock.unlock()
+        }
+
+        let toneBuffer = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.4)
+        backend.onStartGraph = { strategy, onCapturedMono in
+            // Only the final fallback (`tap+default`) delivers real audio; earlier strategies emit 0 frames.
+            if strategy == .tapDefault {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.01) {
+                    for _ in 0..<155 {
+                        onCapturedMono(toneBuffer)
+                    }
+                }
+            }
+            return WatchAudioStartedFormats(
+                outputChannelCount: 1,
+                outputSampleRate: 24_000,
+                outputCommonFormatRaw: AVAudioCommonFormat.pcmFormatFloat32.rawValue,
+                outputInterleaved: false,
+                hwChannelCount: 1,
+                hwSampleRate: 24_000,
+                hardwareAECEnabled: strategy.wantsVoiceProcessing,
+                voiceProcessingDegraded: !strategy.wantsVoiceProcessing
+            )
+        }
+
+        try await engine.start()
+        defer { engine.stop() }
+
+        await fulfillment(of: [healthReady], timeout: 3.0)
+
+        XCTAssertEqual(
+            backend.startedStrategies,
+            [.sinkVoiceProcessing, .tapVoiceProcessing, .tapVoiceChat, .tapDefault]
+        )
+        XCTAssertEqual(engine.currentStrategy, .tapDefault)
+        XCTAssertFalse(engine.hardwareAECEnabled)
+        XCTAssertTrue(engine.voiceProcessingDegraded)
+
+        lock.lock()
+        let recorded = telemetry
+        let frames = capturedFrames
+        let aecUpdates = routeChanges
+        lock.unlock()
+
+        let escalations = recorded.filter { $0.event == "watchdog_escalate" }
+        XCTAssertEqual(escalations.map(\.strategy), ["sink+vpio", "tap+vpio", "tap+voiceChat"])
+        XCTAssertTrue(escalations[0].detail.contains("next=tap+vpio"))
+        XCTAssertTrue(escalations[0].detail.contains("reason=zero_frames"))
+        XCTAssertTrue(escalations[1].detail.contains("next=tap+voiceChat"))
+        XCTAssertTrue(escalations[2].detail.contains("next=tap+default"))
+
+        XCTAssertTrue(recorded.contains { $0.event == "first_frame" && $0.strategy == "tap+default" })
+        XCTAssertTrue(recorded.contains { $0.event == "audio_health" && $0.strategy == "tap+default" && $0.detail.contains("frames=150") })
+        XCTAssertGreaterThanOrEqual(frames, 150)
+        XCTAssertEqual(aecUpdates.last, false)
+    }
+
+    func testAudioEngineEscalatesOnStartupZeroAudioAndMidCallStallAndRespectsMute() async throws {
+        let speech = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.3)
+        let silence = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.0)
+
+        // 1. Startup exact-0.0 frames escalate with reason=zero_audio when unmuted,
+        //    but do NOT escalate when intentionally muted.
+        let mutedBackend = StubWatchAudioBackend()
+        let mutedEngine = WatchDuplexAudioEngine(backend: mutedBackend, watchdogInterval: 0.06)
+        mutedEngine.isMuted = true
+        try await mutedEngine.start()
+        mutedBackend.emitMonoBuffer(silence)
+        mutedBackend.emitMonoBuffer(silence)
+        try await Task.sleep(nanoseconds: 140_000_000)
+        XCTAssertEqual(mutedEngine.currentStrategy, .sinkVoiceProcessing, "Muted mic must not trigger watchdog escalation")
+        mutedEngine.stop()
+
+        let zeroAudioBackend = StubWatchAudioBackend()
+        let zeroAudioEngine = WatchDuplexAudioEngine(backend: zeroAudioBackend, watchdogInterval: 0.06)
+        let zeroAudioLock = NSLock()
+        var zeroAudioEvents: [(event: String, strategy: String, detail: String)] = []
+        let zeroAudioEscalated = expectation(description: "startup zero_audio escalated to tap+vpio")
+        zeroAudioEngine.onTelemetry = { event, strategy, detail in
+            zeroAudioLock.lock()
+            zeroAudioEvents.append((event, strategy, detail))
+            let done = (event == "started" && strategy == "tap+vpio")
+            zeroAudioLock.unlock()
+            if done { zeroAudioEscalated.fulfill() }
+        }
+        try await zeroAudioEngine.start()
+        defer { zeroAudioEngine.stop() }
+        zeroAudioBackend.emitMonoBuffer(silence)
+        zeroAudioBackend.emitMonoBuffer(silence)
+        await fulfillment(of: [zeroAudioEscalated], timeout: 2.0)
+        zeroAudioLock.lock()
+        let recordedZeroAudio = zeroAudioEvents
+        zeroAudioLock.unlock()
+        XCTAssertTrue(recordedZeroAudio.contains {
+            $0.event == "watchdog_escalate"
+                && $0.strategy == "sink+vpio"
+                && $0.detail.contains("reason=zero_audio")
+                && $0.detail.contains("next=tap+vpio")
+        })
+
+        // 2. Mid-call digital-silence stall escalates from sink+vpio -> tap+vpio.
+        let midCallBackend = StubWatchAudioBackend()
+        let midCallEngine = WatchDuplexAudioEngine(
+            backend: midCallBackend,
+            watchdogInterval: 5.0,
+            midCallZeroFrameLimit: 5
+        )
+
+        let lock = NSLock()
+        var midCallTelemetry: [(event: String, strategy: String, detail: String)] = []
+        let escalated = expectation(description: "mid-call zero stall escalated to tap+vpio")
+
+        midCallEngine.onTelemetry = { event, strategy, detail in
+            lock.lock()
+            midCallTelemetry.append((event, strategy, detail))
+            let done = (event == "started" && strategy == "tap+vpio")
+            lock.unlock()
+            if done { escalated.fulfill() }
+        }
+
+        try await midCallEngine.start()
+        defer { midCallEngine.stop() }
+
+        // Real audio clears startup watchdog; then 5 consecutive exact-0.0 frames trigger mid-call stall.
+        midCallBackend.emitMonoBuffer(speech)
+        for _ in 0..<5 {
+            midCallBackend.emitMonoBuffer(silence)
+        }
+
+        await fulfillment(of: [escalated], timeout: 2.0)
+        lock.lock()
+        let midEvents = midCallTelemetry
+        lock.unlock()
+        XCTAssertEqual(midCallEngine.currentStrategy, .tapVoiceProcessing)
+        XCTAssertTrue(midEvents.contains {
+            $0.event == "watchdog_escalate"
+                && $0.strategy == "sink+vpio"
+                && $0.detail.contains("reason=midcall_zero_stall")
+                && $0.detail.contains("next=tap+vpio")
+        })
+
+        // 3. Exhausting all 4 strategies with 0 frames emits `watchdog_exhausted` and invokes `onCaptureFailed`.
+        let deadBackend = StubWatchAudioBackend()
+        let deadEngine = WatchDuplexAudioEngine(backend: deadBackend, watchdogInterval: 0.04)
+        let exhausted = expectation(description: "watchdog exhausted triggers capture failure")
+        var sawExhaustedTelemetry = false
+        var failureReason: String?
+
+        deadEngine.onTelemetry = { event, strategy, _ in
+            if event == "watchdog_exhausted" && strategy == "tap+default" {
+                sawExhaustedTelemetry = true
+            }
+        }
+        deadEngine.onCaptureFailed = { reason in
+            failureReason = reason
+            exhausted.fulfill()
+        }
+
+        try await deadEngine.start()
+        defer { deadEngine.stop() }
+
+        await fulfillment(of: [exhausted], timeout: 3.0)
+        XCTAssertEqual(
+            deadBackend.startedStrategies,
+            [.sinkVoiceProcessing, .tapVoiceProcessing, .tapVoiceChat, .tapDefault]
+        )
+        XCTAssertTrue(sawExhaustedTelemetry)
+        XCTAssertNotNil(failureReason)
+    }
+
+    @MainActor
+    func testWatchDuplexControllerBuffersStartupTelemetryAndDeliversAfterWebSocketConnect() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        let backend = StubWatchAudioBackend()
+        let engine = WatchDuplexAudioEngine(backend: backend, watchdogInterval: 0.08)
+        let controller = WatchDuplexController(audioEngine: engine)
+        controller.permissionRequester = { true }
+        controller.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "cantrip-voice")
+        }
+        controller.telemetryReporter = { _, _, _, _ in }
+
+        let lock = NSLock()
+        var deliveredJSONs: [String] = []
+        var deliveredCountDuringSocketHandshake = -1
+        let healthDelivered = expectation(description: "post-connect audio_health telemetry delivered")
+
+        controller.controlMessageSink = { json in
+            lock.lock()
+            deliveredJSONs.append(json)
+            let parsed = Self.parseTelemetryJSON(json)
+            let done = (parsed?.event == "audio_health" && parsed?.strategy == "tap+vpio")
+            lock.unlock()
+            if done { healthDelivered.fulfill() }
+        }
+
+        let tone = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.35)
+        backend.onStartGraph = { strategy, onCapturedMono in
+            if strategy == .tapVoiceProcessing {
+                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.01) {
+                    for _ in 0..<155 {
+                        onCapturedMono(tone)
+                    }
+                }
+            }
+            return WatchAudioStartedFormats(
+                outputChannelCount: 1,
+                outputSampleRate: 48_000,
+                outputCommonFormatRaw: AVAudioCommonFormat.pcmFormatFloat32.rawValue,
+                outputInterleaved: false,
+                hwChannelCount: 1,
+                hwSampleRate: 48_000,
+                hardwareAECEnabled: strategy.wantsVoiceProcessing,
+                voiceProcessingDegraded: !strategy.wantsVoiceProcessing
+            )
+        }
+
+        controller.socketConnector = { _, _ in
+            lock.lock()
+            deliveredCountDuringSocketHandshake = deliveredJSONs.count
+            lock.unlock()
+            return nil
+        }
+
+        let started = await controller.start(client: client) { reason in
+            XCTFail("Unexpected fallback: \(reason)")
+        }
+        defer { controller.stop() }
+        XCTAssertTrue(started)
+
+        // Startup telemetry fired during TN3135 audioEngine.start() must NOT have been dropped or sent pre-connect.
+        XCTAssertEqual(deliveredCountDuringSocketHandshake, 0)
+
+        // Wait for sink+vpio 0-frame watchdog escalation -> tap+vpio -> first_frame -> audio_health.
+        await fulfillment(of: [healthDelivered], timeout: 3.0)
+
+        lock.lock()
+        let parsedEvents = deliveredJSONs.compactMap(Self.parseTelemetryJSON)
+        lock.unlock()
+
+        let eventNames = parsedEvents.map(\.event)
+        let startedIdx = try XCTUnwrap(eventNames.firstIndex(of: "started"))
+        let connectedIdx = try XCTUnwrap(eventNames.firstIndex(of: "watch_connected"))
+        let escalateIdx = try XCTUnwrap(eventNames.firstIndex(of: "watchdog_escalate"))
+        let firstFrameIdx = try XCTUnwrap(eventNames.firstIndex(of: "first_frame"))
+        let healthIdx = try XCTUnwrap(eventNames.firstIndex(of: "audio_health"))
+
+        XCTAssertLessThan(startedIdx, connectedIdx, "Buffered `started` telemetry must flush upon WebSocket attachment")
+        XCTAssertLessThan(connectedIdx, escalateIdx)
+        XCTAssertLessThan(escalateIdx, firstFrameIdx)
+        XCTAssertLessThan(firstFrameIdx, healthIdx)
+
+        let initialStarted = parsedEvents[startedIdx]
+        XCTAssertEqual(initialStarted.strategy, "sink+vpio")
+        XCTAssertTrue(initialStarted.detail.contains("inFmt=1ch/48000Hz"))
+        XCTAssertTrue(initialStarted.detail.contains("hwFmt=1ch/48000Hz"))
+        XCTAssertTrue(initialStarted.detail.contains("inputs=MicrophoneBuiltIn"))
+        XCTAssertTrue(initialStarted.detail.contains("route=MicrophoneBuiltIn->Speaker"))
+        XCTAssertTrue(initialStarted.detail.contains("aec=true"))
+
+        let escalateEvent = parsedEvents[escalateIdx]
+        XCTAssertEqual(escalateEvent.strategy, "sink+vpio")
+        XCTAssertTrue(escalateEvent.detail.contains("next=tap+vpio"))
+
+        let firstFrameEvent = parsedEvents[firstFrameIdx]
+        XCTAssertEqual(firstFrameEvent.strategy, "tap+vpio")
+
+        let healthEvent = parsedEvents[healthIdx]
+        XCTAssertEqual(healthEvent.strategy, "tap+vpio")
+        XCTAssertTrue(healthEvent.detail.contains("frames=150"))
     }
 }
