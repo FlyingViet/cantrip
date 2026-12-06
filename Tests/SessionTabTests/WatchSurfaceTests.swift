@@ -374,6 +374,41 @@ extension SessionTabTests {
         )
         try watchSurfaceCheck(stepStatus == 200 && (stepBody["ok"] as? Bool) == true, "stepper action succeeded")
         try watchSurfaceCheck(submittedPrompts.last == "Set thermostat to 78°F.", "stepper clamped to max 78: \(submittedPrompts)")
+
+        // 6. Watch Surfaces response carries real live tab counts for Watch Face Mode.
+        try watchSurfaceCheck(sBody["workingTabCount"] is Int, "GET /api/v1/voice/surfaces includes workingTabCount")
+        try watchSurfaceCheck(sBody["totalTabCount"] is Int, "GET /api/v1/voice/surfaces includes totalTabCount")
+
+        // 7. Signed POST /api/v1/voice/duplex/telemetry works on both :8799 voice-only & main, rejects unsigned/bad payloads.
+        let (telUnauth, _, _) = try await call(
+            port: voicePort, method: "POST",
+            target: "/api/v1/voice/duplex/telemetry",
+            json: ["event": "fallback", "reason": "test"], signed: false
+        )
+        try watchSurfaceCheck(telUnauth == 401, "unsigned telemetry rejected with 401 on :8799 (got \(telUnauth))")
+
+        let (telBad, _, _) = try await call(
+            port: voicePort, method: "POST",
+            target: "/api/v1/voice/duplex/telemetry",
+            json: ["reason": "missing event"], signed: true
+        )
+        try watchSurfaceCheck(telBad == 400, "telemetry missing event rejected with 400 (got \(telBad))")
+
+        let (telOK, telBody, _) = try await call(
+            port: voicePort, method: "POST",
+            target: "/api/v1/voice/duplex/telemetry",
+            json: ["event": "duplex_fallback", "route": "internet", "reason": "Studio duplex offline", "detail": "HTTP 503"],
+            signed: true
+        )
+        try watchSurfaceCheck(telOK == 200 && (telBody["ok"] as? Bool) == true, "signed telemetry accepted on :8799: \(telOK) \(telBody)")
+
+        let (telMainOK, telMainBody, _) = try await call(
+            port: mainPort, method: "POST",
+            target: "/api/v1/voice/duplex/telemetry",
+            json: ["event": "duplex_started", "route": "tailnet", "audioRoute": "Speaker"],
+            signed: true
+        )
+        try watchSurfaceCheck(telMainOK == 200 && (telMainBody["ok"] as? Bool) == true, "signed telemetry accepted on main: \(telMainOK)")
     }
 
     @MainActor

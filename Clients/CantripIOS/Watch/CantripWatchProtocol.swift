@@ -112,6 +112,11 @@ struct CantripVoiceConfig: Decodable, Equatable {
         let available: Bool
     }
 
+    struct Tabs: Decodable, Equatable {
+        let working: Int
+        let total: Int
+    }
+
     struct Duplex: Decodable, Equatable {
         let enabled: Bool
         let configured: Bool
@@ -122,11 +127,13 @@ struct CantripVoiceConfig: Decodable, Equatable {
 
     let home: Home?
     let internet: String?
+    let tabs: Tabs?
     let duplex: Duplex?
 
-    init(home: Home?, internet: String?, duplex: Duplex? = nil) {
+    init(home: Home?, internet: String?, tabs: Tabs? = nil, duplex: Duplex? = nil) {
         self.home = home
         self.internet = internet
+        self.tabs = tabs
         self.duplex = duplex
     }
 }

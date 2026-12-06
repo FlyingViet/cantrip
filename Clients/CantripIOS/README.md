@@ -1332,13 +1332,26 @@ Lock Screen and are hidden when iOS redacts widgets on a locked device.
 
 ### Cantrip on Apple Watch
 
-The **Cantrip** watch app pairs an animated **Pip** mascot (Starry Plush, Dino
-Hoodie, or Panda Kitty) with full-duplex voice (automatic fallback to turn-based
-voice turns) and a declarative native SwiftUI **Watch Surface** engine:
+The **Cantrip** watch app pairs a **3-State Full-Screen Watch Face Mode** with an animated **Pip**
+mascot (Starry Plush, Dino Hoodie, or Panda Kitty), **Familiar's full-duplex voice pipeline**
+(streaming speech I/O, barge-in, and explicit diagnostics if last-resort turn fallback ever
+triggers), and a declarative native SwiftUI **Watch Surface** engine:
 
-- **Animated mascot voice UI**: tap Pip to talk, interrupt/barge-in, or end a
-  live session. Pip reacts live to listening, thinking, speaking, pending
-  approvals, celebrations, and error states.
+- **Full-Screen Watch Face Mode (default)**:
+  - **Wrist Raised (Idle)**: full-bleed cosmic Pip clock with zero nav-bar chrome, top date +
+    live active-tabs / duplex status pill, breathing Pip mascot (tap Pip or press the Action
+    Button to launch Familiar full-duplex), and a bottom Digital-Crown-scrollable dock for pinned
+    Watch Surfaces, voice status, and Settings.
+  - **Active Voice / Task Card**: clock tucks neatly into the top-left corner while the face
+    morphs into live interactive Watch Surfaces (Approve/Deny, Weather, choices, toggles, steppers,
+    compact Pip + waveform/transcript) and returns smoothly to the clock when dismissed or done.
+  - **Wrist Down (Always-On Display)**: pure OLED black (`#000000`) with ultra-thin clock digits,
+    live tab/duplex status line, and a minimal sleepy wireframe Pip when `isLuminanceReduced` is
+    active.
+- **Familiar Full-Duplex Voice (`URLSessionWebSocketTask`, TN3135-compliant)**: declares
+  `UIBackgroundModes: [audio]`, asynchronously activates `AVAudioSession` before opening the
+  P-256-signed WebSocket (`networkServiceType = .avStreaming`) across Tailscale and `:10000`
+  Funnel failover routes, and routes into Familiar's Dual-Brain streaming voice pipeline.
 - **Interactive Approve / Deny on wrist**: whenever Cantrip Home, Familiar, or a
   running tab hits a policy, Spotify, Bitwarden, or command approval gate (or an
   `ask_user` choice prompt), a live card appears immediately with haptics,
@@ -1346,7 +1359,7 @@ voice turns) and a declarative native SwiftUI **Watch Surface** engine:
   double-submitted.
 - **Rich native Weather, Places & Cards**: Open-Meteo forecasts (dynamic sky
   card, hourly strip, multi-day range bars), place recommendations, and verified
-  Cantrip cards bridge automatically to Apple Watch.
+  Cantrip cards bridge automatically to Apple Watch over duplex and turn-based routes.
 - **Dynamic Watch Micro-Spaces (`cantrip-watch`)**: agents can compose new
   interactive Watch surfaces dynamically (KPI stats, key/value, lists, badges,
   progress gauges, live timers, toggles, checklists, steppers, and action

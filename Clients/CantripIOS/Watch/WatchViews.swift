@@ -4,11 +4,15 @@ struct WatchRootView: View {
     @ObservedObject var model: WatchVoiceModel
 
     var body: some View {
-        NavigationStack {
-            if model.isSetUp {
-                WatchTalkView(model: model)
-            } else {
+        if !model.isSetUp {
+            NavigationStack {
                 WatchSetupView(model: model)
+            }
+        } else if model.faceModeEnabled {
+            WatchFaceModeContainerView(model: model)
+        } else {
+            NavigationStack {
+                WatchTalkView(model: model)
             }
         }
     }
@@ -27,6 +31,31 @@ struct WatchTalkView: View {
                         compactMascotHeader
                     } else {
                         heroMascotStage
+                    }
+
+                    if let fallback = model.duplexFallbackReason, !fallback.isEmpty {
+                        HStack(spacing: 5) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption2)
+                                .foregroundStyle(.orange)
+                            Text("Fallback: \(fallback)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.orange)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 2)
+                            Button {
+                                model.dismissFallbackBanner()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .foregroundStyle(.orange)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 5)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(Color.orange.opacity(0.14), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
 
                     if let feedback = model.surfaceFeedback, !feedback.isEmpty {
@@ -375,10 +404,43 @@ struct WatchSettingsView: View {
     var body: some View {
         List {
             Section {
-                Toggle("Speak replies", isOn: $model.speakReplies)
+                Toggle("Watch Face Mode", isOn: $model.faceModeEnabled)
+                    .tint(.cantripAccent)
+                Toggle("Speak fallback replies", isOn: $model.speakReplies)
                     .tint(.cantripAccent)
             } footer: {
-                Text("Replies always show on screen.")
+                Text("To keep Pip frontmost up to 1 hr: Settings › General › Return to Clock › Cantrip › Custom › After 1 hour.")
+            }
+            Section("Familiar Full-Duplex") {
+                HStack {
+                    Text("Status")
+                    Spacer()
+                    Text(model.duplexReady ? "Ready" : "Offline")
+                        .foregroundStyle(model.duplexReady ? .green : .secondary)
+                }
+                if let modelName = model.duplexModelName, !modelName.isEmpty {
+                    Text(modelName)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if let route = model.duplex.lastConnectedRoute {
+                    Text("Last route: \(route == .tailnet ? "Tailscale" : "Internet (:10000)")")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                if let fallback = model.duplexFallbackReason, !fallback.isEmpty {
+                    Text("Last fallback: \(fallback)")
+                        .font(.footnote)
+                        .foregroundStyle(.orange)
+                }
+                if let checkText = model.duplexCheckStatusText, !checkText.isEmpty {
+                    Text(checkText)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                }
+                Button("Check Familiar Duplex") {
+                    Task { await model.checkDuplexStatusNow() }
+                }
             }
             Section("Mascot") {
                 Picker("Outfit", selection: $outfitRaw) {

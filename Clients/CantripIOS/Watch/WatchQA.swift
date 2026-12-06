@@ -7,8 +7,10 @@ import Foundation
 /// With `audioFile`, that clip is sent instead of a recording; `"autoStart": true` starts a turn at launch;
 /// `"talkIntent": true` runs Talk to Cantrip's `perform()` at launch, as the system does for the intent
 /// (`"talkIntentAfter": seconds` runs it later, with the app already open).
-/// Optional `"surfaces"` (array of `WatchSurface`), `"phase"`, `"transcript"`, `"reply"`, `"duplexLive"`
-/// render deterministic visual states in the Watch simulator for HIG & layout verification.
+/// Optional `"surfaces"` (array of `WatchSurface`), `"phase"`, `"transcript"`, `"reply"`, `"duplexLive"`,
+/// `"luminanceReduced"`, `"workingTabCount"`, `"totalTabCount"`, `"duplexReady"`, `"fallbackReason"`,
+/// `"faceMode"`, and `"fixedEpoch"` render deterministic visual states in the Watch simulator for
+/// HIG & layout verification.
 struct WatchQA {
     let configuration: CantripWatchConfiguration
     let signer: CantripDeviceSigner
@@ -21,6 +23,14 @@ struct WatchQA {
     let transcript: String?
     let reply: String?
     let duplexLive: Bool
+    let luminanceReduced: Bool
+    let workingTabCount: Int?
+    let totalTabCount: Int?
+    let duplexReady: Bool?
+    let fallbackReason: String?
+    let faceMode: Bool?
+    let fixedDate: Date?
+    let dockHint: String?
 
     static let current: WatchQA? = parse(ProcessInfo.processInfo.environment["CANTRIP_WATCH_QA"])
 
@@ -42,6 +52,7 @@ struct WatchQA {
            let parsed = try? JSONDecoder().decode([WatchSurface].self, from: sData) {
             decodedSurfaces = parsed
         }
+        let fixedEpoch = json["fixedEpoch"] as? Double
         return WatchQA(
             configuration: CantripWatchConfiguration(
                 deviceID: deviceID, tailnet: tailnet,
@@ -57,7 +68,15 @@ struct WatchQA {
             phase: json["phase"] as? String,
             transcript: json["transcript"] as? String,
             reply: json["reply"] as? String,
-            duplexLive: json["duplexLive"] as? Bool ?? false
+            duplexLive: json["duplexLive"] as? Bool ?? false,
+            luminanceReduced: json["luminanceReduced"] as? Bool ?? false,
+            workingTabCount: json["workingTabCount"] as? Int,
+            totalTabCount: json["totalTabCount"] as? Int,
+            duplexReady: json["duplexReady"] as? Bool,
+            fallbackReason: json["fallbackReason"] as? String,
+            faceMode: json["faceMode"] as? Bool,
+            fixedDate: fixedEpoch.map { Date(timeIntervalSince1970: $0) },
+            dockHint: json["dockHint"] as? String
         )
     }
 

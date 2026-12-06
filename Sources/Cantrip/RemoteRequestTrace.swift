@@ -56,9 +56,13 @@ final class RemoteRequestTrace {
         case "/api/v1/memory": route = "memory"
         case "/api/v1/memory/document": route = "memory_document"
         case "/api/v1/voice/vocabulary": route = "voice_vocabulary"
+        case "/api/v1/voice/config": route = "voice_config"
+        case "/api/v1/voice/turns": route = "voice_turns"
+        case "/api/v1/voice/surfaces": route = "voice_surfaces"
         case "/api/v1/voice/duplex": route = "voice_duplex"
         case "/api/v1/voice/duplex/status": route = "voice_duplex_status"
         case "/api/v1/voice/duplex/config": route = "voice_duplex_config"
+        case "/api/v1/voice/duplex/telemetry": route = "voice_duplex_telemetry"
         case "/api/v1/notifications": route = "notifications"
         case "/api/v1/live-status", "/api/v1/live-status/subscription": route = "live-status"
         case "/api/v1/home": route = "home"
@@ -72,7 +76,10 @@ final class RemoteRequestTrace {
         case "/api/v1/mascot": route = "mascot"
         default:
             route = request.path.hasPrefix("/api/v1/sessions/") ? "session"
-                : request.path.hasPrefix("/api/v1/home/") ? "home_other" : "unknown"
+                : request.path.hasPrefix("/api/v1/home/") ? "home_other"
+                : request.path.hasPrefix("/api/v1/voice/turns/") ? "voice_turns"
+                : request.path.hasPrefix("/api/v1/voice/surfaces/") ? "voice_surfaces"
+                : request.path.hasPrefix("/api/v1/voice/inputs/") ? "voice_inputs" : "unknown"
         }
     }
 

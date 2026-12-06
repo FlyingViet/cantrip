@@ -55,21 +55,37 @@ final class WatchVoiceModel: ObservableObject {
     /// The Mac no longer knows this watch (401); offer setup again.
     @Published private(set) var needsSetupAgain = false
     @Published private(set) var isDuplexLive = false
+    @Published private(set) var isDuplexConnecting = false
     @Published private(set) var duplexModelName: String?
     @Published private(set) var duplexAECActive = false
     @Published private(set) var duplexMuted = false
     @Published private(set) var duplexDelegation: String?
+    @Published private(set) var duplexReady = false
+    @Published private(set) var duplexFallbackReason: String?
+    @Published private(set) var duplexCheckStatusText: String?
+    @Published private(set) var workingTabCount: Int = 0
+    @Published private(set) var totalTabCount: Int = 0
     /// Live declarative Watch Surfaces (approvals, ask_user choices, weather, places, cards, micro-spaces).
     @Published private(set) var surfaces: [WatchSurface] = []
     @Published private(set) var busySurfaceIDs: Set<String> = []
     @Published private(set) var surfaceFeedback: String?
     @Published private(set) var isCelebrating = false
+    /// When true, Watch Face Mode displays Active Card / Voice mode even while idle so pinned/arrived
+    /// surfaces remain visible until dismissed or returned to the clock.
+    @Published var isCardModeExpanded = false
     @Published var speakReplies: Bool {
         didSet { WatchSettings.speakReplies = speakReplies }
+    }
+    @Published var faceModeEnabled: Bool {
+        didSet { WatchSettings.faceModeEnabled = faceModeEnabled }
     }
 
     var hasPendingApproval: Bool {
         surfaces.contains(where: \.isPendingApprovalOrQuestion)
+    }
+
+    var hasActiveSurfaces: Bool {
+        surfaces.contains(where: \.isActive)
     }
 
     var mascotMood: WatchMascotMood {
@@ -78,6 +94,58 @@ final class WatchVoiceModel: ObservableObject {
             hasPendingApproval: hasPendingApproval,
             isCelebrating: isCelebrating
         )
+    }
+
+    func faceDisplayState(isLuminanceReduced: Bool) -> WatchFaceDisplayState {
+        WatchFaceDisplayState.resolve(
+            isLuminanceReduced: isLuminanceReduced,
+            isDuplexLive: isDuplexLive,
+            isDuplexConnecting: isDuplexConnecting,
+            phase: phase,
+            hasPendingApproval: hasPendingApproval,
+            hasExpandedSurface: isCardModeExpanded,
+            hasActiveSurfaces: !surfaces.isEmpty
+        )
+    }
+
+    func dismissFallbackBanner() {
+        duplexFallbackReason = nil
+    }
+
+    func openCardMode() {
+        guard !surfaces.isEmpty || reply != nil || transcript != nil else { return }
+        isCardModeExpanded = true
+        play(.click)
+    }
+
+    func returnToClockFace() {
+        guard !hasPendingApproval else { return }
+        if isDuplexLive || isDuplexConnecting {
+            stopDuplex()
+        }
+        isCardModeExpanded = false
+        play(.click)
+    }
+
+    func checkDuplexStatusNow() async {
+        guard isSetUp, let client = try? currentClient() else { return }
+        duplexCheckStatusText = "Checking Familiar duplex…"
+        do {
+            let status = try await client.duplexStatus(refresh: true)
+            duplexReady = status.enabled && status.reachable && !status.fallbackToOnDevice
+            duplexModelName = status.model
+            if duplexReady {
+                duplexFallbackReason = nil
+                let model = status.model ?? "Familiar Duplex"
+                let ms = status.latencyMs.map { " (\($0) ms)" } ?? ""
+                duplexCheckStatusText = "Ready · \(model)\(ms)"
+            } else {
+                duplexCheckStatusText = status.reason ?? "Studio duplex offline"
+            }
+        } catch {
+            duplexReady = false
+            duplexCheckStatusText = (error as? CantripWatchError)?.errorDescription ?? error.localizedDescription
+        }
     }
 
     /// How long a turn may take before the watch stops waiting.
@@ -103,6 +171,7 @@ final class WatchVoiceModel: ObservableObject {
     init() {
         configuration = WatchSettings.configuration
         speakReplies = WatchSettings.speakReplies
+        faceModeEnabled = WatchSettings.faceModeEnabled
         recorder.onLevel = { [weak self] level in self?.level = level }
         observeDuplex()
         #if DEBUG
@@ -130,14 +199,28 @@ final class WatchVoiceModel: ObservableObject {
         duplex.$mode.sink { [weak self] mode in
             guard let self else { return }
             switch mode {
+            case .connecting:
+                self.isDuplexConnecting = true
             case .live(let model):
+                self.isDuplexConnecting = false
                 self.isDuplexLive = true
+                self.duplexReady = true
+                self.duplexFallbackReason = nil
                 self.duplexModelName = model
                 self.syncPhaseFromDuplex(self.duplex.assistantState)
-            case .idle, .connecting, .fallback:
+            case .fallback(let reason):
                 let wasLive = self.isDuplexLive
+                self.isDuplexConnecting = false
                 self.isDuplexLive = false
-                self.duplexModelName = nil
+                self.duplexDelegation = nil
+                self.duplexFallbackReason = reason
+                if wasLive && self.pendingTurn == nil {
+                    self.phase = .ready
+                }
+            case .idle:
+                let wasLive = self.isDuplexLive
+                self.isDuplexConnecting = false
+                self.isDuplexLive = false
                 self.duplexDelegation = nil
                 if wasLive && self.pendingTurn == nil {
                     self.phase = .ready
@@ -245,8 +328,9 @@ final class WatchVoiceModel: ObservableObject {
         }
     }
 
-    /// Tries Option 2 local full-duplex voice first; automatically falls back to turn-based
-    /// `/api/v1/voice/turns` whenever the Studio duplex worker is unconfigured or offline.
+    /// Tries Familiar's Option 2 local full-duplex voice first; only falls back to legacy
+    /// turn-based `/api/v1/voice/turns` as a last resort when Studio duplex is genuinely
+    /// unreachable, and always surfaces/logs the exact fallback reason so failures never hide.
     private func startVoiceSession(_ generation: Int) async {
         #if DEBUG
         if WatchQA.current?.audioFile != nil {
@@ -257,17 +341,26 @@ final class WatchVoiceModel: ObservableObject {
         do {
             let client = try currentClient()
             var fellBack = false
-            let startedDuplex = await duplex.start(client: client) { [weak self] _ in
+            var fallbackReason: String?
+            let startedDuplex = await duplex.start(client: client) { [weak self] reason in
                 fellBack = true
+                fallbackReason = reason
                 guard let self else { return }
+                self.duplexFallbackReason = reason
                 if self.isDuplexLive {
                     self.isDuplexLive = false
                     self.phase = .ready
                 }
             }
             if startedDuplex {
+                duplexFallbackReason = nil
+                duplexReady = true
                 play(.start)
                 return
+            }
+            if let reason = fallbackReason {
+                duplexFallbackReason = reason
+                Self.log.notice("Familiar duplex unavailable; falling back to /api/v1/voice/turns: \(reason, privacy: .public)")
             }
             if fellBack && turnGeneration == generation {
                 await runTurn(generation)
@@ -380,6 +473,9 @@ final class WatchVoiceModel: ObservableObject {
             surfaces[index] = surface
         } else {
             surfaces.insert(surface, at: 0)
+            if isDuplexLive || phase != .ready || surface.isPendingApprovalOrQuestion {
+                isCardModeExpanded = true
+            }
         }
         sortSurfaces()
     }
@@ -388,12 +484,15 @@ final class WatchVoiceModel: ObservableObject {
         guard let index = surfaces.firstIndex(where: { $0.id == surfaceID }) else { return }
         surfaces[index].applyResolvedStatus(status, detail: detail)
         sortSurfaces()
+        scheduleAutoReturnToClockIfIdle()
     }
 
     func syncSurfaces() async {
         guard isSetUp, let client = try? currentClient() else { return }
         do {
             let response = try await client.fetchSurfaces()
+            if let working = response.workingTabCount { workingTabCount = working }
+            if let total = response.totalTabCount { totalTabCount = total }
             mergeFetchedSurfaces(response.surfaces)
         } catch CantripWatchError.unauthorized {
             needsSetupAgain = true
@@ -539,9 +638,24 @@ final class WatchVoiceModel: ObservableObject {
     func dismissSurface(surfaceID: String) {
         play(.click)
         surfaces.removeAll { $0.id == surfaceID }
+        if surfaces.isEmpty && !isDuplexLive && phase == .ready {
+            isCardModeExpanded = false
+        }
         Task {
             guard let client = try? self.currentClient() else { return }
             _ = try? await client.invokeSurfaceAction(surfaceID: surfaceID, actionID: "dismiss")
+        }
+    }
+
+    private func scheduleAutoReturnToClockIfIdle() {
+        guard faceModeEnabled, !hasPendingApproval, !isDuplexLive, phase == .ready else { return }
+        // If no active surfaces remain after an approval/question resolves, glide smoothly back to the clock.
+        guard !hasActiveSurfaces else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard let self, !self.hasPendingApproval, !self.hasActiveSurfaces,
+                  !self.isDuplexLive, self.phase == .ready else { return }
+            self.isCardModeExpanded = false
         }
     }
 
@@ -640,14 +754,23 @@ final class WatchVoiceModel: ObservableObject {
     #if DEBUG
     private func applyQAFixturesIfNeeded() {
         guard let qa = WatchQA.current else { return }
+        if let face = qa.faceMode { faceModeEnabled = face }
+        if let working = qa.workingTabCount { workingTabCount = working }
+        if let total = qa.totalTabCount { totalTabCount = total }
+        if let ready = qa.duplexReady { duplexReady = ready }
+        if let fallback = qa.fallbackReason { duplexFallbackReason = fallback }
         if !qa.surfaces.isEmpty {
             surfaces = qa.surfaces
             sortSurfaces()
+            if qa.dockHint == nil && !qa.luminanceReduced {
+                isCardModeExpanded = true
+            }
         }
         if let t = qa.transcript { transcript = t }
         if let r = qa.reply { reply = r }
         if qa.duplexLive {
             isDuplexLive = true
+            duplexReady = true
             duplexAECActive = true
         }
         if let rawPhase = qa.phase {
@@ -744,13 +867,27 @@ final class WatchVoiceModel: ObservableObject {
         }
     }
 
-    /// Picks up a changed internet route while the Mac is reachable.
+    /// Picks up a changed internet route, active tab counts, and Familiar duplex readiness.
     private func refreshConfigIfStale() {
-        guard isSetUp, lastConfigRefresh.map({ Date().timeIntervalSince($0) > 300 }) ?? true,
+        #if DEBUG
+        if WatchQA.current != nil { return }
+        #endif
+        guard isSetUp, lastConfigRefresh.map({ Date().timeIntervalSince($0) > 60 }) ?? true,
               let client = try? currentClient() else { return }
         lastConfigRefresh = Date()
         Task { [weak self] in
-            _ = try? await client.refreshConfig()
+            if let config = try? await client.refreshConfig() {
+                if let tabs = config.tabs {
+                    self?.workingTabCount = tabs.working
+                    self?.totalTabCount = tabs.total
+                }
+                if let duplex = config.duplex {
+                    self?.duplexReady = duplex.enabled && duplex.reachable
+                    if let model = duplex.model, !model.isEmpty {
+                        self?.duplexModelName = model
+                    }
+                }
+            }
             self?.configuration = WatchSettings.configuration
         }
     }

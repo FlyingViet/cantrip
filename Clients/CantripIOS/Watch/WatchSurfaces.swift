@@ -378,7 +378,23 @@ struct WatchSurface: Codable, Equatable, Identifiable, Sendable {
 struct WatchSurfacesResponse: Decodable, Equatable {
     let version: Int?
     let pendingInputCount: Int?
+    let workingTabCount: Int?
+    let totalTabCount: Int?
     let surfaces: [WatchSurface]
+
+    init(
+        version: Int? = 1,
+        pendingInputCount: Int? = 0,
+        workingTabCount: Int? = nil,
+        totalTabCount: Int? = nil,
+        surfaces: [WatchSurface]
+    ) {
+        self.version = version
+        self.pendingInputCount = pendingInputCount
+        self.workingTabCount = workingTabCount
+        self.totalTabCount = totalTabCount
+        self.surfaces = surfaces
+    }
 }
 
 struct WatchInputResponse: Decodable, Equatable {

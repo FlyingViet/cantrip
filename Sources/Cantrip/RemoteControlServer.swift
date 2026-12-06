@@ -885,7 +885,7 @@ final class RemoteControlServer {
              (1, "duplex"),
              (1, "surfaces"), (2, "inputs"):
             return true
-        case (2, "duplex") where parts[1] == "status":
+        case (2, "duplex") where parts[1] == "status" || parts[1] == "telemetry":
             return true
         case (3, "surfaces") where parts[2] == "action":
             return true
@@ -3937,8 +3937,26 @@ final class RemoteControlServer {
         throw WatchSurfaceActionError.conflict(InputRequestError.unavailable.localizedDescription)
     }
 
+    /// Live non-private tab counts surfaced to CantripWatch for Watch Face Mode status indicators.
+    @MainActor
+    private func watchTabCounts() -> (working: Int, total: Int) {
+        let regular = (manager?.sessions ?? []).filter { !$0.isPrivate && !$0.isLocalPrivate }
+        let workingRegular = regular.filter(\.isStreaming).count
+        let workingHomeRuns = (manager?.homeRuns ?? []).filter { !$0.isPrivate && !$0.isLocalPrivate && $0.isStreaming }.count
+        return (working: workingRegular + workingHomeRuns, total: regular.count)
+    }
+
+    private static func sanitizedTelemetryToken(_ raw: Any?, limit: Int = 180) -> String {
+        guard let text = raw as? String else { return "-" }
+        let collapsed = text
+            .replacingOccurrences(of: #"[\r\n\t]+"#, with: " ", options: .regularExpression)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !collapsed.isEmpty else { return "-" }
+        return String(collapsed.prefix(limit))
+    }
+
     /// `/api/v1/voice/config`, `/api/v1/voice/turns`, `/api/v1/voice/turns/<id>`,
-    /// `/api/v1/voice/duplex[/{status,config}]`, `/api/v1/voice/surfaces`,
+    /// `/api/v1/voice/duplex[/{status,config,telemetry}]`, `/api/v1/voice/surfaces`,
     /// `/api/v1/voice/surfaces/<id>/action`, and `/api/v1/voice/inputs/<id>`.
     /// Auth (pairing token or Watch P-256 `cantrip-device-v1` signature) has already been verified
     /// by `route(_:json:on:voiceOnly:)` before reaching this handler.
@@ -3947,12 +3965,17 @@ final class RemoteControlServer {
         let parts = request.path.split(separator: "/").dropFirst(3).map(String.init)
         switch (request.method, parts.count, parts.first) {
         case ("GET", 1, "config"):
+            let tabCounts = watchTabCounts()
             Task { @MainActor in
                 let duplex = await DuplexVoiceGateway.shared.status(forceRefresh: false)
                 self.sendJSON([
                     "home": ["available": self.voiceTurns.home() != nil],
                     "internet": self.internetVoiceURL ?? NSNull(),
                     "surfaces": ["version": WatchSurface.currentVersion],
+                    "tabs": [
+                        "working": tabCounts.working,
+                        "total": tabCounts.total,
+                    ],
                     "duplex": [
                         "enabled": duplex.enabled,
                         "configured": duplex.configured,
@@ -3991,6 +4014,21 @@ final class RemoteControlServer {
                 let status = await DuplexVoiceGateway.shared.status(forceRefresh: force)
                 self.sendEncoded(on: connection) { try JSONEncoder().encode(status) }
             }
+        case ("POST", 2, "duplex") where parts[1] == "telemetry":
+            guard request.body.count <= 2_048, let body = request.json,
+                  let rawEvent = body["event"] as? String,
+                  !rawEvent.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                sendError(400, "Send a JSON object with `event`.", on: connection)
+                return
+            }
+            let devicePrefix = (request.headers[DeviceSignature.deviceHeader] ?? "paired").prefix(8)
+            let event = Self.sanitizedTelemetryToken(rawEvent, limit: 48)
+            let route = Self.sanitizedTelemetryToken(body["route"], limit: 32)
+            let reason = Self.sanitizedTelemetryToken(body["reason"], limit: 120)
+            let detail = Self.sanitizedTelemetryToken(body["detail"], limit: 220)
+            let audioRoute = Self.sanitizedTelemetryToken(body["audioRoute"], limit: 80)
+            Log.write("duplex-voice: watch telemetry [dev=\(devicePrefix) voiceOnly=\(voiceOnly)] event=\(event) route=\(route) reason=\(reason) audio=\(audioRoute) detail=\(detail)")
+            sendJSON(["ok": true], on: connection)
         case ("POST", 2, "duplex") where parts[1] == "config":
             guard !voiceOnly else {
                 sendError(404, "not found", on: connection)
@@ -4019,9 +4057,12 @@ final class RemoteControlServer {
         case ("GET", 1, "surfaces"):
             let liveInputs = collectWatchInputs()
             let surfaces = WatchSurfaceStore.shared.snapshot(liveInputs: liveInputs)
+            let tabCounts = watchTabCounts()
             sendJSON([
                 "version": WatchSurface.currentVersion,
                 "pendingInputCount": liveInputs.count,
+                "workingTabCount": tabCounts.working,
+                "totalTabCount": tabCounts.total,
                 "surfaces": surfaces.map(\.jsonObject),
             ], on: connection)
         case ("POST", 3, "surfaces") where parts[2] == "action":

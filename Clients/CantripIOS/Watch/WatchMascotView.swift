@@ -123,6 +123,7 @@ struct WatchMascotView: View {
     let mood: WatchMascotMood
     let level: Float
     var size: CGFloat = 92
+    var compactHalo: Bool = false
     var frameTime: TimeInterval? = nil
 
     private var outfit: WatchMascotOutfit {
@@ -138,6 +139,7 @@ struct WatchMascotView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1.0)
             let clampedLevel = CGFloat(min(max(level, 0), 1))
+            let haloPad: CGFloat = compactHalo ? 8 : 16
             ZStack {
                 // Audio-reactive / mood halo rings drawn with pure shapes (zero Text rasterization).
                 Circle()
@@ -146,19 +148,17 @@ struct WatchMascotView: View {
                             colors: [mood.ringColor.opacity(0.36), mood.ringColor.opacity(0.0)],
                             center: .center,
                             startRadius: size * 0.34,
-                            endRadius: size * (0.64 + clampedLevel * 0.14)
+                            endRadius: size * (compactHalo ? 0.56 : (0.64 + clampedLevel * 0.14))
                         )
                     )
-                    .frame(width: size * 1.32, height: size * 1.32)
+                    .frame(width: size + haloPad, height: size + haloPad)
 
                 if mood == .listening || mood == .speaking || mood == .waitingForApproval {
                     let pulse = animates ? (0.5 + 0.5 * sin(time * (mood == .listening ? 5.5 : 3.6))) : 0.65
+                    let ringExtra = compactHalo ? (4 + CGFloat(pulse) * 2.5) : (8 + clampedLevel * 12 + CGFloat(pulse) * 4)
                     Circle()
-                        .stroke(mood.ringColor.opacity(0.45 + 0.35 * pulse), lineWidth: 2.5)
-                        .frame(
-                            width: size + 8 + clampedLevel * 12 + CGFloat(pulse) * 4,
-                            height: size + 8 + clampedLevel * 12 + CGFloat(pulse) * 4
-                        )
+                        .stroke(mood.ringColor.opacity(0.45 + 0.35 * pulse), lineWidth: compactHalo ? 2.0 : 2.5)
+                        .frame(width: size + ringExtra, height: size + ringExtra)
                 }
 
                 Canvas { context, canvasSize in
@@ -173,11 +173,11 @@ struct WatchMascotView: View {
                 .frame(width: size, height: size)
                 .clipShape(Circle())
                 .overlay {
-                    Circle().strokeBorder(mood.ringColor.opacity(0.75), lineWidth: 2)
+                    Circle().strokeBorder(mood.ringColor.opacity(0.75), lineWidth: compactHalo ? 1.5 : 2)
                 }
-                .shadow(color: mood.ringColor.opacity(0.35), radius: 6, y: 2)
+                .shadow(color: mood.ringColor.opacity(0.35), radius: compactHalo ? 3 : 6, y: compactHalo ? 1 : 2)
             }
-            .frame(width: size + 20, height: size + 16)
+            .frame(width: size + haloPad, height: size + haloPad)
         }
         .accessibilityHidden(true)
     }
@@ -506,5 +506,115 @@ struct WatchMascotRenderer {
         }
         path.closeSubpath()
         return path
+    }
+}
+
+/// Minimal OLED Always-On Display wireframe Pip (`isLuminanceReduced`).
+/// Uses strictly thin muted lavender strokes on pure black with zero fills and zero animation
+/// to keep lit pixel area minimal and preserve Apple Watch Ultra battery life.
+struct WatchSleepyPipWireframeView: View {
+    var size: CGFloat = 62
+
+    var body: some View {
+        Canvas { context, canvasSize in
+            let s = min(canvasSize.width, canvasSize.height)
+            let strokeColor = Color(red: 0.56, green: 0.48, blue: 0.86).opacity(0.68)
+            let accentColor = Color(red: 0.78, green: 0.68, blue: 0.42).opacity(0.65)
+            let outerStyle = StrokeStyle(lineWidth: max(1.3, 0.025 * s), lineCap: .round, lineJoin: .round)
+            let fineStyle = StrokeStyle(lineWidth: max(1.1, 0.020 * s), lineCap: .round, lineJoin: .round)
+
+            func pt(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+
+            // Outer hooded bear silhouette (two round ears + circular head outline)
+            for side in [-1.0, 1.0] {
+                var ear = Path()
+                ear.addArc(
+                    center: pt(0.5 + side * 0.255, 0.275),
+                    radius: 0.115 * s,
+                    startAngle: .degrees(side < 0 ? 115 : -130),
+                    endAngle: .degrees(side < 0 ? 310 : 65),
+                    clockwise: false
+                )
+                context.stroke(ear, with: .color(strokeColor), style: outerStyle)
+            }
+
+            let headRect = CGRect(x: 0.155 * s, y: 0.205 * s, width: 0.69 * s, height: 0.69 * s)
+            context.stroke(Path(ellipseIn: headRect), with: .color(strokeColor), style: outerStyle)
+
+            // Subtle inner face ring
+            let faceRect = CGRect(x: 0.245 * s, y: 0.315 * s, width: 0.51 * s, height: 0.47 * s)
+            context.stroke(Path(ellipseIn: faceRect), with: .color(strokeColor.opacity(0.52)), style: fineStyle)
+
+            // Tiny 4-point star outline on forehead
+            var star = Path()
+            let sx = 0.50 * s, sy = 0.305 * s, outerR = 0.068 * s, innerR = 0.022 * s
+            for idx in 0..<8 {
+                let r = idx.isMultiple(of: 2) ? outerR : innerR
+                let angle = (Double(idx) / 8.0) * 2 * .pi - .pi / 2
+                let p = CGPoint(x: sx + cos(angle) * r, y: sy + sin(angle) * r)
+                if idx == 0 { star.move(to: p) } else { star.addLine(to: p) }
+            }
+            star.closeSubpath()
+            context.stroke(star, with: .color(accentColor), style: fineStyle)
+
+            // Closed curved sleepy eyes (◡ ◡)
+            for cx in [0.405, 0.595] {
+                var eye = Path()
+                eye.move(to: pt(cx - 0.052, 0.535))
+                eye.addQuadCurve(to: pt(cx + 0.052, 0.535), control: pt(cx, 0.585))
+                context.stroke(eye, with: .color(strokeColor.opacity(0.88)), style: fineStyle)
+            }
+
+            // Serene tiny smile
+            var mouth = Path()
+            mouth.move(to: pt(0.455, 0.640))
+            mouth.addQuadCurve(to: pt(0.545, 0.640), control: pt(0.50, 0.672))
+            context.stroke(mouth, with: .color(strokeColor.opacity(0.76)), style: fineStyle)
+        }
+        .frame(width: size, height: size)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Compact multi-bar animated audio waveform for Active Voice / Card Mode.
+/// Pure SwiftUI capsule shapes (zero animated Text rasterization); respects accessibilityReduceMotion.
+struct WatchAudioWaveformView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+
+    let level: Float
+    let isActive: Bool
+    var tint: Color = Color(red: 0.45, green: 0.72, blue: 1.0)
+    var barCount: Int = 11
+
+    private var animates: Bool {
+        isActive && !reduceMotion && scenePhase == .active
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 20.0, paused: !animates)) { timeline in
+            let t = animates ? timeline.date.timeIntervalSinceReferenceDate : 0.6
+            let energy = Double(min(max(level, isActive ? 0.22 : 0.08), 1.0))
+            HStack(spacing: 2.5) {
+                ForEach(0..<barCount, id: \.self) { idx in
+                    let norm = Double(idx) / Double(max(1, barCount - 1))
+                    let envelope = sin(norm * .pi)
+                    let wave = 0.5 + 0.5 * sin(t * 7.5 + Double(idx) * 0.85)
+                    let h = max(3.0, (4.0 + 13.0 * energy * (0.35 + 0.65 * envelope) * (0.45 + 0.55 * wave)))
+                    Capsule()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color.cantripAccent, tint],
+                                startPoint: .bottom,
+                                endPoint: .top
+                            )
+                        )
+                        .frame(width: 2.5, height: h)
+                }
+            }
+            .frame(height: 18, alignment: .center)
+        }
+        .accessibilityHidden(true)
     }
 }
