@@ -1680,4 +1680,84 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         XCTAssertEqual(healthEvent.strategy, "tap+vpio")
         XCTAssertTrue(healthEvent.detail.contains("frames=150"))
     }
+
+    @MainActor
+    func testWatchMascotSyncHotLoadsDynamicPackAndSyncedNameOverSignedEndpoints() async throws {
+        let customPack = CantripHostMascotSummary(
+            id: "ember-owl",
+            title: "Ember Owl",
+            summary: "Golden cosmic owl with emerald eyes",
+            kind: "vector",
+            builtIn: false,
+            revision: "rev-ember-owl-1",
+            aspectMode: "fullscreen",
+            sparkX: 0.5,
+            sparkY: 0.28,
+            palette: CantripHostMascotPalette(
+                bgTop: "#33141E", bgBottom: "#000000", primary: "#FFF1E6", secondary: "#E85D3F",
+                accent: "#FFB703", eye: "#7BF1A8", cheek: "#FF6B6B", ink: "#240B14"
+            ),
+            vectorSpec: CantripHostMascotVectorSpec(
+                archetype: "owl", earStyle: "tuftedOwl", eyeStyle: "round",
+                tailStyle: "wings", markStyle: "starPin", accessory: "crown"
+            ),
+            availableStates: ["idle", "blink", "listening", "thinking", "speaking", "sleeping"],
+            prompt: "golden cosmic owl"
+        )
+        let catalog = CantripHostMascotCatalog(
+            profile: CantripHostMascotProfile(name: "Solis", activeMascotID: "ember-owl", updatedAt: 100, revision: "prof-1"),
+            catalogRevision: "cat-1",
+            packs: [.lumaSummary, customPack]
+        )
+        let catalogData = try JSONEncoder().encode(catalog)
+        let configJSON = Data("""
+        {"home":{"available":true},"internet":null,"mascot":{"name":"Solis","activeMascotID":"ember-owl","revision":"prof-1","catalogRevision":"cat-1"}}
+        """.utf8)
+
+        let lock = NSLock()
+        var recordedPaths: [String] = []
+        var putBodyName: String?
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { req in
+                let path = req.url?.path ?? ""
+                lock.lock()
+                recordedPaths.append("\(req.httpMethod ?? "GET") \(path)")
+                if req.httpMethod == "PUT", let body = req.httpBody,
+                   let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    putBodyName = obj["name"] as? String
+                }
+                lock.unlock()
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+                if path == "/api/v1/voice/config" { return (configJSON, resp) }
+                if path == "/api/v1/voice/mascots" || path == "/api/v1/voice/mascots/profile" { return (catalogData, resp) }
+                return (Data("{}".utf8), resp)
+            }
+        )
+
+        let cfg = try await client.refreshConfig()
+        XCTAssertEqual(cfg?.mascot?.name, "Solis")
+        XCTAssertEqual(cfg?.mascot?.activeMascotID, "ember-owl")
+
+        let fetched = try await client.fetchMascotCatalog()
+        XCTAssertEqual(fetched.profile.name, "Solis")
+        XCTAssertTrue(fetched.packs.contains(where: { $0.id == "ember-owl" && $0.vectorSpec?.archetype == "owl" }))
+
+        _ = try await client.updateMascotProfile(name: "Luma", activeMascotID: "luma")
+        lock.lock()
+        let paths = recordedPaths
+        let sentName = putBodyName
+        lock.unlock()
+        XCTAssertTrue(paths.contains("GET /api/v1/voice/mascots"))
+        XCTAssertTrue(paths.contains("PUT /api/v1/voice/mascots/profile"))
+        XCTAssertEqual(sentName, "Luma")
+        XCTAssertEqual(CantripWatchURL.mascotPackTarget(id: "ember-owl", revision: "rev-1", maxDim: 420),
+                       "/api/v1/voice/mascots/ember-owl?maxDim=420&revision=rev-1")
+    }
 }

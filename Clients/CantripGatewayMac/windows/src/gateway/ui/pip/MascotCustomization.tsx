@@ -12,6 +12,17 @@ import {
 import { Pip } from "./Pip";
 import { mascotDisplayName, mascotName, mascotOutfit, personalMascotEnabled, resetMascotName, setMascotName, setMascotOutfit, setPersonalMascotEnabled } from "./prefs";
 import { personalMascot } from "../../state/privateMascot";
+import {
+  activeHostMascotSummary,
+  deleteHostMascot,
+  generateHostMascot,
+  hostMascotCatalog,
+  hostMascotError,
+  hostMascotGenerating,
+  hostMascotProfile,
+  selectHostMascot,
+  syncHostMascotName,
+} from "../../state/hostMascot";
 import "./pip.css";
 
 type IconNode = [string, Record<string, string | number | undefined>][];
@@ -79,9 +90,14 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
   const outfit = outfitFor(mascotOutfit.value);
   const name = mascotDisplayName.value;
   const personal = personalMascot.value;
-  const lookTitle = personal.pack ? "Personal mascot" : outfit.title;
+  const hostProfile = hostMascotProfile.value;
+  const hostCatalog = hostMascotCatalog.value;
+  const activeHostPack = activeHostMascotSummary();
+  const dynamicPacks = hostCatalog.filter((p) => (!p.builtIn && p.id !== "personal") || p.id === "luma");
+  const lookTitle = activeHostPack ? activeHostPack.title : (personal.pack ? "Personal mascot" : outfit.title);
   const [previewMood, setPreviewMood] = useState<MascotMood>("idle");
   const [draft, setDraftState] = useState(() => (mascotName.peek() === "" ? DEFAULT_MASCOT_NAME : mascotDisplayName.peek()));
+  const [genPrompt, setGenPrompt] = useState("");
   const draftRef = useRef(draft);
   const inputRef = useRef<HTMLInputElement>(null);
   const moodsRef = useRef<HTMLDivElement>(null);
@@ -95,10 +111,17 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
     setDraftState(value);
   };
 
-  const commitName = () => setDraft(setMascotName(draftRef.current));
+  const commitName = () => {
+    const next = setMascotName(draftRef.current);
+    setDraft(next);
+    void syncHostMascotName(next);
+  };
 
   // `.onDisappear(perform: commitName)`
-  useEffect(() => () => void setMascotName(draftRef.current), []);
+  useEffect(() => () => {
+    const next = setMascotName(draftRef.current);
+    void syncHostMascotName(next);
+  }, []);
 
   // A mouse wheel scrolls the horizontal mood row (the Mac gets this from the trackpad).
   useEffect(() => {
@@ -125,6 +148,7 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
   const resetName = () => {
     resetMascotName();
     setDraft(DEFAULT_MASCOT_NAME);
+    void syncHostMascotName(DEFAULT_MASCOT_NAME);
     inputRef.current?.focus();
   };
 
@@ -205,14 +229,78 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
               </button>
             ) : null}
           </div>
-          <p class="pip-footnote" id={nameNote}>Shown in the Cantrip Home header and chat.</p>
+          <p class="pip-footnote" id={nameNote}>Synced across Cantrip Home, Gateway, Familiar, Web, and Apple Watch.</p>
         </section>
+
+        <section class="pip-section">
+          <h3 class="pip-heading">Generate New Mascot</h3>
+          <div class="pip-name-row">
+            <input
+              class="pip-name-input"
+              type="text"
+              value={genPrompt}
+              placeholder="e.g. golden cosmic owl with emerald eyes"
+              aria-label="Describe a new mascot"
+              onInput={(e) => setGenPrompt(e.currentTarget.value)}
+            />
+            <button
+              type="button"
+              class="pip-reset"
+              disabled={!genPrompt.trim() || hostMascotGenerating.value}
+              onClick={async () => {
+                if (await generateHostMascot(genPrompt)) setGenPrompt("");
+              }}
+            >
+              {hostMascotGenerating.value ? "Generating…" : "Generate"}
+            </button>
+          </div>
+          {hostMascotError.value ? <p class="pip-footnote" role="status">{hostMascotError.value}</p> : null}
+          <p class="pip-footnote">Installed on your Mac and hot-loaded by Cantrip, Gateway, and Apple Watch without reinstalling.</p>
+        </section>
+
+        {dynamicPacks.length > 0 ? (
+          <section class="pip-section">
+            <h3 class="pip-heading">Luma &amp; Host Mascots</h3>
+            <div class="pip-outfits">
+              {dynamicPacks.map((pack) => {
+                const selected = hostProfile?.activeMascotID === pack.id;
+                return (
+                  <button
+                    key={pack.id}
+                    type="button"
+                    class={`pip-outfit${selected ? " is-selected" : ""}`}
+                    onClick={() => void selectHostMascot(pack.id)}
+                  >
+                    <Pip mood="idle" outfit="starryPlush" size={92} frameTime={1} personal={false} dynamicPack={pack} />
+                    <span class="pip-outfit-title">{pack.title}</span>
+                    <span class="pip-outfit-summary">{pack.summary}</span>
+                    {selected ? <SelectedBadge /> : null}
+                    {!pack.builtIn ? (
+                      <span
+                        role="button"
+                        tabIndex={0}
+                        class="pip-footnote"
+                        onClick={(ev) => { ev.stopPropagation(); void deleteHostMascot(pack.id); }}
+                      >
+                        Delete
+                      </span>
+                    ) : null}
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+        ) : null}
 
         <section class="pip-section" aria-labelledby={looksHeading}>
           <h3 class="pip-heading" id={looksHeading}>Looks</h3>
           <label class="pip-personal">
             <input type="checkbox" checked={personalMascotEnabled.value}
-              onChange={(event) => setPersonalMascotEnabled(event.currentTarget.checked)} />
+              onChange={(event) => {
+                const on = event.currentTarget.checked;
+                setPersonalMascotEnabled(on);
+                void selectHostMascot(on ? "personal" : outfit.id);
+              }} />
             Use this Mac's personal mascot
           </label>
           <p class="pip-footnote">Private artwork stays in memory on this paired device. Choosing a built-in look turns personal mode off.</p>
@@ -221,10 +309,13 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
             class="pip-outfits"
             role="radiogroup"
             aria-labelledby={looksHeading}
-            onKeyDown={(event) => onRadioKeys(event, OUTFITS.length, outfitIndex, (index) => setMascotOutfit(OUTFITS[index].id))}
+            onKeyDown={(event) => onRadioKeys(event, OUTFITS.length, outfitIndex, (index) => {
+              setMascotOutfit(OUTFITS[index].id);
+              void selectHostMascot(OUTFITS[index].id);
+            })}
           >
             {OUTFITS.map((option) => {
-              const selected = option.id === outfit.id;
+              const selected = option.id === outfit.id && !activeHostPack;
               return (
                 <button
                   key={option.id}
@@ -235,7 +326,10 @@ export function MascotCustomization(props: { onDone: () => void }): JSX.Element 
                   class={`pip-outfit${selected ? " is-selected" : ""}`}
                   aria-labelledby={`${ids}-${option.id}-title`}
                   aria-describedby={`${ids}-${option.id}-summary`}
-                  onClick={() => setMascotOutfit(option.id)}
+                  onClick={() => {
+                    setMascotOutfit(option.id);
+                    void selectHostMascot(option.id);
+                  }}
                 >
                   <Pip mood="idle" outfit={option.id} size={92} frameTime={1} personal={false} />
                   <span class="pip-outfit-title" id={`${ids}-${option.id}-title`}>{option.title}</span>

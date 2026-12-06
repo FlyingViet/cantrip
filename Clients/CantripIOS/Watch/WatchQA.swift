@@ -31,6 +31,9 @@ struct WatchQA {
     let faceMode: Bool?
     let fixedDate: Date?
     let dockHint: String?
+    let mascotName: String?
+    let activeMascotID: String?
+    let mascotPack: CantripHostMascotSummary?
 
     static let current: WatchQA? = parse(ProcessInfo.processInfo.environment["CANTRIP_WATCH_QA"])
 
@@ -51,6 +54,12 @@ struct WatchQA {
            let sData = try? JSONSerialization.data(withJSONObject: rawSurfaces),
            let parsed = try? JSONDecoder().decode([WatchSurface].self, from: sData) {
             decodedSurfaces = parsed
+        }
+        var decodedPack: CantripHostMascotSummary?
+        if let rawPack = json["mascotPack"],
+           JSONSerialization.isValidJSONObject(rawPack),
+           let pData = try? JSONSerialization.data(withJSONObject: rawPack) {
+            decodedPack = try? JSONDecoder().decode(CantripHostMascotSummary.self, from: pData)
         }
         let fixedEpoch = json["fixedEpoch"] as? Double
         return WatchQA(
@@ -76,7 +85,10 @@ struct WatchQA {
             fallbackReason: json["fallbackReason"] as? String,
             faceMode: json["faceMode"] as? Bool,
             fixedDate: fixedEpoch.map { Date(timeIntervalSince1970: $0) },
-            dockHint: json["dockHint"] as? String
+            dockHint: json["dockHint"] as? String,
+            mascotName: json["mascotName"] as? String,
+            activeMascotID: json["activeMascotID"] as? String,
+            mascotPack: decodedPack
         )
     }
 

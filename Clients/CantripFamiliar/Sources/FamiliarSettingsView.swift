@@ -29,6 +29,23 @@ struct FamiliarSettingsView: View {
                     }
                 }
 
+                Section("Companion") {
+                    NavigationLink {
+                        CantripMascotCustomizationView(embedded: true)
+                    } label: {
+                        HStack(spacing: 12) {
+                            CantripMascotView(mood: .idle, size: 36, frameTime: 1)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Mascot & Name")
+                                Text(remote.hostMascot.profile.name)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    .accessibilityIdentifier("familiar.settings.mascot")
+                }
+
                 FamiliarNotificationSettingsSection(remote: remote)
 
                 DuplexVoiceSettingsSection(remote: remote)

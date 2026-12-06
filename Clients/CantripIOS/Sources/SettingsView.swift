@@ -33,6 +33,7 @@ struct SettingsView: View {
         }
         .environment(\.cantripSettings, macSettings)
         .cantripPersonalMascot(remote.privateMascot)
+        .cantripHostMascot(remote.hostMascot)
         .task {
             macSettings.attach(remote)
             await macSettings.load()

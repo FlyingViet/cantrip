@@ -249,18 +249,20 @@ struct WatchIdleClockFaceView: View {
         GeometryReader { geo in
             let metrics = WatchCornerButtonMetrics(screenSize: geo.size)
             ZStack {
-                // Full-screen tappable Pip companion (no small circle crop, no bottom dock panels).
+                // Full-screen tappable companion (Concept C Luma or host-synced dynamic mascot, no bottom dock panels).
                 Button(action: model.micTapped) {
                     WatchFullScreenMascotView(
                         mood: model.mascotMood,
-                        level: model.level
+                        level: model.level,
+                        hostMascot: model.activeMascotSummary,
+                        hostSprite: model.activeMascotSprite
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Talk to Familiar with Pip")
-                .accessibilityHint("Starts a live full-duplex voice conversation with Familiar.")
+                .accessibilityLabel("Talk to \(model.mascotName)")
+                .accessibilityHint("Starts a live full-duplex voice conversation with \(model.mascotName).")
 
                 // Bottom-right small Settings icon button respecting rounded Watch corners.
                 VStack {
@@ -346,13 +348,15 @@ struct WatchActiveVoiceFaceView: View {
             let metrics = WatchCornerButtonMetrics(screenSize: geo.size)
             let badge = statusBadge
             ZStack {
-                // Full-screen animated Pip responding live to voice mood & audio level.
+                // Full-screen animated companion responding live to voice mood & audio level.
                 Button(action: handleMascotTap) {
                     WatchFullScreenMascotView(
                         mood: model.mascotMood,
                         level: model.level,
                         isMuted: model.duplexMuted,
-                        isDuplexLive: model.isDuplexLive
+                        isDuplexLive: model.isDuplexLive,
+                        hostMascot: model.activeMascotSummary,
+                        hostSprite: model.activeMascotSprite
                     )
                     .frame(width: geo.size.width, height: geo.size.height)
                     .contentShape(Rectangle())
@@ -361,8 +365,8 @@ struct WatchActiveVoiceFaceView: View {
                 .disabled(model.phase == .sending)
                 .accessibilityLabel(
                     model.isDuplexLive
-                        ? (model.phase == .speaking ? "Interrupt Familiar" : "Familiar live duplex")
-                        : (model.phase == .listening ? "Stop and send" : "Talk to Pip")
+                        ? (model.phase == .speaking ? "Interrupt \(model.mascotName)" : "\(model.mascotName) live duplex")
+                        : (model.phase == .listening ? "Stop and send" : "Talk to \(model.mascotName)")
                 )
 
                 // Top-left minimal status pill opposite watchOS's native top-right clock.
@@ -730,7 +734,7 @@ struct WatchActiveFaceView: View {
                     HStack(spacing: 3) {
                         Image(systemName: "chevron.left")
                             .font(.system(size: 8.5, weight: .bold))
-                        Text("PIP")
+                        Text(model.mascotName.uppercased())
                             .font(.system(size: 9.5, weight: .bold, design: .rounded))
                     }
                     .foregroundStyle(.white.opacity(0.92))
@@ -739,7 +743,7 @@ struct WatchActiveFaceView: View {
                     .background(Color.white.opacity(0.16), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Back to full-screen Pip")
+                .accessibilityLabel("Back to full-screen \(model.mascotName)")
             } else {
                 HStack(spacing: 4) {
                     Circle()
@@ -770,7 +774,14 @@ struct WatchActiveFaceView: View {
         HStack(alignment: .center, spacing: 7) {
             Button(action: model.micTapped) {
                 ZStack {
-                    WatchMascotView(mood: model.mascotMood, level: model.level, size: 30, compactHalo: true)
+                    WatchMascotView(
+                        mood: model.mascotMood,
+                        level: model.level,
+                        size: 30,
+                        compactHalo: true,
+                        hostMascot: model.activeMascotSummary,
+                        hostSprite: model.activeMascotSprite
+                    )
                     if model.phase == .sending || model.isDuplexConnecting {
                         Circle()
                             .fill(Color.black.opacity(0.45))
@@ -837,9 +848,9 @@ struct WatchActiveFaceView: View {
 
     private var footerHintText: String {
         if model.hasPendingApproval {
-            return "Approve or deny · returns to Pip after"
+            return "Approve or deny · returns to \(model.mascotName) after"
         }
-        return "Tap ‹ Pip above to return to full screen"
+        return "Tap ‹ \(model.mascotName) above to return to full screen"
     }
 }
 
@@ -890,7 +901,12 @@ struct WatchAlwaysOnFaceView: View {
 
                         Spacer(minLength: 2)
 
-                        WatchSleepyPipWireframeView(size: pipSize)
+                        WatchSleepyPipWireframeView(
+                            size: pipSize,
+                            hostMascot: model.activeMascotSummary,
+                            hostSprite: model.activeMascotSprite
+                        )
+                        .frame(width: pipSize, height: pipSize)
 
                         Spacer(minLength: 4)
 
@@ -904,7 +920,7 @@ struct WatchAlwaysOnFaceView: View {
                                 )
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.85)
-                            Text("✦ Tap or raise to wake Pip")
+                            Text("✦ Tap or raise to wake \(model.mascotName)")
                                 .font(.system(size: 9.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(Color(red: 0.84, green: 0.68, blue: 0.34).opacity(0.74))
                                 .lineLimit(1)

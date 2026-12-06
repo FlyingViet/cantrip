@@ -1432,7 +1432,8 @@ final class DuplexVoiceGateway {
             delegationKind: normalizedKind,
             priorTurns: merged,
             locationLabel: locationLabelProvider?(),
-            coreMemory: coreMemory
+            coreMemory: coreMemory,
+            mascotName: MascotLibrary.shared.profile().name
         )
         return (seed, freshStarts)
     }

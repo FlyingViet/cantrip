@@ -172,6 +172,7 @@ targets:
     sources:
       - path: Watch
       - path: Shared/DuplexVoiceCore.swift
+      - path: Shared/CantripMascotCore.swift
     info:
       path: Watch/Info.plist
       properties:

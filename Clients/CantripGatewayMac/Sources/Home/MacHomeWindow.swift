@@ -46,6 +46,7 @@ struct MacHomeWindow: View {
         .modifier(MacHomeSheets(remote: remote, voice: voice, navigation: navigation, vm: vm,
                                 usageModel: usageModel, directLocal: directLocal))
         .cantripPersonalMascot(remote.privateMascot)
+        .cantripHostMascot(remote.hostMascot)
         .confirmationDialog("Clear the local conversation?", isPresented: $confirmingDirectLocalClear) {
             Button("Clear Conversation", role: .destructive) { directLocal.clear() }
         } message: {

@@ -1324,6 +1324,8 @@ struct CantripSessionsResponse: Decodable {
     var settingsRevision: String?
     var privateMascotRevision: String?
     var privateMascotError: String?
+    var mascotProfile: CantripHostMascotProfile?
+    var mascotCatalogRevision: String?
 }
 
 struct CantripTabSectionsResponse: Decodable {
@@ -1970,6 +1972,7 @@ struct CantripRemoteAPI {
                 // The Mac holds a live-view request until the agent's page changes (up to about 8 s).
                 || parts == ["api", "v1", "browser", "frame"]
                 || parts == ["api", "v1", "mascot"]
+                || parts.starts(with: ["api", "v1", "mascots"])
                 || parts.starts(with: ["api", "v1", "home"])
                 || parts == ["api", "v1", "memory"] || parts == ["api", "v1", "memory", "document"]
                 || parts == ["api", "v1", "link-previews", "image"]
@@ -2281,6 +2284,36 @@ struct CantripRemoteAPI {
     func privateMascot(revision: String) async throws -> CantripPrivateMascot.Payload {
         guard CantripPrivateMascot.validRevision(revision) else { throw CantripRemoteError.invalidResponse }
         return try await request(path: "/api/v1/mascot?revision=\(revision)")
+    }
+
+    func mascotCatalog() async throws -> CantripHostMascotCatalog {
+        try await request(path: "/api/v1/mascots")
+    }
+
+    func mascotPack(id: String, revision: String? = nil) async throws -> CantripHostMascotPackPayload {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        let query = revision.map { "?revision=\($0)" } ?? ""
+        return try await request(path: "/api/v1/mascots/\(encoded)\(query)")
+    }
+
+    func updateMascotProfile(name: String? = nil, activeMascotID: String? = nil) async throws -> CantripHostMascotCatalog {
+        var payload: [String: Any] = [:]
+        if let name { payload["name"] = name }
+        if let activeMascotID { payload["activeMascotID"] = activeMascotID }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try await request(path: "/api/v1/mascots/profile", method: "PUT", body: body)
+    }
+
+    func generateMascot(prompt: String, title: String? = nil, activate: Bool = true) async throws -> CantripHostMascotGenerateResponse {
+        var payload: [String: Any] = ["prompt": prompt, "activate": activate]
+        if let title, !title.isEmpty { payload["title"] = title }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try await request(path: "/api/v1/mascots/generate", method: "POST", body: body)
+    }
+
+    func deleteMascot(id: String) async throws -> CantripHostMascotCatalog {
+        let encoded = id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? id
+        return try await request(path: "/api/v1/mascots/\(encoded)", method: "DELETE")
     }
 
     func imageData(sessionID: String, imageID: String, thumbnail: Bool) async throws -> Data {
@@ -3636,6 +3669,7 @@ struct CantripSelectionLoad: Equatable {
 @MainActor
 final class CantripRemoteModel: ObservableObject {
     let privateMascot = CantripPrivateMascotStore()
+    let hostMascot = CantripHostMascotStore()
     @Published var modelSettingsSession: CantripRemoteSession?
     @Published var inputRequestsSession: CantripRemoteSession?
     @Published var inputContext: CantripInputContext?
@@ -3982,6 +4016,7 @@ final class CantripRemoteModel: ObservableObject {
             }
             syncLiveStatusPairing()
         }
+        bindHostMascotStore()
     }
 
     /// Shares the selected pairing with the widget (nil clears it).
@@ -4365,6 +4400,7 @@ final class CantripRemoteModel: ObservableObject {
             lanBrowser.stop()
             configurationGeneration += 1
             privateMascot.reset()
+            hostMascot.reset()
             usageIdentity = UUID()
             imageCache.removeAllObjects()
             artifactThumbnails.removeAll()
@@ -4436,6 +4472,39 @@ final class CantripRemoteModel: ObservableObject {
         }
     }
 
+    private func bindHostMascotStore() {
+        hostMascot.fetchCatalog = { [weak self] in
+            guard let self else { throw CancellationError() }
+            return try await self.performHistoryRead { api in
+                try await api.mascotCatalog()
+            }
+        }
+        hostMascot.fetchPack = { [weak self] id, revision in
+            guard let self else { throw CancellationError() }
+            return try await self.performHistoryRead { api in
+                try await api.mascotPack(id: id, revision: revision)
+            }
+        }
+        hostMascot.pushProfile = { [weak self] name, activeMascotID in
+            guard let self else { throw CancellationError() }
+            return try await self.performIndependentWrite { api in
+                try await api.updateMascotProfile(name: name, activeMascotID: activeMascotID)
+            }
+        }
+        hostMascot.generatePack = { [weak self] prompt, title, activate in
+            guard let self else { throw CancellationError() }
+            return try await self.performIndependentWrite { api in
+                try await api.generateMascot(prompt: prompt, title: title, activate: activate)
+            }
+        }
+        hostMascot.deletePack = { [weak self] id in
+            guard let self else { throw CancellationError() }
+            return try await self.performIndependentWrite { api in
+                try await api.deleteMascot(id: id)
+            }
+        }
+    }
+
     @discardableResult
     func clearConfiguration() -> Bool {
         guard !isMutating, !isUploadingVideo, !isUpdatingNotifications else {
@@ -4452,6 +4521,7 @@ final class CantripRemoteModel: ObservableObject {
             lanBrowser.stop()
             configurationGeneration += 1
             privateMascot.reset()
+            hostMascot.reset()
             usageIdentity = UUID()
             imageCache.removeAllObjects()
             artifactThumbnails.removeAll()
@@ -6878,6 +6948,7 @@ final class CantripRemoteModel: ObservableObject {
                     try await api.privateMascot(revision: revision)
                 }
             }
+            hostMascot.observe(profile: listing.mascotProfile, catalogRevision: listing.mascotCatalogRevision)
             if errorMessage != nil { errorMessage = nil }
             syncLiveStatusPairing()
             liveStatus?.refreshIfDue(anyStreaming: listed.contains { $0.isStreaming }

@@ -15,6 +15,9 @@ enum WatchSettings {
     private static let internetKey = "cantrip.watch.internet"
     private static let serverKey = "cantrip.watch.server"
     private static let lastRouteKey = "cantrip.watch.lastRoute"
+    private static let mascotProfileKey = "cantrip.watch.mascotProfile"
+    private static let mascotCatalogKey = "cantrip.watch.mascotCatalog"
+    private static let mascotCatalogRevKey = "cantrip.watch.mascotCatalogRev"
     static let speakRepliesKey = "cantrip.watch.speakReplies"
     static let faceModeEnabledKey = "cantrip.watch.faceModeEnabled"
 
@@ -69,6 +72,61 @@ enum WatchSettings {
     static var faceModeEnabled: Bool {
         get { defaults.object(forKey: faceModeEnabledKey) as? Bool ?? true }
         set { defaults.set(newValue, forKey: faceModeEnabledKey) }
+    }
+
+    static var cachedMascotProfile: CantripHostMascotProfile {
+        get {
+            guard let data = defaults.data(forKey: mascotProfileKey),
+                  let decoded = try? JSONDecoder().decode(CantripHostMascotProfile.self, from: data) else {
+                return .defaultProfile
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: mascotProfileKey)
+            }
+        }
+    }
+
+    static var cachedMascotCatalog: [CantripHostMascotSummary] {
+        get {
+            guard let data = defaults.data(forKey: mascotCatalogKey),
+                  let decoded = try? JSONDecoder().decode([CantripHostMascotSummary].self, from: data),
+                  !decoded.isEmpty else {
+                return [.lumaSummary]
+            }
+            return decoded
+        }
+        set {
+            if let data = try? JSONEncoder().encode(newValue) {
+                defaults.set(data, forKey: mascotCatalogKey)
+            }
+        }
+    }
+
+    static var cachedMascotCatalogRevision: String? {
+        get { defaults.string(forKey: mascotCatalogRevKey) }
+        set { defaults.set(newValue, forKey: mascotCatalogRevKey) }
+    }
+
+    static func cachedMascotPackURL(id: String) -> URL? {
+        guard let caches = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let dir = caches.appendingPathComponent("CantripWatchMascots", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("\(id).json")
+    }
+
+    static func saveMascotPackPayload(_ payload: CantripHostMascotPackPayload) {
+        guard let url = cachedMascotPackURL(id: payload.id),
+              let data = try? JSONEncoder().encode(payload) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+
+    static func loadMascotPackPayload(id: String) -> CantripHostMascotPackPayload? {
+        guard let url = cachedMascotPackURL(id: id),
+              let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(CantripHostMascotPackPayload.self, from: data)
     }
 
     static func signer() throws -> CantripDeviceSigner {

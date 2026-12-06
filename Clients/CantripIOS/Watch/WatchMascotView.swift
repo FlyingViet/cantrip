@@ -44,7 +44,7 @@ enum WatchMascotMood: Equatable, CaseIterable {
 
     var badgeText: String {
         switch self {
-        case .idle: return "Tap Pip to talk"
+        case .idle: return "Tap to talk"
         case .listening: return "Listening…"
         case .thinking: return "Thinking…"
         case .speaking: return "Speaking"
@@ -53,9 +53,22 @@ enum WatchMascotMood: Equatable, CaseIterable {
         case .error: return "Tap to retry"
         }
     }
+
+    var dynamicState: CantripDynamicMascotState {
+        switch self {
+        case .idle: return .idle
+        case .listening: return .listening
+        case .thinking: return .thinking
+        case .speaking: return .speaking
+        case .waitingForApproval: return .curious
+        case .celebrating: return .idle
+        case .error: return .concerned
+        }
+    }
 }
 
 enum WatchMascotOutfit: String, CaseIterable, Identifiable {
+    case luma
     case starryPlush
     case dinoHoodie
     case pandaKitty
@@ -66,6 +79,7 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .luma: return "Luma"
         case .starryPlush: return "Starry Plush"
         case .dinoHoodie: return "Dino Hoodie"
         case .pandaKitty: return "Panda Kitty"
@@ -73,6 +87,7 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
     }
 
     var isCat: Bool { self == .pandaKitty }
+    var isLuma: Bool { self == .luma }
 
     struct Palette {
         let background: [Color]
@@ -84,6 +99,15 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
 
     var palette: Palette {
         switch self {
+        case .luma:
+            return Palette(
+                background: [Color(red: 0.10, green: 0.16, blue: 0.26), .black],
+                hood: [Color(red: 0.96, green: 0.95, blue: 1.0), Color(red: 0.80, green: 0.73, blue: 1.0),
+                       Color(red: 0.49, green: 0.39, blue: 0.90)],
+                recess: Color(red: 0.10, green: 0.07, blue: 0.20),
+                paw: [Color(red: 0.80, green: 0.73, blue: 1.0), Color(red: 0.49, green: 0.39, blue: 0.90)],
+                accent: Color(red: 0.36, green: 0.91, blue: 0.86)
+            )
         case .starryPlush:
             return Palette(
                 background: [Color(red: 0.24, green: 0.17, blue: 0.44), Color(red: 0.05, green: 0.035, blue: 0.11)],
@@ -150,21 +174,24 @@ struct WatchFullScreenMascotLayout: Equatable {
     }
 }
 
-/// Full-screen edge-to-edge animated Pip companion for Apple Watch (idle + active full-duplex).
-/// Renders pure vector shapes inside a full-bleed SwiftUI `Canvas` with zero `Text` rasterization.
+/// Full-screen edge-to-edge animated companion for Apple Watch (idle + active full-duplex).
+/// Renders Concept C ("Luma"), any dynamically hot-loaded Mac host vector/sprite pack, or
+/// built-in hooded plush outfits in a full-bleed SwiftUI `Canvas` with zero `Text` rasterization.
 struct WatchFullScreenMascotView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.starryPlush.rawValue
+    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.luma.rawValue
 
     let mood: WatchMascotMood
     let level: Float
     var isMuted: Bool = false
     var isDuplexLive: Bool = false
+    var hostMascot: CantripHostMascotSummary? = nil
+    var hostSprite: CantripDecodedSpriteMascot? = nil
     var frameTime: TimeInterval? = nil
 
     private var outfit: WatchMascotOutfit {
-        WatchMascotOutfit(rawValue: outfitRaw) ?? .starryPlush
+        WatchMascotOutfit(rawValue: outfitRaw) ?? .luma
     }
 
     private var animates: Bool {
@@ -176,16 +203,54 @@ struct WatchFullScreenMascotView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1.0)
             let clampedLevel = Double(min(max(level, 0), 1))
+            let hasMotion = animates || frameTime != nil
             Canvas { context, canvasSize in
-                WatchMascotRenderer(
-                    mood: mood,
-                    outfit: outfit,
-                    time: time,
-                    level: clampedLevel,
-                    motion: animates || frameTime != nil,
-                    isMuted: isMuted,
-                    isDuplexLive: isDuplexLive
-                ).drawFullScreen(in: &context, size: canvasSize)
+                if let hostSprite, hostMascot?.isSprite == true {
+                    CantripSpriteMascotRenderer(
+                        sprite: hostSprite,
+                        state: isMuted ? .idle : mood.dynamicState,
+                        layout: .fullscreen,
+                        time: time,
+                        audioLevel: isMuted ? 0 : clampedLevel,
+                        motion: hasMotion,
+                        isAlwaysOn: false,
+                        dark: true
+                    ).draw(in: &context, size: canvasSize)
+                } else if let pack = hostMascot, pack.isDynamicVector {
+                    CantripDynamicMascotRenderer(
+                        spec: pack.vectorSpec ?? .luma,
+                        palette: pack.palette ?? .luma,
+                        state: isMuted ? .idle : mood.dynamicState,
+                        layout: .fullscreen,
+                        time: time,
+                        audioLevel: isMuted ? 0 : clampedLevel,
+                        motion: hasMotion,
+                        isAlwaysOn: false,
+                        celebration: mood == .celebrating ? 0.35 : nil
+                    ).draw(in: &context, size: canvasSize)
+                } else if outfit.isLuma {
+                    CantripDynamicMascotRenderer(
+                        spec: .luma,
+                        palette: .luma,
+                        state: isMuted ? .idle : mood.dynamicState,
+                        layout: .fullscreen,
+                        time: time,
+                        audioLevel: isMuted ? 0 : clampedLevel,
+                        motion: hasMotion,
+                        isAlwaysOn: false,
+                        celebration: mood == .celebrating ? 0.35 : nil
+                    ).draw(in: &context, size: canvasSize)
+                } else {
+                    WatchMascotRenderer(
+                        mood: mood,
+                        outfit: outfit,
+                        time: time,
+                        level: clampedLevel,
+                        motion: hasMotion,
+                        isMuted: isMuted,
+                        isDuplexLive: isDuplexLive
+                    ).drawFullScreen(in: &context, size: canvasSize)
+                }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -194,20 +259,22 @@ struct WatchFullScreenMascotView: View {
     }
 }
 
-/// Compact circular Pip mascot avatar used inside urgent interactive card headers.
+/// Compact circular mascot avatar used inside urgent interactive card headers.
 struct WatchMascotView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
-    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.starryPlush.rawValue
+    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.luma.rawValue
 
     let mood: WatchMascotMood
     let level: Float
     var size: CGFloat = 92
     var compactHalo: Bool = false
+    var hostMascot: CantripHostMascotSummary? = nil
+    var hostSprite: CantripDecodedSpriteMascot? = nil
     var frameTime: TimeInterval? = nil
 
     private var outfit: WatchMascotOutfit {
-        WatchMascotOutfit(rawValue: outfitRaw) ?? .starryPlush
+        WatchMascotOutfit(rawValue: outfitRaw) ?? .luma
     }
 
     private var animates: Bool {
@@ -219,6 +286,7 @@ struct WatchMascotView: View {
         TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1.0)
             let clampedLevel = CGFloat(min(max(level, 0), 1))
+            let hasMotion = animates || frameTime != nil
             let haloPad: CGFloat = compactHalo ? 8 : 16
             ZStack {
                 // Audio-reactive / mood halo rings drawn with pure shapes (zero Text rasterization).
@@ -242,13 +310,46 @@ struct WatchMascotView: View {
                 }
 
                 Canvas { context, canvasSize in
-                    WatchMascotRenderer(
-                        mood: mood,
-                        outfit: outfit,
-                        time: time,
-                        level: Double(clampedLevel),
-                        motion: animates || frameTime != nil
-                    ).draw(in: &context, size: canvasSize)
+                    if let hostSprite, hostMascot?.isSprite == true {
+                        CantripSpriteMascotRenderer(
+                            sprite: hostSprite,
+                            state: mood.dynamicState,
+                            layout: .avatar,
+                            time: time,
+                            audioLevel: Double(clampedLevel),
+                            motion: hasMotion,
+                            isAlwaysOn: false,
+                            dark: true
+                        ).draw(in: &context, size: canvasSize)
+                    } else if let pack = hostMascot, pack.isDynamicVector {
+                        CantripDynamicMascotRenderer(
+                            spec: pack.vectorSpec ?? .luma,
+                            palette: pack.palette ?? .luma,
+                            state: mood.dynamicState,
+                            layout: .avatar,
+                            time: time,
+                            audioLevel: Double(clampedLevel),
+                            motion: hasMotion
+                        ).draw(in: &context, size: canvasSize)
+                    } else if outfit.isLuma {
+                        CantripDynamicMascotRenderer(
+                            spec: .luma,
+                            palette: .luma,
+                            state: mood.dynamicState,
+                            layout: .avatar,
+                            time: time,
+                            audioLevel: Double(clampedLevel),
+                            motion: hasMotion
+                        ).draw(in: &context, size: canvasSize)
+                    } else {
+                        WatchMascotRenderer(
+                            mood: mood,
+                            outfit: outfit,
+                            time: time,
+                            level: Double(clampedLevel),
+                            motion: hasMotion
+                        ).draw(in: &context, size: canvasSize)
+                    }
                 }
                 .frame(width: size, height: size)
                 .clipShape(Circle())
@@ -747,9 +848,43 @@ struct WatchMascotRenderer {
 /// to keep lit pixel area minimal and preserve Apple Watch Ultra battery life.
 struct WatchSleepyPipWireframeView: View {
     var size: CGFloat = 62
+    var hostMascot: CantripHostMascotSummary? = nil
+    var hostSprite: CantripDecodedSpriteMascot? = nil
+    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.luma.rawValue
+
+    private var usesDynamicWireframe: Bool {
+        if let hostMascot, hostMascot.isDynamicVector || hostMascot.isSprite { return true }
+        return (WatchMascotOutfit(rawValue: outfitRaw) ?? .luma).isLuma
+    }
 
     var body: some View {
         Canvas { context, canvasSize in
+            if let hostSprite, hostMascot?.isSprite == true {
+                CantripSpriteMascotRenderer(
+                    sprite: hostSprite,
+                    state: .sleeping,
+                    layout: .fullscreen,
+                    time: 1,
+                    audioLevel: 0,
+                    motion: false,
+                    isAlwaysOn: true,
+                    dark: true
+                ).draw(in: &context, size: canvasSize)
+                return
+            }
+            if usesDynamicWireframe {
+                CantripDynamicMascotRenderer(
+                    spec: hostMascot?.vectorSpec ?? .luma,
+                    palette: hostMascot?.palette ?? .luma,
+                    state: .sleeping,
+                    layout: .fullscreen,
+                    time: 1,
+                    audioLevel: 0,
+                    motion: false,
+                    isAlwaysOn: true
+                ).draw(in: &context, size: canvasSize)
+                return
+            }
             let s = min(canvasSize.width, canvasSize.height)
             let strokeColor = Color(red: 0.56, green: 0.48, blue: 0.86).opacity(0.68)
             let accentColor = Color(red: 0.78, green: 0.68, blue: 0.42).opacity(0.65)

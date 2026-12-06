@@ -1543,6 +1543,7 @@ struct ChatView: View {
             }
         }
         .cantripPersonalMascot(remote.privateMascot)
+        .cantripHostMascot(remote.hostMascot)
         .onAppear {
             homeSnapshotsAllowedFrom = Date().addingTimeInterval(2.5)
             voice.requestAuth()

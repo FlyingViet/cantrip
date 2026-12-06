@@ -125,16 +125,25 @@ struct CantripVoiceConfig: Decodable, Equatable {
         let protocolVersion: Int?
     }
 
+    struct Mascot: Decodable, Equatable {
+        let name: String
+        let activeMascotID: String
+        let revision: String
+        let catalogRevision: String?
+    }
+
     let home: Home?
     let internet: String?
     let tabs: Tabs?
     let duplex: Duplex?
+    let mascot: Mascot?
 
-    init(home: Home?, internet: String?, tabs: Tabs? = nil, duplex: Duplex? = nil) {
+    init(home: Home?, internet: String?, tabs: Tabs? = nil, duplex: Duplex? = nil, mascot: Mascot? = nil) {
         self.home = home
         self.internet = internet
         self.tabs = tabs
         self.duplex = duplex
+        self.mascot = mascot
     }
 }
 
@@ -238,6 +247,18 @@ enum CantripWatchURL {
         components.query = nil
         components.fragment = nil
         return components.url
+    }
+
+    static func mascotPackTarget(id: String, revision: String? = nil, maxDim: Int = 420) -> String? {
+        let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty,
+              trimmed.unicodeScalars.allSatisfy({
+                  (97...122).contains($0.value) || (65...90).contains($0.value)
+                      || (48...57).contains($0.value) || $0.value == 45 || $0.value == 95
+              }) else { return nil }
+        var query = ["maxDim=\(maxDim)"]
+        if let revision, !revision.isEmpty { query.append("revision=\(revision)") }
+        return "/api/v1/voice/mascots/\(trimmed)?\(query.joined(separator: "&"))"
     }
 
     /// `base` + a request target (path and optional query), sent exactly as signed.

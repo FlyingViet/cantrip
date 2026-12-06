@@ -243,13 +243,121 @@ final class CantripMascotTests: XCTestCase {
     }
 
     func testOutfitsKeepStableStoredValuesAndDefaultToStarryPlush() {
-        XCTAssertEqual(CantripMascotOutfit.allCases.map(\.rawValue), ["starryPlush", "dinoHoodie", "pandaKitty"])
+        XCTAssertEqual(CantripMascotOutfit.allCases.map(\.rawValue), ["luma", "starryPlush", "dinoHoodie", "pandaKitty"])
         XCTAssertEqual(CantripMascotOutfit.storageKey, "cantrip.mascot.outfit")
         XCTAssertNil(CantripMascotOutfit(rawValue: "unknownOutfit"))
+        XCTAssertEqual(CantripMascotOutfit.luma.title, "Luma")
         XCTAssertEqual(CantripMascotOutfit.dinoHoodie.title, "Dino Hoodie")
         XCTAssertEqual(CantripMascotOutfit.pandaKitty.title, "Panda Kitty")
         XCTAssertEqual(CantripMascotOutfit.allCases.filter(\.isCat), [.pandaKitty])
         XCTAssertEqual(Set(CantripMascotMood.allCases.map(\.title)).count, CantripMascotMood.allCases.count)
+    }
+
+    func testHostMascotStoreSyncsNameFromHostAndHotLoadsGeneratedPack() async throws {
+        let suiteName = "cantrip.mascot.host.sync.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = CantripHostMascotStore(defaults: defaults)
+        let owl = CantripHostMascotSummary(
+            id: "starlight-owl",
+            title: "Starlight Owl",
+            summary: "Generated indigo owl familiar",
+            kind: "vector",
+            builtIn: false,
+            revision: "rev-owl-1",
+            aspectMode: "fullscreen",
+            sparkX: 0.5,
+            sparkY: 0.3,
+            palette: .luma,
+            vectorSpec: CantripHostMascotVectorSpec(
+                archetype: "owl", earStyle: "tuftedOwl", eyeStyle: "round",
+                tailStyle: "wings", markStyle: "crescent", accessory: "crown"
+            ),
+            availableStates: ["idle", "blink", "listening", "thinking", "speaking", "sleeping"],
+            prompt: "starlight owl"
+        )
+        let catalog = CantripHostMascotCatalog(
+            profile: CantripHostMascotProfile(name: "Nyx", activeMascotID: "starlight-owl", updatedAt: 10, revision: "p1"),
+            catalogRevision: "c1",
+            packs: [.lumaSummary, owl]
+        )
+
+        var pushedName: String?
+        store.fetchCatalog = { catalog }
+        store.pushProfile = { name, activeID in
+            pushedName = name
+            return CantripHostMascotCatalog(
+                profile: CantripHostMascotProfile(
+                    name: name ?? catalog.profile.name,
+                    activeMascotID: activeID ?? catalog.profile.activeMascotID,
+                    updatedAt: 20,
+                    revision: "p2"
+                ),
+                catalogRevision: "c2",
+                packs: catalog.packs
+            )
+        }
+        store.generatePack = { prompt, title, _ in
+            CantripHostMascotGenerateResponse(pack: owl, catalog: catalog)
+        }
+
+        await store.refreshNow()
+        XCTAssertEqual(store.profile.name, "Nyx")
+        XCTAssertEqual(defaults.string(forKey: CantripMascotName.storageKey), "Nyx")
+        XCTAssertEqual(store.activePackSummary?.id, "starlight-owl")
+        XCTAssertTrue(store.usesDynamicRenderer)
+
+        store.syncNameToHost("Kitsune")
+        try await Task.sleep(for: .milliseconds(80))
+        XCTAssertEqual(pushedName, "Kitsune")
+        XCTAssertEqual(defaults.string(forKey: CantripMascotName.storageKey), "Kitsune")
+
+        let generated = await store.generateMascotOnHost(prompt: "starlight owl", title: "Starlight Owl", activate: true)
+        XCTAssertEqual(generated?.id, "starlight-owl")
+
+        if let dir = ProcessInfo.processInfo.environment["TEST_RUNNER_HOME_ARTIFACT_DIR"], !dir.isEmpty,
+           let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
+            // Render iPhone Mascot Customization sheet with Concept C Luma + synced name + dynamic host pack
+            let savedName = UserDefaults.standard.string(forKey: CantripMascotName.storageKey)
+            let savedOutfit = UserDefaults.standard.string(forKey: CantripMascotOutfit.storageKey)
+            let savedPersonal = UserDefaults.standard.object(forKey: CantripPrivateMascot.enabledKey)
+            defer {
+                if let savedName { UserDefaults.standard.set(savedName, forKey: CantripMascotName.storageKey) }
+                else { UserDefaults.standard.removeObject(forKey: CantripMascotName.storageKey) }
+                if let savedOutfit { UserDefaults.standard.set(savedOutfit, forKey: CantripMascotOutfit.storageKey) }
+                else { UserDefaults.standard.removeObject(forKey: CantripMascotOutfit.storageKey) }
+                if let savedPersonal { UserDefaults.standard.set(savedPersonal, forKey: CantripPrivateMascot.enabledKey) }
+                else { UserDefaults.standard.removeObject(forKey: CantripPrivateMascot.enabledKey) }
+            }
+            UserDefaults.standard.set("Luma", forKey: CantripMascotName.storageKey)
+            UserDefaults.standard.set(CantripMascotOutfit.luma.rawValue, forKey: CantripMascotOutfit.storageKey)
+            UserDefaults.standard.set(false, forKey: CantripPrivateMascot.enabledKey)
+
+            let lumaCatalog = CantripHostMascotCatalog(
+                profile: CantripHostMascotProfile(name: "Luma", activeMascotID: "luma", updatedAt: 30, revision: "p3"),
+                catalogRevision: "c3",
+                packs: [.lumaSummary, owl]
+            )
+            store.fetchCatalog = { lumaCatalog }
+            await store.refreshNow()
+
+            let controller = UIHostingController(rootView: CantripMascotCustomizationView().cantripHostMascot(store))
+            controller.overrideUserInterfaceStyle = .dark
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(origin: .zero, size: CGSize(width: 393, height: 852))
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            try await Task.sleep(for: .milliseconds(300))
+            controller.view.layoutIfNeeded()
+            let img = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(img.pngData()).write(
+                to: URL(fileURLWithPath: dir).appendingPathComponent("iphone-mascot-luma-customization.png")
+            )
+        }
     }
 
     private func render(_ view: some View, scale: CGFloat = 2) throws -> Data {

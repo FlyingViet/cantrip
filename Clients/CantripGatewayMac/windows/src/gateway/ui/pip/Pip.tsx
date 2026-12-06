@@ -4,6 +4,14 @@ import type { JSX } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { CELEBRATION_DURATION, drawMascot, isBusy, type MascotMood, type OutfitID } from "./mascot";
 import { personalMascot } from "../../state/privateMascot";
+import {
+  activeHostMascotSummary,
+  drawDynamicHostMascot,
+  hostMascotCatalog,
+  hostMascotProfile,
+  hostMascotSpriteBitmap,
+} from "../../state/hostMascot";
+import type { HostMascotSummary } from "../../api/types";
 import { drawPrivateMascot, type PrivateMascotPack } from "./privateMascot";
 
 const FRAME_INTERVAL = 1000 / 30;
@@ -18,10 +26,14 @@ export interface PipProps {
   frameTime?: number;
   /** Outfit thumbnails always opt out. */
   personal?: boolean;
+  /** Explicit host dynamic mascot preview card. */
+  dynamicPack?: HostMascotSummary;
 }
 
 interface Live extends PipProps {
   pack: PrivateMascotPack | null;
+  hostPack: HostMascotSummary | null;
+  hostSprite: ImageBitmap | null;
   /** `performance.now()` when the current celebration hop started. */
   celebrationStart: number | null;
 }
@@ -29,13 +41,22 @@ interface Live extends PipProps {
 /** Decorative: the caller labels the control that hosts Pip. */
 export function Pip(props: PipProps): JSX.Element {
   const pack = props.personal === false ? null : personalMascot.value.pack;
+  // Subscribe to host mascot signals when rendering live avatar
+  void hostMascotProfile.value;
+  void hostMascotCatalog.value;
+  const spriteEntry = hostMascotSpriteBitmap.value;
+  const hostPack = props.dynamicPack ?? (props.personal === false ? null : activeHostMascotSummary());
+  const hostSprite = props.personal === false || props.dynamicPack
+    ? null
+    : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? spriteEntry.bitmap : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const live = useRef<Live>({ ...props, pack, celebrationStart: null });
+  const live = useRef<Live>({ ...props, pack, hostPack, hostSprite, celebrationStart: null });
   const refresh = useRef<() => void>(() => {});
   const previousMood = useRef(props.mood);
   const previousPack = useRef(pack);
   Object.assign(live.current, {
-    mood: props.mood, outfit: props.outfit, size: props.size, frameTime: props.frameTime, pack,
+    mood: props.mood, outfit: props.outfit, size: props.size, frameTime: props.frameTime,
+    pack, hostPack, hostSprite,
   });
 
   useLayoutEffect(() => {
@@ -79,7 +100,16 @@ export function Pip(props: PipProps): JSX.Element {
         reduceMotion: !motion && state.frameTime === undefined,
         celebration,
       };
-      if (state.pack) drawPrivateMascot(ctx, state.pack, { ...options, dark: dark.matches });
+      if (state.hostSprite && state.hostPack?.kind === "sprite") {
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+        ctx.clip();
+        ctx.drawImage(state.hostSprite, 0, 0, size, size);
+        ctx.restore();
+      } else if (state.hostPack && (state.hostPack.kind === "vector" || state.hostPack.id === "luma")) {
+        drawDynamicHostMascot(ctx, state.hostPack, options);
+      } else if (state.pack) drawPrivateMascot(ctx, state.pack, { ...options, dark: dark.matches });
       else drawMascot(ctx, options);
     };
 

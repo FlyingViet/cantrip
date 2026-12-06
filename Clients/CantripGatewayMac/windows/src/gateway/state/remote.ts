@@ -21,6 +21,7 @@ import { parseUpcoming, upcomingPath } from "./upcoming";
 import { parseViews, supportsViews, viewsPath } from "./views";
 import { type HomeLiveCards, liveCardsNeeded, liveCardsPath, parseLiveCards, tasksPath, updatingKey } from "./liveCards";
 import { privateMascotLoader } from "./privateMascot";
+import { observeHostMascot, resetHostMascot } from "./hostMascot";
 
 export type Detail = PagedRemoteSessionDetail;
 
@@ -184,6 +185,7 @@ async function refreshOnce(): Promise<void> {
   }
   if (mascotConnection !== privateMascotLoader.connectionEpoch) return;
   privateMascotLoader.observe(list.privateMascotRevision, list.privateMascotError);
+  observeHostMascot(list.mascotProfile, list.mascotCatalogRevision);
   lastSuccess = Date.now();
   const now = Date.now();
   for (const [id, at] of answeredHomeInputs) if (now - at > 60000) answeredHomeInputs.delete(id);
@@ -807,6 +809,7 @@ export async function stopBackgroundRun(runID: string): Promise<void> {
 /** Forgets cached state when the app pairs with a different Mac. */
 export function reset(): void {
   privateMascotLoader.reset();
+  resetHostMascot();
   clearRevalidatedReads();
   batch(() => {
     sessions.value = [];

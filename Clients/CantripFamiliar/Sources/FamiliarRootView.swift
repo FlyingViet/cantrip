@@ -152,12 +152,18 @@ struct FamiliarRootView: View {
         }
         .sheet(isPresented: $store.showingSettings) {
             FamiliarSettingsView(env: env, remote: remote, store: store)
+                .cantripPersonalMascot(remote.privateMascot)
+                .cantripHostMascot(remote.hostMascot)
         }
         .fullScreenCover(isPresented: $store.showingVoiceMode) {
             FamiliarVoiceView(store: store, remote: remote) {
                 store.showingVoiceMode = false
             }
+            .cantripPersonalMascot(remote.privateMascot)
+            .cantripHostMascot(remote.hostMascot)
         }
+        .cantripPersonalMascot(remote.privateMascot)
+        .cantripHostMascot(remote.hostMascot)
     }
 
     private func syncVisibleTab() {

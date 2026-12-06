@@ -50,6 +50,7 @@ final class RemoteControlServer {
     private let liveStatus: RemoteLiveStatus
     private let generatedImages = RemoteGeneratedImages.Store()
     private let privateMascot = PrivateMascot.Store()
+    var mascotLibrary = MascotLibrary.shared
     private var privateMascotError: String?
     private var maintenance: RemoteMaintenance?
     /// Single-use MCP App view addresses (main actor), valid for a minute.
@@ -883,7 +884,8 @@ final class RemoteControlServer {
         switch (parts.count, parts.first) {
         case (1, "config"), (1, "turns"), (2, "turns"),
              (1, "duplex"),
-             (1, "surfaces"), (2, "inputs"):
+             (1, "surfaces"), (2, "inputs"),
+             (1, "mascots"), (2, "mascots"):
             return true
         case (2, "duplex") where parts[1] == "status" || parts[1] == "telemetry":
             return true
@@ -982,6 +984,8 @@ final class RemoteControlServer {
                 || request.path == "/api/v1/secrets"
                 || request.path == "/api/v1/settings"
                 || request.path == "/api/v1/mascot"
+                || request.path == "/api/v1/mascots"
+                || request.path.hasPrefix("/api/v1/mascots/")
                 || request.path == "/api/v1/link-previews/image"
                 || request.path.hasPrefix("/api/v1/link-previews/image/")
                 || request.path == "/api/v1/map-tile" else {
@@ -1011,6 +1015,10 @@ final class RemoteControlServer {
                 Log.write("private-mascot: \(error.localizedDescription)")
                 sendError(500, "The personal mascot could not be loaded. Check its files on the Mac.", on: connection)
             }
+            return
+        }
+        if request.path == "/api/v1/mascots" || request.path.hasPrefix("/api/v1/mascots/") {
+            handleMascots(request, on: connection, allowMutations: true)
             return
         }
         if request.path == "/api/v1/mac-access" || request.path.hasPrefix("/api/v1/desktop/") {
@@ -1454,6 +1462,9 @@ final class RemoteControlServer {
                     listing["privateMascotRevision"] = NSNull()
                     listing["privateMascotError"] = "The personal mascot could not be loaded. Check its files on the Mac."
                 }
+                let mascotCatalog = mascotLibrary.catalog()
+                listing["mascotProfile"] = mascotCatalog.profile.json
+                listing["mascotCatalogRevision"] = mascotCatalog.catalogRevision
                 if AppSettings.shared.cantripHomeEnabled {
                     // Web clients pin it as their first tab; tab-list clients ignore it.
                     listing["home"] = snapshot(manager.homeSession, includeMessages: false, on: connection)
@@ -3955,6 +3966,164 @@ final class RemoteControlServer {
         return String(collapsed.prefix(limit))
     }
 
+    /// Unified host-served mascot catalog, profile sync, generation, upload, and pack fetch:
+    /// - Main API (`/api/v1/mascots[/*]`): `allowMutations = true` (paired Bearer clients).
+    /// - Watch API (`/api/v1/voice/mascots[/*]`): `allowMutations = false` (allows GET catalog,
+    ///   GET pack payload, and PUT/POST profile rename/selection over P-256 + `:8799` Funnel).
+    @MainActor
+    private func handleMascots(
+        _ request: HTTPRequest,
+        on connection: RemoteRequestConnection,
+        allowMutations: Bool
+    ) {
+        let prefix = request.path.hasPrefix("/api/v1/voice/mascots")
+            ? "/api/v1/voice/mascots"
+            : "/api/v1/mascots"
+        let tail = String(request.path.dropFirst(prefix.count))
+        let parts = tail.split(separator: "/").map(String.init)
+
+        switch (request.method, parts.count, parts.first) {
+        case ("GET", 0, nil):
+            let catalog = mascotLibrary.catalog()
+            sendEncoded(on: connection) { try JSONEncoder().encode(catalog) }
+
+        case ("PUT", 1, "profile"), ("PATCH", 1, "profile"), ("POST", 1, "profile"):
+            guard request.body.count <= 4_096, let body = request.json else {
+                sendError(400, "Send a JSON object with `name` and/or `activeMascotID`.", on: connection)
+                return
+            }
+            let name = body["name"] as? String
+            let activeID = body["activeMascotID"] as? String
+            guard name != nil || activeID != nil else {
+                sendError(400, "Include `name` and/or `activeMascotID`.", on: connection)
+                return
+            }
+            do {
+                _ = try mascotLibrary.updateProfile(name: name, activeMascotID: activeID)
+                let catalog = mascotLibrary.catalog()
+                sendEncoded(on: connection) { try JSONEncoder().encode(catalog) }
+            } catch let failure as MascotLibrary.Failure {
+                let code: Int = switch failure {
+                case .notFound: 404
+                default: 400
+                }
+                sendError(code, failure.localizedDescription, on: connection)
+            } catch {
+                sendError(500, error.localizedDescription, on: connection)
+            }
+
+        case ("POST", 1, "generate"):
+            guard allowMutations else {
+                sendError(403, "Only paired Cantrip clients can generate new mascots.", on: connection)
+                return
+            }
+            guard request.body.count <= 4_096, let body = request.json,
+                  let prompt = body["prompt"] as? String else {
+                sendError(400, "Send a JSON object with `prompt`.", on: connection)
+                return
+            }
+            let title = body["title"] as? String
+            let id = body["id"] as? String
+            let activate = (body["activate"] as? Bool) ?? true
+            do {
+                let pack = try mascotLibrary.generatePack(prompt: prompt, title: title, id: id, activate: activate)
+                let catalog = mascotLibrary.catalog()
+                struct Response: Encodable {
+                    let pack: MascotLibrary.PackSummary
+                    let catalog: MascotLibrary.CatalogSnapshot
+                }
+                sendEncoded(on: connection) { try JSONEncoder().encode(Response(pack: pack, catalog: catalog)) }
+            } catch let failure as MascotLibrary.Failure {
+                sendError(400, failure.localizedDescription, on: connection)
+            } catch {
+                sendError(500, error.localizedDescription, on: connection)
+            }
+
+        case ("POST", 0, nil):
+            guard allowMutations else {
+                sendError(403, "Only paired Cantrip clients can upload mascot packs.", on: connection)
+                return
+            }
+            guard let body = request.json,
+                  let manifestObj = body["manifest"] else {
+                sendError(400, "Send a JSON object with `manifest` and optional `frames`.", on: connection)
+                return
+            }
+            let activate = (body["activate"] as? Bool) ?? false
+            do {
+                let manifestData = try JSONSerialization.data(withJSONObject: manifestObj)
+                let manifest = try JSONDecoder().decode(MascotLibrary.PackManifest.self, from: manifestData)
+                var frames: [String: Data] = [:]
+                if let rawFrames = body["frames"] as? [String: String] {
+                    for (state, b64) in rawFrames {
+                        guard let decoded = Data(base64Encoded: b64) else {
+                            sendError(400, "Frame '\(state)' must be valid base64 PNG data.", on: connection)
+                            return
+                        }
+                        frames[state] = decoded
+                    }
+                }
+                let pack = try mascotLibrary.installPack(manifest: manifest, frames: frames, activate: activate)
+                let catalog = mascotLibrary.catalog()
+                struct Response: Encodable {
+                    let pack: MascotLibrary.PackSummary
+                    let catalog: MascotLibrary.CatalogSnapshot
+                }
+                sendEncoded(on: connection) { try JSONEncoder().encode(Response(pack: pack, catalog: catalog)) }
+            } catch let failure as MascotLibrary.Failure {
+                sendError(400, failure.localizedDescription, on: connection)
+            } catch {
+                sendError(400, error.localizedDescription, on: connection)
+            }
+
+        case ("GET", 1, let id?):
+            guard id != "profile", id != "generate" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let maxDim = request.query("maxDim").flatMap(Int.init)
+            do {
+                let payload = try mascotLibrary.packPayload(id: id, maxDimension: maxDim)
+                if let rev = request.query("revision"), !rev.isEmpty, rev != payload.revision {
+                    sendError(409, "Mascot pack changed. Refresh the catalog and try again.", on: connection)
+                    return
+                }
+                sendEncoded(on: connection) { try JSONEncoder().encode(payload) }
+            } catch let failure as MascotLibrary.Failure {
+                let code: Int = switch failure {
+                case .notFound: 404
+                default: 400
+                }
+                sendError(code, failure.localizedDescription, on: connection)
+            } catch {
+                sendError(500, error.localizedDescription, on: connection)
+            }
+
+        case ("DELETE", 1, let id?):
+            guard allowMutations else {
+                sendError(403, "Only paired Cantrip clients can delete mascot packs.", on: connection)
+                return
+            }
+            do {
+                try mascotLibrary.deletePack(id: id)
+                let catalog = mascotLibrary.catalog()
+                sendEncoded(on: connection) { try JSONEncoder().encode(catalog) }
+            } catch let failure as MascotLibrary.Failure {
+                let code: Int = switch failure {
+                case .notFound: 404
+                case .protectedPack: 403
+                default: 400
+                }
+                sendError(code, failure.localizedDescription, on: connection)
+            } catch {
+                sendError(500, error.localizedDescription, on: connection)
+            }
+
+        default:
+            sendError(405, "method not allowed", on: connection)
+        }
+    }
+
     /// `/api/v1/voice/config`, `/api/v1/voice/turns`, `/api/v1/voice/turns/<id>`,
     /// `/api/v1/voice/duplex[/{status,config,telemetry}]`, `/api/v1/voice/surfaces`,
     /// `/api/v1/voice/surfaces/<id>/action`, and `/api/v1/voice/inputs/<id>`.
@@ -3966,6 +4135,7 @@ final class RemoteControlServer {
         switch (request.method, parts.count, parts.first) {
         case ("GET", 1, "config"):
             let tabCounts = watchTabCounts()
+            let mascotCatalog = mascotLibrary.catalog()
             Task { @MainActor in
                 let duplex = await DuplexVoiceGateway.shared.status(forceRefresh: false)
                 self.sendJSON([
@@ -3976,6 +4146,12 @@ final class RemoteControlServer {
                         "working": tabCounts.working,
                         "total": tabCounts.total,
                     ],
+                    "mascot": [
+                        "name": mascotCatalog.profile.name,
+                        "activeMascotID": mascotCatalog.profile.activeMascotID,
+                        "revision": mascotCatalog.profile.revision,
+                        "catalogRevision": mascotCatalog.catalogRevision,
+                    ],
                     "duplex": [
                         "enabled": duplex.enabled,
                         "configured": duplex.configured,
@@ -3985,6 +4161,8 @@ final class RemoteControlServer {
                     ],
                 ], on: connection)
             }
+        case (_, 1, "mascots"), (_, 2, "mascots"):
+            handleMascots(request, on: connection, allowMutations: false)
         case ("GET", 1, "duplex"):
             // Both paired clients (Bearer token) and registered Watches (P-256 cantrip-device-v1
             // over main or :8799 voice-only listener) may open a duplex voice WebSocket.
@@ -4850,7 +5028,7 @@ private extension RemoteControlServer {
     <section id="pair"><h2>Pair Cantrip Remote</h2><p class="muted">Paste the token from Cantrip Settings. It stays in this browser only.</p>
     <div id="pairControls"><input id="token" class="grow" type="password" placeholder="Pairing token" autocomplete="off"><button id="pairButton" class="control primary">Connect</button></div><p id="pairError" class="muted"></p></section>
     <main id="app" class="hidden"><aside id="sessionSidebar" class="hidden" aria-labelledby="sessionSidebarTitle"><div id="sessionSidebarHeader"><strong id="sessionSidebarTitle">Tabs</strong></div></aside><header class="workspace">
-    <div id="personalMascotHeader" class="personal-mascot-header hidden"><canvas id="personalMascotCanvas" width="80" height="80" aria-hidden="true"></canvas><span>Cantrip Home</span><label><input id="personalMascotEnabled" type="checkbox">Personal mascot</label><div id="personalMascotError" role="status"></div></div>
+    <div id="personalMascotHeader" class="personal-mascot-header hidden"><canvas id="personalMascotCanvas" width="80" height="80" aria-hidden="true"></canvas><span id="hostMascotName">Cantrip Home</span><select id="hostMascotSelect" aria-label="Active mascot" style="display:none;max-width:150px"></select><button id="hostMascotRenameBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Rename</button><button id="hostMascotGenerateBtn" type="button" style="display:none;font-size:12px;padding:3px 8px">Generate</button><label><input id="personalMascotEnabled" type="checkbox">Personal mascot</label><div id="personalMascotError" role="status"></div></div>
     <div class="prompt-row"><input id="draft" type="text" placeholder="How can I help you?" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashList"><div id="slashPopover" class="slash-popover hidden"><div id="slashList" role="listbox" aria-label="Commands"></div><div id="slashLoading" class="slash-info hidden"><span class="spinner" aria-hidden="true"></span>Loading commands…</div><div id="slashInfo" class="slash-info hidden"></div></div><div id="slashStatus" class="sr-only" role="status" aria-live="polite"></div><div id="mentionPopover" class="slash-popover hidden"><div id="mentionList" role="listbox" aria-label="Tab suggestions"></div><div id="mentionInfo" class="slash-info hidden"></div></div><div id="mentionStatus" class="sr-only" role="status" aria-live="polite"></div><button id="locationButton" class="round" aria-haspopup="dialog" aria-label="Location sharing is off" title="Location: Off. Share this device's location with your messages"><svg class="location-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 1.5 1.5 7l5.5 2 2 5.5z"/></svg></button><button id="resume" class="control quiet hidden">Resume</button><button id="stop" class="round danger hidden" title="Stop" aria-label="Stop">■</button><button id="send" class="round primary" title="Send" aria-label="Send">↑</button></div>
     <div id="mentionChips" class="mention-chips" role="list" aria-label="Mentioned tabs"></div>
     <div class="tools"><nav id="sessions" aria-label="Remote sessions"></nav><button id="newSection" class="round hidden" title="New section" aria-label="New section"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z"/><path d="M8 7.5v4M6 9.5h4"/></svg></button><button id="newSession" class="round" title="New remote session" aria-label="New remote session">+</button><button id="homeTasks" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home tasks">Tasks</button><button id="homeArtifacts" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home artifacts">Artifacts</button><button id="homeBackground" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home background runs">Background</button><button id="homeStartFresh" class="control quiet hidden" title="Keep Home's messages, but don't send them to the model">Start Fresh</button><span class="tools-spacer"></span>
@@ -7508,10 +7686,54 @@ private extension RemoteControlServer {
           if(bitmap.width!==image.size||bitmap.height!==image.size)throw Error("Invalid image size.")}
         return {portrait:decoded[0],blink:decoded[1],sparkX:data.sparkX,sparkY:data.sparkY,dispose:()=>decoded.forEach(image=>image.close())}}
       catch{decoded.forEach(image=>image.close());throw Error("Could not decode personal mascot PNGs.")}}
+    let hostMascotProfile=null,hostMascotCatalog=null,hostMascotCatalogRev=null,hostMascotActivePack=null,hostMascotLoading=false;
     function observePersonalMascot(listed){
       personalHome=listed.home||null;const revision=personalRevision(listed.privateMascotRevision),error=typeof listed.privateMascotError==="string"&&listed.privateMascotError?`Personal mascot: ${listed.privateMascotError}`:null;
       if(personalState.revision!==revision||personalState.hostError!==error||personalState.token!==token)clearPersonalPack(revision,error);
+      if(listed.mascotProfile&&typeof listed.mascotProfile.name==="string"){hostMascotProfile=listed.mascotProfile;try{localStorage.setItem("cantrip.mascot.name",hostMascotProfile.name==="Pip"?"":hostMascotProfile.name)}catch{}}
+      const nextCatRev=typeof listed.mascotCatalogRevision==="string"?listed.mascotCatalogRevision:null;
+      if(nextCatRev&&nextCatRev!==hostMascotCatalogRev){hostMascotCatalogRev=nextCatRev;loadHostMascotCatalog()}
       renderPersonalMascot();loadPersonalMascot()}
+    async function loadHostMascotCatalog(){
+      if(!token||hostMascotLoading)return;hostMascotLoading=true;
+      try{const cat=await api("/api/v1/mascots",{cache:"no-store",wait:true});hostMascotCatalog=cat;hostMascotProfile=cat.profile||hostMascotProfile;
+        const activeID=hostMascotProfile?.activeMascotID;const summary=(cat.packs||[]).find(p=>p.id===activeID)||null;
+        if(summary&&summary.kind==="sprite"&&summary.id!=="personal"){
+          const full=await api(`/api/v1/mascots/${encodeURIComponent(summary.id)}?revision=${encodeURIComponent(summary.revision)}`,{cache:"no-store",wait:true});
+          const idleB64=full?.frames?.idle;if(idleB64){const bin=atob(idleB64);const bytes=new Uint8Array(bin.length);for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);const bmp=await createImageBitmap(new Blob([bytes],{type:"image/png"}));hostMascotActivePack={...summary,bitmap:bmp}}else hostMascotActivePack=summary}
+        else{hostMascotActivePack=summary}
+        syncHostMascotControls();renderPersonalMascot()}
+      catch{}finally{hostMascotLoading=false}}
+    function syncHostMascotControls(){
+      const nameEl=$("hostMascotName"),sel=$("hostMascotSelect"),ren=$("hostMascotRenameBtn"),gen=$("hostMascotGenerateBtn");
+      if(nameEl)nameEl.textContent=hostMascotProfile?.name||"Cantrip Home";
+      if(sel&&hostMascotCatalog?.packs?.length){
+        sel.replaceChildren(...hostMascotCatalog.packs.map(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.title;o.selected=p.id===hostMascotProfile?.activeMascotID;return o}));
+        sel.style.display="";if(ren)ren.style.display="";if(gen)gen.style.display=""}}
+    function paintVectorMascot(ctx,pack,pose,pixels){
+      const pal=pack?.palette||{bgTop:"#192842",bgBottom:"#000000",primary:"#F5F1FF",secondary:"#7C63E6",accent:"#5CE8DC",eye:"#5CE8DC",cheek:"#FF7EB3",ink:"#181233"};
+      ctx.save();ctx.scale(pixels,pixels);ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);
+      const bg=ctx.createLinearGradient(0,0,0,1);bg.addColorStop(0,pal.bgTop);bg.addColorStop(1,pal.bgBottom);ctx.fillStyle=bg;ctx.fill();ctx.clip();
+      ctx.translate(.5,.54+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);
+      // Ears
+      const earStyle=pack?.vectorSpec?.earStyle||"tallFox";
+      if(earStyle==="tallFox"||earStyle==="cat"){
+        for(const s of [-1,1]){ctx.beginPath();ctx.moveTo(s*.32,-.06);ctx.quadraticCurveTo(s*.40,-.40,s*.28,-.44);ctx.quadraticCurveTo(s*.14,-.36,s*.08,-.14);ctx.closePath();ctx.fillStyle=pal.primary;ctx.fill();
+          ctx.beginPath();ctx.moveTo(s*.28,-.10);ctx.quadraticCurveTo(s*.33,-.33,s*.26,-.36);ctx.quadraticCurveTo(s*.16,-.30,s*.12,-.14);ctx.closePath();ctx.fillStyle=pal.accent;ctx.fill()}}
+      // Head
+      ctx.beginPath();ctx.ellipse(0,.02,.34,.28,0,0,Math.PI*2);ctx.fillStyle=pal.primary;ctx.fill();
+      // Forehead diamond rune
+      ctx.beginPath();ctx.moveTo(0,-.18);ctx.lineTo(.035,-.12);ctx.lineTo(0,-.07);ctx.lineTo(-.035,-.12);ctx.closePath();ctx.fillStyle=pal.accent;ctx.fill();
+      // Eyes
+      for(const sx of [-.14,.14]){
+        if(pose.closed){ctx.beginPath();ctx.moveTo(sx-.06,.02);ctx.quadraticCurveTo(sx,-.04,sx+.06,.02);ctx.strokeStyle=pal.ink;ctx.lineWidth=.035;ctx.lineCap="round";ctx.stroke()}
+        else{ctx.beginPath();ctx.ellipse(sx,.02,.075,.085,0,0,Math.PI*2);ctx.fillStyle=pal.ink;ctx.fill();
+          ctx.beginPath();ctx.ellipse(sx,.025,.05,.06,0,0,Math.PI*2);ctx.fillStyle=pal.eye;ctx.fill();
+          ctx.beginPath();ctx.arc(sx,.02,.026,0,Math.PI*2);ctx.fillStyle=pal.ink;ctx.fill();
+          ctx.beginPath();ctx.arc(sx+.02,-.01,.018,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill()}}
+      // Tail wave
+      ctx.beginPath();ctx.moveTo(-.32,.34);ctx.quadraticCurveTo(0,.22,.32,.34);ctx.strokeStyle=pal.accent;ctx.lineWidth=.06;ctx.lineCap="round";ctx.stroke();
+      ctx.restore()}
     async function loadPersonalMascot(){
       const state=personalState;
       if(!personalEnabled||!token||!state.revision||state.hostError||state.pack||state.loading||state.attempts>=3||Date.now()<state.retryAt)return;
@@ -7543,17 +7765,25 @@ private extension RemoteControlServer {
         hop:reduced||celebration===null||celebration>=personalCelebrationDuration?0:-.065*Math.sin(Math.PI*Math.max(0,celebration)/personalCelebrationDuration),
         spark:personalBusy(mood)||mood==="listening"||mood==="speaking"?(reduced?0.8:.7+.3*Math.sin(time*Math.PI*2/1.2)):0}}
     function paintPersonalMascot(){
-      const pack=personalState.pack,canvas=$("personalMascotCanvas"),ctx=canvas.getContext("2d");if(!pack||!ctx)return;
+      const pack=personalState.pack,canvas=$("personalMascotCanvas"),ctx=canvas.getContext("2d");if(!ctx)return;
+      const usePersonal=personalEnabled&&pack&&hostMascotProfile?.activeMascotID==="personal";
+      const fallbackPersonal=personalEnabled&&pack&&!hostMascotActivePack;
       const pixels=Math.max(1,Math.round(40*(devicePixelRatio||1)));if(canvas.width!==pixels||canvas.height!==pixels){canvas.width=pixels;canvas.height=pixels}
       const elapsed=personalHop===null?null:(performance.now()-personalHop)/1000;if(elapsed>=personalCelebrationDuration)personalHop=null;
       const pose=personalPose(personalMood,personalMotion.matches?1:Date.now()/1000,personalMotion.matches,elapsed);
-      ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,pixels,pixels);ctx.save();ctx.scale(pixels,pixels);
-      ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);ctx.fillStyle=personalDark.matches?"#30213f":"#fff4df";ctx.fill();ctx.clip();
-      ctx.translate(.5,.5+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);ctx.drawImage(pose.closed?pack.blink:pack.portrait,-.5,-.5,1,1);
-      if(pose.spark){ctx.translate(pack.sparkX-.5,pack.sparkY-.5);ctx.scale(pose.spark,pose.spark);ctx.beginPath();
-        for(let index=0;index<8;index++){const angle=index*Math.PI/4,radius=index%2?.015:.06,x=Math.sin(angle)*radius,y=-Math.cos(angle)*radius;if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y)}
-        ctx.closePath();ctx.fillStyle="#ffd777";ctx.fill()}ctx.restore()}
-    function personalVisible(){return personalEnabled&&personalState.pack&&personalHome?.id===selected&&personalOnScreen&&!document.hidden&&!$("app").classList.contains("hidden")}
+      ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,pixels,pixels);
+      if(usePersonal||fallbackPersonal){
+        ctx.save();ctx.scale(pixels,pixels);
+        ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);ctx.fillStyle=personalDark.matches?"#30213f":"#fff4df";ctx.fill();ctx.clip();
+        ctx.translate(.5,.5+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);ctx.drawImage(pose.closed?pack.blink:pack.portrait,-.5,-.5,1,1);
+        if(pose.spark){ctx.translate(pack.sparkX-.5,pack.sparkY-.5);ctx.scale(pose.spark,pose.spark);ctx.beginPath();
+          for(let index=0;index<8;index++){const angle=index*Math.PI/4,radius=index%2?.015:.06,x=Math.sin(angle)*radius,y=-Math.cos(angle)*radius;if(index)ctx.lineTo(x,y);else ctx.moveTo(x,y)}
+          ctx.closePath();ctx.fillStyle="#ffd777";ctx.fill()}ctx.restore();return}
+      if(hostMascotActivePack?.bitmap){
+        ctx.save();ctx.scale(pixels,pixels);ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);ctx.clip();
+        ctx.translate(.5,.5+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);ctx.drawImage(hostMascotActivePack.bitmap,-.5,-.5,1,1);ctx.restore();return}
+      if(hostMascotActivePack)paintVectorMascot(ctx,hostMascotActivePack,pose,pixels)}
+    function personalVisible(){return ((personalEnabled&&personalState.pack)||hostMascotActivePack)&&personalHome?.id===selected&&personalOnScreen&&!document.hidden&&!$("app").classList.contains("hidden")}
     function personalTick(now){personalFrame=0;if(!personalVisible()||personalMotion.matches)return;
       if(now-personalLastFrame>=1000/30-2){paintPersonalMascot();personalLastFrame=now}personalFrame=requestAnimationFrame(personalTick)}
     function updatePersonalAnimation(){
@@ -7561,12 +7791,16 @@ private extension RemoteControlServer {
       if(!personalVisible())return;paintPersonalMascot();if(!personalMotion.matches)personalFrame=requestAnimationFrame(personalTick)}
     function renderPersonalMascot(){
       const mood=resolvePersonalMood();if(mood!==personalMood&&personalBusy(personalMood)&&mood==="idle")personalHop=performance.now();personalMood=mood;
-      $("personalMascotHeader").classList.toggle("hidden",!(personalHome?.id===selected&&(personalState.revision||personalState.error)));
-      $("personalMascotCanvas").classList.toggle("hidden",!personalState.pack);
+      const showHeader=personalHome?.id===selected&&(personalState.revision||personalState.error||hostMascotProfile);
+      $("personalMascotHeader").classList.toggle("hidden",!showHeader);
+      $("personalMascotCanvas").classList.toggle("hidden",!(personalState.pack||hostMascotActivePack));
       $("personalMascotEnabled").checked=personalEnabled;const error=personalState.error||"";if($("personalMascotError").textContent!==error)$("personalMascotError").textContent=error;
-      updatePersonalAnimation()}
+      syncHostMascotControls();updatePersonalAnimation()}
     function setPersonalEnabled(enabled){personalEnabled=enabled;clearPersonalPack(personalState.revision,personalState.hostError);renderPersonalMascot();loadPersonalMascot()}
     $("personalMascotEnabled").onchange=()=>{const enabled=$("personalMascotEnabled").checked;try{localStorage.setItem(personalMascotKey,String(enabled))}catch{}setPersonalEnabled(enabled)};
+    if($("hostMascotSelect"))$("hostMascotSelect").onchange=async()=>{const id=$("hostMascotSelect").value;if(!id)return;try{const cat=await api("/api/v1/mascots/profile",{method:"PUT",body:{activeMascotID:id}});hostMascotCatalog=cat;hostMascotProfile=cat.profile;hostMascotCatalogRev=cat.catalogRevision;await loadHostMascotCatalog()}catch{}};
+    if($("hostMascotRenameBtn"))$("hostMascotRenameBtn").onclick=async()=>{const next=prompt("Mascot name (synced across Cantrip & Watch):",hostMascotProfile?.name||"Pip");if(next===null)return;try{const cat=await api("/api/v1/mascots/profile",{method:"PUT",body:{name:next}});hostMascotCatalog=cat;hostMascotProfile=cat.profile;hostMascotCatalogRev=cat.catalogRevision;renderPersonalMascot()}catch{}};
+    if($("hostMascotGenerateBtn"))$("hostMascotGenerateBtn").onclick=async()=>{const desc=prompt("Describe a new mascot (e.g. 'golden cosmic owl with emerald eyes'):","");if(!desc||!desc.trim())return;try{const res=await api("/api/v1/mascots/generate",{method:"POST",body:{prompt:desc.trim(),activate:true}});if(res?.catalog){hostMascotCatalog=res.catalog;hostMascotProfile=res.catalog.profile;hostMascotCatalogRev=res.catalog.catalogRevision;await loadHostMascotCatalog()}}catch(e){$("personalMascotError").textContent=e.message||"Could not generate mascot."}};
     window.addEventListener("storage",event=>{if(event.key===personalMascotKey||event.key===null)setPersonalEnabled(readPersonalMascotEnabled());if(event.key==="cantripToken"){resetPersonalMascot();token=event.newValue||"";if(token)refresh();else pair(true)}});
     const personalObserver=typeof IntersectionObserver==="function"?new IntersectionObserver(entries=>{personalOnScreen=entries[entries.length-1]?.isIntersecting===true;updatePersonalAnimation()}):null;
     personalObserver?.observe($("personalMascotCanvas"));

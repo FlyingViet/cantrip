@@ -3,7 +3,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "sim", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "sim", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -31,6 +31,7 @@ enum CantripCLI {
             case "schedule": return try schedule(Array(arguments.dropFirst()))
             case "privacy": return try privacy(Array(arguments.dropFirst()))
             case "muse": return try muse(Array(arguments.dropFirst()))
+            case "mascot": return try mascot(Array(arguments.dropFirst()))
             default: print(usage)
             }
             return 0
@@ -105,6 +106,8 @@ enum CantripCLI {
       cantrip muse [status|feeds|requests|log]
                                   Muse: login state, feeds, Home's requests and what was sent or read
                                   (read-only; Home's requests are sent only from their card)
+      cantrip mascot [list [--json] | name NAME | use ID | generate "PROMPT" [--title T] [--id ID] [--no-activate] | install DIR [--id ID] [--activate] | delete ID]
+                                  Manage host-synced mascot name and dynamic mascot packs for Cantrip & Apple Watch
       cantrip privacy report [--days N]
                                   What the Privacy Gate decided for Home chat and Home tasks (default: 7 days):
                                   routes, what enforce mode would change, rules, detector hits and classifier speed
@@ -955,6 +958,133 @@ enum CantripCLI {
     /// `cantrip weather [PLACE]`: the same forecast, from the same 10-minute cache, as the weather
     /// card of a reply naming that place, so a model's numbers match its card.
     /// `cantrip privacy report|test`: reads this Mac's decision log (never prompt text).
+    /// `cantrip mascot [list|name|use|generate|install|delete]`: manages host-synced mascot profile
+    /// and dynamic mascot packs shared with Cantrip clients and Apple Watch without app reinstalls.
+    static func mascot(_ arguments: [String]) throws -> Int32 {
+        let library = MascotLibrary.shared
+        let jsonOutput = arguments.contains("--json")
+        let sub = arguments.first ?? "list"
+        let rest = Array(arguments.dropFirst())
+
+        func printEncoded<T: Encodable>(_ value: T) throws {
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(value)
+            if let text = String(data: data, encoding: .utf8) { print(text) }
+        }
+
+        switch sub {
+        case "list", "status":
+            let catalog = library.catalog()
+            if jsonOutput {
+                try printEncoded(catalog)
+            } else {
+                print("Mascot name: \(catalog.profile.name)")
+                print("Active mascot: \(catalog.profile.activeMascotID)")
+                print("Catalog revision: \(catalog.catalogRevision.prefix(12))")
+                for pack in catalog.packs {
+                    let marker = pack.id == catalog.profile.activeMascotID ? "*" : " "
+                    let tag = pack.builtIn ? "built-in" : pack.kind
+                    print(" \(marker) \(pack.id) — \(pack.title) [\(tag)] (\(pack.summary))")
+                }
+            }
+            return 0
+
+        case "name":
+            let words = rest.filter { $0 != "--json" }
+            guard !words.isEmpty else {
+                print(library.profile().name)
+                return 0
+            }
+            let updated = try library.updateProfile(name: words.joined(separator: " "))
+            if jsonOutput { try printEncoded(updated) }
+            else { print("Mascot name updated to \(updated.name) (synced to all clients & Watch).") }
+            return 0
+
+        case "use", "select":
+            guard let id = rest.first(where: { !$0.hasPrefix("--") }) else {
+                throw Failure(message: "Usage: cantrip mascot use <pack-id>")
+            }
+            let updated = try library.updateProfile(activeMascotID: id)
+            if jsonOutput { try printEncoded(updated) }
+            else { print("Active mascot set to '\(updated.activeMascotID)' (name: \(updated.name)).") }
+            return 0
+
+        case "generate":
+            var promptParts: [String] = []
+            var title: String?
+            var id: String?
+            var activate = true
+            var i = 0
+            while i < rest.count {
+                switch rest[i] {
+                case "--title":
+                    i += 1; if i < rest.count { title = rest[i] }
+                case "--id":
+                    i += 1; if i < rest.count { id = rest[i] }
+                case "--no-activate":
+                    activate = false
+                case "--json":
+                    break
+                default:
+                    promptParts.append(rest[i])
+                }
+                i += 1
+            }
+            let prompt = promptParts.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !prompt.isEmpty else {
+                throw Failure(message: "Usage: cantrip mascot generate \"<description>\" [--title \"...\"] [--id slug] [--no-activate]")
+            }
+            let pack = try library.generatePack(prompt: prompt, title: title, id: id, activate: activate)
+            if jsonOutput {
+                try printEncoded(pack)
+            } else {
+                print("Generated mascot '\(pack.id)' (\(pack.title)) [\(pack.kind)]."
+                      + (activate ? " Now active across Cantrip & Watch." : ""))
+            }
+            return 0
+
+        case "install":
+            var dirPath: String?
+            var id: String?
+            var activate = false
+            var i = 0
+            while i < rest.count {
+                switch rest[i] {
+                case "--id":
+                    i += 1; if i < rest.count { id = rest[i] }
+                case "--activate":
+                    activate = true
+                case "--json":
+                    break
+                default:
+                    if dirPath == nil { dirPath = rest[i] }
+                }
+                i += 1
+            }
+            guard let dirPath else {
+                throw Failure(message: "Usage: cantrip mascot install <directory> [--id slug] [--activate]")
+            }
+            let url = URL(fileURLWithPath: (dirPath as NSString).expandingTildeInPath, isDirectory: true)
+            let pack = try library.installFromDirectory(url, idOverride: id, activate: activate)
+            if jsonOutput { try printEncoded(pack) }
+            else { print("Installed mascot '\(pack.id)' (\(pack.title)) [\(pack.kind)].") }
+            return 0
+
+        case "delete", "remove":
+            guard let id = rest.first(where: { !$0.hasPrefix("--") }) else {
+                throw Failure(message: "Usage: cantrip mascot delete <pack-id>")
+            }
+            try library.deletePack(id: id)
+            if jsonOutput { try printEncoded(library.catalog()) }
+            else { print("Deleted mascot '\(id)'.") }
+            return 0
+
+        default:
+            throw Failure(message: "Usage: cantrip mascot [list | name NAME | use ID | generate \"PROMPT\" | install DIR | delete ID]")
+        }
+    }
+
     /// `cantrip muse status|feeds|requests|log [N]`: read-only; Muse's state files, never a credential.
     static func muse(_ arguments: [String]) throws -> Int32 {
         let directory = MuseConnector.directory

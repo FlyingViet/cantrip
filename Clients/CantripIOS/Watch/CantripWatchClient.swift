@@ -111,6 +111,33 @@ actor CantripWatchClient {
         try await perform(method: "GET", target: target, body: Data(), contentType: nil, timeout: timeout, idempotent: true)
     }
 
+    // MARK: Host-Synced Mascots (Tailscale + :8799 Funnel LTE)
+
+    func fetchMascotCatalog() async throws -> CantripHostMascotCatalog {
+        let data = try await perform(method: "GET", target: "/api/v1/voice/mascots", body: Data(),
+                                     contentType: nil, timeout: 10, idempotent: true)
+        return try JSONDecoder().decode(CantripHostMascotCatalog.self, from: data)
+    }
+
+    func fetchMascotPack(id: String, revision: String? = nil, maxDim: Int = 420) async throws -> CantripHostMascotPackPayload {
+        guard let target = CantripWatchURL.mascotPackTarget(id: id, revision: revision, maxDim: maxDim) else {
+            throw CantripWatchError.failed("Invalid mascot pack ID.")
+        }
+        let data = try await perform(method: "GET", target: target, body: Data(),
+                                     contentType: nil, timeout: 18, idempotent: true)
+        return try JSONDecoder().decode(CantripHostMascotPackPayload.self, from: data)
+    }
+
+    func updateMascotProfile(name: String? = nil, activeMascotID: String? = nil) async throws -> CantripHostMascotCatalog {
+        var payload: [String: Any] = [:]
+        if let name { payload["name"] = name }
+        if let activeMascotID { payload["activeMascotID"] = activeMascotID }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await perform(method: "PUT", target: "/api/v1/voice/mascots/profile", body: body,
+                                     contentType: "application/json", timeout: 12, idempotent: false)
+        return try JSONDecoder().decode(CantripHostMascotCatalog.self, from: data)
+    }
+
     // MARK: Watch Surfaces & Approvals
 
     /// Fetches active & recently resolved Watch Surfaces (approvals, questions, weather, cards, spaces).

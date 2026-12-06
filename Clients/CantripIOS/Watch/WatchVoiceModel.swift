@@ -65,6 +65,9 @@ final class WatchVoiceModel: ObservableObject {
     @Published private(set) var duplexCheckStatusText: String?
     @Published private(set) var workingTabCount: Int = 0
     @Published private(set) var totalTabCount: Int = 0
+    @Published private(set) var mascotProfile: CantripHostMascotProfile = WatchSettings.cachedMascotProfile
+    @Published private(set) var mascotCatalog: [CantripHostMascotSummary] = WatchSettings.cachedMascotCatalog
+    @Published private(set) var activeMascotSprite: CantripDecodedSpriteMascot?
     /// Live declarative Watch Surfaces (approvals, ask_user choices, weather, places, cards, micro-spaces).
     @Published private(set) var surfaces: [WatchSurface] = []
     @Published private(set) var busySurfaceIDs: Set<String> = []
@@ -78,6 +81,14 @@ final class WatchVoiceModel: ObservableObject {
     }
     @Published var faceModeEnabled: Bool {
         didSet { WatchSettings.faceModeEnabled = faceModeEnabled }
+    }
+
+    var mascotName: String {
+        CantripHostMascotProfile.sanitizeName(mascotProfile.name)
+    }
+
+    var activeMascotSummary: CantripHostMascotSummary {
+        mascotCatalog.first(where: { $0.id == mascotProfile.activeMascotID }) ?? .lumaSummary
     }
 
     var hasPendingApproval: Bool {
@@ -172,11 +183,90 @@ final class WatchVoiceModel: ObservableObject {
         configuration = WatchSettings.configuration
         speakReplies = WatchSettings.speakReplies
         faceModeEnabled = WatchSettings.faceModeEnabled
+        restoreCachedMascotSprite()
         recorder.onLevel = { [weak self] level in self?.level = level }
         observeDuplex()
         #if DEBUG
         applyQAFixturesIfNeeded()
         #endif
+    }
+
+    private func restoreCachedMascotSprite() {
+        let activeID = mascotProfile.activeMascotID
+        if let payload = WatchSettings.loadMascotPackPayload(id: activeID),
+           let decoded = CantripDecodedSpriteMascot(payload: payload) {
+            activeMascotSprite = decoded
+        } else {
+            activeMascotSprite = nil
+        }
+    }
+
+    /// Hot-syncs mascot name, active mascot ID, and any newly generated host packs over Tailscale
+    /// or the Watch `:8799` Funnel LTE route without requiring an app reinstall.
+    func syncMascotsNow(force: Bool = false) async {
+        guard isSetUp, let client = try? currentClient() else { return }
+        do {
+            let snapshot = try await client.fetchMascotCatalog()
+            applyHostMascotCatalog(snapshot)
+            if force || activeMascotSummary.isSprite {
+                await loadActiveMascotSpriteIfNeeded(client: client)
+            }
+        } catch {
+            // Keep cached mascot rendered cleanly when offline
+        }
+    }
+
+    /// Switches active mascot from Watch Settings and syncs back to the Mac host.
+    func selectMascot(_ id: String) {
+        let updated = CantripHostMascotProfile(
+            name: mascotProfile.name,
+            activeMascotID: id,
+            updatedAt: Date().timeIntervalSince1970,
+            revision: mascotProfile.revision
+        )
+        mascotProfile = updated
+        WatchSettings.cachedMascotProfile = updated
+        if let outfit = WatchMascotOutfit(rawValue: id) {
+            UserDefaults.standard.set(outfit.rawValue, forKey: WatchMascotOutfit.storageKey)
+        }
+        restoreCachedMascotSprite()
+        Task { [weak self] in
+            guard let self, let client = try? self.currentClient() else { return }
+            if let snapshot = try? await client.updateMascotProfile(activeMascotID: id) {
+                self.applyHostMascotCatalog(snapshot)
+                await self.loadActiveMascotSpriteIfNeeded(client: client)
+            }
+        }
+    }
+
+    private func applyHostMascotCatalog(_ snapshot: CantripHostMascotCatalog) {
+        mascotProfile = snapshot.profile
+        mascotCatalog = snapshot.packs.isEmpty ? [.lumaSummary] : snapshot.packs
+        WatchSettings.cachedMascotProfile = snapshot.profile
+        WatchSettings.cachedMascotCatalog = mascotCatalog
+        WatchSettings.cachedMascotCatalogRevision = snapshot.catalogRevision
+        if let outfit = WatchMascotOutfit(rawValue: snapshot.profile.activeMascotID) {
+            UserDefaults.standard.set(outfit.rawValue, forKey: WatchMascotOutfit.storageKey)
+        }
+        restoreCachedMascotSprite()
+    }
+
+    private func loadActiveMascotSpriteIfNeeded(client: CantripWatchClient) async {
+        let summary = activeMascotSummary
+        guard summary.isSprite else {
+            activeMascotSprite = nil
+            return
+        }
+        if let cached = activeMascotSprite, cached.id == summary.id, cached.revision == summary.revision {
+            return
+        }
+        if let payload = try? await client.fetchMascotPack(id: summary.id, revision: summary.revision, maxDim: 420),
+           let decoded = CantripDecodedSpriteMascot(payload: payload) {
+            WatchSettings.saveMascotPackPayload(payload)
+            if mascotProfile.activeMascotID == summary.id {
+                activeMascotSprite = decoded
+            }
+        }
     }
 
     func setClientForTests(_ testClient: CantripWatchClient?) {
@@ -759,6 +849,25 @@ final class WatchVoiceModel: ObservableObject {
         if let total = qa.totalTabCount { totalTabCount = total }
         if let ready = qa.duplexReady { duplexReady = ready }
         if let fallback = qa.fallbackReason { duplexFallbackReason = fallback }
+        if let qaPack = qa.mascotPack {
+            mascotCatalog = [qaPack, .lumaSummary]
+            mascotProfile = CantripHostMascotProfile(
+                name: qa.mascotName ?? qaPack.title,
+                activeMascotID: qa.activeMascotID ?? qaPack.id,
+                updatedAt: Date().timeIntervalSince1970,
+                revision: qaPack.revision
+            )
+        } else if qa.mascotName != nil || qa.activeMascotID != nil {
+            mascotProfile = CantripHostMascotProfile(
+                name: qa.mascotName ?? mascotProfile.name,
+                activeMascotID: qa.activeMascotID ?? mascotProfile.activeMascotID,
+                updatedAt: Date().timeIntervalSince1970,
+                revision: mascotProfile.revision
+            )
+            if let activeID = qa.activeMascotID, let outfit = WatchMascotOutfit(rawValue: activeID) {
+                UserDefaults.standard.set(outfit.rawValue, forKey: WatchMascotOutfit.storageKey)
+            }
+        }
         if !qa.surfaces.isEmpty {
             surfaces = qa.surfaces
             sortSurfaces()
@@ -885,6 +994,14 @@ final class WatchVoiceModel: ObservableObject {
                     self?.duplexReady = duplex.enabled && duplex.reachable
                     if let model = duplex.model, !model.isEmpty {
                         self?.duplexModelName = model
+                    }
+                }
+                if let mascot = config.mascot, let self {
+                    let nameChanged = mascot.name != self.mascotProfile.name
+                    let activeChanged = mascot.activeMascotID != self.mascotProfile.activeMascotID
+                    let catalogChanged = mascot.catalogRevision != WatchSettings.cachedMascotCatalogRevision
+                    if nameChanged || activeChanged || catalogChanged {
+                        await self.syncMascotsNow(force: activeChanged)
                     }
                 }
             }

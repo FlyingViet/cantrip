@@ -77,6 +77,21 @@ enum CantripMascotMood: Equatable, CaseIterable {
         case .sleeping: "moon.zzz"
         }
     }
+
+    var dynamicState: CantripDynamicMascotState {
+        switch self {
+        case .idle: .idle
+        case .thinking: .thinking
+        case .searching: .searching
+        case .working: .working
+        case .writing: .writing
+        case .listening: .listening
+        case .speaking: .speaking
+        case .curious: .curious
+        case .concerned: .concerned
+        case .sleeping: .sleeping
+        }
+    }
 }
 
 /// What a running turn is doing right now, read from the Mac's live transcript and status.
@@ -132,6 +147,7 @@ enum CantripMascotName {
 
 /// Outfits are stored per device by raw value, so keep existing raw values stable.
 enum CantripMascotOutfit: String, CaseIterable, Identifiable {
+    case luma
     case starryPlush
     case dinoHoodie
     case pandaKitty
@@ -142,6 +158,7 @@ enum CantripMascotOutfit: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
+        case .luma: "Luma"
         case .starryPlush: "Starry Plush"
         case .dinoHoodie: "Dino Hoodie"
         case .pandaKitty: "Panda Kitty"
@@ -150,6 +167,7 @@ enum CantripMascotOutfit: String, CaseIterable, Identifiable {
 
     var summary: String {
         switch self {
+        case .luma: "Luminous spirit-fox familiar with glowing cyan ears and sound-wave tail"
         case .starryPlush: "Fluffy purple hood with a gold star pin"
         case .dinoHoodie: "Green fleece hood with spikes and soft teeth"
         case .pandaKitty: "British Shorthair cat in a panda onesie"
@@ -158,6 +176,7 @@ enum CantripMascotOutfit: String, CaseIterable, Identifiable {
 
     /// The wearer is a cat instead of Pip's usual plush face.
     var isCat: Bool { self == .pandaKitty }
+    var isLuma: Bool { self == .luma }
 
     struct Palette {
         let background: [Color]
@@ -172,6 +191,17 @@ enum CantripMascotOutfit: String, CaseIterable, Identifiable {
 
     var palette: Palette {
         switch self {
+        case .luma:
+            Palette(
+                background: [Color(red: 0.10, green: 0.16, blue: 0.26), Color(red: 0.04, green: 0.06, blue: 0.13), .black],
+                darkBackground: [Color(red: 0.10, green: 0.16, blue: 0.26), Color(red: 0.04, green: 0.06, blue: 0.13), .black],
+                hood: [Color(red: 0.96, green: 0.95, blue: 1.0), Color(red: 0.80, green: 0.73, blue: 1.0),
+                       Color(red: 0.49, green: 0.39, blue: 0.90)],
+                recess: Color(red: 0.10, green: 0.07, blue: 0.20),
+                paw: [Color(red: 0.80, green: 0.73, blue: 1.0), Color(red: 0.49, green: 0.39, blue: 0.90)],
+                accent: Color(red: 0.36, green: 0.91, blue: 0.86),
+                fluff: 0.5, fur: true
+            )
         case .starryPlush:
             Palette(
                 background: [.white, Color(red: 0.96, green: 0.94, blue: 1.0), Color(red: 0.87, green: 0.84, blue: 0.98)],
@@ -219,6 +249,7 @@ struct CantripMascotView: View {
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.cantripPrivateMascot) private var personal
+    @Environment(\.cantripHostMascot) private var hostMascot
     @AppStorage(CantripPrivateMascot.enabledKey) private var personalEnabled = true
     let mood: CantripMascotMood
     var outfit: CantripMascotOutfit = .starryPlush
@@ -227,6 +258,10 @@ struct CantripMascotView: View {
     var frameTime: TimeInterval? = nil
     var celebrationProgress: TimeInterval? = nil
     var usesPersonal = true
+    /// Optional explicit dynamic host pack preview (used by custom pack cards in customization).
+    var dynamicPreview: CantripHostMascotSummary? = nil
+    var layout: CantripDynamicMascotLayout = .avatar
+    var audioLevel: Double = 0
     @State private var celebrationStart: Date?
     @State private var lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
 
@@ -240,18 +275,68 @@ struct CantripMascotView: View {
     var body: some View {
         TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1)
+            let celeb = celebrationProgress ?? celebration(at: timeline.date)
+            let hasMotion = animates || frameTime != nil
             Canvas { context, canvasSize in
-                if usesPersonal, personalEnabled, let personal {
+                if let preview = dynamicPreview {
+                    CantripDynamicMascotRenderer(
+                        spec: preview.vectorSpec ?? .luma,
+                        palette: preview.palette ?? .luma,
+                        state: mood.dynamicState,
+                        layout: layout,
+                        time: time,
+                        audioLevel: audioLevel,
+                        motion: hasMotion,
+                        celebration: celeb
+                    ).draw(in: &context, size: canvasSize)
+                } else if usesPersonal, let store = hostMascot,
+                          let active = store.activePackSummary,
+                          !active.builtIn, active.id != "personal" {
+                    if let sprite = store.activeSprite {
+                        CantripSpriteMascotRenderer(
+                            sprite: sprite,
+                            state: mood.dynamicState,
+                            layout: layout,
+                            time: time,
+                            audioLevel: audioLevel,
+                            motion: hasMotion,
+                            isAlwaysOn: false,
+                            dark: colorScheme == .dark
+                        ).draw(in: &context, size: canvasSize)
+                    } else {
+                        CantripDynamicMascotRenderer(
+                            spec: active.vectorSpec ?? .luma,
+                            palette: active.palette ?? .luma,
+                            state: mood.dynamicState,
+                            layout: layout,
+                            time: time,
+                            audioLevel: audioLevel,
+                            motion: hasMotion,
+                            celebration: celeb
+                        ).draw(in: &context, size: canvasSize)
+                    }
+                } else if usesPersonal, personalEnabled, let personal {
                     CantripPrivateMascotRenderer(
                         pack: personal, mood: mood, time: time,
-                        celebration: celebrationProgress ?? celebration(at: timeline.date),
-                        motion: animates || frameTime != nil, dark: colorScheme == .dark
+                        celebration: celeb,
+                        motion: hasMotion, dark: colorScheme == .dark
+                    ).draw(in: &context, size: canvasSize)
+                } else if outfit.isLuma {
+                    CantripDynamicMascotRenderer(
+                        spec: .luma,
+                        palette: .luma,
+                        state: mood.dynamicState,
+                        layout: layout,
+                        time: time,
+                        audioLevel: audioLevel,
+                        motion: hasMotion,
+                        celebration: celeb
                     ).draw(in: &context, size: canvasSize)
                 } else {
                     CantripMascotRenderer(
                         mood: mood, outfit: outfit, time: time,
-                        celebration: celebrationProgress ?? celebration(at: timeline.date),
-                        motion: animates || frameTime != nil,
+                        celebration: celeb,
+                        motion: hasMotion,
                         dark: colorScheme == .dark
                     )
                     .draw(in: &context, size: canvasSize)
@@ -1236,22 +1321,35 @@ struct CantripMascotHeaderFade: View {
     }
 }
 
-/// Outfit picker with a live preview. The choice is saved on this device and applies immediately.
+/// Outfit picker with a live preview. Name and active mascot sync with the paired Mac host so
+/// every gateway, remote client, and Apple Watch share the same companion without app reinstalls.
 struct CantripMascotCustomizationView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.cantripPrivateMascot) private var personal
     @Environment(\.cantripPrivateMascotError) private var personalError
+    @Environment(\.cantripHostMascot) private var hostMascot
     @AppStorage(CantripPrivateMascot.enabledKey) private var personalEnabled = true
     /// A page inside Settings, without its own navigation and Done.
     var embedded = false
-    @AppStorage(CantripMascotOutfit.storageKey) private var outfit: CantripMascotOutfit = .starryPlush
+    @AppStorage(CantripMascotOutfit.storageKey) private var outfit: CantripMascotOutfit = .luma
     @AppStorage(CantripMascotName.storageKey) private var storedName = ""
     @State private var previewMood: CantripMascotMood = .idle
     @State private var draftName = ""
+    @State private var generatePrompt = ""
+    @State private var generateTitle = ""
     @FocusState private var nameFocused: Bool
 
     private var name: String { CantripMascotName.display(storedName) }
-    private var lookTitle: String { personal != nil && personalEnabled ? "Personal mascot" : outfit.title }
+    private var activeCustomPack: CantripHostMascotSummary? {
+        guard let store = hostMascot,
+              let pack = store.activePackSummary,
+              !pack.builtIn, pack.id != "personal" else { return nil }
+        return pack
+    }
+    private var lookTitle: String {
+        if let custom = activeCustomPack { return custom.title }
+        return personal != nil && personalEnabled ? "Personal mascot" : outfit.title
+    }
 
     var body: some View {
         CantripSheetStack(embedded: embedded) {
@@ -1275,9 +1373,20 @@ struct CantripMascotCustomizationView: View {
 
                     nameField
 
+                    if hostMascot != nil {
+                        generateMascotSection
+                    }
+
+                    if let store = hostMascot, !store.dynamicPacks.isEmpty {
+                        dynamicPacksSection(store)
+                    }
+
                     if personal != nil {
                         VStack(alignment: .leading, spacing: 8) {
                             Toggle("Use this Mac's personal mascot", isOn: $personalEnabled)
+                                .onChange(of: personalEnabled) { _, on in
+                                    hostMascot?.selectMascotOnHost(on ? "personal" : outfit.rawValue)
+                                }
                                 .accessibilityIdentifier("mascot.personal.enabled")
                             Text("Shared securely by your paired Mac. The artwork is not included in Cantrip.")
                                 .font(.footnote)
@@ -1291,9 +1400,15 @@ struct CantripMascotCustomizationView: View {
                             .foregroundStyle(.red)
                             .padding(.horizontal)
                     }
+                    if let hostError = hostMascot?.error {
+                        Text(hostError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.horizontal)
+                    }
 
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Looks")
+                        Text("Built-In Looks")
                             .font(.headline)
                             .accessibilityAddTraits(.isHeader)
                         LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
@@ -1301,7 +1416,7 @@ struct CantripMascotCustomizationView: View {
                                 outfitCard(option)
                             }
                         }
-                        Text("Your choice is saved on this device and shows in Cantrip Home.")
+                        Text("Synced through your paired Mac across Cantrip, Familiar, Gateway, and Apple Watch.")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
@@ -1319,9 +1434,139 @@ struct CantripMascotCustomizationView: View {
                 }
             }
             .sensoryFeedback(.selection, trigger: outfit)
-            .onAppear { draftName = storedName.isEmpty ? CantripMascotName.defaultName : name }
+            .onAppear {
+                draftName = storedName.isEmpty ? CantripMascotName.defaultName : name
+                if let store = hostMascot {
+                    Task { await store.refreshNow() }
+                }
+            }
+            .onChange(of: storedName) { _, newValue in
+                if !nameFocused {
+                    draftName = newValue.isEmpty ? CantripMascotName.defaultName : CantripMascotName.display(newValue)
+                }
+            }
             .onDisappear(perform: commitName)
         }
+    }
+
+    private var generateMascotSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Generate New Mascot")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            TextField("Describe a mascot (e.g. golden cosmic owl with emerald eyes)", text: $generatePrompt)
+                .font(.body)
+                .submitLabel(.done)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 44)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                .accessibilityIdentifier("mascot.generate.prompt")
+            HStack(spacing: 10) {
+                TextField("Optional look title", text: $generateTitle)
+                    .font(.subheadline)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                    .accessibilityIdentifier("mascot.generate.title")
+                Button {
+                    let promptText = generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !promptText.isEmpty, let store = hostMascot else { return }
+                    let titleText = generateTitle.trimmingCharacters(in: .whitespacesAndNewlines)
+                    Task {
+                        if await store.generateMascotOnHost(
+                            prompt: promptText,
+                            title: titleText.isEmpty ? nil : titleText,
+                            activate: true
+                        ) != nil {
+                            generatePrompt = ""
+                            generateTitle = ""
+                        }
+                    }
+                } label: {
+                    if hostMascot?.isGenerating == true {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Label("Generate", systemImage: "sparkles")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .frame(minHeight: 44)
+                .disabled(generatePrompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hostMascot?.isGenerating == true)
+                .accessibilityIdentifier("mascot.generate.submit")
+            }
+            Text("Installed directly on your Mac and hot-loaded by Cantrip, Familiar, Gateway, and Apple Watch — no app reinstall needed.")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.horizontal)
+    }
+
+    private func dynamicPacksSection(_ store: CantripHostMascotStore) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Generated & Host Mascots")
+                .font(.headline)
+                .accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 150), spacing: 12)], spacing: 12) {
+                ForEach(store.dynamicPacks) { pack in
+                    let selected = store.profile.activeMascotID == pack.id
+                    Button {
+                        personalEnabled = false
+                        store.selectMascotOnHost(pack.id)
+                    } label: {
+                        VStack(spacing: 8) {
+                            CantripMascotView(
+                                mood: .idle,
+                                outfit: .luma,
+                                size: 92,
+                                frameTime: 1,
+                                usesPersonal: false,
+                                dynamicPreview: pack
+                            )
+                            Text(pack.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Text(pack.summary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                                .lineLimit(2)
+                        }
+                        .padding(14)
+                        .frame(maxWidth: .infinity, minHeight: 190, alignment: .top)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 20))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 20)
+                                .strokeBorder(selected ? Color.accentColor : Color.clear, lineWidth: 2)
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if selected {
+                                Image(systemName: "checkmark.circle.fill")
+                                    .font(.title3)
+                                    .foregroundStyle(.white, Color.accentColor)
+                                    .padding(10)
+                            }
+                        }
+                        .overlay(alignment: .topLeading) {
+                            Button(role: .destructive) {
+                                Task { await store.deleteMascotOnHost(pack.id) }
+                            } label: {
+                                Image(systemName: "trash")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(8)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Delete \(pack.title)")
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("mascot.pack.\(pack.id)")
+                }
+            }
+        }
+        .padding(.horizontal)
     }
 
     private var nameField: some View {
@@ -1355,12 +1600,13 @@ struct CantripMascotCustomizationView: View {
                         storedName = ""
                         draftName = CantripMascotName.defaultName
                         nameFocused = false
+                        hostMascot?.syncNameToHost(CantripMascotName.defaultName)
                     }
                     .frame(minHeight: 44)
                     .accessibilityLabel("Reset name to \(CantripMascotName.defaultName)")
                 }
             }
-            Text("Shown in the Cantrip Home header and chat.")
+            Text("Synced across Cantrip Home, Gateway, Familiar, Web, and Apple Watch.")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
@@ -1369,8 +1615,13 @@ struct CantripMascotCustomizationView: View {
 
     private func commitName() {
         let display = CantripMascotName.display(draftName)
-        storedName = display == CantripMascotName.defaultName ? "" : display
+        let targetStored = display == CantripMascotName.defaultName ? "" : display
+        let changed = storedName != targetStored
+        storedName = targetStored
         draftName = display
+        if changed {
+            hostMascot?.syncNameToHost(display)
+        }
     }
 
     private var moodPicker: some View {
@@ -1405,10 +1656,11 @@ struct CantripMascotCustomizationView: View {
     }
 
     private func outfitCard(_ option: CantripMascotOutfit) -> some View {
-        let selected = option == outfit && !(personal != nil && personalEnabled)
+        let selected = option == outfit && !(personal != nil && personalEnabled) && activeCustomPack == nil
         return Button {
             personalEnabled = false
             outfit = option
+            hostMascot?.selectMascotOnHost(option.rawValue)
         } label: {
             VStack(spacing: 8) {
                 CantripMascotView(mood: .idle, outfit: option, size: 92, frameTime: 1, usesPersonal: false)

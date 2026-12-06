@@ -69,15 +69,27 @@ struct FamiliarTodayView: View {
 
     private var headerSection: some View {
         HStack(alignment: .top, spacing: 12) {
+            Button {
+                store.showingVoiceMode = true
+            } label: {
+                CantripMascotView(
+                    mood: remote.isConnected ? .idle : .sleeping,
+                    size: 46
+                )
+            }
+            .buttonStyle(.plain)
+            .disabled(!remote.isConfigured)
+            .accessibilityLabel("Talk to \(remote.hostMascot.profile.name)")
+
             VStack(alignment: .leading, spacing: 4) {
                 Text(greeting)
-                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .font(.system(size: 26, weight: .bold, design: .rounded))
                     .foregroundStyle(.white)
                 HStack(spacing: 6) {
                     Circle()
                         .fill(connectionDotColor)
                         .frame(width: 8, height: 8)
-                    Text(statusSubtitle)
+                    Text("\(remote.hostMascot.profile.name) · \(statusSubtitle)")
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

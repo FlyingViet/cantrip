@@ -126,7 +126,6 @@ struct WatchSetupView: View {
 struct WatchSettingsView: View {
     @ObservedObject var model: WatchVoiceModel
     @Environment(\.dismiss) private var dismiss
-    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.starryPlush.rawValue
 
     var body: some View {
         List {
@@ -136,7 +135,7 @@ struct WatchSettingsView: View {
                 Toggle("Speak fallback replies", isOn: $model.speakReplies)
                     .tint(.cantripAccent)
             } footer: {
-                Text("To keep Pip frontmost up to 1 hr: Settings › General › Return to Clock › Cantrip › Custom › After 1 hour.")
+                Text("To keep \(model.mascotName) frontmost up to 1 hr: Settings › General › Return to Clock › Cantrip › Custom › After 1 hour.")
             }
             Section("Familiar Full-Duplex") {
                 HStack {
@@ -170,10 +169,25 @@ struct WatchSettingsView: View {
                 }
             }
             Section("Mascot") {
-                Picker("Outfit", selection: $outfitRaw) {
-                    ForEach(WatchMascotOutfit.allCases) { outfit in
-                        Text(outfit.title).tag(outfit.rawValue)
+                HStack {
+                    Text("Name")
+                    Spacer()
+                    Text(model.mascotName)
+                        .foregroundStyle(.secondary)
+                }
+                Picker(
+                    "Look",
+                    selection: Binding(
+                        get: { model.mascotProfile.activeMascotID },
+                        set: { model.selectMascot($0) }
+                    )
+                ) {
+                    ForEach(model.mascotCatalog) { pack in
+                        Text(pack.title).tag(pack.id)
                     }
+                }
+                Button("Sync Mascots from Mac") {
+                    Task { await model.syncMascotsNow(force: true) }
                 }
             }
             if let configuration = model.configuration {

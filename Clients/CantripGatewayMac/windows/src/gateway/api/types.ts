@@ -1091,11 +1091,63 @@ export interface HomeInputGroup {
   requests: InputRequest[];
 }
 
+export interface HostMascotProfile {
+  name: string;
+  activeMascotID: string;
+  updatedAt: number;
+  revision: string;
+}
+
+export interface HostMascotPalette {
+  bgTop: string;
+  bgBottom: string;
+  primary: string;
+  secondary: string;
+  accent: string;
+  eye: string;
+  cheek: string;
+  ink: string;
+}
+
+export interface HostMascotVectorSpec {
+  archetype: string;
+  earStyle: string;
+  eyeStyle: string;
+  tailStyle: string;
+  markStyle: string;
+  accessory: string;
+}
+
+export interface HostMascotSummary {
+  id: string;
+  title: string;
+  summary: string;
+  kind: string;
+  builtIn: boolean;
+  revision: string;
+  aspectMode: string;
+  sparkX: number;
+  sparkY: number;
+  palette?: HostMascotPalette | null;
+  vectorSpec?: HostMascotVectorSpec | null;
+  availableStates: string[];
+  prompt?: string | null;
+}
+
+export interface HostMascotCatalog {
+  profile: HostMascotProfile;
+  catalogRevision: string;
+  packs: HostMascotSummary[];
+}
+
 /** GET /api/v1/sessions. */
 export interface SessionsListResponse {
   /** Optional private artwork is fetched separately and kept only in memory. */
   privateMascotRevision?: string | null;
   privateMascotError?: string;
+  /** Host-synced mascot profile & catalog revision shared across Cantrip & Watch. */
+  mascotProfile?: HostMascotProfile | null;
+  mascotCatalogRevision?: string | null;
   /** Visible tabs in Mac order (Home and background sessions are not included). */
   sessions: RemoteSessionSummary[];
   /** Hash of the host's embedded web app; browser clients reload when it changes. */

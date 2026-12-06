@@ -356,6 +356,7 @@ struct DuplexVoiceBrainSeed: Equatable, Sendable {
     var priorTurns: [DuplexVoiceTurn] = []
     var locationLabel: String? = nil
     var coreMemory: String? = nil
+    var mascotName: String = MascotLibrary.defaultName
 }
 
 /// Bounded in-memory rolling voice history, strictly isolated per target (`"home"` vs `"familiar"`).
@@ -1445,7 +1446,8 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         let nowText = formatter.string(from: Date())
         let isWatch = seed.delegationKind == "watch"
         let isFamiliar = seed.delegationKind == "familiar"
-        let assistantName = isWatch ? "Watch" : (isFamiliar ? "Familiar" : "Cantrip")
+        let companionName = MascotLibrary.sanitizeName(seed.mascotName)
+        let assistantName = isWatch ? "\(companionName) (Watch)" : (isFamiliar ? "\(companionName) (Familiar)" : "\(companionName) (Cantrip)")
         let delegationDestination = isWatch ? "the dedicated Watch Voice tab" : "Cantrip (Cantrip Home)"
         let coreMemory = seed.coreMemory?.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasCoreMemory = coreMemory.map { !$0.isEmpty } ?? false
