@@ -86,7 +86,7 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
         switch self {
         case .starryPlush:
             return Palette(
-                background: [Color(red: 0.28, green: 0.22, blue: 0.46), Color(red: 0.14, green: 0.10, blue: 0.24)],
+                background: [Color(red: 0.24, green: 0.17, blue: 0.44), Color(red: 0.05, green: 0.035, blue: 0.11)],
                 hood: [Color(red: 0.86, green: 0.79, blue: 1.0), Color(red: 0.67, green: 0.55, blue: 0.95),
                        Color(red: 0.48, green: 0.35, blue: 0.83)],
                 recess: Color(red: 0.34, green: 0.22, blue: 0.64),
@@ -95,7 +95,7 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
             )
         case .dinoHoodie:
             return Palette(
-                background: [Color(red: 0.16, green: 0.34, blue: 0.22), Color(red: 0.08, green: 0.18, blue: 0.12)],
+                background: [Color(red: 0.13, green: 0.30, blue: 0.20), Color(red: 0.03, green: 0.08, blue: 0.06)],
                 hood: [Color(red: 0.64, green: 0.90, blue: 0.52), Color(red: 0.39, green: 0.75, blue: 0.37),
                        Color(red: 0.22, green: 0.55, blue: 0.27)],
                 recess: Color(red: 0.12, green: 0.38, blue: 0.18),
@@ -104,7 +104,7 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
             )
         case .pandaKitty:
             return Palette(
-                background: [Color(red: 0.20, green: 0.32, blue: 0.24), Color(red: 0.10, green: 0.16, blue: 0.12)],
+                background: [Color(red: 0.18, green: 0.28, blue: 0.23), Color(red: 0.04, green: 0.07, blue: 0.07)],
                 hood: [.white, Color(red: 0.95, green: 0.95, blue: 0.97), Color(red: 0.80, green: 0.81, blue: 0.85)],
                 recess: Color(red: 0.20, green: 0.21, blue: 0.26),
                 paw: [Color(red: 0.30, green: 0.30, blue: 0.34), Color(red: 0.12, green: 0.12, blue: 0.16)],
@@ -114,7 +114,87 @@ enum WatchMascotOutfit: String, CaseIterable, Identifiable {
     }
 }
 
-/// Interactive Muse-style animated Pip mascot button on Apple Watch.
+/// Geometry helper positioning Pip edge-to-edge across the entire Watch screen while keeping
+/// the top-right system clock readable and the bottom corners clear for Settings / Mute / End.
+struct WatchFullScreenMascotLayout: Equatable {
+    let canvasSize: CGSize
+    let scale: CGFloat
+    let origin: CGPoint
+
+    init(canvasSize: CGSize) {
+        self.canvasSize = canvasSize
+        let s = min(canvasSize.width * 1.15, canvasSize.height * 0.94)
+        self.scale = s
+        self.origin = CGPoint(
+            x: (canvasSize.width - s) * 0.5,
+            y: canvasSize.height * 0.035
+        )
+    }
+
+    var hoodBounds: CGRect {
+        CGRect(
+            x: origin.x + 0.112 * scale,
+            y: origin.y + 0.19 * scale,
+            width: 0.776 * scale,
+            height: 1.00 * scale
+        )
+    }
+
+    var faceBounds: CGRect {
+        CGRect(
+            x: origin.x + 0.29 * scale,
+            y: origin.y + 0.388 * scale,
+            width: 0.42 * scale,
+            height: 0.364 * scale
+        )
+    }
+}
+
+/// Full-screen edge-to-edge animated Pip companion for Apple Watch (idle + active full-duplex).
+/// Renders pure vector shapes inside a full-bleed SwiftUI `Canvas` with zero `Text` rasterization.
+struct WatchFullScreenMascotView: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.starryPlush.rawValue
+
+    let mood: WatchMascotMood
+    let level: Float
+    var isMuted: Bool = false
+    var isDuplexLive: Bool = false
+    var frameTime: TimeInterval? = nil
+
+    private var outfit: WatchMascotOutfit {
+        WatchMascotOutfit(rawValue: outfitRaw) ?? .starryPlush
+    }
+
+    private var animates: Bool {
+        frameTime == nil && !reduceMotion && scenePhase == .active
+            && !ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 24.0, paused: !animates)) { timeline in
+            let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1.0)
+            let clampedLevel = Double(min(max(level, 0), 1))
+            Canvas { context, canvasSize in
+                WatchMascotRenderer(
+                    mood: mood,
+                    outfit: outfit,
+                    time: time,
+                    level: clampedLevel,
+                    motion: animates || frameTime != nil,
+                    isMuted: isMuted,
+                    isDuplexLive: isDuplexLive
+                ).drawFullScreen(in: &context, size: canvasSize)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .ignoresSafeArea()
+        .accessibilityHidden(true)
+    }
+}
+
+/// Compact circular Pip mascot avatar used inside urgent interactive card headers.
 struct WatchMascotView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.scenePhase) private var scenePhase
@@ -189,18 +269,117 @@ struct WatchMascotRenderer {
     let time: TimeInterval
     let level: Double
     let motion: Bool
+    var isMuted: Bool = false
+    var isDuplexLive: Bool = false
 
     private static let ink = Color(red: 0.15, green: 0.11, blue: 0.22)
+
+    private static let ambientStars: [(x: Double, y: Double, r: Double, phase: Double)] = [
+        (0.14, 0.20, 1.3, 0.0),
+        (0.26, 0.13, 1.0, 1.7),
+        (0.86, 0.25, 1.3, 3.1),
+        (0.11, 0.44, 1.1, 4.4),
+        (0.89, 0.48, 1.2, 2.2),
+        (0.50, 0.12, 1.0, 5.1),
+    ]
+
+    /// Full-bleed Watch canvas: fills the entire rectangular/rounded screen edge-to-edge with a
+    /// mood-reactive cosmic backdrop and full-scale animated Pip (no small circular crop or border).
+    func drawFullScreen(in context: inout GraphicsContext, size: CGSize) {
+        let rect = CGRect(origin: .zero, size: size)
+        let palette = outfit.palette
+        let t = motion ? time : 1.0
+        let energy = min(max(level, 0), 1)
+        let auraColor: Color = isMuted ? Color(red: 0.92, green: 0.56, blue: 0.18) : mood.ringColor
+
+        // 1. Deep edge-to-edge backdrop (dark near top edge so watchOS system clock stays razor-sharp).
+        context.fill(
+            Path(rect),
+            with: .radialGradient(
+                Gradient(colors: [
+                    palette.background[0],
+                    palette.background[1],
+                    Color(red: 0.02, green: 0.018, blue: 0.045),
+                ]),
+                center: CGPoint(x: size.width * 0.5, y: size.height * 0.56),
+                startRadius: size.width * 0.06,
+                endRadius: max(size.width, size.height) * 0.82
+            )
+        )
+
+        // Subtle dark top vignette for top-right watchOS clock & top-left status contrast.
+        context.fill(
+            Path(CGRect(x: 0, y: 0, width: size.width, height: size.height * 0.26)),
+            with: .linearGradient(
+                Gradient(colors: [Color.black.opacity(0.55), Color.clear]),
+                startPoint: .zero,
+                endPoint: CGPoint(x: 0, y: size.height * 0.26)
+            )
+        )
+
+        // 2. Mood- and audio-reactive bloom behind Pip.
+        let breatheGlow = motion ? (0.5 + 0.5 * sin(t * 2.0)) : 0.5
+        let isVoiceActive = !isMuted && (isDuplexLive || mood == .listening || mood == .speaking || mood == .thinking)
+        let bloomOpacity: Double = isMuted
+            ? 0.22
+            : (isVoiceActive ? (0.34 + 0.28 * energy + 0.08 * breatheGlow) : (0.24 + 0.08 * breatheGlow))
+        let bloomRadius = max(size.width, size.height) * (isVoiceActive ? (0.58 + 0.18 * energy) : 0.54)
+        context.fill(
+            Path(rect),
+            with: .radialGradient(
+                Gradient(colors: [
+                    auraColor.opacity(bloomOpacity),
+                    auraColor.opacity(bloomOpacity * 0.35),
+                    Color.clear,
+                ]),
+                center: CGPoint(x: size.width * 0.5, y: size.height * 0.54),
+                startRadius: size.width * 0.08,
+                endRadius: bloomRadius
+            )
+        )
+
+        // 3. Soft concentric audio-reactive ripples behind Pip during active voice.
+        if !isMuted && (mood == .listening || mood == .speaking || mood == .waitingForApproval) {
+            let speed = mood == .listening ? 2.4 : 1.9
+            let center = CGPoint(x: size.width * 0.5, y: size.height * 0.56)
+            let baseRadius = min(size.width, size.height) * 0.36
+            for ring in 0..<2 {
+                let phase = motion ? (t * speed * 0.38 + Double(ring) * 0.5).truncatingRemainder(dividingBy: 1.0) : (0.35 + Double(ring) * 0.35)
+                let radius = baseRadius + CGFloat(phase) * size.width * (0.24 + 0.16 * energy)
+                let alpha = (1.0 - phase) * (0.28 + 0.34 * energy)
+                let ringRect = CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+                context.stroke(
+                    Path(ellipseIn: ringRect),
+                    with: .color(auraColor.opacity(alpha)),
+                    lineWidth: 2.0 + CGFloat(energy) * 1.4
+                )
+            }
+        }
+
+        // 4. Subtle twinkling ambient stars in upper corners (avoiding top-right system clock).
+        for star in Self.ambientStars {
+            let twinkle = motion ? (0.45 + 0.55 * sin(t * 1.8 + star.phase)) : 0.7
+            let r = star.r * (0.85 + 0.25 * twinkle)
+            let pt = CGPoint(x: star.x * size.width, y: star.y * size.height)
+            context.fill(
+                Path(ellipseIn: CGRect(x: pt.x - r, y: pt.y - r, width: r * 2, height: r * 2)),
+                with: .color(.white.opacity(0.32 * twinkle))
+            )
+        }
+
+        // 5. Draw Pip full-scale centered across the Watch display.
+        let layout = WatchFullScreenMascotLayout(canvasSize: size)
+        var mascotContext = context
+        mascotContext.translateBy(x: layout.origin.x, y: layout.origin.y)
+        drawFigure(in: &mascotContext, s: layout.scale, fullScreen: true)
+    }
 
     func draw(in context: inout GraphicsContext, size: CGSize) {
         let s = min(size.width, size.height)
         let palette = outfit.palette
         func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-        func oval(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double) -> Path {
-            Path(ellipseIn: CGRect(x: (x - rx) * s, y: (y - ry) * s, width: rx * 2 * s, height: ry * 2 * s))
-        }
 
-        // Background disc
+        // Background disc (compact circular avatar mode)
         context.fill(
             Path(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s)),
             with: .radialGradient(
@@ -211,12 +390,25 @@ struct WatchMascotRenderer {
             )
         )
 
+        drawFigure(in: &context, s: s, fullScreen: false)
+    }
+
+    private func drawFigure(in context: inout GraphicsContext, s: CGFloat, fullScreen: Bool) {
+        let palette = outfit.palette
+        func p(_ x: Double, _ y: Double) -> CGPoint { CGPoint(x: x * s, y: y * s) }
+        func oval(_ x: Double, _ y: Double, _ rx: Double, _ ry: Double) -> Path {
+            Path(ellipseIn: CGRect(x: (x - rx) * s, y: (y - ry) * s, width: rx * 2 * s, height: ry * 2 * s))
+        }
+
         let t = motion ? time : 1.0
         let breathe = motion ? sin(t * 2 * .pi / 3.0) : 0
+        let voiceBounce = (!isMuted && motion && (mood == .speaking || mood == .listening))
+            ? min(max(level, 0), 1) * (fullScreen ? 0.028 : 0.015)
+            : 0
         let hop: Double = mood == .celebrating && motion ? abs(sin(t * 7)) * 0.065 : 0
         let tilt: Double = switch mood {
         case .idle: 1.5 * sin(t * 2 * .pi / 6.5)
-        case .listening: 6.5 + 2.0 * sin(t * 2.8)
+        case .listening: isMuted ? 1.2 * sin(t * 1.6) : (5.5 + 2.0 * sin(t * 2.8))
         case .thinking: 4.5 * sin(t * 2.4)
         case .speaking: 2.2 * sin(t * 3.8)
         case .waitingForApproval: -8.0 + 2.0 * sin(t * 2.2)
@@ -227,7 +419,10 @@ struct WatchMascotRenderer {
         var figure = context
         figure.translateBy(x: 0.5 * s, y: 0.96 * s)
         figure.rotate(by: .degrees(motion ? tilt : 0))
-        figure.scaleBy(x: 1 - breathe * 0.01, y: 1 + breathe * 0.02)
+        figure.scaleBy(
+            x: 1 - breathe * 0.01 + voiceBounce * 0.55,
+            y: 1 + breathe * 0.02 + voiceBounce
+        )
         figure.translateBy(x: -0.5 * s, y: -0.96 * s - hop * s)
 
         // Panda ears or Dino spikes behind the hood
@@ -262,7 +457,11 @@ struct WatchMascotRenderer {
                 endRadius: 0.78 * s
             )
         )
-        figure.stroke(hood, with: .color(.white.opacity(0.32)), lineWidth: 0.016 * s)
+        figure.stroke(
+            hood,
+            with: .color(.white.opacity(fullScreen ? 0.20 : 0.32)),
+            lineWidth: (fullScreen ? 0.0075 : 0.016) * s
+        )
 
         // Face recess shadow
         figure.fill(oval(0.5, 0.585, 0.245, 0.215), with: .color(palette.recess.opacity(0.65)))
@@ -281,6 +480,18 @@ struct WatchMascotRenderer {
             )
         )
 
+        // Soft plush Dino teeth trim at upper hood rim
+        if outfit == .dinoHoodie {
+            for tx in [0.405, 0.468, 0.532, 0.595] {
+                var tooth = Path()
+                tooth.move(to: p(tx - 0.025, 0.392))
+                tooth.addLine(to: p(tx, 0.432))
+                tooth.addLine(to: p(tx + 0.025, 0.392))
+                tooth.closeSubpath()
+                figure.fill(tooth, with: .color(.white.opacity(0.92)))
+            }
+        }
+
         // Rosy cheeks
         for x in [0.365, 0.635] {
             figure.fill(
@@ -290,7 +501,7 @@ struct WatchMascotRenderer {
         }
 
         // Eyes
-        drawEyes(&figure, s: s, t: t)
+        drawEyes(&figure, s: s, t: t, fullScreen: fullScreen)
 
         // Brows (error / waiting)
         if mood == .error {
@@ -304,7 +515,7 @@ struct WatchMascotRenderer {
         }
 
         // Mouth
-        drawMouth(&figure, s: s, t: t)
+        drawMouth(&figure, s: s, t: t, fullScreen: fullScreen)
 
         // Little paws
         for x in [0.37, 0.63] {
@@ -336,7 +547,7 @@ struct WatchMascotRenderer {
         }
 
         // Mood accent glyphs drawn strictly as vector shapes (zero Text inside Canvas)
-        drawMoodAccents(&context, s: s, t: t)
+        drawMoodAccents(&context, s: s, t: t, fullScreen: fullScreen)
     }
 
     private func hoodPath(_ s: CGFloat) -> Path {
@@ -358,7 +569,7 @@ struct WatchMascotRenderer {
         return path
     }
 
-    private func drawEyes(_ context: inout GraphicsContext, s: CGFloat, t: Double) {
+    private func drawEyes(_ context: inout GraphicsContext, s: CGFloat, t: Double, fullScreen: Bool) {
         let line = StrokeStyle(lineWidth: 0.020 * s, lineCap: .round)
         for x in [0.415, 0.585] {
             let y = 0.555
@@ -373,7 +584,7 @@ struct WatchMascotRenderer {
                 continue
             }
             let blinkPhase = t.truncatingRemainder(dividingBy: 4.5)
-            let closed = motion && blinkPhase > 4.35 && mood == .idle
+            let closed = motion && blinkPhase > 4.35 && (mood == .idle || isMuted)
             if closed {
                 var dash = Path()
                 dash.move(to: CGPoint(x: (x - 0.028) * s, y: y * s))
@@ -383,10 +594,10 @@ struct WatchMascotRenderer {
             }
             let (gx, gy, scale): (Double, Double, Double) = switch mood {
             case .thinking: (0.7, -0.8 + 0.15 * sin(t * 3), 1.0)
-            case .listening: (-0.15, 0.0, 1.15)
+            case .listening: isMuted ? (0.0, 0.05, 0.98) : (-0.15, 0.0, 1.15)
             case .waitingForApproval: (0.35, -0.3, 1.18)
             case .error: (0.0, -0.15, 0.94)
-            case .speaking: (0.0, 0.08, 1.05)
+            case .speaking: (0.0, 0.08, 1.06)
             default: (sin(t * 0.6) * 0.5, 0.0, 1.0)
             }
             let cx = x + gx * 0.012
@@ -397,24 +608,44 @@ struct WatchMascotRenderer {
                 Path(ellipseIn: CGRect(x: (cx - rx) * s, y: (cy - ry) * s, width: rx * 2 * s, height: ry * 2 * s)),
                 with: .color(Self.ink)
             )
-            // Eye sparkle highlight
+            // Primary eye sparkle highlight
             context.fill(
                 Path(ellipseIn: CGRect(x: (cx - 0.004) * s, y: (cy - ry * 0.72) * s, width: 0.021 * s, height: 0.021 * s)),
                 with: .color(.white.opacity(0.95))
             )
+            // Secondary subtle catchlight at full-screen scale
+            if fullScreen {
+                context.fill(
+                    Path(ellipseIn: CGRect(x: (cx - rx * 0.55) * s, y: (cy + ry * 0.25) * s, width: 0.010 * s, height: 0.010 * s)),
+                    with: .color(.white.opacity(0.65))
+                )
+            }
         }
     }
 
-    private func drawMouth(_ context: inout GraphicsContext, s: CGFloat, t: Double) {
+    private func drawMouth(_ context: inout GraphicsContext, s: CGFloat, t: Double, fullScreen: Bool) {
         let line = StrokeStyle(lineWidth: 0.016 * s, lineCap: .round)
         switch mood {
         case .speaking:
             let bounce = motion ? (0.35 + 0.65 * max(level, abs(sin(t * 9.5)) * 0.7)) : 0.6
-            let ry = 0.008 + 0.020 * bounce
+            let ry = 0.009 + 0.022 * bounce
+            let mouthRect = CGRect(x: 0.476 * s, y: (0.622 - ry) * s, width: 0.048 * s, height: ry * 2 * s)
             context.fill(
-                Path(ellipseIn: CGRect(x: 0.478 * s, y: (0.620 - ry) * s, width: 0.044 * s, height: ry * 2 * s)),
+                Path(ellipseIn: mouthRect),
                 with: .color(Color(red: 0.48, green: 0.20, blue: 0.32))
             )
+            if fullScreen && ry > 0.016 {
+                let tongueRect = CGRect(
+                    x: 0.486 * s,
+                    y: (0.622 + ry * 0.08) * s,
+                    width: 0.028 * s,
+                    height: ry * 0.85 * s
+                )
+                context.fill(
+                    Path(ellipseIn: tongueRect),
+                    with: .color(Color(red: 0.95, green: 0.48, blue: 0.58).opacity(0.85))
+                )
+            }
         case .waitingForApproval:
             context.stroke(
                 Path(ellipseIn: CGRect(x: 0.486 * s, y: 0.604 * s, width: 0.028 * s, height: 0.032 * s)),
@@ -443,21 +674,23 @@ struct WatchMascotRenderer {
         }
     }
 
-    private func drawMoodAccents(_ context: inout GraphicsContext, s: CGFloat, t: Double) {
+    private func drawMoodAccents(_ context: inout GraphicsContext, s: CGFloat, t: Double, fullScreen: Bool) {
         switch mood {
         case .thinking, .celebrating:
-            let spots = [(0.80, 0.18, 0.0), (0.88, 0.35, 2.0), (0.18, 0.22, 4.0)]
+            let spots = fullScreen
+                ? [(0.82, 0.24, 0.0), (0.87, 0.42, 2.0), (0.16, 0.26, 4.0)]
+                : [(0.80, 0.18, 0.0), (0.88, 0.35, 2.0), (0.18, 0.22, 4.0)]
             for (x, y, phase) in spots {
                 let pulse = motion ? max(0.15, 0.5 + 0.5 * sin(t * 3.8 + phase)) : 0.85
                 var sp = context
                 sp.translateBy(x: x * s, y: y * s)
                 sp.scaleBy(x: pulse, y: pulse)
                 sp.fill(
-                    Self.starPath(points: 4, outer: 0.048 * s, inner: 0.015 * s),
+                    Self.starPath(points: 4, outer: 0.044 * s, inner: 0.014 * s),
                     with: .color(Color(red: 1.0, green: 0.84, blue: 0.36))
                 )
             }
-        case .listening:
+        case .listening where !isMuted && !fullScreen:
             for ring in 1...2 {
                 let pulse = motion ? 0.4 + 0.6 * (0.5 + 0.5 * sin(t * 5.0 - Double(ring))) : 0.75
                 var arc = Path()
@@ -477,7 +710,7 @@ struct WatchMascotRenderer {
         case .waitingForApproval:
             // Amber attention badge with geometric exclamation mark (no Text inside Canvas)
             let bounce = motion ? 0.018 * sin(t * 4.5) : 0
-            let bx = 0.81 * s, by = (0.20 + bounce) * s, br = 0.11 * s
+            let bx = 0.81 * s, by = (0.22 + bounce) * s, br = 0.095 * s
             context.fill(
                 Path(ellipseIn: CGRect(x: bx - br, y: by - br, width: br * 2, height: br * 2)),
                 with: .color(Color(red: 1.0, green: 0.68, blue: 0.16))
@@ -485,8 +718,8 @@ struct WatchMascotRenderer {
             var bar = Path()
             bar.move(to: CGPoint(x: bx, y: by - br * 0.52))
             bar.addLine(to: CGPoint(x: bx, y: by + br * 0.10))
-            context.stroke(bar, with: .color(.black), style: StrokeStyle(lineWidth: 0.028 * s, lineCap: .round))
-            let dotR = 0.017 * s
+            context.stroke(bar, with: .color(.black), style: StrokeStyle(lineWidth: 0.024 * s, lineCap: .round))
+            let dotR = 0.015 * s
             context.fill(
                 Path(ellipseIn: CGRect(x: bx - dotR, y: by + br * 0.34 - dotR, width: dotR * 2, height: dotR * 2)),
                 with: .color(.black)

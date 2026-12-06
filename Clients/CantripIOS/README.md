@@ -1337,14 +1337,17 @@ mascot (Starry Plush, Dino Hoodie, or Panda Kitty), **Familiar's full-duplex voi
 (streaming speech I/O, barge-in, and explicit diagnostics if last-resort turn fallback ever
 triggers), and a declarative native SwiftUI **Watch Surface** engine:
 
-- **Full-Screen Watch Face Mode (default)**:
-  - **Wrist Raised (Idle)**: full-bleed cosmic Pip clock with zero nav-bar chrome, top date +
-    live active-tabs / duplex status pill, breathing Pip mascot (tap Pip or press the Action
-    Button to launch Familiar full-duplex), and a bottom Digital-Crown-scrollable dock for pinned
-    Watch Surfaces, voice status, and Settings.
-  - **Active Voice / Task Card**: clock tucks neatly into the top-left corner while the face
-    morphs into live interactive Watch Surfaces (Approve/Deny, Weather, choices, toggles, steppers,
-    compact Pip + waveform/transcript) and returns smoothly to the clock when dismissed or done.
+- **Full-Screen Companion & Watch Face Mode (default)**:
+  - **Wrist Raised (Idle)**: edge-to-edge full-screen animated Pip mascot with zero nav-bar chrome
+    or bottom dock panels — tap anywhere on Pip (or press the Action Button) to start Familiar
+    full-duplex voice, with a single small Settings icon in the bottom-right corner and crisp
+    legibility for the watchOS system clock.
+  - **Active Full-Duplex Voice**: Pip stays full-screen and reacts live to listening, thinking,
+    and speaking audio levels with subtle concentric ripples, a compact top-left status pill, a
+    **Mute** button in the bottom-left corner, and an **End** button in the bottom-right corner.
+  - **Urgent Interactive Surfaces**: pending Approve/Deny cards, `ask_user` prompts, and active
+    interactive Watch Surfaces take focus cleanly whenever they arrive and glide back to
+    full-screen Pip once resolved or dismissed.
   - **Wrist Down (Always-On Display)**: pure OLED black (`#000000`) with ultra-thin clock digits,
     live tab/duplex status line, and a minimal sleepy wireframe Pip when `isLuminanceReduced` is
     active.

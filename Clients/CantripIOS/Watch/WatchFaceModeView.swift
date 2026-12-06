@@ -1,19 +1,22 @@
 import SwiftUI
 
-// Full-Screen 3-State Watch Face Mode for CantripWatch:
-// 1. Wrist Raised (Idle): full-bleed cosmic Pip clock, date + active-tabs pill, breathing Pip
-//    mascot (tap anywhere on Pip for Familiar full-duplex), and bottom Digital-Crown-scrollable
-//    dock for pinned Watch Surfaces, voice status, and quick Settings access.
-// 2. Active Voice / Task Card: clock tucks neatly into the top-left corner while the face morphs
-//    into live interactive Watch Surfaces (Approve/Deny, Weather, choices, toggles, steppers,
-//    compact Pip + waveform/transcript) and glides back to the clock when dismissed/done.
-// 3. Wrist Down Always-On Display (isLuminanceReduced): pure OLED black (#000000), ultra-thin
-//    clock digits, minimal sleepy wireframe Pip, and subtle status line.
+// Full-Screen Watch Companion Mode for CantripWatch:
+// 1. Wrist Raised (Idle): full-screen edge-to-edge animated Pip mascot (tap anywhere on Pip to
+//    start Familiar full-duplex voice) with only a small corner Settings icon — no bottom panels.
+// 2. Active Voice / Full-Duplex: Pip remains full-screen reacting smoothly to listening, thinking,
+//    and speaking audio levels, with a Mute button in the bottom-left corner and an End button in
+//    the bottom-right corner.
+// 3. Urgent Interactive Surface: morphs cleanly into Approve/Deny or interactive Watch Surface
+//    cards whenever an approval or active surface arrives, gliding back to full-screen Pip once
+//    resolved or dismissed.
+// 4. Wrist Down Always-On Display (isLuminanceReduced): pure OLED black (#000000), ultra-thin
+//    legible clock digits, minimal sleepy wireframe Pip, and subtle dimmed status line.
 
-// MARK: - Pure State Machine & Dock Models (Unit-Tested)
+// MARK: - Pure State Machine & Corner Layout Metrics (Unit-Tested)
 
 enum WatchFaceDisplayState: Equatable {
     case idleClock
+    case activeVoice
     case activeSurface
     case alwaysOn
 
@@ -27,127 +30,88 @@ enum WatchFaceDisplayState: Equatable {
         hasActiveSurfaces: Bool
     ) -> Self {
         if isLuminanceReduced { return .alwaysOn }
-        if isDuplexLive || isDuplexConnecting { return .activeSurface }
-        if phase != .ready { return .activeSurface }
         if hasPendingApproval { return .activeSurface }
         if hasExpandedSurface && hasActiveSurfaces { return .activeSurface }
+        if isDuplexLive || isDuplexConnecting || phase != .ready { return .activeVoice }
         return .idleClock
     }
 }
 
-struct WatchFaceDockItem: Equatable, Identifiable {
-    enum Action: Equatable {
-        case openSurface(String)
-        case openConversation
-        case startVoice
-        case openSettings
+/// Responsive corner-button geometry calibrated for 40mm/41mm/42mm/44mm/45mm/46mm/Ultra displays.
+/// Keeps Settings (idle bottom-right) and Mute/End (duplex bottom-left & bottom-right) concentric
+/// with watchOS rounded screen corners, comfortably tappable, and completely free of clipping.
+struct WatchCornerButtonMetrics: Equatable {
+    let screenSize: CGSize
+    let settingsDiameter: CGFloat
+    let duplexDiameter: CGFloat
+    let horizontalInset: CGFloat
+    let bottomInset: CGFloat
+    let topStatusInset: CGFloat
+    let estimatedCornerRadius: CGFloat
+
+    init(screenSize: CGSize) {
+        self.screenSize = screenSize
+        let w = screenSize.width
+        let h = screenSize.height
+        self.settingsDiameter = min(38, max(34, (w * 0.18).rounded()))
+        self.duplexDiameter = min(44, max(38, (w * 0.21).rounded()))
+        self.horizontalInset = min(16, max(12, (w * 0.072).rounded()))
+        self.bottomInset = min(16, max(12, (h * 0.060).rounded()))
+        self.topStatusInset = min(18, max(12, (h * 0.062).rounded()))
+        self.estimatedCornerRadius = w * 0.215
     }
 
-    let id: String
-    let eyebrow: String
-    let title: String
-    let accent: Color
-    let action: Action
+    var settingsFrame: CGRect {
+        CGRect(
+            x: screenSize.width - horizontalInset - settingsDiameter,
+            y: screenSize.height - bottomInset - settingsDiameter,
+            width: settingsDiameter,
+            height: settingsDiameter
+        )
+    }
 
-    static func build(
-        surfaces: [WatchSurface],
-        duplexReady: Bool,
-        workingTabCount: Int,
-        totalTabCount: Int,
-        lastReply: String?,
-        fallbackReason: String?,
-        qaDockHint: String? = nil
-    ) -> [WatchFaceDockItem] {
-        var items: [WatchFaceDockItem] = []
+    var muteFrame: CGRect {
+        CGRect(
+            x: horizontalInset,
+            y: screenSize.height - bottomInset - duplexDiameter,
+            width: duplexDiameter,
+            height: duplexDiameter
+        )
+    }
 
-        if let qaDockHint, !qaDockHint.isEmpty {
-            items.append(
-                WatchFaceDockItem(
-                    id: "qa-dock",
-                    eyebrow: "NEXT UP · CROWN FOR CARDS",
-                    title: qaDockHint,
-                    accent: .cantripAccent,
-                    action: surfaces.first.map { .openSurface($0.id) } ?? .startVoice
-                )
-            )
-        }
+    var endFrame: CGRect {
+        CGRect(
+            x: screenSize.width - horizontalInset - duplexDiameter,
+            y: screenSize.height - bottomInset - duplexDiameter,
+            width: duplexDiameter,
+            height: duplexDiameter
+        )
+    }
 
-        for surface in surfaces.prefix(4) {
-            let eyebrow: String
-            switch surface.kind {
-            case "approval": eyebrow = "NEEDS APPROVAL · TAP"
-            case "question": eyebrow = "QUESTION · TAP"
-            case "weather": eyebrow = "WEATHER · CROWN FOR CARDS"
-            case "space": eyebrow = "SPACE · CROWN FOR CARDS"
-            default: eyebrow = "PINNED · CROWN FOR CARDS"
-            }
-            let detail = surface.subtitle.map { "\($0)" }
-            let label = detail.map { "\(surface.title) · \($0)" } ?? surface.title
-            items.append(
-                WatchFaceDockItem(
-                    id: "surface-\(surface.id)",
-                    eyebrow: eyebrow,
-                    title: label,
-                    accent: WatchSurfaceTone.color(for: surface.accent),
-                    action: .openSurface(surface.id)
-                )
-            )
-        }
-
-        if let fallbackReason, !fallbackReason.isEmpty {
-            items.append(
-                WatchFaceDockItem(
-                    id: "fallback",
-                    eyebrow: "FALLBACK · TAP TO RETRY",
-                    title: fallbackReason,
-                    accent: .orange,
-                    action: .startVoice
-                )
-            )
-        }
-
-        let voiceTitle: String
-        if duplexReady {
-            voiceTitle = workingTabCount > 0
-                ? "Familiar Duplex · \(workingTabCount) working"
-                : "Familiar Duplex · Ready"
+    /// Minimum radial clearance (in points) between a circular corner button and the rounded
+    /// Watch display bezel. Positive values guarantee zero corner clipping.
+    func cornerClearance(for buttonFrame: CGRect) -> CGFloat {
+        let r = min(buttonFrame.width, buttonFrame.height) * 0.5
+        let cx = buttonFrame.midX
+        let cy = buttonFrame.midY
+        let R = estimatedCornerRadius
+        let edgeClearance = min(
+            buttonFrame.minX,
+            screenSize.width - buttonFrame.maxX,
+            buttonFrame.minY,
+            screenSize.height - buttonFrame.maxY
+        )
+        let arcCenter: CGPoint?
+        if cx < R && cy > screenSize.height - R {
+            arcCenter = CGPoint(x: R, y: screenSize.height - R)
+        } else if cx > screenSize.width - R && cy > screenSize.height - R {
+            arcCenter = CGPoint(x: screenSize.width - R, y: screenSize.height - R)
         } else {
-            voiceTitle = totalTabCount > 0
-                ? "Familiar Voice · \(totalTabCount) tabs"
-                : "Tap Pip · Familiar Voice"
+            arcCenter = nil
         }
-        items.append(
-            WatchFaceDockItem(
-                id: "voice-status",
-                eyebrow: items.isEmpty ? "FAMILIAR · CROWN FOR CARDS" : "FAMILIAR VOICE",
-                title: voiceTitle,
-                accent: duplexReady ? Color(red: 0.28, green: 0.88, blue: 0.72) : .cantripAccent,
-                action: .startVoice
-            )
-        )
-
-        if let lastReply, !lastReply.isEmpty {
-            items.append(
-                WatchFaceDockItem(
-                    id: "last-reply",
-                    eyebrow: "LAST FROM FAMILIAR",
-                    title: lastReply,
-                    accent: .cantripAccent,
-                    action: .openConversation
-                )
-            )
-        }
-
-        items.append(
-            WatchFaceDockItem(
-                id: "settings",
-                eyebrow: "SETTINGS · RETURN TO CLOCK",
-                title: "Face Mode & Familiar Voice",
-                accent: .secondary,
-                action: .openSettings
-            )
-        )
-        return items
+        guard let ac = arcCenter else { return edgeClearance }
+        let dist = hypot(cx - ac.x, cy - ac.y)
+        return min(edgeClearance, R - (dist + r))
     }
 }
 
@@ -202,11 +166,13 @@ enum WatchFaceFormatter {
 
 struct WatchFaceModeContainerView: View {
     @ObservedObject var model: WatchVoiceModel
+    var allowAlwaysOn: Bool = true
     @Environment(\.isLuminanceReduced) private var systemLuminanceReduced
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showSettings = false
 
     private var effectiveLuminanceReduced: Bool {
+        guard allowAlwaysOn else { return false }
         #if DEBUG
         if WatchQA.current?.luminanceReduced == true { return true }
         #endif
@@ -222,7 +188,15 @@ struct WatchFaceModeContainerView: View {
     }
 
     private var displayState: WatchFaceDisplayState {
-        model.faceDisplayState(isLuminanceReduced: effectiveLuminanceReduced)
+        WatchFaceDisplayState.resolve(
+            isLuminanceReduced: effectiveLuminanceReduced,
+            isDuplexLive: model.isDuplexLive,
+            isDuplexConnecting: model.isDuplexConnecting,
+            phase: model.phase,
+            hasPendingApproval: model.hasPendingApproval,
+            hasExpandedSurface: model.isCardModeExpanded,
+            hasActiveSurfaces: model.hasActiveSurfaces
+        )
     }
 
     var body: some View {
@@ -241,16 +215,21 @@ struct WatchFaceModeContainerView: View {
                     onOpenSettings: { showSettings = true }
                 )
                 .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+            case .activeVoice:
+                WatchActiveVoiceFaceView(
+                    model: model,
+                    onOpenSettings: { showSettings = true }
+                )
+                .transition(.opacity)
             case .idleClock:
                 WatchIdleClockFaceView(
                     model: model,
-                    fixedDate: fixedQADate,
                     onOpenSettings: { showSettings = true }
                 )
-                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 1.01)))
+                .transition(.opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: displayState)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: displayState)
         .toolbar(.hidden, for: .navigationBar)
         .sheet(isPresented: $showSettings) {
             NavigationStack {
@@ -260,235 +239,324 @@ struct WatchFaceModeContainerView: View {
     }
 }
 
-// MARK: - State 1: Wrist Raised (Idle) — Full-Bleed Cosmic Pip Clock
+// MARK: - State 1: Wrist Raised (Idle) — Full-Screen Pip + Small Corner Settings Icon
 
 struct WatchIdleClockFaceView: View {
     @ObservedObject var model: WatchVoiceModel
-    let fixedDate: Date?
     let onOpenSettings: () -> Void
 
-    @State private var crownValue: Double = 0
+    var body: some View {
+        GeometryReader { geo in
+            let metrics = WatchCornerButtonMetrics(screenSize: geo.size)
+            ZStack {
+                // Full-screen tappable Pip companion (no small circle crop, no bottom dock panels).
+                Button(action: model.micTapped) {
+                    WatchFullScreenMascotView(
+                        mood: model.mascotMood,
+                        level: model.level
+                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Talk to Familiar with Pip")
+                .accessibilityHint("Starts a live full-duplex voice conversation with Familiar.")
 
-    private var dockItems: [WatchFaceDockItem] {
-        let qaHint: String?
-        #if DEBUG
-        qaHint = WatchQA.current?.dockHint
-        #else
-        qaHint = nil
-        #endif
-        return WatchFaceDockItem.build(
-            surfaces: model.surfaces,
-            duplexReady: model.duplexReady,
-            workingTabCount: model.workingTabCount,
-            totalTabCount: model.totalTabCount,
-            lastReply: model.reply,
-            fallbackReason: model.duplexFallbackReason,
-            qaDockHint: qaHint
-        )
+                // Bottom-right small Settings icon button respecting rounded Watch corners.
+                VStack {
+                    Spacer(minLength: 0)
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(action: onOpenSettings) {
+                            ZStack(alignment: .topTrailing) {
+                                Image(systemName: "gearshape.fill")
+                                    .font(.system(size: max(14, metrics.settingsDiameter * 0.44), weight: .semibold))
+                                    .foregroundStyle(.white.opacity(0.92))
+                                    .frame(width: metrics.settingsDiameter, height: metrics.settingsDiameter)
+                                    .background(Color.black.opacity(0.54), in: Circle())
+                                    .overlay(
+                                        Circle()
+                                            .strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9)
+                                    )
+                                    .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
+
+                                if model.duplexFallbackReason != nil {
+                                    Circle()
+                                        .fill(Color.orange)
+                                        .frame(width: 7, height: 7)
+                                        .overlay(Circle().stroke(Color.black, lineWidth: 1))
+                                        .offset(x: -1, y: 1)
+                                }
+                            }
+                            .contentShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Settings")
+                        .accessibilityIdentifier("watch.idle.settings")
+                    }
+                    .padding(.horizontal, metrics.horizontalInset)
+                    .padding(.bottom, metrics.bottomInset)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+    }
+}
+
+// MARK: - State 2: Active Full-Duplex / Voice — Full-Screen Pip + Corner Mute & End Buttons
+
+struct WatchActiveVoiceFaceView: View {
+    @ObservedObject var model: WatchVoiceModel
+    let onOpenSettings: () -> Void
+
+    private var statusBadge: (label: String, color: Color) {
+        if model.isDuplexConnecting { return ("CONNECTING", .cantripAccent) }
+        if model.isDuplexLive {
+            if model.duplexMuted { return ("MUTED", .orange) }
+            switch model.phase {
+            case .speaking: return ("SPEAKING", Color(red: 0.30, green: 0.88, blue: 0.82))
+            case .thinking: return ("THINKING", Color(red: 0.99, green: 0.78, blue: 0.32))
+            default: return ("LIVE", Color(red: 0.28, green: 0.90, blue: 0.68))
+            }
+        }
+        switch model.phase {
+        case .listening: return ("LISTENING", Color(red: 0.98, green: 0.36, blue: 0.46))
+        case .sending: return ("SENDING", .cantripAccent)
+        case .thinking: return ("THINKING", Color(red: 0.99, green: 0.78, blue: 0.32))
+        case .speaking: return ("SPEAKING", Color(red: 0.32, green: 0.84, blue: 0.82))
+        case .failed: return ("ERROR", .orange)
+        case .ready: return ("READY", .cantripAccent)
+        }
     }
 
-    private var selectedIndex: Int {
-        guard !dockItems.isEmpty else { return 0 }
-        return min(max(0, Int(crownValue.rounded())), dockItems.count - 1)
+    private func handleMascotTap() {
+        if model.isDuplexLive {
+            if model.phase == .speaking {
+                model.stopSpeaking()
+            }
+            return
+        }
+        if model.isDuplexConnecting { return }
+        model.micTapped()
     }
 
     var body: some View {
         GeometryReader { geo in
-            let height = geo.size.height
-            let clockFontSize = min(46, max(34, height * 0.21))
-            let pipSize = min(66, max(50, height * 0.29))
-
+            let metrics = WatchCornerButtonMetrics(screenSize: geo.size)
+            let badge = statusBadge
             ZStack {
-                WatchCosmicBackdropView(tint: .cantripAccent)
-
-                VStack(spacing: 0) {
-                    idleTopBar
-                        .padding(.top, 8)
-                        .padding(.horizontal, 12)
-
-                    TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
-                        let now = fixedDate ?? timeline.date
-                        let parts = WatchFaceFormatter.clockComponents(now)
-                        Text("\(parts.hour):\(parts.minute)")
-                            .font(.system(size: clockFontSize, weight: .bold, design: .rounded).monospacedDigit())
-                            .foregroundStyle(.white)
-                            .shadow(color: Color.cantripAccent.opacity(0.32), radius: 10, y: 0)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.75)
-                            .onLongPressGesture(minimumDuration: 0.45) {
-                                onOpenSettings()
-                            }
-                    }
-                    .padding(.top, 1)
-
-                    Spacer(minLength: 2)
-
-                    Button(action: model.micTapped) {
-                        VStack(spacing: 2) {
-                            WatchMascotView(
-                                mood: model.mascotMood,
-                                level: model.level,
-                                size: pipSize
-                            )
-                            Text(model.duplexFallbackReason != nil ? "Tap Pip · Fallback active" : "Tap Pip to talk")
-                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                                .foregroundStyle(
-                                    model.duplexFallbackReason != nil
-                                        ? Color.orange.opacity(0.92)
-                                        : Color.white.opacity(0.68)
-                                )
-                                .lineLimit(1)
-                                .minimumScaleFactor(0.85)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Talk to Familiar with Pip")
-                    .accessibilityHint("Starts a live full-duplex voice conversation with Familiar.")
-
-                    Spacer(minLength: 4)
-
-                    if !dockItems.isEmpty {
-                        WatchFaceDockCard(
-                            item: dockItems[selectedIndex],
-                            selectedIndex: selectedIndex,
-                            totalCount: dockItems.count,
-                            onTap: { handleDockAction(dockItems[selectedIndex].action) }
-                        )
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 6)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .ignoresSafeArea(.container, edges: .bottom)
-        .focusable(true)
-        .digitalCrownRotation(
-            $crownValue,
-            from: 0,
-            through: Double(max(0, dockItems.count - 1)),
-            by: 1,
-            sensitivity: .low,
-            isContinuous: false,
-            isHapticFeedbackEnabled: true
-        )
-        .onChange(of: dockItems.count) { _, newCount in
-            if crownValue > Double(max(0, newCount - 1)) {
-                crownValue = Double(max(0, newCount - 1))
-            }
-        }
-    }
-
-    private var idleTopBar: some View {
-        TimelineView(.everyMinute) { timeline in
-            let now = fixedDate ?? timeline.date
-            HStack(spacing: 6) {
-                Text(WatchFaceFormatter.dateLabel(now, dotSeparator: false))
-                    .font(.system(size: 10.5, weight: .semibold, design: .rounded))
-                    .tracking(0.6)
-                    .foregroundStyle(Color.white.opacity(0.64))
-                    .lineLimit(1)
-
-                Spacer(minLength: 4)
-
-                Button(action: onOpenSettings) {
-                    let pillText = WatchFaceFormatter.statusPillText(
-                        workingTabCount: model.workingTabCount,
-                        totalTabCount: model.totalTabCount,
-                        duplexReady: model.duplexReady
+                // Full-screen animated Pip responding live to voice mood & audio level.
+                Button(action: handleMascotTap) {
+                    WatchFullScreenMascotView(
+                        mood: model.mascotMood,
+                        level: model.level,
+                        isMuted: model.duplexMuted,
+                        isDuplexLive: model.isDuplexLive
                     )
-                    let dotColor: Color = model.duplexReady
-                        ? Color(red: 0.25, green: 0.90, blue: 0.72)
-                        : (model.workingTabCount > 0 ? Color.cantripAccent : Color.white.opacity(0.55))
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(dotColor)
-                            .frame(width: 5, height: 5)
-                        Text(pillText)
-                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
-                            .tracking(0.3)
-                            .foregroundStyle(Color(red: 0.74, green: 0.96, blue: 0.92))
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(
-                        Color(red: 0.08, green: 0.22, blue: 0.24).opacity(0.78),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(Color(red: 0.26, green: 0.84, blue: 0.76).opacity(0.32), lineWidth: 0.75)
-                    )
+                    .frame(width: geo.size.width, height: geo.size.height)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Cantrip status and settings")
-            }
-        }
-    }
+                .disabled(model.phase == .sending)
+                .accessibilityLabel(
+                    model.isDuplexLive
+                        ? (model.phase == .speaking ? "Interrupt Familiar" : "Familiar live duplex")
+                        : (model.phase == .listening ? "Stop and send" : "Talk to Pip")
+                )
 
-    private func handleDockAction(_ action: WatchFaceDockItem.Action) {
-        switch action {
-        case .openSurface, .openConversation:
-            model.openCardMode()
-        case .startVoice:
-            model.micTapped()
-        case .openSettings:
-            onOpenSettings()
-        }
-    }
-}
-
-private struct WatchFaceDockCard: View {
-    let item: WatchFaceDockItem
-    let selectedIndex: Int
-    let totalCount: Int
-    let onTap: () -> Void
-
-    var body: some View {
-        Button(action: onTap) {
-            HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(item.eyebrow)
-                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                        .tracking(0.3)
-                        .foregroundStyle(Color(red: 0.69, green: 0.61, blue: 0.98))
-                        .lineLimit(1)
-                    Text(item.title)
-                        .font(.system(size: 11.5, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.white.opacity(0.94))
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 4)
-                if totalCount > 1 {
-                    let shownDots = min(totalCount, 4)
-                    let activeDot = min(selectedIndex, shownDots - 1)
-                    VStack(spacing: 2.5) {
-                        ForEach(0..<shownDots, id: \.self) { idx in
-                            Capsule()
-                                .fill(idx == activeDot ? Color.cantripAccent : Color.white.opacity(0.28))
-                                .frame(width: 3, height: idx == activeDot ? 9 : 3)
+                // Top-left minimal status pill opposite watchOS's native top-right clock.
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        if model.isDuplexConnecting || model.phase == .sending {
+                            ProgressView()
+                                .controlSize(.mini)
+                                .tint(badge.color)
+                        } else {
+                            Circle()
+                                .fill(badge.color)
+                                .frame(width: 6, height: 6)
                         }
+                        Text(badge.label)
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                            .tracking(0.35)
+                            .foregroundStyle(.white.opacity(0.94))
+                            .lineLimit(1)
                     }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(Color.black.opacity(0.52), in: Capsule())
+                    .overlay(
+                        Capsule().strokeBorder(badge.color.opacity(0.45), lineWidth: 0.8)
+                    )
+                    .padding(.top, metrics.topStatusInset)
+                    .padding(.leading, metrics.horizontalInset + 3)
+
+                    if case .failed(let message) = model.phase, !model.isDuplexLive {
+                        Text(message)
+                            .font(.system(size: 10.5, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.white)
+                            .lineLimit(2)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .frame(maxWidth: .infinity)
+                            .background(Color.orange.opacity(0.86), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .padding(.horizontal, metrics.horizontalInset)
+                    } else if let reason = model.duplexFallbackReason, !reason.isEmpty, !model.isDuplexLive {
+                        HStack(spacing: 4) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.system(size: 9))
+                                .foregroundStyle(.orange)
+                            Text("Fallback: \(reason)")
+                                .font(.system(size: 9.5, weight: .semibold))
+                                .foregroundStyle(.orange)
+                                .lineLimit(1)
+                            Button {
+                                model.dismissFallbackBanner()
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 8.5, weight: .bold))
+                                    .foregroundStyle(.orange.opacity(0.85))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Dismiss fallback notice")
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(Color.black.opacity(0.62), in: Capsule())
+                        .overlay(Capsule().strokeBorder(Color.orange.opacity(0.45), lineWidth: 0.75))
+                        .padding(.leading, metrics.horizontalInset)
+                    }
+
+                    Spacer(minLength: 0)
+
+                    // Bottom corner controls: Mute (bottom-left) & End (bottom-right) during duplex.
+                    bottomCornerControls(metrics: metrics)
+                        .padding(.horizontal, metrics.horizontalInset)
+                        .padding(.bottom, metrics.bottomInset)
+                }
+                .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .ignoresSafeArea()
+    }
+
+    @ViewBuilder
+    private func bottomCornerControls(metrics: WatchCornerButtonMetrics) -> some View {
+        let size = metrics.duplexDiameter
+        let iconSize = max(16, size * 0.42)
+
+        if model.isDuplexLive || model.isDuplexConnecting {
+            HStack {
+                Button(action: model.toggleDuplexMute) {
+                    Image(systemName: model.duplexMuted ? "mic.slash.fill" : "mic.fill")
+                        .font(.system(size: iconSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: size, height: size)
+                        .background(
+                            model.duplexMuted
+                                ? Color(red: 0.96, green: 0.56, blue: 0.12)
+                                : Color.black.opacity(0.58),
+                            in: Circle()
+                        )
+                        .overlay(
+                            Circle()
+                                .strokeBorder(
+                                    model.duplexMuted
+                                        ? Color.white.opacity(0.45)
+                                        : Color.white.opacity(0.30),
+                                    lineWidth: 1.0
+                                )
+                        )
+                        .shadow(color: Color.black.opacity(0.48), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .disabled(!model.isDuplexLive)
+                .opacity(model.isDuplexLive ? 1.0 : 0.45)
+                .accessibilityLabel(model.duplexMuted ? "Unmute" : "Mute")
+                .accessibilityIdentifier("watch.duplex.mute")
+
+                Spacer(minLength: 0)
+
+                Button(role: .destructive, action: model.stopDuplex) {
+                    Image(systemName: "phone.down.fill")
+                        .font(.system(size: iconSize, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: size, height: size)
+                        .background(Color(red: 0.92, green: 0.22, blue: 0.24), in: Circle())
+                        .overlay(
+                            Circle()
+                                .strokeBorder(Color.white.opacity(0.28), lineWidth: 1.0)
+                        )
+                        .shadow(color: Color.black.opacity(0.48), radius: 6, y: 2)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("End live duplex")
+                .accessibilityIdentifier("watch.duplex.end")
+            }
+        } else {
+            HStack {
+                if model.phase.isFailure {
+                    Button(action: model.micTapped) {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: iconSize, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: size, height: size)
+                            .background(Color.cantripAccent.opacity(0.88), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1.0))
+                            .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Try again")
+                }
+
+                Spacer(minLength: 0)
+
+                if model.phase == .listening {
+                    Button(action: model.micTapped) {
+                        Image(systemName: "stop.fill")
+                            .font(.system(size: iconSize * 0.85, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: size, height: size)
+                            .background(Color(red: 0.92, green: 0.22, blue: 0.24), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 1.0))
+                            .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop and send")
+                } else if model.phase == .speaking {
+                    Button(action: model.stopSpeaking) {
+                        Image(systemName: "speaker.slash.fill")
+                            .font(.system(size: iconSize * 0.9, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: size, height: size)
+                            .background(Color.black.opacity(0.60), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.30), lineWidth: 1.0))
+                            .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Stop speaking")
+                } else if model.phase.isFailure {
+                    Button(action: onOpenSettings) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: max(14, metrics.settingsDiameter * 0.44), weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.92))
+                            .frame(width: metrics.settingsDiameter, height: metrics.settingsDiameter)
+                            .background(Color.black.opacity(0.54), in: Circle())
+                            .overlay(Circle().strokeBorder(Color.white.opacity(0.28), lineWidth: 0.9))
+                            .shadow(color: Color.black.opacity(0.45), radius: 5, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Settings")
                 }
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(
-                Color(red: 0.14, green: 0.11, blue: 0.26).opacity(0.86),
-                in: RoundedRectangle(cornerRadius: 13, style: .continuous)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .strokeBorder(Color.cantripAccent.opacity(0.28), lineWidth: 0.75)
-            )
         }
-        .buttonStyle(.plain)
     }
 }
 
-// MARK: - State 2: Active Voice / Morphing Interactive Watch Surface Card Mode
+// MARK: - State 3: Urgent Interactive Watch Surfaces (Approve/Deny, Questions, Micro-Spaces)
 
 struct WatchActiveFaceView: View {
     @ObservedObject var model: WatchVoiceModel
@@ -506,23 +574,14 @@ struct WatchActiveFaceView: View {
         if model.hasPendingApproval { return ("NEEDS APPROVAL", Color(red: 1.0, green: 0.72, blue: 0.26)) }
         if model.isDuplexConnecting { return ("CONNECTING", Color.cantripAccent) }
         if model.isDuplexLive {
+            if model.duplexMuted { return ("MUTED", .orange) }
             switch model.phase {
             case .speaking: return ("SPEAKING", Color(red: 0.30, green: 0.88, blue: 0.82))
             case .thinking: return ("THINKING", Color(red: 0.99, green: 0.78, blue: 0.32))
             default: return ("FAMILIAR", Color(red: 0.28, green: 0.90, blue: 0.68))
             }
         }
-        if model.duplexFallbackReason != nil && model.phase != .ready {
-            return ("FALLBACK", .orange)
-        }
-        switch model.phase {
-        case .listening: return ("LISTENING", Color(red: 0.98, green: 0.36, blue: 0.46))
-        case .sending: return ("SENDING", .cantripAccent)
-        case .thinking: return ("THINKING", Color(red: 0.99, green: 0.78, blue: 0.32))
-        case .speaking: return ("SPEAKING", Color(red: 0.32, green: 0.84, blue: 0.82))
-        case .failed: return ("ERROR", .orange)
-        case .ready: return ("CARDS", .cantripAccent)
-        }
+        return ("SURFACE", .cantripAccent)
     }
 
     private var headlineQuote: String {
@@ -532,18 +591,8 @@ struct WatchActiveFaceView: View {
         if let delegation = model.duplexDelegation, !delegation.isEmpty {
             return delegation
         }
-        if model.isDuplexConnecting {
-            return "Connecting to Familiar…"
-        }
-        if model.isDuplexLive {
-            switch model.phase {
-            case .speaking: return model.reply ?? "Familiar is speaking…"
-            case .thinking: return "Familiar is thinking…"
-            default: return "Listening to you…"
-            }
-        }
         if model.hasPendingApproval, let top = model.surfaces.first(where: \.isPendingApprovalOrQuestion) {
-            return "\"\(top.title)\""
+            return top.title
         }
         return model.phase == .ready ? "Tap Pip to talk" : model.phase.title
     }
@@ -558,7 +607,7 @@ struct WatchActiveFaceView: View {
         ZStack {
             WatchCosmicBackdropView(tint: ambientTint, showStars: false)
 
-            VStack(spacing: 3) {
+            VStack(spacing: 4) {
                 activeTopHeader
                     .padding(.top, 2)
                     .padding(.horizontal, 10)
@@ -621,7 +670,7 @@ struct WatchActiveFaceView: View {
                                         Label(model.duplexMuted ? "Unmute" : "Mute", systemImage: model.duplexMuted ? "mic.slash.fill" : "mic.fill")
                                             .font(.system(size: 10.5, weight: .bold))
                                             .foregroundStyle(.white)
-                                            .frame(maxWidth: .infinity, minHeight: 28)
+                                            .frame(maxWidth: .infinity, minHeight: 30)
                                             .background(
                                                 model.duplexMuted ? Color.orange : Color.white.opacity(0.14),
                                                 in: Capsule()
@@ -633,11 +682,12 @@ struct WatchActiveFaceView: View {
                                         Label("End", systemImage: "phone.down.fill")
                                             .font(.system(size: 10.5, weight: .bold))
                                             .foregroundStyle(.white)
-                                            .frame(maxWidth: .infinity, minHeight: 28)
-                                            .background(Color.red.opacity(0.84), in: Capsule())
+                                            .frame(maxWidth: .infinity, minHeight: 30)
+                                            .background(Color.red.opacity(0.86), in: Capsule())
                                     }
                                     .buttonStyle(.plain)
                                 }
+                                .padding(.top, 2)
                             } else if model.phase == .speaking {
                                 Button(action: model.stopSpeaking) {
                                     Label("Stop Speaking", systemImage: "speaker.slash.fill")
@@ -648,17 +698,12 @@ struct WatchActiveFaceView: View {
                                 .controlSize(.mini)
                             }
 
-                            if model.reply != nil || (model.surfaces.isEmpty && model.transcript != nil) {
-                                WatchConversation(transcript: model.surfaces.isEmpty ? model.transcript : nil, reply: model.reply)
-                                    .id(WatchConversation.scrollID)
-                            }
-
                             Text(footerHintText)
                                 .font(.system(size: 9.5, weight: .medium, design: .rounded))
                                 .foregroundStyle(.white.opacity(0.54))
                                 .multilineTextAlignment(.center)
-                                .padding(.top, 1)
-                                .padding(.bottom, 10)
+                                .padding(.top, 2)
+                                .padding(.bottom, 12)
                         }
                         .padding(.horizontal, 6)
                         .frame(maxWidth: .infinity)
@@ -676,63 +721,48 @@ struct WatchActiveFaceView: View {
     }
 
     private var activeTopHeader: some View {
-        TimelineView(.everyMinute) { timeline in
-            let now = fixedDate ?? timeline.date
-            let parts = WatchFaceFormatter.clockComponents(now)
-            let badge = statusBadge
-            HStack(spacing: 6) {
+        let badge = statusBadge
+        return HStack(spacing: 6) {
+            if !model.hasPendingApproval {
                 Button {
-                    if !model.hasPendingApproval {
-                        model.returnToClockFace()
-                    }
+                    model.isCardModeExpanded = false
                 } label: {
-                    Text("\(parts.hour):\(parts.minute)")
-                        .font(.system(size: 13.5, weight: .bold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.white)
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 8.5, weight: .bold))
+                        Text("PIP")
+                            .font(.system(size: 9.5, weight: .bold, design: .rounded))
+                    }
+                    .foregroundStyle(.white.opacity(0.92))
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3.5)
+                    .background(Color.white.opacity(0.16), in: Capsule())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Clock \(parts.hour):\(parts.minute). Tap to return to Watch Face.")
-
-                Spacer(minLength: 4)
-
-                if !model.hasPendingApproval && !model.isDuplexLive && !model.isDuplexConnecting && model.phase == .ready {
-                    Button {
-                        model.returnToClockFace()
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "clock")
-                                .font(.system(size: 8.5, weight: .bold))
-                            Text("CLOCK")
-                                .font(.system(size: 9, weight: .bold, design: .rounded))
-                        }
-                        .foregroundStyle(.white.opacity(0.86))
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.14), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                } else {
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(badge.color)
-                            .frame(width: 5, height: 5)
-                        Text(badge.label)
-                            .font(.system(size: 8.5, weight: .bold, design: .rounded))
-                            .tracking(0.3)
-                            .foregroundStyle(badge.color)
-                            .lineLimit(1)
-                    }
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(badge.color.opacity(0.18), in: Capsule())
-                    .overlay(
-                        Capsule().strokeBorder(badge.color.opacity(0.36), lineWidth: 0.75)
-                    )
-                    .onLongPressGesture(minimumDuration: 0.45) {
-                        onOpenSettings()
-                    }
+                .accessibilityLabel("Back to full-screen Pip")
+            } else {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(badge.color)
+                        .frame(width: 5, height: 5)
+                    Text(badge.label)
+                        .font(.system(size: 8.5, weight: .bold, design: .rounded))
+                        .tracking(0.3)
+                        .foregroundStyle(badge.color)
+                        .lineLimit(1)
+                }
+                .padding(.horizontal, 7)
+                .padding(.vertical, 3)
+                .background(badge.color.opacity(0.18), in: Capsule())
+                .overlay(
+                    Capsule().strokeBorder(badge.color.opacity(0.36), lineWidth: 0.75)
+                )
+                .onLongPressGesture(minimumDuration: 0.45) {
+                    onOpenSettings()
                 }
             }
+
+            Spacer(minLength: 4)
         }
     }
 
@@ -740,11 +770,11 @@ struct WatchActiveFaceView: View {
         HStack(alignment: .center, spacing: 7) {
             Button(action: model.micTapped) {
                 ZStack {
-                    WatchMascotView(mood: model.mascotMood, level: model.level, size: 32, compactHalo: true)
+                    WatchMascotView(mood: model.mascotMood, level: model.level, size: 30, compactHalo: true)
                     if model.phase == .sending || model.isDuplexConnecting {
                         Circle()
                             .fill(Color.black.opacity(0.45))
-                            .frame(width: 32, height: 32)
+                            .frame(width: 30, height: 30)
                         ProgressView().controlSize(.mini)
                     }
                 }
@@ -807,79 +837,83 @@ struct WatchActiveFaceView: View {
 
     private var footerHintText: String {
         if model.hasPendingApproval {
-            return "Or just say \"approve\" · returns to clock after"
+            return "Approve or deny · returns to Pip after"
         }
-        if model.isDuplexLive {
-            return "Familiar full-duplex · tap Pip to interrupt"
-        }
-        return "Tap clock above to return to Watch Face"
+        return "Tap ‹ Pip above to return to full screen"
     }
 }
 
-// MARK: - State 3: Wrist Down — True OLED Always-On Display
+// MARK: - State 4: Wrist Down — True OLED Always-On Display
 
 struct WatchAlwaysOnFaceView: View {
     @ObservedObject var model: WatchVoiceModel
     let fixedDate: Date?
 
     var body: some View {
-        ZStack {
-            Color.black.ignoresSafeArea()
+        GeometryReader { geo in
+            let height = geo.size.height
+            let clockFontSize = min(46, max(34, height * 0.20))
+            let pipSize = min(92, max(66, height * 0.36))
 
-            TimelineView(.everyMinute) { timeline in
-                let now = fixedDate ?? timeline.date
-                let parts = WatchFaceFormatter.clockComponents(now)
-                let statusLine = WatchFaceFormatter.alwaysOnStatusLine(
-                    hasPendingApproval: model.hasPendingApproval,
-                    isDuplexLive: model.isDuplexLive,
-                    workingTabCount: model.workingTabCount,
-                    totalTabCount: model.totalTabCount,
-                    duplexReady: model.duplexReady
-                )
+            ZStack {
+                Color.black.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    Text(WatchFaceFormatter.dateLabel(now, dotSeparator: true))
-                        .font(.system(size: 10.5, weight: .medium, design: .rounded))
-                        .tracking(1.1)
-                        .foregroundStyle(Color.white.opacity(0.42))
-                        .padding(.top, 10)
+                TimelineView(.everyMinute) { timeline in
+                    let now = fixedDate ?? timeline.date
+                    let parts = WatchFaceFormatter.clockComponents(now)
+                    let statusLine = WatchFaceFormatter.alwaysOnStatusLine(
+                        hasPendingApproval: model.hasPendingApproval,
+                        isDuplexLive: model.isDuplexLive,
+                        workingTabCount: model.workingTabCount,
+                        totalTabCount: model.totalTabCount,
+                        duplexReady: model.duplexReady
+                    )
 
-                    HStack(spacing: 1) {
-                        Text(parts.hour)
-                        Text(":")
-                            .foregroundStyle(Color.white.opacity(0.36))
-                        Text(parts.minute)
+                    VStack(spacing: 0) {
+                        Text(WatchFaceFormatter.dateLabel(now, dotSeparator: true))
+                            .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                            .tracking(1.1)
+                            .foregroundStyle(Color.white.opacity(0.44))
+                            .padding(.top, 6)
+
+                        HStack(spacing: 1) {
+                            Text(parts.hour)
+                            Text(":")
+                                .foregroundStyle(Color.white.opacity(0.38))
+                            Text(parts.minute)
+                        }
+                        .font(.system(size: clockFontSize, weight: .ultraLight, design: .rounded).monospacedDigit())
+                        .foregroundStyle(Color.white.opacity(0.72))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                        .padding(.top, 1)
+
+                        Spacer(minLength: 2)
+
+                        WatchSleepyPipWireframeView(size: pipSize)
+
+                        Spacer(minLength: 4)
+
+                        VStack(spacing: 2.5) {
+                            Text(statusLine)
+                                .font(.system(size: 10.5, weight: .regular, design: .rounded))
+                                .foregroundStyle(
+                                    model.hasPendingApproval
+                                        ? Color.orange.opacity(0.76)
+                                        : Color.white.opacity(0.50)
+                                )
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.85)
+                            Text("✦ Tap or raise to wake Pip")
+                                .font(.system(size: 9.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(Color(red: 0.84, green: 0.68, blue: 0.34).opacity(0.74))
+                                .lineLimit(1)
+                        }
+                        .padding(.bottom, 10)
                     }
-                    .font(.system(size: 46, weight: .ultraLight, design: .rounded).monospacedDigit())
-                    .foregroundStyle(Color.white.opacity(0.68))
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.75)
-                    .padding(.top, 2)
-
-                    Spacer(minLength: 4)
-
-                    WatchSleepyPipWireframeView(size: 58)
-
-                    Spacer(minLength: 6)
-
-                    VStack(spacing: 3) {
-                        Text(statusLine)
-                            .font(.system(size: 10.5, weight: .regular, design: .rounded))
-                            .foregroundStyle(
-                                model.hasPendingApproval
-                                    ? Color.orange.opacity(0.72)
-                                    : Color.white.opacity(0.48)
-                            )
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.85)
-                        Text("✦ Tap or raise to wake Pip")
-                            .font(.system(size: 9.5, weight: .medium, design: .rounded))
-                            .foregroundStyle(Color(red: 0.84, green: 0.68, blue: 0.34).opacity(0.74))
-                            .lineLimit(1)
-                    }
-                    .padding(.bottom, 12)
+                    .padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                .padding(.horizontal, 10)
             }
         }
         .accessibilityElement(children: .combine)
@@ -887,7 +921,7 @@ struct WatchAlwaysOnFaceView: View {
     }
 }
 
-// MARK: - Cosmic Radial Backdrop (Wrist Raised)
+// MARK: - Cosmic Radial Backdrop (Urgent Surface Cards)
 
 private struct WatchCosmicBackdropView: View {
     let tint: Color
