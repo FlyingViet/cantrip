@@ -49,6 +49,9 @@ final class DuplexAudioEngine {
     var onRouteChanged: ((Bool) -> Void)?
     var onTelemetry: ((String, String, String) -> Void)?
     var onCaptureFailed: ((String) -> Void)?
+    /// Optional test seam replacing hardware AVAudioSession/AVAudioEngine setup while exercising
+    /// the real start/stop mute lifecycle, capture pipeline, silence watchdog, and telemetry.
+    var testGraphStarter: ((CaptureStrategy, @escaping (AVAudioPCMBuffer) -> Void) throws -> Void)?
 
     private let audioQueue = DispatchQueue(label: "com.cantrip.duplex-audio", qos: .userInteractive)
     private let pcmResampler: DuplexPCMResampler
@@ -114,6 +117,7 @@ final class DuplexAudioEngine {
         stateLock.lock()
         guard !_isRunning else { stateLock.unlock(); return }
         _isRunning = true
+        _isMuted = false
         _isInterrupted = false
         bargeInDetector.reset()
         stateLock.unlock()
@@ -181,6 +185,7 @@ final class DuplexAudioEngine {
         stateLock.lock()
         let wasRunning = _isRunning
         _isRunning = false
+        _isMuted = false
         _isAssistantSpeaking = false
         _isInterrupted = false
         bargeInDetector.reset()
@@ -198,7 +203,7 @@ final class DuplexAudioEngine {
         }
 
         #if os(iOS)
-        if wasRunning {
+        if wasRunning, testGraphStarter == nil {
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         }
         #endif
@@ -213,7 +218,9 @@ final class DuplexAudioEngine {
         while let strategy = candidate {
             do {
                 try configureAndStartEngine(strategy: strategy, resetSession: shouldResetSession)
-                installObservers()
+                if testGraphStarter == nil {
+                    installObservers()
+                }
                 scheduleCaptureWatchdog(generation: engineGeneration, strategy: strategy)
                 return
             } catch {
@@ -235,6 +242,16 @@ final class DuplexAudioEngine {
         convertDropsInCurrentSegment = 0
         reportedHealthInSegment = false
         silenceWatchdog.reset()
+
+        if let starter = testGraphStarter {
+            self.pcmResampler.reset()
+            self.captureAccumulator.removeAll(keepingCapacity: true)
+            self.queuedPlaybackBuffers = 0
+            try starter(strategy) { [weak self] mono in
+                self?.enqueueCapturedMono(mono, generation: generation)
+            }
+            return
+        }
 
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
@@ -548,7 +565,7 @@ final class DuplexAudioEngine {
                     self.onTelemetry?(
                         "audio_health",
                         self.activeStrategy.rawValue,
-                        "frames=\(self.silenceWatchdog.emittedFrames) nonZero=\(self.silenceWatchdog.nonZeroFrames) maxRMS=\(String(format: "%.4f", self.silenceWatchdog.maxRMS)) route=\(self.currentRouteSummary())"
+                        "frames=\(self.silenceWatchdog.emittedFrames) nonZero=\(self.silenceWatchdog.nonZeroFrames) maxRMS=\(String(format: "%.4f", self.silenceWatchdog.maxRMS)) muted=\(muted) route=\(self.currentRouteSummary())"
                     )
                 }
                 if midCallZeroStall {

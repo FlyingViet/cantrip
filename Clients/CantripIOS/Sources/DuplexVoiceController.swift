@@ -119,7 +119,7 @@ final class DuplexVoiceController: ObservableObject {
         }
     }
 
-    private let audioEngine = DuplexAudioEngine()
+    private let audioEngine: DuplexAudioEngine
     private let audioTransport = AudioSendTransport()
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
@@ -130,7 +130,8 @@ final class DuplexVoiceController: ObservableObject {
     private var onFallbackCallback: (() -> Void)?
     private var sessionID = UUID().uuidString
 
-    init() {
+    init(audioEngine: DuplexAudioEngine = DuplexAudioEngine()) {
+        self.audioEngine = audioEngine
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 10
         config.timeoutIntervalForResource = 3_600
@@ -195,6 +196,8 @@ final class DuplexVoiceController: ObservableObject {
         onFallbackToOnDevice: @escaping () -> Void
     ) async {
         stop(notifyFallback: false)
+        isMuted = false
+        audioEngine.isMuted = false
         onFallbackCallback = onFallbackToOnDevice
         mode = .checking
         userTranscript = ""
@@ -268,6 +271,8 @@ final class DuplexVoiceController: ObservableObject {
         }
 
         audioTransport.attach(task)
+        isMuted = false
+        audioEngine.isMuted = false
 
         if !skipAudioEngineForTests {
             do {
@@ -321,6 +326,7 @@ final class DuplexVoiceController: ObservableObject {
             webSocket = nil
         }
         audioEngine.stop()
+        audioEngine.isMuted = false
         hardwareAECActive = false
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil

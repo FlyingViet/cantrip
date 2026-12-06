@@ -1601,16 +1601,17 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         let silence = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.0)
 
         // 1. Startup exact-0.0 frames escalate with reason=zero_audio when unmuted,
-        //    but do NOT escalate when intentionally muted.
+        //    but do NOT escalate when intentionally muted during an active session.
         let mutedBackend = StubWatchAudioBackend()
         let mutedEngine = WatchDuplexAudioEngine(backend: mutedBackend, watchdogInterval: 0.06)
-        mutedEngine.isMuted = true
         try await mutedEngine.start()
+        mutedEngine.isMuted = true
         mutedBackend.emitMonoBuffer(silence)
         mutedBackend.emitMonoBuffer(silence)
         try await Task.sleep(nanoseconds: 140_000_000)
         XCTAssertEqual(mutedEngine.currentStrategy, .sinkVoiceProcessing, "Muted mic must not trigger watchdog escalation")
         mutedEngine.stop()
+        XCTAssertFalse(mutedEngine.isMuted, "stop() must reset muted state")
 
         let zeroAudioBackend = StubWatchAudioBackend()
         let zeroAudioEngine = WatchDuplexAudioEngine(backend: zeroAudioBackend, watchdogInterval: 0.06)
@@ -1819,6 +1820,162 @@ final class WatchDuplexAudioEngineTests: XCTestCase {
         let healthEvent = parsedEvents[healthIdx]
         XCTAssertEqual(healthEvent.strategy, "tap+vpio")
         XCTAssertTrue(healthEvent.detail.contains("frames=150"))
+        XCTAssertTrue(healthEvent.detail.contains("muted=false"))
+    }
+
+    func testAudioEngineResetsMutedStateOnStopAndStartAndReportsMutedInAudioHealth() async throws {
+        let backend = StubWatchAudioBackend()
+        let engine = WatchDuplexAudioEngine(backend: backend, watchdogInterval: 5.0)
+        let tone = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.4)
+
+        let lock = NSLock()
+        var capturedFrames = 0
+        var maxCapturedRMS: Float = 0
+        var healthDetails: [String] = []
+        var activeExpectation: XCTestExpectation?
+
+        engine.onCapturedFrame = { _, rms in
+            lock.lock()
+            capturedFrames += 1
+            if rms > maxCapturedRMS { maxCapturedRMS = rms }
+            lock.unlock()
+        }
+        engine.onTelemetry = { event, _, detail in
+            guard event == "audio_health" else { return }
+            lock.lock()
+            healthDetails.append(detail)
+            let exp = activeExpectation
+            activeExpectation = nil
+            lock.unlock()
+            exp?.fulfill()
+        }
+
+        // Session 1: mute mid-session -> frames are dropped and audio_health reports muted=true.
+        try await engine.start()
+        XCTAssertFalse(engine.isMuted)
+        engine.isMuted = true
+        let mutedHealth = expectation(description: "session 1 muted audio_health")
+        lock.withLock { activeExpectation = mutedHealth }
+        for _ in 0..<155 {
+            backend.emitMonoBuffer(tone)
+        }
+        await fulfillment(of: [mutedHealth], timeout: 3.0)
+
+        let (session1Frames, session1Health) = lock.withLock { (capturedFrames, healthDetails.last ?? "") }
+        XCTAssertEqual(session1Frames, 0, "Muted session must drop captured frames")
+        XCTAssertTrue(session1Health.contains("muted=true"), "audio_health should report muted=true: \(session1Health)")
+        XCTAssertTrue(session1Health.contains("nonZero=0"))
+
+        engine.stop()
+        XCTAssertFalse(engine.isMuted, "stop() must reset audioEngine.isMuted")
+
+        // Even if isMuted was left true prior to start(), start() must reset it and deliver non-zero frames.
+        engine.isMuted = true
+        try await engine.start()
+        defer { engine.stop() }
+        XCTAssertFalse(engine.isMuted, "start() must reset stale audioEngine.isMuted")
+
+        let unmutedHealth = expectation(description: "session 2 unmuted audio_health")
+        lock.withLock { activeExpectation = unmutedHealth }
+        for _ in 0..<155 {
+            backend.emitMonoBuffer(tone)
+        }
+        await fulfillment(of: [unmutedHealth], timeout: 3.0)
+
+        let (session2Frames, session2MaxRMS, session2Health) = lock.withLock {
+            (capturedFrames, maxCapturedRMS, healthDetails.last ?? "")
+        }
+        XCTAssertGreaterThanOrEqual(session2Frames, 150)
+        XCTAssertGreaterThan(session2MaxRMS, 0.1)
+        XCTAssertTrue(session2Health.contains("muted=false"), "audio_health should report muted=false: \(session2Health)")
+        XCTAssertTrue(session2Health.contains("nonZero=150"), "restarted session should record non-zero audio: \(session2Health)")
+        XCTAssertFalse(session2Health.contains("maxRMS=0.0000"))
+    }
+
+    @MainActor
+    func testWatchDuplexControllerResetsAudioEngineMuteAcrossRestart() async throws {
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { _ in throw URLError(.cannotConnectToHost) }
+        )
+
+        let backend = StubWatchAudioBackend()
+        let engine = WatchDuplexAudioEngine(backend: backend, watchdogInterval: 5.0)
+        let controller = WatchDuplexController(audioEngine: engine)
+        controller.permissionRequester = { true }
+        controller.statusFetcher = {
+            CantripDuplexVoiceStatus(enabled: true, configured: true, reachable: true, fallbackToOnDevice: false, model: "cantrip-voice")
+        }
+        controller.telemetryReporter = { _, _, _, _ in }
+        controller.socketConnector = { _, _ in nil }
+
+        let lock = NSLock()
+        var healthDetails: [String] = []
+        var activeExpectation: XCTestExpectation?
+        controller.controlMessageSink = { json in
+            guard let parsed = Self.parseTelemetryJSON(json), parsed.event == "audio_health" else { return }
+            let exp: XCTestExpectation? = lock.withLock {
+                healthDetails.append(parsed.detail)
+                let pending = activeExpectation
+                activeExpectation = nil
+                return pending
+            }
+            exp?.fulfill()
+        }
+
+        let tone = try Self.makeMonoFloatBuffer(sampleRate: 24_000, frames: 480, amplitude: 0.4)
+
+        // Session 1: start live, tap mute, verify audio_health shows muted=true & nonZero=0.
+        let started1 = await controller.start(client: client) { reason in
+            XCTFail("Unexpected fallback: \(reason)")
+        }
+        XCTAssertTrue(started1)
+        controller.toggleMute()
+        XCTAssertTrue(controller.isMuted)
+        XCTAssertTrue(engine.isMuted)
+
+        let mutedHealth = expectation(description: "controller session 1 muted audio_health")
+        lock.withLock { activeExpectation = mutedHealth }
+        for _ in 0..<155 {
+            backend.emitMonoBuffer(tone)
+        }
+        await fulfillment(of: [mutedHealth], timeout: 3.0)
+
+        let detail1 = lock.withLock { healthDetails.last ?? "" }
+        XCTAssertTrue(detail1.contains("muted=true"), "expected muted=true in \(detail1)")
+        XCTAssertTrue(detail1.contains("nonZero=0"), "expected nonZero=0 in \(detail1)")
+
+        // Ending the muted session must unmute both controller and underlying audioEngine.
+        controller.stop()
+        XCTAssertFalse(controller.isMuted)
+        XCTAssertFalse(engine.isMuted)
+
+        // Session 2: restarting must stay unmuted and capture non-zero audio.
+        let started2 = await controller.start(client: client) { reason in
+            XCTFail("Unexpected fallback: \(reason)")
+        }
+        defer { controller.stop() }
+        XCTAssertTrue(started2)
+        XCTAssertFalse(controller.isMuted)
+        XCTAssertFalse(engine.isMuted)
+
+        let liveHealth = expectation(description: "controller session 2 unmuted audio_health")
+        lock.withLock { activeExpectation = liveHealth }
+        for _ in 0..<155 {
+            backend.emitMonoBuffer(tone)
+        }
+        await fulfillment(of: [liveHealth], timeout: 3.0)
+
+        let detail2 = lock.withLock { healthDetails.last ?? "" }
+        XCTAssertTrue(detail2.contains("muted=false"), "expected muted=false in \(detail2)")
+        XCTAssertTrue(detail2.contains("nonZero=150"), "expected nonZero=150 in \(detail2)")
+        XCTAssertFalse(detail2.contains("maxRMS=0.0000"))
     }
 
     @MainActor

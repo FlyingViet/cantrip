@@ -326,4 +326,119 @@ final class DuplexVoiceTests: XCTestCase {
         XCTAssertNil(legacy.brainModel)
         XCTAssertNil(legacy.brainChoices)
     }
+
+    func testDuplexAudioEngineResetsMutedStateOnStopAndStartAndReportsMutedInAudioHealth() throws {
+        let engine = DuplexAudioEngine()
+        var captureCallback: ((AVAudioPCMBuffer) -> Void)?
+        engine.testGraphStarter = { _, onCapturedMono in
+            captureCallback = onCapturedMono
+        }
+
+        let format = try XCTUnwrap(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32,
+            sampleRate: 24_000,
+            channels: 1,
+            interleaved: false
+        ))
+        let tone = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 480))
+        tone.frameLength = 480
+        let samples = try XCTUnwrap(tone.floatChannelData?[0])
+        for i in 0..<480 {
+            samples[i] = Float(sin(2.0 * .pi * 440.0 * Double(i) / 24_000.0)) * 0.4
+        }
+
+        let lock = NSLock()
+        var capturedFrames = 0
+        var maxCapturedRMS: Float = 0
+        var healthDetails: [String] = []
+        var activeExpectation: XCTestExpectation?
+
+        engine.onCapturedFrame = { _, rms in
+            lock.lock()
+            capturedFrames += 1
+            if rms > maxCapturedRMS { maxCapturedRMS = rms }
+            lock.unlock()
+        }
+        engine.onTelemetry = { event, _, detail in
+            guard event == "audio_health" else { return }
+            lock.lock()
+            healthDetails.append(detail)
+            let exp = activeExpectation
+            activeExpectation = nil
+            lock.unlock()
+            exp?.fulfill()
+        }
+
+        // Session 1: mute during session -> frames dropped and audio_health reports muted=true.
+        try engine.start()
+        XCTAssertFalse(engine.isMuted)
+        engine.isMuted = true
+        let mutedHealth = expectation(description: "iOS session 1 muted audio_health")
+        lock.lock(); activeExpectation = mutedHealth; lock.unlock()
+        let emit1 = try XCTUnwrap(captureCallback)
+        for _ in 0..<155 {
+            emit1(tone)
+        }
+        wait(for: [mutedHealth], timeout: 3.0)
+
+        lock.lock()
+        let session1Frames = capturedFrames
+        let session1Health = healthDetails.last ?? ""
+        lock.unlock()
+        XCTAssertEqual(session1Frames, 0)
+        XCTAssertTrue(session1Health.contains("muted=true"), "audio_health should report muted=true: \(session1Health)")
+        XCTAssertTrue(session1Health.contains("nonZero=0"))
+
+        engine.stop()
+        XCTAssertFalse(engine.isMuted, "stop() must reset audioEngine.isMuted")
+
+        // Even if muted before start(), start() must clear mute and deliver non-zero frames.
+        engine.isMuted = true
+        try engine.start()
+        defer { engine.stop() }
+        XCTAssertFalse(engine.isMuted, "start() must reset stale audioEngine.isMuted")
+
+        let unmutedHealth = expectation(description: "iOS session 2 unmuted audio_health")
+        lock.lock(); activeExpectation = unmutedHealth; lock.unlock()
+        let emit2 = try XCTUnwrap(captureCallback)
+        for _ in 0..<155 {
+            emit2(tone)
+        }
+        wait(for: [unmutedHealth], timeout: 3.0)
+
+        lock.lock()
+        let session2Frames = capturedFrames
+        let session2MaxRMS = maxCapturedRMS
+        let session2Health = healthDetails.last ?? ""
+        lock.unlock()
+        XCTAssertGreaterThanOrEqual(session2Frames, 150)
+        XCTAssertGreaterThan(session2MaxRMS, 0.1)
+        XCTAssertTrue(session2Health.contains("muted=false"), "audio_health should report muted=false: \(session2Health)")
+        XCTAssertTrue(session2Health.contains("nonZero=150"))
+        XCTAssertFalse(session2Health.contains("maxRMS=0.0000"))
+    }
+
+    @MainActor
+    func testDuplexVoiceControllerResetsAudioEngineMuteOnStopAndStart() async {
+        let engine = DuplexAudioEngine()
+        let controller = DuplexVoiceController(audioEngine: engine)
+        controller.skipAudioEngineForTests = true
+
+        controller.handleControlEvent(.sessionReady(sessionID: "s1", model: "cantrip-voice", sampleRate: 24_000, epoch: 0))
+        controller.toggleMute()
+        XCTAssertTrue(controller.isMuted)
+        XCTAssertTrue(engine.isMuted)
+
+        controller.stop()
+        XCTAssertFalse(controller.isMuted)
+        XCTAssertFalse(engine.isMuted, "controller.stop() must clear audioEngine.isMuted")
+
+        // Stale mute set before a new start() must also be cleared.
+        engine.isMuted = true
+        let remote = CantripRemoteModel(liveStatus: .shared, savedCopy: .onDevice())
+        controller.statusFetcher = { _ in .offline }
+        await controller.start(remote: remote) {}
+        XCTAssertFalse(controller.isMuted)
+        XCTAssertFalse(engine.isMuted, "controller.start() must clear stale audioEngine.isMuted")
+    }
 }

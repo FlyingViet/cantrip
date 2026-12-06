@@ -538,6 +538,7 @@ final class WatchDuplexAudioEngine {
         stateLock.lock()
         guard !_isRunning else { stateLock.unlock(); return }
         _isRunning = true
+        _isMuted = false
         _isInterrupted = false
         _runToken += 1
         let runToken = _runToken
@@ -600,6 +601,7 @@ final class WatchDuplexAudioEngine {
         stateLock.lock()
         let wasRunning = _isRunning
         _isRunning = false
+        _isMuted = false
         _isAssistantSpeaking = false
         _isInterrupted = false
         _runToken += 1
@@ -1023,14 +1025,7 @@ final class WatchDuplexAudioEngine {
                     self.emitTelemetry(
                         event: "audio_health",
                         strategy: strategy.rawValue,
-                        detail: String(
-                            format: "frames=%d nonZero=%d maxRMS=%.4f inputs=%@ route=%@",
-                            self.silenceWatchdog.emittedFrames,
-                            self.silenceWatchdog.nonZeroFrames,
-                            self.silenceWatchdog.maxRMS,
-                            route.inputsSummary,
-                            route.routeSummary
-                        )
+                        detail: "frames=\(self.silenceWatchdog.emittedFrames) nonZero=\(self.silenceWatchdog.nonZeroFrames) maxRMS=\(String(format: "%.4f", self.silenceWatchdog.maxRMS)) muted=\(muted) inputs=\(route.inputsSummary) route=\(route.routeSummary)"
                     )
                 }
                 if midCallZeroStall {

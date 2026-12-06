@@ -330,6 +330,8 @@ final class WatchDuplexController: ObservableObject {
         onFallback: @escaping (String) -> Void
     ) async -> Bool {
         stop(clearFallback: true)
+        isMuted = false
+        audioEngine.isMuted = false
         onFallbackCallback = onFallback
         lastFallbackReason = nil
         mode = .connecting
@@ -379,6 +381,8 @@ final class WatchDuplexController: ObservableObject {
         // CRITICAL (Apple TN3135): Activate AVAudioSession asynchronously and start audio streaming
         // BEFORE opening URLSessionWebSocketTask on watchOS; otherwise watchOS blocks the WebSocket
         // locally (ENETDOWN) before a single packet reaches the Mac host.
+        isMuted = false
+        audioEngine.isMuted = false
         if let starter = audioStarter {
             do {
                 try await starter()
@@ -573,6 +577,7 @@ final class WatchDuplexController: ObservableObject {
             webSocket = nil
         }
         audioEngine.stop()
+        audioEngine.isMuted = false
         hardwareAECActive = false
         routeDegraded = false
         workerControlsAssistantState = false
