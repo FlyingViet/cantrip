@@ -294,8 +294,15 @@ enum CantripHomeActionPolicy {
             asked = critical
             asked.reason += " Act on my behalf doesn't cover a delete that could reach the home folder or a system folder."
         }
-        let text = request.kind == .shell ? request.command
-            : (request.paths + [request.server, request.tool].compactMap { $0 }).joined(separator: " ")
+        let text: String
+        switch request.kind {
+        case .shell: text = request.command
+        case .mcp:
+            let head = [request.server, request.tool].compactMap { $0 }.joined(separator: " ")
+            text = request.mcpArguments.map { "\(head)\n\($0)" } ?? head
+        default:
+            text = (request.paths + [request.server, request.tool].compactMap { $0 }).joined(separator: " ")
+        }
         asked.detail = """
         Cantrip paused this unattended Home run before it could \(asked.action). \
         \(asked.reason) Approve to let the run continue, or deny to have it skip this step.

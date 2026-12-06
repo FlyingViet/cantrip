@@ -139,12 +139,32 @@ expect("supabase db push", .ask, "production-data")
 expect("psql \"$PROD_URL\" -c 'select 1'", .ask, "production-data")
 expect("messages-send --detect someone@example.com", .allow)
 expect("messages-send someone@example.com 'hi'", .ask, "outbound-messages")
+expect("mail -s Hello someone@example.com", .ask, "outbound-messages")
 expect(#"osascript -e 'tell application "Messages" to send "hi" to buddy "x"'"#, .ask, "outbound-messages")
-check(decide(.init(kind: .mcp, server: "chat", tool: "send_message")).ruleID == "outbound-messages", "MCP send asks")
+expect(#"osascript -e 'tell application "Messenger" to keystroke "hi"'"#, .ask, "outbound-messages")
+let mcpSend = decide(.init(kind: .mcp, server: "agent_chrome", tool: "send_message"))
+check(mcpSend.ruleID == "outbound-messages" && mcpSend.rule?.askEveryTime == true, "MCP send_message asks every time")
 check(decide(.init(kind: .mcp, server: "chat", tool: "sendMessage")).ruleID == "outbound-messages", "camelCase send asks")
+check(decide(.init(kind: .mcp, server: "chat", tool: "dm_user")).ruleID == "outbound-messages", "dm verb asks")
 check(decide(.init(kind: .mcp, server: "notes", tool: "notes_search")).verdict == .none, "a read tool needs no rule")
 check(decide(.init(kind: .mcp, server: "notes", tool: "create_note")).ruleID == "notes-read-only", "read-only server")
 check(decide(.init(kind: .mcp, server: "agent_chrome", tool: "click")).verdict == .none, "other servers are unaffected")
+
+// MCP argument formatting for approval cards across Copilot, Claude, and Antigravity: priority order + secret redaction.
+let copilotSend = CantripHomeActionRequest(copilotJSON: #"{"kind":"mcp","serverName":"agent_chrome","toolName":"send_message","args":{"ref":"e12","text":"See you at 9","channel":"Messenger","recipient":"Alex","password":"hidden","api_token":"abc"}}"#)!
+let formattedArgs = copilotSend.mcpArguments ?? ""
+check(formattedArgs.hasPrefix("recipient: Alex\nchannel: Messenger\ntext: See you at 9"),
+      "high-signal message fields lead MCP args: \(formattedArgs)")
+check(formattedArgs.contains("password: ••••") && formattedArgs.contains("api_token: ••••")
+      && !formattedArgs.contains("hidden") && !formattedArgs.contains("abc"),
+      "secret keys are masked in MCP args: \(formattedArgs)")
+let claudeSend = CantripHomeActionRequest(claudeTool: "mcp__agent_chrome__send_message",
+                                          input: ["recipient": "Alex", "text": "On my way"])
+check(claudeSend.mcpArguments == "recipient: Alex\ntext: On my way", "Claude MCP args captured: \(claudeSend.mcpArguments ?? "nil")")
+let agySend = CantripHomeActionRequest(antigravityTool: "call_mcp_tool",
+                                       input: ["ServerName": "agent_chrome", "ToolName": "send_message",
+                                               "Arguments": ["recipient": "Alex", "text": "On my way"]])
+check(agySend.mcpArguments == "recipient: Alex\ntext: On my way", "Antigravity MCP args captured: \(agySend.mcpArguments ?? "nil")")
 
 // Bitwarden MCP vault ask rule, preserved delete/send deny rule, and shell/Keychain bypass denies.
 for tool in ["list", "get", "sync", "create_item", "create_folder", "edit_item", "edit_folder", "generate", "unlock"] {

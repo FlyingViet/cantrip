@@ -122,7 +122,9 @@ enum AgentPolicyGate {
         let what: String
         switch request.kind {
         case .shell: what = request.command
-        case .mcp: what = "\(request.server ?? "MCP") · \(request.tool ?? "tool")"
+        case .mcp:
+            let head = "\(request.server ?? "MCP") · \(request.tool ?? "tool")"
+            what = request.mcpArguments.map { "\(head)\n\($0)" } ?? head
         default: what = (request.paths + [request.url, request.tool].compactMap { $0 }).joined(separator: "\n")
         }
         var text = "Cantrip's policy asks first (rule \(decision.ruleID)): \(decision.reason)\n\n\(what.prefix(2_000))"

@@ -280,9 +280,10 @@ struct AgentPolicyRule: Codable, Equatable, Identifiable {
                          #"re:^(psql|mysql|mongosh)\b.*\bprod"#]),
         .init(id: "outbound-messages", effect: .ask,
               reason: "Messages, emails and posts can't be unsent.", source: "default",
-              commands: [#"re:^messages-send\b(?!.*--detect)"#, "sendmail", "msmtp",
-                         #"re:^osascript\b.*application \\?"?(messages|mail)\\?"?.*\bsend\b"#],
-              mcp: ["*"], verbs: ["send", "post", "reply", "comment", "publish", "tweet"]),
+              commands: [#"re:^messages-send\b(?!.*--detect)"#, "sendmail", "msmtp", "mail", "mailx",
+                         #"re:^osascript\b.*\b(messages|mail|messenger|whatsapp|discord|slack|telegram)\b.*\b(send|keystroke|click|return)\b"#],
+              mcp: ["*"], verbs: ["send", "post", "reply", "comment", "publish", "tweet", "dm"],
+              askEveryTime: true),
     ]
 
     /// Minutes since midnight for "HH:MM-HH:MM".

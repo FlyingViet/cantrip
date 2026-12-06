@@ -306,7 +306,8 @@ enum CopilotSessionBridge {
               kind: request.kind, fullCommandText: request.fullCommandText,
               possiblePaths: request.possiblePaths, hasWriteFileRedirection: request.hasWriteFileRedirection,
               fileName: request.fileName, path: request.path, url: request.url,
-              serverName: request.serverName, toolName: request.toolName, readOnly: request.readOnly
+              serverName: request.serverName, toolName: request.toolName, readOnly: request.readOnly,
+              args: request.args
             };
             return requestInput('policy', JSON.stringify(summary).slice(0, 60000), { title: 'Cantrip Home policy' })
               .then(answer => {

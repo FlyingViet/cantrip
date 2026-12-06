@@ -144,6 +144,27 @@ extension SessionTabTests {
         precondition(title == "Notes tab wants to run `gh release create v1`" && detail.contains("rule publishing")
                      && scope.hasPrefix("policy:publishing|") && source == "Cantrip policy", "The card explains the rule: \(title) \(detail)")
 
+        // Outbound message MCP calls ask every time (fresh scope per call) and show recipient/channel/text
+        // on the approval card with secret fields redacted.
+        let sendReq = CantripHomeActionRequest(
+            kind: .mcp, server: "agent_chrome", tool: "send_message",
+            mcpArguments: CantripHomeActionRequest.formatMCPArguments([
+                "recipient": "Alex", "channel": "Messenger", "text": "See you at 9", "password": "secret-value"
+            ])
+        )
+        guard case .ask(_, let sendDetail, let firstSendScope, _, _) = gate(sendReq, .automatic),
+              case .ask(_, _, let secondSendScope, _, _) = gate(sendReq, .automatic) else {
+            preconditionFailure("agent_chrome/send_message must ask even under Act on my behalf")
+        }
+        precondition(firstSendScope != secondSendScope, "outbound-messages asks every time with a fresh scope")
+        precondition(sendDetail.contains("agent_chrome · send_message")
+                     && sendDetail.contains("recipient: Alex")
+                     && sendDetail.contains("channel: Messenger")
+                     && sendDetail.contains("text: See you at 9")
+                     && sendDetail.contains("password: ••••")
+                     && !sendDetail.contains("secret-value"),
+                     "MCP approval card shows scrubbed message details: \(sendDetail)")
+
         // Bitwarden MCP askEveryTime rule asks on every vault read/write with a distinct scope per call,
         // even under Act on my behalf, while status/lock remain unprompted and deletes/shell bypasses stay denied.
         var bwPolicy = policy

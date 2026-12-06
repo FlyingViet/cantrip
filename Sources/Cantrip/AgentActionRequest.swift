@@ -10,6 +10,7 @@ struct CantripHomeActionRequest: Equatable {
     var url: String?
     var server: String?
     var tool: String?
+    var mcpArguments: String?
     var readOnly = false
     var writesFiles = false
     /// Text typed into a task that's already running, so Cantrip can't tell which program reads it.
@@ -17,6 +18,73 @@ struct CantripHomeActionRequest: Equatable {
 
     static func shell(_ command: String) -> Self { .init(kind: .shell, command: command) }
     static func write(_ path: String) -> Self { .init(kind: .write, paths: [path]) }
+
+    /// Secret-looking keys whose values are masked before an MCP approval card shows arguments.
+    private static let secretArgumentKeys = [
+        "password", "passwd", "secret", "token", "apikey", "api_key", "otp", "pin",
+        "passcode", "ssn", "cvv", "card_number", "credit_card", "authorization", "cookie", "private_key",
+    ]
+    /// High-signal argument keys shown first on approval cards (messages, recipients, totals).
+    private static let priorityArgumentKeys = [
+        "recipient", "to", "channel", "subject", "text", "message", "body", "content",
+        "restaurant", "destination", "expected_max_total", "expected_max_price", "confirm", "url", "ref",
+    ]
+
+    /// Formats MCP tool arguments for approval cards, keeping high-signal fields first and masking secrets.
+    static func formatMCPArguments(_ raw: Any?) -> String? {
+        let dict: [String: Any]
+        if let object = raw as? [String: Any] {
+            dict = object
+        } else if let text = raw as? String,
+                  let data = text.data(using: .utf8),
+                  let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+            dict = object
+        } else {
+            return nil
+        }
+        guard !dict.isEmpty else { return nil }
+        let priority = Dictionary(uniqueKeysWithValues: priorityArgumentKeys.enumerated().map { ($0.element, $0.offset) })
+        let sortedKeys = dict.keys.sorted { a, b in
+            let pa = priority[a.lowercased()] ?? Int.max
+            let pb = priority[b.lowercased()] ?? Int.max
+            return pa != pb ? pa < pb : a < b
+        }
+        var lines: [String] = []
+        var budget = 1_200
+        for key in sortedKeys.prefix(12) {
+            guard let rawValue = dict[key], !(rawValue is NSNull) else { continue }
+            let lowerKey = key.lowercased()
+            let formatted: String
+            if secretArgumentKeys.contains(where: { lowerKey.contains($0) }) {
+                formatted = "••••"
+            } else if let text = rawValue as? String {
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty { continue }
+                formatted = trimmed.count > 400 ? String(trimmed.prefix(400)) + "…" : trimmed
+            } else if let number = rawValue as? NSNumber {
+                if CFGetTypeID(number) == CFBooleanGetTypeID() {
+                    formatted = number.boolValue ? "true" : "false"
+                } else {
+                    formatted = number.stringValue
+                }
+            } else if JSONSerialization.isValidJSONObject(rawValue),
+                      let data = try? JSONSerialization.data(withJSONObject: rawValue, options: [.sortedKeys]) {
+                let text = String(decoding: data, as: UTF8.self)
+                formatted = text.count > 400 ? String(text.prefix(400)) + "…" : text
+            } else {
+                let text = String(describing: rawValue)
+                formatted = text.count > 400 ? String(text.prefix(400)) + "…" : text
+            }
+            let line = "\(key): \(formatted)"
+            if line.count > budget {
+                if lines.isEmpty { lines.append(String(line.prefix(budget)) + "…") }
+                break
+            }
+            lines.append(line)
+            budget -= line.count + 1
+        }
+        return lines.isEmpty ? nil : lines.joined(separator: "\n")
+    }
 
     /// The bridge's summary of a Copilot SDK permission request.
     init?(copilotJSON text: String) {
@@ -30,13 +98,14 @@ struct CantripHomeActionRequest: Equatable {
         url = object["url"] as? String
         server = object["serverName"] as? String
         tool = object["toolName"] as? String
+        mcpArguments = Self.formatMCPArguments(object["args"] ?? object["arguments"])
         readOnly = object["readOnly"] as? Bool ?? false
         writesFiles = object["hasWriteFileRedirection"] as? Bool ?? false
     }
 
     init(kind: Kind, command: String = "", cwd: String? = nil, paths: [String] = [],
          url: String? = nil, server: String? = nil, tool: String? = nil,
-         readOnly: Bool = false, writesFiles: Bool = false) {
+         mcpArguments: String? = nil, readOnly: Bool = false, writesFiles: Bool = false) {
         self.kind = kind
         self.command = command
         self.cwd = cwd
@@ -44,6 +113,7 @@ struct CantripHomeActionRequest: Equatable {
         self.url = url
         self.server = server
         self.tool = tool
+        self.mcpArguments = mcpArguments
         self.readOnly = readOnly
         self.writesFiles = writesFiles
     }
@@ -64,7 +134,8 @@ struct CantripHomeActionRequest: Equatable {
         case let tool where tool.hasPrefix("mcp__"):
             let parts = tool.components(separatedBy: "__")
             self.init(kind: .mcp, server: parts.count > 1 ? parts[1] : nil,
-                      tool: parts.count > 2 ? parts[2...].joined(separator: "__") : tool)
+                      tool: parts.count > 2 ? parts[2...].joined(separator: "__") : tool,
+                      mcpArguments: Self.formatMCPArguments(input))
         default:
             self.init(kind: .other, tool: name)
         }
@@ -93,8 +164,10 @@ struct CantripHomeActionRequest: Equatable {
             self.init(kind: .url, url: input["Url"] as? String ?? input["query"] as? String,
                       tool: name, readOnly: true)
         case "call_mcp_tool":
+            let rawArgs = input["Arguments"] ?? input["arguments"] ?? input["Args"] ?? input["args"]
             self.init(kind: .mcp, server: input["ServerName"] as? String,
-                      tool: input["ToolName"] as? String)
+                      tool: input["ToolName"] as? String,
+                      mcpArguments: Self.formatMCPArguments(rawArgs))
         case "manage_task" where (input["Action"] as? String)?.lowercased() == "send_input":
             // Input for a background task (a shell started with RunPersistent, say) runs like a command.
             self.init(kind: .shell, command: input["Input"] as? String ?? "")
@@ -105,7 +178,8 @@ struct CantripHomeActionRequest: Equatable {
             let sep = tool.hasPrefix("mcp__") ? "__" : "_"
             let parts = tool.components(separatedBy: sep)
             self.init(kind: .mcp, server: parts.count > 1 ? parts[1] : nil,
-                      tool: parts.count > 2 ? parts[2...].joined(separator: sep) : tool)
+                      tool: parts.count > 2 ? parts[2...].joined(separator: sep) : tool,
+                      mcpArguments: Self.formatMCPArguments(input))
         default:
             self.init(kind: .other, tool: name)
         }
