@@ -144,4 +144,39 @@ final class CantripLocationSharingTests: XCTestCase {
         defer { UserDefaults.standard.set(saved, forKey: key) }
         XCTAssertFalse(UserDefaults.standard.bool(forKey: key), "off by default")
     }
+
+    func testPrecisionGatingCacheAgeAndJSONPayload() {
+        XCTAssertTrue(CantripLocationSharing.effectivePrecision(requested: true, hasFullAccuracy: true))
+        XCTAssertFalse(CantripLocationSharing.effectivePrecision(requested: true, hasFullAccuracy: false))
+        XCTAssertFalse(CantripLocationSharing.effectivePrecision(requested: false, hasFullAccuracy: true))
+
+        XCTAssertEqual(CantripLocationSharing.cacheAgeLimit(precise: true), CantripLocationSharing.preciseMaximumAge)
+        XCTAssertEqual(CantripLocationSharing.cacheAgeLimit(precise: false), CantripLocationSharing.maximumAge)
+        XCTAssertLessThan(CantripLocationSharing.preciseMaximumAge, CantripLocationSharing.maximumAge)
+
+        let precise = CantripClientLocation.make(fix(), label: "Mountain View, CA, United States", precise: true,
+                                                 device: "iPhone", timeZone: pacific)
+        let json = precise.jsonObject
+        XCTAssertEqual(json["latitude"] as? Double, 37.389_42)
+        XCTAssertEqual(json["longitude"] as? Double, -122.081_87)
+        XCTAssertEqual(json["precise"] as? Bool, true)
+        XCTAssertEqual(json["accuracy"] as? Double, 35)
+        XCTAssertEqual(json["device"] as? String, "iPhone")
+        XCTAssertEqual(json["label"] as? String, "Mountain View, CA, United States")
+
+        XCTAssertEqual(
+            CantripLocationSharing.accuracySummary(for: precise, preciseRequested: true, hasFullAccuracy: true),
+            "Precise (~35 m)"
+        )
+        XCTAssertEqual(
+            CantripLocationSharing.accuracySummary(for: precise, preciseRequested: true, hasFullAccuracy: false),
+            "Reduced by iOS Settings (~1 km)"
+        )
+        let coarse = CantripClientLocation.make(fix(), label: "Mountain View, CA, United States", precise: false,
+                                                device: "iPhone", timeZone: pacific)
+        XCTAssertEqual(
+            CantripLocationSharing.accuracySummary(for: coarse, preciseRequested: false, hasFullAccuracy: true),
+            "Approximate (~1 km)"
+        )
+    }
 }

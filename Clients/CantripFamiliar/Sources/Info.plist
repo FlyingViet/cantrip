@@ -55,7 +55,7 @@
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Familiar discovers and connects securely to your paired Cantrip Mac on the local network.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>When you turn on Share location in Settings, Familiar sends your approximate location with each message so answers and suggestions fit where you are.</string>
+	<string>When you turn on Share location in Settings, Familiar sends your location (approximate by default, or precise if you enable Precise location) with messages and voice sessions so answers fit where you are.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Familiar uses the microphone for voice conversations with your personal agent.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

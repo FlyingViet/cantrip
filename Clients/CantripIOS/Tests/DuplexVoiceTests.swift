@@ -441,4 +441,109 @@ final class DuplexVoiceTests: XCTestCase {
         XCTAssertFalse(controller.isMuted)
         XCTAssertFalse(engine.isMuted, "controller.start() must clear stale audioEngine.isMuted")
     }
+
+    @MainActor
+    func testDuplexControllerAttachesPreciseLocationOnSessionStartAndLateClientLocation() async throws {
+        let remote = CantripRemoteModel(liveStatus: .shared, savedCopy: .onDevice())
+        let pacific = try XCTUnwrap(TimeZone(identifier: "America/Los_Angeles"))
+        let sampleLocation = CantripClientLocation(
+            latitude: 37.389_42,
+            longitude: -122.081_87,
+            label: "Mountain View, CA, United States",
+            accuracy: 12,
+            precise: true,
+            timeZone: pacific.identifier,
+            age: 4,
+            device: "iPhone"
+        )
+        let healthyStatus = CantripDuplexVoiceStatus(
+            enabled: true,
+            configured: true,
+            reachable: true,
+            fallbackToOnDevice: false,
+            workerURL: "https://studio.example:8766",
+            model: "Claude Code · haiku"
+        )
+
+        // 1. Immediate fix is attached directly to session.start.
+        let fastController = DuplexVoiceController()
+        fastController.skipAudioEngineForTests = true
+        fastController.statusFetcher = { _ in healthyStatus }
+        fastController.webSocketRequestBuilder = { _ in URLRequest(url: URL(string: "wss://cantrip.example/api/v1/voice/duplex")!) }
+        fastController.locationProvider = { sampleLocation }
+        var capturedStartJSON: String?
+        fastController.socketConnector = { _, startJSON in
+            capturedStartJSON = startJSON
+            return nil
+        }
+
+        await fastController.start(remote: remote, systemHint: "Familiar personal voice assistant") {}
+        XCTAssertTrue(fastController.mode.isLiveDuplex)
+        let startObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try XCTUnwrap(capturedStartJSON).utf8)) as? [String: Any]
+        )
+        XCTAssertEqual(startObj["type"] as? String, "session.start")
+        let locObj = try XCTUnwrap(startObj["location"] as? [String: Any])
+        XCTAssertEqual(locObj["latitude"] as? Double, 37.389_42)
+        XCTAssertEqual(locObj["longitude"] as? Double, -122.081_87)
+        XCTAssertEqual(locObj["precise"] as? Bool, true)
+        XCTAssertEqual(locObj["accuracy"] as? Double, 12)
+        XCTAssertEqual(locObj["device"] as? String, "iPhone")
+        fastController.stop()
+
+        // 2. Slow GPS fix does not block session.start and is sent via client.location once ready.
+        let slowController = DuplexVoiceController()
+        slowController.skipAudioEngineForTests = true
+        slowController.initialLocationWaitBudget = .milliseconds(30)
+        slowController.statusFetcher = { _ in healthyStatus }
+        slowController.webSocketRequestBuilder = { _ in URLRequest(url: URL(string: "wss://cantrip.example/api/v1/voice/duplex")!) }
+        slowController.locationProvider = {
+            try? await Task.sleep(for: .milliseconds(120))
+            return sampleLocation
+        }
+        var slowStartJSON: String?
+        var followUpFrames: [String] = []
+        slowController.socketConnector = { _, startJSON in
+            slowStartJSON = startJSON
+            return nil
+        }
+        slowController.controlTextSender = { json in
+            followUpFrames.append(json)
+        }
+
+        await slowController.start(remote: remote, systemHint: "Familiar personal voice assistant") {}
+        XCTAssertTrue(slowController.mode.isLiveDuplex)
+        let slowStartObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try XCTUnwrap(slowStartJSON).utf8)) as? [String: Any]
+        )
+        XCTAssertNil(slowStartObj["location"], "session.start should not stall waiting on cold GPS")
+
+        try? await Task.sleep(for: .milliseconds(250))
+        let locationFrame = try XCTUnwrap(followUpFrames.first { $0.contains(#""type":"client.location""#) })
+        let updateObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(locationFrame.utf8)) as? [String: Any]
+        )
+        let updatedLoc = try XCTUnwrap(updateObj["location"] as? [String: Any])
+        XCTAssertEqual(updatedLoc["precise"] as? Bool, true)
+        XCTAssertEqual(updatedLoc["latitude"] as? Double, 37.389_42)
+        slowController.stop()
+
+        // 3. Sharing off omits location from session.start.
+        let offController = DuplexVoiceController()
+        offController.skipAudioEngineForTests = true
+        offController.statusFetcher = { _ in healthyStatus }
+        offController.webSocketRequestBuilder = { _ in URLRequest(url: URL(string: "wss://cantrip.example/api/v1/voice/duplex")!) }
+        offController.locationProvider = { nil }
+        var offStartJSON: String?
+        offController.socketConnector = { _, startJSON in
+            offStartJSON = startJSON
+            return nil
+        }
+        await offController.start(remote: remote, systemHint: "Familiar personal voice assistant") {}
+        let offStartObj = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try XCTUnwrap(offStartJSON).utf8)) as? [String: Any]
+        )
+        XCTAssertNil(offStartObj["location"])
+        offController.stop()
+    }
 }

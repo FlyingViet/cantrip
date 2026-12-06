@@ -48,6 +48,13 @@ struct FamiliarSettingsView: View {
 
                 FamiliarNotificationSettingsSection(remote: remote)
 
+                CantripLocationSettingsSection(
+                    remote: remote,
+                    appName: "Familiar",
+                    showHeader: true,
+                    splitStatusSection: false
+                )
+
                 DuplexVoiceSettingsSection(remote: remote)
 
                 Section {

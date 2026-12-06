@@ -70,7 +70,7 @@ targets:
           - UIInterfaceOrientationLandscapeRight
         NSMicrophoneUsageDescription: "Familiar uses the microphone for voice conversations with your personal agent."
         NSSpeechRecognitionUsageDescription: "Familiar transcribes your speech on-device so you can talk to your agent hands-free."
-        NSLocationWhenInUseUsageDescription: "When you turn on Share location in Settings, Familiar sends your approximate location with each message so answers and suggestions fit where you are."
+        NSLocationWhenInUseUsageDescription: "When you turn on Share location in Settings, Familiar sends your location (approximate by default, or precise if you enable Precise location) with messages and voice sessions so answers fit where you are."
         NSContactsUsageDescription: "Familiar reads contact names on this iPhone so dictation spells people you mention correctly. Names stay on your devices."
         NSFaceIDUsageDescription: "Confirm sensitive Space actions and approvals with Face ID."
         NSLocalNetworkUsageDescription: "Familiar discovers and connects securely to your paired Cantrip Mac on the local network."

@@ -1360,4 +1360,124 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(store.selectedTab, .chat)
         XCTAssertEqual(store.chatScrollToLatestRequest, 1)
     }
+
+    @MainActor
+    func testFamiliarChatAndDuplexVoiceAttachPrecisePhoneLocation() async throws {
+        final class FamiliarLocationProto: URLProtocol {
+            nonisolated(unsafe) static var capturedBody: [String: Any]?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                var body = request.httpBody
+                if body == nil, let stream = request.httpBodyStream {
+                    stream.open()
+                    var data = Data()
+                    var buffer = [UInt8](repeating: 0, count: 4_096)
+                    while stream.hasBytesAvailable {
+                        let read = stream.read(&buffer, maxLength: buffer.count)
+                        if read <= 0 { break }
+                        data.append(buffer, count: read)
+                    }
+                    stream.close()
+                    body = data
+                }
+                if request.httpMethod == "POST", let body,
+                   let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    Self.capturedBody = obj
+                }
+                let familiarID = CantripFamiliarIdentity.sessionID
+                let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+                let snapshot: Data
+                if path == "/api/v1/sessions" {
+                    snapshot = Data(#"{"sessions":[]}"#.utf8)
+                } else {
+                    snapshot = Data("""
+                    {"session":{"id":"\(familiarID)","title":"Familiar","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsAutoDelivery":true,"supportsClientLocation":true,"isFamiliar":true,"messages":[]}}
+                    """.utf8)
+                }
+                let resp = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: ["Content-Type": "application/json"])!
+                client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: snapshot)
+                client?.urlProtocolDidFinishLoading(self)
+            }
+            override func stopLoading() {}
+        }
+
+        let originalProvider = CantripLocationSharing.provider
+        let preciseFix = CantripClientLocation(
+            latitude: 37.389_42,
+            longitude: -122.081_87,
+            label: "Mountain View, CA, United States",
+            accuracy: 15,
+            precise: true,
+            timeZone: "America/Los_Angeles",
+            age: 3,
+            device: "iPhone"
+        )
+        CantripLocationSharing.provider = { preciseFix }
+        FamiliarLocationProto.capturedBody = nil
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [FamiliarLocationProto.self]
+        let urlSession = URLSession(configuration: cfg)
+        let model = CantripRemoteModel(urlSession: urlSession)
+        addTeardownBlock { @MainActor in
+            CantripLocationSharing.provider = originalProvider
+            model.setAppActive(false)
+            model.clearConfiguration()
+            urlSession.invalidateAndCancel()
+            FamiliarLocationProto.capturedBody = nil
+        }
+
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "tok", tailscaleOnly: true)
+        XCTAssertTrue(configured)
+
+        // 1. Familiar chat sends precise iPhone location with the message payload.
+        let sent = await model.send("Any coffee shops near me?", mode: .auto, sessionID: CantripFamiliarIdentity.sessionID)
+        XCTAssertTrue(sent)
+        let sentLoc = try XCTUnwrap(FamiliarLocationProto.capturedBody?["location"] as? [String: Any])
+        XCTAssertEqual(sentLoc["precise"] as? Bool, true)
+        XCTAssertEqual(sentLoc["latitude"] as? Double, 37.389_42)
+        XCTAssertEqual(sentLoc["longitude"] as? Double, -122.081_87)
+        XCTAssertEqual(sentLoc["accuracy"] as? Double, 15)
+        XCTAssertEqual(sentLoc["device"] as? String, "iPhone")
+
+        // 2. Familiar full-duplex voice sends the same precise iPhone location on session.start.
+        let duplex = DuplexVoiceController()
+        duplex.skipAudioEngineForTests = true
+        duplex.statusFetcher = { _ in
+            CantripDuplexVoiceStatus(
+                enabled: true,
+                configured: true,
+                reachable: true,
+                fallbackToOnDevice: false,
+                workerURL: "https://studio.example:8766",
+                model: "Claude Code · haiku"
+            )
+        }
+        duplex.webSocketRequestBuilder = { _ in URLRequest(url: URL(string: "wss://cantrip.example/api/v1/voice/duplex")!) }
+        duplex.locationProvider = { preciseFix }
+        var voiceStartJSON: String?
+        duplex.socketConnector = { _, startJSON in
+            voiceStartJSON = startJSON
+            return nil
+        }
+        await duplex.start(remote: model, systemHint: "Familiar personal voice assistant") {}
+        XCTAssertTrue(duplex.mode.isLiveDuplex)
+        let voiceStart = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: Data(try XCTUnwrap(voiceStartJSON).utf8)) as? [String: Any]
+        )
+        let voiceLoc = try XCTUnwrap(voiceStart["location"] as? [String: Any])
+        XCTAssertEqual(voiceLoc["precise"] as? Bool, true)
+        XCTAssertEqual(voiceLoc["latitude"] as? Double, 37.389_42)
+        XCTAssertEqual(voiceLoc["device"] as? String, "iPhone")
+        duplex.stop()
+
+        // 3. Precision gating never reports precise when iOS reduced accuracy is active.
+        XCTAssertFalse(CantripLocationSharing.effectivePrecision(requested: true, hasFullAccuracy: false))
+        XCTAssertEqual(
+            CantripLocationSharing.accuracySummary(for: preciseFix, preciseRequested: true, hasFullAccuracy: false),
+            "Reduced by iOS Settings (~1 km)"
+        )
+    }
 }

@@ -57,6 +57,14 @@ final class DuplexVoiceController: ObservableObject {
     /// Injectable seams for unit tests (never touch real hardware or network in unit tests).
     var statusFetcher: ((CantripRemoteModel) async throws -> CantripDuplexVoiceStatus)?
     var webSocketRequestBuilder: ((CantripRemoteModel) -> URLRequest?)?
+    var locationProvider: (() async -> CantripClientLocation?)?
+    /// Maximum time `start(...)` waits for an initial GPS fix before sending `session.start`.
+    /// Any fix arriving later is sent mid-session via `client.location`.
+    var initialLocationWaitBudget: Duration = .milliseconds(450)
+    /// Optional test seam to intercept WebSocket handshake (`session.start`) without a live server.
+    var socketConnector: ((URLRequest, String) async throws -> URLSessionWebSocketTask?)?
+    /// Optional test seam to observe outgoing control JSON frames (`client.location`, `barge_in`, etc.).
+    var controlTextSender: ((String) -> Void)?
     var skipAudioEngineForTests = false
 
     private final class AudioSendTransport {
@@ -124,6 +132,11 @@ final class DuplexVoiceController: ObservableObject {
     private let wsSession: URLSession
     private var webSocket: URLSessionWebSocketTask?
     private var receiveTask: Task<Void, Never>?
+    private var pendingLocationTask: Task<CantripClientLocation?, Never>?
+    private var lateLocationTask: Task<Void, Never>?
+    private var locationRefreshTask: Task<Void, Never>?
+    private var locationCancellable: AnyCancellable?
+    private var lastSentLocation: CantripClientLocation?
     private var epoch: Int = 0
     private var workerControlsAssistantState = false
     private var bargeInSuppressUntil: Date?
@@ -205,10 +218,16 @@ final class DuplexVoiceController: ObservableObject {
         activeDelegation = nil
         lastDelegationSummary = nil
 
-        guard remote.isConfigured else {
+        guard remote.isConfigured || webSocketRequestBuilder != nil else {
             activateFallback("Pair a Cantrip Mac for local duplex voice.")
             return
         }
+
+        let resolveLocation = locationProvider ?? { await CantripLocationSharing.provider() }
+        let locationFetch = Task<CantripClientLocation?, Never> {
+            await resolveLocation()
+        }
+        pendingLocationTask = locationFetch
 
         let status: CantripDuplexVoiceStatus
         do {
@@ -248,29 +267,54 @@ final class DuplexVoiceController: ObservableObject {
         #endif
 
         sessionID = UUID().uuidString
+        let currentSessionID = sessionID
         epoch = 0
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
+        lastSentLocation = nil
 
-        let task = wsSession.webSocketTask(with: wsRequest)
-        webSocket = task
-        task.resume()
+        let initialLocationOutcome = await awaitInitialLocation(locationFetch, budget: initialLocationWaitBudget)
+        let initialLocation: CantripClientLocation?
+        let shouldSendLateLocation: Bool
+        switch initialLocationOutcome {
+        case .resolved(let resolved):
+            initialLocation = resolved
+            shouldSendLateLocation = false
+            pendingLocationTask = nil
+        case .timedOut:
+            initialLocation = nil
+            shouldSendLateLocation = true
+        }
 
         let startJSON = DuplexVoiceControlEvent.sessionStartJSON(
             sessionID: sessionID,
             codec: .pcm16,
             sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
             frameMs: DuplexVoiceAudioPacket.defaultFrameMs,
-            systemHint: systemHint
+            systemHint: systemHint,
+            location: initialLocation?.jsonObject
         )
+        let connectedTask: URLSessionWebSocketTask?
         do {
-            try await task.send(.string(startJSON))
+            if let connector = socketConnector {
+                connectedTask = try await connector(wsRequest, startJSON)
+                webSocket = connectedTask
+            } else {
+                let task = wsSession.webSocketTask(with: wsRequest)
+                webSocket = task
+                task.resume()
+                try await task.send(.string(startJSON))
+                connectedTask = task
+            }
         } catch {
             activateFallback("Studio duplex connection failed — using on-device voice.")
             return
         }
 
-        audioTransport.attach(task)
+        lastSentLocation = initialLocation
+        if let connectedTask {
+            audioTransport.attach(connectedTask)
+        }
         isMuted = false
         audioEngine.isMuted = false
 
@@ -280,7 +324,7 @@ final class DuplexVoiceController: ObservableObject {
                 hardwareAECActive = audioEngine.hardwareAECEnabled
             } catch {
                 audioTransport.detach()
-                task.cancel(with: .goingAway, reason: nil)
+                connectedTask?.cancel(with: .goingAway, reason: nil)
                 webSocket = nil
                 activateFallback("Audio hardware unavailable — using on-device voice.")
                 return
@@ -289,8 +333,24 @@ final class DuplexVoiceController: ObservableObject {
 
         mode = .liveDuplex(model: status.model ?? "Local Studio Duplex")
         assistantState = .listening
-        receiveTask = Task { [weak self] in
-            await self?.receiveLoop(task: task)
+        if let connectedTask {
+            receiveTask = Task { [weak self] in
+                await self?.receiveLoop(task: connectedTask)
+            }
+        }
+
+        if shouldSendLateLocation {
+            lateLocationTask = Task { [weak self] in
+                let resolved = await locationFetch.value
+                guard let self, !Task.isCancelled, self.mode.isLiveDuplex, self.sessionID == currentSessionID else { return }
+                self.pendingLocationTask = nil
+                guard let resolved else { return }
+                self.sendClientLocationIfChanged(resolved)
+            }
+        }
+
+        if locationProvider == nil {
+            observeLiveLocationUpdates(for: currentSessionID)
         }
     }
 
@@ -317,6 +377,15 @@ final class DuplexVoiceController: ObservableObject {
     func stop(notifyFallback: Bool = false) {
         receiveTask?.cancel()
         receiveTask = nil
+        pendingLocationTask?.cancel()
+        pendingLocationTask = nil
+        lateLocationTask?.cancel()
+        lateLocationTask = nil
+        locationRefreshTask?.cancel()
+        locationRefreshTask = nil
+        locationCancellable?.cancel()
+        locationCancellable = nil
+        lastSentLocation = nil
         audioTransport.detach()
         if let ws = webSocket {
             let stopText = DuplexVoiceControlEvent.sessionStopJSON()
@@ -344,6 +413,60 @@ final class DuplexVoiceController: ObservableObject {
 
     // MARK: - Internal transport & event handling
 
+    private enum InitialLocationOutcome: Sendable {
+        case resolved(CantripClientLocation?)
+        case timedOut
+    }
+
+    private func awaitInitialLocation(
+        _ task: Task<CantripClientLocation?, Never>,
+        budget: Duration
+    ) async -> InitialLocationOutcome {
+        await withTaskGroup(of: InitialLocationOutcome.self) { group in
+            group.addTask {
+                .resolved(await task.value)
+            }
+            group.addTask {
+                try? await Task.sleep(for: budget)
+                return .timedOut
+            }
+            let first = await group.next() ?? .timedOut
+            group.cancelAll()
+            return first
+        }
+    }
+
+    private func observeLiveLocationUpdates(for activeSessionID: String) {
+        locationCancellable = CantripLocationSharing.shared.$latestLocation
+            .dropFirst()
+            .sink { [weak self] location in
+                guard let self, self.mode.isLiveDuplex, self.sessionID == activeSessionID else { return }
+                if let location {
+                    self.sendClientLocationIfChanged(location)
+                } else if !CantripLocationSharing.shared.isEnabled, self.lastSentLocation != nil {
+                    self.lastSentLocation = nil
+                    self.sendControl(DuplexVoiceControlEvent.clientLocationJSON(nil))
+                }
+            }
+
+        locationRefreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(90))
+                guard let self, !Task.isCancelled, self.mode.isLiveDuplex, self.sessionID == activeSessionID else { return }
+                guard CantripLocationSharing.shared.isEnabled, CantripLocationSharing.shared.isPrecise else { continue }
+                if let fresh = await CantripLocationSharing.provider() {
+                    self.sendClientLocationIfChanged(fresh)
+                }
+            }
+        }
+    }
+
+    private func sendClientLocationIfChanged(_ location: CantripClientLocation) {
+        guard location != lastSentLocation else { return }
+        lastSentLocation = location
+        sendControl(DuplexVoiceControlEvent.clientLocationJSON(location.jsonObject))
+    }
+
     private func activateFallback(_ reason: String) {
         let cb = onFallbackCallback
         stop(notifyFallback: true)
@@ -352,6 +475,7 @@ final class DuplexVoiceController: ObservableObject {
     }
 
     private func sendControl(_ json: String) {
+        controlTextSender?(json)
         webSocket?.send(.string(json)) { _ in }
     }
 

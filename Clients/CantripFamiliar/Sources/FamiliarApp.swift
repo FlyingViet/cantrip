@@ -26,7 +26,10 @@ struct FamiliarApp: App {
             FamiliarRootView(env: env, remote: remoteModel, store: store)
                 .preferredColorScheme(.dark)
                 .onAppear {
-                    if scenePhase == .active { notifications.clearBadge() }
+                    if scenePhase == .active {
+                        notifications.clearBadge()
+                        CantripLocationSharing.shared.warmIfEnabled()
+                    }
                     remoteModel.setAppActive(scenePhase == .active)
                     env.select(.home)
                     store.attach(to: remoteModel)
@@ -58,7 +61,10 @@ struct FamiliarApp: App {
                 }
                 #endif
                 .onChange(of: scenePhase) { _, phase in
-                    if phase == .active { notifications.clearBadge() }
+                    if phase == .active {
+                        notifications.clearBadge()
+                        CantripLocationSharing.shared.warmIfEnabled()
+                    }
                     remoteModel.setAppActive(phase == .active)
                     if phase == .active {
                         openNotification()
