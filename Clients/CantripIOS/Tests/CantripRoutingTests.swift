@@ -309,6 +309,38 @@ final class CantripRoutingTests: XCTestCase {
         }
     }
 
+    func testClearCooldownsAndNoteSuccessSpeedUpResumeRecovery() async throws {
+        let router = CantripRemoteRouter()
+        var now = Date()
+        router.now = { now }
+        router.available = [remote, lan]
+
+        // Remote fails and enters 15s cooldown; LAN takes over.
+        _ = try await router.perform(readOnly: true) { route in
+            if route == self.remote { throw CantripRemoteError.transport("Socket closed") }
+            return 1
+        }
+        XCTAssertEqual(router.preferred, lan)
+
+        // Clearing cooldowns on foreground resume allows immediate retry of remote when LAN is unavailable.
+        router.available = [remote]
+        router.clearCooldowns()
+        var retried = false
+        _ = try await router.perform(readOnly: true) { route in
+            retried = true
+            XCTAssertEqual(route, self.remote)
+            return 2
+        }
+        XCTAssertTrue(retried)
+        XCTAssertEqual(router.preferred, remote)
+
+        // Independent reader success promotes a working route without demoting on failure.
+        let fresh = CantripRemoteRouter()
+        fresh.available = [remote, lan]
+        fresh.noteSuccess(remote)
+        XCTAssertEqual(fresh.preferred, remote)
+    }
+
     func testRecoveryProbeDoesNotBlockLANAndPromotesTailscaleOnlyAfterSuccess() async throws {
         let router = CantripRemoteRouter()
         var now = Date()

@@ -80,6 +80,7 @@ final class CantripSavedCopyTests: XCTestCase {
         case "/api/v1/home": homeDetail
         case "/api/v1/home/tasks": tasks
         case "/api/v1/home/artifacts": artifacts
+        case "/api/v1/home/spaces": Data(#"{"spaces":[],"revision":"spaces-revision"}"#.utf8)
         // The poll's check of Home's history revision.
         case "/api/v1/sessions/\(homeID)": Data(#"{"unchanged":true}"#.utf8)
         default: nil
@@ -328,5 +329,67 @@ final class CantripSavedCopyTests: XCTestCase {
         store.discard(pairing: key)
         store.flush()
         XCTAssertTrue(CantripSavedCopy(directory: folder).open(pairing: key).isEmpty)
+    }
+
+    /// Familiar chat saves to disk, restores immediately on cold launch, revalidates via ETag /
+    /// revision, and skips redundant detail fetches in `refresh()` when `listing.familiar` matches.
+    func testFamiliarSavedCopyDrawsImmediatelyAndSkipsUnchangedRefresh() async throws {
+        let folder = try directory()
+        let famID = CantripFamiliarIdentity.sessionID
+        let famJSON = """
+        {"id":"\(famID)","title":"Familiar","workdir":"/tmp","isStreaming":false,"canResume":false,
+        "councilMode":false,"queuedCount":0,"supportsAutoDelivery":true,"isFamiliar":true,
+        "supportsPagedHistory":true,"historyRevision":"fam-r1",
+        "messages":[{"id":"40000000-0000-0000-0000-000000000099","role":"assistant","text":"Saved Familiar reply","thinking":"","activities":[]}]}
+        """
+        let famSummary = """
+        {"id":"\(famID)","title":"Familiar","workdir":"/tmp","isStreaming":false,"canResume":false,
+        "councilMode":false,"queuedCount":0,"supportsAutoDelivery":true,"isFamiliar":true,
+        "supportsPagedHistory":true,"historyRevision":"fam-r1"}
+        """
+        let famDetail = Data(#"{"session":\#(famJSON)}"#.utf8)
+        let famListing = Data(#"{"sessions":[],"familiar":\#(famSummary)}"#.utf8)
+        var detailFetches = 0
+        var seenRevisions: [String] = []
+
+        SavedCopyRequestProtocol.handler = { [unowned self] request in
+            let p = self.path(request)
+            if p == "/api/v1/sessions" {
+                return .init(status: 200, body: famListing, etag: self.tag(famListing))
+            }
+            if p == "/api/v1/home/familiar" {
+                if let q = request.url?.query, q.contains("revision=fam-r1") {
+                    seenRevisions.append(q)
+                    return .init(status: 200, body: Data(#"{"unchanged":true}"#.utf8), etag: nil)
+                }
+                return .init(status: 200, body: famDetail, etag: self.tag(famDetail))
+            }
+            if p == "/api/v1/sessions/\(famID)" {
+                detailFetches += 1
+                return .init(status: 200, body: Data(#"{"unchanged":true}"#.utf8), etag: nil)
+            }
+            return .init(status: 200, body: Data(#"{"sessions":[]}"#.utf8), etag: nil)
+        }
+        defer { SavedCopyRequestProtocol.handler = nil }
+
+        let firstStore = CantripSavedCopy(directory: folder)
+        let (warm, _) = try await makeModel(firstStore)
+        await warm.selectFamiliar()
+        XCTAssertEqual(warm.selectedSession?.transcript.last?.text, "Saved Familiar reply")
+        warm.setAppActive(false)
+        firstStore.flush()
+
+        // Cold launch restores Familiar from disk immediately, sends revision check, and polling
+        // skips `/api/v1/sessions/<familiarID>` when `listing.familiar.historyRevision` matches.
+        let (cold, _) = try await makeModel(CantripSavedCopy(directory: folder))
+        XCTAssertTrue(cold.savedCopyParts.contains(CantripSavedCopy.Part.familiar))
+        await cold.selectFamiliar()
+        XCTAssertEqual(cold.selectedSession?.transcript.last?.text, "Saved Familiar reply")
+        XCTAssertFalse(seenRevisions.isEmpty, "Expected conditional revision check for cached Familiar chat")
+
+        cold.setAppActive(true)
+        await cold.refreshNow()
+        XCTAssertEqual(detailFetches, 0, "Unchanged listing.familiar.historyRevision must skip redundant detail fetch")
+        XCTAssertGreaterThanOrEqual(CantripSavedCopy.tabLimit, 16)
     }
 }

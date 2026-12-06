@@ -36,6 +36,22 @@ final class CantripRemoteRouter {
         probeTask = nil
     }
 
+    /// Clears route cooldowns (e.g. when returning to the foreground on a fresh network) so
+    /// reconnection tries the preferred route immediately instead of waiting out an old backoff.
+    func clearCooldowns() {
+        retryAfter = [:]
+        recoverySuccesses = [:]
+    }
+
+    /// Records a successful read performed by an independent reader (such as a tab history load)
+    /// without letting independent failures demote the active polling route.
+    func noteSuccess(_ route: CantripTransport) {
+        guard available.contains(route) else { return }
+        retryAfter[route] = nil
+        recoverySuccesses[route] = nil
+        if preferred == nil { preferred = route }
+    }
+
     func independentReader() -> CantripRemoteRouter {
         let reader = CantripRemoteRouter()
         reader.available = available

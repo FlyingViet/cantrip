@@ -190,4 +190,118 @@ final class CantripTabSwitchTests: XCTestCase {
         XCTAssertNotEqual(row, TurnView(turn: ChatTurn(id: turn.id, role: .assistant, text: "Example reply"), remote: remote,
                                         cantripSessionID: "other"))
     }
+
+    /// Cached tabs with a known `historyRevision` send conditional `?revision=...` updates when
+    /// reopened, accept `{"unchanged": true}` without re-downloading full history, and hold more
+    /// than 5 tabs in memory so switching back stays instant.
+    func testCachedTabSwitchUsesConditionalRevisionAndRetainsManyTabs() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TabSwitchRequestProtocol.self]
+        let client = URLSession(configuration: configuration)
+        let model = CantripRemoteModel(urlSession: client)
+        let tabIDs = (1...10).map { String(format: "00000000-0000-0000-0000-%012d", $0) }
+        var seenQueries: [String: [String]] = [:]
+
+        TabSwitchRequestProtocol.handler = { request in
+            let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            let query = request.url?.query ?? ""
+            if path == "/api/v1/sessions" {
+                let items = tabIDs.enumerated().map { idx, id in
+                    #"{"id":"\#(id)","title":"Tab \#(idx + 1)","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"historyRevision":"rev-\#(idx + 1)"}"#
+                }.joined(separator: ",")
+                return (200, Data(#"{"sessions":[\#(items)]}"#.utf8))
+            }
+            if path.hasPrefix("/api/v1/sessions/") {
+                let id = String(path.dropFirst("/api/v1/sessions/".count))
+                seenQueries[id, default: []].append(query)
+                let idx = (tabIDs.firstIndex(of: id) ?? 0) + 1
+                if query.contains("revision=rev-\(idx)") {
+                    return (200, Data(#"{"unchanged":true}"#.utf8))
+                }
+                let body = """
+                {"session":{"id":"\(id)","title":"Tab \(idx)","workdir":"/tmp","isStreaming":false,"canResume":false,
+                 "councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"historyRevision":"rev-\(idx)",
+                 "messages":[{"id":"\(id)-m1","role":"assistant","text":"Cached reply \(idx)","thinking":"","activities":[]}]}}
+                """
+                return (200, Data(body.utf8))
+            }
+            return (200, Data(#"{"sessions":[]}"#.utf8))
+        }
+        addTeardownBlock { @MainActor in
+            model.setAppActive(false)
+            model.clearConfiguration()
+            client.invalidateAndCancel()
+            TabSwitchRequestProtocol.handler = nil
+        }
+
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "cache-token", tailscaleOnly: true)
+        XCTAssertTrue(configured)
+        for id in tabIDs {
+            await model.selectSession(id)
+            XCTAssertEqual(model.selectedSession?.id, id)
+        }
+
+        // Switching back to Tab 1 (beyond the old 5-tab cache cap) renders immediately from memory
+        // and sends `?revision=rev-1` instead of re-downloading full history.
+        let load = try XCTUnwrap(model.showSession(tabIDs[0]))
+        XCTAssertEqual(model.selectedSession?.id, tabIDs[0], "Tab 1 must stay cached in memory after 10 tab opens")
+        XCTAssertEqual(model.selectedSession?.transcript.last?.text, "Cached reply 1")
+        await model.loadSession(load)
+        XCTAssertTrue(seenQueries[tabIDs[0]]?.last?.contains("revision=rev-1") == true,
+                      "Expected conditional revision check, got: \(seenQueries[tabIDs[0]] ?? [])")
+        XCTAssertEqual(model.selectedSession?.transcript.last?.text, "Cached reply 1")
+    }
+
+    /// Foreground resume after a brief drop uses a fast initial retry delay and transitions to
+    /// `.connected` immediately as soon as a tab read succeeds (without waiting on `/sessions`).
+    func testFastReconnectRampAndHistoryReadMarksConnected() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [TabSwitchRequestProtocol.self]
+        let client = URLSession(configuration: configuration)
+        let model = CantripRemoteModel(urlSession: client)
+        var failListing = false
+
+        TabSwitchRequestProtocol.handler = { [self] request in
+            let path = URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            if path == "/api/v1/sessions" {
+                if failListing { throw URLError(.networkConnectionLost) }
+                let tabs = [session(tabA, title: "Example A"), session(tabB, title: "Example B")].joined(separator: ",")
+                return (200, Data(#"{"sessions":[\#(tabs)]}"#.utf8))
+            }
+            if path == "/api/v1/sessions/\(tabA)" {
+                return (200, detail(tabA, title: "Example A"))
+            }
+            if path == "/api/v1/sessions/\(tabB)" {
+                return (200, detail(tabB, title: "Example B"))
+            }
+            return (200, Data(#"{"sessions":[]}"#.utf8))
+        }
+        addTeardownBlock { @MainActor in
+            model.setAppActive(false)
+            model.clearConfiguration()
+            client.invalidateAndCancel()
+            TabSwitchRequestProtocol.handler = nil
+        }
+
+        let configured = await model.configure(url: "https://cantrip.example", pairingToken: "reconnect-token", tailscaleOnly: true)
+        XCTAssertTrue(configured)
+        model.setAppActive(true)
+        await model.refreshNow()
+        XCTAssertEqual(model.connectionState, .connected)
+
+        // Route failures while active enter `.reconnecting` with fast 350ms -> 750ms -> 1500ms ramp.
+        failListing = true
+        await model.refreshNow()
+        XCTAssertEqual(model.connectionState, .reconnecting)
+        XCTAssertEqual(model.pollDelay, .milliseconds(350))
+        await model.refreshNow()
+        XCTAssertEqual(model.pollDelay, .milliseconds(750))
+        await model.refreshNow()
+        XCTAssertEqual(model.pollDelay, .milliseconds(1500))
+
+        // Even while `/sessions` is still failing, a tab load succeeding flips state straight to `.connected`.
+        await model.selectSession(tabB)
+        XCTAssertEqual(model.selectedSession?.id, tabB)
+        XCTAssertEqual(model.connectionState, .connected, "A live tab read marks the connection healthy immediately")
+    }
 }

@@ -17,6 +17,7 @@ final class CantripSavedCopy: @unchecked Sendable {
     enum Part {
         static let sessions = "sessions"
         static let home = "home"
+        static let familiar = "familiar"
         static let tasks = "tasks"
         static let artifacts = "artifacts"
         static let views = "views"
@@ -24,8 +25,8 @@ final class CantripSavedCopy: @unchecked Sendable {
         static func isTab(_ name: String) -> Bool { name.hasPrefix("tab-") }
     }
 
-    /// Tabs whose last copy is kept besides Home.
-    static let tabLimit = 3
+    /// Tabs whose last copy is kept besides Home and Familiar.
+    static let tabLimit = 16
     /// Copies of pairings not opened for this long are deleted.
     static let unusedLifetime: TimeInterval = 30 * 24 * 60 * 60
 

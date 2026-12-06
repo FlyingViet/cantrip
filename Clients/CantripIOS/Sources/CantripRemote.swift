@@ -1315,6 +1315,8 @@ struct CantripSessionsResponse: Decodable {
     let sessions: [CantripRemoteSession]
     /// Cantrip Home's summary, listed alongside the tabs by hosts with Home enabled.
     var home: CantripRemoteSession?
+    /// Familiar's summary, listed alongside the tabs by hosts with Home enabled.
+    var familiar: CantripRemoteSession?
     /// Named groups for the tab lists, in order; nil from Macs without sections.
     var sections: [CantripTabSection]?
     var supportsTabSections: Bool?
@@ -2057,6 +2059,14 @@ struct CantripRemoteAPI {
         return URLSession(configuration: configuration)
     }()
 
+    /// Drops idle keep-alive sockets when backgrounding so foreground resume opens a fresh
+    /// connection immediately instead of stalling on a background-killed TCP flow.
+    static func flushIdleConnections() {
+        readSession.flush {}
+        contentSession.flush {}
+        session.flush {}
+    }
+
     func sessions() async throws -> [CantripRemoteSession] {
         try await sessionListing().sessions
     }
@@ -2307,16 +2317,21 @@ struct CantripRemoteAPI {
     }
 
     func session(id: String) async throws -> CantripRemoteSession {
+        let part = CantripSavedCopy.Part.tab(id)
         let response: CantripSessionResponse = try await request(
-            path: "/api/v1/sessions/\(id)", includeRecentExchanges: true, keepAs: { Self.savedPart(for: $0.session) }
+            path: "/api/v1/sessions/\(id)", includeRecentExchanges: true,
+            revalidating: part,
+            keepAs: { Self.savedPart(for: $0.session) }
         )
         return response.session
     }
 
-    /// Home and tabs keep their last recent-history answer for the next launch.
+    /// Home, Familiar, and tabs keep their last recent-history answer for the next launch.
     static func savedPart(for session: CantripRemoteSession?) -> String? {
         guard let session else { return nil }
-        return session.isCantripHome == true ? CantripSavedCopy.Part.home : CantripSavedCopy.Part.tab(session.id)
+        if session.isCantripHome == true { return CantripSavedCopy.Part.home }
+        if session.isFamiliar == true { return CantripSavedCopy.Part.familiar }
+        return CantripSavedCopy.Part.tab(session.id)
     }
 
     func homeSession() async throws -> CantripRemoteSession {
@@ -2332,12 +2347,38 @@ struct CantripRemoteAPI {
 
     func familiarSession() async throws -> CantripRemoteSession {
         let response: CantripSessionResponse = try await request(
-            path: "/api/v1/home/familiar", includeRecentExchanges: true
+            path: "/api/v1/home/familiar", includeRecentExchanges: true,
+            revalidating: CantripSavedCopy.Part.familiar,
+            keepAs: { $0.session.isFamiliar == true ? CantripSavedCopy.Part.familiar : nil }
         )
         guard response.session.isFamiliar == true else {
             throw CantripRemoteError.invalidResponse
         }
         return response.session
+    }
+
+    func familiarSessionUpdate(revision: String?) async throws -> CantripRemoteSession? {
+        var path = "/api/v1/home/familiar"
+        if let revision {
+            var components = URLComponents()
+            components.path = path
+            components.queryItems = [URLQueryItem(name: "revision", value: revision)]
+            guard let target = components.string else { throw CantripRemoteError.invalidResponse }
+            path = target
+        }
+        let response: CantripSessionUpdate = try await request(
+            path: path, includeRecentExchanges: true,
+            revalidating: revision == nil ? CantripSavedCopy.Part.familiar : nil,
+            keepAs: { $0.session?.isFamiliar == true ? CantripSavedCopy.Part.familiar : nil }
+        )
+        if let session = response.session {
+            guard session.isFamiliar == true else { throw CantripRemoteError.invalidResponse }
+            return session
+        }
+        guard response.unchanged == true, revision != nil else {
+            throw CantripRemoteError.invalidResponse
+        }
+        return nil
     }
 
     func homeTasks() async throws -> CantripHomeTasksSnapshot {
@@ -2738,8 +2779,12 @@ struct CantripRemoteAPI {
             guard let target = components.string else { throw CantripRemoteError.invalidResponse }
             path = target
         }
-        let response: CantripSessionUpdate = try await request(path: path, includeRecentExchanges: true,
-                                                               keepAs: { Self.savedPart(for: $0.session) })
+        let response: CantripSessionUpdate = try await request(
+            path: path,
+            includeRecentExchanges: true,
+            revalidating: revision == nil ? CantripSavedCopy.Part.tab(id) : nil,
+            keepAs: { Self.savedPart(for: $0.session) }
+        )
         if let session = response.session { return session }
         guard response.unchanged == true, revision != nil else {
             throw CantripRemoteError.invalidResponse
@@ -3630,6 +3675,8 @@ final class CantripRemoteModel: ObservableObject {
     @Published private(set) var isFamiliarSelected = false
     /// Cantrip Home's latest listed summary, kept current while a project tab is open.
     @Published private(set) var homeSummary: CantripRemoteSession?
+    /// Familiar's latest listed summary, kept current alongside the tab list.
+    @Published private(set) var familiarSummary: CantripRemoteSession?
     /// Cantrip Home's session: the open one while Home is selected, else its listed summary.
     var currentHomeSummary: CantripRemoteSession? { isHomeSelected ? selectedSession : homeSummary }
     @Published private(set) var homeTasks: [CantripHomeTask] = []
@@ -3743,6 +3790,8 @@ final class CantripRemoteModel: ObservableObject {
     @Published private(set) var isUpdatingNotifications = false
     @Published private(set) var notificationNavigationID = UUID()
     private var notificationRegistrationTask: Task<Void, Never>?
+    private var appOpenedTask: Task<Void, Never>?
+    private var markSeenTask: Task<Void, Never>?
     private let completionAlerts: CantripNotifications
     private var notificationRegistrationSucceeded = false
     private var notificationRegistrationAttempt: Date?
@@ -3755,9 +3804,21 @@ final class CantripRemoteModel: ObservableObject {
         case .disconnected: return "Disconnected"
         }
     }
+    private var reconnectAttempts = 0
+    private static let detailCacheLimit = 24
+
     /// Fast only while the tab on screen (or Home) is working; other tabs' status still refreshes
-    /// every 5 s, and every 15 s while the Mac app is behind other apps.
+    /// every 5 s, and every 15 s while the Mac app is behind other apps. While actively
+    /// reconnecting after a wake-up or brief drop, ramp quickly (350 ms -> 750 ms -> 1.5 s).
     var pollDelay: Duration {
+        if connectionState == .reconnecting {
+            let reconnectDelay: Duration = switch reconnectAttempts {
+            case 0, 1: .milliseconds(350)
+            case 2: .milliseconds(750)
+            default: Self.pollInterval
+            }
+            return isFrontmost ? reconnectDelay : max(reconnectDelay, Self.backgroundPollInterval)
+        }
         let viewedBusy = selectedSession?.isStreaming == true || (selectedSession?.queuedCount ?? 0) > 0
             || sessions.contains { $0.id == selectedSessionID && ($0.isStreaming || $0.queuedCount > 0) }
         let delay = viewedBusy || detailError != nil || !isConnected ? Self.pollInterval : .seconds(5)
@@ -4050,22 +4111,28 @@ final class CantripRemoteModel: ObservableObject {
         guard appIsActive != active else { return }
         appIsActive = active
         if active {
+            reconnectAttempts = 0
+            router.clearCooldowns()
+            if isConfigured, lastAuthenticatedAt != nil, connectionState == .disconnected {
+                connectionState = .reconnecting
+            }
             startLANDiscovery()
             startPolling()
-            refreshCompletionNotificationRegistration(force: true)
+            refreshCompletionNotificationRegistration(force: false)
             reportAppOpened()
             markVisibleTabSeen()
         } else {
             videoUploadTask?.cancel()
             lanBrowser.stop()
             stopPolling()
+            CantripRemoteAPI.flushIdleConnections()
             savedCopy.writePending()
         }
     }
 
     func completionNotificationStatus() async throws -> CantripPushStatus {
         let topic = completionAlerts.pushTopic
-        return try await performAuthenticated(allowFallback: true) {
+        return try await performHistoryRead {
             try await $0.completionNotifications(topic: topic)
         }
     }
@@ -4095,13 +4162,14 @@ final class CantripRemoteModel: ObservableObject {
               completionAlerts.hasSubscription(serverID: serverID) else { return }
         let installationID = completionAlerts.installationID
         let topic = completionAlerts.pushTopic
-        Task { [weak self] in
+        appOpenedTask?.cancel()
+        appOpenedTask = Task { [weak self] in
             guard let self, let body = try? JSONSerialization.data(withJSONObject: [
                 "installationID": installationID.uuidString,
                 "serverID": serverID.uuidString,
                 "topic": topic,
             ]) else { return }
-            _ = try? await performAuthenticated(allowFallback: true) { try await $0.notificationsOpened(body: body) }
+            _ = try? await performHistoryRead { try await $0.notificationsOpened(body: body) }
         }
         #endif
     }
@@ -4113,10 +4181,11 @@ final class CantripRemoteModel: ObservableObject {
         guard let serverID = selectedServerID, completionAlerts.hasSubscription(serverID: serverID) else { return }
         completionAlerts.removeDelivered(sessionID: id, serverID: serverID)
         #endif
-        Task { [weak self] in
+        markSeenTask?.cancel()
+        markSeenTask = Task { [weak self] in
             // Other devices' badges drop; this one's cleared when the app opened. Older Macs
-            // don't track badges.
-            _ = try? await self?.performAuthenticated(allowFallback: true) { try await $0.markSeen(sessionID: id) }
+            // don't track badges. Run off requestGate so foreground refresh never waits on it.
+            _ = try? await self?.performHistoryRead { try await $0.markSeen(sessionID: id) }
         }
     }
 
@@ -4563,19 +4632,34 @@ final class CantripRemoteModel: ObservableObject {
     }
 
     /// Fetches the tab `showSession` switched to; a later switch makes it a no-op.
+    /// When a cached copy already has a `historyRevision`, sends a lightweight conditional update
+    /// (`?revision=...`) so unchanged tabs return 18 bytes instead of downloading full history.
     func loadSession(_ load: CantripSelectionLoad) async {
         guard let id = load.id else { return }
         let selection = load.selection, revision = load.revision
+        let cachedRevision = detailCache[id]?.historyRevision
         defer {
             if selection == selectionRevision { selectingSessionID = nil }
         }
         do {
-            let detail = try await performHistoryRead { api in
-                try await api.session(id: id)
+            let detail: CantripRemoteSession?
+            if let cachedRevision {
+                detail = try await performHistoryRead { api in
+                    try await api.sessionUpdate(id: id, revision: cachedRevision)
+                }
+            } else {
+                detail = try await performHistoryRead { api in
+                    try await api.session(id: id)
+                }
             }
             guard selectedSessionID == id, selection == selectionRevision,
                   revision == mutationRevision else { return }
-            apply(detail)
+            if let detail {
+                apply(detail)
+            } else {
+                confirmSaved(Self.savedPart(forSession: id))
+                if detailError != nil { detailError = nil }
+            }
             errorMessage = nil
         } catch is CancellationError {
             return
@@ -4646,7 +4730,9 @@ final class CantripRemoteModel: ObservableObject {
     }
 
     private static func savedPart(forSession id: String) -> String {
-        id == CantripHomeIdentity.sessionID ? CantripSavedCopy.Part.home : CantripSavedCopy.Part.tab(id)
+        if id == CantripHomeIdentity.sessionID { return CantripSavedCopy.Part.home }
+        if id == CantripFamiliarIdentity.sessionID { return CantripSavedCopy.Part.familiar }
+        return CantripSavedCopy.Part.tab(id)
     }
 
     private func confirmSaved(_ part: String) {
@@ -4687,11 +4773,12 @@ final class CantripRemoteModel: ObservableObject {
         if sessions.isEmpty, let body = saved[Part.sessions]?.body, let listing = CantripRemoteAPI.savedListing(body) {
             sessions = listing.sessions
             homeSummary = listing.home
+            familiarSummary = listing.familiar
             tabSections = listing.sections ?? []
             supportsTabSections = listing.supportsTabSections == true
             parts.insert(Part.sessions)
         }
-        for (name, entry) in saved where name == Part.home || Part.isTab(name) {
+        for (name, entry) in saved where name == Part.home || name == Part.familiar || Part.isTab(name) {
             guard let session = CantripRemoteAPI.savedSession(entry.body), detailCache[session.id] == nil,
                   Self.savedPart(forSession: session.id) == name else { continue }
             detailCache[session.id] = session
@@ -4759,7 +4846,8 @@ final class CantripRemoteModel: ObservableObject {
     /// Selects Familiar's dedicated personal conversation (separate from Cantrip Home).
     /// Falls back to Cantrip Home only when paired with an older Mac host that lacks `/api/v1/home/familiar`.
     func selectFamiliar() async {
-        if isFamiliarSelected, selectedSession?.isFamiliar == true { return }
+        let familiarID = CantripFamiliarIdentity.sessionID
+        if isFamiliarSelected, selectedSession?.isFamiliar == true || selectingSessionID == familiarID { return }
         if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = selectedSessionID }
         cancelDetailRefresh()
         selectionRevision += 1
@@ -4767,20 +4855,37 @@ final class CantripRemoteModel: ObservableObject {
         let revision = mutationRevision
         isFamiliarSelected = true
         isHomeSelected = false
-        let cached = detailCache[CantripFamiliarIdentity.sessionID].flatMap { $0.isFamiliar == true ? $0 : nil }
-        selectedSessionID = cached?.id ?? CantripFamiliarIdentity.sessionID
+        selectingSessionID = familiarID
+        defer {
+            if selection == selectionRevision { selectingSessionID = nil }
+        }
+        let cached = detailCache[familiarID].flatMap { $0.isFamiliar == true ? $0 : nil }
+        let cachedRevision = cached?.historyRevision
+        selectedSessionID = cached?.id ?? familiarID
         selectedSession = cached
         detailError = nil
         transcriptRevision += 1
 
         do {
-            let detail = try await performHistoryRead { api in
-                try await api.familiarSession()
+            let detail: CantripRemoteSession?
+            if let cachedRevision {
+                detail = try await performHistoryRead { api in
+                    try await api.familiarSessionUpdate(revision: cachedRevision)
+                }
+            } else {
+                detail = try await performHistoryRead { api in
+                    try await api.familiarSession()
+                }
             }
             guard isFamiliarSelected, selection == selectionRevision,
                   revision == mutationRevision else { return }
-            selectedSessionID = detail.id
-            apply(detail)
+            if let detail {
+                selectedSessionID = detail.id
+                apply(detail)
+            } else {
+                confirmSaved(CantripSavedCopy.Part.familiar)
+                if detailError != nil { detailError = nil }
+            }
             errorMessage = nil
         } catch is CancellationError {
             return
@@ -4832,6 +4937,12 @@ final class CantripRemoteModel: ObservableObject {
         if let id = pendingUnlistedSessionID {
             pendingUnlistedSessionID = nil
             await selectSession(id)
+            return
+        }
+        // If `showSession` already selected a tab (e.g. instant drawer switch before lane change),
+        // avoid overriding it even when the tab list hasn't loaded yet or the tab is unlisted.
+        if let current = selectedSessionID, current == regularSelectedSessionID {
+            await selectSession(current)
             return
         }
         let id = regularSelectedSessionID.flatMap { candidate in
@@ -5694,12 +5805,20 @@ final class CantripRemoteModel: ObservableObject {
         // Large history downloads must not hold the polling/mutation request gate.
         let reader = router.independentReader()
         let saved = savedCopyUse
-        let result = try await reader.perform(readOnly: true) { transport in
-            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
-                                                 savedCopy: saved))
+        let (transport, result) = try await reader.perform(readOnly: true) { transport in
+            let value = try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
+                                                             savedCopy: saved))
+            return (transport, value)
         }
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }
+        // A successful history read proves this route is alive; reflect `.connected` immediately
+        // without letting history failures demote the active polling route.
+        router.noteSuccess(transport)
+        activeTransport = router.preferred ?? transport
+        if appIsActive, pollingTask != nil {
+            markAuthenticatedSuccess()
+        }
         return result
     }
 
@@ -6741,6 +6860,7 @@ final class CantripRemoteModel: ObservableObject {
             if sessions != listed { sessions = listed }
             confirmSaved(CantripSavedCopy.Part.sessions)
             if homeSummary != listing.home { homeSummary = listing.home }
+            if familiarSummary != listing.familiar { familiarSummary = listing.familiar }
             let sections = listing.sections ?? []
             if tabSections != sections { tabSections = sections }
             if supportsTabSections != (listing.supportsTabSections == true) {
@@ -6766,6 +6886,7 @@ final class CantripRemoteModel: ObservableObject {
             if (isHomeSelected || isFamiliarSelected), let selectedSessionID { publicIDs.insert(selectedSessionID) }
             // Home and Familiar are never listed, but their last copies show at once when reopened.
             if let homeID = homeSummary?.id { publicIDs.insert(homeID) }
+            if let familiarID = familiarSummary?.id { publicIDs.insert(familiarID) }
             if isFamiliarSelected { publicIDs.insert(CantripFamiliarIdentity.sessionID) }
             if !isHomeSelected && !isFamiliarSelected, let unlistedSessionID, unlistedSessionID == selectedSessionID {
                 publicIDs.insert(unlistedSessionID)
@@ -6779,13 +6900,17 @@ final class CantripRemoteModel: ObservableObject {
             guard selection == selectionRevision else { return }
             if isFamiliarSelected,
                requestedID == nil || selectedSession?.isFamiliar != true {
-                await selectFamiliar()
+                if selectingSessionID != CantripFamiliarIdentity.sessionID {
+                    await selectFamiliar()
+                }
                 recoverTailscale()
                 return
             }
             if isHomeSelected,
                requestedID == nil || selectedSession?.isCantripHome != true {
-                await selectHome()
+                if homeLoadsInFlight == 0 {
+                    await selectHome()
+                }
                 recoverTailscale()
                 return
             }
@@ -6805,7 +6930,14 @@ final class CantripRemoteModel: ObservableObject {
             }
             if let chosenID {
                 let cachedRevision = selectedSession?.historyRevision
-                let listedRevision = listed.first { $0.id == chosenID }?.historyRevision
+                let listedRevision: String?
+                if chosenID == homeSummary?.id || chosenID == CantripHomeIdentity.sessionID {
+                    listedRevision = listing.home?.historyRevision
+                } else if chosenID == familiarSummary?.id || chosenID == CantripFamiliarIdentity.sessionID {
+                    listedRevision = listing.familiar?.historyRevision
+                } else {
+                    listedRevision = listed.first { $0.id == chosenID }?.historyRevision
+                }
                 if let cachedRevision, cachedRevision == listedRevision {
                     if detailError != nil { detailError = nil }
                     confirmSaved(Self.savedPart(forSession: chosenID))
@@ -6966,7 +7098,7 @@ final class CantripRemoteModel: ObservableObject {
         detailCache[session.id] = session
         cacheOrder.removeAll { $0 == session.id }
         cacheOrder.append(session.id)
-        while cacheOrder.count > 5 {
+        while cacheOrder.count > Self.detailCacheLimit {
             let removed = cacheOrder.removeFirst()
             detailCache.removeValue(forKey: removed)
             expandedHistory.remove(removed)
@@ -7002,7 +7134,8 @@ final class CantripRemoteModel: ObservableObject {
                 let started = ContinuousClock.now
                 do {
                     while ContinuousClock.now - started < self.pollDelay {
-                        try await Task.sleep(for: .milliseconds(250))
+                        let step: Duration = self.connectionState == .reconnecting ? .milliseconds(100) : .milliseconds(250)
+                        try await Task.sleep(for: step)
                     }
                 } catch {
                     return
@@ -7043,6 +7176,12 @@ final class CantripRemoteModel: ObservableObject {
     private func stopPolling() {
         pollingTask?.cancel()
         pollingTask = nil
+        appOpenedTask?.cancel()
+        appOpenedTask = nil
+        markSeenTask?.cancel()
+        markSeenTask = nil
+        notificationRegistrationTask?.cancel()
+        notificationRegistrationTask = nil
         cancelDetailRefresh()
         staleTask?.cancel()
         staleTask = nil
@@ -7057,6 +7196,7 @@ final class CantripRemoteModel: ObservableObject {
         }
         let completedAt = Date()
         lastAuthenticatedAt = completedAt
+        reconnectAttempts = 0
         if connectionState != .connected { connectionState = .connected }
         if let selectedServerID { servers.markConnected(selectedServerID, at: completedAt) }
         refreshCompletionNotificationRegistration()
@@ -7103,6 +7243,7 @@ final class CantripRemoteModel: ObservableObject {
         if case CantripRemoteError.authentication = error {
             markDisconnected()
         } else if !detailOnly, CantripRemoteError.isRouteFailure(error) {
+            reconnectAttempts += 1
             connectionState = .reconnecting
         }
     }

@@ -2044,20 +2044,37 @@ struct ChatView: View {
         }
         composerFocused = false
         showRemoteTabs = false
+        let load = remote.showSession(id)
         if vm.activeLane == .cantrip {
-            Task {
-                await remote.selectSession(id)
-                vm.syncRemoteTranscript()
+            vm.syncRemoteTranscript()
+            if let load {
+                Task {
+                    await remote.loadSession(load)
+                    vm.syncRemoteTranscript()
+                }
             }
         } else {
             remote.prepareToOpenTab(id)
             env.select(.cantrip)
+            if let load {
+                Task {
+                    await remote.loadSession(load)
+                    vm.syncRemoteTranscript()
+                }
+            }
         }
     }
 
     private func returnHome() {
         composerFocused = false
+        let load = remote.showHome()
         env.select(.home)
+        if let load {
+            Task {
+                await remote.loadHome(load)
+                vm.syncRemoteTranscript()
+            }
+        }
     }
 
     /// ‹ Home and Back to Home: slide the tab away like the swipe does.
