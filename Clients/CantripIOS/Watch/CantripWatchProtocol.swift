@@ -137,13 +137,16 @@ struct CantripVoiceConfig: Decodable, Equatable {
     let tabs: Tabs?
     let duplex: Duplex?
     let mascot: Mascot?
+    let supportsClientLocation: Bool?
 
-    init(home: Home?, internet: String?, tabs: Tabs? = nil, duplex: Duplex? = nil, mascot: Mascot? = nil) {
+    init(home: Home?, internet: String?, tabs: Tabs? = nil, duplex: Duplex? = nil,
+         mascot: Mascot? = nil, supportsClientLocation: Bool? = nil) {
         self.home = home
         self.internet = internet
         self.tabs = tabs
         self.duplex = duplex
         self.mascot = mascot
+        self.supportsClientLocation = supportsClientLocation
     }
 }
 

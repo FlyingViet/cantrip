@@ -36,7 +36,7 @@ enum DuplexVoiceToolPolicy {
     /// Uber mutation/checkout tools stay gated in Cantrip Home (never run on fast voice).
     static let blockedUberTools: Set<String> = [
         "uber_open_login", "uber_eats_set_address", "uber_eats_add_to_cart",
-        "uber_eats_clear_cart", "uber_eats_place_order",
+        "uber_eats_clear_cart", "uber_eats_place_order", "uber_rides_request",
     ]
 
     /// Built-in local/dev tools hidden from voice front-end sessions.
@@ -53,7 +53,7 @@ enum DuplexVoiceToolPolicy {
         "spotify-spotify_update_playlist",
         "uber-uber_open_login", "uber-uber_eats_set_address",
         "uber-uber_eats_add_to_cart", "uber-uber_eats_clear_cart",
-        "uber-uber_eats_place_order",
+        "uber-uber_eats_place_order", "uber-uber_rides_request",
     ]
 
     static let disallowedClaudeTools: [String] = [

@@ -1155,8 +1155,10 @@ message's reply. Every client sees the exchange in Home. These endpoints accept
 the pairing token, or a registered watch's signature (see Apple Watch below).
 
 - `POST /api/v1/voice/turns` with `Content-Type: audio/mp4` (AAC) or `audio/wav`
-  (up to 4 MB), or JSON `{"text": "…"}`, answers `202 {"turn": …}`. A clip with no
-  speech gets `422`, and Home being off gets `503`.
+  (up to 4 MB; optional `X-Cantrip-Location` header with base64-encoded JSON
+  location), or JSON `{"text": "…", "location"?: {…}}`, answers `202 {"turn": …}`.
+  A clip with no speech gets `422`, a malformed location gets `400`, and Home
+  being off gets `503`.
 - `GET /api/v1/voice/turns/<id>?wait=<0–25>` waits up to that many seconds for
   the turn to change, then answers `{"turn": …}`.
 - `GET /api/v1/voice/config` answers `{"home": {"available": true}, "internet": null}`.
@@ -1219,6 +1221,9 @@ the explicit voice & interactive Watch Surface routes:
   resolved/expired prompts return `409`)
 - `POST /api/v1/voice/surfaces/<id>/action` (invoke host-declared interactive
   toggles, checklists, steppers, choices, or follow-up action buttons)
+- `POST /api/v1/watch/location` (lightweight throttled GPS update from a Watch
+  with **Share location** enabled, used to update optional local Home Assistant
+  `device_tracker.see` forwarding)
 
 Every other endpoint — including `/api/v1/voice/duplex/config`,
 `/api/v1/voice/vocabulary`, `/api/v1/watch/devices`, `/api/v1/policy`, and all
@@ -2260,10 +2265,11 @@ its card.
 
 Ask "what's the weather today?" or "coffee near me" from a paired device and the
 answer can be for where that device is, not where the Mac is. Each client has a
-**Share location** setting, off by default: Cantrip Agent (iPhone and iPhone
-Duo) and Cantrip Gateway for Mac in Settings, Cantrip Gateway for Windows in
-Settings, and the browser Remote with the location button beside **Send** (filled
-while sharing is on; the browser needs the Mac's secure Tailscale address).
+**Share location** setting, off by default: Cantrip Agent (iPhone, iPhone Duo,
+and Apple Watch) and Cantrip Gateway for Mac in Settings, Cantrip Gateway for
+Windows in Settings, and the browser Remote with the location button beside
+**Send** (filled while sharing is on; the browser needs the Mac's secure
+Tailscale address).
 Clients ask for location only while the app is in use, never in the background. The Mac app's own Remote tab
 shows the browser setting, but its embedded web view may not get a location from
 macOS; its messages then go without one. Cantrip for Windows, which runs backends
@@ -2287,9 +2293,17 @@ to Cantrip's log, memory notes or Home tasks, and the model is asked not to save
 it either. A backend's own transcript of the conversation keeps the prompt it was
 sent, as it does for any message. `POST /api/v1/sessions/{id}/messages` takes it as
 `"location": {"latitude", "longitude", "label"?, "accuracy"?, "precise"?,
-"timeZone"?, "age"?, "device"?}` (session snapshots report
+"timeZone"?, "age"?, "device"?, "battery"?}` (session snapshots report
 `supportsClientLocation`); a malformed object is refused with `400`, and a fix
 older than 15 minutes is ignored.
+
+For Apple Watch clients, the Mac host can also optionally forward incoming Watch
+GPS fixes asynchronously to a local Home Assistant instance's
+`device_tracker.see` service (`POST /api/services/device_tracker/see`, omitting
+`location_name` so Home Assistant resolves zones automatically) when configured
+in `~/.config/cantrip/home-assistant.json` (mode `0600`) with `enabled`,
+`baseURL`/`token` (or `envFile` supplying `HA_URL` and `HA_TOKEN`),
+`defaultDevID`, optional per-watch `deviceIDs`, and optional `hostName`.
 
 ## Understand what is available remotely
 

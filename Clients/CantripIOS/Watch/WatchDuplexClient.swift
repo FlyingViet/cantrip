@@ -96,6 +96,7 @@ final class WatchDuplexController: ObservableObject {
     var socketConnector: ((_ request: URLRequest, _ startJSON: String) async throws -> URLSessionWebSocketTask?)?
     var telemetryReporter: ((_ event: String, _ route: String?, _ reason: String?, _ detail: String?) async -> Void)?
     var permissionRequester: (() async -> Bool)?
+    var locationProvider: (() async -> CantripWatchLocation?)?
     var controlMessageSink: ((String) -> Void)?
     var skipAudioEngineForTests = false
 
@@ -357,6 +358,9 @@ final class WatchDuplexController: ObservableObject {
             return false
         }
 
+        let resolveLocation = locationProvider ?? { await WatchLocationSharing.provider() }
+        async let pendingLocation = resolveLocation()
+
         if !skipAudioEngineForTests && audioStarter == nil {
             let granted: Bool
             if let requester = permissionRequester {
@@ -425,12 +429,14 @@ final class WatchDuplexController: ObservableObject {
         workerControlsAssistantState = false
         bargeInSuppressUntil = nil
 
+        let clientLocation = await pendingLocation
         let startJSON = DuplexVoiceControlEvent.sessionStartJSON(
             sessionID: sessionID,
             codec: .pcm16,
             sampleRate: DuplexVoiceAudioPacket.defaultSampleRate,
             frameMs: DuplexVoiceAudioPacket.defaultFrameMs,
-            systemHint: Self.familiarSystemHint
+            systemHint: Self.familiarSystemHint,
+            location: clientLocation?.jsonObject
         )
 
         var routeFailures: [String] = []
@@ -537,6 +543,11 @@ final class WatchDuplexController: ObservableObject {
         audioEngine.isMuted = isMuted
         if isMuted { level = 0 }
         sendControl(DuplexVoiceControlEvent.audioMuteJSON(isMuted))
+    }
+
+    func sendLocationUpdate(_ location: CantripWatchLocation?) {
+        guard mode.isLive else { return }
+        audioTransport.sendControlText(DuplexVoiceControlEvent.clientLocationJSON(location?.jsonObject))
     }
 
     func triggerBargeIn() {

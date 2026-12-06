@@ -172,6 +172,7 @@ final class WatchVoiceModel: ObservableObject {
     /// The turn being answered, picked up again if the app was closed while waiting.
     private var pendingTurn: (turn: CantripVoiceTurn, startedAt: Date)?
     private var lastConfigRefresh: Date?
+    private var lastLocationPing: (at: Date, latitude: Double, longitude: Double, precise: Bool)?
     private var isActive = false
     private var duplexCancellables: Set<AnyCancellable> = []
     private var knownApprovalIDs: Set<String> = []
@@ -185,6 +186,9 @@ final class WatchVoiceModel: ObservableObject {
         faceModeEnabled = WatchSettings.faceModeEnabled
         restoreCachedMascotSprite()
         recorder.onLevel = { [weak self] level in self?.level = level }
+        WatchLocationSharing.shared.onFixUpdated = { [weak self] location in
+            self?.pushLocationIfNeeded(location)
+        }
         observeDuplex()
         #if DEBUG
         applyQAFixturesIfNeeded()
@@ -467,6 +471,7 @@ final class WatchVoiceModel: ObservableObject {
         reply = nil
         do {
             let client = try currentClient()
+            WatchLocationSharing.shared.warmIfEnabled()
             phase = .listening
             play(.start)
             guard let (audio, contentType) = try await captureAudio() else {
@@ -477,7 +482,8 @@ final class WatchVoiceModel: ObservableObject {
             try Task.checkCancellation()
             phase = .sending
             let startedAt = Date()
-            let turn = try await client.startTurn(audio: audio, contentType: contentType)
+            let location = await WatchLocationSharing.provider()
+            let turn = try await client.startTurn(audio: audio, contentType: contentType, location: location)
             try await follow(turn, startedAt: startedAt, client: client)
         } catch is CancellationError {
             if turnGeneration == generation, pendingTurn == nil { phase = .ready }
@@ -929,6 +935,12 @@ final class WatchVoiceModel: ObservableObject {
         case .active:
             isActive = true
             configuration = WatchSettings.configuration
+            WatchLocationSharing.shared.warmIfEnabled()
+            Task { [weak self] in
+                if let loc = await WatchLocationSharing.provider() {
+                    self?.pushLocationIfNeeded(loc)
+                }
+            }
             resumePendingTurn()
             refreshConfigIfStale()
             startSurfacePollingIfNeeded()
@@ -1050,6 +1062,8 @@ final class WatchVoiceModel: ObservableObject {
         turnTask = nil
         pendingTurn = nil
         WatchSettings.clear()
+        WatchLocationSharing.shared.clearCache()
+        lastLocationPing = nil
         client = nil
         configuration = WatchSettings.configuration
         transcript = nil
@@ -1059,6 +1073,25 @@ final class WatchVoiceModel: ObservableObject {
         knownApprovalIDs = []
         needsSetupAgain = false
         phase = .ready
+    }
+
+    /// Best-effort throttled location ping to `POST /api/v1/watch/location` on foreground or fresh
+    /// fix, silently ignored on error so it never disrupts voice or UI.
+    func pushLocationIfNeeded(_ location: CantripWatchLocation, minimumInterval: TimeInterval = 120, now: Date = Date()) {
+        guard isSetUp, let client = try? currentClient() else { return }
+        if let previous = lastLocationPing {
+            let elapsed = now.timeIntervalSince(previous.at)
+            let precisionUpgraded = !previous.precise && location.precise
+            let moved = abs(previous.latitude - location.latitude) > 0.0005
+                || abs(previous.longitude - location.longitude) > 0.0005
+            if elapsed < minimumInterval && !precisionUpgraded && !moved {
+                return
+            }
+        }
+        lastLocationPing = (now, location.latitude, location.longitude, location.precise)
+        Task {
+            try? await client.sendLocation(location)
+        }
     }
 
     private func play(_ haptic: WKHapticType) {

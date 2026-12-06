@@ -22,7 +22,8 @@ struct AskCantripIntent: AppIntent {
         do {
             let deadline = Date().addingTimeInterval(Self.answerWait)
             let client = try CantripWatchClient.current()
-            let turn = try await client.follow(try await client.startTurn(text: text), until: deadline)
+            let location = await WatchLocationSharing.provider()
+            let turn = try await client.follow(try await client.startTurn(text: text, location: location), until: deadline)
             guard turn.isFinished else { throw CantripWatchError.stillWorking }
             if turn.status == .failed {
                 throw CantripWatchError.failed(turn.error ?? "Cantrip Home couldn't answer that. Try again.")

@@ -7,6 +7,7 @@ actor CantripWatchClient {
     typealias Transport = @Sendable (URLRequest) async throws -> (Data, URLResponse)
 
     static let maxAudioBytes = 4 * 1024 * 1024
+    static let locationHeader = "X-Cantrip-Location"
 
     private var configuration: CantripWatchConfiguration
     private let signer: CantripDeviceSigner
@@ -35,15 +36,25 @@ actor CantripWatchClient {
 
     // MARK: Voice API
 
-    func startTurn(audio: Data, contentType: String = "audio/mp4") async throws -> CantripVoiceTurn {
+    func startTurn(
+        audio: Data,
+        contentType: String = "audio/mp4",
+        location: CantripWatchLocation? = nil
+    ) async throws -> CantripVoiceTurn {
         guard audio.count <= Self.maxAudioBytes else { throw CantripWatchError.clipTooLarge }
+        var extraHeaders: [String: String] = [:]
+        if let encoded = location?.encodedHeaderValue() {
+            extraHeaders[Self.locationHeader] = encoded
+        }
         // The Mac transcribes before it answers, so the upload gets a longer deadline.
-        return try await startTurn(body: audio, contentType: contentType, timeout: 60)
+        return try await startTurn(body: audio, contentType: contentType, extraHeaders: extraHeaders, timeout: 60)
     }
 
-    func startTurn(text: String) async throws -> CantripVoiceTurn {
-        let body = try JSONSerialization.data(withJSONObject: ["text": text])
-        return try await startTurn(body: body, contentType: "application/json", timeout: 20)
+    func startTurn(text: String, location: CantripWatchLocation? = nil) async throws -> CantripVoiceTurn {
+        var payload: [String: Any] = ["text": text]
+        if let location { payload["location"] = location.jsonObject }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        return try await startTurn(body: body, contentType: "application/json", extraHeaders: [:], timeout: 20)
     }
 
     func turn(id: String, wait: Int) async throws -> CantripVoiceTurn {
@@ -103,6 +114,24 @@ actor CantripWatchClient {
             return config
         }
         throw CantripWatchError.unreachable
+    }
+
+    /// Sends a lightweight signed location update (`POST /api/v1/watch/location`) over the active
+    /// route (Tailscale or `:10000` Funnel). Ignores 404 from older Mac hosts.
+    func sendLocation(_ location: CantripWatchLocation) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["location": location.jsonObject])
+        do {
+            _ = try await perform(
+                method: "POST",
+                target: "/api/v1/watch/location",
+                body: body,
+                contentType: "application/json",
+                timeout: 8,
+                idempotent: true
+            )
+        } catch CantripWatchError.server(404, _) {
+            return
+        }
     }
 
     // MARK: Requests
@@ -265,18 +294,25 @@ actor CantripWatchClient {
         )
     }
 
-    private func startTurn(body: Data, contentType: String, timeout: TimeInterval) async throws -> CantripVoiceTurn {
+    private func startTurn(
+        body: Data,
+        contentType: String,
+        extraHeaders: [String: String] = [:],
+        timeout: TimeInterval
+    ) async throws -> CantripVoiceTurn {
         let reachedRecently = confirmedRoute.map { Date().timeIntervalSince($0.at) < 60 } ?? false
         if !reachedRecently, try await refreshConfig()?.home?.available == false {
             throw CantripWatchError.homeOff
         }
         let data = try await perform(method: "POST", target: "/api/v1/voice/turns", body: body,
-                                     contentType: contentType, timeout: timeout, idempotent: false)
+                                     contentType: contentType, extraHeaders: extraHeaders,
+                                     timeout: timeout, idempotent: false)
         return try decodeTurn(data)
     }
 
     private func perform(
         method: String, target: String, body: Data, contentType: String?,
+        extraHeaders: [String: String] = [:],
         timeout: TimeInterval, idempotent: Bool
     ) async throws -> Data {
         let routes = CantripWatchRoute.order(
@@ -288,7 +324,7 @@ actor CantripWatchClient {
             let http: HTTPURLResponse
             do {
                 (data, http) = try await attempt(base: base, method: method, target: target, body: body,
-                                                 contentType: contentType, timeout: timeout)
+                                                 contentType: contentType, extraHeaders: extraHeaders, timeout: timeout)
             } catch let error as URLError where Self.canTryNextRoute(error, idempotent: idempotent) {
                 if confirmedRoute?.route == route { confirmedRoute = nil }
                 continue
@@ -305,13 +341,15 @@ actor CantripWatchClient {
     }
 
     private func attempt(
-        base: URL, method: String, target: String, body: Data, contentType: String?, timeout: TimeInterval
+        base: URL, method: String, target: String, body: Data, contentType: String?,
+        extraHeaders: [String: String] = [:], timeout: TimeInterval
     ) async throws -> (Data, HTTPURLResponse) {
         guard let url = CantripWatchURL.url(base: base, target: target) else { throw URLError(.badURL) }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: timeout)
         request.httpMethod = method
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        for (name, value) in extraHeaders { request.setValue(value, forHTTPHeaderField: name) }
         if method != "GET" { request.httpBody = body }
         let headers = try CantripDeviceSignature.headers(
             deviceID: configuration.deviceID, method: method, target: target, body: body,

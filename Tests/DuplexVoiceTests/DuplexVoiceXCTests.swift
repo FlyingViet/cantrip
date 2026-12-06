@@ -842,6 +842,253 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         try await ws.send(.string(#"{"type":"session.stop","reason":"done"}"#))
     }
 
+    func testWatchDuplexLocationOverDirectAndVoiceOnlyListener() async throws {
+        // Verifies Watch duplex location payload (precise & coarse) over both direct main listener
+        // and :8799 voice-only Funnel listener: stripped from Studio worker, injected into Fast Brain
+        // seed + mid-session updates, and forwarded through Watch Voice delegation into backend prompts.
+        final class CapturingBackend: Backend {
+            let lock = NSLock()
+            var prompts: [String] = []
+            func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+                lock.lock(); prompts.append(request.prompt); lock.unlock()
+                DispatchQueue.main.async {
+                    onEvent(.textDelta("Ride booked from your location."))
+                    onEvent(.done)
+                }
+            }
+            func cancel() {}
+            func reset() {}
+        }
+
+        final class CapturingVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
+            var modelLabel: String { "Copilot · mock-loc" }
+            let utterances = XCTLockedBox<[String]>([])
+            func warmUp() {}
+            func respond(
+                utterance: String,
+                epoch: Int,
+                onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+            ) {
+                var list = utterances.get(); list.append(utterance); utterances.set(list)
+                DispatchQueue.global().async {
+                    if utterance.contains("Book an Uber") {
+                        onEvent(.delta("Handing that off now. [[DELEGATE: Book an Uber ride to SFO from my current location]]"))
+                    } else {
+                        onEvent(.delta("Got it."))
+                    }
+                    onEvent(.finished)
+                }
+            }
+            func summarizeDelegation(
+                prompt: String, ok: Bool, spoken: String, summary: String, epoch: Int,
+                onEvent: @escaping @Sendable (DuplexVoiceBrainEvent) -> Void
+            ) {
+                DispatchQueue.global().async {
+                    onEvent(.delta(spoken.isEmpty ? "Done." : spoken))
+                    onEvent(.finished)
+                }
+            }
+            func abortCurrentTurn() {}
+            func stop() {}
+        }
+
+        let watchBackend = CapturingBackend()
+        let watchChat = ChatSession(id: ChatSession.watchVoiceID, copilotBackend: watchBackend)
+        let manager = SessionManager()
+        manager.sessions = [watchChat]
+
+        let savedBackendSetting = AppSettings.shared.backend
+        let savedMemorySetting = AppSettings.shared.memoryEnabled
+        let savedAttachScreen = AppSettings.shared.attachScreen
+        let savedShareLocation = AppSettings.shared.shareLocation
+        let savedShareCalendar = AppSettings.shared.shareCalendar
+        let savedFileRAG = AppSettings.shared.fileRAGEnabled
+        AppSettings.shared.backend = .copilot
+        AppSettings.shared.memoryEnabled = false
+        AppSettings.shared.attachScreen = false
+        AppSettings.shared.shareLocation = false
+        AppSettings.shared.shareCalendar = false
+        AppSettings.shared.fileRAGEnabled = false
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("watch-duplex-loc-\(UUID())")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let registry = WatchDeviceRegistry(file: tmpDir.appendingPathComponent("watch-devices.json"))
+        let watchKey = P256.Signing.PrivateKey()
+        let watchDevice = try registry.register(
+            name: "Apple Watch Ultra",
+            publicKey: watchKey.publicKey.x963Representation.base64EncodedString()
+        ).device
+
+        let gateway = DuplexVoiceGateway.shared
+        let savedRead = gateway.readConfig
+        let savedWrite = gateway.writeConfig
+        let savedExec = gateway.delegationExecutor
+        let savedBrain = gateway.brainFactory
+        let savedSessionProvider = gateway.sessionProvider
+        let savedLocationProvider = gateway.locationLabelProvider
+        let savedMemoryConfig = gateway.readMemoryConfig
+        let savedHAForwarder = gateway.haLocationForwarder
+        let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        var memEnabled = false
+        var memWorkerURL = ""
+        gateway.resetForTests()
+        gateway.readConfig = { (memEnabled, memWorkerURL) }
+        gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
+        gateway.locationLabelProvider = { nil }
+        gateway.readMemoryConfig = { (false, "") }
+        let haConfigURL = tmpDir.appendingPathComponent("home-assistant.json")
+        try Data("""
+        {"enabled":true,"baseURL":"https://ha.example.internal:8123","token":"duplex-ha-token","defaultDevID":"watch_default","deviceIDs":{"\(watchDevice.id.uuidString)":"watch_duplex"}}
+        """.utf8).write(to: haConfigURL)
+        let haForwarded = XCTLockedBox<[[String: Any]]>([])
+        gateway.haLocationForwarder = HomeAssistantLocationForwarder(
+            configURL: { haConfigURL },
+            minimumInterval: 0,
+            transport: { req in
+                if let body = req.httpBody,
+                   let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] {
+                    var list = haForwarded.get(); list.append(obj); haForwarded.set(list)
+                }
+                let resp = HTTPURLResponse(url: req.url!, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: nil)!
+                return (Data("[]".utf8), resp)
+            }
+        )
+        AppSettings.shared.cantripHomeEnabled = true
+        defer {
+            gateway.resetForTests()
+            gateway.readConfig = savedRead
+            gateway.writeConfig = savedWrite
+            gateway.delegationExecutor = savedExec
+            gateway.brainFactory = savedBrain
+            gateway.sessionProvider = savedSessionProvider
+            gateway.locationLabelProvider = savedLocationProvider
+            gateway.readMemoryConfig = savedMemoryConfig
+            gateway.haLocationForwarder = savedHAForwarder
+            AppSettings.shared.cantripHomeEnabled = savedHomeEnabled
+            AppSettings.shared.backend = savedBackendSetting
+            AppSettings.shared.memoryEnabled = savedMemorySetting
+            AppSettings.shared.attachScreen = savedAttachScreen
+            AppSettings.shared.shareLocation = savedShareLocation
+            AppSettings.shared.shareCalendar = savedShareCalendar
+            AppSettings.shared.fileRAGEnabled = savedFileRAG
+        }
+
+        let mockWorker = XCTLocalMockSpeechIOWorker()
+        let mockPort = try await mockWorker.start()
+        defer { mockWorker.stop() }
+
+        let token = "watch-duplex-loc-token-1234567890123"
+        let server = RemoteControlServer(manager: manager, watchDevices: registry)
+        server.advertisesLANService = false
+        let mainPort = try pickFreePort()
+        let voicePort = try pickFreePort()
+        server.start(port: mainPort, token: token, servesLAN: false)
+        try server.startVoiceListener(port: voicePort)
+        defer { server.stop(); server.stopVoiceListener() }
+        try await Task.sleep(for: .milliseconds(150))
+
+        _ = try await gateway.updateConfiguration(enabled: true, workerURL: "http://127.0.0.1:\(mockPort)")
+
+        let capturedSeeds = XCTLockedBox<[DuplexVoiceBrainSeed]>([])
+        let createdBrains = XCTLockedBox<[CapturingVoiceBrain]>([])
+        gateway.brainFactory = { seed in
+            var s = capturedSeeds.get(); s.append(seed); capturedSeeds.set(s)
+            let b = CapturingVoiceBrain()
+            var bs = createdBrains.get(); bs.append(b); createdBrains.set(bs)
+            return b
+        }
+
+        func signedWSRequest(port: Int) throws -> URLRequest {
+            let target = "/api/v1/voice/duplex"
+            var req = URLRequest(url: URL(string: "ws://127.0.0.1:\(port)\(target)")!)
+            let ts = String(Int(Date().timeIntervalSince1970))
+            let nonce = UUID().uuidString.replacingOccurrences(of: "-", with: "")
+            let msg = DeviceSignature.canonical(method: "GET", target: target, time: ts, nonce: nonce, body: Data())
+            let sig = try watchKey.signature(for: Data(msg.utf8)).derRepresentation.base64EncodedString()
+            req.setValue(watchDevice.id.uuidString, forHTTPHeaderField: "X-Cantrip-Device")
+            req.setValue(ts, forHTTPHeaderField: "X-Cantrip-Time")
+            req.setValue(nonce, forHTTPHeaderField: "X-Cantrip-Nonce")
+            req.setValue(sig, forHTTPHeaderField: "X-Cantrip-Signature")
+            return req
+        }
+
+        // 1. Voice-only (:8799 Funnel) listener with PRECISE Apple Watch location + real delegation into Watch Voice tab.
+        let wsFunnel = URLSession(configuration: .ephemeral).webSocketTask(with: try signedWSRequest(port: voicePort))
+        wsFunnel.resume()
+        defer { wsFunnel.cancel(with: .normalClosure, reason: nil) }
+
+        try await wsFunnel.send(.string(#"""
+        {"type":"session.start","sessionId":"watch-loc-funnel","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar Watch full-duplex voice assistant","location":{"latitude":37.38942,"longitude":-122.08187,"label":"Mountain View, CA, United States","accuracy":12,"precise":true,"timeZone":"America/Los_Angeles","age":4,"device":"Apple Watch"}}
+        """#))
+        _ = try await receiveTextEvent(wsFunnel, matching: "session.ready")
+
+        let funnelSeed = try XCTUnwrap(capturedSeeds.get().first)
+        XCTAssertEqual(funnelSeed.delegationKind, "watch")
+        XCTAssertEqual(funnelSeed.clientLocation?.device, "Apple Watch")
+        XCTAssertEqual(funnelSeed.clientLocation?.precise, true)
+        XCTAssertEqual(funnelSeed.clientLocation?.latitude, 37.38942)
+        XCTAssertEqual(funnelSeed.clientLocation?.longitude, -122.08187)
+        let prompt = CantripDuplexVoiceBrain.buildSystemPrompt(seed: funnelSeed)
+        XCTAssertTrue(prompt.contains("my Apple Watch, which is in Mountain View, CA, United States (37.38942, -122.08187), within about 12 m"), prompt)
+
+        // Upstream Studio worker must never receive client GPS coordinates.
+        for forwarded in mockWorker.receivedMessages() {
+            XCTAssertFalse(forwarded.contains("37.38942"), "Studio worker must not receive client coordinates")
+            XCTAssertFalse(forwarded.contains(#""location""#), "session.start location must be stripped before Studio worker")
+        }
+
+        // Mid-session location update must stay on Mac host (never forwarded to Studio worker) and inject on next utterance.
+        try await wsFunnel.send(.string(#"""
+        {"type":"client.location","location":{"latitude":37.77493,"longitude":-122.41942,"label":"San Francisco, CA, United States","accuracy":9,"precise":true,"timeZone":"America/Los_Angeles","age":1,"device":"Apple Watch"}}
+        """#))
+        try await Task.sleep(for: .milliseconds(80))
+        try await wsFunnel.send(.string(#"{"type":"test.emit_stt","text":"Book an Uber to SFO","epoch":0}"#))
+        _ = try await receiveTextEvent(wsFunnel, matching: "delegate.result")
+
+        let brainUtterances = createdBrains.get().first?.utterances.get() ?? []
+        XCTAssertTrue(brainUtterances.last?.contains("San Francisco, CA, United States (37.77493, -122.41942)") == true,
+                      "Mid-session client.location must update fast-brain prompt: \(brainUtterances)")
+        let delegatedPrompts = watchBackend.lock.withLock { watchBackend.prompts }
+        XCTAssertEqual(delegatedPrompts.count, 1)
+        XCTAssertTrue(delegatedPrompts[0].contains("my Apple Watch, which is in San Francisco, CA, United States (37.77493, -122.41942)"),
+                      "Delegated Watch Voice turn must carry Watch RemoteClientLocation: \(delegatedPrompts[0])")
+        XCTAssertFalse(watchChat.messages.contains { $0.text.contains("37.77493") },
+                       "Coordinates must stay in hidden prompt note, never in chat transcript")
+        for forwarded in mockWorker.receivedMessages() {
+            XCTAssertFalse(forwarded.contains("client.location"))
+            XCTAssertFalse(forwarded.contains("37.77493"))
+        }
+        let haDeadline = Date().addingTimeInterval(3)
+        while haForwarded.get().count < 2 && Date() < haDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let haPayloads = haForwarded.get()
+        XCTAssertGreaterThanOrEqual(haPayloads.count, 2, "Duplex session.start and client.location must forward to HA")
+        XCTAssertEqual(haPayloads.first?["dev_id"] as? String, "watch_duplex")
+        XCTAssertEqual(haPayloads.first?["gps"] as? [Double], [37.38942, -122.08187])
+        XCTAssertNil(haPayloads.first?["location_name"])
+        XCTAssertTrue(haPayloads.contains { ($0["gps"] as? [Double]) == [37.77493, -122.41942] })
+        try await wsFunnel.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+
+        // 2. Direct main listener with COARSE Apple Watch location -> rounds to 0.01 deg (~1 km).
+        let wsDirect = URLSession(configuration: .ephemeral).webSocketTask(with: try signedWSRequest(port: mainPort))
+        wsDirect.resume()
+        defer { wsDirect.cancel(with: .normalClosure, reason: nil) }
+
+        try await wsDirect.send(.string(#"""
+        {"type":"session.start","sessionId":"watch-loc-direct","codec":"pcm16","sampleRate":24000,"channels":1,"frameMs":20,"systemHint":"Familiar Watch full-duplex voice assistant","location":{"latitude":37.38942,"longitude":-122.08187,"label":"Mountain View, CA","accuracy":15,"precise":false,"timeZone":"America/Los_Angeles","age":10,"device":"Apple Watch"}}
+        """#))
+        _ = try await receiveTextEvent(wsDirect, matching: "session.ready")
+        let directSeed = try XCTUnwrap(capturedSeeds.get().last)
+        XCTAssertEqual(directSeed.clientLocation?.device, "Apple Watch")
+        XCTAssertEqual(directSeed.clientLocation?.precise, false)
+        XCTAssertEqual(directSeed.clientLocation?.latitude, 37.39)
+        XCTAssertEqual(directSeed.clientLocation?.longitude, -122.08)
+        XCTAssertEqual(directSeed.clientLocation?.accuracyMeters, 1_000)
+        try await wsDirect.send(.string(#"{"type":"session.stop","reason":"done"}"#))
+    }
+
     func testFamiliarSessionIsSeparateFromCantripHomeAndServedOverHTTP() async throws {
         let manager = SessionManager()
         XCTAssertNotEqual(manager.familiarSession.id, manager.homeSession.id)
@@ -954,7 +1201,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         ]
         let blockedTools = [
             "uber_open_login", "uber_eats_set_address", "uber_eats_add_to_cart",
-            "uber_eats_clear_cart", "uber_eats_place_order",
+            "uber_eats_clear_cart", "uber_eats_place_order", "uber_rides_request",
         ]
 
         XCTAssertTrue(DuplexVoiceToolPolicy.allowedMCPServers.contains("uber"))
@@ -1509,6 +1756,12 @@ private final class XCTLocalMockSpeechIOWorker: @unchecked Sendable {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "cantrip.xctest.mock-speech-io-worker")
     private var sockets: [NWConnection] = []
+    private let receivedLock = NSLock()
+    private var _received: [String] = []
+
+    func receivedMessages() -> [String] {
+        receivedLock.lock(); defer { receivedLock.unlock() }; return _received
+    }
 
     func start() async throws -> Int {
         let params = NWParameters.tcp
@@ -1598,6 +1851,9 @@ private final class XCTLocalMockSpeechIOWorker: @unchecked Sendable {
     }
 
     private func handleJSON(_ payload: Data, on conn: NWConnection) {
+        if let raw = String(data: payload, encoding: .utf8) {
+            receivedLock.lock(); _received.append(raw); receivedLock.unlock()
+        }
         guard let obj = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
               let type = obj["type"] as? String else { return }
         func send(_ dict: [String: Any]) {

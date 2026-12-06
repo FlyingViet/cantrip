@@ -355,6 +355,7 @@ struct DuplexVoiceBrainSeed: Equatable, Sendable {
     var delegationKind: String
     var priorTurns: [DuplexVoiceTurn] = []
     var locationLabel: String? = nil
+    var clientLocation: RemoteClientLocation? = nil
     var coreMemory: String? = nil
     var mascotName: String = MascotLibrary.defaultName
 }
@@ -1480,7 +1481,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             Direct fast tools vs. handing off tasks to \(delegationDestination):
             - Use your built-in fast read-only tools directly for quick lookups: calendar, flights, mail/messages search, contacts, smart-home status, personal finances, documents, music status, Uber/Uber Eats lookups, and web search.
             - Hand off to \(delegationDestination) whenever the user asks for:
-              1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, Uber Eats cart edits or ordering, sending messages, scheduling tasks, git/deploy/publishing).
+              1. Any write or state-changing action (controlling smart-home devices/scenes, music playback or playlist edits, Uber Eats cart edits or ordering, Uber ride bookings, sending messages, scheduling tasks, git/deploy/publishing).
               2. Coding, debugging, reading/editing repositories, running commands, checking builds/CI, or handing work to any Cantrip project tab.
               3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
             - When handing off, speak ONE brief, natural acknowledgment sentence right away referring to Cantrip (e.g. "On it, I'm handing that off to Cantrip now—feel free to keep talking while it works.")—never refer to "Copilot"—and put this directive at the very end of your reply:
@@ -1499,7 +1500,14 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             """)
         }
 
-        if let location = seed.locationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
+        if let clientLocation = seed.clientLocation {
+            sections.append(
+                RemoteClientContextNote.note(
+                    for: clientLocation,
+                    macLocation: seed.locationLabel
+                )
+            )
+        } else if let location = seed.locationLabel?.trimmingCharacters(in: .whitespacesAndNewlines), !location.isEmpty {
             sections.append("Approximate current local area (only when the user asks about local weather/places without naming another city): \(location)")
         }
 

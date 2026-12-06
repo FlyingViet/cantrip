@@ -145,9 +145,17 @@ final class VoiceTurns {
     /// Additional live non-private pending inputs (e.g. delegated tabs or background runs) surfaced during turns.
     var extraPendingInputs: () -> [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = { [] }
     /// Sends the words to Home, queued so the turn waits for its own reply; tests replace it.
-    var submit: (ChatSession, String) -> Void = { session, text in
-        session.submitRemote(text, mode: .queue, autoForkEligible: false, fromUser: true)
+    private var customSubmit: ((ChatSession, String) -> Void)?
+    var submit: (ChatSession, String) -> Void {
+        get {
+            customSubmit ?? { session, text in
+                session.submitRemote(text, mode: .queue, autoForkEligible: false, fromUser: true)
+            }
+        }
+        set { customSubmit = newValue }
     }
+    /// Optional location-aware submit hook for tests that verify client location propagation.
+    var submitWithClient: ((ChatSession, String, RemoteClientMessage?) -> Void)?
     var now: () -> Date = Date.init
     private(set) var turns: [UUID: VoiceTurn] = [:]
 
@@ -161,7 +169,7 @@ final class VoiceTurns {
         }
     }
 
-    func start(_ text: String) throws -> VoiceTurn {
+    func start(_ text: String, client: RemoteClientMessage? = nil) throws -> VoiceTurn {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { throw StartError.empty }
         guard let session = home() else { throw StartError.homeOff }
@@ -171,7 +179,13 @@ final class VoiceTurns {
                              baseline: session.messages.count)
         turns[turn.id] = turn
         // Queued, never routed into the running task: the watch waits for this message's own reply.
-        submit(session, prompt)
+        if let submitWithClient {
+            submitWithClient(session, prompt, client)
+        } else if let customSubmit {
+            customSubmit(session, prompt)
+        } else {
+            session.submitRemote(prompt, mode: .queue, autoForkEligible: false, client: client, fromUser: true)
+        }
         return refresh(turn.id) ?? turn
     }
 

@@ -4,9 +4,11 @@ import Foundation
 /// Where a paired client is, sent with one message while its "Share location" setting is on.
 /// Coarse (about 1 km) unless the client chose precise. Kept in memory only and attached to
 /// that message's backend prompt: never shown in the chat, journaled, logged or written to memory.
-struct RemoteClientLocation: Equatable {
+struct RemoteClientLocation: Equatable, Sendable {
     /// A fix older than this isn't used; the reply falls back to the Mac's location.
     static let maximumAge: TimeInterval = 15 * 60
+    /// HTTP header carrying base64-encoded JSON location on binary uploads (e.g. Watch audio turns).
+    static let headerName = "x-cantrip-location"
 
     var label: String?
     let latitude: Double
@@ -15,10 +17,31 @@ struct RemoteClientLocation: Equatable {
     let precise: Bool
     let timeZone: TimeZone?
     let device: String?
+    let battery: Int?
+
+    init(
+        label: String?,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Double?,
+        precise: Bool,
+        timeZone: TimeZone?,
+        device: String?,
+        battery: Int? = nil
+    ) {
+        self.label = label
+        self.latitude = latitude
+        self.longitude = longitude
+        self.accuracyMeters = accuracyMeters
+        self.precise = precise
+        self.timeZone = timeZone
+        self.device = device
+        self.battery = battery
+    }
 
     struct Invalid: Error, LocalizedError {
         var errorDescription: String? {
-            "location must be {latitude, longitude} with optional label, accuracy, precise, timeZone, age and device."
+            "location must be {latitude, longitude} with optional label, accuracy, precise, timeZone, age, device and battery."
         }
     }
 
@@ -26,7 +49,7 @@ struct RemoteClientLocation: Equatable {
     /// than 15 minutes. Coordinates are rounded to 0.01° (about 1 km) unless `precise` is true.
     static func parse(_ value: Any?) throws -> RemoteClientLocation? {
         guard let value, !(value is NSNull) else { return nil }
-        let allowed: Set<String> = ["label", "latitude", "longitude", "accuracy", "precise", "timeZone", "age", "device"]
+        let allowed: Set<String> = ["label", "latitude", "longitude", "accuracy", "precise", "timeZone", "age", "device", "battery"]
         guard let object = value as? [String: Any], Set(object.keys).isSubset(of: allowed),
               let latitude = (object["latitude"] as? NSNumber)?.doubleValue,
               let longitude = (object["longitude"] as? NSNumber)?.doubleValue,
@@ -41,6 +64,15 @@ struct RemoteClientLocation: Equatable {
         let accuracy = try optional("accuracy", as: NSNumber.self)?.doubleValue
         let age = try optional("age", as: NSNumber.self)?.doubleValue ?? 0
         guard accuracy.map({ $0.isFinite && $0 >= 0 }) ?? true, age.isFinite, age >= 0 else { throw Invalid() }
+        let battery: Int?
+        if let rawBattery = object["battery"], !(rawBattery is NSNull) {
+            guard !(rawBattery is Bool), let number = rawBattery as? NSNumber else { throw Invalid() }
+            let val = number.doubleValue
+            guard val.isFinite, val.rounded() == val, (0...100).contains(val) else { throw Invalid() }
+            battery = Int(val)
+        } else {
+            battery = nil
+        }
         guard age <= maximumAge else { return nil }
         let zone = try optional("timeZone", as: String.self).flatMap { $0.count <= 64 ? TimeZone(identifier: $0) : nil }
         let round = { (value: Double) in precise ? (value * 100_000).rounded() / 100_000 : (value * 100).rounded() / 100 }
@@ -49,8 +81,26 @@ struct RemoteClientLocation: Equatable {
             latitude: round(latitude), longitude: round(longitude),
             accuracyMeters: precise ? accuracy : max(accuracy ?? 1_000, 1_000),
             precise: precise, timeZone: zone,
-            device: try optional("device", as: String.self).flatMap(cleanDevice)
+            device: try optional("device", as: String.self).flatMap(cleanDevice),
+            battery: battery
         )
+    }
+
+    /// Parses a base64 (or base64url) encoded JSON object from the `X-Cantrip-Location` header.
+    static func parseHeader(_ raw: String?) throws -> RemoteClientLocation? {
+        guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+            return nil
+        }
+        guard trimmed.count <= 2_048 else { throw Invalid() }
+        let standard = trimmed
+            .replacingOccurrences(of: "-", with: "+")
+            .replacingOccurrences(of: "_", with: "/")
+        let padded = standard + String(repeating: "=", count: (4 - standard.count % 4) % 4)
+        guard let data = Data(base64Encoded: padded),
+              let object = try? JSONSerialization.jsonObject(with: data) else {
+            throw Invalid()
+        }
+        return try parse(object)
     }
 
     /// Letters, digits, spaces and a few separators, at most 80 characters: a place name can't
@@ -66,7 +116,7 @@ struct RemoteClientLocation: Equatable {
     }
 
     private static func cleanDevice(_ raw: String) -> String? {
-        ["iPhone", "iPhone Duo", "iPad", "Mac", "Windows PC", "browser"].first { $0 == raw }
+        ["iPhone", "iPhone Duo", "iPad", "Apple Watch", "Mac", "Windows PC", "browser"].first { $0 == raw }
     }
 
     var coordinates: String {
@@ -119,7 +169,7 @@ final class RemoteClientPlaceNames {
 
 /// A message from a paired client: the location it carried, or nil when the device shares none
 /// (the model then uses the Mac's location and says so).
-struct RemoteClientMessage: Equatable {
+struct RemoteClientMessage: Equatable, Sendable {
     let location: RemoteClientLocation?
 }
 
