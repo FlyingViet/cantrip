@@ -67,6 +67,11 @@ final class WatchDuplexController: ObservableObject {
     @Published private(set) var routeDegraded: Bool = false
     @Published private(set) var bargeInCount: Int = 0
 
+    /// Live Watch Surface push callbacks from `/api/v1/voice/duplex`.
+    var onSurfaceUpsert: ((WatchSurface) -> Void)?
+    var onSurfaceState: ((String, String, String?) -> Void)?
+    var onSurfaceRemove: ((String, String?) -> Void)?
+
     /// Injectable seams for unit tests.
     var statusFetcher: (() async throws -> CantripDuplexVoiceStatus)?
     var requestBuilder: (() async throws -> URLRequest)?
@@ -408,6 +413,14 @@ final class WatchDuplexController: ObservableObject {
             if activeDelegation?.callID == callID { activeDelegation = nil }
             let text = ok ? (spoken.isEmpty ? summary : spoken) : (error ?? spoken)
             if !text.isEmpty { assistantTranscript = CantripWatchText.plain(text) }
+        case .watchSurface(let json):
+            if let surface = WatchSurface.decode(from: json) {
+                onSurfaceUpsert?(surface)
+            }
+        case .watchSurfaceState(let surfaceID, let status, let detail):
+            onSurfaceState?(surfaceID, status, detail)
+        case .watchSurfaceRemove(let surfaceID, let reason):
+            onSurfaceRemove?(surfaceID, reason)
         case .sessionError(_, let message, let recoverable, let fallback):
             if !recoverable || fallback {
                 activateFallback(message)

@@ -873,13 +873,32 @@ final class RemoteControlServer {
         }
     }
 
+    /// Explicit least-privilege route allowlist for the opt-in `:8799` voice-only listener
+    /// behind Tailscale Funnel `:10000`. Only Watch voice, duplex, surface, and approval endpoints
+    /// are reachable there (all requiring P-256 `cantrip-device-v1` signatures); general host admin
+    /// routes and config mutation endpoints always return 404.
+    static func isAllowedVoiceOnlyPath(_ path: String) -> Bool {
+        guard path.hasPrefix("/api/v1/voice/") else { return false }
+        let parts = path.split(separator: "/").dropFirst(3).map(String.init)
+        switch (parts.count, parts.first) {
+        case (1, "config"), (1, "turns"), (2, "turns"),
+             (1, "duplex"),
+             (1, "surfaces"), (2, "inputs"):
+            return true
+        case (2, "duplex") where parts[1] == "status":
+            return true
+        case (3, "surfaces") where parts[2] == "action":
+            return true
+        default:
+            return false
+        }
+    }
+
     @MainActor
     private func route(_ request: HTTPRequest, json: [String: Any]?, on connection: RemoteRequestConnection,
                        voiceOnly: Bool = false) {
         if voiceOnly {
-            guard request.path.hasPrefix("/api/v1/voice/"),
-                  request.path != "/api/v1/voice/vocabulary",
-                  request.path != "/api/v1/voice/duplex/config" else {
+            guard Self.isAllowedVoiceOnlyPath(request.path) else {
                 sendError(404, "not found", on: connection)
                 return
             }
@@ -3842,12 +3861,85 @@ final class RemoteControlServer {
             guard let self, AppSettings.shared.cantripHomeEnabled else { return nil }
             return self.manager?.managedSession(id: ChatSession.cantripHomeID)
         }
+        turns.extraPendingInputs = { [weak self] in
+            self?.collectWatchInputs() ?? []
+        }
         voiceTurnsStore = turns
         return turns
     }
 
-    /// `/api/v1/voice/config`, `/api/v1/voice/turns`, `/api/v1/voice/turns/<id>`, and
-    /// `/api/v1/voice/duplex[/{status,config}]` (full-duplex local Studio voice relay).
+    /// Collects all currently pending non-secret input requests across active non-private sessions
+    /// (Home, Familiar, project/child tabs, and live Home background runs).
+    @MainActor
+    private func collectWatchInputs() -> [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] {
+        var collected: [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = []
+        var seen: Set<UUID> = []
+        func add(session: ChatSession, titleOverride: String? = nil) {
+            guard !session.isPrivate, !session.isLocalPrivate else { return }
+            let title = titleOverride ?? session.title
+            for input in session.pendingInputs where input.kind != .secret && seen.insert(input.id).inserted {
+                collected.append((session.id, title, input))
+            }
+        }
+        if let home = voiceTurns.home() {
+            add(session: home)
+        }
+        for session in manager?.sessions ?? [] {
+            add(session: session)
+        }
+        if AppSettings.shared.cantripHomeEnabled {
+            for entry in CantripHomeStore.shared.runner.runsNeedingInput {
+                add(session: entry.session, titleOverride: entry.run.label)
+            }
+        }
+        return collected
+    }
+
+    /// Finds the active non-private session owning `requestID` and delivers `answer`. Refuses `.secret`
+    /// requests so passwords never transit Watch voice endpoints.
+    @MainActor
+    private func respondToWatchInput(requestID: UUID, answer: InputRequestAnswer) throws -> String {
+        var candidates: [ChatSession] = []
+        if let home = voiceTurns.home() { candidates.append(home) }
+        candidates.append(contentsOf: manager?.sessions ?? [])
+        if AppSettings.shared.cantripHomeEnabled {
+            candidates.append(contentsOf: CantripHomeStore.shared.runner.runsNeedingInput.map(\.session))
+        }
+        var seenSessions: Set<UUID> = []
+        for session in candidates where seenSessions.insert(session.id).inserted {
+            guard !session.isPrivate, !session.isLocalPrivate else { continue }
+            guard let match = session.pendingInputs.first(where: { $0.id == requestID }) else { continue }
+            if match.kind == .secret {
+                throw WatchSurfaceActionError.forbidden("Secret prompts must be answered on your Mac or iPhone.")
+            }
+            do {
+                try session.respondToInput(id: requestID, answer: answer)
+                switch answer.decision {
+                case .approve: return "approved"
+                case .deny: return "denied"
+                case .submit: return "submitted"
+                case .cancel: return "cancelled"
+                }
+            } catch let error as InputRequestError {
+                if error == .unavailable {
+                    WatchSurfaceStore.shared.markInputResolved(requestID: requestID, status: "expired", detail: error.localizedDescription)
+                    throw WatchSurfaceActionError.conflict(error.localizedDescription)
+                }
+                throw WatchSurfaceActionError.badRequest(error.localizedDescription)
+            }
+        }
+        if let existing = WatchSurfaceStore.shared.surface(id: WatchSurfaceBuilder.inputSurfaceID(for: requestID)) {
+            if existing.status != "active" {
+                throw WatchSurfaceActionError.conflict("This request was already \(existing.status).")
+            }
+            WatchSurfaceStore.shared.markInputResolved(requestID: requestID, status: "expired", detail: "Request expired or already resolved.")
+        }
+        throw WatchSurfaceActionError.conflict(InputRequestError.unavailable.localizedDescription)
+    }
+
+    /// `/api/v1/voice/config`, `/api/v1/voice/turns`, `/api/v1/voice/turns/<id>`,
+    /// `/api/v1/voice/duplex[/{status,config}]`, `/api/v1/voice/surfaces`,
+    /// `/api/v1/voice/surfaces/<id>/action`, and `/api/v1/voice/inputs/<id>`.
     /// Auth (pairing token or Watch P-256 `cantrip-device-v1` signature) has already been verified
     /// by `route(_:json:on:voiceOnly:)` before reaching this handler.
     @MainActor
@@ -3860,6 +3952,7 @@ final class RemoteControlServer {
                 self.sendJSON([
                     "home": ["available": self.voiceTurns.home() != nil],
                     "internet": self.internetVoiceURL ?? NSNull(),
+                    "surfaces": ["version": WatchSurface.currentVersion],
                     "duplex": [
                         "enabled": duplex.enabled,
                         "configured": duplex.configured,
@@ -3881,6 +3974,9 @@ final class RemoteControlServer {
                 guard let self, AppSettings.shared.cantripHomeEnabled else { return nil }
                 let targetID = kind == "familiar" ? ChatSession.familiarID : ChatSession.cantripHomeID
                 return self.manager?.managedSession(id: targetID)
+            }
+            DuplexVoiceGateway.shared.pendingInputsProvider = { [weak self] in
+                self?.collectWatchInputs() ?? []
             }
             do {
                 _ = try DuplexVoiceGateway.shared.upgrade(request: request, connection: connection)
@@ -3920,6 +4016,81 @@ final class RemoteControlServer {
                     self.sendError(400, error.localizedDescription, on: connection)
                 }
             }
+        case ("GET", 1, "surfaces"):
+            let liveInputs = collectWatchInputs()
+            let surfaces = WatchSurfaceStore.shared.snapshot(liveInputs: liveInputs)
+            sendJSON([
+                "version": WatchSurface.currentVersion,
+                "pendingInputCount": liveInputs.count,
+                "surfaces": surfaces.map(\.jsonObject),
+            ], on: connection)
+        case ("POST", 3, "surfaces") where parts[2] == "action":
+            let surfaceID = parts[1]
+            guard request.body.count <= 4_096, let body = request.json,
+                  let actionID = (body["actionId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !actionID.isEmpty else {
+                sendError(400, "Send a JSON object with `actionId`.", on: connection)
+                return
+            }
+            let stateKey = (body["stateKey"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = WatchStateValue.fromAny(body["value"])
+            // Ensure live inputs are hydrated in WatchSurfaceStore before invoking an approval/choice action.
+            _ = WatchSurfaceStore.shared.snapshot(liveInputs: collectWatchInputs())
+            do {
+                let result = try WatchSurfaceStore.shared.invokeAction(
+                    surfaceID: surfaceID,
+                    actionID: actionID,
+                    stateKey: stateKey,
+                    value: value,
+                    respondInput: { [weak self] reqID, answer in
+                        guard let self else { throw WatchSurfaceActionError.conflict("Host unavailable.") }
+                        return try self.respondToWatchInput(requestID: reqID, answer: answer)
+                    },
+                    startTurn: { [weak self] prompt in
+                        guard let self else { throw VoiceTurns.StartError.homeOff }
+                        return try self.voiceTurns.start(prompt)
+                    }
+                )
+                var response: [String: Any] = [
+                    "ok": true,
+                    "status": result.status,
+                ]
+                if let surface = result.surface { response["surface"] = surface.jsonObject }
+                if let turn = result.turn { response["turn"] = turn.json }
+                if let message = result.message { response["message"] = message }
+                sendJSON(response, on: connection)
+            } catch let error as WatchSurfaceActionError {
+                sendError(error.statusCode, error.localizedDescription, on: connection)
+            } catch VoiceTurns.StartError.homeOff {
+                sendError(503, VoiceTurns.StartError.homeOff.localizedDescription, on: connection)
+            } catch {
+                sendError(400, error.localizedDescription, on: connection)
+            }
+        case ("POST", 2, "inputs"):
+            guard let requestID = UUID(uuidString: parts[1]) else {
+                sendError(404, "input request not found", on: connection)
+                return
+            }
+            guard request.body.count <= 4_096, let body = request.json,
+                  Set(body.keys).isSubset(of: ["decision", "text"]),
+                  body["decision"] is String,
+                  body["text"] == nil || body["text"] is String else {
+                sendError(400, "Send `decision` (`approve`, `deny`, `submit`, or `cancel`) and optional `text`.", on: connection)
+                return
+            }
+            do {
+                let answer = try JSONDecoder().decode(InputRequestAnswer.self, from: request.body)
+                let status = try respondToWatchInput(requestID: requestID, answer: answer)
+                sendJSON([
+                    "accepted": true,
+                    "requestId": requestID.uuidString,
+                    "status": status,
+                ], on: connection)
+            } catch let error as WatchSurfaceActionError {
+                sendError(error.statusCode, error.localizedDescription, on: connection)
+            } catch {
+                sendError(400, "Invalid input response.", on: connection)
+            }
         case ("POST", 1, "turns"):
             startVoiceTurn(request, on: connection)
         case ("GET", 2, "turns"):
@@ -3936,7 +4107,8 @@ final class RemoteControlServer {
                 }
                 self.sendJSON(["turn": turn.json], on: connection)
             }
-        case (_, 1, "config"), (_, 1, "turns"), (_, 2, "turns"), (_, 1, "duplex"), (_, 2, "duplex"):
+        case (_, 1, "config"), (_, 1, "turns"), (_, 2, "turns"), (_, 1, "duplex"), (_, 2, "duplex"),
+             (_, 1, "surfaces"), (_, 3, "surfaces") where parts[2] == "action", (_, 2, "inputs"):
             sendError(405, "method not allowed", on: connection)
         default:
             sendError(404, "not found", on: connection)

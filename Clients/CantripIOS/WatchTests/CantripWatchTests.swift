@@ -608,4 +608,198 @@ final class WatchDuplexVoiceTests: XCTestCase {
         controller.handleIncomingAudio(silent)
         XCTAssertEqual(controller.assistantState, .listening)
     }
+
+    @MainActor
+    func testWatchDuplexControllerDispatchesSurfaceEvents() {
+        let controller = WatchDuplexController()
+        controller.skipAudioEngineForTests = true
+
+        var receivedSurface: WatchSurface?
+        var receivedState: (String, String, String?)?
+        var removedID: String?
+        controller.onSurfaceUpsert = { receivedSurface = $0 }
+        controller.onSurfaceState = { receivedState = ($0, $1, $2) }
+        controller.onSurfaceRemove = { id, _ in removedID = id }
+
+        let surfaceJSON = #"{"type":"watch.surface","surface":{"version":1,"id":"input-123","kind":"approval","title":"Approve push","priority":100,"status":"active","blocks":[{"type":"approval","requestId":"123","detail":"git push origin main"}]}}"#
+        let parsedUpsert = DuplexVoiceControlEvent.parse(surfaceJSON)
+        XCTAssertNotNil(parsedUpsert)
+        if let parsedUpsert { controller.handleControlEvent(parsedUpsert) }
+        XCTAssertEqual(receivedSurface?.id, "input-123")
+        XCTAssertEqual(receivedSurface?.kind, "approval")
+
+        let stateJSON = #"{"type":"watch.surface.state","surfaceId":"input-123","status":"approved","detail":"Approved on Watch"}"#
+        if let parsedState = DuplexVoiceControlEvent.parse(stateJSON) {
+            controller.handleControlEvent(parsedState)
+        }
+        XCTAssertEqual(receivedState?.0, "input-123")
+        XCTAssertEqual(receivedState?.1, "approved")
+
+        let removeJSON = #"{"type":"watch.surface.remove","surfaceId":"input-123","reason":"dismissed"}"#
+        if let parsedRemove = DuplexVoiceControlEvent.parse(removeJSON) {
+            controller.handleControlEvent(parsedRemove)
+        }
+        XCTAssertEqual(removedID, "input-123")
+    }
+}
+
+final class WatchSurfaceAndMascotTests: XCTestCase {
+    private let key = P256.Signing.PrivateKey()
+    private let deviceID = "6F1C2A4E-0000-4000-8000-000000000001"
+
+    override func setUp() {
+        WatchSettings.lastRoute = nil
+    }
+
+    override func tearDown() {
+        WatchSettings.lastRoute = nil
+    }
+
+    func testMascotMoodPrioritizesApprovalsAndReflectsPhases() {
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .ready, hasPendingApproval: false, isCelebrating: false), .idle)
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .listening, hasPendingApproval: false, isCelebrating: false), .listening)
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .thinking, hasPendingApproval: false, isCelebrating: false), .thinking)
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .speaking, hasPendingApproval: false, isCelebrating: false), .speaking)
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .failed("Oops"), hasPendingApproval: false, isCelebrating: false), .error)
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .ready, hasPendingApproval: false, isCelebrating: true), .celebrating)
+        // Pending approval takes top priority so Pip visibly alerts the user.
+        XCTAssertEqual(WatchMascotMood.resolve(phase: .listening, hasPendingApproval: true, isCelebrating: false), .waitingForApproval)
+    }
+
+    func testWatchSurfaceDecodesAllBlocksAndSurvivesUnknownFutureBlock() throws {
+        let json = Data("""
+        {
+          "version": 1,
+          "id": "home-space",
+          "kind": "space",
+          "title": "Smart Home",
+          "symbol": "house.fill",
+          "priority": 60,
+          "status": "active",
+          "state": {"lamp": true, "temp": 71},
+          "blocks": [
+            {"type": "stat", "stats": [{"label": "Indoor", "value": "71°F"}]},
+            {"type": "toggle", "label": "Lamp", "stateKey": "lamp", "isOn": true, "actionId": "toggle-lamp"},
+            {"type": "stepper", "label": "Thermostat", "stateKey": "temp", "numericValue": 71, "minValue": 60, "maxValue": 80, "step": 1, "unit": "°F", "actionId": "step-temp"},
+            {"type": "checklist", "title": "Routine", "checklistItems": [{"id": "c1", "stateKey": "door", "label": "Lock door", "checked": false}]},
+            {"type": "progress", "label": "Battery", "fraction": 0.85, "style": "circular", "valueText": "85%"},
+            {"type": "futureWidgetV2", "title": "Graceful fallback text"}
+          ]
+        }
+        """.utf8)
+        let surface = try JSONDecoder().decode(WatchSurface.self, from: json)
+        XCTAssertEqual(surface.id, "home-space")
+        XCTAssertEqual(surface.blocks.count, 6)
+        XCTAssertEqual(surface.boolState(for: "lamp", fallback: false), true)
+        XCTAssertEqual(surface.numberState(for: "temp", fallback: 65), 71)
+        XCTAssertEqual(surface.blocks.last?.type, "futureWidgetV2")
+    }
+
+    func testSignedInputAndSurfaceActionEndpoints() async throws {
+        let mac = StubMac { request, body in
+            let path = request.url?.path ?? ""
+            if request.httpMethod == "GET", path == "/api/v1/voice/surfaces" {
+                let payload = #"{"version":1,"pendingInputCount":1,"surfaces":[{"version":1,"id":"input-ABC","kind":"approval","title":"Run deploy","priority":100,"status":"active","blocks":[{"type":"approval","requestId":"ABC","detail":"make deploy"}]}]}"#
+                return (200, Data(payload.utf8))
+            }
+            if request.httpMethod == "POST", path == "/api/v1/voice/inputs/ABC" {
+                let obj = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                XCTAssertEqual(obj?["decision"] as? String, "approve")
+                return (200, Data(#"{"accepted":true,"requestId":"ABC","status":"approved"}"#.utf8))
+            }
+            if request.httpMethod == "POST", path == "/api/v1/voice/surfaces/home-space/action" {
+                let obj = try JSONSerialization.jsonObject(with: body) as? [String: Any]
+                XCTAssertEqual(obj?["actionId"] as? String, "toggle-lamp")
+                XCTAssertEqual(obj?["value"] as? Bool, true)
+                return (200, Data(#"{"ok":true,"status":"updated","message":"Lamp on"}"#.utf8))
+            }
+            return (404, Data())
+        }
+
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: URL(string: "https://mac.example.test:10000"),
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { try mac.answer($0) }
+        )
+
+        let fetched = try await client.fetchSurfaces()
+        XCTAssertEqual(fetched.pendingInputCount, 1)
+        XCTAssertEqual(fetched.surfaces.first?.id, "input-ABC")
+
+        let approved = try await client.respondToInput(requestID: "ABC", decision: "approve")
+        XCTAssertTrue(approved.accepted)
+        XCTAssertEqual(approved.status, "approved")
+
+        let action = try await client.invokeSurfaceAction(
+            surfaceID: "home-space", actionID: "toggle-lamp", stateKey: "lamp", value: .bool(true)
+        )
+        XCTAssertTrue(action.ok)
+        XCTAssertEqual(action.message, "Lamp on")
+
+        // Every request must carry valid P-256 device signature headers and never a Bearer token.
+        for (request, _) in mac.requests {
+            XCTAssertEqual(request.value(forHTTPHeaderField: "X-Cantrip-Device"), deviceID)
+            XCTAssertNotNil(request.value(forHTTPHeaderField: "X-Cantrip-Signature"))
+            XCTAssertNil(request.value(forHTTPHeaderField: "Authorization"))
+        }
+    }
+
+    @MainActor
+    func testVoiceModelApprovalLocksAfterConflictAndRollsBackFailedToggle() async throws {
+        let mac = StubMac { request, _ in
+            if request.url?.path == "/api/v1/voice/inputs/REQ-1" {
+                return (409, Data(#"{"error":"Already answered on iPhone."}"#.utf8))
+            }
+            if request.url?.path == "/api/v1/voice/surfaces/space-1/action" {
+                return (500, Data(#"{"error":"Device offline"}"#.utf8))
+            }
+            return (200, Data(#"{"version":1,"pendingInputCount":0,"surfaces":[]}"#.utf8))
+        }
+        let client = CantripWatchClient(
+            configuration: CantripWatchConfiguration(
+                deviceID: deviceID,
+                tailnet: try XCTUnwrap(URL(string: "https://mac.example.test")),
+                internet: nil,
+                serverName: "Mac"
+            ),
+            signer: SoftwareDeviceSigner(key: key),
+            transport: { try mac.answer($0) }
+        )
+
+        let model = WatchVoiceModel()
+        model.setClientForTests(client)
+
+        var approvalBlock = WatchSurface.Block(type: "approval")
+        approvalBlock.requestId = "REQ-1"
+        let approvalSurface = WatchSurface(
+            id: "input-REQ-1", kind: "approval", title: "Approve?", priority: 100, status: "active", blocks: [approvalBlock]
+        )
+        model.upsertSurface(approvalSurface)
+        XCTAssertEqual(model.mascotMood, .waitingForApproval)
+
+        model.approveInput(requestID: "REQ-1")
+        try await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(model.surfaces.first?.status, "expired")
+        XCTAssertFalse(model.hasPendingApproval)
+
+        var toggleBlock = WatchSurface.Block(type: "toggle")
+        toggleBlock.stateKey = "lamp"
+        toggleBlock.isOn = false
+        toggleBlock.actionId = "toggle-lamp"
+        let spaceSurface = WatchSurface(
+            id: "space-1", kind: "space", title: "Lights", priority: 50, status: "active",
+            blocks: [toggleBlock], state: ["lamp": .bool(false)]
+        )
+        model.upsertSurface(spaceSurface)
+        model.toggleControl(surfaceID: "space-1", actionID: "toggle-lamp", stateKey: "lamp", isOn: true)
+        try await Task.sleep(nanoseconds: 150_000_000)
+        // Failed server call rolls the toggle back to false.
+        let updated = model.surfaces.first(where: { $0.id == "space-1" })
+        XCTAssertEqual(updated?.boolState(for: "lamp", fallback: true), false)
+    }
 }

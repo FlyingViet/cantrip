@@ -127,13 +127,16 @@ enum CantripHomeProtocol {
         if visible.range(of: "card", options: .caseInsensitive) != nil {
             _ = ModelCards.extract(from: &visible)
         }
+        if visible.range(of: "watch", options: .caseInsensitive) != nil {
+            _ = WatchSurfaceBlock.extract(from: &visible)
+        }
         return streaming ? trimmingPendingFence(trimmingOpenCardBlock(visible)) : visible
     }
 
-    /// While streaming, a `places` or `weather` block whose closing fence hasn't arrived yet.
+    /// While streaming, a `places`, `weather`, `card` or `cantrip-watch` block whose closing fence hasn't arrived yet.
     private static func trimmingOpenCardBlock(_ text: String) -> String {
         guard let regex = try? NSRegularExpression(
-            pattern: #"(?:^|\n)[ \t]*```[ \t]*(?:json[ \t]+)?(?:cantrip-)?(?:places|weather|card)[ \t]*\r?\n"#,
+            pattern: #"(?:^|\n)[ \t]*```[ \t]*(?:json[ \t]+)?(?:cantrip[-_])?(?:places|weather|card|watch(?:[-_]surface)?)[ \t]*\r?\n"#,
             options: [.caseInsensitive]
         ), let open = regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).last,
               let range = Range(open.range, in: text),
@@ -160,7 +163,8 @@ enum CantripHomeProtocol {
         guard "json".hasPrefix(info) || "cantrip".hasPrefix(tag) || tag.hasPrefix("cantrip")
                 || "places".hasPrefix(tag) || tag.hasPrefix("places")
                 || "weather".hasPrefix(tag) || tag.hasPrefix("weather")
-                || "card".hasPrefix(tag) || tag.hasPrefix("card") else {
+                || "card".hasPrefix(tag) || tag.hasPrefix("card")
+                || "watch".hasPrefix(tag) || tag.hasPrefix("watch") else {
             return text
         }
         return String(text[..<start]).replacingOccurrences(

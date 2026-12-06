@@ -11,19 +11,36 @@ import Foundation
 // MARK: - Streaming Sentence & Delegation Tag Parser
 
 /// Parses streamed LLM text deltas into natural spoken sentences for low-latency Kokoro TTS while
-/// stripping `[[DELEGATE: ...]]` directives cleanly so control syntax is never spoken or displayed.
+/// stripping `[[DELEGATE: ...]]`, `[[WATCH_WEATHER: ...]]`, and `[[WATCH_SURFACE: ...]]` directives
+/// cleanly so control syntax is never spoken or displayed.
 struct DuplexVoiceStreamParser: Sendable {
     struct Output: Equatable, Sendable {
         var sentences: [String] = []
         var delegations: [String] = []
+        var watchWeatherPlaces: [String] = []
+        var watchSurfaces: [String] = []
         var visibleTranscript: String = ""
     }
 
-    private static let openMarker = "[[DELEGATE:"
+    private enum TagKind: Equatable {
+        case delegate
+        case watchWeather
+        case watchSurface
+    }
+
+    private static let openMarkers: [(prefix: String, kind: TagKind)] = [
+        ("[[DELEGATE:", .delegate),
+        ("[[WATCH_WEATHER:", .watchWeather),
+        ("[[WATCH_SURFACE:", .watchSurface),
+    ]
     private static let closeMarker = "]]"
 
-    private var insideTag = false
+    private var activeTag: TagKind?
     private var tagBuffer = ""
+    private var jsonBraceDepth = 0
+    private var jsonSawRootBrace = false
+    private var jsonInString = false
+    private var jsonEscaped = false
     private var candidatePrefix = ""
     private var pendingSpeech = ""
     private var visible = ""
@@ -45,11 +62,10 @@ struct DuplexVoiceStreamParser: Sendable {
 
     mutating func finish() -> Output {
         var out = Output()
-        if insideTag {
-            let prompt = tagBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !prompt.isEmpty { out.delegations.append(prompt) }
-            insideTag = false
-            tagBuffer = ""
+        if let tag = activeTag {
+            let payload = tagBuffer.trimmingCharacters(in: .whitespacesAndNewlines)
+            emitTag(tag, payload: payload, into: &out)
+            resetTagState()
         } else if !candidatePrefix.isEmpty {
             appendSpokenText(candidatePrefix)
             candidatePrefix = ""
@@ -59,28 +75,75 @@ struct DuplexVoiceStreamParser: Sendable {
         return out
     }
 
+    private mutating func resetTagState() {
+        activeTag = nil
+        tagBuffer = ""
+        jsonBraceDepth = 0
+        jsonSawRootBrace = false
+        jsonInString = false
+        jsonEscaped = false
+    }
+
+    private mutating func emitTag(_ tag: TagKind, payload: String, into out: inout Output) {
+        switch tag {
+        case .delegate:
+            if !payload.isEmpty { out.delegations.append(payload) }
+        case .watchWeather:
+            // Empty payload means "use current local area"
+            out.watchWeatherPlaces.append(payload)
+        case .watchSurface:
+            if !payload.isEmpty { out.watchSurfaces.append(payload) }
+        }
+    }
+
     private mutating func consumeCharacter(_ ch: Character, into out: inout Output) {
-        if insideTag {
+        if let tag = activeTag {
             tagBuffer.append(ch)
+            if tag == .watchSurface {
+                if jsonInString {
+                    if jsonEscaped {
+                        jsonEscaped = false
+                    } else if ch == "\\" {
+                        jsonEscaped = true
+                    } else if ch == "\"" {
+                        jsonInString = false
+                    }
+                } else {
+                    if ch == "\"" {
+                        jsonInString = true
+                    } else if ch == "{" {
+                        jsonBraceDepth += 1
+                        jsonSawRootBrace = true
+                    } else if ch == "}" {
+                        jsonBraceDepth = max(0, jsonBraceDepth - 1)
+                    }
+                }
+                if !jsonInString, (!jsonSawRootBrace || jsonBraceDepth == 0), tagBuffer.hasSuffix(Self.closeMarker) {
+                    let raw = String(tagBuffer.dropLast(Self.closeMarker.count))
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    emitTag(tag, payload: raw, into: &out)
+                    resetTagState()
+                }
+                return
+            }
             if tagBuffer.hasSuffix(Self.closeMarker) {
-                let rawPrompt = String(tagBuffer.dropLast(Self.closeMarker.count))
+                let raw = String(tagBuffer.dropLast(Self.closeMarker.count))
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-                if !rawPrompt.isEmpty { out.delegations.append(rawPrompt) }
-                tagBuffer = ""
-                insideTag = false
+                emitTag(tag, payload: raw, into: &out)
+                resetTagState()
             }
             return
         }
 
         if !candidatePrefix.isEmpty {
             let combined = candidatePrefix + String(ch)
-            if combined == Self.openMarker {
+            if let exact = Self.openMarkers.first(where: { $0.prefix == combined }) {
                 candidatePrefix = ""
-                insideTag = true
-                tagBuffer = ""
+                resetTagState()
+                activeTag = exact.kind
                 return
             }
-            if Self.openMarker.hasPrefix(combined) {
+            if Self.openMarkers.contains(where: { $0.prefix.hasPrefix(combined) }) {
                 candidatePrefix = combined
                 return
             }
@@ -487,6 +550,7 @@ enum DuplexVoiceConversationContext {
 enum DuplexVoiceBrainEvent: Equatable, Sendable {
     case delta(String)
     case toolActivity(String)
+    case toolResult(name: String, output: String)
     case finished
     case cancelled
     case failed(String)
@@ -825,6 +889,10 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             if let name = obj["name"] as? String {
                 cb(.toolActivity(Self.friendlyToolLabel(name)))
             }
+        case "tool_result":
+            if let name = obj["name"] as? String, let output = obj["output"] as? String, !output.isEmpty {
+                cb(.toolResult(name: name, output: output))
+            }
         case "done":
             activeTurnID = nil
             activeCallback = nil
@@ -896,6 +964,9 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
               3. Deep multi-step research, detailed financial/system breakdowns, or creating/editing interactive Spaces.\(memoryDelegationRule)
             - When delegating, speak ONE brief, natural acknowledgment sentence right away (e.g. "On it, I'm having Copilot look into that now—feel free to keep talking while it works.") and put this directive at the very end of your reply:
               [[DELEGATE: <completely self-contained request explicitly naming the active city, topic, entity, and timeframe from the conversation>]]
+            - Interactive Apple Watch cards (non-spoken tags placed at the very end of your reply; never mention the bracket syntax aloud):
+              * When answering a weather question, append [[WATCH_WEATHER: <City, Region>]] (or [[WATCH_WEATHER:]] for the user's current local area) so Cantrip pushes a verified live Open-Meteo weather card to Apple Watch while you speak.
+              * When a quick glanceable interactive card helps (such as KPI stats from a tool result, a list/schedule, a checklist, smart-home toggles/steppers, quick choices, or a countdown timer), append [[WATCH_SURFACE: {"title":"...","kind":"space","cite":{"tool":"<tool_name>"},"blocks":[...]}]] using only real numbers returned by your tool calls or spoken by the user—never invent figures.
             - Never mention the bracket syntax aloud. Only delegate when the request genuinely needs actions, code, or deep work—handle normal conversation and quick lookups yourself right away.
             """
         ]
@@ -988,6 +1059,11 @@ final class CopilotDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
         turnSawEvent = true;
         const name = String(event.data?.toolName ?? '');
         if (name) emit({ kind: 'tool', turnID, name });
+      } else if (event.type === 'tool.execution_complete') {
+        const name = String(event.data?.toolName ?? '');
+        const rawResult = event.data?.result?.content ?? event.data?.result ?? '';
+        const text = typeof rawResult === 'string' ? rawResult : JSON.stringify(rawResult);
+        if (name && text) emit({ kind: 'tool_result', turnID, name, output: String(text).slice(0, 8192) });
       } else if (event.type === 'session.error') {
         const msg = event.data?.message ?? 'Copilot session error.';
         activeTurnID = null;

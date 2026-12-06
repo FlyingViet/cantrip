@@ -62,15 +62,17 @@ struct CantripVoiceTurn: Decodable, Equatable {
     let spoken: String?
     let error: String?
     let createdAt: String?
+    let surfaces: [WatchSurface]
 
     var isFinished: Bool { status == .done || status == .failed }
 
     private enum CodingKeys: String, CodingKey {
-        case id, status, transcript, reply, spoken, error, createdAt
+        case id, status, transcript, reply, spoken, error, createdAt, surfaces
     }
 
     init(id: String, status: Status, transcript: String? = nil, reply: String? = nil,
-         spoken: String? = nil, error: String? = nil, createdAt: String? = nil) {
+         spoken: String? = nil, error: String? = nil, createdAt: String? = nil,
+         surfaces: [WatchSurface] = []) {
         self.id = id
         self.status = status
         self.transcript = transcript
@@ -78,6 +80,7 @@ struct CantripVoiceTurn: Decodable, Equatable {
         self.spoken = spoken
         self.error = error
         self.createdAt = createdAt
+        self.surfaces = surfaces
     }
 
     init(from decoder: Decoder) throws {
@@ -90,6 +93,7 @@ struct CantripVoiceTurn: Decodable, Equatable {
         spoken = try? container.decodeIfPresent(String.self, forKey: .spoken)
         error = try? container.decodeIfPresent(String.self, forKey: .error)
         createdAt = try? container.decodeIfPresent(String.self, forKey: .createdAt)
+        surfaces = (try? container.decodeIfPresent([WatchSurface].self, forKey: .surfaces)) ?? []
     }
 
     /// What to say aloud: `spoken`, else the reply without markdown.
@@ -246,6 +250,20 @@ enum CantripWatchURL {
         let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
         guard !id.isEmpty, id.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
         return "/api/v1/voice/turns/\(id)?wait=\(min(max(wait, 0), 25))"
+    }
+
+    static func inputTarget(id: String) -> String? {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-")
+        guard !id.isEmpty, id.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return "/api/v1/voice/inputs/\(id)"
+    }
+
+    static func surfaceActionTarget(surfaceID: String) -> String? {
+        let allowed = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")
+        guard !surfaceID.isEmpty, surfaceID.count <= 80,
+              !surfaceID.contains(".."),
+              surfaceID.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
+        return "/api/v1/voice/surfaces/\(surfaceID)/action"
     }
 }
 

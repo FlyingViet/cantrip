@@ -7,6 +7,8 @@ import Foundation
 /// With `audioFile`, that clip is sent instead of a recording; `"autoStart": true` starts a turn at launch;
 /// `"talkIntent": true` runs Talk to Cantrip's `perform()` at launch, as the system does for the intent
 /// (`"talkIntentAfter": seconds` runs it later, with the app already open).
+/// Optional `"surfaces"` (array of `WatchSurface`), `"phase"`, `"transcript"`, `"reply"`, `"duplexLive"`
+/// render deterministic visual states in the Watch simulator for HIG & layout verification.
 struct WatchQA {
     let configuration: CantripWatchConfiguration
     let signer: CantripDeviceSigner
@@ -14,6 +16,11 @@ struct WatchQA {
     let autoStart: Bool
     let talkIntent: Bool
     let talkIntentAfter: Double
+    let surfaces: [WatchSurface]
+    let phase: String?
+    let transcript: String?
+    let reply: String?
+    let duplexLive: Bool
 
     static let current: WatchQA? = parse(ProcessInfo.processInfo.environment["CANTRIP_WATCH_QA"])
 
@@ -28,6 +35,13 @@ struct WatchQA {
               let key = try? P256.Signing.PrivateKey(rawRepresentation: keyData)
         else { return nil }
         let audioPath = (json["audioFile"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+        var decodedSurfaces: [WatchSurface] = []
+        if let rawSurfaces = json["surfaces"],
+           JSONSerialization.isValidJSONObject(rawSurfaces),
+           let sData = try? JSONSerialization.data(withJSONObject: rawSurfaces),
+           let parsed = try? JSONDecoder().decode([WatchSurface].self, from: sData) {
+            decodedSurfaces = parsed
+        }
         return WatchQA(
             configuration: CantripWatchConfiguration(
                 deviceID: deviceID, tailnet: tailnet,
@@ -38,7 +52,12 @@ struct WatchQA {
             audioFile: audioPath.map { URL(fileURLWithPath: $0) },
             autoStart: json["autoStart"] as? Bool ?? false,
             talkIntent: json["talkIntent"] as? Bool ?? false,
-            talkIntentAfter: json["talkIntentAfter"] as? Double ?? 0
+            talkIntentAfter: json["talkIntentAfter"] as? Double ?? 0,
+            surfaces: decodedSurfaces,
+            phase: json["phase"] as? String,
+            transcript: json["transcript"] as? String,
+            reply: json["reply"] as? String,
+            duplexLive: json["duplexLive"] as? Bool ?? false
         )
     }
 

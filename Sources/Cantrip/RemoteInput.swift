@@ -37,6 +37,9 @@ extension ChatSession {
         guard request.isPending else { removeInput(id); return }
         pendingInputs = inputRequests.values.filter(\.isPending).map(\.snapshot).sorted { $0.expiresAt < $1.expiresAt }
         statusText = "Waiting for your input"
+        if !isPrivate {
+            WatchSurfaceStore.shared.publishInput(request.snapshot, sessionID: id, sessionTitle: title)
+        }
         onInputNeeded?(request.snapshot)
         let delay = max(0, request.snapshot.expiresAt - Date().timeIntervalSince1970)
         inputExpiryTasks[id] = Task { [weak self] in
@@ -45,6 +48,7 @@ extension ChatSession {
             catch { Log.write("input: expiry timer failed"); return }
             guard let self, let pending = self.inputRequests[id] else { return }
             pending.cancel()
+            WatchSurfaceStore.shared.markInputResolved(requestID: id, status: "expired", detail: "Request expired.")
             self.removeInput(id)
             self.deliveryStatusForInput("Input request expired. The waiting action was cancelled.")
         }
@@ -53,6 +57,17 @@ extension ChatSession {
     func respondToInput(id: UUID, answer: InputRequestAnswer) throws {
         guard isStreaming, !isLocalPrivate, let request = inputRequests[id] else { throw InputRequestError.unavailable }
         try request.respond(answer)
+        let resolvedStatus: String = switch answer.decision {
+        case .approve: "approved"
+        case .deny: "denied"
+        case .submit: "submitted"
+        case .cancel: "cancelled"
+        }
+        WatchSurfaceStore.shared.markInputResolved(
+            requestID: id,
+            status: resolvedStatus,
+            detail: answer.text
+        )
         if request.snapshot.kind == .question, answer.decision == .submit, let text = answer.text {
             recordInputConversation(request.snapshot, answer: text)
         }
@@ -64,6 +79,10 @@ extension ChatSession {
         inputExpiryTasks.removeValue(forKey: id)?.cancel()
         pendingInputs.removeAll { $0.id == id }
         if inputReplyID == id { inputReplyID = nil }
+        if let existing = WatchSurfaceStore.shared.surface(id: WatchSurfaceBuilder.inputSurfaceID(for: id)),
+           existing.status == "active" {
+            WatchSurfaceStore.shared.markInputResolved(requestID: id, status: "cancelled", detail: "Request closed.")
+        }
         onInputResolved?(id)
         if pendingInputs.isEmpty, isStreaming { statusText = "Continuing..." }
     }

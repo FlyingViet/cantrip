@@ -73,6 +73,9 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
     case delegateRequest(callID: String, prompt: String, ackSpoken: String?)
     case delegateProgress(callID: String, status: String, detail: String)
     case delegateResult(callID: String, ok: Bool, spoken: String, summary: String, error: String?)
+    case watchSurface(json: String)
+    case watchSurfaceState(surfaceID: String, status: String, detail: String?)
+    case watchSurfaceRemove(surfaceID: String, reason: String?)
     case sessionError(code: String, message: String, recoverable: Bool, fallbackToOnDevice: Bool)
     case pong(ts: Int)
     case unknown(type: String)
@@ -120,6 +123,25 @@ enum DuplexVoiceControlEvent: Equatable, Sendable {
                 spoken: obj["spoken"] as? String ?? "",
                 summary: obj["summary"] as? String ?? "",
                 error: obj["error"] as? String
+            )
+        case "watch.surface":
+            if let surfaceObj = obj["surface"],
+               JSONSerialization.isValidJSONObject(surfaceObj),
+               let encoded = try? JSONSerialization.data(withJSONObject: surfaceObj),
+               let raw = String(data: encoded, encoding: .utf8) {
+                return .watchSurface(json: raw)
+            }
+            return .unknown(type: type)
+        case "watch.surface.state":
+            return .watchSurfaceState(
+                surfaceID: obj["surfaceId"] as? String ?? "",
+                status: obj["status"] as? String ?? "",
+                detail: obj["detail"] as? String
+            )
+        case "watch.surface.remove":
+            return .watchSurfaceRemove(
+                surfaceID: obj["surfaceId"] as? String ?? "",
+                reason: obj["reason"] as? String
             )
         case "session.error":
             return .sessionError(

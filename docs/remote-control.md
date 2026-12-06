@@ -1203,8 +1203,26 @@ The second and third lines are the method and the request target exactly as
 sent, query included. Cantrip refuses a removed or unknown watch, a time more
 than 5 minutes from the Mac's, a nonce that watch already used in the last 10
 minutes, and a bad signature, all with `401`. A watch's signature opens only
-`/api/v1/voice/config` and `/api/v1/voice/turns`. Every other endpoint, including
-the watch list and the vocabulary, still needs the pairing token.
+the explicit voice & interactive Watch Surface routes:
+
+- `GET /api/v1/voice/config`
+- `POST /api/v1/voice/turns` and `GET /api/v1/voice/turns/<id>` (responses carry
+  optional `surfaces` for live approvals, verified weather/places/cards, and
+  agent-composed Watch Surfaces)
+- `GET /api/v1/voice/duplex` (WebSocket) and `GET /api/v1/voice/duplex/status`
+  (streams `watch.surface`, `watch.surface.state`, and `watch.surface.remove`
+  events live alongside audio)
+- `GET /api/v1/voice/surfaces` (active and recently resolved Watch Surfaces)
+- `POST /api/v1/voice/inputs/<id>` (approve/deny non-secret approvals or submit
+  `ask_user` choices; `.secret` password prompts return `403`, and already
+  resolved/expired prompts return `409`)
+- `POST /api/v1/voice/surfaces/<id>/action` (invoke host-declared interactive
+  toggles, checklists, steppers, choices, or follow-up action buttons)
+
+Every other endpoint — including `/api/v1/voice/duplex/config`,
+`/api/v1/voice/vocabulary`, `/api/v1/watch/devices`, `/api/v1/policy`, and all
+session/admin routes — remains off-limits to Watch signatures and returns `404`
+on the `:8799` Funnel listener.
 
 **Settings › Remote control › Apple Watch** (shown while Cantrip Home is on) lists
 the watches, with when each was last used and a Remove button. Normally a watch

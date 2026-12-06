@@ -17,20 +17,28 @@ struct WatchRootView: View {
 struct WatchTalkView: View {
     @ObservedObject var model: WatchVoiceModel
 
+    private var hasSurfaces: Bool { !model.surfaces.isEmpty }
+
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                VStack(spacing: 10) {
-                    if model.isDuplexLive {
-                        HStack(spacing: 5) {
-                            Circle().fill(Color.green).frame(width: 6, height: 6)
-                            Text(model.duplexAECActive ? "Live Duplex · AEC" : "Live Duplex")
-                                .font(.caption2.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
+                VStack(spacing: 9) {
+                    if hasSurfaces {
+                        compactMascotHeader
+                    } else {
+                        heroMascotStage
                     }
-                    WatchMicButton(model: model)
-                    WatchStatusText(phase: model.phase)
+
+                    if let feedback = model.surfaceFeedback, !feedback.isEmpty {
+                        Text(feedback)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 4)
+                            .background(Color.cantripAccent.opacity(0.35), in: Capsule())
+                            .transition(.opacity)
+                    }
+
                     if let delegation = model.duplexDelegation, !delegation.isEmpty {
                         HStack(spacing: 6) {
                             ProgressView().controlSize(.mini)
@@ -41,21 +49,60 @@ struct WatchTalkView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.vertical, 5)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
+
                     if model.needsSetupAgain {
                         Button("Set Up Again") { model.setUp() }
                             .disabled(model.isSettingUp)
                     }
+
+                    if hasSurfaces {
+                        VStack(spacing: 10) {
+                            ForEach(model.surfaces) { surface in
+                                WatchSurfaceCardView(
+                                    surface: surface,
+                                    isBusy: model.busySurfaceIDs.contains(surface.id),
+                                    onApprove: { model.approveInput(requestID: $0) },
+                                    onDeny: { model.denyInput(requestID: $0) },
+                                    onSelectChoice: { sID, optID, reqID in
+                                        model.selectChoice(surfaceID: sID, optionID: optID, requestID: reqID)
+                                    },
+                                    onToggle: { sID, actID, key, isOn in
+                                        model.toggleControl(surfaceID: sID, actionID: actID, stateKey: key, isOn: isOn)
+                                    },
+                                    onStep: { sID, actID, key, value in
+                                        model.stepControl(surfaceID: sID, actionID: actID, stateKey: key, value: value)
+                                    },
+                                    onInvokeAction: { sID, actID in
+                                        model.invokeAction(surfaceID: sID, actionID: actID)
+                                    },
+                                    onDismiss: { model.dismissSurface(surfaceID: $0) },
+                                    onVoiceReply: { model.micTapped() }
+                                )
+                                .id("surface-\(surface.id)")
+                            }
+                        }
+                        .id("surfaces-top")
+                    }
+
                     WatchConversation(transcript: model.transcript, reply: model.reply)
                         .id(WatchConversation.scrollID)
                 }
+                .padding(.horizontal, 2)
                 .frame(maxWidth: .infinity)
-                // The bottom bar floats over the bottom; the reply's end can scroll above it.
-                .padding(.bottom, (model.phase == .speaking || model.isDuplexLive) ? 48 : 0)
+                // Keep bottom bar clear of the last card/reply only when floating bar is active.
+                .padding(.bottom, (!hasSurfaces && (model.phase == .speaking || model.isDuplexLive)) ? 44 : 8)
+            }
+            .onChange(of: model.surfaces.first?.id) { _, topID in
+                guard let topID else { return }
+                withAnimation(.easeOut(duration: 0.25)) {
+                    proxy.scrollTo("surface-\(topID)", anchor: .top)
+                }
             }
             .onChange(of: model.reply != nil) { _, hasReply in
-                guard hasReply else { return }
+                guard hasReply, !hasSurfaces else { return }
                 withAnimation { proxy.scrollTo(WatchConversation.scrollID, anchor: .top) }
             }
         }
@@ -69,24 +116,155 @@ struct WatchTalkView: View {
                 }
                 .accessibilityLabel("Settings")
             }
-            ToolbarItem(placement: .bottomBar) {
-                if model.isDuplexLive {
-                    HStack(spacing: 12) {
-                        Button(action: model.toggleDuplexMute) {
-                            Image(systemName: model.duplexMuted ? "mic.slash.fill" : "mic.fill")
-                        }
-                        .accessibilityLabel(model.duplexMuted ? "Unmute" : "Mute")
-                        Button(role: .destructive, action: model.stopDuplex) {
-                            Image(systemName: "phone.down.fill")
-                        }
-                        .accessibilityLabel("End live duplex")
-                    }
-                } else if model.phase == .speaking {
-                    Button(action: model.stopSpeaking) {
-                        Label("Stop Speaking", systemImage: "speaker.slash.fill")
+        }
+    }
+
+    /// Full Muse-style hero mascot when idle or conversing without active cards.
+    private var heroMascotStage: some View {
+        VStack(spacing: 6) {
+            if model.isDuplexLive {
+                duplexPill
+            }
+            Button(action: model.micTapped) {
+                ZStack {
+                    WatchMascotView(mood: model.mascotMood, level: model.level, size: 90)
+                    if model.phase == .sending {
+                        Circle()
+                            .fill(Color.black.opacity(0.45))
+                            .frame(width: 90, height: 90)
+                        ProgressView()
                     }
                 }
             }
+            .buttonStyle(.plain)
+            .disabled(model.phase == .sending)
+            .accessibilityLabel(model.phase == .listening ? "Stop and send" : "Talk to Pip")
+            .accessibilityHint("Starts or interrupts a voice conversation with Cantrip Home.")
+
+            WatchStatusText(phase: model.phase, mood: model.mascotMood)
+
+            if model.isDuplexLive {
+                HStack(spacing: 10) {
+                    Button(action: model.toggleDuplexMute) {
+                        Image(systemName: model.duplexMuted ? "mic.slash.fill" : "mic.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 32)
+                            .background(
+                                model.duplexMuted ? Color.orange : Color.white.opacity(0.16),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.duplexMuted ? "Unmute" : "Mute")
+
+                    Button(role: .destructive, action: model.stopDuplex) {
+                        Image(systemName: "phone.down.fill")
+                            .font(.caption.weight(.bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 36, height: 32)
+                            .background(Color.red.opacity(0.88), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("End live duplex")
+                }
+                .padding(.top, 2)
+            } else if model.phase == .speaking {
+                Button(action: model.stopSpeaking) {
+                    Label("Stop Speaking", systemImage: "speaker.slash.fill")
+                        .font(.caption2.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.mini)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    /// Compact tappable Pip companion header whenever interactive cards are on screen so
+    /// approvals, weather, and interactive micro-spaces get full unobscured screen real estate.
+    private var compactMascotHeader: some View {
+        HStack(spacing: 6) {
+            Button(action: model.micTapped) {
+                WatchMascotView(mood: model.mascotMood, level: model.level, size: 38)
+                    .frame(width: 46, height: 46)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.phase == .sending)
+            .accessibilityLabel(model.phase == .listening ? "Stop and send" : "Talk to Pip")
+
+            VStack(alignment: .leading, spacing: 1) {
+                if model.isDuplexLive {
+                    duplexPill
+                }
+                Text(compactStatusTitle)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(
+                        model.hasPendingApproval ? Color.orange :
+                            (model.phase.isFailure ? Color.orange : Color.primary)
+                    )
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            Spacer(minLength: 2)
+            if model.isDuplexLive {
+                HStack(spacing: 5) {
+                    Button(action: model.toggleDuplexMute) {
+                        Image(systemName: model.duplexMuted ? "mic.slash.fill" : "mic.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(
+                                model.duplexMuted ? Color.orange : Color.white.opacity(0.16),
+                                in: Circle()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(model.duplexMuted ? "Unmute" : "Mute")
+
+                    Button(role: .destructive, action: model.stopDuplex) {
+                        Image(systemName: "phone.down.fill")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(Color.red.opacity(0.85), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("End live duplex")
+                }
+            } else {
+                Button(action: model.micTapped) {
+                    Image(systemName: model.phase == .listening ? "stop.fill" : "mic.fill")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
+                        .frame(width: 30, height: 30)
+                        .background(
+                            model.phase == .listening ? Color.red : Color.cantripAccent,
+                            in: Circle()
+                        )
+                }
+                .buttonStyle(.plain)
+                .disabled(model.phase == .sending)
+                .accessibilityLabel(model.phase == .listening ? "Stop listening" : "Talk")
+            }
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    private var compactStatusTitle: String {
+        if model.hasPendingApproval { return "Needs OK" }
+        return model.phase == .ready ? "Pip Ready" : model.phase.title
+    }
+
+    private var duplexPill: some View {
+        HStack(spacing: 4) {
+            Circle().fill(Color.green).frame(width: 5, height: 5)
+            Text(model.duplexAECActive ? "Live · AEC" : "Live")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.green)
+                .lineLimit(1)
         }
     }
 }
@@ -102,59 +280,26 @@ struct WatchConversation: View {
                 WatchMessageBlock(title: "You", text: transcript)
             }
             if let reply {
-                WatchMessageBlock(title: "Cantrip Home", text: reply)
+                WatchMessageBlock(title: "Pip", text: reply)
             }
         }
-    }
-}
-
-struct WatchMicButton: View {
-    @ObservedObject var model: WatchVoiceModel
-
-    private var isListening: Bool { model.phase == .listening }
-
-    var body: some View {
-        Button(action: model.micTapped) {
-            ZStack {
-                Circle()
-                    .fill(isListening ? Color.red : Color.cantripAccent)
-                if isListening {
-                    Circle()
-                        .stroke(Color.red.opacity(0.5), lineWidth: 4)
-                        .scaleEffect(1 + CGFloat(model.level) * 0.18)
-                        .animation(.easeOut(duration: 0.1), value: model.level)
-                }
-                if model.phase == .sending {
-                    ProgressView()
-                } else {
-                    Image(systemName: isListening ? "stop.fill" : "mic.fill")
-                        .font(.title)
-                        .foregroundStyle(.white)
-                }
-            }
-            .frame(width: 84, height: 84)
-            .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .disabled(model.phase == .sending)
-        .accessibilityLabel(isListening ? "Stop and send" : "Talk to Cantrip")
-        .accessibilityHint(isListening
-            ? "Sends what you said to Cantrip Home."
-            : "Records your request for Cantrip Home on your Mac.")
     }
 }
 
 struct WatchStatusText: View {
     let phase: WatchVoiceModel.Phase
+    var mood: WatchMascotMood = .idle
 
     var body: some View {
-        Text(phase.title)
-            .font(phase.isFailure ? .footnote : .headline)
-            .foregroundStyle(phase.isFailure ? Color.orange : Color.primary)
-            .multilineTextAlignment(.center)
-            .fixedSize(horizontal: false, vertical: true)
-            .accessibilityLabel(phase.isFailure ? "Error: \(phase.title)" : phase.title)
-            .accessibilityAddTraits(.updatesFrequently)
+        VStack(spacing: 2) {
+            Text(phase == .ready ? mood.badgeText : phase.title)
+                .font(phase.isFailure ? .footnote : .headline)
+                .foregroundStyle(phase.isFailure ? Color.orange : Color.primary)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(phase.isFailure ? "Error: \(phase.title)" : phase.title)
+                .accessibilityAddTraits(.updatesFrequently)
+        }
     }
 }
 
@@ -225,6 +370,7 @@ struct WatchSetupView: View {
 struct WatchSettingsView: View {
     @ObservedObject var model: WatchVoiceModel
     @Environment(\.dismiss) private var dismiss
+    @AppStorage(WatchMascotOutfit.storageKey) private var outfitRaw = WatchMascotOutfit.starryPlush.rawValue
 
     var body: some View {
         List {
@@ -233,6 +379,13 @@ struct WatchSettingsView: View {
                     .tint(.cantripAccent)
             } footer: {
                 Text("Replies always show on screen.")
+            }
+            Section("Mascot") {
+                Picker("Outfit", selection: $outfitRaw) {
+                    ForEach(WatchMascotOutfit.allCases) { outfit in
+                        Text(outfit.title).tag(outfit.rawValue)
+                    }
+                }
             }
             if let configuration = model.configuration {
                 Section("Mac") {

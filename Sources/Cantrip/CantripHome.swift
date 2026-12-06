@@ -2399,6 +2399,8 @@ extension ChatSession {
 
         \(CardComposer.richCardGuidance(command: TabInsight.command))
 
+        \(WatchSurfaceGuidance.protocolGuidance)
+
         If the user asks to create or edit a personal tracker or recurring check, end the reply with
         one fenced `cantrip-task` JSON object (same schema as Cantrip Home). To update workspace
         records, end with `cantrip-task-records`. For saved deliverables under
@@ -2488,6 +2490,7 @@ extension ChatSession {
                : cantripHomeBackgroundGuidance + CantripHomeDelegations.shared.instructions)
                 + "\n\n" + PlaceCardResolver.agentGuidance
                 + "\n\n" + CardComposer.richCardGuidance(command: TabInsight.command)
+                + "\n\n" + WatchSurfaceGuidance.protocolGuidance
                 + "\n\n" + HomeViews.protocolGuidance
                 + "\n\n" + HomeSpaces.protocolGuidance
                 + "\n\n" + HomeSuggestions.protocolGuidance

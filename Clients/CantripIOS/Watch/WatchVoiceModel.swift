@@ -59,8 +59,25 @@ final class WatchVoiceModel: ObservableObject {
     @Published private(set) var duplexAECActive = false
     @Published private(set) var duplexMuted = false
     @Published private(set) var duplexDelegation: String?
+    /// Live declarative Watch Surfaces (approvals, ask_user choices, weather, places, cards, micro-spaces).
+    @Published private(set) var surfaces: [WatchSurface] = []
+    @Published private(set) var busySurfaceIDs: Set<String> = []
+    @Published private(set) var surfaceFeedback: String?
+    @Published private(set) var isCelebrating = false
     @Published var speakReplies: Bool {
         didSet { WatchSettings.speakReplies = speakReplies }
+    }
+
+    var hasPendingApproval: Bool {
+        surfaces.contains(where: \.isPendingApprovalOrQuestion)
+    }
+
+    var mascotMood: WatchMascotMood {
+        WatchMascotMood.resolve(
+            phase: phase,
+            hasPendingApproval: hasPendingApproval,
+            isCelebrating: isCelebrating
+        )
     }
 
     /// How long a turn may take before the watch stops waiting.
@@ -71,12 +88,14 @@ final class WatchVoiceModel: ObservableObject {
     private let speaker = WatchSpeaker()
     private var client: CantripWatchClient?
     private var turnTask: Task<Void, Never>?
+    private var surfacePollTask: Task<Void, Never>?
     private var turnGeneration = 0
     /// The turn being answered, picked up again if the app was closed while waiting.
     private var pendingTurn: (turn: CantripVoiceTurn, startedAt: Date)?
     private var lastConfigRefresh: Date?
     private var isActive = false
     private var duplexCancellables: Set<AnyCancellable> = []
+    private var knownApprovalIDs: Set<String> = []
     #if DEBUG
     private var qaStarted = false
     #endif
@@ -86,11 +105,28 @@ final class WatchVoiceModel: ObservableObject {
         speakReplies = WatchSettings.speakReplies
         recorder.onLevel = { [weak self] level in self?.level = level }
         observeDuplex()
+        #if DEBUG
+        applyQAFixturesIfNeeded()
+        #endif
+    }
+
+    func setClientForTests(_ testClient: CantripWatchClient?) {
+        client = testClient
     }
 
     var isSetUp: Bool { configuration != nil }
 
     private func observeDuplex() {
+        duplex.onSurfaceUpsert = { [weak self] surface in
+            self?.upsertSurface(surface, notifyIfNewApproval: true)
+        }
+        duplex.onSurfaceState = { [weak self] surfaceID, status, detail in
+            self?.applySurfaceState(surfaceID: surfaceID, status: status, detail: detail)
+        }
+        duplex.onSurfaceRemove = { [weak self] surfaceID, _ in
+            self?.surfaces.removeAll { $0.id == surfaceID }
+        }
+
         duplex.$mode.sink { [weak self] mode in
             guard let self else { return }
             switch mode {
@@ -311,11 +347,17 @@ final class WatchVoiceModel: ObservableObject {
         }
         let text = CantripWatchText.plain(turn.reply ?? "")
         if !text.isEmpty { reply = text }
+        if !turn.surfaces.isEmpty {
+            for surface in turn.surfaces {
+                upsertSurface(surface, notifyIfNewApproval: true)
+            }
+        }
         if !turn.isFinished, phase == .sending { phase = .thinking }
     }
 
     private func deliver(_ turn: CantripVoiceTurn) {
         play(.notification)
+        triggerCelebration()
         let text = turn.speakableText
         guard speakReplies, !text.isEmpty else {
             phase = .ready
@@ -327,6 +369,298 @@ final class WatchVoiceModel: ObservableObject {
             self.phase = .ready
         }
     }
+
+    // MARK: Interactive Watch Surfaces
+
+    func upsertSurface(_ surface: WatchSurface, notifyIfNewApproval: Bool = false) {
+        if notifyIfNewApproval, surface.isPendingApprovalOrQuestion, knownApprovalIDs.insert(surface.id).inserted {
+            play(.notification)
+        }
+        if let index = surfaces.firstIndex(where: { $0.id == surface.id }) {
+            surfaces[index] = surface
+        } else {
+            surfaces.insert(surface, at: 0)
+        }
+        sortSurfaces()
+    }
+
+    func applySurfaceState(surfaceID: String, status: String, detail: String?) {
+        guard let index = surfaces.firstIndex(where: { $0.id == surfaceID }) else { return }
+        surfaces[index].applyResolvedStatus(status, detail: detail)
+        sortSurfaces()
+    }
+
+    func syncSurfaces() async {
+        guard isSetUp, let client = try? currentClient() else { return }
+        do {
+            let response = try await client.fetchSurfaces()
+            mergeFetchedSurfaces(response.surfaces)
+        } catch CantripWatchError.unauthorized {
+            needsSetupAgain = true
+        } catch {
+            // Silent retry on transient network drops while active.
+        }
+    }
+
+    private func mergeFetchedSurfaces(_ fetched: [WatchSurface]) {
+        guard !fetched.isEmpty else {
+            // If host reports zero active approvals, expire/resolve any stale local active approvals.
+            for idx in surfaces.indices where surfaces[idx].isPendingApprovalOrQuestion {
+                surfaces[idx].applyResolvedStatus("resolved", detail: "Resolved on another device")
+            }
+            sortSurfaces()
+            return
+        }
+        let fetchedIDs = Set(fetched.map(\.id))
+        for idx in surfaces.indices where surfaces[idx].isPendingApprovalOrQuestion && !fetchedIDs.contains(surfaces[idx].id) {
+            surfaces[idx].applyResolvedStatus("resolved", detail: "Resolved on another device")
+        }
+        for surface in fetched {
+            upsertSurface(surface, notifyIfNewApproval: true)
+        }
+    }
+
+    func approveInput(requestID: String) {
+        respondToInput(requestID: requestID, decision: "approve", text: nil)
+    }
+
+    func denyInput(requestID: String) {
+        respondToInput(requestID: requestID, decision: "deny", text: nil)
+    }
+
+    func selectChoice(surfaceID: String, optionID: String, requestID: String?) {
+        guard !busySurfaceIDs.contains(surfaceID) else { return }
+        if let requestID {
+            let label = surfaces
+                .first(where: { $0.id == surfaceID })?
+                .blocks
+                .compactMap(\.options)
+                .flatMap { $0 }
+                .first(where: { $0.id == optionID })?
+                .label
+            guard let label else { return }
+            respondToInput(requestID: requestID, decision: "submit", text: label, surfaceIDOverride: surfaceID)
+            return
+        }
+        invokeAction(surfaceID: surfaceID, actionID: optionID)
+    }
+
+    func toggleControl(surfaceID: String, actionID: String, stateKey: String, isOn: Bool) {
+        guard !busySurfaceIDs.contains(surfaceID),
+              let idx = surfaces.firstIndex(where: { $0.id == surfaceID }) else { return }
+        let previous = surfaces[idx]
+        play(.click)
+        var state = surfaces[idx].state ?? [:]
+        state[stateKey] = .bool(isOn)
+        surfaces[idx].state = state
+        for bIdx in surfaces[idx].blocks.indices {
+            if surfaces[idx].blocks[bIdx].stateKey == stateKey {
+                surfaces[idx].blocks[bIdx].isOn = isOn
+            }
+            if var items = surfaces[idx].blocks[bIdx].checklistItems {
+                for i in items.indices where items[i].stateKey == stateKey {
+                    items[i].checked = isOn
+                }
+                surfaces[idx].blocks[bIdx].checklistItems = items
+            }
+        }
+        busySurfaceIDs.insert(surfaceID)
+        Task {
+            defer { self.busySurfaceIDs.remove(surfaceID) }
+            do {
+                let client = try self.currentClient()
+                let response = try await client.invokeSurfaceAction(
+                    surfaceID: surfaceID, actionID: actionID, stateKey: stateKey, value: .bool(isOn)
+                )
+                if let updated = response.surface { self.upsertSurface(updated) }
+                if let msg = response.message { self.showFeedback(msg) }
+                if let turn = response.turn { self.followActionTurn(turn, client: client) }
+            } catch {
+                self.upsertSurface(previous)
+                self.showFeedback((error as? CantripWatchError)?.errorDescription ?? error.localizedDescription)
+                self.play(.failure)
+            }
+        }
+    }
+
+    func stepControl(surfaceID: String, actionID: String, stateKey: String, value: Double) {
+        guard !busySurfaceIDs.contains(surfaceID),
+              let idx = surfaces.firstIndex(where: { $0.id == surfaceID }) else { return }
+        let previous = surfaces[idx]
+        play(.click)
+        var state = surfaces[idx].state ?? [:]
+        state[stateKey] = .number(value)
+        surfaces[idx].state = state
+        for bIdx in surfaces[idx].blocks.indices where surfaces[idx].blocks[bIdx].stateKey == stateKey {
+            surfaces[idx].blocks[bIdx].numericValue = value
+        }
+        busySurfaceIDs.insert(surfaceID)
+        Task {
+            defer { self.busySurfaceIDs.remove(surfaceID) }
+            do {
+                let client = try self.currentClient()
+                let response = try await client.invokeSurfaceAction(
+                    surfaceID: surfaceID, actionID: actionID, stateKey: stateKey, value: .number(value)
+                )
+                if let updated = response.surface { self.upsertSurface(updated) }
+                if let msg = response.message { self.showFeedback(msg) }
+                if let turn = response.turn { self.followActionTurn(turn, client: client) }
+            } catch {
+                self.upsertSurface(previous)
+                self.showFeedback((error as? CantripWatchError)?.errorDescription ?? error.localizedDescription)
+                self.play(.failure)
+            }
+        }
+    }
+
+    func invokeAction(surfaceID: String, actionID: String) {
+        guard !busySurfaceIDs.contains(surfaceID) else { return }
+        play(.click)
+        busySurfaceIDs.insert(surfaceID)
+        Task {
+            defer { self.busySurfaceIDs.remove(surfaceID) }
+            do {
+                let client = try self.currentClient()
+                let response = try await client.invokeSurfaceAction(surfaceID: surfaceID, actionID: actionID)
+                if response.status == "dismissed" {
+                    self.surfaces.removeAll { $0.id == surfaceID }
+                    return
+                }
+                if let updated = response.surface { self.upsertSurface(updated) }
+                if let msg = response.message { self.showFeedback(msg) }
+                if let turn = response.turn { self.followActionTurn(turn, client: client) }
+            } catch {
+                self.showFeedback((error as? CantripWatchError)?.errorDescription ?? error.localizedDescription)
+                self.play(.failure)
+            }
+        }
+    }
+
+    func dismissSurface(surfaceID: String) {
+        play(.click)
+        surfaces.removeAll { $0.id == surfaceID }
+        Task {
+            guard let client = try? self.currentClient() else { return }
+            _ = try? await client.invokeSurfaceAction(surfaceID: surfaceID, actionID: "dismiss")
+        }
+    }
+
+    private func respondToInput(requestID: String, decision: String, text: String?, surfaceIDOverride: String? = nil) {
+        let surfaceID = surfaceIDOverride ?? "input-\(requestID)"
+        guard !busySurfaceIDs.contains(surfaceID) else { return }
+        if let existing = surfaces.first(where: { $0.id == surfaceID }), !existing.isActive {
+            return
+        }
+        busySurfaceIDs.insert(surfaceID)
+        Task {
+            defer { self.busySurfaceIDs.remove(surfaceID) }
+            do {
+                let client = try self.currentClient()
+                let result = try await client.respondToInput(requestID: requestID, decision: decision, text: text)
+                let resolvedStatus = result.status ?? (decision == "approve" ? "approved" : (decision == "deny" ? "denied" : "submitted"))
+                self.applySurfaceState(surfaceID: surfaceID, status: resolvedStatus, detail: text)
+                if decision == "approve" || decision == "submit" {
+                    self.play(.success)
+                    self.triggerCelebration()
+                } else {
+                    self.play(.directionDown)
+                }
+                self.showFeedback(resolvedStatus.capitalized)
+            } catch CantripWatchError.server(409, let message) {
+                self.applySurfaceState(surfaceID: surfaceID, status: "expired", detail: message ?? "Already resolved")
+                self.showFeedback(message ?? "Already resolved")
+                self.play(.failure)
+            } catch {
+                if (error as? CantripWatchError) == .unauthorized { self.needsSetupAgain = true }
+                self.showFeedback((error as? CantripWatchError)?.errorDescription ?? error.localizedDescription)
+                self.play(.failure)
+            }
+        }
+    }
+
+    private func followActionTurn(_ turn: CantripVoiceTurn, client: CantripWatchClient) {
+        guard !isDuplexLive else { return }
+        startTask { [weak self] generation in
+            guard let self else { return }
+            do {
+                try await self.follow(turn, startedAt: Date(), client: client)
+            } catch is CancellationError {
+            } catch where self.turnGeneration == generation {
+                self.fail(error)
+            } catch {}
+        }
+    }
+
+    private func sortSurfaces() {
+        surfaces.sort { lhs, rhs in
+            let lPending = lhs.isPendingApprovalOrQuestion
+            let rPending = rhs.isPendingApprovalOrQuestion
+            if lPending != rPending { return lPending }
+            if lhs.isActive != rhs.isActive { return lhs.isActive }
+            if lhs.priority != rhs.priority { return lhs.priority > rhs.priority }
+            return (lhs.updatedAt ?? "") > (rhs.updatedAt ?? "")
+        }
+        if surfaces.count > 10 {
+            surfaces = Array(surfaces.prefix(10))
+        }
+    }
+
+    private func triggerCelebration() {
+        isCelebrating = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(1.2))
+            self?.isCelebrating = false
+        }
+    }
+
+    private func showFeedback(_ text: String) {
+        surfaceFeedback = text
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2.8))
+            if self?.surfaceFeedback == text { self?.surfaceFeedback = nil }
+        }
+    }
+
+    private func startSurfacePollingIfNeeded() {
+        surfacePollTask?.cancel()
+        #if DEBUG
+        if WatchQA.current?.surfaces.isEmpty == false { return }
+        #endif
+        guard isSetUp else { return }
+        surfacePollTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.isActive else { return }
+                await self.syncSurfaces()
+                let interval: UInt64 = self.hasPendingApproval ? 2_500_000_000 : 5_000_000_000
+                try? await Task.sleep(nanoseconds: interval)
+            }
+        }
+    }
+
+    #if DEBUG
+    private func applyQAFixturesIfNeeded() {
+        guard let qa = WatchQA.current else { return }
+        if !qa.surfaces.isEmpty {
+            surfaces = qa.surfaces
+            sortSurfaces()
+        }
+        if let t = qa.transcript { transcript = t }
+        if let r = qa.reply { reply = r }
+        if qa.duplexLive {
+            isDuplexLive = true
+            duplexAECActive = true
+        }
+        if let rawPhase = qa.phase {
+            switch rawPhase {
+            case "listening": phase = .listening; level = 0.55
+            case "thinking": phase = .thinking
+            case "speaking": phase = .speaking; level = 0.65
+            case "failed": phase = .failed("Connection lost")
+            default: phase = .ready
+            }
+        }
+    }
+    #endif
 
     private func fail(_ error: Error) {
         let watchError = error as? CantripWatchError
@@ -349,6 +683,8 @@ final class WatchVoiceModel: ObservableObject {
         switch scenePhase {
         case .background:
             isActive = false
+            surfacePollTask?.cancel()
+            surfacePollTask = nil
             // Closing the app stops recording, speech, duplex stream and waiting; a pending turn resumes on return.
             duplex.stop()
             isDuplexLive = false
@@ -363,6 +699,7 @@ final class WatchVoiceModel: ObservableObject {
             configuration = WatchSettings.configuration
             resumePendingTurn()
             refreshConfigIfStale()
+            startSurfacePollingIfNeeded()
             consumeListenRequest()
             #if DEBUG
             if WatchQA.current?.autoStart == true, !qaStarted {
@@ -450,6 +787,8 @@ final class WatchVoiceModel: ObservableObject {
     /// Forgets the Mac on this watch. The Mac keeps the device until it's removed in Cantrip there.
     func forget() {
         duplex.stop()
+        surfacePollTask?.cancel()
+        surfacePollTask = nil
         isDuplexLive = false
         recorder.cancel()
         speaker.stop()
@@ -461,6 +800,9 @@ final class WatchVoiceModel: ObservableObject {
         configuration = WatchSettings.configuration
         transcript = nil
         reply = nil
+        surfaces = []
+        busySurfaceIDs = []
+        knownApprovalIDs = []
         needsSetupAgain = false
         phase = .ready
     }

@@ -418,9 +418,11 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
     private var activeTurnDidDelegate = false
     private var activeTurnParser = DuplexVoiceStreamParser()
     private var activeTurnTTSSeq = 0
+    private var activeTurnToolOutputs: [(name: String, output: String)] = []
     private var activeToolBannerID: String?
     private var delegationPrompts: [String: String] = [:]
     private var pendingAnnouncements: [PendingDelegationAnnouncement] = []
+    private var watchSurfaceSubscriptionID: UUID?
 
     init(
         clientSocket: NWConnection,
@@ -442,6 +444,17 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         Task { @MainActor [weak self] in
             guard let self else { return }
             self.bridge = DuplexHomeDelegationBridge(executor: self.delegationExecutor)
+            let subID = WatchSurfaceStore.shared.subscribe { [weak self] event in
+                self?.forwardWatchSurfaceEvent(event)
+            }
+            self.queue.async { [weak self] in
+                guard let self else { return }
+                if self.closed {
+                    Task { @MainActor in WatchSurfaceStore.shared.unsubscribe(subID) }
+                } else {
+                    self.watchSurfaceSubscriptionID = subID
+                }
+            }
         }
         queue.async { [self] in
             self.clientSocket.stateUpdateHandler = { [weak self] state in
@@ -629,9 +642,16 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     self.seededPriorTurns = seed.priorTurns
                     self.brain = created
                     self.sendClientJSON(readyPayload)
+                    self.pushInitialWatchSurfacesLocked()
                     Log.write("duplex-voice: Dual-Brain Speech I/O active [\(self.id.uuidString.prefix(8))] model=\(created.modelLabel) target=\(kind) seededTurns=\(seed.priorTurns.count) coreMemoryChars=\(seed.coreMemory?.count ?? 0)")
                 }
             }
+            return
+        }
+
+        if type == "session.ready" {
+            sendToClient(WebSocketFrame(opcode: .text, payload: data))
+            pushInitialWatchSurfacesLocked()
             return
         }
 
@@ -763,6 +783,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         brainBusy = false
         activeTurnParser = DuplexVoiceStreamParser()
         activeTurnTTSSeq = 0
+        activeTurnToolOutputs = []
         brain?.abortCurrentTurn()
     }
 
@@ -791,6 +812,7 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         brainBusy = true
         activeTurnParser = DuplexVoiceStreamParser()
         activeTurnTTSSeq = 0
+        activeTurnToolOutputs = []
 
         brain.respond(utterance: contextualized, epoch: epoch) { [weak self] event in
             self?.queue.async {
@@ -862,6 +884,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     "final": false,
                 ])
             }
+        case .toolResult(let name, let output):
+            if activeTurnToolOutputs.count < 16 {
+                activeTurnToolOutputs.append((name: name, output: output))
+            }
         case .delta(let chunk):
             let parsed = activeTurnParser.append(chunk)
             if !parsed.visibleTranscript.isEmpty {
@@ -889,6 +915,16 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     dispatchVoiceDelegationLocked(prompt: prompt)
                 }
             }
+            for place in parsed.watchWeatherPlaces {
+                dispatchWatchWeatherLocked(place: place)
+            }
+            for rawJSON in parsed.watchSurfaces {
+                dispatchWatchSurfaceLocked(
+                    rawJSON: rawJSON,
+                    userPrompt: activeTurnUserUtterance ?? "",
+                    toolOutputs: activeTurnToolOutputs
+                )
+            }
         case .finished:
             let parsed = activeTurnParser.finish()
             var emittedDelegation = false
@@ -899,6 +935,16 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     dispatchVoiceDelegationLocked(prompt: prompt)
                 }
             }
+            for place in parsed.watchWeatherPlaces {
+                dispatchWatchWeatherLocked(place: place)
+            }
+            for rawJSON in parsed.watchSurfaces {
+                dispatchWatchSurfaceLocked(
+                    rawJSON: rawJSON,
+                    userPrompt: activeTurnUserUtterance ?? "",
+                    toolOutputs: activeTurnToolOutputs
+                )
+            }
             var finalSentences = parsed.sentences
             var transcript = parsed.visibleTranscript
             if finalSentences.isEmpty, activeTurnTTSSeq == 0 {
@@ -907,14 +953,6 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                     finalSentences = [ack]
                     if transcript.isEmpty { transcript = ack }
                 }
-            }
-            if !transcript.isEmpty {
-                sendClientJSON([
-                    "type": "transcript.delta",
-                    "role": "assistant",
-                    "text": transcript,
-                    "final": true,
-                ])
             }
             if finalSentences.isEmpty {
                 if activeTurnTTSSeq > 0 {
@@ -946,6 +984,14 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
                         "final": index == finalSentences.count - 1,
                     ])
                 }
+            }
+            if !transcript.isEmpty {
+                sendClientJSON([
+                    "type": "transcript.delta",
+                    "role": "assistant",
+                    "text": transcript,
+                    "final": true,
+                ])
             }
             let didDelegate = activeTurnDidDelegate
             if !activeTurnIsDelegationAnnouncement,
@@ -1073,6 +1119,88 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
         startDelegationAnnouncementLocked(next, epoch: currentEpoch)
     }
 
+    // MARK: - Watch Surface Push & Grounded Resolution
+
+    private func forwardWatchSurfaceEvent(_ event: WatchSurfaceEvent) {
+        queue.async { [weak self] in
+            guard let self, !self.closed else { return }
+            switch event {
+            case .upsert(let surface):
+                self.sendClientJSON([
+                    "type": "watch.surface",
+                    "surface": surface.jsonObject,
+                ])
+            case .state(let surfaceID, let status, let detail):
+                var payload: [String: Any] = [
+                    "type": "watch.surface.state",
+                    "surfaceId": surfaceID,
+                    "status": status,
+                ]
+                if let detail { payload["detail"] = detail }
+                self.sendClientJSON(payload)
+            case .remove(let surfaceID, let reason):
+                var payload: [String: Any] = [
+                    "type": "watch.surface.remove",
+                    "surfaceId": surfaceID,
+                ]
+                if let reason { payload["reason"] = reason }
+                self.sendClientJSON(payload)
+            }
+        }
+    }
+
+    private func pushInitialWatchSurfacesLocked() {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let liveInputs = DuplexVoiceGateway.shared.pendingInputsProvider?() ?? []
+            let surfaces = WatchSurfaceStore.shared.snapshot(liveInputs: liveInputs)
+                .filter { $0.status == "active" && ($0.kind == "approval" || $0.kind == "question") }
+            guard !surfaces.isEmpty else { return }
+            self.queue.async { [weak self] in
+                guard let self, !self.closed else { return }
+                for surface in surfaces {
+                    self.sendClientJSON([
+                        "type": "watch.surface",
+                        "surface": surface.jsonObject,
+                    ])
+                }
+            }
+        }
+    }
+
+    private func dispatchWatchWeatherLocked(place: String) {
+        let cleaned = place.trimmingCharacters(in: .whitespacesAndNewlines)
+        let proposal = WeatherBlockProposal(place: cleaned.isEmpty ? nil : cleaned)
+        Task { @MainActor in
+            let context = WeatherCardResolver.Context(
+                device: nil,
+                mac: WeatherCardResolver.macPlace(),
+                unit: WeatherCardResolver.preferredUnit
+            )
+            let card = await WeatherCardResolver.shared.resolve(proposal, context: context)
+            WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromWeather(card))
+        }
+    }
+
+    private func dispatchWatchSurfaceLocked(
+        rawJSON: String,
+        userPrompt: String,
+        toolOutputs: [(name: String, output: String)]
+    ) {
+        guard let proposal = WatchSurfaceBlock.decode(rawJSON),
+              let verified = WatchSurfaceValidator.verified(
+                proposal,
+                toolOutputs: toolOutputs,
+                userPrompt: userPrompt
+              ) else {
+            Log.write("duplex-voice: rejected ungrounded or invalid watch surface payload")
+            return
+        }
+        Task { @MainActor in
+            WatchSurfaceStore.shared.publish(verified)
+        }
+    }
+
     private func sendUpstreamJSON(_ event: [String: Any]) {
         guard !closed,
               let data = try? JSONSerialization.data(withJSONObject: event),
@@ -1131,7 +1259,10 @@ final class DuplexVoiceRelaySession: @unchecked Sendable {
             self.clientSocket.cancel()
         })
         let id = self.id
+        let subID = self.watchSurfaceSubscriptionID
+        self.watchSurfaceSubscriptionID = nil
         Task { @MainActor [weak self] in
+            if let subID { WatchSurfaceStore.shared.unsubscribe(subID) }
             self?.bridge?.cancelAll()
             self?.bridge = nil
         }
@@ -1154,6 +1285,9 @@ final class DuplexVoiceGateway {
 
     /// Resolves the live target session (`"home"` or `"familiar"`) for async voice delegation and context seeding.
     var sessionProvider: (@MainActor (_ kind: String) -> ChatSession?)?
+    /// Collects live non-private pending inputs across sessions so newly connected Watch duplex
+    /// sessions immediately display waiting approval or choice prompts.
+    var pendingInputsProvider: (@MainActor () -> [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)])?
     /// Tests swap this to verify async delegation without launching a real backend CLI.
     var delegationExecutor: DuplexHomeDelegationBridge.Executor?
     /// Tests swap this to verify Dual-Brain Speech I/O orchestration without calling live Copilot.
@@ -1269,6 +1403,7 @@ final class DuplexVoiceGateway {
         delegationExecutor = nil
         brainFactory = nil
         sessionProvider = nil
+        pendingInputsProvider = nil
         DuplexVoiceHistoryStore.shared.resetForTests()
     }
 

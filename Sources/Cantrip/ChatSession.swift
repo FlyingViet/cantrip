@@ -51,6 +51,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var weatherCard: WeatherCard?
     /// A card from a tool result (built by Cantrip, or a model's `card` block verified against it).
     var cards: [CardDocument] = []
+    /// Declarative Apple Watch interactive surface (`cantrip-watch`) verified for this reply.
+    var watchSurface: WatchSurface?
     /// The Privacy Gate's route for this request (on the user's message of a Home turn).
     var privacy: PrivacyBadge?
     /// Builds, test runs and uploads this reply's commands ran, each shown as a live card.
@@ -69,7 +71,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     // Activities and thinking are runtime-only; transcripts skip them.
     private enum CodingKeys: String, CodingKey {
         case id, role, text, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
-        case threadID, continuesRunID, linkPreviews, placeCard, weatherCard, cards, builds, privacy, muse, museRequest
+        case threadID, continuesRunID, linkPreviews, placeCard, weatherCard, cards, watchSurface, builds, privacy, muse, museRequest
         case toolMarks, toolCalls
     }
 }
@@ -202,6 +204,7 @@ extension ChatMessage {
         placeCard = try? container.decodeIfPresent(PlaceCard.self, forKey: .placeCard)
         weatherCard = try? container.decodeIfPresent(WeatherCard.self, forKey: .weatherCard)
         cards = (try? container.decodeIfPresent([CardDocument].self, forKey: .cards)) ?? []
+        watchSurface = try? container.decodeIfPresent(WatchSurface.self, forKey: .watchSurface)
         muse = try? container.decodeIfPresent(MuseExchange.self, forKey: .muse)
         museRequest = try? container.decodeIfPresent(MuseRequestCard.self, forKey: .museRequest)
         toolMarks = (try? container.decodeIfPresent([Int].self, forKey: .toolMarks)) ?? []
@@ -249,6 +252,7 @@ extension ChatMessage {
         try container.encodeIfPresent(placeCard, forKey: .placeCard)
         try container.encodeIfPresent(weatherCard, forKey: .weatherCard)
         if !cards.isEmpty { try container.encode(cards, forKey: .cards) }
+        try container.encodeIfPresent(watchSurface, forKey: .watchSurface)
         if !builds.isEmpty { try container.encode(builds, forKey: .builds) }
         try container.encodeIfPresent(muse, forKey: .muse)
         try container.encodeIfPresent(museRequest, forKey: .museRequest)
@@ -5037,6 +5041,7 @@ final class ChatSession: ObservableObject {
         var text = messages[idx].text
         let proposal = PlaceCardResolver.extractProposal(from: &text)
         let weather = WeatherBlock.extract(from: &text)
+        let watchProposals = WatchSurfaceBlock.extract(from: &text)
         // One main card: a places or weather block, else a model's card verified against the tool
         // it cites, else a card Cantrip builds from a tool result. Anything else stays as text.
         var proposals = ModelCards.extract(from: &text)
@@ -5048,20 +5053,42 @@ final class ChatSession: ObservableObject {
             }
             if toolCard == nil { toolCard = ToolCards.card(from: messages[idx].activities) }
         }
+        let userPrompt = messages[..<idx].last(where: { $0.role == .user })?.text ?? ""
+        var verifiedWatchSurface: WatchSurface?
+        if let lastWatch = watchProposals.last {
+            verifiedWatchSurface = WatchSurfaceValidator.verified(
+                lastWatch,
+                activities: messages[idx].activities,
+                userPrompt: userPrompt
+            )
+        }
         let unshown = proposals.map(\.card.plainText).filter { !$0.isEmpty }
         if !unshown.isEmpty { text = ([text] + unshown).filter { !$0.isEmpty }.joined(separator: "\n\n") }
         if text != messages[idx].text {
             messages[idx].text = text
         }
         // A view Home saved in this reply keeps its preview first.
-        if let toolCard { messages[idx].cards = messages[idx].cards.filter { $0.type == "view" } + [toolCard] }
+        if let toolCard {
+            messages[idx].cards = messages[idx].cards.filter { $0.type == "view" } + [toolCard]
+            if !isPrivate {
+                WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromCardDocument(toolCard), sessionID: id)
+            }
+        }
+        if let verifiedWatchSurface {
+            messages[idx].watchSurface = verifiedWatchSurface
+            if !isPrivate {
+                WatchSurfaceStore.shared.publish(verifiedWatchSurface, sessionID: id)
+            }
+        }
         // Every link, not just the first three: links the map card covers are dropped
         // before picking which ones get a preview, and weather sites under a weather card.
         let candidateLinks = CardComposer.uncovered(WeatherLinkFilter.uncovered(
             settings.linkPreviewsEnabled ? LinkPreviewExtractor.extractLinks(from: text, limit: 64) : [],
             hasWeatherCard: weather != nil
         ), main: toolCard)
-        guard proposal != nil || weather != nil || !candidateLinks.isEmpty else { return toolCard != nil }
+        guard proposal != nil || weather != nil || !candidateLinks.isEmpty else {
+            return toolCard != nil || verifiedWatchSurface != nil
+        }
         let weatherContext = weather != nil ? weatherContext() : nil
         Task { @MainActor [weak self] in
             async let forecast = WeatherCardResolver.resolve(weather, context: weatherContext)
@@ -5077,10 +5104,16 @@ final class ChatSession: ObservableObject {
             var changed = false
             if let resolvedWeather, self.messages[currentIdx].weatherCard != resolvedWeather {
                 self.messages[currentIdx].weatherCard = resolvedWeather
+                if !self.isPrivate {
+                    WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromWeather(resolvedWeather), sessionID: self.id)
+                }
                 changed = true
             }
             if let resolvedPlaces, self.messages[currentIdx].placeCard != resolvedPlaces {
                 self.messages[currentIdx].placeCard = resolvedPlaces
+                if !self.isPrivate {
+                    WatchSurfaceStore.shared.publish(WatchSurfaceBuilder.fromPlaces(resolvedPlaces), sessionID: self.id)
+                }
                 changed = true
             }
             if !resolvedLinks.isEmpty, self.messages[currentIdx].linkPreviews != resolvedLinks {

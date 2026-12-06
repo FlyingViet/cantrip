@@ -628,6 +628,7 @@ extension SessionTabTests {
                     sawDelegateResult = true
                 }
                 if type == "transcript.delta", obj["role"] as? String == "assistant",
+                   obj["final"] as? Bool == true,
                    let body = obj["text"] as? String, body.contains("Build 100250 succeeded") {
                     sawSummaryTranscript = true
                 }
@@ -640,6 +641,10 @@ extension SessionTabTests {
         try duplexCheck(sawDelegateResult, "client received main Copilot delegate.result")
         try duplexCheck(sawSummaryTranscript, "Fast Brain summarized main Copilot result aloud")
 
+        let ttsDeadline = Date().addingTimeInterval(1.0)
+        while !mockWorker.receivedTTSTexts.contains(where: { $0.contains("Build 100250 succeeded") }) && Date() < ttsDeadline {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
         let ttsReceived = mockWorker.receivedTTSTexts
         try duplexCheck(ttsReceived.contains(where: { $0.contains("On it, having Copilot check") }), "Studio TTS received fast ack sentence: \(ttsReceived)")
         try duplexCheck(ttsReceived.allSatisfy { !$0.contains("[[DELEGATE") }, "Studio TTS never received raw DELEGATE tag")

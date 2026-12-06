@@ -1332,23 +1332,36 @@ Lock Screen and are hidden when iOS redacts widgets on a locked device.
 
 ### Cantrip on Apple Watch
 
-The **Cantrip** watch app talks to Cantrip Home: tap the microphone, speak, and
-the watch sends the clip to your Mac, which transcribes it and sends it to Home
-like a typed message (it shows in Home on every client). The watch shows what
-it heard and Home's reply, and speaks the reply (turn off **Speak replies** in
-the watch's settings to only read it). It stops listening after a short pause,
-or tap again to send sooner.
+The **Cantrip** watch app pairs an animated **Pip** mascot (Starry Plush, Dino
+Hoodie, or Panda Kitty) with full-duplex voice (automatic fallback to turn-based
+voice turns) and a declarative native SwiftUI **Watch Surface** engine:
+
+- **Animated mascot voice UI**: tap Pip to talk, interrupt/barge-in, or end a
+  live session. Pip reacts live to listening, thinking, speaking, pending
+  approvals, celebrations, and error states.
+- **Interactive Approve / Deny on wrist**: whenever Cantrip Home, Familiar, or a
+  running tab hits a policy, Spotify, Bitwarden, or command approval gate (or an
+  `ask_user` choice prompt), a live card appears immediately with haptics,
+  countdown, and locked resolved/expired state so stale approvals cannot be
+  double-submitted.
+- **Rich native Weather, Places & Cards**: Open-Meteo forecasts (dynamic sky
+  card, hourly strip, multi-day range bars), place recommendations, and verified
+  Cantrip cards bridge automatically to Apple Watch.
+- **Dynamic Watch Micro-Spaces (`cantrip-watch`)**: agents can compose new
+  interactive Watch surfaces dynamically (KPI stats, key/value, lists, badges,
+  progress gauges, live timers, toggles, checklists, steppers, and action
+  buttons) with all values grounded in verified tool output.
 
 **Talk to Cantrip** opens the app already listening, then follows Home to the
-spoken reply however long it takes (up to 10 minutes), like tapping the
-microphone. Run it from Siri ("Talk to Cantrip"), the Shortcuts app on the
-watch (under Cantrip), a Shortcuts complication, or the Action button on Apple
-Watch Ultra: **Settings › Action Button › Choose Action › Shortcut**, then pick
-**Talk to Cantrip**. Pressing it again while Home is still answering brings
-that reply back instead of starting over. To keep the app in front through long
-replies after you lower your wrist, set **Settings › General › Return to Clock ›
-Cantrip › Custom** to **After 1 hour**. **Ask Cantrip** is the quick Siri version: it
-answers in Siri when Home replies within about 25 seconds ("Ask Cantrip").
+spoken reply however long it takes (up to 10 minutes), like tapping Pip. Run it
+from Siri ("Talk to Cantrip"), the Shortcuts app on the watch (under Cantrip), a
+Shortcuts complication, or the Action button on Apple Watch Ultra: **Settings ›
+Action Button › Choose Action › Shortcut**, then pick **Talk to Cantrip**.
+Pressing it again while Home is still answering brings that reply back instead
+of starting over. To keep the app in front through long replies after you lower
+your wrist, set **Settings › General › Return to Clock › Cantrip › Custom** to
+**After 1 hour**. **Ask Cantrip** is the quick Siri version: it answers in Siri
+when Home replies within about 25 seconds ("Ask Cantrip").
 
 Set up: pair Cantrip Agent on the iPhone with your Mac over Tailscale (an HTTPS
 `*.ts.net` URL), open Cantrip on the watch and tap **Set up with your iPhone**.

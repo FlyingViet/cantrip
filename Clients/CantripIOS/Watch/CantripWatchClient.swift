@@ -111,6 +111,53 @@ actor CantripWatchClient {
         try await perform(method: "GET", target: target, body: Data(), contentType: nil, timeout: timeout, idempotent: true)
     }
 
+    // MARK: Watch Surfaces & Approvals
+
+    /// Fetches active & recently resolved Watch Surfaces (approvals, questions, weather, cards, spaces).
+    /// Returns an empty list on 404 (older Mac host).
+    func fetchSurfaces() async throws -> WatchSurfacesResponse {
+        do {
+            let data = try await perform(method: "GET", target: "/api/v1/voice/surfaces", body: Data(),
+                                         contentType: nil, timeout: 8, idempotent: true)
+            return try JSONDecoder().decode(WatchSurfacesResponse.self, from: data)
+        } catch CantripWatchError.server(404, _) {
+            return WatchSurfacesResponse(version: 1, pendingInputCount: 0, surfaces: [])
+        }
+    }
+
+    /// Submits a P-256 signed response (`approve`, `deny`, `submit`, `cancel`) for a pending Cantrip input request.
+    func respondToInput(requestID: String, decision: String, text: String? = nil) async throws -> WatchInputResponse {
+        guard let target = CantripWatchURL.inputTarget(id: requestID) else {
+            throw CantripWatchError.failed("Invalid approval request ID.")
+        }
+        var payload: [String: Any] = ["decision": decision]
+        if let text { payload["text"] = text }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await perform(method: "POST", target: target, body: body,
+                                     contentType: "application/json", timeout: 15, idempotent: false)
+        return try JSONDecoder().decode(WatchInputResponse.self, from: data)
+    }
+
+    /// Invokes a P-256 signed interactive action (toggle, checklist item, stepper, choice, button, dismiss)
+    /// on an active Watch Surface.
+    func invokeSurfaceAction(
+        surfaceID: String,
+        actionID: String,
+        stateKey: String? = nil,
+        value: WatchStateValue? = nil
+    ) async throws -> WatchSurfaceActionResponse {
+        guard let target = CantripWatchURL.surfaceActionTarget(surfaceID: surfaceID) else {
+            throw CantripWatchError.failed("Invalid card ID.")
+        }
+        var payload: [String: Any] = ["actionId": actionID]
+        if let stateKey { payload["stateKey"] = stateKey }
+        if let value { payload["value"] = value.jsonObject }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let data = try await perform(method: "POST", target: target, body: body,
+                                     contentType: "application/json", timeout: 15, idempotent: false)
+        return try JSONDecoder().decode(WatchSurfaceActionResponse.self, from: data)
+    }
+
     func buildSignedDuplexRequest() throws -> URLRequest {
         let routes = CantripWatchRoute.order(
             tailnet: configuration.tailnet,

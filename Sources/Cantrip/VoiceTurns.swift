@@ -11,6 +11,8 @@ struct VoiceTurn: Equatable {
     var transcript: String
     var reply = ""
     var error: String?
+    /// Declarative Watch Surfaces attached to this turn (weather, approvals, choices, cards, spaces).
+    var surfaces: [WatchSurface] = []
     let createdAt: Date
     var updatedAt: Date
     /// Where Home's messages stood when this one was sent.
@@ -23,6 +25,7 @@ struct VoiceTurn: Equatable {
         ]
         if status == .done { object["spoken"] = VoiceSpeech.spokenText(reply) }
         if let error { object["error"] = error }
+        if !surfaces.isEmpty { object["surfaces"] = surfaces.map(\.jsonObject) }
         return object
     }
 }
@@ -73,12 +76,14 @@ enum VoiceTurnTracker {
         var status: VoiceTurn.Status
         var reply: String
         var error: String?
+        var surfaces: [WatchSurface] = []
     }
 
     /// `baseline` is the message count when the turn was sent; `stillQueued` says the message is
     /// waiting in Home's queue.
     static func progress(messages: [ChatMessage], baseline: Int, prompt: String,
-                         isStreaming: Bool, stillQueued: Bool) -> Progress {
+                         isStreaming: Bool, stillQueued: Bool,
+                         pendingInputs: [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = []) -> Progress {
         let wanted = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         let start = min(max(baseline, 0), messages.count)
         guard let asked = messages[start...].firstIndex(where: { $0.role == .user && $0.text.contains(wanted) }) else {
@@ -87,15 +92,42 @@ enum VoiceTurnTracker {
         let after = messages[(asked + 1)...]
         let next = after.firstIndex { $0.role == .user || $0.role == .freshStart }
         let answer = next.map { messages[(asked + 1)..<$0] } ?? after
-        let reply = answer.filter { $0.role == .assistant || $0.role == .handoff }
+        let replyMessages = answer.filter { $0.role == .assistant || $0.role == .handoff }
+        let reply = replyMessages
             .map { $0.text.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
             .joined(separator: "\n\n")
         let failure = answer.last { $0.role == .error }?.text
+
+        var surfaces: [WatchSurface] = []
+        var seenIDs: Set<String> = []
+        func appendSurface(_ surface: WatchSurface) {
+            if seenIDs.insert(surface.id).inserted { surfaces.append(surface.presented) }
+        }
+        for pending in pendingInputs {
+            if let s = WatchSurfaceBuilder.fromInput(pending.request, sessionID: pending.sessionID, sessionTitle: pending.sessionTitle) {
+                appendSurface(s)
+            }
+        }
+        for message in replyMessages.reversed() {
+            if let watchSurface = message.watchSurface {
+                appendSurface(watchSurface)
+            }
+            if let weather = message.weatherCard {
+                appendSurface(WatchSurfaceBuilder.fromWeather(weather))
+            }
+            if let places = message.placeCard, !places.places.isEmpty {
+                appendSurface(WatchSurfaceBuilder.fromPlaces(places))
+            }
+            for card in message.cards where card.type != "weather" && card.type != "places" {
+                appendSurface(WatchSurfaceBuilder.fromCardDocument(card))
+            }
+        }
+
         // Ours is over when the next message started or Home stopped working.
         let finished = next != nil || (!isStreaming && !stillQueued)
-        guard finished else { return Progress(status: .thinking, reply: reply) }
-        if reply.isEmpty, let failure { return Progress(status: .failed, reply: "", error: failure) }
-        return Progress(status: .done, reply: reply)
+        guard finished else { return Progress(status: .thinking, reply: reply, surfaces: surfaces) }
+        if reply.isEmpty, surfaces.isEmpty, let failure { return Progress(status: .failed, reply: "", error: failure) }
+        return Progress(status: .done, reply: reply, surfaces: surfaces)
     }
 }
 
@@ -110,6 +142,8 @@ final class VoiceTurns {
 
     /// The chat that answers: Cantrip Home, when it's on.
     var home: () -> ChatSession? = { nil }
+    /// Additional live non-private pending inputs (e.g. delegated tabs or background runs) surfaced during turns.
+    var extraPendingInputs: () -> [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = { [] }
     /// Sends the words to Home, queued so the turn waits for its own reply; tests replace it.
     var submit: (ChatSession, String) -> Void = { session, text in
         session.submitRemote(text, mode: .queue, autoForkEligible: false, fromUser: true)
@@ -155,13 +189,20 @@ final class VoiceTurns {
             return turn
         }
         let stillQueued = session.queued.contains { $0.text.contains(turn.transcript) }
+        var liveInputs: [(sessionID: UUID, sessionTitle: String?, request: InputRequestSnapshot)] = session.pendingInputs.map {
+            (session.id, session.title, $0)
+        }
+        let existingIDs = Set(liveInputs.map { $0.request.id })
+        for extra in extraPendingInputs() where !existingIDs.contains(extra.request.id) {
+            liveInputs.append(extra)
+        }
         var progress = VoiceTurnTracker.progress(messages: session.messages, baseline: turn.baseline,
                                                  prompt: turn.transcript, isStreaming: session.isStreaming,
-                                                 stillQueued: stillQueued)
+                                                 stillQueued: stillQueued, pendingInputs: liveInputs)
         let age = date.timeIntervalSince(turn.createdAt)
         // A run that's still starting can look finished with nothing said yet.
-        if progress.status == .done, progress.reply.isEmpty, age < Self.startGrace { progress.status = .thinking }
-        if progress.status == .done, progress.reply.isEmpty {
+        if progress.status == .done, progress.reply.isEmpty, progress.surfaces.isEmpty, age < Self.startGrace { progress.status = .thinking }
+        if progress.status == .done, progress.reply.isEmpty, progress.surfaces.isEmpty {
             progress = .init(status: .failed, reply: "", error: "Cantrip Home didn't answer.")
         }
         if progress.status == .queued, !stillQueued, !session.isStreaming, age >= Self.startGrace {
@@ -169,26 +210,31 @@ final class VoiceTurns {
         }
         if [.queued, .thinking].contains(progress.status), age >= Self.replyLimit {
             progress = .init(status: .failed, reply: progress.reply,
-                             error: "Still working after 15 minutes. The answer will be in Cantrip Home.")
+                             error: "Still working after 15 minutes. The answer will be in Cantrip Home.",
+                             surfaces: progress.surfaces)
         }
-        if progress.status != turn.status || progress.reply != turn.reply || progress.error != turn.error {
+        if progress.status != turn.status || progress.reply != turn.reply
+            || progress.error != turn.error || progress.surfaces != turn.surfaces {
             turn.status = progress.status
             turn.reply = progress.reply
             turn.error = progress.error
+            turn.surfaces = progress.surfaces
             turn.updatedAt = date
             turns[id] = turn
         }
         return turn
     }
 
-    /// Waits up to `seconds` for the turn to change (status or reply), checking every quarter second.
+    /// Waits up to `seconds` for the turn to change (status, reply, or surfaces), checking every quarter second.
     func wait(_ id: UUID, seconds: Double) async -> VoiceTurn? {
         guard let first = refresh(id) else { return nil }
         let deadline = Date().addingTimeInterval(min(max(seconds, 0), 25))
         while Date() < deadline, first.status == .queued || first.status == .thinking {
             try? await Task.sleep(for: .milliseconds(250))
             guard let current = refresh(id) else { return nil }
-            if current.status != first.status || current.reply != first.reply { return current }
+            if current.status != first.status || current.reply != first.reply || current.surfaces != first.surfaces {
+                return current
+            }
         }
         return refresh(id)
     }

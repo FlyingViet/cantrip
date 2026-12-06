@@ -431,7 +431,7 @@ final class DuplexVoiceController: ObservableObject {
             if !recoverable || fallback {
                 activateFallback(message)
             }
-        case .pong, .unknown:
+        case .watchSurface, .watchSurfaceState, .watchSurfaceRemove, .pong, .unknown:
             break
         }
     }

@@ -304,6 +304,17 @@ struct SessionTabTests {
             try await testDuplexVoiceGateway()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "watch-surfaces" {
+            try await testWatchSurfaces()
+            return
+        }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "watch-all" {
+            try await testVoiceTurns()
+            try await testWatchDevices()
+            try await testWatchSurfaces()
+            try await testDuplexVoiceGateway()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "mcp" {
             try testCopilotMemoryLimits()
             try testCantripHomeTaskServers()
@@ -418,6 +429,7 @@ struct SessionTabTests {
         try await testRemoteVoiceVocabulary()
         try await testVoiceTurns()
         try await testWatchDevices()
+        try await testWatchSurfaces()
         try await testRemoteMaintenance()
         try await testRemoteMaintenanceRelease()
         try await testRemoteNotifications()
