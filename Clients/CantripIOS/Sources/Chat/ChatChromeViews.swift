@@ -237,6 +237,8 @@ struct ChatHeader<Title: View, Connection: View, Lane: View, Usage: View, Delive
     var statusBand: CGFloat? = nil
     /// View Mac, beside the menu (in the vertical bar or the rail when those hold the actions).
     var mac: AnyView? = nil
+    /// Collapsible Inspector toggle (Concept 2), placed cleanly beside the trailing menu.
+    var inspector: AnyView? = nil
     @ViewBuilder var title: () -> Title
     @ViewBuilder var connection: () -> Connection
     @ViewBuilder var lane: () -> Lane
@@ -264,6 +266,7 @@ struct ChatHeader<Title: View, Connection: View, Lane: View, Usage: View, Delive
                     delivery()
                     // On the unfolded iPhone Duo these are in the rail.
                     if !actionsElsewhere {
+                        inspector
                         settings()
                         mac
                         trailing().frame(width: 44, height: 44)
@@ -278,6 +281,7 @@ struct ChatHeader<Title: View, Connection: View, Lane: View, Usage: View, Delive
                     }
                     title().frame(maxWidth: .infinity, minHeight: 44)
                     if !actionsElsewhere {
+                        inspector
                         mac
                         trailing().frame(width: 44, height: 44)
                     }
@@ -310,7 +314,13 @@ struct ChatHeader<Title: View, Connection: View, Lane: View, Usage: View, Delive
         .padding(.bottom, statusBand != nil ? 0 : style == .mascot ? 6 : style == .compact || style == .tab ? 2 : 4)
         .frame(height: statusBand)
         .frame(maxWidth: .infinity)
-        .background(style == .mascot ? AnyShapeStyle(Color.clear) : AnyShapeStyle(.bar))
+        .background(style == .mascot ? AnyShapeStyle(Color.clear) : AnyShapeStyle(CantripHomeTheme.canvasBackground),
+                    ignoresSafeAreaEdges: .top)
+        .overlay(alignment: .bottom) {
+            if style != .mascot {
+                Rectangle().fill(CantripHomeTheme.hairline).frame(height: 1)
+            }
+        }
         .background { if style == .mascot { CantripMascotHeaderFade() } }
         .accessibilityIdentifier("chat.header")
         .modifier(ChatNavigationActions(
@@ -338,6 +348,7 @@ struct ChatHeader<Title: View, Connection: View, Lane: View, Usage: View, Delive
                         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { tabLeadingWidth = $0 }
                     Spacer(minLength: 0)
                     HStack(spacing: 8) {
+                        if let inspector { glassAction(inspector) }
                         if let mac { glassAction(mac) }
                         glassAction(trailing())
                     }

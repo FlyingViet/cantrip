@@ -517,8 +517,8 @@ final class CantripMascotTests: XCTestCase {
         )
         XCTAssertGreaterThanOrEqual(
             transcript.adjustedContentInset.top,
-            controller.view.safeAreaInsets.top + CantripMascotHeaderTitle.avatarSize + 10,
-            "The first message must rest below the mascot"
+            controller.view.safeAreaInsets.top + 44,
+            "The first message must rest below the compact mascot header"
         )
         let directory = ProcessInfo.processInfo.environment["TEST_RUNNER_HOME_ARTIFACT_DIR"]
         guard let directory, !directory.isEmpty else { return }

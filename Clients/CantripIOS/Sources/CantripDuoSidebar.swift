@@ -36,6 +36,12 @@ struct CantripDuoSidebar: View {
     var isModal = false
     /// Settings from the footer, where the screen has no other Settings button (iPhone, iPad); nil hides it.
     var onOpenSettings: (() -> Void)? = nil
+    /// Opens Settings directly on the Macs page (from the multi-server selector popover).
+    var onManageHosts: (() -> Void)? = nil
+    /// Local pill action in the footer (opens Private Local tab or Local/Models settings).
+    var onSelectLocal: (() -> Void)? = nil
+    /// Highlights the Local pill when a Private Local session is open.
+    var isLocalActive: Bool = false
 
     @AppStorage(CantripMascotOutfit.storageKey) private var outfit: CantripMascotOutfit = .starryPlush
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
@@ -99,7 +105,7 @@ struct CantripDuoSidebar: View {
         }
         .frame(width: placement == .beside ? (dynamicTypeSize.isAccessibilitySize ? 340 : Self.width) : nil)
         .frame(maxWidth: placement == .beside ? nil : .infinity, maxHeight: placement == .beside ? nil : .infinity)
-        .background(Color(.secondarySystemBackground), ignoresSafeAreaEdges: .all)
+        .background(CantripHomeTheme.sidebarBackground, ignoresSafeAreaEdges: .all)
         .onAppear {
             model.refreshSlashCommandsIfNeeded()
             headerFocused = isModal
@@ -124,7 +130,7 @@ struct CantripDuoSidebar: View {
     // MARK: Header and footer
 
     private var header: some View {
-        HStack(spacing: 0) {
+        HStack(spacing: 8) {
             mascotButton
             Button {
                 if isSearching { closeSearch() } else {
@@ -133,35 +139,64 @@ struct CantripDuoSidebar: View {
                 }
             } label: {
                 Image(systemName: isSearching ? "xmark" : "magnifyingglass")
-                    .font(.body.weight(.semibold))
+                    .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.secondary)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(model.sessions.isEmpty)
             .accessibilityLabel(isSearching ? "Close Search" : "Search Tabs")
             .accessibilityIdentifier(id("searchButton"))
-            .padding(.trailing, 6)
+
+            Button(action: onCreateTab) {
+                Image(systemName: "plus")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 34, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!model.isConfigured || model.isMutating)
+            .accessibilityLabel("New Tab")
+            .accessibilityIdentifier(id("header.newTab"))
         }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1)
+        )
+        .padding(.horizontal, 10)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
     }
 
     private var mascotButton: some View {
         Button(action: onCustomizeMascot) {
             HStack(spacing: 10) {
-                CantripMascotView(mood: mood, outfit: outfit, size: 52)
-                    .frame(width: 56, height: 56)
-                VStack(alignment: .leading, spacing: 1) {
+                CantripMascotView(mood: mood, outfit: outfit, size: 38)
+                    .frame(width: 40, height: 40)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1.25))
+                VStack(alignment: .leading, spacing: 2) {
                     Text(CantripMascotName.display(mascotName))
-                        .font(.headline)
-                    Text("Cantrip Home")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    HStack(spacing: 5) {
+                        Circle()
+                            .fill(model.isConnected ? CantripHomeTheme.connectedGreen : CantripHomeTheme.idleDot)
+                            .frame(width: 6, height: 6)
+                        Text("Cantrip Home")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -211,82 +246,66 @@ struct CantripDuoSidebar: View {
     }
 
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let error = model.errorMessage {
-                Label(error, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .lineLimit(3)
-                    .padding(.top, 8)
-                    .accessibilityIdentifier("cantrip-tab-error")
-            }
-            HStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    Circle()
-                        .fill(model.isConnected ? Color.green : Color.gray)
-                        .frame(width: 8, height: 8)
-                    Text("\(serverName) · \(model.connectionLabel.lowercased())")
-                        .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
-                        .truncationMode(.middle)
+        CantripServerSelectorFooter(
+            remote: model,
+            isLocalActive: isLocalActive,
+            onSelectLocal: {
+                if let onSelectLocal {
+                    onSelectLocal()
+                } else {
+                    onOpenSettings?()
                 }
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, minHeight: 20, alignment: .leading)
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(id("connection"))
-                if let onOpenSettings {
-                    Button(action: onOpenSettings) {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 17, weight: .semibold))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Settings")
-                    .accessibilityIdentifier(id("settings"))
+            },
+            onManageHosts: {
+                if let onManageHosts {
+                    onManageHosts()
+                } else {
+                    onOpenSettings?()
                 }
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 16)
-        .padding(.vertical, onOpenSettings == nil ? 10 : 0)
-        .overlay(alignment: .top) { Divider() }
+            },
+            onOpenSettings: onOpenSettings,
+            idPrefix: placement == .beside ? "duo.sidebar." : "drawer.",
+            localHelp: "Open Private Local or configure local models"
+        )
     }
 
     // MARK: Home
 
+    /// Core 4 Home sections in a 2×2 quick-nav grid (Concept 1), with Builds cleanly tucked below on iOS.
+    private var primarySections: [CantripHomeSection] {
+        [.chat, .tasks, .spaces, .artifacts]
+    }
+
+    private var secondarySections: [CantripHomeSection] {
+        CantripHomeSection.allCases.filter { !primarySections.contains($0) }
+    }
+
     @ViewBuilder private var sections: some View {
-        ForEach(CantripHomeSection.allCases) { section in
-            let selected = isHomeShown && homeSection == section
-            Button { onSelectSection(section) } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: section.systemImage)
-                        .foregroundStyle(.tint)
-                        .frame(width: 24)
-                    Text(section.title)
-                        .foregroundStyle(.primary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    if let badge = badge(for: section) {
-                        Text("\(badge)")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .sidebarRow(selected: selected)
+        let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+        LazyVGrid(columns: columns, spacing: 6) {
+            ForEach(primarySections) { section in
+                quickNavTile(section)
             }
-            .buttonStyle(.plain)
-            .accessibilityAddTraits(selected ? .isSelected : [])
-            .accessibilityValue(badge(for: section).map { "\($0)" } ?? "")
-            .accessibilityIdentifier(id("section.\(section.rawValue)"))
         }
-        if let backgroundStatus {
+        .padding(.horizontal, 4)
+        .padding(.top, 2)
+        .padding(.bottom, secondarySections.isEmpty ? 6 : 4)
+
+        ForEach(secondarySections) { section in
+            quickNavTile(section)
+                .padding(.horizontal, 4)
+                .padding(.bottom, 6)
+        }
+
+        if let backgroundStatus, backgroundStatus.isActive {
             Button(action: onOpenBackground) {
                 HStack(spacing: 10) {
                     Image(systemName: "gearshape.2")
-                        .foregroundStyle(backgroundStatus.isActive ? CantripHomeBackgroundStyle.activeTint : Color.secondary)
-                        .frame(width: 24)
+                        .foregroundStyle(CantripHomeBackgroundStyle.activeTint)
+                        .frame(width: 22)
                     VStack(alignment: .leading, spacing: 1) {
                         Text("Background jobs")
+                            .font(.subheadline.weight(.medium))
                             .foregroundStyle(.primary)
                         ForEach(backgroundStatus.details, id: \.self) { line in
                             Text(line)
@@ -297,7 +316,7 @@ struct CantripDuoSidebar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     Text(backgroundStatus.text)
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(backgroundStatus.isActive ? CantripHomeBackgroundStyle.activeTint : Color.secondary)
+                        .foregroundStyle(CantripHomeBackgroundStyle.activeTint)
                 }
                 .sidebarRow(selected: false)
             }
@@ -306,6 +325,53 @@ struct CantripDuoSidebar: View {
             .accessibilityHint("Shows background tasks and scheduled runs")
             .accessibilityIdentifier(id("background"))
         }
+    }
+
+    private func quickNavTile(_ section: CantripHomeSection) -> some View {
+        let selected = isHomeShown && homeSection == section
+        let count = badge(for: section)
+        return Button { onSelectSection(section) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: section.systemImage)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(selected ? CantripHomeTheme.accentSky : .secondary)
+                    .frame(width: 16)
+                Text(section.title)
+                    .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
+                    .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.84))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.88)
+                Spacer(minLength: 2)
+                if let count {
+                    Text("\(count)")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(CantripHomeTheme.workingAmber)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1)
+                        .background(CantripHomeTheme.workingAmber.opacity(0.15), in: Capsule())
+                }
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 9)
+            .frame(maxWidth: .infinity, minHeight: 38, alignment: .leading)
+            .background(
+                selected ? CantripHomeTheme.activeTileFill : CantripHomeTheme.inactiveTileFill,
+                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(
+                        selected ? CantripHomeTheme.activeTileBorder : CantripHomeTheme.inactiveTileBorder,
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityValue(count.map { "\($0)" } ?? "")
+        .accessibilityIdentifier(id("section.\(section.rawValue)"))
     }
 
     // MARK: Tabs
@@ -440,24 +506,32 @@ struct CantripDuoSidebar: View {
         return Button { onSelectTab(session.id) } label: {
             HStack(spacing: 8) {
                 CantripTabStatusIndicator(session: session)
-                    .frame(width: 18)
-                HStack(spacing: 3) {
+                    .frame(width: 16)
+                HStack(spacing: 4) {
                     if session.isChildTab {
                         CantripChildTabGlyph()
                     }
                     if session.isLocalPrivate == true {
-                        Image(systemName: "lock.shield.fill").font(.caption2)
-                    } else if session.isLocked == true {
-                        Image(systemName: "lock.fill").font(.caption2)
+                        Image(systemName: "lock.shield.fill")
+                            .font(.caption2)
+                            .foregroundStyle(CantripHomeTheme.connectedGreen)
                     }
                     Text(session.title)
+                        .font(.system(size: 13.5, weight: session.isStreaming ? .medium : .regular))
+                        .foregroundStyle(session.isStreaming ? Color.white : Color.primary.opacity(0.86))
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? 3 : 1)
                         .truncationMode(.tail)
                 }
-                .foregroundStyle(.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 CantripTabBackgroundNote(count: session.backgroundTaskCount ?? 0, compact: true)
-                CantripTabAgeText(date: session.lastActivityDate)
+                if session.isStreaming {
+                    Text("now")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(CantripHomeTheme.workingAmber)
+                        .fixedSize()
+                } else {
+                    CantripTabAgeText(date: session.lastActivityDate)
+                }
             }
             .sidebarRow(selected: selected)
             .cantripChildTabIndent(session, by: 16)
@@ -659,9 +733,19 @@ struct CantripDuoSidebar: View {
                         .textCase(.uppercase)
                     Spacer(minLength: 4)
                     if let detail {
-                        Text(detail)
-                            .foregroundStyle(detailIsActive ? CantripHomeBackgroundStyle.activeTint : Color.secondary)
-                            .lineLimit(1)
+                        if detailIsActive {
+                            Text(detail)
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(CantripHomeTheme.workingAmber)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
+                                .lineLimit(1)
+                        } else {
+                            Text(detail)
+                                .foregroundStyle(Color.secondary)
+                                .lineLimit(1)
+                        }
                     }
                 }
                 .font(.footnote.weight(.semibold))

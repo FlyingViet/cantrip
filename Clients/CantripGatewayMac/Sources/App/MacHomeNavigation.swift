@@ -32,6 +32,14 @@ final class MacHomeNavigation: ObservableObject {
             if showingTerminal, !oldValue { terminalWantsFocus = true }
         }
     }
+    /// Concept 2 collapsible right Inspector pane (`Live` | `Spaces` | `Terminal`), persisted across launches.
+    @Published var showingInspector = UserDefaults.standard.bool(forKey: "cantrip.inspector.open") {
+        didSet {
+            UserDefaults.standard.set(showingInspector, forKey: "cantrip.inspector.open")
+        }
+    }
+    @Published var inspectorSegment: CantripInspectorSegment = .live
+    @Published var inspectorSpaceID: String? = nil
     /// The terminal was just opened, so its command line takes the cursor; a tab switch with it
     /// open leaves the cursor in the composer.
     var terminalWantsFocus = false
@@ -126,6 +134,27 @@ final class MacHomeNavigation: ObservableObject {
     func showDirectLocal() {
         closeAll()
         showingDirectLocal = true
+    }
+
+    func toggleInspector() {
+        showingInspector.toggle()
+    }
+
+    func openInspector(_ segment: CantripInspectorSegment, spaceID: String? = nil) {
+        inspectorSegment = segment
+        if let spaceID { inspectorSpaceID = spaceID }
+        showingInspector = true
+    }
+
+    /// Toggles the Inspector's Terminal segment so terminal sits side-by-side without crushing chat height.
+    func toggleTerminalInspector() {
+        if showingInspector && inspectorSegment == .terminal {
+            showingInspector = false
+        } else {
+            inspectorSegment = .terminal
+            showingInspector = true
+            terminalWantsFocus = true
+        }
     }
 
     /// Background runs load from Home, so the list opens there.

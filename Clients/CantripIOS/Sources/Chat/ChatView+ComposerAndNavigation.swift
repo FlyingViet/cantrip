@@ -73,11 +73,29 @@ extension ChatView {
                         onPick: pickMention
                     )
                 }
-                messageComposer
+                if vm.activeLane.usesCantripRemote {
+                    floatingMessageComposer
+                } else {
+                    messageComposer
+                }
             }
         }
-        .padding(.horizontal).padding(.vertical, 8)
-        .background(.bar)
+        .frame(maxWidth: usesWideReadingColumn ? CantripHomeTheme.composerMaxWidth : .infinity)
+        .padding(.horizontal, usesWideReadingColumn ? 20 : 12)
+        .padding(.top, vm.activeLane.usesCantripRemote ? 6 : 8)
+        .padding(.bottom, vm.activeLane.usesCantripRemote ? 10 : 8)
+        .frame(maxWidth: .infinity)
+        .background {
+            if vm.activeLane.usesCantripRemote {
+                LinearGradient(
+                    colors: [CantripHomeTheme.canvasBackground.opacity(0), CantripHomeTheme.canvasBackground],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.3)
+                )
+            } else {
+                Rectangle().fill(.bar)
+            }
+        }
         .onChange(of: input) { _, text in
             // Text the app put in (a draft, dictation, a command) puts the caret at its end, as
             // without a selection binding; typing keeps the field's own caret.
@@ -103,6 +121,27 @@ extension ChatView {
             if backendSlashToken != nil { remote.refreshSlashCommandsIfNeeded() }
         }
         #if DEBUG
+        .task {
+            let openInspector = UserDefaults.standard.bool(forKey: "CantripUITestInspector")
+            let openDrawer = UserDefaults.standard.bool(forKey: "CantripUITestOpenDrawer")
+            guard openInspector || openDrawer else { return }
+            _ = await CantripUITestFixtures.waitUntil { destinationReady && remote.isConnected }
+            await CantripUITestFixtures.settle(seconds: 0.8)
+            if openInspector {
+                if let raw = UserDefaults.standard.string(forKey: "CantripUITestInspectorSegment"),
+                   let seg = CantripInspectorSegment(rawValue: raw) {
+                    inspectorSegment = seg
+                }
+                showInspector = true
+            }
+            if openDrawer {
+                if effectiveTraits.isUnfoldedDuo {
+                    isDuoSidebarOpen = true
+                } else {
+                    showRemoteTabs = true
+                }
+            }
+        }
         .task {
             guard CantripUITestFixtures.settingsTarget != nil || CantripUITestFixtures.opensModelSettings else { return }
             _ = await CantripUITestFixtures.waitUntil { destinationReady && remote.isConnected }
@@ -276,6 +315,35 @@ extension ChatView {
             duoTopBarSectionAction(busy: busy)
 
             if vm.activeLane.usesCantripRemote {
+                let attention = CantripInspectorState.attentionCount(
+                    sessions: remote.sessions,
+                    homeSummary: remote.currentHomeSummary,
+                    background: remote.homeBackground
+                )
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    composerFocused = false
+                    withAnimation(.snappy) { showInspector.toggle() }
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(showInspector ? CantripHomeTheme.accentSky : .white)
+                        .overlay(alignment: .topTrailing) {
+                            if attention > 0, !showInspector {
+                                Circle()
+                                    .fill(CantripHomeTheme.workingAmber)
+                                    .frame(width: 6, height: 6)
+                                    .offset(x: 2, y: -2)
+                            }
+                        }
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel(showInspector ? "Hide Inspector" : "Show Inspector")
+                .accessibilityIdentifier("home.inspector.toggle")
+
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }
                     composerFocused = false
@@ -320,24 +388,29 @@ extension ChatView {
     @ViewBuilder
     func duoTopBarTitle(barWidth: CGFloat) -> some View {
         if vm.activeLane == .home && homeSection == .chat {
+            let meta = barWidth >= 560
+                ? quietHeaderMetadata(compact: false)
+                : (barWidth >= 420 ? quietHeaderMetadata(compact: true) : nil)
             Button {
                 guard CantripSwipeTaps.allowsTap() else { return }
                 composerFocused = false
                 showMascotCustomization = true
             } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 7) {
                     CantripMascotView(mood: homeMascotMood, outfit: mascotOutfit, size: 26)
+                        .clipShape(Circle())
                     if barWidth >= 340 {
                         Text(CantripMascotName.display(mascotName))
                             .font(.subheadline.weight(.semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                     }
-                    if barWidth >= 560 {
-                        Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
+                    if let meta {
+                        Text(meta)
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     }
                 }
                 .padding(.leading, 4)
@@ -349,15 +422,12 @@ extension ChatView {
             .accessibilityIdentifier("chat.header.title")
         } else if vm.activeLane == .cantrip {
             let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState)
+            let meta = remote.selectedSession?.compactContextMetadata
             HStack(spacing: 5) {
                 if remote.selectedSession?.isLocalPrivate == true {
                     Image(systemName: "lock.shield.fill")
                         .font(.caption)
-                        .foregroundStyle(.secondary)
-                } else if remote.selectedSession?.isLocked == true {
-                    Image(systemName: "lock.fill")
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CantripHomeTheme.connectedGreen)
                 }
                 Text(remote.selectedSession?.title ?? "Tab")
                     .font(.subheadline.weight(.semibold))
@@ -365,14 +435,14 @@ extension ChatView {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if barWidth >= 520 {
-                    Text(state.text)
+                    Text(state.isActive ? state.text : (meta ?? state.text))
                         .font(.caption)
-                        .foregroundStyle(state.isActive ? CantripHomeBackgroundStyle.activeTint : .secondary)
+                        .foregroundStyle(state.isActive ? CantripHomeTheme.workingAmber : .secondary)
                         .lineLimit(1)
                 } else if remote.selectedSession?.isStreaming == true {
                     ProgressView()
                         .controlSize(.mini)
-                        .tint(CantripHomeBackgroundStyle.activeTint)
+                        .tint(CantripHomeTheme.workingAmber)
                 }
             }
             .padding(.leading, 4)
@@ -385,8 +455,8 @@ extension ChatView {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
-                if barWidth >= 560 {
-                    Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
+                if barWidth >= 560, !remote.isConnected {
+                    Text(remote.connectionLabel)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
@@ -617,8 +687,26 @@ extension ChatView {
             onOpenSettings: (effectiveTraits.hasDuoBar || usesDuoTopBar) ? nil : {
                 beforeOpening()
                 composerFocused = false
+                settingsInitialPage = nil
                 showSettings = true
-            }
+            },
+            onManageHosts: {
+                beforeOpening()
+                composerFocused = false
+                settingsInitialPage = .macs
+                showSettings = true
+            },
+            onSelectLocal: {
+                afterPick()
+                composerFocused = false
+                if let localTab = remote.sessions.first(where: { $0.isLocalPrivate == true }) {
+                    openTab(localTab.id, picturesHome: false)
+                } else {
+                    settingsInitialPage = .models
+                    showSettings = true
+                }
+            },
+            isLocalActive: vm.activeLane == .cantrip && remote.selectedSession?.isLocalPrivate == true
         )
         .disabled(vm.sending || importingImages || submittingRemote)
     }
@@ -805,6 +893,137 @@ extension ChatView {
         return CantripPinnedSubagents.liveBackground(
             in: remote.selectedSession?.transcript ?? []
         )
+    }
+
+    /// Concept 1 floating rounded multi-line composer card used in Cantrip Home and project tabs on iOS/iPad/Duo.
+    var floatingMessageComposer: some View {
+        let session = remote.selectedSession
+        let canSend = !paused && !importingImages && !submittingRemote && !vm.sending
+            && destinationReady && composerAcceptsText && !remote.isMutating
+            && (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasImageDraft)
+        let supportsMentions = CantripTabMentions.supportsMentions(session)
+        let supportsSlash = remote.slashCommandContext != nil
+        let isPrivateLocal = session?.isLocalPrivate == true
+        let canOpenModel = session?.supportsModelSettings == true || isPrivateLocal
+        let isCompactWidth = conversationWidth > 0 && conversationWidth < 380
+
+        return CantripFloatingComposer(
+            showsMentionButton: supportsMentions,
+            showsSlashButton: supportsSlash,
+            isDisabled: !destinationReady || !composerAcceptsText || vm.sending || submittingRemote,
+            onInsertMention: { insertIOSComposerTrigger("@") },
+            onInsertSlash: { insertIOSComposerTrigger("/") }
+        ) {
+            if let sessionID = remote.selectedSessionID {
+                ImageAttachmentPicker(
+                    attachments: imageDraft(for: sessionID),
+                    importID: $imageImportID,
+                    imageSupport: session?.id == sessionID ? session?.supportsImageAttachments : nil,
+                    disabled: imagePickerDisabled,
+                    video: videoDraft(for: sessionID),
+                    videoSupport: session?.id == sessionID ? session?.supportsVideoAttachments : nil,
+                    files: fileDraft(for: sessionID),
+                    fileSupport: session?.id == sessionID ? session?.supportsFileAttachments : nil,
+                    mixedSupport: session?.id == sessionID ? session?.supportsMixedAttachments : nil,
+                    paste: $composerPaste,
+                    compact: true
+                )
+                .id(sessionID)
+            }
+        } message: {
+            TextField(
+                CantripInputComposer.placeholder(
+                    for: remote.chatInputRequest, mode: vm.remoteDeliveryMode,
+                    recipient: vm.activeLane == .home ? CantripMascotName.display(mascotName)
+                        : session?.title ?? "Cantrip"
+                ),
+                text: Binding(get: { input }, set: { input = $0; fieldText = $0 }),
+                selection: $composerSelection,
+                axis: .vertical
+            )
+            .id(composerRevision)
+            .focused($composerFocused)
+            .textFieldStyle(.plain)
+            .lineLimit(1...6)
+            .padding(.top, 2)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .disabled(!destinationReady || !composerAcceptsText || vm.sending || submittingRemote)
+            .onSubmit(sendText)
+            .modifier(BackendSlashKeyPresses(isActive: backendSlashPresentation != nil, onKey: handleBackendSlashKey))
+            .modifier(CantripMentionKeyPresses(isActive: mentionPopup != nil, onKey: handleMentionKey))
+            .composerPaste(isEnabled: !imagePickerDisabled && !importingImages) {
+                composerPaste = ComposerPasteRequest(providers: $0)
+            }
+            .accessibilityIdentifier("chat.message")
+        } trailing: {
+            if session != nil, !isPrivateLocal {
+                CantripComposerDeliveryChip(
+                    deliveryMode: $vm.remoteDeliveryMode,
+                    isDisabled: remote.isMutating || vm.sending || submittingRemote
+                )
+            }
+            if canOpenModel, let session, !(isCompactWidth && session.isStreaming) {
+                CantripComposerModelChip(
+                    label: session.effectiveBackendLabel ?? "Model",
+                    isPrivateLocal: isPrivateLocal,
+                    isDisabled: remote.isMutating
+                ) {
+                    composerFocused = false
+                    remote.modelSettingsSession = session
+                }
+            }
+            CantripStopButton(
+                session: session,
+                isConnected: remote.isConnected,
+                isMutating: remote.isMutating,
+                isStopping: remote.stoppingSessionID != nil
+                    && remote.stoppingSessionID == remote.selectedSessionID,
+                iconOnly: true,
+                compact: true,
+                onStop: vm.stopRemote
+            )
+            .disabled(vm.sending || importingImages || submittingRemote)
+            ChatMicrophoneButton(
+                isListening: voice.isListening && voice.listeningMode == .dictation,
+                isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+                onStart: startDictation,
+                onFinish: { voice.stopListening(finalize: true) },
+                onContinuousVoice: {
+                    voice.stopListening(finalize: false)
+                    showVoiceMode = true
+                },
+                compact: true
+            )
+            CantripComposerSendButton(
+                isBusy: vm.sending || submittingRemote || importingImages,
+                canSend: canSend,
+                accessibilityLabel: vm.remoteDeliveryMode == .auto && remote.chatInputRequest != nil
+                    ? "Send reply" : "Send prompt",
+                action: sendText
+            )
+        } accessory: {
+            CantripInputComposer(
+                model: remote, deliveryMode: vm.remoteDeliveryMode,
+                maxHeight: min(320, max(72, chatAvailableHeight * 0.45)),
+                busy: vm.sending || submittingRemote || importingImages
+            )
+        }
+    }
+
+    func insertIOSComposerTrigger(_ trigger: String) {
+        if trigger == "/" {
+            input = "/"
+            fieldText = "/"
+            composerSelection = TextSelection(insertionPoint: input.endIndex)
+            remote.refreshSlashCommandsIfNeeded()
+        } else {
+            let needsSpace = !input.isEmpty && !input.hasSuffix(" ") && !input.hasSuffix("\n")
+            input += needsSpace ? " @" : "@"
+            fieldText = input
+            composerSelection = TextSelection(insertionPoint: input.endIndex)
+        }
+        composerFocused = true
     }
 
     var messageComposer: some View {

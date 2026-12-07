@@ -728,6 +728,10 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var threadReplies: [String: Int]? = nil
     var supportsModelSettings: Bool? = nil
     var modelSettingsRevision: String? = nil
+    /// The backend this tab runs on ("Copilot", "Claude Code", "Codex", "Antigravity"); nil from older Macs.
+    var backend: String? = nil
+    /// Whether this tab explicitly chose its own backend rather than following the Mac's default.
+    var hasOwnBackend: Bool? = nil
     var isLocalPrivate: Bool? = nil
     /// The Muse tab: the user's Muse chat; everything sent there goes to Muse. Nil from older Macs.
     var isMuse: Bool? = nil

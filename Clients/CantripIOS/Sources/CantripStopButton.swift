@@ -6,6 +6,7 @@ struct CantripStopButton: View {
     let isMutating: Bool
     let isStopping: Bool
     var iconOnly = false
+    var compact = false
     let onStop: (String) -> Void
 
     var isVisible: Bool {
@@ -38,11 +39,15 @@ struct CantripStopButton: View {
                 }
                 .font(.caption.weight(.semibold))
                 .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-                .frame(width: iconOnly ? 24 : nil, height: iconOnly ? 24 : nil)
-                .padding(.horizontal, iconOnly ? 6 : 8)
-                .padding(.vertical, 6)
-                .background(.red.opacity(isEnabled ? 0.12 : 0.06), in: Capsule())
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(width: (compact && iconOnly) ? 28 : (iconOnly ? 24 : nil),
+                       height: (compact && iconOnly) ? 28 : (iconOnly ? 24 : nil))
+                .padding(.horizontal, (compact && iconOnly) ? 0 : (iconOnly ? 6 : 8))
+                .padding(.vertical, (compact && iconOnly) ? 0 : 6)
+                .background(.red.opacity(isEnabled ? 0.16 : 0.06),
+                            in: (compact && iconOnly)
+                                ? AnyShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                : AnyShape(Capsule()))
+                .frame(minWidth: (compact && iconOnly) ? 28 : 44, minHeight: (compact && iconOnly) ? 28 : 44)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)

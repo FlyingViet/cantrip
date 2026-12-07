@@ -1,6 +1,6 @@
 import SwiftUI
 
-struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View, PersistentRail: View, DuoTopBar: View>: View {
+struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View, PersistentRail: View, DuoTopBar: View, Inspector: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Binding var isTabListPresented: Bool
     let hasTabs: Bool
@@ -14,6 +14,10 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     /// fit both (split screen, or unfolded upright); this reports which, and closes it on a tap outside.
     var sidebarOverlays: Binding<Bool> = .constant(false)
     var dismissPersistentSidebar: () -> Void = {}
+    /// Collapsible right Inspector pane (Concept 2) on wide screens (iPad regular width & unfolded Duo).
+    var showsInspector = false
+    var inspectorWidth: CGFloat = CantripHomeTheme.inspectorCompactWidth
+    var dismissInspector: () -> Void = {}
     /// True on every iPhone Duo pose: replaces the right vertical bar / rail with a single full-width
     /// inline top bar (or compact left-aligned time + battery strip while a Space is open).
     var usesDuoTopBar = false
@@ -30,9 +34,12 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     @ViewBuilder var persistentRail: () -> PersistentRail
     /// Single-row inline horizontal top bar rendered on iPhone Duo with its camera-safe width.
     @ViewBuilder var duoTopBar: (_ barWidth: CGFloat) -> DuoTopBar
+    /// Collapsible trailing Inspector column for wide screens (iPad & unfolded Duo).
+    @ViewBuilder var inspector: () -> Inspector
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var containerWidth: CGFloat = 0
+    @State private var splitDetailWidth: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The chat keeps at least this width beside the sidebar; narrower, the sidebar overlays it.
@@ -42,7 +49,25 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         containerWidth > 0 && containerWidth - sidebarWidth < minimumChatWidthBesideSidebar
     }
 
+    static func overlaysInspector(
+        containerWidth: CGFloat,
+        inspectorWidth: CGFloat,
+        leftColumnWidth: CGFloat = 0
+    ) -> Bool {
+        containerWidth > 0 && containerWidth - leftColumnWidth - inspectorWidth < minimumChatWidthBesideSidebar
+    }
+
     private var overlays: Bool { Self.overlaysSidebar(containerWidth: containerWidth) }
+    private var activeSideBySideLeftWidth: CGFloat {
+        (showsPersistentSidebar && !overlays) ? CantripDuoSidebar.width : 0
+    }
+    private var inspectorOverlays: Bool {
+        Self.overlaysInspector(
+            containerWidth: containerWidth,
+            inspectorWidth: inspectorWidth,
+            leftColumnWidth: activeSideBySideLeftWidth
+        )
+    }
 
     private var usesSidebar: Bool {
         allowsSidebar && hasTabs && horizontalSizeClass == .regular
@@ -141,10 +166,10 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
 
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    Color(.secondarySystemBackground)
+                    CantripHomeTheme.sidebarBackground
                         .frame(height: topChromeHeight)
                     if showsDuoTopBar {
-                        Divider().overlay(Color.white.opacity(0.08))
+                        Divider().overlay(CantripHomeTheme.hairline)
                     }
 
                     HStack(spacing: 0) {
@@ -155,7 +180,17 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                         }
                         NavigationStack { content() }
                             .environment(\.cantripDuoSpaceTrailingInset, spaceHeaderTrailingCameraInset)
+                        if showsInspector, !inspectorOverlays {
+                            Rectangle()
+                                .fill(CantripHomeTheme.hairline)
+                                .frame(width: 1)
+                                .ignoresSafeArea()
+                            inspector()
+                                .frame(width: inspectorWidth)
+                                .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                        }
                     }
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !inspectorOverlays)
                     .padding(.leading, safe.leading)
                     .padding(.trailing, safe.trailing)
                 }
@@ -179,7 +214,9 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
             }
         }
         .overlay(alignment: .leading) { overlaySidebar }
+        .overlay(alignment: .trailing) { overlayInspector }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && overlays)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && inspectorOverlays)
         .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
         .simultaneousGesture(
             DragGesture(minimumDistance: 20, coordinateSpace: .global)
@@ -221,6 +258,39 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         }
     }
 
+    /// The Inspector over a dimmed chat, when a wide window is too narrow for both side by side.
+    @ViewBuilder private var overlayInspector: some View {
+        if showsInspector, inspectorOverlays {
+            overlayInspectorContent
+        }
+    }
+
+    private var overlayInspectorContent: some View {
+        ZStack(alignment: .trailing) {
+            Color.black.opacity(0.4)
+                .ignoresSafeArea()
+                .contentShape(Rectangle())
+                .onTapGesture(perform: dismissInspector)
+                .accessibilityHidden(true)
+                .transition(.opacity)
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(CantripHomeTheme.hairline)
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+                inspector()
+                    .frame(width: inspectorWidth)
+            }
+            .accessibilityAddTraits(.isModal)
+            .accessibilityAction(.escape, dismissInspector)
+            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+        }
+    }
+
+    private var splitInspectorOverlays: Bool {
+        splitDetailWidth > 0 && splitDetailWidth - inspectorWidth < Self.minimumChatWidthBesideSidebar
+    }
+
     private var splitNavigation: some View {
         NavigationSplitView(
             columnVisibility: splitVisibility,
@@ -229,18 +299,41 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
             if hasTabs {
                 sidebar(false, { columnVisibility = .detailOnly })
                     .disabled(!canSelectTabs)
-                    .navigationSplitViewColumnWidth(min: 240, ideal: 300, max: 360)
+                    .navigationSplitViewColumnWidth(min: 240, ideal: 280, max: 340)
                     .toolbar(.hidden, for: .navigationBar)
             }
         } detail: {
-            content()
-                .toolbar(removing: .sidebarToggle)
+            HStack(spacing: 0) {
+                content()
+                    .toolbar(removing: .sidebarToggle)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showsInspector, !splitInspectorOverlays {
+                    Rectangle()
+                        .fill(CantripHomeTheme.hairline)
+                        .frame(width: 1)
+                        .ignoresSafeArea()
+                    inspector()
+                        .frame(width: inspectorWidth)
+                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !splitInspectorOverlays)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                splitDetailWidth = size.width
+                onContainerSizeChange(size)
+            }
+            .overlay(alignment: .trailing) {
+                if showsInspector, splitInspectorOverlays {
+                    overlayInspectorContent
+                }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && splitInspectorOverlays)
         }
         .navigationSplitViewStyle(.balanced)
     }
 }
 
-extension ChatNavigationView where DuoTopBar == EmptyView {
+extension ChatNavigationView where DuoTopBar == EmptyView, Inspector == EmptyView {
     @MainActor
     init(
         isTabListPresented: Binding<Bool>,
@@ -263,6 +356,8 @@ extension ChatNavigationView where DuoTopBar == EmptyView {
             showsPersistentSidebar: showsPersistentSidebar,
             sidebarOverlays: sidebarOverlays,
             dismissPersistentSidebar: dismissPersistentSidebar,
+            showsInspector: false,
+            dismissInspector: {},
             usesDuoTopBar: false,
             showsDuoTopBar: false,
             canSwipeOpenPersistentSidebar: false,
@@ -271,12 +366,13 @@ extension ChatNavigationView where DuoTopBar == EmptyView {
             sidebar: sidebar, content: content,
             persistentSidebar: persistentSidebar,
             persistentRail: persistentRail,
-            duoTopBar: { _ in EmptyView() }
+            duoTopBar: { _ in EmptyView() },
+            inspector: { EmptyView() }
         )
     }
 }
 
-extension ChatNavigationView where PersistentSidebar == EmptyView, PersistentRail == EmptyView, DuoTopBar == EmptyView {
+extension ChatNavigationView where PersistentSidebar == EmptyView, PersistentRail == EmptyView, DuoTopBar == EmptyView, Inspector == EmptyView {
     @MainActor
     init(
         isTabListPresented: Binding<Bool>,

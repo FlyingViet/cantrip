@@ -19,6 +19,8 @@ struct ImageAttachmentPicker: View {
     let fileSupport: Bool?
     /// Older Macs take images or one video per message, not both.
     let mixedSupport: Bool?
+    /// Compact 28pt `+` style for the Concept 1 floating composer toolbar.
+    let compact: Bool
 
     @State private var selectedMedia: [PhotosPickerItem] = []
     @State private var showPhotos = false
@@ -41,10 +43,12 @@ struct ImageAttachmentPicker: View {
     init(attachments: Binding<[ChatImageAttachment]>, importID: Binding<UUID?>,
          imageSupport: Bool?, disabled: Bool, video: Binding<ChatVideoAttachment?> = .constant(nil),
          videoSupport: Bool? = nil, files: Binding<[ChatFileAttachment]>? = nil, fileSupport: Bool? = nil,
-         mixedSupport: Bool? = nil, paste: Binding<ComposerPasteRequest?> = .constant(nil)) {
+         mixedSupport: Bool? = nil, paste: Binding<ComposerPasteRequest?> = .constant(nil),
+         compact: Bool = false) {
         _attachments = attachments; _importID = importID; _video = video; _paste = paste
         self.imageSupport = imageSupport; self.disabled = disabled; self.videoSupport = videoSupport
         self.files = files; self.fileSupport = fileSupport; self.mixedSupport = mixedSupport
+        self.compact = compact
     }
 
     /// What the Photos picker offers: both kinds when both still fit in the message.
@@ -105,12 +109,16 @@ struct ImageAttachmentPicker: View {
             Group {
                 if isImporting {
                     ProgressView().controlSize(.small)
+                } else if compact {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.secondary)
                 } else {
                     Image(systemName: "plus.circle")
                         .font(.system(size: 24, weight: .regular))
                 }
             }
-            .frame(width: 44, height: 44)
+            .frame(width: compact ? 28 : 44, height: compact ? 28 : 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)

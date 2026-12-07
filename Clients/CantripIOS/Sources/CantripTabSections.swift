@@ -156,7 +156,7 @@ struct CantripNewSectionButton: View {
         } label: {
             Label("New Section", systemImage: "folder.badge.plus")
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                 .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                 .contentShape(Rectangle())
         }
@@ -212,16 +212,21 @@ struct CantripTabSectionTitle: View {
             Image(systemName: "chevron.right")
                 .font(.caption2.weight(.bold))
                 .rotationEffect(.degrees(collapsed ? 0 : 90))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(CantripHomeTheme.timestampText)
                 .frame(width: 10)
             Text(group.name)
+                .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                 .lineLimit(1)
             Text("\(group.sessions.count)")
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(CantripHomeTheme.timestampText)
             let working = CantripHomeTabCounts.working(in: group.sessions)
             if working > 0 {
-                Text("· \(working) working")
-                    .foregroundStyle(CantripHomeBackgroundStyle.activeTint)
+                Text("\(working) working")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(CantripHomeTheme.workingAmber)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
             }
         }
         .textCase(uppercase ? .uppercase : nil)

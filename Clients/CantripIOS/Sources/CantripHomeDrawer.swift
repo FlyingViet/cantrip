@@ -115,7 +115,7 @@ struct CantripTabAgeText: View {
                 Text(CantripRelativeTime.short(date, now: Date()))
                     .font(.caption)
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.timestampText)
                     .lineLimit(1)
                     .fixedSize()
             }
@@ -297,13 +297,14 @@ struct CantripTabHeaderTitle: View {
 /// sidebar, so the drawer lists Chat, Tasks, Artifacts and Builds, as the unfolded Duo's sidebar does.
 extension CantripRemoteModel {
     /// The count beside a Home section in the left menu: Chat's questions waiting for an
-    /// answer, Tasks' running runs; nil when there is none.
+    /// answer, Tasks' running runs, Spaces' count; nil when there is none.
     func homeSectionBadge(_ section: CantripHomeSection) -> Int? {
         let home = currentHomeSummary
         let count: Int
         switch section {
         case .chat: count = home?.isCantripHome == true ? home?.pendingInputCount ?? 0 : 0
         case .tasks: count = homeTasks.filter { $0.state == "running" }.count
+        case .spaces: count = homeSpaces.count
         default: count = 0
         }
         return count > 0 ? count : nil

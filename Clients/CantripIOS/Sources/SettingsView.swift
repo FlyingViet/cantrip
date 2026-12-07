@@ -13,6 +13,8 @@ struct SettingsView: View {
     var macTools: AnyView? = nil
     /// The presenting chat's traits: a sheet's own window never hears the Duo's hinge.
     var displayTraits = ChatDisplayTraits()
+    /// Optional page to open immediately (e.g. `.macs` from the server selector footer).
+    var initialPage: SettingsPage? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var page: SettingsPage?
     @State private var fallback: CantripUsageFallback?
@@ -54,8 +56,15 @@ struct SettingsView: View {
             if let page { lastPage = page.rawValue }
         }
         .onChange(of: showsSideBySide, initial: true) { _, sideBySide in
-            // Beside the list a page is always open: the last one, or Macs.
-            if sideBySide, page == nil { page = Self.restoredPage(lastPage) }
+            if let initialPage, page == nil {
+                page = initialPage
+            } else if sideBySide, page == nil {
+                // Beside the list a page is always open: the last one, or Macs.
+                page = Self.restoredPage(lastPage)
+            }
+        }
+        .onAppear {
+            if let initialPage, page == nil { page = initialPage }
         }
         #if DEBUG
         .onAppear { if let target = CantripUITestFixtures.settingsPage { page = target } }

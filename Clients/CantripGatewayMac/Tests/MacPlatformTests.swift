@@ -213,6 +213,16 @@ final class MacHomeNavigationTests: XCTestCase {
         navigation.openChat(prefill: "Hi")
         XCTAssertEqual(env.executionLane, .home)
         XCTAssertEqual(navigation.section, .chat)
+
+        // Inspector toggle and Terminal integration
+        navigation.showingInspector = false
+        navigation.toggleInspector()
+        XCTAssertTrue(navigation.showingInspector)
+        navigation.toggleTerminalInspector()
+        XCTAssertTrue(navigation.showingInspector)
+        XCTAssertEqual(navigation.inspectorSegment, .terminal)
+        navigation.toggleTerminalInspector()
+        XCTAssertFalse(navigation.showingInspector)
     }
 }
 

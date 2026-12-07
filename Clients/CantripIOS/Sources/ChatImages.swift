@@ -193,6 +193,7 @@ struct ChatAssistantText: View {
     var loadsImages = true
     @Environment(\.openURL) private var openURL
     @Environment(\.cantripMentionLinks) private var mentionLinks
+    @Environment(\.cantripProseMaxWidth) private var proseMaxWidth
 
     var body: some View {
         // Tab mentions read as a bold "@Label", linked when the tab can open from here.
@@ -206,6 +207,7 @@ struct ChatAssistantText: View {
                     CantripMarkdownText(markdown: prose, size: size, secondary: secondary) { url in
                         _ = open(url)
                     }
+                    .frame(maxWidth: proseMaxWidth ?? .infinity, alignment: .leading)
                 case .code(let code, _):
                     CantripCodeBlockText(code: code, size: size, secondary: secondary)
                 case .table(let table):

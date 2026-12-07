@@ -569,6 +569,7 @@ struct CantripSpaceRunnerScreen: View {
     let initialSummary: CantripSpaceSummary?
     let openChat: (String?) -> Void
     let sendToChat: (String) -> Void
+    var embeddedInInspector: Bool = false
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatDisplayTraits) private var displayTraits
@@ -607,7 +608,7 @@ struct CantripSpaceRunnerScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if usesDuoTopBar {
+            if usesDuoTopBar && !embeddedInInspector {
                 duoInlineHeaderBar
                 Divider().overlay(Color.white.opacity(0.08))
             }
@@ -718,13 +719,13 @@ struct CantripSpaceRunnerScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: toastMessage)
-        .navigationTitle(summary?.name ?? "Space")
+        .navigationTitle(embeddedInInspector ? "" : (summary?.name ?? "Space"))
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(usesDuoTopBar ? .hidden : .visible, for: .navigationBar)
+        .toolbar((usesDuoTopBar || embeddedInInspector) ? .hidden : .visible, for: .navigationBar)
         #endif
         .toolbar {
-            if !usesDuoTopBar {
+            if !usesDuoTopBar && !embeddedInInspector {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         editRequestText = ""

@@ -96,7 +96,11 @@ extension CantripRemoteModel {
                 transcriptRevision += 1
             }
             if let chosenID, selectingSessionID == chosenID {
-                if isHomeSelected { await refreshHomeData() }
+                if isHomeSelected {
+                    await refreshHomeData()
+                } else if homeInspectorViewers > 0 {
+                    await refreshInspectorData()
+                }
                 recoverTailscale()
                 return
             }
@@ -160,7 +164,11 @@ extension CantripRemoteModel {
                 cancelDetailRefresh()
                 if detailError != nil { detailError = nil }
             }
-            if isHomeSelected { await refreshHomeData() }
+            if isHomeSelected {
+                await refreshHomeData()
+            } else if homeInspectorViewers > 0 {
+                await refreshInspectorData()
+            }
             recoverTailscale()
         } catch is CancellationError {
             return
