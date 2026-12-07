@@ -229,7 +229,7 @@ extension SessionTabTests {
         // Privacy scan of outgoing commits.
         let log = "\u{0}abcdef1234567\u{1}Example Bot <bot@users.noreply.github.com>\n"
             + "+let host = \"10.1.2.3\" // ok\n+contact: someone@example.org\n+url: box.tail1234ab.ts.net\n"
-            + "+fine: bot@users.noreply.github.com and test@example.com\n+says Fixture Person\n"
+            + "+fine: bot@users.noreply.github.com and test@example.com and home.tailnet.ts.net and studio.example.ts.net\n+says Fixture Person\n"
         let scan = AgentPolicyPrivacyScan.scan(log: log, privateTerms: ["Fixture Person"])
         precondition(scan.commits == 1 && scan.findings.count == 4
                      && scan.summary.contains("private network address: 10.1.2.3")

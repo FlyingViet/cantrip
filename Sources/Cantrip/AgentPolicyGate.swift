@@ -337,6 +337,7 @@ enum AgentPolicyPrivacyScan {
                         let value = String(added[found])
                         if label == "email address", value.lowercased().hasSuffix("noreply.github.com") || value.lowercased().hasSuffix("@example.com") { continue }
                         if label == "private network address", value.hasPrefix("127.") || value == "10.0.0.0" { continue }
+                        if label == "tailnet name", ["tailnet.ts.net", "example.ts.net"].contains(value.lowercased()) { continue }
                         note("\(sha) \(label): \(value)")
                     }
                 }
