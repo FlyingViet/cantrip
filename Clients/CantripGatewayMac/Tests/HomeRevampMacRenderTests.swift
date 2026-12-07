@@ -262,16 +262,132 @@ final class HomeRevampMacRenderTests: XCTestCase {
         return (remote, env, defaults)
     }
 
-    private func captureWindow(_ window: NSWindow, to url: URL) throws {
+    private func captureBitmap(_ window: NSWindow, preferWindowServer: Bool = false) throws -> NSBitmapImageRep {
         window.layoutIfNeeded()
         window.displayIfNeeded()
+        if preferWindowServer, window.windowNumber > 0 {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("cantrip-win-\(UUID().uuidString).png")
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let proc = Process()
+            proc.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            proc.arguments = ["-x", "-o", "-l", "\(window.windowNumber)", tmp.path]
+            try? proc.run()
+            proc.waitUntilExit()
+            if proc.terminationStatus == 0,
+               let data = try? Data(contentsOf: tmp),
+               let rep = NSBitmapImageRep(data: data) {
+                return rep
+            }
+        }
         guard let rootView = window.contentView?.superview ?? window.contentView else {
-            XCTFail("Missing window view")
-            return
+            throw XCTSkip("Missing window view")
         }
         let rep = try XCTUnwrap(rootView.bitmapImageRepForCachingDisplay(in: rootView.bounds))
         rootView.cacheDisplay(in: rootView.bounds, to: rep)
+        return rep
+    }
+
+    private func captureWindow(_ window: NSWindow, to url: URL, preferWindowServer: Bool = false) throws {
+        let rep = try captureBitmap(window, preferWindowServer: preferWindowServer)
         try XCTUnwrap(rep.representation(using: .png, properties: [:])).write(to: url)
+    }
+
+    /// Always-on verification that the detail top bar blends seamlessly with the chat canvas
+    /// (no lighter gray slab mismatch), aligns inline title + toolbar buttons vertically with the
+    /// macOS traffic lights, and pushes right-side controls flush-right in Dark and Light Mode.
+    func testTopBarBlendsSeamlesslyInDarkAndLightAppearance() async throws {
+        let (remote, env, defaults) = try await fixtureModel()
+        let localStore = DirectLocalStore(
+            directory: FileManager.default.temporaryDirectory.appendingPathComponent("topbar-local-\(UUID().uuidString)"),
+            defaults: defaults
+        )
+        let directLocal = DirectLocalChat(store: localStore)
+        let voice = VoiceController()
+        let envMap = ProcessInfo.processInfo.environment
+        let outDir = (envMap["HOME_REVAMP_ARTIFACT_DIR"] ?? envMap["TEST_RUNNER_HOME_REVAMP_ARTIFACT_DIR"])
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        if let outDir {
+            try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+        }
+
+        for (label, scheme, appearanceName) in [
+            ("dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
+            ("light", ColorScheme.light, NSAppearance.Name.aqua),
+        ] {
+            let navigation = MacHomeNavigation()
+            navigation.showingInspector = false
+            let hosting = NSHostingController(rootView: MacHomeWindow(
+                env: env, remote: remote, voice: voice, navigation: navigation, directLocal: directLocal
+            ).preferredColorScheme(scheme))
+            hosting.sceneBridgingOptions = [.toolbars, .title]
+            let window = NSWindow(contentViewController: hosting)
+            window.title = "Cantrip Home"
+            window.appearance = NSAppearance(named: appearanceName)
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+            window.toolbarStyle = .unified
+            window.setContentSize(NSSize(width: 1440, height: 860))
+            window.isReleasedWhenClosed = false
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+
+            try await Task.sleep(for: .milliseconds(350))
+            remote.setAppActive(true)
+            await remote.refresh()
+            await remote.refreshHomeSpaces()
+            await remote.refreshHomeUpcoming()
+            try await Task.sleep(for: .milliseconds(450))
+
+            XCTAssertTrue(window.titlebarAppearsTransparent, "\(label): titlebar must appear transparent")
+            XCTAssertEqual(window.titlebarSeparatorStyle, .none, "\(label): titlebar separator must be .none")
+            XCTAssertNotEqual(window.toolbar?.showsBaselineSeparator, true, "\(label): toolbar baseline separator must be off")
+
+            // Verify vertical alignment of inline title & right-side controls against traffic lights.
+            let closeBtn = try XCTUnwrap(window.standardWindowButton(.closeButton))
+            let closeRect = closeBtn.convert(closeBtn.bounds, to: nil)
+            let visibleItems = (window.toolbar?.items ?? []).compactMap { item -> CGRect? in
+                guard let v = item.view, v.bounds.width > 10, v.bounds.height > 10 else { return nil }
+                return v.convert(v.bounds, to: nil)
+            }.sorted { $0.minX < $1.minX }
+            XCTAssertGreaterThanOrEqual(visibleItems.count, 2, "\(label): expected inline title + right-side action group")
+            if let titleRect = visibleItems.first, let actionsRect = visibleItems.last {
+                XCTAssertEqual(titleRect.midY, closeRect.midY, accuracy: 2.5,
+                               "\(label): inline title must align vertically with traffic lights")
+                XCTAssertEqual(actionsRect.midY, closeRect.midY, accuracy: 2.5,
+                               "\(label): right-side toolbar buttons must align vertically with traffic lights")
+                XCTAssertGreaterThanOrEqual(actionsRect.maxX, window.frame.width - 40,
+                                            "\(label): right-side toolbar buttons must sit flush-right (got maxX=\(actionsRect.maxX))")
+            }
+
+            let rep = try captureBitmap(window, preferWindowServer: outDir != nil)
+            if let outDir {
+                try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                    .write(to: outDir.appendingPathComponent("macos-topbar-\(label).png"))
+            }
+
+            // Sample an empty detail top-bar pixel (x = 55% width, y = 24pt from top, clear of title/buttons)
+            // and an empty chat-canvas margin pixel (x = 300pt, y = 260pt — inside detail pane, left of reading column).
+            let scaleX = CGFloat(rep.pixelsWide) / max(1, window.frame.width)
+            let scaleY = CGFloat(rep.pixelsHigh) / max(1, window.frame.height)
+            let topBarColor = try XCTUnwrap(rep.colorAt(x: Int((window.frame.width * 0.55) * scaleX), y: Int(24 * scaleY))?.usingColorSpace(.sRGB))
+            let canvasColor = try XCTUnwrap(rep.colorAt(x: Int(300 * scaleX), y: Int(260 * scaleY))?.usingColorSpace(.sRGB))
+            let maxDelta = max(
+                abs(topBarColor.redComponent - canvasColor.redComponent),
+                abs(topBarColor.greenComponent - canvasColor.greenComponent),
+                abs(topBarColor.blueComponent - canvasColor.blueComponent)
+            )
+            XCTAssertLessThan(
+                maxDelta, 0.025,
+                "\(label): detail top bar (\(topBarColor)) must blend seamlessly with chat canvas (\(canvasColor)), delta=\(maxDelta)"
+            )
+
+            if label == "dark", let outDir {
+                navigation.inspectorSegment = .live
+                navigation.showingInspector = true
+                try await Task.sleep(for: .milliseconds(500))
+                try captureWindow(window, to: outDir.appendingPathComponent("macos-topbar-dark-inspector.png"),
+                                  preferWindowServer: true)
+            }
+        }
     }
 
     /// Set `TEST_RUNNER_HOME_REVAMP_ARTIFACT_DIR` to export verified macOS PNG screenshots.

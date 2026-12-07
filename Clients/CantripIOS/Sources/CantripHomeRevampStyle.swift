@@ -33,6 +33,30 @@ enum CantripHomeTheme {
     static let composerMaxWidth: CGFloat = 960
     static let inspectorIdealWidth: CGFloat = 348
     static let inspectorCompactWidth: CGFloat = 324
+
+    // Appearance-aware helpers: preserve exact Concept 1 charcoal surfaces in Dark Mode while
+    // keeping top bar, sidebar, and chat canvas seamless if rendered in Light Mode.
+    static func canvasSurface(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? canvasBackground : Color(red: 0.969, green: 0.973, blue: 0.980)
+    }
+
+    static func sidebarSurface(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? sidebarBackground : Color(red: 0.937, green: 0.941, blue: 0.953)
+    }
+
+    static func hairline(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? hairline : Color.black.opacity(0.08)
+    }
+
+    static func toolbarPillFill(for colorScheme: ColorScheme, active: Bool = false) -> Color {
+        if active { return accentSky.opacity(colorScheme == .dark ? 0.16 : 0.14) }
+        return colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.045)
+    }
+
+    static func toolbarPillBorder(for colorScheme: ColorScheme, active: Bool = false) -> Color {
+        if active { return accentSky.opacity(colorScheme == .dark ? 0.34 : 0.42) }
+        return colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.10)
+    }
 }
 
 extension EnvironmentValues {

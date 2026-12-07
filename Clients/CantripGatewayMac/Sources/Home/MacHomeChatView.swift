@@ -20,6 +20,7 @@ struct MacHomeChatView: View {
     var showsTerminal = true
     @AppStorage("hermes.paused") private var paused = false
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
+    @Environment(\.colorScheme) private var colorScheme
     @State private var input = ""
     @State private var textDrafts: [String: String] = [:]
     @State private var imageDrafts: [String: [ChatImageAttachment]] = [:]
@@ -78,10 +79,8 @@ struct MacHomeChatView: View {
             .frame(maxWidth: contentMaxWidth)
             inputBar
         }
-        .background(launcher.isActive ? Color.clear : CantripHomeTheme.canvasBackground)
+        .background(launcher.isActive ? Color.clear : CantripHomeTheme.canvasSurface(for: colorScheme))
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .navigationTitle(isTab ? (remote.selectedSession?.title ?? openingTab?.title ?? "Tab") : CantripMascotName.display(mascotName))
-        .navigationSubtitle(subtitle)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted, perform: dropImages)
         .overlay {
             if isDropTargeted {
@@ -408,8 +407,9 @@ struct MacHomeChatView: View {
             if launcher.isActive {
                 Rectangle().fill(.bar)
             } else {
+                let surface = CantripHomeTheme.canvasSurface(for: colorScheme)
                 LinearGradient(
-                    colors: [CantripHomeTheme.canvasBackground.opacity(0), CantripHomeTheme.canvasBackground],
+                    colors: [surface.opacity(0), surface],
                     startPoint: .top,
                     endPoint: UnitPoint(x: 0.5, y: 0.32)
                 )

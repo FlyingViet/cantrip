@@ -17,6 +17,7 @@ struct MacHomeSidebar: View {
     @ObservedObject var navigation: MacHomeNavigation
     let customizeMascot: () -> Void
     @Environment(\.macOpenSettings) private var macOpenSettings
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage(CantripMascotOutfit.storageKey) private var outfit: CantripMascotOutfit = .starryPlush
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @ObservedObject private var collapse = CantripTabSectionCollapse.shared
@@ -33,7 +34,7 @@ struct MacHomeSidebar: View {
                 .scrollContentBackground(.hidden)
             footer
         }
-        .background(CantripHomeTheme.sidebarBackground)
+        .background(CantripHomeTheme.sidebarSurface(for: colorScheme), ignoresSafeAreaEdges: .all)
     }
 
     private var topSection: some View {

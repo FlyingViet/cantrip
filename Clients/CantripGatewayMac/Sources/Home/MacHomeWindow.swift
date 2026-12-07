@@ -13,6 +13,7 @@ struct MacHomeWindow: View {
     @StateObject private var vm: ChatViewModel
     @StateObject private var usageModel = CopilotUsageModel()
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("hermes.paused") private var paused = false
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @State private var showingMaintenance = false
@@ -31,20 +32,25 @@ struct MacHomeWindow: View {
         _vm = StateObject(wrappedValue: ChatViewModel(env: env, remote: remote, voice: voice))
     }
 
+    private var canvasSurface: Color { CantripHomeTheme.canvasSurface(for: colorScheme) }
+    private var hairlineColor: Color { CantripHomeTheme.hairline(for: colorScheme) }
+
     var body: some View {
         NavigationSplitView {
             MacHomeSidebar(env: env, remote: remote, voice: voice, navigation: navigation) {
                 navigation.sheet = .mascot
             }
             .navigationSplitViewColumnWidth(min: 254, ideal: 268, max: 320)
+            .scrollEdgeEffectHidden(true, for: .top)
         } detail: {
             HStack(spacing: 0) {
                 NavigationStack { detail }
                     .id(navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .scrollEdgeEffectHidden(true, for: .top)
                 if navigation.showingInspector, !navigation.showingDirectLocal {
                     Rectangle()
-                        .fill(CantripHomeTheme.hairline)
+                        .fill(hairlineColor)
                         .frame(width: 1)
                     CantripHomeInspectorView(
                         remote: remote,
@@ -69,12 +75,33 @@ struct MacHomeWindow: View {
                 }
             }
             .animation(.easeOut(duration: 0.18), value: navigation.showingInspector)
-            .background(CantripHomeTheme.canvasBackground)
+            // Clip scrolled transcript/inspector content strictly below the transparent top bar.
+            .clipped()
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(hairlineColor)
+                    .frame(height: 1)
+                    .allowsHitTesting(false)
+            }
+            .background(canvasSurface, ignoresSafeAreaEdges: .all)
+            .toolbar(removing: .title)
+            .toolbar { toolbar }
+            .toolbarBackground(canvasSurface, for: .windowToolbar)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            .scrollEdgeEffectHidden(true, for: .top)
         }
-        .navigationTitle(detailNavigationTitle)
-        .navigationSubtitle(detailNavigationSubtitle)
+        .background(
+            MacHomeWindowChrome(
+                windowTitle: detailNavigationTitle,
+                isDark: colorScheme == .dark,
+                canvasColor: NSColor(canvasSurface),
+                sidebarColor: NSColor(CantripHomeTheme.sidebarSurface(for: colorScheme))
+            )
+        )
+        .toolbar(removing: .title)
+        .toolbarBackground(canvasSurface, for: .windowToolbar)
+        .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
         .frame(minWidth: 760, minHeight: 540)
-        .toolbar { toolbar }
         .focusedSceneValue(\.startFreshTabID, startFreshTabID)
         .modifier(MacHomeSheets(remote: remote, voice: voice, navigation: navigation, vm: vm,
                                 usageModel: usageModel, directLocal: directLocal))
@@ -248,6 +275,16 @@ struct MacHomeWindow: View {
     }
 
     @ToolbarContentBuilder private var toolbar: some ToolbarContent {
+        ToolbarItem(placement: .navigation) {
+            inlineHeaderTitle
+        }
+        .sharedBackgroundVisibility(.hidden)
+
+        ToolbarItem(placement: .automatic) {
+            Spacer(minLength: 8)
+        }
+        .sharedBackgroundVisibility(.hidden)
+
         if navigation.showingDirectLocal {
             directLocalToolbar
         } else if isTabOpen {
@@ -257,42 +294,152 @@ struct MacHomeWindow: View {
         }
     }
 
+    /// Single-line inline title + muted metadata aligned vertically with the window traffic lights (Concept 1).
+    private var inlineHeaderTitle: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(detailNavigationTitle)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+            if !detailNavigationSubtitle.isEmpty {
+                Text(detailNavigationSubtitle)
+                    .font(.system(size: 12.5, weight: .regular))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("home.header.title")
+    }
+
     /// Direct local mode: its settings and conversation; nothing here talks to the paired host.
     @ToolbarContentBuilder private var directLocalToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            Button {
-                navigation.showingDirectLocalSettings = true
-            } label: {
-                Label("Local Model Settings", systemImage: "slider.horizontal.3")
+            HStack(spacing: 6) {
+                Button {
+                    navigation.showingDirectLocalSettings = true
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 12, weight: .medium))
+                        Text("Settings")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                    .foregroundStyle(Color.primary.opacity(0.84))
+                    .padding(.horizontal, 10)
+                    .frame(height: 27)
+                    .background(
+                        CantripHomeTheme.toolbarPillFill(for: colorScheme),
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 7, style: .continuous)
+                            .strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Local model server, model, context and system prompt")
+                moreMenu
             }
-            .help("Local model server, model, context and system prompt")
-            moreMenu
+            .padding(.trailing, 4)
         }
+        .sharedBackgroundVisibility(.hidden)
     }
 
-    /// A project tab: Stop (when working), collapsible Inspector toggle, and More menu.
+    /// A project tab: Stop (when working), Background, Inspector toggle, Terminal, and More menu.
     /// Delivery mode and Model/Backend controls live cleanly inside the floating composer card.
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            CantripStopButton(
-                session: remote.selectedSession,
-                isConnected: remote.isConnected,
-                isMutating: remote.isMutating,
-                isStopping: remote.stoppingSessionID != nil
-                    && remote.stoppingSessionID == remote.selectedSessionID,
-                onStop: vm.stopRemote
-            )
-            .disabled(vm.sending)
-            inspectorToolbarButton
-            moreMenu
+            HStack(spacing: 6) {
+                CantripStopButton(
+                    session: remote.selectedSession,
+                    isConnected: remote.isConnected,
+                    isMutating: remote.isMutating,
+                    isStopping: remote.stoppingSessionID != nil
+                        && remote.stoppingSessionID == remote.selectedSessionID,
+                    onStop: vm.stopRemote
+                )
+                .disabled(vm.sending)
+                backgroundToolbarButton
+                inspectorToolbarButton
+                terminalToolbarButton
+                moreMenu
+            }
+            .padding(.trailing, 4)
         }
+        .sharedBackgroundVisibility(.hidden)
     }
 
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            inspectorToolbarButton
-            moreMenu
+            HStack(spacing: 6) {
+                backgroundToolbarButton
+                inspectorToolbarButton
+                terminalToolbarButton
+                moreMenu
+            }
+            .padding(.trailing, 4)
         }
+        .sharedBackgroundVisibility(.hidden)
+    }
+
+    private var backgroundToolbarButton: some View {
+        let activeCount = backgroundCount
+        let inputCount = backgroundInputCount
+        let highlighted = inputCount > 0 || activeCount > 0
+        return Button {
+            navigation.showBackground()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "clock")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(highlighted ? CantripHomeTheme.workingAmber : Color.primary.opacity(0.80))
+                Text("Background")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(highlighted ? Color.primary : Color.primary.opacity(0.82))
+                if inputCount > 0 {
+                    Text("?")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(CantripHomeTheme.workingAmber, in: Capsule())
+                } else if activeCount > 0 {
+                    Text(activeCount > 9 ? "9+" : "\(activeCount)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(CantripHomeTheme.workingAmber, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 27)
+            .background(
+                CantripHomeTheme.toolbarPillFill(for: colorScheme),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        highlighted ? CantripHomeTheme.workingAmber.opacity(0.35)
+                            : CantripHomeTheme.toolbarPillBorder(for: colorScheme),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Background tasks and scheduled runs (⌘B)")
+        .accessibilityLabel("Background")
+        .accessibilityValue(inputCount > 0
+            ? "\(inputCount) \(inputCount == 1 ? "needs" : "need") your input"
+                + (activeCount > 0 ? ", \(activeCount) running" : "")
+            : activeCount == 0 ? "Nothing running" : "\(activeCount) running")
+        .accessibilityIdentifier("home.background")
     }
 
     private var inspectorToolbarButton: some View {
@@ -313,7 +460,11 @@ struct MacHomeWindow: View {
                     .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.82))
                 Text("Inspector")
                     .font(.system(size: 12, weight: .medium))
-                    .foregroundStyle(active ? Color(red: 0.576, green: 0.773, blue: 0.992) : Color.primary.opacity(0.82))
+                    .foregroundStyle(
+                        active
+                            ? (colorScheme == .dark ? Color(red: 0.576, green: 0.773, blue: 0.992) : CantripHomeTheme.accentBlue)
+                            : Color.primary.opacity(0.82)
+                    )
                 if attention > 0, !active {
                     Circle()
                         .fill(CantripHomeTheme.workingAmber)
@@ -323,13 +474,13 @@ struct MacHomeWindow: View {
             .padding(.horizontal, 9)
             .frame(height: 27)
             .background(
-                active ? CantripHomeTheme.accentSky.opacity(0.16) : Color.white.opacity(0.04),
+                CantripHomeTheme.toolbarPillFill(for: colorScheme, active: active),
                 in: RoundedRectangle(cornerRadius: 7, style: .continuous)
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(
-                        active ? CantripHomeTheme.accentSky.opacity(0.32) : Color.white.opacity(0.08),
+                        CantripHomeTheme.toolbarPillBorder(for: colorScheme, active: active),
                         lineWidth: 1
                     )
             )
@@ -338,6 +489,36 @@ struct MacHomeWindow: View {
         .help(active ? "Hide Inspector (⌘])" : "Show Inspector — Live, Spaces & Terminal (⌘])")
         .accessibilityLabel(active ? "Hide Inspector" : "Show Inspector")
         .accessibilityIdentifier("home.inspector.toggle")
+    }
+
+    private var terminalToolbarButton: some View {
+        let active = navigation.showingInspector && navigation.inspectorSegment == .terminal
+        return Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+                navigation.toggleTerminalInspector()
+            }
+        } label: {
+            Image(systemName: "apple.terminal")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.82))
+                .frame(width: 28, height: 27)
+                .background(
+                    CantripHomeTheme.toolbarPillFill(for: colorScheme, active: active),
+                    in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        .strokeBorder(
+                            CantripHomeTheme.toolbarPillBorder(for: colorScheme, active: active),
+                            lineWidth: 1
+                        )
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(remote.selectedSession == nil)
+        .help(active ? "Hide Terminal (⌃`)" : "Toggle Terminal (⌃`)")
+        .accessibilityLabel(active ? "Hide Terminal" : "Terminal")
+        .accessibilityIdentifier("home.terminal.toggle")
     }
 
     /// The one More menu in every toolbar: the open tab's actions (or Home's model and
@@ -403,9 +584,26 @@ struct MacHomeWindow: View {
                 MacSettingsLink { Label("Settings…", systemImage: "gearshape") }
             }
         } label: {
-            Label("More", systemImage: paused ? "pause.circle" : "ellipsis.circle")
+            Image(systemName: paused ? "pause.circle" : "ellipsis")
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(paused ? CantripHomeTheme.workingAmber : Color.primary.opacity(0.82))
+                .frame(width: 28, height: 27)
+                .contentShape(Rectangle())
         }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .frame(width: 28, height: 27)
+        .background(
+            CantripHomeTheme.toolbarPillFill(for: colorScheme),
+            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1)
+        )
         .help(paused ? "More — agent paused" : "More")
+        .accessibilityLabel("More")
         .accessibilityIdentifier(navigation.showingDirectLocal ? "directLocal.menu" : isTabOpen ? "tab.menu" : "home.menu")
     }
 
@@ -589,5 +787,79 @@ extension View {
     /// shared sheets a comfortable window-sized frame.
     func macSheetFrame(width: CGFloat = 600, height: CGFloat = 600) -> some View {
         frame(minWidth: min(width, 480), idealWidth: width, minHeight: min(height, 420), idealHeight: height)
+    }
+}
+
+/// Synchronizes the hosting `NSWindow`'s titlebar chrome so the detail top bar blends seamlessly
+/// with the chat canvas (no contrasting gray slab in Dark or Light appearance) while keeping
+/// native unified traffic lights, window drag, and `NavigationStack` back support.
+private struct MacHomeWindowChrome: NSViewRepresentable {
+    let windowTitle: String
+    let isDark: Bool
+    let canvasColor: NSColor
+    let sidebarColor: NSColor
+
+    func makeNSView(context: Context) -> ChromeObserverView {
+        let view = ChromeObserverView()
+        view.apply = { window in
+            Self.configure(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
+        }
+        return view
+    }
+
+    func updateNSView(_ view: ChromeObserverView, context: Context) {
+        view.apply = { window in
+            Self.configure(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
+        }
+        if let window = view.window {
+            Self.configure(window: window, title: windowTitle, isDark: isDark, canvasColor: canvasColor)
+        }
+    }
+
+    @MainActor
+    static func configure(window: NSWindow, title: String, isDark: Bool, canvasColor: NSColor) {
+        if window.title != title { window.title = title }
+        let desiredAppearance = NSAppearance(named: isDark ? .darkAqua : .aqua)
+        if window.appearance?.name != desiredAppearance?.name {
+            window.appearance = desiredAppearance
+        }
+        if !window.styleMask.contains(.fullSizeContentView) {
+            window.styleMask.insert(.fullSizeContentView)
+        }
+        if !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
+        if window.titlebarSeparatorStyle != .none { window.titlebarSeparatorStyle = .none }
+        if window.toolbarStyle != .unified { window.toolbarStyle = .unified }
+        if window.toolbar?.showsBaselineSeparator == true { window.toolbar?.showsBaselineSeparator = false }
+        window.backgroundColor = canvasColor
+        if let rootVC = window.contentViewController {
+            clearSplitTitlebarSeparators(in: rootVC)
+        }
+    }
+
+    @MainActor
+    private static func clearSplitTitlebarSeparators(in controller: NSViewController) {
+        if let split = controller as? NSSplitViewController {
+            for item in split.splitViewItems where item.titlebarSeparatorStyle != .none {
+                item.titlebarSeparatorStyle = .none
+            }
+        }
+        for child in controller.children {
+            clearSplitTitlebarSeparators(in: child)
+        }
+    }
+
+    final class ChromeObserverView: NSView {
+        var apply: ((NSWindow) -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            guard let window else { return }
+            apply?(window)
+            // Re-apply on the next turn after NavigationSplitView finishes building its NSSplitViewController.
+            DispatchQueue.main.async { [weak self, weak window] in
+                guard let self, let window else { return }
+                self.apply?(window)
+            }
+        }
     }
 }

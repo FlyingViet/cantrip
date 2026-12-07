@@ -24,8 +24,6 @@ struct MacDirectLocalView: View {
                     .padding(.bottom, 12)
             }
         }
-        .navigationTitle("Local Model")
-        .navigationSubtitle("On this Mac · not synced")
         .onAppear { if chat.isConfigured { composerFocused = true } }
     }
 

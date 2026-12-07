@@ -226,8 +226,12 @@ final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
         hosting.sceneBridgingOptions = [.toolbars, .title]
         let window = NSWindow(contentViewController: hosting)
         window.title = "Cantrip Home"
+        window.appearance = NSAppearance(named: .darkAqua)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
+        window.titlebarAppearsTransparent = true
+        window.titlebarSeparatorStyle = .none
+        window.backgroundColor = NSColor(CantripHomeTheme.canvasBackground)
         window.setContentSize(NSSize(width: 1180, height: 820))
         window.isReleasedWhenClosed = false
         window.delegate = self
