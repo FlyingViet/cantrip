@@ -172,19 +172,6 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
             duoShellBody(geo: geo)
         }
         .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 20, coordinateSpace: .global)
-                .onEnded { value in
-                    guard !isSpaceOverlayPresented,
-                          canSwipeOpenPersistentSidebar,
-                          !showsPersistentSidebar,
-                          CantripDrawerGesture.shouldOpen(
-                            start: value.startLocation,
-                            translation: value.translation
-                          ) else { return }
-                    openPersistentSidebar()
-                }
-        )
     }
 
     private func duoShellBody(geo: GeometryProxy) -> some View {
@@ -227,6 +214,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
 
                     DuoShellColumns(
                         showsPersistentSidebar: showsPersistentSidebar,
+                        canSwipeOpenPersistentSidebar: canSwipeOpenPersistentSidebar,
                         liveOverlays: liveOverlays,
                         showsInspector: showsInspector,
                         liveInspectorOverlays: liveInspectorOverlays,
@@ -234,6 +222,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                         inspectorWidth: inspectorWidth,
                         spaceLeadingInset: topLayout.spaceHeaderLeadingInset,
                         spaceTrailingInset: topLayout.spaceHeaderTrailingInset,
+                        openPersistentSidebar: openPersistentSidebar,
                         dismissPersistentSidebar: dismissPersistentSidebar,
                         dismissInspector: dismissInspector,
                         persistentSidebar: persistentSidebar,
@@ -460,7 +449,9 @@ extension ChatNavigationView where PersistentSidebar == EmptyView, PersistentRai
 /// `ChatNavigationView` on iOS's 1 MB main-thread stack.
 private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
     let showsPersistentSidebar: Bool
+    let canSwipeOpenPersistentSidebar: Bool
     let liveOverlays: Bool
     let showsInspector: Bool
     let liveInspectorOverlays: Bool
@@ -468,21 +459,53 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
     let inspectorWidth: CGFloat
     let spaceLeadingInset: CGFloat
     let spaceTrailingInset: CGFloat
+    let openPersistentSidebar: () -> Void
     let dismissPersistentSidebar: () -> Void
     let dismissInspector: () -> Void
     @ViewBuilder let persistentSidebar: () -> PersistentSidebar
     @ViewBuilder let content: () -> Content
     @ViewBuilder let inspector: () -> Inspector
 
+    @State private var sidebarDragProgress: CGFloat? = nil
+    @State private var sidebarDragStartProgress: CGFloat = 0
+    @State private var isSidebarSettling = false
+    @State private var suppressSidebarTransition = false
+    @State private var animationGeneration = 0
+
+    private var isRightToLeft: Bool { layoutDirection == .rightToLeft }
+    private var directionSign: CGFloat { isRightToLeft ? -1 : 1 }
+    private var sidebarTotalWidth: CGFloat { CantripDuoSidebar.width + 1 }
+    private var isSidebarVisible: Bool { showsPersistentSidebar || sidebarDragProgress != nil }
+    private var effectiveSidebarProgress: CGFloat { sidebarDragProgress ?? (showsPersistentSidebar ? 1 : 0) }
+
     var body: some View {
+        let sideBySideMounted = !liveOverlays && isSidebarVisible
+        let overlayMounted = !isSpaceOverlayPresented && liveOverlays && isSidebarVisible
+        let progress = effectiveSidebarProgress
+
         HStack(spacing: 0) {
-            if showsPersistentSidebar, !liveOverlays {
-                persistentSidebar()
-                    .cantripSwipeAwayGesture(dismissPersistentSidebar)
-                Rectangle()
-                    .fill(CantripHomeTheme.hairline)
-                    .frame(width: 1)
-                    .ignoresSafeArea()
+            if sideBySideMounted {
+                HStack(spacing: 0) {
+                    persistentSidebar()
+                        .frame(width: CantripDuoSidebar.width)
+                    Rectangle()
+                        .fill(CantripHomeTheme.hairline)
+                        .frame(width: 1)
+                        .ignoresSafeArea()
+                }
+                .frame(width: max(0, sidebarTotalWidth * progress), alignment: .trailing)
+                .clipped()
+                .allowsHitTesting(sidebarDragProgress == nil)
+                .transition(
+                    suppressSidebarTransition
+                        ? .identity
+                        : (reduceMotion ? .opacity : .move(edge: .leading))
+                )
+                .transaction { t in
+                    if suppressSidebarTransition && sidebarDragProgress == nil {
+                        t.animation = nil
+                    }
+                }
             }
             NavigationStack { content() }
                 .environment(\.cantripDuoSpaceLeadingInset, spaceLeadingInset)
@@ -498,29 +521,63 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !liveInspectorOverlays)
-        .overlay(alignment: .leading) {
-            if !isSpaceOverlayPresented, showsPersistentSidebar, liveOverlays {
-                ZStack(alignment: .leading) {
-                    Color.black.opacity(0.4)
+        .background {
+            #if os(iOS)
+            CantripDrawerPanInstaller(
+                isMenuOpen: showsPersistentSidebar,
+                canOpen: !isSpaceOverlayPresented && canSwipeOpenPersistentSidebar && !showsPersistentSidebar && !isSidebarSettling,
+                canClose: !isSpaceOverlayPresented && showsPersistentSidebar && !isSidebarSettling,
+                closeStripWidth: liveOverlays ? nil : (CantripDuoSidebar.width + 20),
+                isRightToLeft: isRightToLeft,
+                onBegan: { tx in beginSidebarDrag(signedTranslationX: tx) },
+                onChanged: { tx in updateSidebarDrag(signedTranslationX: tx) },
+                onEnded: { tx, vx in endSidebarDrag(signedTranslationX: tx, signedVelocityX: vx) },
+                onCancelled: { cancelSidebarDrag() }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            #endif
+        }
+        .overlay(alignment: isRightToLeft ? .trailing : .leading) {
+            if overlayMounted {
+                ZStack(alignment: isRightToLeft ? .trailing : .leading) {
+                    Color.black.opacity(0.4 * progress)
                         .ignoresSafeArea(.container, edges: .bottom)
                         .contentShape(Rectangle())
-                        .onTapGesture(perform: dismissPersistentSidebar)
-                        .gesture(DragGesture(minimumDistance: 20).onEnded { value in
-                            if CantripDrawerGesture.shouldClose(translation: value.translation) { dismissPersistentSidebar() }
-                        })
+                        .onTapGesture {
+                            if sidebarDragProgress == nil { dismissPersistentSidebar() }
+                        }
                         .accessibilityHidden(true)
-                        .transition(.opacity)
+                        .transition(suppressSidebarTransition ? .identity : .opacity)
                     HStack(spacing: 0) {
                         persistentSidebar()
+                            .frame(width: CantripDuoSidebar.width)
                         Rectangle()
                             .fill(CantripHomeTheme.hairline)
                             .frame(width: 1)
                             .ignoresSafeArea(.container, edges: .bottom)
                     }
-                    .cantripSwipeAwayGesture(dismissPersistentSidebar)
+                    .shadow(
+                        color: progress > 0.01 ? Color.black.opacity(0.35 * progress) : .clear,
+                        radius: 14,
+                        x: directionSign * 4,
+                        y: 0
+                    )
+                    .offset(x: -directionSign * sidebarTotalWidth * (1 - progress))
+                    .allowsHitTesting(sidebarDragProgress == nil)
                     .accessibilityAddTraits(.isModal)
                     .accessibilityAction(.escape, dismissPersistentSidebar)
-                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                    .transition(
+                        suppressSidebarTransition
+                            ? .identity
+                            : (reduceMotion ? .opacity : .offset(x: -directionSign * sidebarTotalWidth))
+                    )
+                }
+                .transaction { t in
+                    if suppressSidebarTransition && sidebarDragProgress == nil {
+                        t.animation = nil
+                    }
                 }
             }
         }
@@ -547,8 +604,119 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
                 }
             }
         }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && liveOverlays)
+        .animation(suppressSidebarTransition || reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && liveOverlays)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && liveInspectorOverlays)
+        .onChange(of: isSpaceOverlayPresented) { _, presented in
+            if presented { resetSidebarDrag() }
+        }
+        .onChange(of: liveOverlays) { _, _ in
+            resetSidebarDrag()
+        }
+    }
+
+    private func resetSidebarDrag() {
+        animationGeneration += 1
+        isSidebarSettling = false
+        sidebarDragProgress = nil
+        suppressSidebarTransition = false
+    }
+
+    private func beginSidebarDrag(signedTranslationX: CGFloat) {
+        animationGeneration += 1
+        isSidebarSettling = false
+        let start: CGFloat = sidebarDragProgress ?? (showsPersistentSidebar ? 1 : 0)
+        sidebarDragStartProgress = start
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            suppressSidebarTransition = true
+            sidebarDragProgress = CantripDrawerGesture.progress(
+                startProgress: start,
+                signedTranslationX: signedTranslationX,
+                panelWidth: CantripDuoSidebar.width
+            )
+        }
+    }
+
+    private func updateSidebarDrag(signedTranslationX: CGFloat) {
+        guard !isSidebarSettling else { return }
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            sidebarDragProgress = CantripDrawerGesture.progress(
+                startProgress: sidebarDragStartProgress,
+                signedTranslationX: signedTranslationX,
+                panelWidth: CantripDuoSidebar.width
+            )
+        }
+    }
+
+    private func endSidebarDrag(signedTranslationX: CGFloat, signedVelocityX: CGFloat) {
+        let current = CantripDrawerGesture.progress(
+            startProgress: sidebarDragStartProgress,
+            signedTranslationX: signedTranslationX,
+            panelWidth: CantripDuoSidebar.width
+        )
+        let shouldOpen = CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: showsPersistentSidebar,
+            progress: current,
+            signedTranslationX: signedTranslationX,
+            signedVelocityX: signedVelocityX,
+            panelWidth: CantripDuoSidebar.width
+        )
+        settleSidebar(toOpen: shouldOpen, from: current, signedVelocityX: signedVelocityX)
+    }
+
+    private func cancelSidebarDrag() {
+        guard let current = sidebarDragProgress else { return }
+        settleSidebar(toOpen: showsPersistentSidebar, from: current, signedVelocityX: 0)
+    }
+
+    private func settleSidebar(toOpen: Bool, from current: CGFloat, signedVelocityX: CGFloat) {
+        let target: CGFloat = toOpen ? 1 : 0
+        let duration = CantripDrawerGesture.settleDuration(
+            from: current,
+            to: target,
+            signedVelocityX: signedVelocityX,
+            panelWidth: CantripDuoSidebar.width
+        )
+        animationGeneration += 1
+        let gen = animationGeneration
+        isSidebarSettling = true
+
+        if toOpen && !showsPersistentSidebar {
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                openPersistentSidebar()
+            }
+        }
+
+        cantripRunDrawerSettleAnimation(duration: duration, reduceMotion: reduceMotion) {
+            sidebarDragProgress = target
+        } completion: {
+            guard animationGeneration == gen else { return }
+            isSidebarSettling = false
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                if !toOpen && showsPersistentSidebar {
+                    suppressSidebarTransition = true
+                    dismissPersistentSidebar()
+                }
+                sidebarDragProgress = nil
+                if toOpen {
+                    suppressSidebarTransition = false
+                }
+            }
+            if !toOpen {
+                DispatchQueue.main.async {
+                    if animationGeneration == gen, sidebarDragProgress == nil {
+                        suppressSidebarTransition = false
+                    }
+                }
+            }
+        }
     }
 }
 

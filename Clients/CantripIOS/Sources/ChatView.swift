@@ -150,7 +150,7 @@ struct ChatView: View {
             canSwipeOpenPersistentSidebar: effectiveTraits.isUnfoldedDuo && !isSpaceFullWidth && vm.activeLane.usesCantripRemote && remoteTabsEnabled,
             openPersistentSidebar: {
                 composerFocused = false
-                withAnimation(.snappy) { isDuoSidebarOpen = true }
+                isDuoSidebarOpen = true
             },
             onContainerSizeChange: { containerSize = $0 }
         ) { isModal, dismiss in

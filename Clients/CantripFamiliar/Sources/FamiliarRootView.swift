@@ -221,10 +221,6 @@ struct FamiliarRootView: View {
             }
         }
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
-        .overlay(alignment: .leading) {
-            overlaySidebar
-        }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: isSidebarCurrentlyOpen && sidebarOverlays)
         .cantripTabDrawer(
             isPresented: $showingDrawer,
             isEnabled: usesDrawerNavigation && store.activeSpaceID == nil
@@ -262,26 +258,6 @@ struct FamiliarRootView: View {
         GeometryReader { geo in
             duoPairedShellBody(geo: geo)
         }
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 20, coordinateSpace: .global)
-                .onEnded { value in
-                    guard usesSidebarNavigation,
-                          !isPad,
-                          store.activeSpaceID == nil,
-                          !isSidebarCurrentlyOpen,
-                          CantripDrawerGesture.shouldOpen(
-                            start: value.startLocation,
-                            translation: value.translation
-                          ) else { return }
-                    withAnimation(.snappy) {
-                        if sidebarOverlays {
-                            overlaySidebarOpen = true
-                        } else {
-                            duoSidebarOpen = true
-                        }
-                    }
-                }
-        )
     }
 
     private func duoPairedShellBody(geo: GeometryProxy) -> some View {
@@ -301,6 +277,8 @@ struct FamiliarRootView: View {
             ? max(0, screen.width - topLayout.spaceStatusRect.maxX)
             : 0
         let spaceOpen = store.activeSpaceID != nil
+        let liveOverlays = !isPad && FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: geo.size.width)
+        let canSwipeSidebar = usesSidebarNavigation && !isPad && !spaceOpen
 
         return ZStack(alignment: .topLeading) {
             // Keep the root Duo shell (top bar, optional sidebar, and tabs) frozen underneath so
@@ -311,8 +289,33 @@ struct FamiliarRootView: View {
                         .frame(height: topLayout.headerBackgroundHeight)
                     Divider().overlay(Color.white.opacity(0.08))
 
-                    HStack(spacing: 0) {
-                        if isSidebarCurrentlyOpen && !sidebarOverlays {
+                    FamiliarDuoShellColumns(
+                        isSidebarOpen: isSidebarCurrentlyOpen,
+                        liveOverlays: liveOverlays,
+                        canSwipeSidebar: canSwipeSidebar,
+                        isSpaceOpen: spaceOpen,
+                        openSidebar: {
+                            if liveOverlays {
+                                overlaySidebarOpen = true
+                            } else {
+                                duoSidebarOpen = true
+                            }
+                        },
+                        dismissSidebar: { animated in
+                            let close = {
+                                if liveOverlays {
+                                    overlaySidebarOpen = false
+                                } else {
+                                    duoSidebarOpen = false
+                                }
+                            }
+                            if animated {
+                                withAnimation(.snappy) { close() }
+                            } else {
+                                close()
+                            }
+                        },
+                        besideSidebar: {
                             FamiliarSidebarView(
                                 store: store,
                                 remote: remote,
@@ -320,15 +323,21 @@ struct FamiliarRootView: View {
                                 showsFooterSettings: false,
                                 onDismiss: {}
                             )
-                            .cantripSwipeAwayGesture {
-                                withAnimation(.snappy) { duoSidebarOpen = false }
-                            }
-                            Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                        },
+                        overlaySidebar: {
+                            FamiliarSidebarView(
+                                store: store,
+                                remote: remote,
+                                placement: .drawer,
+                                showsFooterSettings: !usesTopHorizontalBar,
+                                onDismiss: { withAnimation(.snappy) { overlaySidebarOpen = false } }
+                            )
+                        },
+                        content: {
+                            centerTabs
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
-
-                        centerTabs
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
+                    )
                     .padding(.leading, safe.leading)
                     .padding(.trailing, safe.trailing)
                 }
@@ -447,44 +456,6 @@ struct FamiliarRootView: View {
         }
     }
 
-    /// Overlay sidebar for unfolded Duo upright or narrow split-screen windows.
-    @ViewBuilder
-    private var overlaySidebar: some View {
-        if isSidebarCurrentlyOpen && sidebarOverlays && store.activeSpaceID == nil {
-            ZStack(alignment: .leading) {
-                Color.black.opacity(0.45)
-                    .ignoresSafeArea()
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.snappy) { overlaySidebarOpen = false }
-                    }
-                    .gesture(DragGesture(minimumDistance: 20).onEnded { value in
-                        if CantripDrawerGesture.shouldClose(translation: value.translation) {
-                            withAnimation(.snappy) { overlaySidebarOpen = false }
-                        }
-                    })
-                    .accessibilityHidden(true)
-                    .transition(.opacity)
-
-                HStack(spacing: 0) {
-                    FamiliarSidebarView(
-                        store: store,
-                        remote: remote,
-                        placement: .drawer,
-                        showsFooterSettings: !usesTopHorizontalBar,
-                        onDismiss: { withAnimation(.snappy) { overlaySidebarOpen = false } }
-                    )
-                    .frame(width: FamiliarDuoLayoutMetrics.sidebarWidth)
-                    Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
-                }
-                .cantripSwipeAwayGesture { withAnimation(.snappy) { overlaySidebarOpen = false } }
-                .accessibilityAddTraits(.isModal)
-                .accessibilityAction(.escape) { withAnimation(.snappy) { overlaySidebarOpen = false } }
-                .transition(reduceMotion ? .opacity : .move(edge: .leading))
-            }
-        }
-    }
-
     // MARK: - Unpaired Onboarding
 
     private var onboardingView: some View {
@@ -527,6 +498,238 @@ struct FamiliarRootView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+    }
+}
+
+/// Interactive finger-tracking Duo sidebar container for Familiar (both side-by-side in landscape
+/// and overlay in upright/narrow split windows), matching Cantrip Agent's `DuoShellColumns`.
+private struct FamiliarDuoShellColumns<BesideSidebar: View, OverlaySidebar: View, Content: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.layoutDirection) private var layoutDirection
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    let isSidebarOpen: Bool
+    let liveOverlays: Bool
+    let canSwipeSidebar: Bool
+    let isSpaceOpen: Bool
+    let openSidebar: () -> Void
+    let dismissSidebar: (_ animated: Bool) -> Void
+    @ViewBuilder let besideSidebar: () -> BesideSidebar
+    @ViewBuilder let overlaySidebar: () -> OverlaySidebar
+    @ViewBuilder let content: () -> Content
+
+    @State private var dragProgress: CGFloat? = nil
+    @State private var dragStartProgress: CGFloat = 0
+    @State private var isSettling = false
+    @State private var suppressTransition = false
+    @State private var animationGeneration = 0
+
+    private var isRightToLeft: Bool { layoutDirection == .rightToLeft }
+    private var directionSign: CGFloat { isRightToLeft ? -1 : 1 }
+    private var sidebarWidth: CGFloat {
+        dynamicTypeSize.isAccessibilitySize
+            ? FamiliarDuoLayoutMetrics.accessibilitySidebarWidth
+            : FamiliarDuoLayoutMetrics.sidebarWidth
+    }
+    private var sidebarTotalWidth: CGFloat { sidebarWidth + 1 }
+    private var isVisible: Bool { isSidebarOpen || dragProgress != nil }
+    private var effectiveProgress: CGFloat { dragProgress ?? (isSidebarOpen ? 1 : 0) }
+
+    var body: some View {
+        let sideBySideMounted = !liveOverlays && isVisible
+        let overlayMounted = !isSpaceOpen && liveOverlays && isVisible
+        let progress = effectiveProgress
+
+        HStack(spacing: 0) {
+            if sideBySideMounted {
+                HStack(spacing: 0) {
+                    besideSidebar()
+                        .frame(width: sidebarWidth)
+                    Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                }
+                .frame(width: max(0, sidebarTotalWidth * progress), alignment: .trailing)
+                .clipped()
+                .allowsHitTesting(dragProgress == nil)
+                .transition(
+                    suppressTransition
+                        ? .identity
+                        : (reduceMotion ? .opacity : .move(edge: .leading))
+                )
+                .transaction { t in
+                    if suppressTransition && dragProgress == nil { t.animation = nil }
+                }
+            }
+
+            content()
+        }
+        .background {
+            #if os(iOS)
+            CantripDrawerPanInstaller(
+                isMenuOpen: isSidebarOpen,
+                canOpen: canSwipeSidebar && !isSidebarOpen && !isSettling,
+                canClose: canSwipeSidebar && isSidebarOpen && !isSettling,
+                closeStripWidth: liveOverlays ? nil : (sidebarWidth + 20),
+                isRightToLeft: isRightToLeft,
+                onBegan: { tx in beginDrag(signedTranslationX: tx) },
+                onChanged: { tx in updateDrag(signedTranslationX: tx) },
+                onEnded: { tx, vx in endDrag(signedTranslationX: tx, signedVelocityX: vx) },
+                onCancelled: { cancelDrag() }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+            #endif
+        }
+        .overlay(alignment: isRightToLeft ? .trailing : .leading) {
+            if overlayMounted {
+                ZStack(alignment: isRightToLeft ? .trailing : .leading) {
+                    Color.black.opacity(0.45 * progress)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if dragProgress == nil { dismissSidebar(true) }
+                        }
+                        .accessibilityHidden(true)
+                        .transition(suppressTransition ? .identity : .opacity)
+
+                    HStack(spacing: 0) {
+                        overlaySidebar()
+                            .frame(width: sidebarWidth)
+                        Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                    }
+                    .shadow(
+                        color: progress > 0.01 ? Color.black.opacity(0.35 * progress) : .clear,
+                        radius: 14,
+                        x: directionSign * 4,
+                        y: 0
+                    )
+                    .offset(x: -directionSign * sidebarTotalWidth * (1 - progress))
+                    .allowsHitTesting(dragProgress == nil)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape) { dismissSidebar(true) }
+                    .transition(
+                        suppressTransition
+                            ? .identity
+                            : (reduceMotion ? .opacity : .offset(x: -directionSign * sidebarTotalWidth))
+                    )
+                }
+                .transaction { t in
+                    if suppressTransition && dragProgress == nil { t.animation = nil }
+                }
+            }
+        }
+        .animation(suppressTransition || reduceMotion ? nil : .easeOut(duration: 0.22), value: isSidebarOpen && liveOverlays)
+        .onChange(of: isSpaceOpen) { _, open in
+            if open { resetDrag() }
+        }
+        .onChange(of: liveOverlays) { _, _ in
+            resetDrag()
+        }
+    }
+
+    private func resetDrag() {
+        animationGeneration += 1
+        isSettling = false
+        dragProgress = nil
+        suppressTransition = false
+    }
+
+    private func beginDrag(signedTranslationX: CGFloat) {
+        animationGeneration += 1
+        isSettling = false
+        let start: CGFloat = dragProgress ?? (isSidebarOpen ? 1 : 0)
+        dragStartProgress = start
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            suppressTransition = true
+            dragProgress = CantripDrawerGesture.progress(
+                startProgress: start,
+                signedTranslationX: signedTranslationX,
+                panelWidth: sidebarWidth
+            )
+        }
+    }
+
+    private func updateDrag(signedTranslationX: CGFloat) {
+        guard !isSettling else { return }
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            dragProgress = CantripDrawerGesture.progress(
+                startProgress: dragStartProgress,
+                signedTranslationX: signedTranslationX,
+                panelWidth: sidebarWidth
+            )
+        }
+    }
+
+    private func endDrag(signedTranslationX: CGFloat, signedVelocityX: CGFloat) {
+        let current = CantripDrawerGesture.progress(
+            startProgress: dragStartProgress,
+            signedTranslationX: signedTranslationX,
+            panelWidth: sidebarWidth
+        )
+        let shouldOpen = CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: isSidebarOpen,
+            progress: current,
+            signedTranslationX: signedTranslationX,
+            signedVelocityX: signedVelocityX,
+            panelWidth: sidebarWidth
+        )
+        settle(toOpen: shouldOpen, from: current, signedVelocityX: signedVelocityX)
+    }
+
+    private func cancelDrag() {
+        guard let current = dragProgress else { return }
+        settle(toOpen: isSidebarOpen, from: current, signedVelocityX: 0)
+    }
+
+    private func settle(toOpen: Bool, from current: CGFloat, signedVelocityX: CGFloat) {
+        let target: CGFloat = toOpen ? 1 : 0
+        let duration = CantripDrawerGesture.settleDuration(
+            from: current,
+            to: target,
+            signedVelocityX: signedVelocityX,
+            panelWidth: sidebarWidth
+        )
+        animationGeneration += 1
+        let gen = animationGeneration
+        isSettling = true
+
+        if toOpen && !isSidebarOpen {
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                openSidebar()
+            }
+        }
+
+        cantripRunDrawerSettleAnimation(duration: duration, reduceMotion: reduceMotion) {
+            dragProgress = target
+        } completion: {
+            guard animationGeneration == gen else { return }
+            isSettling = false
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                if !toOpen && isSidebarOpen {
+                    suppressTransition = true
+                    dismissSidebar(false)
+                }
+                dragProgress = nil
+                if toOpen {
+                    suppressTransition = false
+                }
+            }
+            if !toOpen {
+                DispatchQueue.main.async {
+                    if animationGeneration == gen, dragProgress == nil {
+                        suppressTransition = false
+                    }
+                }
+            }
+        }
     }
 }
 

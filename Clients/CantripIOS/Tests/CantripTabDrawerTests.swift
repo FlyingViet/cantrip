@@ -237,6 +237,111 @@ final class CantripTabDrawerTests: XCTestCase {
         XCTAssertEqual(state.contentAppearances, 1)
     }
 
+    func testInteractiveDrawerTrackingMathAndSettleThresholds() {
+        // Horizontal dominance required for both opening and closing.
+        XCTAssertTrue(CantripDrawerGesture.shouldBeginTracking(
+            isOpen: false, signedTranslationX: 16, translationY: 4, signedVelocityX: 180, velocityY: 20
+        ))
+        XCTAssertFalse(CantripDrawerGesture.shouldBeginTracking(
+            isOpen: false, signedTranslationX: -20, translationY: 2, signedVelocityX: -200, velocityY: 0
+        ), "Leftward drag when closed must not open drawer")
+        XCTAssertFalse(CantripDrawerGesture.shouldBeginTracking(
+            isOpen: false, signedTranslationX: 14, translationY: 22, signedVelocityX: 60, velocityY: 260
+        ), "Vertical scrolling must not open drawer")
+        XCTAssertTrue(CantripDrawerGesture.shouldBeginTracking(
+            isOpen: true, signedTranslationX: -18, translationY: 3, signedVelocityX: -220, velocityY: 10
+        ))
+        XCTAssertFalse(CantripDrawerGesture.shouldBeginTracking(
+            isOpen: true, signedTranslationX: 24, translationY: 0, signedVelocityX: 250, velocityY: 0
+        ), "Rightward drag when already open must not start close")
+
+        // Progress clamps cleanly to [0, 1].
+        XCTAssertEqual(CantripDrawerGesture.progress(startProgress: 0, signedTranslationX: 144, panelWidth: 288), 0.5, accuracy: 0.001)
+        XCTAssertEqual(CantripDrawerGesture.progress(startProgress: 0, signedTranslationX: 500, panelWidth: 288), 1.0, accuracy: 0.001)
+        XCTAssertEqual(CantripDrawerGesture.progress(startProgress: 1, signedTranslationX: -144, panelWidth: 288), 0.5, accuracy: 0.001)
+        XCTAssertEqual(CantripDrawerGesture.progress(startProgress: 1, signedTranslationX: -500, panelWidth: 288), 0.0, accuracy: 0.001)
+
+        // Open settle: short slow pull cancels; slow drag past 35% opens; quick short flick opens.
+        XCTAssertFalse(CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: false, progress: 0.18, signedTranslationX: 60, signedVelocityX: 0, panelWidth: 349
+        ), "Short slow right pull must spring back closed")
+        XCTAssertTrue(CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: false, progress: 0.38, signedTranslationX: 133, signedVelocityX: 0, panelWidth: 349
+        ), "Slow right drag past 35% must finish opening")
+        XCTAssertTrue(CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: false, progress: 0.25, signedTranslationX: 90, signedVelocityX: 1200, panelWidth: 349
+        ), "Fast short right flick must finish opening")
+
+        // Close settle: short slow pull stays open; slow drag past 35% closes; quick left flick closes.
+        XCTAssertTrue(CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: true, progress: 0.82, signedTranslationX: -60, signedVelocityX: 0, panelWidth: 349
+        ), "Short slow left pull must spring back open")
+        XCTAssertFalse(CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: true, progress: 0.60, signedTranslationX: -140, signedVelocityX: 0, panelWidth: 349
+        ), "Slow left drag past 35% closed must finish closing")
+        XCTAssertFalse(CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: true, progress: 0.85, signedTranslationX: -50, signedVelocityX: -900, panelWidth: 349
+        ), "Fast short left flick must finish closing")
+
+        // Settle duration is bounded and shorter for faster flicks.
+        let slowDuration = CantripDrawerGesture.settleDuration(from: 0.4, to: 1, signedVelocityX: 100, panelWidth: 349)
+        let fastDuration = CantripDrawerGesture.settleDuration(from: 0.4, to: 1, signedVelocityX: 2000, panelWidth: 349)
+        XCTAssertGreaterThanOrEqual(fastDuration, CantripDrawerGesture.minimumSettleDuration)
+        XCTAssertLessThanOrEqual(slowDuration, CantripDrawerGesture.defaultSettleDuration)
+        XCTAssertLessThanOrEqual(fastDuration, slowDuration)
+    }
+
+    func testInteractiveDrawerPanRecognizerCooperatesWithScrollViewsAndLongPress() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let state = DrawerState()
+        let controller = UIHostingController(rootView: DrawerHarness(state: state))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 393, height: 852)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+
+        let pan = try XCTUnwrap(
+            (window.gestureRecognizers ?? []).compactMap { $0 as? CantripDrawerPanRecognizer }.first,
+            "CantripTabDrawer must install a CantripDrawerPanRecognizer on the window"
+        )
+        XCTAssertTrue(pan.isEnabled)
+        XCTAssertTrue(pan.cancelsTouchesInView, "Must cancel taps/links underneath once horizontal swipe begins")
+        XCTAssertFalse(pan.delaysTouchesBegan, "Must never delay normal taps or vertical scrolling")
+
+        let delegate = try XCTUnwrap(pan.delegate)
+        let verticalScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 600))
+        verticalScroll.contentSize = CGSize(width: 393, height: 1400)
+        XCTAssertTrue(
+            delegate.gestureRecognizer?(pan, shouldBeRequiredToFailBy: verticalScroll.panGestureRecognizer) ?? false,
+            "Vertical-only scroll views must yield to confirmed horizontal menu swipes"
+        )
+
+        let horizontalScroll = UIScrollView(frame: CGRect(x: 0, y: 0, width: 393, height: 180))
+        horizontalScroll.contentSize = CGSize(width: 900, height: 180)
+        XCTAssertFalse(
+            delegate.gestureRecognizer?(pan, shouldBeRequiredToFailBy: horizontalScroll.panGestureRecognizer) ?? true,
+            "Horizontal scroll views must NOT be blocked by the drawer pan recognizer"
+        )
+
+        let longPress = UILongPressGestureRecognizer()
+        XCTAssertFalse(
+            delegate.gestureRecognizer?(pan, shouldBeRequiredToFailBy: longPress) ?? true,
+            "Long-press context menus and tab drag-to-reorder must NOT wait on the drawer pan recognizer"
+        )
+
+        state.isEnabled = false
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        XCTAssertFalse(pan.isEnabled, "Disabling the drawer must disable its pan recognizer")
+    }
+
     private func scrollView(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView { return scroll }
         return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
