@@ -506,21 +506,25 @@ extension ChatView {
             .accessibilityHint("Customizes the mascot")
             .accessibilityIdentifier("chat.header.title")
         } else if vm.activeLane == .cantrip {
+            let titleText = remote.selectedSession?.title ?? "Tab"
             let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState)
             let meta = remote.selectedSession?.compactContextMetadata
+            let subtitleText = state.isActive ? state.text : (meta ?? state.text)
+            let showsSubtitle = !subtitleText.isEmpty
+                && subtitleText.caseInsensitiveCompare(titleText) != .orderedSame
             HStack(spacing: 5) {
                 if remote.selectedSession?.isLocalPrivate == true {
                     Image(systemName: "lock.shield.fill")
                         .font(.caption)
                         .foregroundStyle(CantripHomeTheme.connectedGreen)
                 }
-                Text(remote.selectedSession?.title ?? "Tab")
+                Text(titleText)
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .truncationMode(.tail)
-                if barWidth >= 520 {
-                    Text(state.isActive ? state.text : (meta ?? state.text))
+                if barWidth >= 520, showsSubtitle {
+                    Text(subtitleText)
                         .font(.caption)
                         .foregroundStyle(state.isActive ? CantripHomeTheme.workingAmber : .secondary)
                         .lineLimit(1)

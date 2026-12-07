@@ -45,7 +45,8 @@ struct CantripServerSelectorFooter: View {
         onManageHosts: @escaping () -> Void,
         onOpenSettings: (() -> Void)? = nil,
         idPrefix: String = "sidebar.",
-        localHelp: String = "Switch to Local model"
+        localHelp: String = "Switch to Local model",
+        initialPopoverOpen: Bool = false
     ) {
         self.remote = remote
         _servers = ObservedObject(wrappedValue: remote.servers)
@@ -55,6 +56,7 @@ struct CantripServerSelectorFooter: View {
         self.onOpenSettings = onOpenSettings
         self.idPrefix = idPrefix
         self.localHelp = localHelp
+        _showingServerPopover = State(initialValue: initialPopoverOpen)
     }
 
     private var selectedServer: SavedServer? { servers.selected }
@@ -165,10 +167,18 @@ struct CantripServerSelectorFooter: View {
         .accessibilityValue("\(remote.connectionLabel), \(endpointDetail)")
         .accessibilityHint("Shows server connection details and switches between paired Macs")
         .accessibilityIdentifier("\(idPrefix)serverSelector")
-        .popover(isPresented: $showingServerPopover, arrowEdge: .top) {
+        #if os(iOS)
+        // On iOS, `arrowEdge: .bottom` places the arrow on the popover's bottom edge so the menu
+        // opens UPWARD above the sidebar footer instead of clipping off the bottom of the screen.
+        .popover(isPresented: $showingServerPopover, attachmentAnchor: .rect(.bounds), arrowEdge: .bottom) {
             serverPopover
                 .presentationCompactAdaptation(.popover)
         }
+        #else
+        .popover(isPresented: $showingServerPopover, arrowEdge: .top) {
+            serverPopover
+        }
+        #endif
     }
 
     private var localButton: some View {
@@ -292,6 +302,15 @@ private struct CantripServerSelectorMenuCard: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 4)
                         .padding(.vertical, 4)
+                } else if servers.servers.count > 4 {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(servers.servers) { server in
+                                serverRow(server)
+                            }
+                        }
+                    }
+                    .frame(maxHeight: 200)
                 } else {
                     ForEach(servers.servers) { server in
                         serverRow(server)
@@ -327,6 +346,10 @@ private struct CantripServerSelectorMenuCard: View {
         }
         .padding(12)
         .frame(minWidth: 268, maxWidth: 320)
+        #if os(iOS)
+        .fixedSize(horizontal: false, vertical: true)
+        .presentationBackground(CantripHomeTheme.elevatedSurface)
+        #endif
     }
 
     private func serverRow(_ server: SavedServer) -> some View {

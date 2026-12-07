@@ -290,6 +290,82 @@ final class CantripDuoBarTests: XCTestCase {
                        "Opening and closing a Duo Space must NEVER resize the underlying content column (saw \(measuredContentWidths))")
     }
 
+    /// Verifies that tapping the sidebar footer's server selector on iOS/Duo presents its popover
+    /// UPWARD and 100% inside the window bounds (never clipping off the bottom edge).
+    func testServerSelectorPopoverOpensUpwardOnScreen() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let suite = "CantripServerSelectorPopoverTest.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var credStore: [String: String] = [:]
+        let credentials = ServerCredentialStore(
+            read: { credStore[$0] },
+            write: { credStore[$0] = $1 },
+            remove: { credStore.removeValue(forKey: $0) }
+        )
+        let profiles = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: credentials)
+        let home = try profiles.add(ServerDraft(
+            name: "Home",
+            url: "https://home.cantrip.example",
+            credential: "tok-home",
+            tailscaleOnly: true
+        ))
+        _ = try profiles.add(ServerDraft(
+            name: "Studio",
+            url: "https://studio.cantrip.example",
+            credential: "tok-studio",
+            tailscaleOnly: true
+        ))
+        try profiles.select(home)
+        let remote = CantripRemoteModel(servers: profiles)
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let view = VStack(spacing: 0) {
+            Spacer()
+            CantripServerSelectorFooter(
+                remote: remote,
+                isLocalActive: false,
+                onSelectLocal: {},
+                onManageHosts: {},
+                initialPopoverOpen: true
+            )
+            .frame(width: CantripDuoSidebar.width)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+        .background(CantripHomeTheme.sidebarBackground)
+        .preferredColorScheme(.dark)
+
+        let controller = UIHostingController(rootView: view)
+        controller.overrideUserInterfaceStyle = .dark
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            controller.dismiss(animated: false)
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(650))
+        controller.view.layoutIfNeeded()
+
+        let presented = try XCTUnwrap(controller.presentedViewController, "Server selector popover must present")
+        let popFrame = presented.view.convert(presented.view.bounds, to: window)
+        XCTAssertGreaterThanOrEqual(popFrame.minY, 0, "Server selector popover must not clip off top (frame=\(popFrame))")
+        XCTAssertLessThanOrEqual(popFrame.maxY, window.bounds.height,
+                                 "Server selector popover must open upward inside screen, not off bottom (frame=\(popFrame), win=\(window.bounds))")
+        XCTAssertGreaterThan(popFrame.height, 150, "Server selector popover must have full usable height (frame=\(popFrame))")
+        XCTAssertGreaterThanOrEqual(popFrame.minX, 0, "Server selector popover must not clip off left (frame=\(popFrame))")
+        XCTAssertLessThanOrEqual(popFrame.maxX, window.bounds.width, "Server selector popover must not clip off right (frame=\(popFrame))")
+
+        if let outPath = ProcessInfo.processInfo.environment["SERVER_POPOVER_SHOT_PATH"], !outPath.isEmpty {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            try XCTUnwrap(image.pngData()).write(to: URL(fileURLWithPath: outPath))
+        }
+    }
+
     private final class Box<T> {
         var value: T
         init(_ value: T) { self.value = value }
