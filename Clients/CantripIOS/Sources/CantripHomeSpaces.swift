@@ -11,7 +11,7 @@ import AppKit
 // `cantrip-space://` WKWebView with live state sync, confirmed actions, hot-reload, and Duo auto-scaling.
 
 struct CantripHomeSpacesView: View {
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     let openChat: (String?) -> Void
     let sendToChat: (String) -> Void
     @Binding var launchedSpaceID: String?
@@ -25,6 +25,7 @@ struct CantripHomeSpacesView: View {
     @State private var isLoading: Bool
     @State private var homeAvailable: Bool
     @State private var detailError: String?
+    @State private var isConfigured: Bool
     @State private var searchText = ""
     @State private var openedSpaceID: String?
     @State private var showingNewSpaceSheet = false
@@ -64,6 +65,7 @@ struct CantripHomeSpacesView: View {
         _isLoading = State(initialValue: remote.isLoadingHomeSpaces)
         _homeAvailable = State(initialValue: remote.selectedSession?.isCantripHome == true)
         _detailError = State(initialValue: remote.detailError)
+        _isConfigured = State(initialValue: remote.isConfigured)
     }
 
     private var filteredSpaces: [CantripSpaceSummary] {
@@ -75,113 +77,144 @@ struct CantripHomeSpacesView: View {
     }
 
     var body: some View {
-        Group {
-            if !homeAvailable, detailError == nil, remote.isConfigured {
-                ProgressView("Opening Cantrip Home…")
-            } else if !homeAvailable {
-                ContentUnavailableView(
-                    "Cantrip Home unavailable",
-                    systemImage: "house.slash",
-                    description: Text(detailError
-                        ?? "Enable Cantrip Home in the Mac app's settings.")
-                )
-            } else if !spacesSupported {
-                ContentUnavailableView(
-                    "Update Cantrip on your Mac",
-                    systemImage: "sparkles.rectangle.stack",
-                    description: Text("Interactive Spaces require a newer Cantrip host on your Mac.")
-                )
-            } else if spaces.isEmpty, isLoading {
-                ProgressView("Loading Spaces…")
-            } else if spaces.isEmpty {
-                emptyState
-            } else {
-                spacesGrid
-            }
-        }
-        .navigationTitle("Spaces")
-        .toolbar {
-            if !displayTraits.hasDuoBar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button {
-                        showingNewSpaceSheet = true
-                    } label: {
-                        Image(systemName: "plus")
-                    }
-                    .disabled(!homeAvailable || !spacesSupported)
-                    .accessibilityLabel("New Space")
-                    .accessibilityIdentifier("home.spaces.new")
+        spacesPlatformBody
+            .sheet(isPresented: $showingNewSpaceSheet) {
+                CantripNewSpaceSheet { description in
+                    showingNewSpaceSheet = false
+                    sendToChat(CantripSpaceKit.createPrompt(description: description))
                 }
             }
-        }
-        .navigationDestination(item: $openedSpaceID) { id in
+            .confirmationDialog(
+                deletingSpace.map { "Delete \($0.name)?" } ?? "",
+                isPresented: Binding(get: { deletingSpace != nil }, set: { if !$0 { deletingSpace = nil } }),
+                titleVisibility: .visible,
+                presenting: deletingSpace
+            ) { space in
+                Button("Delete Space", role: .destructive) {
+                    Task {
+                        do {
+                            try await remote.deleteHomeSpace(id: space.id)
+                        } catch {
+                            notice = error.localizedDescription
+                        }
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { _ in
+                Text("This removes the Space and its saved state from your Mac.")
+            }
+            .alert(
+                "Spaces",
+                isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
+            ) {
+                Button("OK", role: .cancel) { notice = nil }
+            } message: {
+                Text(notice ?? "")
+            }
+            .task(id: homeAvailable) {
+                if homeAvailable {
+                    consumeLaunchedSpace()
+                    await remote.refreshHomeSpaces()
+                    consumeLaunchedSpace()
+                }
+            }
+            .onChange(of: launchedSpaceID, initial: true) { _, _ in
+                if homeAvailable { consumeLaunchedSpace() }
+            }
+            .onChange(of: openedSpaceID, initial: true) { _, newValue in
+                isSpaceOpen = (newValue != nil)
+            }
+            .onDisappear {
+                if openedSpaceID == nil { isSpaceOpen = false }
+            }
+            .onReceive(remote.$homeSpaces.removeDuplicates()) { spaces = $0 }
+            .onReceive(remote.$homeSpacesSupported.removeDuplicates()) { spacesSupported = $0 }
+            .onReceive(remote.$homeSpacesError.removeDuplicates()) { spacesError = $0 }
+            .onReceive(remote.$isLoadingHomeSpaces.removeDuplicates()) { isLoading = $0 }
+            .onReceive(
+                remote.$selectedSession
+                    .map { $0?.isCantripHome == true }
+                    .removeDuplicates()
+            ) { homeAvailable = $0 }
+            .onReceive(remote.$detailError.removeDuplicates()) { detailError = $0 }
+            .onReceive(remote.$selectedServerID.removeDuplicates()) { _ in isConfigured = remote.isConfigured }
+    }
+
+    @ViewBuilder
+    private var spacesPlatformBody: some View {
+        #if os(macOS)
+        if let id = openedSpaceID {
             CantripSpaceRunnerScreen(
                 remote: remote,
                 spaceID: id,
                 initialSummary: spaces.first(where: { $0.id == id }),
                 openChat: openChat,
-                sendToChat: sendToChat
+                sendToChat: sendToChat,
+                onBack: { openedSpaceID = nil }
             )
+            .id(id)
+        } else {
+            spacesRootContent
         }
-        .sheet(isPresented: $showingNewSpaceSheet) {
-            CantripNewSpaceSheet { description in
-                showingNewSpaceSheet = false
-                sendToChat(CantripSpaceKit.createPrompt(description: description))
-            }
-        }
-        .confirmationDialog(
-            deletingSpace.map { "Delete \($0.name)?" } ?? "",
-            isPresented: Binding(get: { deletingSpace != nil }, set: { if !$0 { deletingSpace = nil } }),
-            titleVisibility: .visible,
-            presenting: deletingSpace
-        ) { space in
-            Button("Delete Space", role: .destructive) {
-                Task {
-                    do {
-                        try await remote.deleteHomeSpace(id: space.id)
-                    } catch {
-                        notice = error.localizedDescription
+        #else
+        spacesRootContent
+            .navigationTitle("Spaces")
+            .toolbar {
+                if !displayTraits.hasDuoBar {
+                    ToolbarItem(placement: .primaryAction) {
+                        Button {
+                            showingNewSpaceSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .disabled(!homeAvailable || !spacesSupported)
+                        .accessibilityLabel("New Space")
+                        .accessibilityIdentifier("home.spaces.new")
                     }
                 }
             }
-            Button("Cancel", role: .cancel) {}
-        } message: { _ in
-            Text("This removes the Space and its saved state from your Mac.")
-        }
-        .alert(
-            "Spaces",
-            isPresented: Binding(get: { notice != nil }, set: { if !$0 { notice = nil } })
-        ) {
-            Button("OK", role: .cancel) { notice = nil }
-        } message: {
-            Text(notice ?? "")
-        }
-        .refreshable { await remote.refreshHomeSpaces() }
-        .task(id: homeAvailable) {
-            if homeAvailable {
-                await remote.refreshHomeSpaces()
-                consumeLaunchedSpace()
+            .navigationDestination(item: $openedSpaceID) { id in
+                CantripSpaceRunnerScreen(
+                    remote: remote,
+                    spaceID: id,
+                    initialSummary: spaces.first(where: { $0.id == id }),
+                    openChat: openChat,
+                    sendToChat: sendToChat
+                )
+                .id(id)
             }
+            .refreshable { await remote.refreshHomeSpaces() }
+        #endif
+    }
+
+    @ViewBuilder
+    private var spacesRootContent: some View {
+        if !homeAvailable, detailError == nil, isConfigured {
+            ProgressView("Opening Cantrip Home…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !homeAvailable {
+            ContentUnavailableView(
+                "Cantrip Home unavailable",
+                systemImage: "house.slash",
+                description: Text(detailError
+                    ?? "Enable Cantrip Home in the Mac app's settings.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if !spacesSupported {
+            ContentUnavailableView(
+                "Update Cantrip on your Mac",
+                systemImage: "sparkles.rectangle.stack",
+                description: Text("Interactive Spaces require a newer Cantrip host on your Mac.")
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if spaces.isEmpty, isLoading {
+            ProgressView("Loading Spaces…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if spaces.isEmpty {
+            emptyState
+        } else {
+            spacesGrid
         }
-        .onChange(of: launchedSpaceID) { _, _ in
-            consumeLaunchedSpace()
-        }
-        .onChange(of: openedSpaceID, initial: true) { _, newValue in
-            isSpaceOpen = (newValue != nil)
-        }
-        .onDisappear {
-            if openedSpaceID == nil { isSpaceOpen = false }
-        }
-        .onReceive(remote.$homeSpaces.removeDuplicates()) { spaces = $0 }
-        .onReceive(remote.$homeSpacesSupported.removeDuplicates()) { spacesSupported = $0 }
-        .onReceive(remote.$homeSpacesError.removeDuplicates()) { spacesError = $0 }
-        .onReceive(remote.$isLoadingHomeSpaces.removeDuplicates()) { isLoading = $0 }
-        .onReceive(
-            remote.$selectedSession
-                .map { $0?.isCantripHome == true }
-                .removeDuplicates()
-        ) { homeAvailable = $0 }
-        .onReceive(remote.$detailError.removeDuplicates()) { detailError = $0 }
     }
 
     private func consumeLaunchedSpace() {
@@ -221,6 +254,47 @@ struct CantripHomeSpacesView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
 
+                #if os(macOS)
+                HStack(spacing: 10) {
+                    if spaces.count >= 4 || !searchText.isEmpty {
+                        HStack(spacing: 8) {
+                            Image(systemName: "magnifyingglass")
+                                .foregroundStyle(.secondary)
+                            TextField("Search Spaces", text: $searchText)
+                                .textFieldStyle(.plain)
+                            if !searchText.isEmpty {
+                                Button {
+                                    searchText = ""
+                                } label: {
+                                    Image(systemName: "xmark.circle.fill")
+                                        .foregroundStyle(.secondary)
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel("Clear search")
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+                    Button {
+                        showingNewSpaceSheet = true
+                    } label: {
+                        Label("New Space", systemImage: "plus")
+                            .font(.subheadline.weight(.semibold))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 7)
+                            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                            .foregroundStyle(.white)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!homeAvailable || !spacesSupported)
+                    .accessibilityLabel("New Space")
+                    .accessibilityIdentifier("home.spaces.new")
+                }
+                #else
                 if spaces.count >= 4 || !searchText.isEmpty {
                     HStack(spacing: 8) {
                         Image(systemName: "magnifyingglass")
@@ -242,6 +316,7 @@ struct CantripHomeSpacesView: View {
                     .padding(.vertical, 9)
                     .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 }
+                #endif
 
                 if filteredSpaces.isEmpty {
                     ContentUnavailableView(
@@ -570,6 +645,7 @@ struct CantripSpaceRunnerScreen: View {
     let openChat: (String?) -> Void
     let sendToChat: (String) -> Void
     var embeddedInInspector: Bool = false
+    var onBack: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatDisplayTraits) private var displayTraits
@@ -608,10 +684,17 @@ struct CantripSpaceRunnerScreen: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            #if os(macOS)
+            if !embeddedInInspector {
+                macInlineHeaderBar
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            #else
             if usesDuoTopBar && !embeddedInInspector {
                 duoInlineHeaderBar
                 Divider().overlay(Color.white.opacity(0.08))
             }
+            #endif
             ZStack(alignment: .bottom) {
                 Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea()
 
@@ -719,11 +802,10 @@ struct CantripSpaceRunnerScreen: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: toastMessage)
-        .navigationTitle(embeddedInInspector ? "" : (summary?.name ?? "Space"))
         #if os(iOS)
+        .navigationTitle(embeddedInInspector ? "" : (summary?.name ?? "Space"))
         .navigationBarTitleDisplayMode(.inline)
         .toolbar((usesDuoTopBar || embeddedInInspector) ? .hidden : .visible, for: .navigationBar)
-        #endif
         .toolbar {
             if !usesDuoTopBar && !embeddedInInspector {
                 ToolbarItem(placement: .primaryAction) {
@@ -747,6 +829,7 @@ struct CantripSpaceRunnerScreen: View {
                 }
             }
         }
+        #endif
         .task(id: spaceID) {
             await loadSpace(silent: false)
             while !Task.isCancelled {
@@ -786,7 +869,7 @@ struct CantripSpaceRunnerScreen: View {
                 Task {
                     do {
                         try await remote.deleteHomeSpace(id: spaceID)
-                        dismiss()
+                        closeSpace()
                     } catch {
                         showToast(error.localizedDescription)
                     }
@@ -797,6 +880,126 @@ struct CantripSpaceRunnerScreen: View {
             Text("This removes the Space and its saved state from your Mac.")
         }
     }
+
+    private func closeSpace() {
+        if let onBack {
+            onBack()
+        } else {
+            dismiss()
+        }
+    }
+
+    #if os(macOS)
+    /// Compact inline Space header bar on macOS so opening a Space from the sidebar Spaces grid
+    /// always provides a top-left Back button and Space actions without colliding with the window toolbar.
+    private var macInlineHeaderBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                closeSpace()
+            } label: {
+                HStack(spacing: 4) {
+                    Image(systemName: "chevron.left")
+                        .font(.system(size: 12, weight: .semibold))
+                    Text("Spaces")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
+                .foregroundStyle(CantripHomeTheme.accentSky)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 5)
+                .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .help("Back to Spaces")
+            .accessibilityLabel("Back to Spaces")
+            .accessibilityIdentifier("home.space.back")
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 6) {
+                if let summary {
+                    Image(systemName: summary.symbol)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color(cantripSpaceHex: summary.accent) ?? .accentColor)
+                    Text(summary.name)
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                    if summary.isPrivate {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 11))
+                            .foregroundStyle(.white.opacity(0.62))
+                    }
+                    if let subtitle = summary.subtitle, !subtitle.isEmpty {
+                        Text("· \(subtitle)")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                } else {
+                    Text("Space")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+            }
+
+            Spacer(minLength: 8)
+
+            HStack(spacing: 4) {
+                Button {
+                    editRequestText = ""
+                    showingEditSheet = true
+                } label: {
+                    Image(systemName: "wand.and.stars")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(width: 28, height: 26)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .help("Edit Space with Cantrip")
+                .accessibilityLabel("Edit Space with Cantrip")
+                .accessibilityIdentifier("home.space.edit")
+
+                Button {
+                    Task { await handleDataRefresh(reqID: nil) }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(isRefreshingData ? Color.white.opacity(0.35) : Color.white.opacity(0.78))
+                        .frame(width: 28, height: 26)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .disabled(isRefreshingData)
+                .help("Refresh Space data")
+                .accessibilityLabel("Refresh Space data")
+                .accessibilityIdentifier("home.space.refresh")
+
+                Menu {
+                    spaceOptionsMenuContent
+                } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.78))
+                        .frame(width: 28, height: 26)
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .menuStyle(.button)
+                .buttonStyle(.plain)
+                .menuIndicator(.hidden)
+                .help("Space options")
+                .accessibilityLabel("Space options")
+                .accessibilityIdentifier("home.space.options")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(Color(red: 0.05, green: 0.055, blue: 0.08))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("home.space.macHeader")
+    }
+    #endif
 
     /// Inline top header bar used when a Space runs on iPhone Duo (matching FamiliarSpaceRunnerView):
     /// top-left `< Back`, centered Space title/icon, and right-aligned Edit / Refresh / More actions
