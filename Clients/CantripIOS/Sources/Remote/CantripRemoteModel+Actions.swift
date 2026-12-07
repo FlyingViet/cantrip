@@ -102,6 +102,12 @@ extension CantripRemoteModel {
         }
     }
 
+    func childConversation(parentID: String, childID: String) async throws -> CantripRemoteChildConversation {
+        try await performHistoryRead { api in
+            try await api.childConversation(parentID: parentID, childID: childID)
+        }
+    }
+
     func mcpAppPayload(sessionID: String, appID: String) async throws -> MCPAppPayload {
         try await performHistoryRead { api in
             try await api.mcpAppPayload(sessionID: sessionID, appID: appID)
@@ -567,7 +573,8 @@ extension CantripRemoteModel {
         video: ChatVideoAttachment? = nil,
         files: [ChatFileAttachment] = [],
         sessionID: String? = nil,
-        macContext: CantripMacContext? = nil
+        macContext: CantripMacContext? = nil,
+        replyTo: CantripMessageBody.ReplyTo? = nil
     ) async -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty || !images.isEmpty || video != nil || !files.isEmpty,
@@ -591,7 +598,8 @@ extension CantripRemoteModel {
             try await api.prepareMessage(trimmed, mode: mode, sessionID: sessionID, images: images,
                                          videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString),
                                          inputRequestID: question?.id, location: location,
-                                         macContext: question == nil ? macContext : nil)
+                                         macContext: question == nil ? macContext : nil,
+                                         replyTo: question == nil ? replyTo : nil)
         }, { api, body in
             try await api.sendMessage(body, sessionID: sessionID)
         }) else { return false }

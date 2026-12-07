@@ -20,6 +20,10 @@ struct ChatView: View {
     @State var fileDrafts: [String: [ChatFileAttachment]] = [:]
     /// Tabs picked from the "@" suggestions, per draft (`remoteDraftKey`).
     @State var mentionDrafts: [String: [CantripTabMention]] = [:]
+    /// Quote-reply target per session (`remoteDraftKey`), cleared once sent.
+    @State var replyDrafts: [String: CantripMessageReplyDraft] = [:]
+    @State var jumpToTurnID: UUID? = nil
+    @State var jumpToTurnNonce = 0
     /// The composer's caret, for "@" suggestions.
     @State var composerSelection: TextSelection?
     /// The text as the field last reported it (typed), to tell the app's own edits apart.
@@ -1234,6 +1238,7 @@ struct ChatView: View {
                 videoDrafts.removeValue(forKey: draftKey)
                 fileDrafts.removeValue(forKey: draftKey)
                 mentionDrafts.removeValue(forKey: draftKey)
+                replyDrafts.removeValue(forKey: draftKey)
                 // A closed tab returns to Home, where the drawer lists the remaining tabs.
                 if closesOpenTab, vm.activeLane == .cantrip { returnHome() }
             }
@@ -1276,6 +1281,8 @@ struct ChatView: View {
     var transcriptList: some View {
         ChatTranscriptScrollView(
             scrollRequest: vm.scrollToLatestRequest,
+            scrollToTargetID: jumpToTurnID,
+            scrollToTargetNonce: jumpToTurnNonce,
             prependRevision: vm.historyPrependRevision,
             prependAnchor: vm.historyPrependAnchor,
             dismissKeyboard: { composerFocused = false },
@@ -1296,6 +1303,8 @@ struct ChatView: View {
             if vm.turns.isEmpty { emptyState }
             let threadLines = vm.activeLane.usesCantripRemote
                 ? CantripThreadLine.lines(in: remote.selectedSession?.transcript ?? []) : [:]
+            let canReply = vm.activeLane.usesCantripRemote
+                && remote.selectedSession?.supportsMessageReplies == true
             ForEach(vm.turns) { turn in
                 let remoteMessage = vm.activeLane.usesCantripRemote ? vm.remoteMessage(for: turn.id) : nil
                 TurnView(
@@ -1309,6 +1318,16 @@ struct ChatView: View {
                     // Home's handoff cards and a parent tab's child-tab cards open tabs.
                     onOpenTab: vm.activeLane.usesCantripRemote ? CantripSwipeTaps.tap { openTab($0) } : nil,
                     onOpenSpace: vm.activeLane == .home ? CantripSwipeTaps.tap { openHomeSpace($0) } : nil,
+                    onReply: canReply ? CantripSwipeTaps.tap { draft in
+                        guard let sessionID = remote.selectedSessionID else { return }
+                        replyDrafts[remoteDraftKey(sessionID)] = draft
+                        composerFocused = true
+                    } : nil,
+                    onJumpToMessage: CantripSwipeTaps.tap { messageID in
+                        guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
+                        jumpToTurnID = turnID
+                        jumpToTurnNonce += 1
+                    },
                     threadLine: remoteMessage.flatMap { threadLines[$0.id] }
                 )
                 .equatable()

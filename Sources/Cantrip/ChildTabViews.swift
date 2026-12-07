@@ -18,13 +18,19 @@ enum ChildTabColors {
     static let bubble = Color(red: 0.23, green: 0.37, blue: 0.8)
 }
 
-/// A child tab's card in its parent: lane and thread tag (expands to the request, the child's
-/// replies and its files), the summary, a merge question on a conflict, and status.
+/// A child tab's card in its parent: lane and thread tag (expands to the full conversation,
+/// including generated images and changed files, without restoring closed tabs), the summary, a
+/// merge question on a conflict, and status.
 struct ChildTabCard: View {
     let record: ChildTab
     let isOpen: Bool
     let action: (String, ChildTab) -> Void
+    /// Loads the child tab's full transcript (live when open, or archived on disk when merged/closed).
+    var loadConversation: ((ChildTab) -> [ChatMessage])? = nil
+    /// Starts a quote-reply to a specific response inside the expanded child conversation.
+    var onReplyToMessage: ((ChatMessage, ChildTab) -> Void)? = nil
     @State private var expanded = false
+    @State private var loadedMessages: [ChatMessage]? = nil
 
     private var firstLine: String {
         record.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? record.prompt
@@ -34,10 +40,18 @@ struct ChildTabCard: View {
         record.displaySummary.isEmpty && record.state == .working ? "Working on it in its own tab." : record.displaySummary
     }
 
+    private func toggleConversation() {
+        let next = !expanded
+        if next, let loadConversation {
+            loadedMessages = loadConversation(record)
+        }
+        withAnimation(.easeOut(duration: 0.15)) { expanded = next }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 7) {
             Button {
-                withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                toggleConversation()
             } label: {
                 HStack(spacing: 6) {
                     Label("Child tab · \(record.title)", systemImage: "arrow.triangle.branch")
@@ -60,10 +74,10 @@ struct ChildTabCard: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help(expanded ? "Hide the request and replies" : "Show the request and the child tab's replies")
+            .help(expanded ? "Hide the full conversation" : "Show the full conversation and generated images")
             .accessibilityLabel("Child tab \(record.title): \(firstLine)")
             .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-            .accessibilityHint("Shows the request and the child tab's replies")
+            .accessibilityHint("Shows the full conversation and generated images")
             if expanded { thread }
             if !summaryText.isEmpty {
                 Text(Self.inline(summaryText))
@@ -74,9 +88,15 @@ struct ChildTabCard: View {
             if record.state == .conflict { question }
             HStack(spacing: 10) {
                 statusChip
-                Button(isOpen ? "Open Tab" : "Open Conversation") { action("open", record) }
-                    .buttonStyle(.link)
-                    .font(.caption.weight(.semibold))
+                if isOpen {
+                    Button("Open Tab") { action("open", record) }
+                        .buttonStyle(.link)
+                        .font(.caption.weight(.semibold))
+                } else {
+                    Button(expanded ? "Hide Conversation" : "Open Conversation") { toggleConversation() }
+                        .buttonStyle(.link)
+                        .font(.caption.weight(.semibold))
+                }
                 ForEach(extraActions, id: \.0) { name, title in
                     Button(title) { action(name, record) }
                         .buttonStyle(.bordered)
@@ -86,6 +106,11 @@ struct ChildTabCard: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
+        .onChange(of: record.updatedAt) {
+            if expanded, let loadConversation {
+                loadedMessages = loadConversation(record)
+            }
+        }
     }
 
     /// Inline Markdown (code, bold, links) as the transcript shows it; plain text if it doesn't parse.
@@ -95,25 +120,54 @@ struct ChildTabCard: View {
     }
 
     private var thread: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(verbatim: record.prompt)
-                .font(.callout)
-                .foregroundStyle(.white)
-                .textSelection(.enabled)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 6)
-                .background(ChildTabColors.bubble, in: RoundedRectangle(cornerRadius: 14))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 40)
-            ForEach(Array(record.replies.enumerated()), id: \.offset) { _, reply in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: record.title)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(Self.inline(reply))
-                        .font(.callout)
-                        .lineLimit(3)
-                        .textSelection(.enabled)
+        let fullMessages = (loadedMessages ?? []).filter { $0.role != .freshStart }
+        return VStack(alignment: .leading, spacing: 10) {
+            if !fullMessages.isEmpty {
+                ForEach(fullMessages) { message in
+                    if message.role == .user {
+                        Text(verbatim: TabMentions.plain(message.text))
+                            .font(.callout)
+                            .foregroundStyle(.white)
+                            .textSelection(.enabled)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 6)
+                            .background(ChildTabColors.bubble, in: RoundedRectangle(cornerRadius: 14))
+                            .frame(maxWidth: .infinity, alignment: .trailing)
+                            .padding(.leading, 40)
+                    } else if message.role == .assistant {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(verbatim: message.author ?? record.title)
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            MessageRow(
+                                message: message,
+                                onReply: onReplyToMessage.map { handler in { handler(message, record) } }
+                            )
+                        }
+                    } else if message.role == .error {
+                        Label(message.text, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            } else {
+                Text(verbatim: record.prompt)
+                    .font(.callout)
+                    .foregroundStyle(.white)
+                    .textSelection(.enabled)
+                    .padding(.horizontal, 11)
+                    .padding(.vertical, 6)
+                    .background(ChildTabColors.bubble, in: RoundedRectangle(cornerRadius: 14))
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .padding(.leading, 40)
+                ForEach(Array(record.replies.enumerated()), id: \.offset) { _, reply in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(verbatim: record.title)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        MarkdownContent(text: reply)
+                            .textSelection(.enabled)
+                    }
                 }
             }
             if !record.files.isEmpty {
@@ -122,9 +176,11 @@ struct ChildTabCard: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
             }
-            Button("Open the Full Conversation") { action("open", record) }
-                .buttonStyle(.link)
-                .font(.caption.weight(.semibold))
+            if isOpen {
+                Button("Open Tab") { action("open", record) }
+                    .buttonStyle(.link)
+                    .font(.caption.weight(.semibold))
+            }
         }
         .padding(.leading, 12)
         .overlay(alignment: .leading) {

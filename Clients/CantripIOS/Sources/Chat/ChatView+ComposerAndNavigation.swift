@@ -38,6 +38,14 @@ extension ChatView {
                                            disabled: imagePickerDisabled || importingImages)
                     CantripMentionChips(mentions: mentionDrafts[remoteDraftKey(sessionID)] ?? [],
                                         disabled: vm.sending || submittingRemote, onRemove: removeMention)
+                    if let replyDraft = replyDrafts[remoteDraftKey(sessionID)] {
+                        CantripComposerReplyBanner(
+                            draft: replyDraft,
+                            disabled: vm.sending || submittingRemote
+                        ) {
+                            replyDrafts.removeValue(forKey: remoteDraftKey(sessionID))
+                        }
+                    }
                     if importingImages {
                         Button("Cancel attachment preparation") { imageImportID = nil }
                             .frame(minHeight: 44)
@@ -1338,6 +1346,7 @@ extension ChatView {
             let images = imageDrafts[draftKey] ?? []
             let video = videoDrafts[draftKey]
             let files = fileDrafts[draftKey] ?? []
+            let replyDraft = replyDrafts[draftKey]
             let originalInput = input
             // Picked tabs go out as tokens with their IDs; the draft keeps the plain text.
             let mentions = CantripTabMentions.remaining(mentionDrafts[draftKey] ?? [], in: text)
@@ -1346,13 +1355,22 @@ extension ChatView {
             submittingRemote = true
             Task { @MainActor in
                 defer { submittingRemote = false }
-                let sent = await vm.sendRemote(wireText, images: images, video: video, files: files, sessionID: sessionID)
+                let sent = await vm.sendRemote(
+                    wireText,
+                    images: images,
+                    video: video,
+                    files: files,
+                    sessionID: sessionID,
+                    replyTo: replyDraft?.wirePayload,
+                    replyPreview: replyDraft?.preview
+                )
                 if sent {
                     let sentIDs = Set(images.map(\.id))
                     imageDrafts[draftKey]?.removeAll { sentIDs.contains($0.id) }
                     if videoDrafts[draftKey]?.id == video?.id { videoDrafts.removeValue(forKey: draftKey) }
                     let sentFiles = Set(files.map(\.id))
                     fileDrafts[draftKey]?.removeAll { sentFiles.contains($0.id) }
+                    if replyDrafts[draftKey] == replyDraft { replyDrafts.removeValue(forKey: draftKey) }
                     if remoteDraftKey(remote.selectedSessionID ?? "") == draftKey, input == originalInput {
                         input = ""
                         mentionDrafts.removeValue(forKey: draftKey)

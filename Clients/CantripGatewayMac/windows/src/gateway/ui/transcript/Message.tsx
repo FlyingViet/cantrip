@@ -9,6 +9,7 @@ import type {
 } from "../../api/types";
 import { now } from "../../state/clock";
 import { canDeleteMessage, DELETE_MESSAGE_CONFIRMATION, DELETE_MESSAGE_LABEL } from "../../state/deleteMessage";
+import { makeReplyDraft, selectedQuoteInElement, type ReplyDraft } from "../../state/messageReply";
 import { clockTime, compactTokens, elapsed, isBusy, subagentLive } from "../../state/format";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
@@ -529,32 +530,40 @@ export async function confirmDeleteMessage(sessionID: string, messageID: string)
 }
 
 /** A prompt's, reply's or error's actions (its "⋯" button and right-click menu). */
-export function messageMenu(session: RemoteSessionSummary, messageID: string): MenuEntry[] {
-  return [{
-    label: DELETE_MESSAGE_LABEL, icon: "trash", destructive: true, disabled: remote.isMutating.value,
-    onSelect: () => void confirmDeleteMessage(session.id, messageID),
-  }];
+export function messageMenu(session: RemoteSessionSummary, messageID: string, onReply?: () => void, canDelete = true): MenuEntry[] {
+  const entries: MenuEntry[] = [];
+  if (onReply) {
+    entries.push({ label: "Reply", icon: "arrow.uturn.backward", onSelect: onReply });
+  }
+  if (canDelete) {
+    entries.push({
+      label: DELETE_MESSAGE_LABEL, icon: "trash", destructive: true, disabled: remote.isMutating.value,
+      onSelect: () => void confirmDeleteMessage(session.id, messageID),
+    });
+  }
+  return entries;
 }
 
 const MESSAGE_MENU_LABEL = "Message actions";
 
-function MessageMenuButton(props: { session: RemoteSessionSummary; messageID: string; align: "start" | "end" }): JSX.Element {
+function MessageMenuButton(props: { session: RemoteSessionSummary; messageID: string; align: "start" | "end"; onReply?: () => void; canDelete?: boolean }): JSX.Element {
   return (
-    <MenuButton class="icon-btn message-menu" label={MESSAGE_MENU_LABEL} align={props.align} entries={() => messageMenu(props.session, props.messageID)}>
+    <MenuButton class="icon-btn message-menu" label={MESSAGE_MENU_LABEL} align={props.align}
+      entries={() => messageMenu(props.session, props.messageID, props.onReply, props.canDelete !== false)}>
       <Icon name="ellipsis" size={16} />
     </MenuButton>
   );
 }
 
 /** Right-click (or the context-menu key) on a row with actions; from the keyboard it opens at the row. */
-function openMessageMenu(event: MouseEvent, session: RemoteSessionSummary, messageID: string): void {
+function openMessageMenu(event: MouseEvent, session: RemoteSessionSummary, messageID: string, onReply?: () => void, canDelete = true): void {
   event.preventDefault();
   let point = { x: event.clientX, y: event.clientY };
   if (!point.x && !point.y) {
     const box = (event.currentTarget as HTMLElement).getBoundingClientRect();
     point = { x: box.left + 24, y: box.top + 24 };
   }
-  openMenu(point, messageMenu(session, messageID), { label: MESSAGE_MENU_LABEL });
+  openMenu(point, messageMenu(session, messageID, onReply, canDelete), { label: MESSAGE_MENU_LABEL });
 }
 
 export function ThinkingIndicator(props: { size?: number; class?: string }): JSX.Element {
@@ -572,8 +581,10 @@ export function MessageRow(props: {
   reported: Set<string>;
   /** Home: this row's place on a quoted reply's thread line (`threadLines`). */
   threadLine?: ThreadLine;
+  onReply?: (draft: ReplyDraft) => void;
+  onJumpToMessage?: (messageID: string) => void;
 }): JSX.Element | null {
-  const { message, session, threadLine } = props;
+  const { message, session, threadLine, onReply, onJumpToMessage } = props;
   const tag = threadTag(message);
   const line = threadLine ? ` thread-${threadLine}` : "";
   // A reply from another thread quotes its prompt above the lane badge (cards: above the card); the last row of a
@@ -584,7 +595,19 @@ export function MessageRow(props: {
   // The run's first row: the line carries on beside the rest of the reply.
   const rest = (children: ComponentChildren) => tag && threadLine === "start" ? <div class="thread-rest">{children}</div> : children;
   if (message.childResult) {
-    return <div class={`turn${line}`} data-message-id={message.id}>{head()}{rest(<ChildResultCard parentID={session.id} child={plainMentionsDeep(message.childResult, CHILD_CONTENT)} />)}</div>;
+    return (
+      <div class={`turn${line}`} data-message-id={message.id}>
+        {head()}
+        {rest(
+          <ChildResultCard
+            parentID={session.id}
+            child={plainMentionsDeep(message.childResult, CHILD_CONTENT)}
+            supportsConversation={session.supportsChildConversation}
+            onReply={onReply}
+          />,
+        )}
+      </div>
+    );
   }
   if (message.role === "handoff" && message.museRequest) {
     return <div class={`turn${line}`} data-message-id={message.id}>{head()}{rest(<MuseRequestCard card={message.museRequest} />)}</div>;
@@ -597,8 +620,8 @@ export function MessageRow(props: {
     return <div class="fresh-start" data-message-id={message.id} role="separator" aria-label={caption}><span />{caption}<span /></div>;
   }
   const deletable = canDeleteMessage(session, message);
-  const onContextMenu = deletable ? (event: MouseEvent) => openMessageMenu(event, session, message.id) : undefined;
   if (message.role === "user") {
+    const onContextMenu = deletable ? (event: MouseEvent) => openMessageMenu(event, session, message.id) : undefined;
     const text = message.displayText ?? message.text;
     const replies = threadReplies(session, message.id);
     const bubble = (
@@ -609,6 +632,14 @@ export function MessageRow(props: {
     );
     return (
       <div class={`turn user${line}`} data-message-id={message.id} onContextMenu={onContextMenu}>
+        {message.replyTo ? (
+          <button type="button" class="quoted-reply" disabled={Boolean(message.replyTo.sourceSessionID) || !onJumpToMessage}
+            onClick={() => { if (!message.replyTo?.sourceSessionID && onJumpToMessage) onJumpToMessage(message.replyTo!.messageID); }}
+            aria-label={`Replying to ${message.replyTo.author || "Cantrip"}: ${message.replyTo.excerpt}`}>
+            <span class="quoted-reply-head"><Icon name="arrow.uturn.backward" size={12} />Replying to {message.replyTo.author || "Cantrip"}</span>
+            <span class="quoted-reply-excerpt">{message.replyTo.excerpt}</span>
+          </button>
+        ) : null}
         {deletable ? <div class="bubble-line"><MessageMenuButton session={session} messageID={message.id} align="end" />{bubble}</div> : bubble}
         {replies ? <ThreadRepliesButton sessionID={session.id} promptID={message.id} prompt={text ?? ""} count={replies} /> : null}
         {message.privacy ? <PrivacyBadgeLine privacy={message.privacy} /> : null}
@@ -624,10 +655,23 @@ export function MessageRow(props: {
   const handoffs = (message.delegations ?? []).filter((handoff) => !props.reported.has(handoff.id));
   const text = isError ? "" : (message.displayText ?? message.text ?? "");
   const thinking = props.streaming && !text && !steps.length && !apps.length && !subagents.length;
+  const canReply = Boolean(onReply && !isError && !props.streaming && text.trim());
+  const triggerReply = canReply ? () => {
+    const rowNode = typeof document !== "undefined"
+      ? document.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(message.id)}"]`)
+      : null;
+    onReply!(makeReplyDraft(message, {
+      defaultAuthor: props.lane === "home" ? "Cantrip Home" : undefined,
+      quote: selectedQuoteInElement(rowNode),
+    }));
+  } : undefined;
+  const onContextMenu = (deletable || triggerReply)
+    ? (event: MouseEvent) => openMessageMenu(event, session, message.id, triggerReply, deletable)
+    : undefined;
   const lane = <LaneBadge lane={props.lane} />;
   return (
     <div class={`turn assistant${line}`} data-message-id={message.id} onContextMenu={onContextMenu}>
-      {head(deletable ? <span class="lane-line">{lane}<MessageMenuButton session={session} messageID={message.id} align="start" /></span> : lane)}
+      {head(deletable || triggerReply ? <span class="lane-line">{lane}<MessageMenuButton session={session} messageID={message.id} align="start" onReply={triggerReply} canDelete={deletable} /></span> : lane)}
       {rest(
         <>
           {message.author ? <div class="author">{message.author}</div> : null}
@@ -649,6 +693,11 @@ export function MessageRow(props: {
           )}
           {handoffs.length ? <div class="handoff-stack">{handoffs.map((handoff) => <HandoffCard key={handoff.id} handoff={plainMentionsDeep(handoff)} />)}</div> : null}
           {thinking ? <ThinkingIndicator class="muted" /> : null}
+          {triggerReply ? (
+            <button type="button" class="btn plain reply-action" title="Reply to this response (select text first to quote a specific part)" onClick={triggerReply}>
+              <Icon name="arrow.uturn.backward" size={12} />Reply
+            </button>
+          ) : null}
           {isError ? (
             <>
               <div class="error-line selectable" role="alert"><Icon name="exclamationmark.triangle" size={14} />{message.text}</div>

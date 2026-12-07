@@ -391,7 +391,8 @@ extension ChatSession {
             id: item.id,
             text: item.text,
             includesAmbientContext: item.includesAmbientContext,
-            waitNotice: item.waitNotice
+            waitNotice: item.waitNotice,
+            replyTo: item.replyTo
         )
         appendRunEvent(event, durable: true)
     }

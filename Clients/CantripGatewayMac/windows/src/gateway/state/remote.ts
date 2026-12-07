@@ -2,7 +2,7 @@
 // the tab list every 1.5 s while busy / 5 s idle / 15 s behind other windows, the shown session's
 // transcript only when its historyRevision changes, and Home's tasks, artifacts and Upcoming with revisions.
 import { batch, computed, signal } from "@preact/signals";
-import { api, APIError, clearRevalidatedReads, onWritesChanged, pathComponent } from "../api/client";
+import { api, APIError, childConversation as fetchChildConversation, clearRevalidatedReads, onWritesChanged, pathComponent } from "../api/client";
 import type {
   ChildTabAction, DeleteMessageRequest, ForkQueuedResponse, HomeArtifactsResponse, HomeArtifactsSnapshot, HomeBackgroundSnapshot, HomeInputGroup, HomeTasksResponse,
   HomeUpcomingItem, HomeViewSummary,
@@ -799,6 +799,10 @@ export async function museRequestAction(id: string, action: "send" | "edit" | "c
 export async function childAction(parentID: string, childID: string, action: ChildTabAction): Promise<void> {
   await mutate(() => sessionAction(parentID, `children/${pathComponent(childID)}/${pathComponent(action)}`, {}));
   await refresh();
+}
+
+export function childConversation(parentID: string, childID: string) {
+  return fetchChildConversation(parentID, childID);
 }
 
 export async function stopBackgroundRun(runID: string): Promise<void> {

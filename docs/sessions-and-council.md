@@ -392,9 +392,26 @@ match ([details](updating-and-troubleshooting.md#new-worktrees-reuse-installed-p
   commit the child's last changes (a signing prompt, say), the card says so and
   keeps them; commit them, then **Try Again**.
 - **The card:** one per child in the parent, updated in place: "Child tab ·
-  title", a tag with the request that expands to the request, the child's
-  replies and its files with line counts, the summary, and its state (Working,
-  Needs your answer, Merged into main · 4 files +169 −9, Merge conflict, …).
+  title", a tag with the request that expands inline to replay the full
+  conversation (every prompt, full Markdown replies, folded progress notes,
+  generated images, cards and changed files with line counts — without
+  restoring closed tabs), the summary, and its state (Working, Needs your
+  answer, Merged into main · 4 files +169 −9, Merge conflict, …). While the
+  child is still open, **Open Tab** switches to it; once merged or closed,
+  **Open Conversation** expands or hides the full replay inline.
+
+### Reply to a specific response
+
+Click or tap **Reply** on any Cantrip response (or on a response inside an
+expanded child tab's conversation) to quote it in the composer and ask Cantrip
+to clarify or address specific parts. On macOS, Windows and the browser,
+selecting a passage inside a response before clicking **Reply** quotes that
+exact passage. The user's sent message displays a compact quote banner above
+the bubble (tapping it jumps back to the referenced response), and the model
+receives the referenced response or quoted passage as structured context even
+across long histories, queued messages, Start Fresh dividers, or merged child
+tabs. Deleting a referenced message scrubs its quote preview to
+`[deleted message]`.
 - **Told about every merge:** a merge that lands while the parent works is
   steered into its running turn (Copilot, Claude Code, Codex): the child's
   title and ID, the merge commit, the child's commits and the files that

@@ -612,6 +612,50 @@ extension KeyedDecodingContainer {
     }
 }
 
+/// A user message's quote-reply reference to a specific earlier response (or a message inside
+/// a child tab's conversation), returned by the Mac host.
+struct CantripRemoteMessageReply: Codable, Equatable, Sendable {
+    let messageID: String
+    let excerpt: String
+    var author: String? = nil
+    var sourceSessionID: String? = nil
+    var quote: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case messageID, excerpt, author, sourceSessionID, quote
+    }
+
+    init(messageID: String, excerpt: String, author: String? = nil,
+         sourceSessionID: String? = nil, quote: String? = nil) {
+        self.messageID = messageID
+        self.excerpt = excerpt
+        self.author = author
+        self.sourceSessionID = sourceSessionID
+        self.quote = quote
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            messageID: container.decodeLenient(String.self, forKey: .messageID, default: ""),
+            excerpt: container.decodeLenient(String.self, forKey: .excerpt, default: ""),
+            author: container.decodeLenient(String.self, forKey: .author),
+            sourceSessionID: container.decodeLenient(String.self, forKey: .sourceSessionID),
+            quote: container.decodeLenient(String.self, forKey: .quote)
+        )
+    }
+}
+
+/// A child tab's full conversation fetched inline (`GET /api/v1/sessions/{parent}/children/{child}/conversation`),
+/// so closed/merged child tabs replay their full context and generated images without restoring a tab.
+struct CantripRemoteChildConversation: Decodable, Equatable {
+    let childID: String
+    let parentID: String
+    let title: String
+    let isOpen: Bool
+    let messages: [CantripRemoteMessage]
+}
+
 struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     let id: String
     let role: String
@@ -637,6 +681,8 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     var childResult: CantripRemoteChildResult? = nil
     /// The prompt that started this message's thread; absent from older Mac hosts and older history.
     var threadID: String? = nil
+    /// Explicit quote-reply to a specific earlier response; absent from older Mac hosts.
+    var replyTo: CantripRemoteMessageReply? = nil
     /// Cantrip Home: set when this reply belongs to a different thread than the message above it.
     var thread: CantripRemoteThreadTag? = nil
     /// Public web link preview cards resolved on the Mac; absent when disabled or from older hosts.
@@ -791,6 +837,10 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var terminalBusy: Bool? = nil
     /// Queued messages can run in child tabs (`POST …/queue/{id}/fork`). Nil from older Macs.
     var supportsChildTabs: Bool? = nil
+    /// Full inline child tab conversations (`GET …/children/{id}/conversation`). Nil from older Macs.
+    var supportsChildConversation: Bool? = nil
+    /// Quote-replying to specific responses (`POST …/messages` with `replyTo`). Nil from older Macs.
+    var supportsMessageReplies: Bool? = nil
     /// Queued messages carry the Mac's suggested `plan`. Nil from older Macs.
     var supportsQueuePlans: Bool? = nil
     /// Why this tab can't start a child tab right now (caps full, a child itself, …).

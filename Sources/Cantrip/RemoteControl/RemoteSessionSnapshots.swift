@@ -181,8 +181,14 @@ extension RemoteControlServer {
             // Child tabs: queued messages can move into child tabs (POST …/queue/{id}/fork), and
             // queue items carry a suggested plan.
             "supportsChildTabs": session.supportsChildTabs,
+            // GET /api/v1/sessions/{parentID}/children/{childID}/conversation reads a child tab's
+            // full conversation (and its generated images) without restoring closed child tabs.
+            "supportsChildConversation": true,
             "mergeChildTabsWhenIdle": session.mergesChildTabsWhenIdle,
             "supportsQueuePlans": true,
+            // POST …/messages accepts {"replyTo": {messageID, quote?, sourceSessionID?}} so users
+            // can quote-reply to a specific response to clarify parts of it.
+            "supportsMessageReplies": !session.isMuseTab && !session.isCantripHomeBackground,
             "supportsModelSettings": !session.isLocalPrivate && !session.isCantripHomeBackground && !session.isMuseTab,
             "isMuse": session.isMuseTab,
             "modelSettingsRevision": session.modelSettingsRevision,

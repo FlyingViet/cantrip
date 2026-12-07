@@ -16,35 +16,91 @@ struct MessageDeletionRequest: Identifiable {
     }
 }
 
-/// Delete Message: a trash button while the pointer is over the message (selectable reply text
-/// keeps its own right-click menu), the message's context menu and a VoiceOver action.
+/// Message hover/context actions: Reply (on assistant responses) and Delete Message (while idle).
 struct DeleteMessageAction: ViewModifier {
     let isAvailable: Bool
     let delete: () -> Void
+    var reply: (() -> Void)? = nil
     @State var hovering = false
 
     func body(content: Content) -> some View {
         content
             .onHover { hovering = $0 }
             .overlay(alignment: .topTrailing) {
-                if isAvailable, hovering {
-                    Button(action: delete) {
-                        Image(systemName: "trash").font(.caption)
+                if hovering, isAvailable || reply != nil {
+                    HStack(spacing: 6) {
+                        if let reply {
+                            Button(action: reply) {
+                                Image(systemName: "arrowshape.turn.up.left").font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Reply to this response")
+                            .accessibilityHidden(true)
+                        }
+                        if isAvailable {
+                            Button(action: delete) {
+                                Image(systemName: "trash").font(.caption)
+                            }
+                            .buttonStyle(.borderless)
+                            .foregroundStyle(.secondary)
+                            .help("Delete Message…")
+                            .accessibilityHidden(true)
+                        }
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
-                    .help("Delete Message…")
-                    .accessibilityHidden(true)
                 }
             }
             .contextMenu {
+                if let reply {
+                    Button("Reply to Response", systemImage: "arrowshape.turn.up.left", action: reply)
+                }
                 if isAvailable {
                     Button("Delete Message…", systemImage: "trash", role: .destructive, action: delete)
                 }
             }
             .accessibilityActions {
+                if let reply { Button("Reply to Response", action: reply) }
                 if isAvailable { Button("Delete Message", action: delete) }
             }
+    }
+}
+
+/// Compact quoted-reply preview shown above a user prompt that replied to a specific response.
+struct QuotedReplyChip: View {
+    let replyTo: MessageReplyReference
+    var onJump: (() -> Void)? = nil
+
+    var body: some View {
+        Button {
+            onJump?()
+        } label: {
+            HStack(alignment: .top, spacing: 6) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(Color.accentColor.opacity(0.8))
+                    .frame(width: 2.5)
+                VStack(alignment: .leading, spacing: 1) {
+                    Label(
+                        "Replying to \(replyTo.author.flatMap { $0.isEmpty ? nil : $0 } ?? "Cantrip")",
+                        systemImage: "arrowshape.turn.up.left"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                    Text(verbatim: replyTo.excerpt)
+                        .font(.caption)
+                        .foregroundStyle(.tertiary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 8))
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(.plain)
+        .disabled(onJump == nil)
+        .help("Jump to referenced response")
+        .accessibilityLabel("Replying to \(replyTo.author ?? "Cantrip"): \(replyTo.excerpt)")
     }
 }
 
@@ -69,6 +125,14 @@ struct MessageRow: View {
     /// A child tab card's buttons (`ChildTab.actions`).
     var childAction: ((String, ChildTab) -> Void)?
     var childTabOpen = false
+    /// Loads a child tab's full conversation for inline replay in its card dropdown.
+    var loadChildConversation: ((ChildTab) -> [ChatMessage])? = nil
+    /// Starts a reply to a specific message inside an expanded child conversation.
+    var onReplyToChildMessage: ((ChatMessage, ChildTab) -> Void)? = nil
+    /// Starts a reply to this assistant response.
+    var onReply: (() -> Void)? = nil
+    /// Jumps to a referenced message when clicking a user prompt's quoted reply chip.
+    var onJumpToMessage: ((UUID) -> Void)? = nil
     /// This is the reply the tab is still writing.
     var streaming = false
 
@@ -106,6 +170,14 @@ struct MessageRow: View {
         switch message.role {
         case .user:
             VStack(alignment: .leading, spacing: 3) {
+                if let replyTo = message.replyTo {
+                    QuotedReplyChip(
+                        replyTo: replyTo,
+                        onJump: replyTo.sourceSessionID == nil
+                            ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                            : nil
+                    )
+                }
                 PromptTextView(text: message.text)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
@@ -157,6 +229,15 @@ struct MessageRow: View {
                     if !cards.isEmpty {
                         CardDocumentStack(cards: cards, links: showsLinks ? message.visibleLinkPreviews : [])
                             .padding(.top, 2)
+                    }
+                    if let onReply, !streaming, !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(action: onReply) {
+                            Label("Reply", systemImage: "arrowshape.turn.up.left")
+                                .font(.caption2.weight(.medium))
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.secondary)
+                        .help("Reply to this response to clarify specific parts")
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -220,7 +301,13 @@ struct MessageRow: View {
             .accessibilityLabel("Muse")
         case .handoff where message.childResult != nil && childAction != nil:
             if let child = message.childResult, let childAction {
-                ChildTabCard(record: child, isOpen: childTabOpen, action: childAction)
+                ChildTabCard(
+                    record: child,
+                    isOpen: childTabOpen,
+                    action: childAction,
+                    loadConversation: loadChildConversation,
+                    onReplyToMessage: onReplyToChildMessage
+                )
             }
         case .handoff:
             VStack(alignment: .leading, spacing: 3) {

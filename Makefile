@@ -248,7 +248,7 @@ test-message-deletion:
 test-run-journal:
 	@BIN="/tmp/cantrip-run-journal-tests-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc Sources/Cantrip/RunJournal.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/CantripPaths.swift Tests/RunJournalTests/main.swift -o "$$BIN"; \
+	swiftc Sources/Cantrip/RunJournal.swift Sources/Cantrip/Session/MessageReplyReference.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/CantripPaths.swift Tests/RunJournalTests/main.swift -o "$$BIN"; \
 	"$$BIN"
 
 # Auto-create the signing certificate if it's missing (first install).

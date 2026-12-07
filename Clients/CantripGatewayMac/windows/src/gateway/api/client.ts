@@ -144,6 +144,15 @@ export async function thread(sessionID: string, threadID: string, before?: strin
   return { ...value, messages: Array.isArray(value.messages) ? value.messages : [], hasEarlier: value.hasEarlier === true };
 }
 
+/** A child tab's full conversation (messages + generated images), read without restoring a closed tab. */
+export async function childConversation(parentID: string, childID: string): Promise<import("./types").RemoteChildConversation> {
+  const path = `/api/v1/sessions/${pathComponent(parentID)}/children/${pathComponent(childID)}/conversation`;
+  const data = await api<import("./types").ChildConversationResponse>(path);
+  const value = data?.conversation;
+  if (!value || !Array.isArray(value.messages)) throw new APIError("The Mac sent an incomplete child conversation.", 200);
+  return value;
+}
+
 // MARK: Images (JSON with base64 JPEG), cached as data URLs so re-renders never refetch.
 
 const imageCache = new Map<string, string>();

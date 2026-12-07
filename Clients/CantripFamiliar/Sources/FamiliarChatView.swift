@@ -88,6 +88,9 @@ struct FamiliarChatView: View {
     @Environment(\.familiarUsesTopBar) private var usesTopBar
 
     @State private var draft = ""
+    @State private var replyDraft: CantripMessageReplyDraft? = nil
+    @State private var jumpToMessageID: String? = nil
+    @State private var jumpToMessageNonce = 0
     @State private var isSending = false
     @State private var deliveryMode: CantripDeliveryMode = .auto
     @State private var showQueue = false
@@ -209,6 +212,7 @@ struct FamiliarChatView: View {
         .onChange(of: remote.selectedSessionID) { _, _ in
             deliveryMode = .auto
             showQueue = false
+            replyDraft = nil
         }
         .onChange(of: messages.count) { _, _ in
             Task { await store.refreshAll(silent: true) }
@@ -336,6 +340,8 @@ struct FamiliarChatView: View {
         FamiliarTranscriptScrollView(
             scrollRequest: scrollToLatestRequest,
             settleIfFollowingRequest: settleIfFollowingRequest,
+            scrollToMessageID: jumpToMessageID,
+            scrollToMessageNonce: jumpToMessageNonce,
             prependRevision: remote.historyPrependRevision,
             hasPrependAnchor: remote.historyPrependAnchor != nil,
             maxContentWidth: nil,
@@ -349,6 +355,7 @@ struct FamiliarChatView: View {
             if messages.isEmpty {
                 chatEmptyState
             } else {
+                let canReply = remote.selectedSession?.supportsMessageReplies == true
                 ForEach(messages) { message in
                     FamiliarMessageRow(
                         message: message,
@@ -358,7 +365,15 @@ struct FamiliarChatView: View {
                         ),
                         spaces: combinedSpaces,
                         remote: remote,
-                        onOpenSpace: { id in store.openSpace(id: id) }
+                        onOpenSpace: { id in store.openSpace(id: id) },
+                        onReply: canReply ? { draft in
+                            replyDraft = draft
+                            composerFocused = true
+                        } : nil,
+                        onJumpToMessage: { messageID in
+                            jumpToMessageID = messageID
+                            jumpToMessageNonce += 1
+                        }
                     )
                     .id(message.id)
                 }
@@ -438,6 +453,11 @@ struct FamiliarChatView: View {
                session.id == remote.selectedSessionID,
                session.queuedCount > 0 {
                 queueButton(session)
+            }
+            if let replyDraft {
+                CantripComposerReplyBanner(draft: replyDraft, disabled: isSending) {
+                    self.replyDraft = nil
+                }
             }
             CantripInputComposer(
                 model: remote,
@@ -563,7 +583,9 @@ struct FamiliarChatView: View {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty, !isSending else { return }
         let mode = deliveryMode
+        let pendingReply = replyDraft
         draft = ""
+        replyDraft = nil
         isSending = true
         scrollToLatestRequest += 1
         Task {
@@ -572,9 +594,10 @@ struct FamiliarChatView: View {
                 await remote.selectFamiliar()
             }
             let targetID = remote.selectedSession?.id ?? remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
-            let sent = await remote.send(text, mode: mode, sessionID: targetID)
+            let sent = await remote.send(text, mode: mode, sessionID: targetID, replyTo: pendingReply?.wirePayload)
             if !sent {
                 if draft.isEmpty { draft = text }
+                if replyDraft == nil { replyDraft = pendingReply }
                 store.showToast(remote.errorMessage ?? remote.detailError ?? "Couldn't send message")
                 return
             }
@@ -591,6 +614,8 @@ private struct FamiliarMessageRow: View {
     let spaces: [CantripSpaceSummary]
     @ObservedObject var remote: CantripRemoteModel
     let onOpenSpace: (String) -> Void
+    var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
+    var onJumpToMessage: ((String) -> Void)? = nil
 
     private var isUser: Bool { message.role == "user" }
 
@@ -645,6 +670,15 @@ private struct FamiliarMessageRow: View {
 
     private var userBubble: some View {
         VStack(alignment: .trailing, spacing: 4) {
+            if let replyTo = message.replyTo {
+                CantripQuotedReplyView(
+                    replyTo: replyTo,
+                    onJump: replyTo.sourceSessionID == nil
+                        ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                        : nil
+                )
+                .padding(.leading, 40)
+            }
             VStack(alignment: .leading, spacing: 8) {
                 if !message.presentedText.isEmpty {
                     PromptTextView(text: message.presentedText, mentionStyle: .onAccent)
@@ -711,6 +745,13 @@ private struct FamiliarMessageRow: View {
 
             if FamiliarChatPresentation.showsThinkingIndicator(for: message, isLive: isLive) {
                 ThinkingView(size: 22, color: .gray)
+            }
+
+            if let onReply, !isLive, message.role == "assistant",
+               !message.presentedText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                CantripReplyActionButton {
+                    onReply(CantripMessageReplyDraft.from(message: message, defaultAuthor: "Familiar"))
+                }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)

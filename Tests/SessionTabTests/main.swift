@@ -335,6 +335,10 @@ struct SessionTabTests {
             print("Settings manifest tests passed")
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-conversation-reply" {
+            try await testChildConversationAndMessageReplies()
+            return
+        }
 
         var metadata = SessionTabMetadata()
         try metadata.rename("  Work\n  tab  ")
@@ -408,6 +412,7 @@ struct SessionTabTests {
         try await testTabReordering()
         try await testTabSections()
         try await testChildTabs()
+        try await testChildConversationAndMessageReplies()
         try await testTabListPreviews()
         try await testRemoteLANPort()
         try testPromptPaging()

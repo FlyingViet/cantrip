@@ -327,8 +327,37 @@ button.mention:hover { text-decoration: underline; }
   align-self: flex-end; max-width: 86%; margin: 0; padding: 6px 11px; border-radius: 14px; background: #3a5fcd; color: #fff;
   line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere;
 }
-.child-reply p { margin: 0; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.child-user-turn { display: flex; flex-direction: column; align-items: flex-end; width: 100%; }
+.child-reply p { margin: 0; line-height: 1.45; }
+.child-reply-full { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; width: 100%; min-width: 0; }
 .child-who { display: block; color: var(--secondary); font-size: 11px; font-weight: 600; }
+/* Quote-reply UI (CantripMessageReply.swift) */
+.reply-action {
+  display: inline-flex; align-items: center; gap: 5px; margin-top: 2px; padding: 3px 9px; border-radius: 999px;
+  font-size: 11.5px; color: var(--secondary); background: var(--control); opacity: 0.85;
+}
+.reply-action:hover, .reply-action:focus-visible { opacity: 1; color: var(--text); }
+.quoted-reply {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; max-width: 82%;
+  padding: 6px 10px; border: 0; border-left: 2.5px solid var(--accent); border-radius: 10px;
+  background: var(--control); color: var(--secondary); text-align: left; cursor: pointer;
+}
+.quoted-reply:disabled { cursor: default; }
+.quoted-reply-head { display: inline-flex; align-items: center; gap: 4px; font-size: 11px; font-weight: 600; color: var(--secondary); }
+.quoted-reply-excerpt {
+  font-size: 12px; color: var(--secondary); line-height: 1.35;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+.reply-banner {
+  display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-left: 3px solid var(--accent);
+  border-radius: 10px; background: var(--card); border-top: 1px solid var(--separator);
+  border-right: 1px solid var(--separator); border-bottom: 1px solid var(--separator);
+}
+.reply-banner-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.reply-banner-head { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--accent); }
+.reply-banner-excerpt { font-size: 12px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@keyframes jumpFlash { 0% { background: rgba(76, 157, 255, 0.22); } 100% { background: transparent; } }
+.jump-flash { animation: jumpFlash 1.2s ease-out; border-radius: 10px; }
 .child-files { margin: 0; color: var(--secondary); font-size: 12px; line-height: 1.7; font-variant-numeric: tabular-nums; }
 .child-files code, .child-question code { padding: 0 4px; border-radius: 4px; background: var(--control); font-family: var(--mono); font-size: 11.5px; }
 .child-summary { margin: 0; line-height: 1.5; }

@@ -13,6 +13,10 @@ struct TurnView: View, Equatable {
     var onApproval: (String) -> Void = { _ in }
     var onOpenTab: ((String) -> Void)? = nil
     var onOpenSpace: ((String) -> Void)? = nil
+    /// Starts a quote-reply to this assistant response (or to a message inside a child tab card).
+    var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
+    /// Jumps to a referenced message ID when the user taps a quoted-reply preview on a prompt.
+    var onJumpToMessage: ((String) -> Void)? = nil
     /// Cantrip Home: this row's place on a quoted reply's thread line.
     var threadLine: CantripThreadLine? = nil
 
@@ -35,7 +39,13 @@ struct TurnView: View, Equatable {
 
     @ViewBuilder var row: some View {
         if let child = remoteMessage?.childResult, let parentID = cantripSessionID {
-            CantripChildTabCard(child: child, parentID: parentID, remote: remote, onOpenTab: onOpenTab)
+            CantripChildTabCard(
+                child: child,
+                parentID: parentID,
+                remote: remote,
+                onOpenTab: onOpenTab,
+                onReplyToChildMessage: onReply
+            )
         } else if let request = remoteMessage?.museRequest, remoteMessage?.isHandoffResult == true {
             CantripMuseRequestCard(card: request, remote: remote)
         } else if let result = remoteMessage?.handoffResult, remoteMessage?.isHandoffResult == true {
@@ -52,6 +62,16 @@ struct TurnView: View, Equatable {
             CantripFreshStartDivider(text: turn.text)
         } else if turn.role == .user {
             VStack(alignment: .trailing, spacing: 2) {
+                if let replyTo = remoteMessage?.replyTo ?? turn.replyTo {
+                    CantripQuotedReplyView(
+                        replyTo: replyTo,
+                        onJump: replyTo.sourceSessionID == nil
+                            ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                            : nil
+                    )
+                    .padding(.leading, 40)
+                    .padding(.bottom, 2)
+                }
                 HStack {
                     Spacer(minLength: 40)
                     VStack(alignment: .leading, spacing: 8) {
@@ -219,6 +239,15 @@ struct TurnView: View, Equatable {
                                          continuable: turn.isContinuable == true, repeated: turn.isRepeatedError == true)
                     }
                 }
+                if let onReply, let message = remoteMessage, !turn.streaming, turn.error == nil,
+                   !turn.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    CantripReplyActionButton {
+                        onReply(CantripMessageReplyDraft.from(
+                            message: message,
+                            defaultAuthor: turn.executionLane == .home ? "Cantrip Home" : nil
+                        ))
+                    }
+                }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             // Errors only: replies keep native text selection (Look Up, Translate, partial copy).
@@ -256,6 +285,7 @@ struct TurnView: View, Equatable {
     static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.remoteMessage == rhs.remoteMessage && lhs.remote === rhs.remote
             && lhs.cantripSessionID == rhs.cantripSessionID && lhs.threadLine == rhs.threadLine
+            && (lhs.onReply == nil) == (rhs.onReply == nil)
     }
 
     /// Loads the reasoning text of a reply the Mac sent with step titles only.

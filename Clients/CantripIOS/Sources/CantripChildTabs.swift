@@ -89,20 +89,36 @@ enum CantripChildTabText {
     }
 }
 
-/// A child tab's card in its parent: the lane and a tag with the request (tap to show the request,
-/// the child's replies and its files), the summary, a merge question on a conflict, and status.
+/// A child tab's card in its parent: the lane and a tag with the request (tap to replay the full
+/// conversation and generated images inline without restoring closed tabs), the summary, a merge
+/// question on a conflict, and status.
 struct CantripChildTabCard: View {
     let child: CantripRemoteChildResult
     let parentID: String
     @ObservedObject var remote: CantripRemoteModel
-    /// Opens a tab in this window or lane; nil hides Open.
+    /// Opens a live tab in this window or lane; nil hides Open Tab.
     var onOpenTab: ((String) -> Void)?
+    /// Starts a quote-reply to a specific message inside this child tab's expanded conversation.
+    var onReplyToChildMessage: ((CantripMessageReplyDraft) -> Void)? = nil
     @State private var expanded = false
     @State private var confirmingDiscard = false
     @State private var confirmingRequeue = false
+    @State private var conversation: CantripRemoteChildConversation? = nil
+    @State private var loadingConversation = false
+    @State private var conversationError: String? = nil
+    @State private var conversationAttempt = 0
 
     private var isListed: Bool { remote.sessions.contains { $0.id == child.id } }
     private var isBusy: Bool { remote.isMutating || remote.childActionInFlight != nil || !remote.isConnected }
+    private var supportsConversation: Bool {
+        remote.selectedSession?.supportsChildConversation != false
+    }
+    private var conversationLoadKey: String? {
+        guard expanded, supportsConversation else { return nil }
+        // Settled children are loaded once and cached; running children refresh when their card updates.
+        if conversation != nil, !child.state.isRunning, conversationAttempt == 0 { return nil }
+        return "\(parentID)/\(child.id)/\(child.state.rawValue)/\(child.replies.count)/\(conversationAttempt)"
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -118,14 +134,22 @@ struct CantripChildTabCard: View {
             if child.state == .conflict { question }
             CantripChildFlowLayout(spacing: 10, lineSpacing: 6) {
                 statusChip
-                if onOpenTab != nil {
-                    Button(isListed ? "Open Tab" : "Open Conversation") { perform("open") }
+                if isListed, onOpenTab != nil {
+                    Button("Open Tab") { onOpenTab?(child.id) }
                         .font(.caption.weight(.semibold))
                         .buttonStyle(.borderless)
                         .foregroundStyle(Color.accentColor)
                         .frame(minHeight: 32)
-                        .disabled(isBusy && !isListed)
-                        .accessibilityLabel("\(isListed ? "Open Tab" : "Open Conversation"): \(child.title)")
+                        .accessibilityLabel("Open Tab: \(child.title)")
+                } else if !isListed {
+                    Button(expanded ? "Hide Conversation" : "Open Conversation") {
+                        withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                    }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minHeight: 32)
+                    .accessibilityLabel("\(expanded ? "Hide Conversation" : "Open Conversation"): \(child.title)")
                 }
                 ForEach(CantripChildTabText.extraActions(child), id: \.action) { action, title in
                     Button(title) { run(action) }
@@ -142,6 +166,10 @@ struct CantripChildTabCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cantrip-child-card-\(child.id)")
+        .task(id: conversationLoadKey) {
+            guard conversationLoadKey != nil else { return }
+            await loadConversation()
+        }
         .alert("Discard “\(child.title)”?", isPresented: $confirmingDiscard) {
             Button("Discard", role: .destructive) { perform("discard") }
             Button("Cancel", role: .cancel) {}
@@ -154,6 +182,22 @@ struct CantripChildTabCard: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("The child tab stops\(child.branch.map { " and its work on \($0) is deleted" } ?? ""). The request goes back to the front of this tab's queue.")
+        }
+    }
+
+    @MainActor
+    private func loadConversation() async {
+        loadingConversation = true
+        conversationError = nil
+        defer { loadingConversation = false }
+        do {
+            conversation = try await remote.childConversation(parentID: parentID, childID: child.id)
+        } catch is CancellationError {
+            return
+        } catch {
+            if conversation == nil {
+                conversationError = error.localizedDescription
+            }
         }
     }
 
@@ -205,31 +249,38 @@ struct CantripChildTabCard: View {
         .buttonStyle(.plain)
         .accessibilityLabel("Child tab \(child.title): \(firstLine)")
         .accessibilityValue(expanded ? "Expanded" : "Collapsed")
-        .accessibilityHint("Shows the request and the child tab's replies")
+        .accessibilityHint("Shows the full conversation and generated images")
         .accessibilityIdentifier("cantrip-child-thread-\(child.id)")
     }
 
     private var thread: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            CantripMentionText(text: child.prompt, style: .onAccent)
-                .font(.callout)
-                .foregroundStyle(.white)
-                .textSelection(.enabled)
-                .padding(.horizontal, 11)
-                .padding(.vertical, 7)
-                .background(CantripChildTabStyle.bubble, in: RoundedRectangle(cornerRadius: 14))
-                .frame(maxWidth: .infinity, alignment: .trailing)
-                .padding(.leading, 32)
-            ForEach(Array(child.replies.enumerated()), id: \.offset) { _, reply in
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(verbatim: child.title)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                    Text(TurnView.markdown(reply))
-                        .font(.callout)
-                        .lineLimit(3)
-                        .textSelection(.enabled)
+        VStack(alignment: .leading, spacing: 10) {
+            if let conversation, !conversation.messages.isEmpty {
+                CantripChildConversationBody(
+                    child: child,
+                    messages: conversation.messages,
+                    remote: remote,
+                    onReply: onReplyToChildMessage
+                )
+            } else {
+                if loadingConversation {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text("Loading full conversation…")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } else if let conversationError {
+                    HStack(spacing: 8) {
+                        Text("Couldn't load the full conversation: \(conversationError)")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Button("Retry") { conversationAttempt += 1 }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
                 }
+                fallbackThread
             }
             if !child.files.isEmpty {
                 Text(filesText)
@@ -237,19 +288,39 @@ struct CantripChildTabCard: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            if onOpenTab != nil {
-                Button("Open the full conversation") { perform("open") }
+            if isListed, onOpenTab != nil {
+                Button("Open Tab") { onOpenTab?(child.id) }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.borderless)
                     .foregroundStyle(Color.accentColor)
                     .frame(minHeight: 32)
-                    .disabled(isBusy && !isListed)
-                    .accessibilityLabel("Open the full conversation of \(child.title)")
+                    .accessibilityLabel("Open Tab: \(child.title)")
             }
         }
         .padding(.leading, 12)
         .overlay(alignment: .leading) {
             Rectangle().fill(Color.secondary.opacity(0.35)).frame(width: 2)
+        }
+    }
+
+    @ViewBuilder
+    private var fallbackThread: some View {
+        CantripMentionText(text: child.prompt, style: .onAccent)
+            .font(.callout)
+            .foregroundStyle(.white)
+            .textSelection(.enabled)
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(CantripChildTabStyle.bubble, in: RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 32)
+        ForEach(Array(child.replies.enumerated()), id: \.offset) { _, reply in
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: child.title)
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                ChatAssistantText(text: reply, images: [], remote: remote)
+            }
         }
     }
 
@@ -341,6 +412,114 @@ struct CantripChildTabCard: View {
             .padding(.vertical, 4)
             .background(icon.tint.map { AnyShapeStyle($0.opacity(0.13)) }
                         ?? AnyShapeStyle(CantripChildTabStyle.neutralFill), in: Capsule())
+    }
+}
+
+/// Full inline replay of a child tab's conversation inside its parent card's dropdown: every prompt,
+/// full formatted assistant reply, folded progress notes, generated images, cards, and Reply button.
+private struct CantripChildConversationBody: View {
+    let child: CantripRemoteChildResult
+    let messages: [CantripRemoteMessage]
+    @ObservedObject var remote: CantripRemoteModel
+    var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(messages) { message in
+                if message.isFreshStart {
+                    CantripFreshStartDivider(text: message.text)
+                } else if message.role == "user" {
+                    userRow(message)
+                } else if message.role == "error" {
+                    Label(message.text, systemImage: "exclamationmark.triangle")
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                } else {
+                    assistantRow(message)
+                }
+            }
+        }
+    }
+
+    private func sessionImages(for message: CantripRemoteMessage) -> [ChatMessageImage] {
+        (message.images ?? []).map { $0.inSession(child.id) }
+    }
+
+    private func userRow(_ message: CantripRemoteMessage) -> some View {
+        let images = sessionImages(for: message)
+        return VStack(alignment: .trailing, spacing: 4) {
+            if let replyTo = message.replyTo {
+                CantripQuotedReplyView(replyTo: replyTo)
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                if !message.presentedText.isEmpty {
+                    CantripMentionText(text: message.presentedText, style: .onAccent)
+                        .font(.callout)
+                        .foregroundStyle(.white)
+                        .textSelection(.enabled)
+                }
+                ChatImageGallery(images: images, remote: remote)
+            }
+            .padding(.horizontal, 11)
+            .padding(.vertical, 7)
+            .background(CantripChildTabStyle.bubble, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .frame(maxWidth: .infinity, alignment: .trailing)
+        .padding(.leading, 32)
+    }
+
+    private func assistantRow(_ message: CantripRemoteMessage) -> some View {
+        let images = sessionImages(for: message)
+        let local = message.isLocalPrivate == true
+        let steps = CantripReasoningFormat.steps(for: message, thinking: message.thinking.isEmpty ? nil : message.thinking)
+        let fold = local ? nil : CantripWorkFold.make(text: message.presentedText, work: message.work, streaming: false)
+        let cards = local ? [] : CantripCard.forReply(
+            cards: message.cards,
+            weather: message.weatherCard,
+            places: message.placeCard,
+            links: message.linkPreviews
+        )
+        let trimmed = message.presentedText.trimmingCharacters(in: .whitespacesAndNewlines)
+        return VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: message.author.flatMap { $0.isEmpty ? nil : $0 } ?? child.title)
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(.secondary)
+            if !steps.isEmpty {
+                CantripReasoningSteps(
+                    steps: steps,
+                    streaming: false,
+                    load: message.reasoningBytes != nil
+                        ? { try await remote.reasoningSteps(sessionID: child.id, messageID: message.id, live: false) }
+                        : nil
+                )
+            }
+            if let fold {
+                CantripWorkNotes(fold: fold) {
+                    ChatAssistantText(text: fold.notes, images: local ? [] : images, remote: remote,
+                                      size: .small, secondary: true, loadsImages: !local)
+                }
+                if !fold.answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    ChatAssistantText(text: fold.answer, images: local ? [] : images, remote: remote,
+                                      loadsImages: !local)
+                }
+            } else if !trimmed.isEmpty {
+                ChatAssistantText(text: message.presentedText, images: local ? [] : images, remote: remote,
+                                  loadsImages: !local)
+            }
+            if !cards.isEmpty {
+                CantripCardStack(cards: cards, remote: remote)
+            }
+            if let onReply, !trimmed.isEmpty {
+                CantripReplyActionButton {
+                    onReply(CantripMessageReplyDraft.from(
+                        message: message,
+                        defaultAuthor: "Child tab · \(child.title)",
+                        sourceSessionID: child.id
+                    ))
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
