@@ -1,0 +1,99 @@
+%% Cantrip Child-Tab Merge & Host Rollout (TLC-Verified)
+%% TLC verified: 10735 distinct states, 79668 states generated, depth 19, 0 invariant violations
+%% Projected onto (childState, parentTurn, pendingHostApp)
+stateDiagram-v2
+    [*] --> working_streaming_none
+    state "childState=conflict | parentTurn=idle | pendingHostApp=none" as conflict_idle_none
+    state "childState=conflict | parentTurn=idle | pendingHostApp=staged" as conflict_idle_staged
+    state "childState=conflict | parentTurn=streaming | pendingHostApp=none" as conflict_streaming_none
+    state "childState=conflict | parentTurn=streaming | pendingHostApp=staged" as conflict_streaming_staged
+    state "childState=discarded | parentTurn=idle | pendingHostApp=none" as discarded_idle_none
+    state "childState=discarded | parentTurn=idle | pendingHostApp=staged" as discarded_idle_staged
+    state "childState=discarded | parentTurn=idle | pendingHostApp=switched" as discarded_idle_switched
+    state "childState=discarded | parentTurn=streaming | pendingHostApp=none" as discarded_streaming_none
+    state "childState=discarded | parentTurn=streaming | pendingHostApp=staged" as discarded_streaming_staged
+    state "childState=finished | parentTurn=idle | pendingHostApp=none" as finished_idle_none
+    state "childState=finished | parentTurn=idle | pendingHostApp=staged" as finished_idle_staged
+    state "childState=finished | parentTurn=streaming | pendingHostApp=none" as finished_streaming_none
+    state "childState=finished | parentTurn=streaming | pendingHostApp=staged" as finished_streaming_staged
+    state "childState=merged | parentTurn=idle | pendingHostApp=none" as merged_idle_none
+    state "childState=merged | parentTurn=idle | pendingHostApp=staged" as merged_idle_staged
+    state "childState=merged | parentTurn=idle | pendingHostApp=switched" as merged_idle_switched
+    state "childState=merged | parentTurn=streaming | pendingHostApp=none" as merged_streaming_none
+    state "childState=merged | parentTurn=streaming | pendingHostApp=staged" as merged_streaming_staged
+    state "childState=merging | parentTurn=idle | pendingHostApp=none" as merging_idle_none
+    state "childState=merging | parentTurn=idle | pendingHostApp=staged" as merging_idle_staged
+    state "childState=merging | parentTurn=streaming | pendingHostApp=none" as merging_streaming_none
+    state "childState=merging | parentTurn=streaming | pendingHostApp=staged" as merging_streaming_staged
+    state "childState=working | parentTurn=idle | pendingHostApp=none" as working_idle_none
+    state "childState=working | parentTurn=idle | pendingHostApp=staged" as working_idle_staged
+    state "childState=working | parentTurn=streaming | pendingHostApp=none" as working_streaming_none
+    state "childState=working | parentTurn=streaming | pendingHostApp=staged" as working_streaming_staged
+    conflict_idle_none --> conflict_idle_staged: StageHostUpdate
+    conflict_idle_none --> conflict_streaming_none: ParentStartsTurn
+    conflict_idle_none --> discarded_idle_none: DiscardChild
+    conflict_idle_none --> finished_idle_none: ChildCommitsFix
+    conflict_idle_staged --> conflict_streaming_staged: ParentStartsTurn
+    conflict_idle_staged --> discarded_idle_staged: DiscardChild
+    conflict_idle_staged --> finished_idle_staged: ChildCommitsFix
+    conflict_streaming_none --> conflict_idle_none: ParentBecomesIdle
+    conflict_streaming_none --> conflict_streaming_staged: StageHostUpdate
+    conflict_streaming_none --> discarded_streaming_none: DiscardChild
+    conflict_streaming_none --> finished_streaming_none: ChildCommitsFix
+    conflict_streaming_staged --> conflict_idle_staged: ParentBecomesIdle
+    conflict_streaming_staged --> discarded_streaming_staged: DiscardChild
+    conflict_streaming_staged --> finished_streaming_staged: ChildCommitsFix
+    discarded_idle_none --> discarded_idle_staged: StageHostUpdate
+    discarded_idle_none --> discarded_streaming_none: ParentStartsTurn
+    discarded_idle_staged --> discarded_idle_switched: SwitchPendingHostApp
+    discarded_idle_staged --> discarded_streaming_staged: ParentStartsTurn
+    discarded_streaming_none --> discarded_idle_none: ParentBecomesIdle
+    discarded_streaming_none --> discarded_streaming_staged: StageHostUpdate
+    discarded_streaming_staged --> discarded_idle_staged: ParentBecomesIdle
+    finished_idle_none --> discarded_idle_none: DiscardChild
+    finished_idle_none --> finished_idle_staged: StageHostUpdate
+    finished_idle_none --> finished_streaming_none: ParentStartsTurn
+    finished_idle_none --> merging_idle_none: BeginMergeAttempt
+    finished_idle_staged --> discarded_idle_staged: DiscardChild
+    finished_idle_staged --> finished_streaming_staged: ParentStartsTurn
+    finished_idle_staged --> merging_idle_staged: BeginMergeAttempt
+    finished_streaming_none --> discarded_streaming_none: DiscardChild
+    finished_streaming_none --> finished_idle_none: ParentBecomesIdle
+    finished_streaming_none --> finished_streaming_staged: StageHostUpdate
+    finished_streaming_none --> merging_streaming_none: BeginMergeAttempt
+    finished_streaming_staged --> discarded_streaming_staged: DiscardChild
+    finished_streaming_staged --> finished_idle_staged: ParentBecomesIdle
+    finished_streaming_staged --> merging_streaming_staged: BeginMergeAttempt
+    merged_idle_none --> merged_idle_staged: StageHostUpdate
+    merged_idle_none --> merged_streaming_none: ParentStartsTurn
+    merged_idle_staged --> merged_idle_switched: SwitchPendingHostApp
+    merged_idle_staged --> merged_streaming_staged: ParentStartsTurn
+    merged_streaming_none --> merged_idle_none: ParentBecomesIdle
+    merged_streaming_none --> merged_streaming_staged: StageHostUpdate
+    merged_streaming_staged --> merged_idle_staged: ParentBecomesIdle
+    merging_idle_none --> conflict_idle_none: MergeHitsConflictWhenIdle
+    merging_idle_none --> finished_idle_none: MergeBlockedByPreMergeCheck
+    merging_idle_none --> merged_idle_none: MergeSucceeds
+    merging_idle_none --> merging_idle_staged: StageHostUpdate
+    merging_idle_none --> merging_streaming_none: ParentStartsTurn
+    merging_idle_staged --> conflict_idle_staged: MergeHitsConflictWhenIdle
+    merging_idle_staged --> finished_idle_staged: MergeBlockedByPreMergeCheck
+    merging_idle_staged --> merged_idle_staged: MergeSucceeds
+    merging_idle_staged --> merging_streaming_staged: ParentStartsTurn
+    merging_streaming_none --> finished_streaming_none: MergeBlockedByPreMergeCheck, MergeHoldForParentCheckout
+    merging_streaming_none --> merged_streaming_none: MergeSucceeds
+    merging_streaming_none --> merging_idle_none: ParentBecomesIdle
+    merging_streaming_none --> merging_streaming_staged: StageHostUpdate
+    merging_streaming_staged --> finished_streaming_staged: MergeBlockedByPreMergeCheck, MergeHoldForParentCheckout
+    merging_streaming_staged --> merged_streaming_staged: MergeSucceeds
+    merging_streaming_staged --> merging_idle_staged: ParentBecomesIdle
+    working_idle_none --> finished_idle_none: ChildFinishes
+    working_idle_none --> working_idle_staged: StageHostUpdate
+    working_idle_none --> working_streaming_none: ParentStartsTurn
+    working_idle_staged --> finished_idle_staged: ChildFinishes
+    working_idle_staged --> working_streaming_staged: ParentStartsTurn
+    working_streaming_none --> finished_streaming_none: ChildFinishes
+    working_streaming_none --> working_idle_none: ParentBecomesIdle
+    working_streaming_none --> working_streaming_staged: StageHostUpdate
+    working_streaming_staged --> finished_streaming_staged: ChildFinishes
+    working_streaming_staged --> working_idle_staged: ParentBecomesIdle

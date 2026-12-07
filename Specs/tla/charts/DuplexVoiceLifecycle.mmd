@@ -1,0 +1,63 @@
+%% Cantrip Full-Duplex Voice Lifecycle (TLC-Verified)
+%% TLC verified: 2484 distinct states, 23734 states generated, depth 14, 0 invariant violations
+%% Projected onto (clientMode, audioState, brainState)
+stateDiagram-v2
+    [*] --> idle_stopped_idle
+    state "clientMode=fallback | audioState=stopped | brainState=idle" as fallback_stopped_idle
+    state "clientMode=idle | audioState=stopped | brainState=idle" as idle_stopped_idle
+    state "clientMode=live | audioState=interrupted | brainState=idle" as live_interrupted_idle
+    state "clientMode=live | audioState=interrupted | brainState=speaking" as live_interrupted_speaking
+    state "clientMode=live | audioState=interrupted | brainState=thinking" as live_interrupted_thinking
+    state "clientMode=live | audioState=recovering | brainState=idle" as live_recovering_idle
+    state "clientMode=live | audioState=recovering | brainState=speaking" as live_recovering_speaking
+    state "clientMode=live | audioState=recovering | brainState=thinking" as live_recovering_thinking
+    state "clientMode=live | audioState=running | brainState=idle" as live_running_idle
+    state "clientMode=live | audioState=running | brainState=speaking" as live_running_speaking
+    state "clientMode=live | audioState=running | brainState=thinking" as live_running_thinking
+    state "clientMode=starting | audioState=running | brainState=idle" as starting_running_idle
+    fallback_stopped_idle --> idle_stopped_idle: StopSession
+    fallback_stopped_idle --> starting_running_idle: StartAudioFirst
+    idle_stopped_idle --> starting_running_idle: StartAudioFirst
+    live_interrupted_idle --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_interrupted_idle --> idle_stopped_idle: StopSession
+    live_interrupted_idle --> live_running_idle: AudioRecover
+    live_interrupted_speaking --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_interrupted_speaking --> idle_stopped_idle: StopSession
+    live_interrupted_speaking --> live_interrupted_idle: BargeIn, BrainFinishesTurn
+    live_interrupted_speaking --> live_running_speaking: AudioRecover
+    live_interrupted_thinking --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_interrupted_thinking --> idle_stopped_idle: StopSession
+    live_interrupted_thinking --> live_interrupted_idle: BargeIn
+    live_interrupted_thinking --> live_interrupted_speaking: BrainStartsSpeaking
+    live_interrupted_thinking --> live_running_thinking: AudioRecover
+    live_recovering_idle --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_recovering_idle --> idle_stopped_idle: StopSession
+    live_recovering_idle --> live_running_idle: AudioRecover
+    live_recovering_speaking --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_recovering_speaking --> idle_stopped_idle: StopSession
+    live_recovering_speaking --> live_recovering_idle: BargeIn, BrainFinishesTurn
+    live_recovering_speaking --> live_running_speaking: AudioRecover
+    live_recovering_thinking --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_recovering_thinking --> idle_stopped_idle: StopSession
+    live_recovering_thinking --> live_recovering_idle: BargeIn
+    live_recovering_thinking --> live_recovering_speaking: BrainStartsSpeaking
+    live_recovering_thinking --> live_running_thinking: AudioRecover
+    live_running_idle --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_running_idle --> idle_stopped_idle: StopSession
+    live_running_idle --> live_interrupted_idle: AudioInterruptionBegan
+    live_running_idle --> live_recovering_idle: AudioRouteChanged
+    live_running_idle --> live_running_thinking: UserUtteranceToBrain
+    live_running_speaking --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_running_speaking --> idle_stopped_idle: StopSession
+    live_running_speaking --> live_interrupted_speaking: AudioInterruptionBegan
+    live_running_speaking --> live_recovering_speaking: AudioRouteChanged
+    live_running_speaking --> live_running_idle: BargeIn, BrainFinishesTurn
+    live_running_thinking --> fallback_stopped_idle: WebSocketDropsToFallback
+    live_running_thinking --> idle_stopped_idle: StopSession
+    live_running_thinking --> live_interrupted_thinking: AudioInterruptionBegan
+    live_running_thinking --> live_recovering_thinking: AudioRouteChanged
+    live_running_thinking --> live_running_idle: BargeIn
+    live_running_thinking --> live_running_speaking: BrainStartsSpeaking
+    starting_running_idle --> fallback_stopped_idle: StartFailsToFallback
+    starting_running_idle --> idle_stopped_idle: StopSession
+    starting_running_idle --> live_running_idle: ConnectWebSocket

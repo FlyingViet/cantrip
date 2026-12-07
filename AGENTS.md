@@ -14,7 +14,9 @@
 ## macOS commands
 
 - `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, `docs/feature-map.json` validation, domain module-boundary & 2,200-line file-size guards, and privacy scan hook)
+- `make check-formal` — runs TLC (`tla2tools.jar`, cached in `~/.cache/Cantrip/tools/`) over `Specs/tla/DuplexVoiceLifecycle.tla` and `Specs/tla/ChildTabMergeRollout.tla` and exports TLC-verified Mermaid statecharts under `Specs/tla/charts/`.
 - `Scripts/cantrip-verify` — shared Feature Map (`docs/feature-map.json`) verification driver across macOS host, iOS/Duo, Familiar, and Watch. Run `Scripts/cantrip-verify list`, `Scripts/cantrip-verify show <feature-id>`, or `Scripts/cantrip-verify run <feature-id>` (automatically leases/releases simulators through `Cantrip sim acquire`/`release` and writes JSON reports + verified PNG screenshots; never invent one-off `simctl` harnesses).
+- Deterministic state-machine fuzz tests with delta-debugging shrinking (override seed via `CANTRIP_FUZZ_SEED`): `swift test --filter ChildTabMergeFuzzXCTests`, `CantripWatchTests/WatchDuplexFuzzTests`, and `HermesTests/DuplexVoiceFuzzTests`.
 - `make build`
 - `make test`
 - `./install.sh`
