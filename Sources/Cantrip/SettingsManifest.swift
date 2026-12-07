@@ -272,6 +272,7 @@ enum SettingsManifest {
             "duplexVoiceEffort": .string(s.duplexVoiceEffort),
             "cantripHomeEnabled": .bool(s.cantripHomeEnabled),
             "cantripHomeParallelRuns": .int(s.cantripHomeParallelRuns),
+            "cantripHomeBackgroundNotifications": .bool(s.cantripHomeBackgroundNotifications),
             "childTabsAutoFork": .bool(s.childTabsAutoFork),
             "childTabsPerParentLimit": .int(s.childTabsPerParentLimit),
             "childTabsOverallLimit": .int(s.childTabsOverallLimit),
@@ -519,6 +520,9 @@ enum SettingsManifest {
             if case .int(let runs) = value { s.cantripHomeParallelRuns = runs }
             CantripHomeStore.shared.checkNow()
         }
+        var bgAlerts = field("cantripHomeBackgroundNotifications", .toggle, "Notify for background jobs",
+                             help: "Send Mac and push alerts when scheduled Home background jobs finish or hand off to a tab. Input-needed alerts still notify.")
+        bgAlerts.visibleWhen = on("cantripHomeEnabled")
         let autoFork = field("childTabsAutoFork", .toggle, "Start independent queued messages in child tabs",
                              help: "Each runs in its own tab and git branch and merges back when done.")
         var perParent = field("childTabsPerParentLimit", .integer, "Child tabs per tab")
@@ -718,7 +722,7 @@ enum SettingsManifest {
                                 fields: museFields),
             ]),
             SettingsPageSpec(id: "home", title: "Home & tabs", sections: [
-                SettingsSection(id: "home", title: "Cantrip Home", fields: [homeOn, parallel]),
+                SettingsSection(id: "home", title: "Cantrip Home", fields: [homeOn, parallel, bgAlerts]),
                 SettingsSection(id: "childTabs", title: "Child tabs",
                                 footer: "Run in Child Tab stops at these limits. Auto-start also waits while the Mac is busy, disk is short or no simulator is free.",
                                 fields: [autoFork, perParent, overall]),

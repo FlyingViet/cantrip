@@ -34,10 +34,22 @@ final class HostServices {
         manager.sessions.filter(\.holdsRestart).count + CantripHomeStore.shared.runner.jobs.count
     }
 
-    /// Whether a session's completion or input alerts should be sent to Cantrip (Mac notices +
+    /// Whether a session's input alerts should be sent to Cantrip (Mac notices +
     /// Cantrip Agent APNs). Familiar chats stay strictly isolated from Cantrip alerts and badges.
     static func shouldPostCantripNotification(for session: ChatSession) -> Bool {
         !session.isPrivate && !session.isFamiliar
+    }
+
+    /// Whether a finished run should post completion notifications (Mac notices + Cantrip Agent APNs).
+    /// Hidden Home background runs (scheduled tasks, Proactive Scout, automated incidents) stay quiet
+    /// unless `backgroundNotifications` is explicitly enabled.
+    static func shouldPostCantripCompletionNotification(
+        for session: ChatSession,
+        backgroundNotifications: Bool = AppSettings.shared.cantripHomeBackgroundNotifications
+    ) -> Bool {
+        guard shouldPostCantripNotification(for: session) else { return false }
+        if session.isCantripHomeBackground && !backgroundNotifications { return false }
+        return true
     }
 
     /// Whether a session's completion or input alerts should be routed exclusively to Familiar APNs.
@@ -70,7 +82,7 @@ final class HostServices {
         }
 
         manager.onAnyRunFinished = { [weak self] finished in
-            if Self.shouldPostCantripNotification(for: finished) {
+            if Self.shouldPostCantripCompletionNotification(for: finished) {
                 self?.onRunFinished?(finished)
                 self?.remoteControlServer?.notifyCompletion(for: finished)
             } else if Self.shouldPostFamiliarNotification(for: finished) {
@@ -144,7 +156,7 @@ final class HostServices {
         StorageUpkeepStatus.shared.remote = remoteControlServer
         WatchInternetRoute.shared.start(server: remoteControlServer)
         CantripHomeStore.shared.onHandoff = { [weak self] run, handoff in
-            guard let self else { return }
+            guard let self, AppSettings.shared.cantripHomeBackgroundNotifications else { return }
             let title = "Handed to \(handoff.tabTitle)"
             let state = handoff.status == .running ? "Running now" : "Waiting in the tab's queue"
             let summary = "\(run.label) · \(state)"

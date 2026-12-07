@@ -210,6 +210,7 @@ final class RemoteControlServer {
     @MainActor
     func notifyCompletion(for session: ChatSession) {
         guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate, !session.isStreaming, session.queued.isEmpty,
+              !(session.isCantripHomeBackground && !AppSettings.shared.cantripHomeBackgroundNotifications),
               var completion = session.remoteCompletion else { return }
         if session.isFamiliar {
             completion.topic = RemotePushTopic.familiar

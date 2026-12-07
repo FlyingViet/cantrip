@@ -344,6 +344,10 @@ struct SettingsView: View {
                     .onChange(of: settings.cantripHomeParallelRuns) { _, _ in
                         CantripHomeStore.shared.checkNow()
                     }
+                    Toggle("Notify for background jobs", isOn: $settings.cantripHomeBackgroundNotifications)
+                        .font(.caption)
+                        .toggleStyle(.checkbox)
+                        .help("Send Mac and push alerts when Home background jobs finish or hand off to a tab. Input-needed alerts still notify.")
                 }
                 MacAccessView()
                 FlowLayout(spacing: 8, lineSpacing: 4) {

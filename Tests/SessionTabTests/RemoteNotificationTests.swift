@@ -373,11 +373,32 @@ extension SessionTabTests {
         let familiarRegCode = try await api("/api/v1/notifications", method: "POST", body: JSONEncoder().encode(familiarReg)).0
         precondition(cantripRegCode == 200 && familiarRegCode == 200)
 
-        // Verify HostServices gating predicates preserve strict Cantrip-vs-Familiar separation.
+        // Verify HostServices gating predicates preserve strict Cantrip-vs-Familiar separation
+        // and suppress routine Home background job completion alerts unless explicitly opted in.
         precondition(!HostServices.shouldPostCantripNotification(for: manager.familiarSession))
         precondition(HostServices.shouldPostFamiliarNotification(for: manager.familiarSession))
         precondition(HostServices.shouldPostCantripNotification(for: manager.homeSession))
         precondition(!HostServices.shouldPostFamiliarNotification(for: manager.homeSession))
+        let bgRun = ChatSession(id: UUID(), cantripHomeRun: true)
+        precondition(!HostServices.shouldPostCantripCompletionNotification(for: bgRun, backgroundNotifications: false))
+        precondition(!HostServices.shouldPostCantripCompletionNotification(for: manager.homeBackgroundSession, backgroundNotifications: false))
+        precondition(HostServices.shouldPostCantripCompletionNotification(for: bgRun, backgroundNotifications: true))
+        precondition(HostServices.shouldPostCantripNotification(for: bgRun), "Input-needed prompts from background runs still notify")
+
+        // Background job completion must not push or badge when cantripHomeBackgroundNotifications is off (default).
+        let savedBgAlerts = AppSettings.shared.cantripHomeBackgroundNotifications
+        AppSettings.shared.cantripHomeBackgroundNotifications = false
+        defer { AppSettings.shared.cantripHomeBackgroundNotifications = savedBgAlerts }
+        bgRun.remoteCompletion = RemoteCompletion(
+            id: UUID(), sessionID: ChatSession.cantripHomeBackgroundID,
+            title: "Proactive Scout", summary: "Done", completedAt: Date()
+        )
+        server.notifyCompletion(for: bgRun)
+        try await Task.sleep(for: .milliseconds(80))
+        let countAfterBg = await recorder.count()
+        let badgeAfterBg = await push.badge(topic: RemotePushTopic.cantripAgent)
+        precondition(countAfterBg == 0, "Background job completion must not send APNs push when disabled")
+        precondition(badgeAfterBg == 0)
 
         // Familiar privacy redaction check: local-private or Bitwarden/Firefly tool calls redact preview.
         let familiar = manager.familiarSession

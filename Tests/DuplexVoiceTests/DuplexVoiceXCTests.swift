@@ -1205,10 +1205,16 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         manager.familiarSession.isStreaming = false
 
         // Familiar chats must never generate Cantrip Agent completion alerts or Mac notices,
-        // while Cantrip Home still does.
+        // while Cantrip Home still does. Home background runs stay quiet by default.
         XCTAssertTrue(manager.familiarSession.isFamiliar)
         XCTAssertFalse(HostServices.shouldPostCantripNotification(for: manager.familiarSession))
         XCTAssertTrue(HostServices.shouldPostCantripNotification(for: manager.homeSession))
+        XCTAssertTrue(HostServices.shouldPostCantripCompletionNotification(for: manager.homeSession, backgroundNotifications: false))
+        let backgroundRun = ChatSession(id: UUID(), cantripHomeRun: true)
+        XCTAssertTrue(HostServices.shouldPostCantripNotification(for: backgroundRun), "Input-needed prompts from background runs still alert")
+        XCTAssertFalse(HostServices.shouldPostCantripCompletionNotification(for: backgroundRun, backgroundNotifications: false), "Background job completion alerts stay silent by default")
+        XCTAssertFalse(HostServices.shouldPostCantripCompletionNotification(for: manager.homeBackgroundSession, backgroundNotifications: false))
+        XCTAssertTrue(HostServices.shouldPostCantripCompletionNotification(for: backgroundRun, backgroundNotifications: true), "Opting in re-enables background job alerts")
         XCTAssertNil(manager.familiarSession.remoteCompletion)
     }
 

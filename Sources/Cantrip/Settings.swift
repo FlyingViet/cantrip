@@ -73,6 +73,12 @@ final class AppSettings: ObservableObject {
             d.set(cantripHomeParallelRuns, forKey: "cantripHomeParallelRuns")
         }
     }
+    /// Whether Home background jobs (scheduled tasks, Proactive Scout, automated incidents) post
+    /// Mac banners and iPhone push notifications when they finish or hand off to a tab. Off by
+    /// default so routine background jobs stay quiet; input-needed approval prompts still notify.
+    @Published var cantripHomeBackgroundNotifications: Bool {
+        didSet { d.set(cantripHomeBackgroundNotifications, forKey: "cantripHomeBackgroundNotifications") }
+    }
 
     /// Daily cleanup of agent session folders and worktrees nothing uses (`StorageUpkeep`).
     @Published var storageUpkeepEnabled: Bool {
@@ -920,6 +926,7 @@ final class AppSettings: ObservableObject {
             "remoteLANPort": remoteLANPort,
             "cantripHomeEnabled": cantripHomeEnabled,
             "cantripHomeParallelRuns": cantripHomeParallelRuns,
+            "cantripHomeBackgroundNotifications": cantripHomeBackgroundNotifications,
             "copilotAllowSubagents": copilotAllowSubagents,
             "copilotMCPApps": copilotMCPApps,
             "agyAuxiliaryRouting": agyAuxiliaryRouting,
@@ -1070,6 +1077,7 @@ final class AppSettings: ObservableObject {
         bool("fileRAGEnabled") { self.fileRAGEnabled = $0 }
         bool("remoteControlEnabled") { self.remoteControlEnabled = $0 }
         bool("cantripHomeEnabled") { self.cantripHomeEnabled = $0 }
+        bool("cantripHomeBackgroundNotifications") { self.cantripHomeBackgroundNotifications = $0 }
         bool("copilotAllowSubagents") { self.copilotAllowSubagents = $0 }
         bool("copilotMCPApps") { self.copilotMCPApps = $0 }
         bool("agyAuxiliaryRouting") { self.agyAuxiliaryRouting = $0 }
@@ -1263,6 +1271,7 @@ final class AppSettings: ObservableObject {
         remoteControlPort = storedRemotePort == 0 ? 8765 : storedRemotePort
         remoteLANPort = min(max(d.integer(forKey: "remoteLANPort"), 0), 65535)
         cantripHomeEnabled = d.bool(forKey: "cantripHomeEnabled")
+        cantripHomeBackgroundNotifications = d.bool(forKey: "cantripHomeBackgroundNotifications")
         storageUpkeepEnabled = d.object(forKey: "storageUpkeepEnabled") == nil ? true : d.bool(forKey: "storageUpkeepEnabled")
         storageSessionRetentionDays = StorageUpkeep.Configuration.retentionDays(d)
         storageSimulatorCleanup = d.bool(forKey: "storageSimulatorCleanup")
