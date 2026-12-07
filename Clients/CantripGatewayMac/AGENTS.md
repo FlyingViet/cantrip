@@ -1,17 +1,25 @@
-# AGENTS.md — Cantrip Gateway Mac
+# AGENTS.md — Cantrip Home Window (macOS) & Gateway for Windows
 
-Native macOS Cantrip Home. See README.md for architecture and usage.
+Native macOS Home window plug-in (`CantripHomeWindow.bundle` embedded inside `Cantrip.app`,
+handling both local and remote Mac connections; standalone `Cantrip Gateway Mac.app` is
+decommissioned) plus Cantrip Gateway for Windows in `windows/`. See `README.md` for architecture
+and `../../AGENTS.md` for monorepo-wide rules.
+
+## Verification, Linter & Architecture Rules (see `../../AGENTS.md`)
+- **Required pre-commit linter:** run `make check` from the repo root before committing. It enforces Swift/Windows mascot parity, Windows `npm run typecheck` when mascot/Windows files change, `docs/feature-map.json` validation, domain module boundaries, the 2,200-line Swift file ceiling, `asyncAfter`/`Task.sleep` baseline limits, and the public-repo privacy scan.
+- **Feature Map & Verification CLI:** verify this package via `../../Scripts/cantrip-verify run macos-gateway-home` (runs `make test` here) and run affected iOS/Familiar/Watch features via `../../Scripts/cantrip-verify run <feature-id>` whenever shared `../CantripIOS/Sources/` files change. Keep `../../docs/feature-map.json` updated for user-facing changes.
+- **Domain module boundaries & size/timer rules:** keep `../CantripIOS/Sources/Remote/` models/transport/API/state free of `SwiftUI`/`MarkdownUI` (views live in `Remote/CantripRemoteViews.swift`) and `Chat/ChatViewModel.swift` free of `MarkdownUI`. Keep Swift files under 2,200 lines and avoid new `asyncAfter`/`Task.sleep` workarounds (annotate genuinely required bounded timers with `// check:allow-timer: <reason>`).
+- **Windows Gateway (`windows/`):** changes touching wire contracts, mascot parity, or Gateway Windows UI must also pass `npm --prefix windows run typecheck` and `npm --prefix windows test -- --run`.
 
 ## Build / test
-- `make project` (`xcodegen generate`; the `.xcodeproj` is git-ignored),
-  `make test`, `make build`, `make install` (Release → /Applications).
-- QA against a real host server without the real pairing token: launch the Debug app
+- `make project` (`xcodegen generate`; the `.xcodeproj` is git-ignored) and `make test` (runs macOS + shared `Hermes` unit tests).
+- To build the embedded Home window bundle for `Cantrip.app`, run `make home-window` or `make app` from the repo root (do not ship the decommissioned standalone `Cantrip Gateway Mac.app`).
+- QA against a real host server without the real pairing token: launch the Debug target
   with `-CantripUITestRemoteURL http://127.0.0.1:<port> -CantripUITestRemoteToken <token>
   -CantripUITestLane home` (same fixture hook as the iOS UI tests).
 - Keep Debug builds signed (`make build`/`make test`). An unsigned build's saved
   fixture credential makes the signed test host hit a modal keychain prompt and
-  the test runner hangs; `defaults delete com.itzhoang.cantripgateway.mac.debug`
-  clears the Debug app's saved servers.
+  the test runner hangs.
 
 ## Rules
 - Home logic lives in the iOS app at `../CantripIOS` (module `Hermes`), which project.yml

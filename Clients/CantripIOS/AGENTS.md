@@ -5,6 +5,12 @@ project tab, voice and chat. This is `Clients/CantripIOS` in the Cantrip monorep
 `README.md` for pairing, features and setup. The Xcode project, app scheme and target, test
 targets and Swift module keep the app's original internal name, `Hermes`.
 
+## Verification, Linter & Architecture Rules (see `../../AGENTS.md`)
+- **Required pre-commit linter:** run `make check` from the repo root before committing. It enforces Swift/Windows mascot parity, Windows `npm run typecheck` on mascot/Windows edits, watchOS TN3135 rules (no `Network`/`NWConnection` in `Watch/`, async `AVAudioSession.activate` before WebSocket), Siri ITMS-90626 Apple-name bans, `asyncAfter`/`Task.sleep` baseline limits, `docs/feature-map.json` validity, domain module boundaries, the 2,200-line Swift file ceiling, and the public-repo privacy scan.
+- **Feature Map & Simulator Pool CLI:** prefer `../../Scripts/cantrip-verify list|show|run <feature-id>` (e.g. `ios-duplex-voice`, `ios-mascot`, `ios-image-viewer`, `duo-top-bar`, `watch-suite`, `watch-mascot-face`) over ad-hoc simulator scripts. It leases/releases simulators through `Cantrip sim acquire`/`release` (never call `simctl create/clone/delete/erase`). Keep `../../docs/feature-map.json` updated when adding or changing user-facing features or navigation paths.
+- **Fuzz & TLA+ checks:** changes to full-duplex voice or audio lifecycle (`WatchDuplex*`, `DuplexVoice*`, `DuplexAudioEngine*`) must pass deterministic state-machine fuzz tests (`CantripWatchTests/WatchDuplexFuzzTests`, `HermesTests/DuplexVoiceFuzzTests`; override seed with `CANTRIP_FUZZ_SEED`) and root `make check-formal` (`Specs/tla/DuplexVoiceLifecycle.tla`).
+- **Domain module boundaries & size/timer rules:** keep `Sources/Remote/` (`CantripRemoteModels`, `CantripRemoteTransport`, `CantripRemoteAPI*`, `CantripRemoteModel+*`, and `Sources/CantripRemote.swift`) free of `SwiftUI`/`MarkdownUI` (views live in `Sources/Remote/CantripRemoteViews.swift`), and keep `Sources/Chat/ChatViewModel.swift` free of `MarkdownUI`. Split new logic into domain modules rather than growing any Swift file past 2,200 lines. Avoid new `asyncAfter`/`Task.sleep` workarounds; if a bounded protocol timer is genuinely required, annotate the line with `// check:allow-timer: <reason>`.
+
 ## Build / run
 - `xcodegen generate`, then build or test with
   `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.bareRepository GIT_CONFIG_VALUE_0=all`
@@ -23,8 +29,9 @@ targets and Swift module keep the app's original internal name, `Hermes`.
 
 ## How it connects
 - Talks to Cantrip's authenticated REST API under `/api/v1/` on the paired Mac
-  (`CantripRemoteAPI` in `Sources/CantripRemote.swift`), sending the pairing token as a
-  bearer token. Nothing is hardcoded: each user pairs with their own Mac.
+  (`CantripRemoteAPI` in `Sources/Remote/CantripRemoteAPI.swift` and `CantripRemoteModel` in
+  `Sources/CantripRemote.swift`), sending the pairing token as a bearer token. Nothing is
+  hardcoded: each user pairs with their own Mac.
 - Routes, in order: the saved Tailscale Serve HTTPS URL; the local network, found with Bonjour
   (`_cantrip-remote._tcp`); an optional direct `host:port`. The local-network and direct routes
   run the same HTTP inside TLS 1.2 with a pre-shared key from the pairing token
@@ -109,12 +116,13 @@ spans the host and this app is one commit.
 - Code for the retired gateway integration (`HermesClient`, the `copilot`/`local` lanes,
   `ServerSettingsSections`) only appears on installs that saved a gateway before it was retired;
   don't build on it.
-- Cantrip Gateway Mac (`../CantripGatewayMac`) compiles `Sources/` and
-  `Shared/` for macOS, so Home logic stays identical.
+- The macOS Home window (`../CantripGatewayMac`, embedded in `Cantrip.app` as `CantripHomeWindow.bundle`)
+  and Familiar (`../CantripFamiliar`) both compile `Sources/` and `Shared/`, so Home logic stays
+  identical across macOS, iOS/Duo, and Familiar.
   Keep UIKit, ActivityKit and AVAudioSession use behind `#if os(iOS)` (imports
-  behind `#if canImport(UIKit)`); Gateway Mac supplies AppKit equivalents in its
+  behind `#if canImport(UIKit)`); `../CantripGatewayMac` supplies AppKit equivalents in its
   `Sources/Platform`.
-  After changing shared code, run `make test` there before pushing.
+  After changing shared code, run `make test` in `../CantripGatewayMac` and `make check` at the repo root before pushing.
 - The Apple Watch app (`CantripWatch` target, `Watch/`, tests in `WatchTests/`) is kept out of
   `Sources/` and `Shared/` so Gateway Mac never compiles it. It records m4a (AAC mono 16 kHz) for
   the Mac to transcribe (watchOS has no Speech framework), speaks replies with

@@ -2,13 +2,13 @@
 
 ## Platforms
 
-- macOS reference app: Swift sources in `Sources/Cantrip/`
+- macOS reference app: Swift sources in `Sources/Cantrip/` (embeds `CantripHomeWindow.bundle` for both local and remote Mac connections)
 - Windows app: Electron + TypeScript in `windows/`
 - Cantrip Agent (iPhone/iPad/Watch; Xcode project, scheme and module `Hermes`): `Clients/CantripIOS/`
-- Cantrip Gateway Mac (compiles `Clients/CantripIOS` for macOS; also builds the host's Home window
-  plug-in): `Clients/CantripGatewayMac/`; Cantrip Gateway for Windows: `Clients/CantripGatewayMac/windows/`
-- Each client keeps its own build system and AGENTS.md; read the client's AGENTS.md before editing it.
-  A change that spans clients is one commit.
+- Familiar (iPhone & iPhone Duo personal-agent app, sharing `Clients/CantripIOS/Sources/`): `Clients/CantripFamiliar/`
+- Cantrip Home Window for macOS (compiles `Clients/CantripIOS` for macOS into `CantripHomeWindow.bundle` embedded in `Cantrip.app`; standalone `Cantrip Gateway Mac.app` is decommissioned): `Clients/CantripGatewayMac/`
+- Cantrip Gateway for Windows (Electron + Preact remote client): `Clients/CantripGatewayMac/windows/`
+- Each client keeps its own build system and `AGENTS.md`; read the client's `AGENTS.md` (and this root `AGENTS.md`) before editing it. A change that spans clients is one commit.
 - Shared plugin example: `Examples/plugins/hello-dashboard/`
 
 ## macOS commands
@@ -46,18 +46,18 @@ Requires Windows 10/11 and Node.js 20.19+.
 
 ## Client commands
 
-- Cantrip Gateway Mac, from `Clients/CantripGatewayMac/`: `make test`, `make build`, `make install`
-- Cantrip Agent, from `Clients/CantripIOS/`: `xcodegen generate`, then `xcodebuild test -scheme Hermes`
-  on a simulator. Shared code changes also need Gateway Mac's `make test`.
+- Cantrip Home Window (macOS), from `Clients/CantripGatewayMac/`: `make test` (shared macOS/Hermes unit suite). Build the embedded Home window bundle from the repo root with `make home-window` or `make app`.
+- Cantrip Agent (iOS/iPad/Watch), from `Clients/CantripIOS/`: `xcodegen generate`, then run `../../Scripts/cantrip-verify run <feature-id>` (or `xcodebuild test -scheme Hermes` on a leased simulator). Shared code changes also need `Clients/CantripGatewayMac`'s `make test`.
+- Familiar (iOS/Duo), from `Clients/CantripFamiliar/`: `xcodegen generate`, then verify with `../../Scripts/cantrip-verify run familiar-suite` (and `familiar-duo-layout`, `familiar-today-ui`, `familiar-spaces-ui`).
 - Cantrip Gateway for Windows, from `Clients/CantripGatewayMac/windows/`: `npm ci`, `npm run typecheck`,
   `npm test`, `npm run build`
 
-Release tags: `vX.Y` / `vX.Y.Z` host, `windows-vX.Y.Z` Cantrip for Windows, `gateway-mac-vX.Y.Z`
-Gateway Mac (its release also carries the Gateway Windows installer). iOS ships through
-`ios-testflight.yml`.
+Release tags: `vX.Y` / `vX.Y.Z` macOS host (embeds `CantripHomeWindow.bundle`), `windows-vX.Y.Z` Cantrip for Windows, `gateway-mac-vX.Y.Z` (publishes the Cantrip Gateway for Windows installer). iOS ships through `ios-testflight.yml`.
 
 ## Conventions
 
+- Run `make check` at the repo root before committing any host or client change.
+- Use `Scripts/cantrip-verify` for simulator/host verification and keep `docs/feature-map.json` updated when adding or changing user-facing features.
 - Keep platform-specific OS integrations in their platform directory.
 - Keep the plugin manifest schema compatible across platforms.
 - Never weaken renderer/plugin sandboxing or expose Node APIs to web content.

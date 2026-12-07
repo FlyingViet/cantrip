@@ -29,6 +29,11 @@ launcher summoned with Alt+Space.
 - `src/renderer/` is an unprivileged launcher UI.
 - `src/shared/` contains pure types, matching, math, and unit conversion logic.
 
+## Monorepo Verification & Parity Rules (see `../AGENTS.md`)
+
+- **Required pre-commit linter:** run `make check` from the repo root before committing. It automatically runs `npm run typecheck` in `windows/` when Windows or mascot files change, checks cross-platform mascot/contract parity, validates `docs/feature-map.json`, and runs the public-repo privacy scan.
+- **Feature Map & Parity:** keep `windows/PARITY.md` and root `../docs/feature-map.json` updated when user-facing features or host contracts change. Run `npm test` and `npm run typecheck` here alongside root `make check`.
+
 ## Conventions
 
 - Keep `contextIsolation` enabled and `nodeIntegration` disabled.
