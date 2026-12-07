@@ -153,214 +153,7 @@ struct ChatView: View {
         ) { isModal, dismiss in
             leftMenu(.drawer, isModal: isModal, dismiss: dismiss)
         } content: {
-            Group {
-                if vm.activeLane == .home {
-                    CantripHomeTabs(
-                        selection: $homeSection,
-                        runningTasks: remote.homeTasks.filter { $0.state == "running" }.count,
-                        chatTopClearance: usesDuoTopBar ? 0 : chatHeaderHeight,
-                        hidesBottomBar: isSpaceFullWidth
-                    ) {
-                        conversationContent
-                    } tasks: {
-                        CantripHomeTasksView(remote: remote, openChat: openHomeChat, openRun: openHomeRun,
-                                             showChat: { homeSection = .chat })
-                    } spaces: {
-                        CantripHomeSpacesView(
-                            remote: remote,
-                            openChat: openHomeChat,
-                            sendToChat: sendToHomeChat,
-                            launchedSpaceID: $launchedSpaceID,
-                            isSpaceOpen: $isHomeSpaceOpen,
-                            onOpenSpace: usesDuoTopBar ? { openDuoSpace($0) } : nil
-                        )
-                    } artifacts: {
-                        CantripHomeArtifactsView(remote: remote, openChat: openHomeChat)
-                    } builds: {
-                        #if os(iOS)
-                        CantripHomeBuildsView(remote: remote)
-                        #endif
-                    }
-                } else {
-                    conversationContent
-                        #if os(iOS)
-                        .toolbar(usesDuoTopBar ? .hidden : .automatic, for: .navigationBar)
-                        #endif
-                }
-            }
-            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                chatAvailableHeight = $0
-            }
-            .onChange(of: visibleTabID, initial: true) { _, id in remote.setVisibleTab(id) }
-            // Legacy Duo vertical bar path (disabled when the unified full-width inline top bar is active).
-            .background {
-                if !usesDuoTopBar && effectiveTraits.placesActionsInVerticalBar {
-                    Color.clear
-                        .modifier(CantripDuoVerticalBar(items: duoBarItems))
-                        .id(duoBarLayout)
-                }
-            }
-            .safeAreaInset(edge: .top, spacing: 0) {
-                if !usesDuoTopBar && (vm.activeLane != .home || homeSection == .chat) && !headerInStatusBand {
-                    chatHeader()
-                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
-                            chatHeaderHeight = $0
-                        }
-                }
-            }
-            .overlay(alignment: .top) {
-                if !usesDuoTopBar && headerInStatusBand {
-                    chatHeader(statusBand: windowTopInset)
-                        .ignoresSafeArea(edges: .top)
-                }
-            }
-            // The system's own top inset (the status bar), outside the header's.
-            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { windowTopInset = $0 }
-            // Full screen: as a sheet it was a small card on an unfolded Duo and iPad.
-            .fullScreenCover(
-                isPresented: $showSettings,
-                onDismiss: {
-                    settingsInitialPage = nil
-                    if vm.activeLane == .home {
-                        Task {
-                            await remote.selectHome()
-                            vm.syncRemoteTranscript()
-                        }
-                    } else {
-                        vm.gatewayDidChange()
-                    }
-                    reloadCommands()
-                }
-            ) {
-                SettingsView(env: env, remote: remote, voice: voice,
-                             canChangeGateway: !vm.sending, displayTraits: effectiveTraits,
-                             initialPage: settingsInitialPage)
-            }
-            .sheet(isPresented: Binding(
-                get: { showInspector && !usesInlineInspector },
-                set: { if !$0 { showInspector = false } }
-            )) {
-                inspectorPanel(showsCloseButton: true)
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
-            }
-            .sheet(isPresented: $showNewSpaceSheet) {
-                CantripNewSpaceSheet { description in
-                    showNewSpaceSheet = false
-                    sendToHomeChat(CantripSpaceKit.createPrompt(description: description))
-                }
-            }
-            .sheet(isPresented: $showSkills) {
-                SkillsView(client: env.client) { skill in
-                    showSkills = false
-                    vm.send(skill.command)        // run it → returns to chat showing the interaction
-                }
-            }
-            .sheet(isPresented: $showQueue) {
-                if let sessionID = remote.selectedSessionID {
-                    CantripQueueView(remote: remote, sessionID: sessionID)
-                }
-            }
-            .sheet(isPresented: $showBackgroundTasks) {
-                if let sessionID = remote.selectedSessionID {
-                    CantripBackgroundTasksView(remote: remote, sessionID: sessionID)
-                        .presentationDetents([.medium, .large])
-                }
-            }
-            .sheet(isPresented: $showHomeBackground) {
-                CantripHomeBackgroundView(
-                    remote: remote,
-                    openLog: {
-                        showHomeBackground = false
-                        remote.prepareToOpenHomeBackgroundLog()
-                        env.select(.cantrip)
-                    },
-                    openSession: { id in
-                        showHomeBackground = false
-                        remote.prepareToOpenHomeRun(sessionID: id)
-                        env.select(.cantrip)
-                    },
-                    openTab: { id in
-                        showHomeBackground = false
-                        openTab(id)
-                    }
-                )
-                .presentationDetents([.medium, .large])
-            }
-            .sheet(isPresented: $showGitHubBuilds) {
-                GitHubBuildsView(remote: remote)
-            }
-            .sheet(isPresented: $showCantripMemory) {
-                CantripMemoryView(remote: remote)
-            }
-            .sheet(isPresented: $showMascotCustomization) {
-                CantripMascotCustomizationView()
-                    .cantripPersonalMascot(remote.privateMascot)
-                    .cantripHostMascot(remote.hostMascot)
-            }
-            .sheet(item: $renamingRemoteSession) { session in
-                CantripTabRenameSheet(model: remote, session: session)
-            }
-            .cantripSectionPrompt(model: remote)
-            .sheet(item: $remote.modelSettingsSession) { session in
-                CantripSessionSettingsView(model: remote, session: session, identity: remote.usageIdentity)
-            }
-            .sheet(item: $remote.inputRequestsSession) { session in
-                CantripInputRequestsView(model: remote, session: session)
-            }
-            .sheet(isPresented: $remote.showingMacAccess) {
-                NavigationStack { CantripMacAccessView(remote: remote) }
-            }
-            .sheet(isPresented: $remote.showingMCPServers) {
-                CantripMCPServersView(remote: remote, tabID: remote.mcpServersTab)
-            }
-            .sheet(isPresented: $remote.showingSkills) {
-                CantripSkillsView(remote: remote)
-            }
-            .sheet(isPresented: $remote.showingBackends) {
-                CantripBackendsView(remote: remote)
-            }
-            .sheet(isPresented: $showCantripMaintenance) {
-                CantripMaintenanceSheet(remote: remote)
-            }
-            .sheet(isPresented: $showCopilotUsage) {
-                CopilotUsageView(model: menuUsageModel, remote: remote)
-            }
-            .alert("Rename Tab", isPresented: $showRenameLocalTab) {
-                TextField("Tab name", text: $tabName)
-                Button("Cancel", role: .cancel) {}
-                Button("Save") { vm.renameTab(tabName) }
-            } message: {
-                Text("Up to 80 characters. Leave blank to use the automatic name.")
-            }
-            .alert("Tab could not be changed", isPresented: Binding(
-                get: { vm.tabActionError != nil },
-                set: { if !$0 { vm.tabActionError = nil } }
-            )) {
-                Button("OK") { vm.tabActionError = nil }
-            } message: {
-                Text(vm.tabActionError ?? "")
-            }
-            .fullScreenCover(
-                isPresented: $showVoiceMode,
-                onDismiss: vm.leaveVoiceMode
-            ) {
-                VoiceModeView(
-                    voice: voice,
-                    vm: vm,
-                    onClose: { showVoiceMode = false },
-                    remote: remote
-                )
-            }
-            .modifier(CantripThreadPresenter(remote: remote))
-            .alert("Message not confirmed", isPresented: Binding(
-                get: { imageSendError != nil },
-                set: { if !$0 { imageSendError = nil } }
-            )) {
-                Button("OK") { imageSendError = nil }
-            } message: {
-                Text(imageSendError ?? "")
-            }
+            chatNavigationContent
         } persistentSidebar: {
             duoSidebar
         } persistentRail: {
@@ -372,6 +165,45 @@ struct ChatView: View {
         } duoSpaceOverlay: { _ in
             duoSpaceOverlayContent
         }
+        .modifier(ChatViewHomeSheetsModifier(
+            env: env,
+            remote: remote,
+            voice: voice,
+            vm: vm,
+            effectiveTraits: effectiveTraits,
+            usesInlineInspector: usesInlineInspector,
+            showSettings: $showSettings,
+            settingsInitialPage: $settingsInitialPage,
+            showInspector: $showInspector,
+            showNewSpaceSheet: $showNewSpaceSheet,
+            showSkills: $showSkills,
+            showQueue: $showQueue,
+            showBackgroundTasks: $showBackgroundTasks,
+            showHomeBackground: $showHomeBackground,
+            reloadCommands: reloadCommands,
+            sendToHomeChat: sendToHomeChat,
+            openTab: { openTab($0) },
+            inspectorPanel: { inspectorPanel(showsCloseButton: true) }
+        ))
+        .modifier(ChatViewRemoteSheetsModifier(
+            remote: remote,
+            menuUsageModel: menuUsageModel,
+            showGitHubBuilds: $showGitHubBuilds,
+            showCantripMemory: $showCantripMemory,
+            showMascotCustomization: $showMascotCustomization,
+            renamingRemoteSession: $renamingRemoteSession,
+            showCantripMaintenance: $showCantripMaintenance,
+            showCopilotUsage: $showCopilotUsage
+        ))
+        .modifier(ChatViewAlertsAndVoiceModifier(
+            remote: remote,
+            voice: voice,
+            vm: vm,
+            showRenameLocalTab: $showRenameLocalTab,
+            tabName: $tabName,
+            showVoiceMode: $showVoiceMode,
+            imageSendError: $imageSendError
+        ))
         // Inside a tab, the same swipe right (from anywhere) that opens the drawer in Home drags the tab
         // away to Home (on the iPhone Duo it opens the tab picker instead).
         .cantripTabBackSwipe(
@@ -385,202 +217,266 @@ struct ChatView: View {
         .collectsCantripSwipeExemptions()
         // A swipe that starts on a link or card opens the drawer (or goes Home), never the link.
         .cantripSwipesCancelTaps()
-        .onChange(of: duoSidebarOverlays) { _, _ in duoOverlaySidebarOpen = false }
-        .onChange(of: showRemoteTabs) { _, showing in
-            if showing {
-                if vm.activeLane == .home {
-                    captureHomeSnapshot(keyboardShown: composerFocused, drawerShown: false)
+        .modifier(ChatViewSessionObserversModifier(
+            env: env,
+            remote: remote,
+            voice: voice,
+            vm: vm,
+            duoSidebarOverlays: duoSidebarOverlays,
+            usesDuoTabPicker: usesDuoTabPicker,
+            showRemoteTabs: showRemoteTabs,
+            composerFocused: composerFocused,
+            homeSection: homeSection,
+            showVoiceMode: showVoiceMode,
+            showSettings: showSettings,
+            input: input,
+            onDuoSidebarOverlaysChanged: { duoOverlaySidebarOpen = false },
+            onShowRemoteTabsChanged: { showing in
+                if showing {
+                    if vm.activeLane == .home {
+                        captureHomeSnapshot(keyboardShown: composerFocused, drawerShown: false)
+                    }
+                    composerFocused = false
+                } else {
+                    scheduleHomeSnapshot(after: .milliseconds(500))
                 }
-                composerFocused = false
-            } else {
-                // Not while the drawer slides away.
-                scheduleHomeSnapshot(after: .milliseconds(500))
-            }
-        }
-        .onChange(of: composerFocused) { wasFocused, focused in
-            // Picture Home before the keyboard reshapes it, and again once it has gone.
-            if focused, !wasFocused, vm.activeLane == .home {
-                captureHomeSnapshot(keyboardShown: false, drawerShown: showRemoteTabs)
-            } else if !focused {
-                scheduleHomeSnapshot(after: .milliseconds(600))
-            }
-        }
-        .onChange(of: homeSection) { _, section in
-            if section != .spaces {
-                isHomeSpaceOpen = false
-                openDuoSpaceID = nil
-            }
-            scheduleHomeSnapshot()
-        }
-        .onChange(of: vm.activeLane) { _, lane in
-            if lane != .home { openDuoSpaceID = nil }
-            // Back on Home: picture it again once the reloaded conversation has settled.
-            if lane == .home { scheduleHomeSnapshot(after: .seconds(2)) }
-        }
-        .onChange(of: remote.tabDrawerRequest) { _, _ in
-            if vm.activeLane == .home || usesDuoTabPicker {
-                DispatchQueue.main.async { showRemoteTabs = true }
-            } else {
-                opensDrawerAfterReturningHome = true
-            }
-        }
-        .onChange(of: vm.activeLane) { _, lane in
-            guard lane == .home, opensDrawerAfterReturningHome else { return }
-            opensDrawerAfterReturningHome = false
-            // After the navigation view has reset its drawer for the lane change.
-            DispatchQueue.main.async { showRemoteTabs = true }
-        }
-        .onChange(of: showVoiceMode) { _, showing in
-            if showing { composerFocused = false }
-        }
-        .onChange(of: voice.dictation) { _, outcome in
-            insertDictation(outcome)
-        }
-        .onChange(of: input) { _, text in
-            if text.isEmpty { dictationInsertion = nil }
-        }
-        .onChange(of: showSettings) { _, showing in
-            if showing {
-                composerFocused = false
+            },
+            onComposerFocusedChanged: { wasFocused, focused in
+                if focused, !wasFocused, vm.activeLane == .home {
+                    captureHomeSnapshot(keyboardShown: false, drawerShown: showRemoteTabs)
+                } else if !focused {
+                    scheduleHomeSnapshot(after: .milliseconds(600))
+                }
+            },
+            onHomeSectionChanged: { section in
+                if section != .spaces {
+                    isHomeSpaceOpen = false
+                    openDuoSpaceID = nil
+                }
+                scheduleHomeSnapshot()
+            },
+            onActiveLaneChanged: { lane in
+                if lane != .home { openDuoSpaceID = nil }
+                if lane == .home {
+                    scheduleHomeSnapshot(after: .seconds(2))
+                    if opensDrawerAfterReturningHome {
+                        opensDrawerAfterReturningHome = false
+                        DispatchQueue.main.async { showRemoteTabs = true }
+                    }
+                }
+            },
+            onTabDrawerRequested: {
+                if vm.activeLane == .home || usesDuoTabPicker {
+                    DispatchQueue.main.async { showRemoteTabs = true }
+                } else {
+                    opensDrawerAfterReturningHome = true
+                }
+            },
+            onShowVoiceModeChanged: { showing in
+                if showing { composerFocused = false }
+            },
+            onDictationChanged: { outcome in insertDictation(outcome) },
+            onInputChanged: { text in
+                if text.isEmpty { dictationInsertion = nil }
+                if text.hasPrefix("/"), commands.isEmpty { reloadCommands() }
+            },
+            onShowSettingsChanged: { showing in
+                if showing {
+                    composerFocused = false
+                    vm.leaveVoiceMode()
+                }
+            },
+            onEnvServerChanged: {
+                guard !vm.activeLane.usesCantripRemote else { return }
+                vm.gatewayDidChange()
+                commands = []
+                reloadCommands()
+            },
+            onRemoteServerChanged: {
+                guard vm.activeLane.usesCantripRemote else { return }
                 vm.leaveVoiceMode()
-            }
-        }
-        .onChange(of: env.selectedServerID) { old, new in
-            guard !vm.activeLane.usesCantripRemote else { return }
-            vm.gatewayDidChange()
-            commands = []
-            reloadCommands()
-        }
-        .onChange(of: remote.selectedServerID) { old, new in
-            guard vm.activeLane.usesCantripRemote else { return }
-            vm.leaveVoiceMode()
-            vm.remoteDeliveryMode = .auto
-            showRemoteTabs = false
-            showQueue = false
-            showBackgroundTasks = false
-            showHomeBackground = false
-            openDuoSpaceID = nil
-            if vm.activeLane == .home {
-                Task {
-                    await remote.selectHome()
+                vm.remoteDeliveryMode = .auto
+                showRemoteTabs = false
+                showQueue = false
+                showBackgroundTasks = false
+                showHomeBackground = false
+                openDuoSpaceID = nil
+                if vm.activeLane == .home {
+                    Task {
+                        await remote.selectHome()
+                        vm.syncRemoteTranscript()
+                    }
+                } else {
                     vm.syncRemoteTranscript()
                 }
-            } else {
-                vm.syncRemoteTranscript()
             }
-        }
-        .cantripPersonalMascot(remote.privateMascot)
-        .cantripHostMascot(remote.hostMascot)
-        .onAppear {
-            homeSnapshotsAllowedFrom = Date().addingTimeInterval(2.5)
-            voice.requestAuth()
-            vm.setAppActive(scenePhase == .active)
-            if router.startVoiceMode { showVoiceMode = true; router.startVoiceMode = false }   // cold launch from the Action Button
-        }
-        .onChange(of: router.startVoiceMode) { _, start in
-            if start { showVoiceMode = true; router.startVoiceMode = false }                    // foreground launch from the intent
-        }
-        .onChange(of: input) { _, v in
-            if v.hasPrefix("/"), commands.isEmpty { reloadCommands() }   // retry if the first load failed (e.g. key set late)
-        }
-        .onChange(of: paused) { _, isPaused in
-            if isPaused {                              // halt anything that could fire a request
-                remote.cancelVideoUpload()
+        ))
+        .modifier(ChatViewLifecycleObserversModifier(
+            env: env,
+            remote: remote,
+            vm: vm,
+            router: router,
+            scenePhase: scenePhase,
+            paused: paused,
+            transcriptIdentity: transcriptIdentity,
+            effectiveTraits: effectiveTraits,
+            usesDuoTopBar: usesDuoTopBar,
+            isDuoDevice: isDuoDevice,
+            hidesSystemSideColumn: hidesSystemSideColumn,
+            onAppearAction: {
+                homeSnapshotsAllowedFrom = Date().addingTimeInterval(2.5)
+                voice.requestAuth()
+                vm.setAppActive(scenePhase == .active)
+                if router.startVoiceMode { showVoiceMode = true; router.startVoiceMode = false }
+            },
+            onStartVoiceMode: { start in
+                if start { showVoiceMode = true; router.startVoiceMode = false }
+            },
+            onPausedChanged: { isPaused in
+                if isPaused {
+                    remote.cancelVideoUpload()
+                    voice.stopListening(finalize: false)
+                    voice.stopSpeaking()
+                    showVoiceMode = false
+                }
+            },
+            onExecutionLaneChanged: { lane in
+                showHomeBackground = false
+                if lane != .home, backTransition.isBusy {
+                    backTransition.reset()
+                } else if lane == .home, backTransition.isSliding {
+                    backTransition.reset()
+                }
+                vm.switchLane(to: lane)
+                reloadCommands()
+            },
+            onSendingChanged: { sending in
+                guard !sending, env.executionLane != vm.activeLane else { return }
+                vm.switchLane(to: env.executionLane)
+                reloadCommands()
+            },
+            onTranscriptRevisionChanged: {
+                vm.syncRemoteTranscript()
+                scheduleHomeSnapshot()
+            },
+            onSelectedSessionChanged: {
+                if vm.activeLane == .cantrip, backTransition.isBusy { backTransition.reset() }
+                showBackgroundTasks = false
+                vm.syncRemoteTranscript()
+            },
+            onTranscriptIdentityChanged: { previous, current in
+                serverTextDrafts[previous] = input
+                input = serverTextDrafts[current] ?? ""
+                composerRevision = UUID()
                 voice.stopListening(finalize: false)
                 voice.stopSpeaking()
                 showVoiceMode = false
-            }
-        }
-        .onChange(of: env.executionLane) { _, lane in
-            showHomeBackground = false
-            if lane != .home, backTransition.isBusy {
-                // A notification or link opened a tab while Home was sliding in or still covered.
+            },
+            onNotificationNavigation: {
                 backTransition.reset()
-            } else if lane == .home, backTransition.isSliding {
-                // Something else (e.g. the Tabs widget) went Home before the swipe finished.
-                backTransition.reset()
+                showSettings = false
+                showRemoteTabs = false
+                showQueue = false
+                showBackgroundTasks = false
+                showHomeBackground = false
+                showGitHubBuilds = false
+                showCantripMemory = false
+                showVoiceMode = false
+                openDuoSpaceID = nil
+                composerFocused = false
+                vm.leaveVoiceMode()
+                vm.syncRemoteTranscript()
+                if remote.homeBackgroundFocus != nil, vm.activeLane == .home {
+                    DispatchQueue.main.async { showHomeBackground = true }
+                }
+            },
+            onHomeBackgroundFocus: { focus in
+                if focus != nil, vm.activeLane == .home { showHomeBackground = true }
+            },
+            onScenePhaseChanged: { phase in
+                if phase != .active, vm.activeLane == .home {
+                    captureHomeSnapshot(keyboardShown: composerFocused, drawerShown: showRemoteTabs)
+                }
+                vm.setAppActive(phase == .active)
+                if phase == .active, showVoiceMode {
+                    vm.resumeVoiceModeIfIdle()
+                }
+            },
+            onDisplayTraitsChanged: { displayTraits = $0 },
+            onHingeStatusChanged: { hingeStatus = $0 },
+            onInitialTask: {
+                await env.refreshGateway()
+                reloadCommands()
             }
-            vm.switchLane(to: lane)
-            reloadCommands()
-        }
-        .onChange(of: vm.sending) { _, sending in
-            // A lane change (e.g. ‹ Home or Open tab) made while a send was in flight waits for it.
-            guard !sending, env.executionLane != vm.activeLane else { return }
-            vm.switchLane(to: env.executionLane)
-            reloadCommands()
-        }
-        .onChange(of: remote.transcriptRevision) { _, _ in
-            vm.syncRemoteTranscript()
-            scheduleHomeSnapshot()
-        }
-        .onChange(of: remote.selectedSessionID) { _, _ in
-            // Another tab opened while this one was being swiped away: stay with the new tab.
-            if vm.activeLane == .cantrip, backTransition.isBusy { backTransition.reset() }
-            showBackgroundTasks = false
-            vm.syncRemoteTranscript()
-        }
-        .onChange(of: transcriptIdentity) { previous, current in
-            // A private draft must never follow selection into a cloud-backed tab.
-            serverTextDrafts[previous] = input
-            input = serverTextDrafts[current] ?? ""
-            composerRevision = UUID()
-            voice.stopListening(finalize: false)
-            voice.stopSpeaking()
-            showVoiceMode = false
-        }
-        .onChange(of: remote.notificationNavigationID) { _, _ in
-            backTransition.reset()
-            showSettings = false
-            showRemoteTabs = false
-            showQueue = false
-            showBackgroundTasks = false
-            showHomeBackground = false
-            showGitHubBuilds = false
-            showCantripMemory = false
-            showVoiceMode = false
-            openDuoSpaceID = nil
-            composerFocused = false
-            vm.leaveVoiceMode()
-            vm.syncRemoteTranscript()
-            // A background run's request opens Home's Background list on that run, after the
-            // other sheets have closed.
-            if remote.homeBackgroundFocus != nil, vm.activeLane == .home {
-                DispatchQueue.main.async { showHomeBackground = true }
+        ))
+    }
+
+    /// Lightweight main stage passed into `ChatNavigationView`'s `content:` closure (modals live in
+    /// separate `ViewModifier`s on `ChatView` to avoid deep generic stack allocations on iOS).
+    private var chatNavigationContent: some View {
+        Group {
+            if vm.activeLane == .home {
+                CantripHomeTabs(
+                    selection: $homeSection,
+                    runningTasks: remote.homeTasks.filter { $0.state == "running" }.count,
+                    chatTopClearance: usesDuoTopBar ? 0 : chatHeaderHeight,
+                    hidesBottomBar: isSpaceFullWidth
+                ) {
+                    conversationContent
+                } tasks: {
+                    CantripHomeTasksView(remote: remote, openChat: openHomeChat, openRun: openHomeRun,
+                                         showChat: { homeSection = .chat })
+                } spaces: {
+                    CantripHomeSpacesView(
+                        remote: remote,
+                        openChat: openHomeChat,
+                        sendToChat: sendToHomeChat,
+                        launchedSpaceID: $launchedSpaceID,
+                        isSpaceOpen: $isHomeSpaceOpen,
+                        onOpenSpace: usesDuoTopBar ? { openDuoSpace($0) } : nil
+                    )
+                } artifacts: {
+                    CantripHomeArtifactsView(remote: remote, openChat: openHomeChat)
+                } builds: {
+                    #if os(iOS)
+                    CantripHomeBuildsView(remote: remote)
+                    #endif
+                }
+            } else {
+                conversationContent
+                    #if os(iOS)
+                    .toolbar(usesDuoTopBar ? .hidden : .automatic, for: .navigationBar)
+                    #endif
             }
         }
-        .onChange(of: remote.homeBackgroundFocus) { _, focus in
-            if focus != nil, vm.activeLane == .home { showHomeBackground = true }
+        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+            chatAvailableHeight = $0
         }
-        .onChange(of: scenePhase) { _, phase in
-            if phase != .active, vm.activeLane == .home {
-                // A notification or widget may open a tab before Home is seen again.
-                captureHomeSnapshot(keyboardShown: composerFocused, drawerShown: showRemoteTabs)
-            }
-            vm.setAppActive(phase == .active)
-            if phase == .active, showVoiceMode {
-                vm.resumeVoiceModeIfIdle()
-            }
-        }
-        .task {
-            await env.refreshGateway()
-            reloadCommands()
-        }
-        .environment(\.chatDisplayTraits, effectiveTraits)
-        .environment(\.cantripDuoTopBar, usesDuoTopBar)
-        .modifier(ChatDisplayObserver { displayTraits = $0 })
+        .onChange(of: visibleTabID, initial: true) { _, id in remote.setVisibleTab(id) }
+        // Legacy Duo vertical bar path (disabled when the unified full-width inline top bar is active).
         .background {
-            Color.clear
-                .modifier(CantripDuoHingeObserver { hingeStatus = $0 })
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
+            if !usesDuoTopBar && effectiveTraits.placesActionsInVerticalBar {
+                Color.clear
+                    .modifier(CantripDuoVerticalBar(items: duoBarItems))
+                    .id(duoBarLayout)
+            }
         }
-        .modifier(CantripDuoDisableVerticalBar(disabled: isDuoDevice))
-        #if os(iOS)
-        .statusBarHidden(hidesSystemSideColumn)
-        #endif
-        .onChange(of: hidesSystemSideColumn, initial: true) { _, hidden in
-            CantripDuoSystemBars.setStatusBarHidden(hidden)
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if !usesDuoTopBar && (vm.activeLane != .home || homeSection == .chat) && !headerInStatusBand {
+                chatHeader()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                        chatHeaderHeight = $0
+                    }
+            }
         }
+        .overlay(alignment: .top) {
+            if !usesDuoTopBar && headerInStatusBand {
+                chatHeader(statusBand: windowTopInset)
+                    .ignoresSafeArea(edges: .top)
+            }
+        }
+        // The system's own top inset (the status bar), outside the header's.
+        .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.top } action: { windowTopInset = $0 }
     }
 
     var conversationContent: some View {

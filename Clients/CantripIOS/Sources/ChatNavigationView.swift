@@ -151,127 +151,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     /// and a full-screen Space overlay that glides above the stable shell without resizing the grid beneath.
     private var duoShell: some View {
         GeometryReader { geo in
-            let safe = geo.safeAreaInsets
-            let liveOverlays = Self.overlaysSidebar(containerWidth: geo.size.width)
-            let liveLeftWidth: CGFloat = (showsPersistentSidebar && !liveOverlays) ? CantripDuoSidebar.width : 0
-            let liveInspectorOverlays = Self.overlaysInspector(
-                containerWidth: geo.size.width,
-                inspectorWidth: inspectorWidth,
-                leftColumnWidth: liveLeftWidth
-            )
-            let screen = CGSize(
-                width: geo.size.width + safe.leading + safe.trailing,
-                height: geo.size.height + safe.top + safe.bottom
-            )
-            let occlusions = CantripDuoLayoutMetrics.screenOcclusions(in: geo)
-            let corners = CantripDuoLayoutMetrics.cornerInsets(in: geo)
-            let topLayout = CantripDuoLayoutMetrics.topBarLayout(
-                screen: screen,
-                safe: safe,
-                occlusions: occlusions,
-                corners: corners,
-                isLandscape: screen.width > screen.height
-            )
-            let showingInlineRootTopBar = showsDuoTopBar && !isSpaceOverlayPresented
-            let topChromeHeight = isSpaceOverlayPresented
-                ? topLayout.headerBackgroundHeight
-                : (showsDuoTopBar ? topLayout.headerBackgroundHeight : (safe.top + topLayout.spaceStatusTopPadding))
-
-            ZStack(alignment: .topLeading) {
-                // Underlying navigation shell keeps stable geometry even while a Space overlay slides over it.
-                ZStack(alignment: .topLeading) {
-                    VStack(spacing: 0) {
-                        CantripHomeTheme.canvasBackground
-                            .frame(height: topChromeHeight)
-                        if showsDuoTopBar || isSpaceOverlayPresented {
-                            Divider().overlay(CantripHomeTheme.hairline)
-                        }
-
-                        HStack(spacing: 0) {
-                            if showsPersistentSidebar, !liveOverlays {
-                                persistentSidebar()
-                                    .cantripSwipeAwayGesture(dismissPersistentSidebar)
-                                Rectangle()
-                                    .fill(CantripHomeTheme.hairline)
-                                    .frame(width: 1)
-                                    .ignoresSafeArea()
-                            }
-                            NavigationStack { content() }
-                                .environment(\.cantripDuoSpaceLeadingInset, topLayout.spaceHeaderLeadingInset)
-                                .environment(\.cantripDuoSpaceTrailingInset, topLayout.spaceHeaderTrailingInset)
-                            if showsInspector, !liveInspectorOverlays {
-                                Rectangle()
-                                    .fill(CantripHomeTheme.hairline)
-                                    .frame(width: 1)
-                                    .ignoresSafeArea()
-                                inspector()
-                                    .frame(width: inspectorWidth)
-                                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                            }
-                        }
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !liveInspectorOverlays)
-                        .overlay(alignment: .leading) {
-                            if !isSpaceOverlayPresented, showsPersistentSidebar, liveOverlays {
-                                overlaySidebarContent
-                            }
-                        }
-                        .overlay(alignment: .trailing) {
-                            if !isSpaceOverlayPresented, showsInspector, liveInspectorOverlays {
-                                overlayInspectorContent
-                            }
-                        }
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && liveOverlays)
-                        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && liveInspectorOverlays)
-                        .padding(.leading, safe.leading)
-                        .padding(.trailing, safe.trailing)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(CantripHomeTheme.canvasBackground)
-
-                    if showingInlineRootTopBar {
-                        duoTopBar(topLayout)
-                            .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
-                            .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
-                    } else if !isSpaceOverlayPresented {
-                        CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > safe.leading)
-                            .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
-                            .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .allowsHitTesting(!isSpaceOverlayPresented)
-                .accessibilityHidden(isSpaceOverlayPresented)
-
-                if isSpaceOverlayPresented {
-                    ZStack(alignment: .topLeading) {
-                        VStack(spacing: 0) {
-                            CantripHomeTheme.canvasBackground
-                                .frame(height: safe.top + topLayout.spaceStatusTopPadding)
-                            duoSpaceOverlay(topLayout)
-                                .environment(\.cantripDuoSpaceLeadingInset, topLayout.spaceHeaderLeadingInset)
-                                .environment(\.cantripDuoSpaceTrailingInset, topLayout.spaceHeaderTrailingInset)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                                .padding(.leading, safe.leading)
-                                .padding(.trailing, safe.trailing)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(CantripHomeTheme.canvasBackground.ignoresSafeArea())
-
-                        CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > safe.leading)
-                            .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
-                            .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
-                            .allowsHitTesting(false)
-                    }
-                    .zIndex(50)
-                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
-                }
-            }
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isSpaceOverlayPresented)
-            .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
-            .onChange(of: geo.size, initial: true) { _, newSize in
-                containerWidth = newSize.width
-                onContainerSizeChange(newSize)
-            }
+            duoShellBody(geo: geo)
         }
         .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
         .simultaneousGesture(
@@ -287,6 +167,96 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                     openPersistentSidebar()
                 }
         )
+    }
+
+    private func duoShellBody(geo: GeometryProxy) -> some View {
+        let safe = geo.safeAreaInsets
+        let liveOverlays = Self.overlaysSidebar(containerWidth: geo.size.width)
+        let liveLeftWidth: CGFloat = (showsPersistentSidebar && !liveOverlays) ? CantripDuoSidebar.width : 0
+        let liveInspectorOverlays = Self.overlaysInspector(
+            containerWidth: geo.size.width,
+            inspectorWidth: inspectorWidth,
+            leftColumnWidth: liveLeftWidth
+        )
+        let screen = CGSize(
+            width: geo.size.width + safe.leading + safe.trailing,
+            height: geo.size.height + safe.top + safe.bottom
+        )
+        let occlusions = CantripDuoLayoutMetrics.screenOcclusions(in: geo)
+        let corners = CantripDuoLayoutMetrics.cornerInsets(in: geo)
+        let topLayout = CantripDuoLayoutMetrics.topBarLayout(
+            screen: screen,
+            safe: safe,
+            occlusions: occlusions,
+            corners: corners,
+            isLandscape: screen.width > screen.height
+        )
+        let showingInlineRootTopBar = showsDuoTopBar && !isSpaceOverlayPresented
+        let topChromeHeight = isSpaceOverlayPresented
+            ? topLayout.headerBackgroundHeight
+            : (showsDuoTopBar ? topLayout.headerBackgroundHeight : (safe.top + topLayout.spaceStatusTopPadding))
+
+        return ZStack(alignment: .topLeading) {
+            // Underlying navigation shell keeps stable geometry even while a Space overlay slides over it.
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    CantripHomeTheme.canvasBackground
+                        .frame(height: topChromeHeight)
+                    if showsDuoTopBar || isSpaceOverlayPresented {
+                        Divider().overlay(CantripHomeTheme.hairline)
+                    }
+
+                    DuoShellColumns(
+                        showsPersistentSidebar: showsPersistentSidebar,
+                        liveOverlays: liveOverlays,
+                        showsInspector: showsInspector,
+                        liveInspectorOverlays: liveInspectorOverlays,
+                        isSpaceOverlayPresented: isSpaceOverlayPresented,
+                        inspectorWidth: inspectorWidth,
+                        spaceLeadingInset: topLayout.spaceHeaderLeadingInset,
+                        spaceTrailingInset: topLayout.spaceHeaderTrailingInset,
+                        dismissPersistentSidebar: dismissPersistentSidebar,
+                        dismissInspector: dismissInspector,
+                        persistentSidebar: persistentSidebar,
+                        content: content,
+                        inspector: inspector
+                    )
+                    .padding(.leading, safe.leading)
+                    .padding(.trailing, safe.trailing)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CantripHomeTheme.canvasBackground)
+
+                if showingInlineRootTopBar {
+                    duoTopBar(topLayout)
+                        .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
+                        .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+                } else if !isSpaceOverlayPresented {
+                    CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > safe.leading)
+                        .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
+                        .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
+                        .allowsHitTesting(false)
+                }
+            }
+            .allowsHitTesting(!isSpaceOverlayPresented)
+            .accessibilityHidden(isSpaceOverlayPresented)
+
+            if isSpaceOverlayPresented {
+                DuoSpaceOverlayLayer(
+                    safe: safe,
+                    topLayout: topLayout,
+                    overlay: duoSpaceOverlay
+                )
+                .zIndex(50)
+                .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isSpaceOverlayPresented)
+        .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
+        .onChange(of: geo.size, initial: true) { _, newSize in
+            containerWidth = newSize.width
+            onContainerSizeChange(newSize)
+        }
     }
 
     /// The sidebar over a dimmed chat, for windows too narrow to show both side by side.
@@ -450,5 +420,131 @@ extension ChatNavigationView where PersistentSidebar == EmptyView, PersistentRai
             sidebar: sidebar, content: content, persistentSidebar: { EmptyView() },
             persistentRail: { EmptyView() }
         )
+    }
+}
+
+/// Extracted Duo split columns + overlay panes so SwiftUI evaluates the shell in shallow
+/// AttributeGraph nodes instead of nesting 6 closures capturing all 7 generic parameters of
+/// `ChatNavigationView` on iOS's 1 MB main-thread stack.
+private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector: View>: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let showsPersistentSidebar: Bool
+    let liveOverlays: Bool
+    let showsInspector: Bool
+    let liveInspectorOverlays: Bool
+    let isSpaceOverlayPresented: Bool
+    let inspectorWidth: CGFloat
+    let spaceLeadingInset: CGFloat
+    let spaceTrailingInset: CGFloat
+    let dismissPersistentSidebar: () -> Void
+    let dismissInspector: () -> Void
+    @ViewBuilder let persistentSidebar: () -> PersistentSidebar
+    @ViewBuilder let content: () -> Content
+    @ViewBuilder let inspector: () -> Inspector
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if showsPersistentSidebar, !liveOverlays {
+                persistentSidebar()
+                    .cantripSwipeAwayGesture(dismissPersistentSidebar)
+                Rectangle()
+                    .fill(CantripHomeTheme.hairline)
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+            }
+            NavigationStack { content() }
+                .environment(\.cantripDuoSpaceLeadingInset, spaceLeadingInset)
+                .environment(\.cantripDuoSpaceTrailingInset, spaceTrailingInset)
+            if showsInspector, !liveInspectorOverlays {
+                Rectangle()
+                    .fill(CantripHomeTheme.hairline)
+                    .frame(width: 1)
+                    .ignoresSafeArea()
+                inspector()
+                    .frame(width: inspectorWidth)
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !liveInspectorOverlays)
+        .overlay(alignment: .leading) {
+            if !isSpaceOverlayPresented, showsPersistentSidebar, liveOverlays {
+                ZStack(alignment: .leading) {
+                    Color.black.opacity(0.4)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: dismissPersistentSidebar)
+                        .gesture(DragGesture(minimumDistance: 20).onEnded { value in
+                            if CantripDrawerGesture.shouldClose(translation: value.translation) { dismissPersistentSidebar() }
+                        })
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                    HStack(spacing: 0) {
+                        persistentSidebar()
+                        Rectangle()
+                            .fill(CantripHomeTheme.hairline)
+                            .frame(width: 1)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                    }
+                    .cantripSwipeAwayGesture(dismissPersistentSidebar)
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, dismissPersistentSidebar)
+                    .transition(reduceMotion ? .opacity : .move(edge: .leading))
+                }
+            }
+        }
+        .overlay(alignment: .trailing) {
+            if !isSpaceOverlayPresented, showsInspector, liveInspectorOverlays {
+                ZStack(alignment: .trailing) {
+                    Color.black.opacity(0.4)
+                        .ignoresSafeArea(.container, edges: .bottom)
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: dismissInspector)
+                        .accessibilityHidden(true)
+                        .transition(.opacity)
+                    HStack(spacing: 0) {
+                        Rectangle()
+                            .fill(CantripHomeTheme.hairline)
+                            .frame(width: 1)
+                            .ignoresSafeArea(.container, edges: .bottom)
+                        inspector()
+                            .frame(width: inspectorWidth)
+                    }
+                    .accessibilityAddTraits(.isModal)
+                    .accessibilityAction(.escape, dismissInspector)
+                    .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                }
+            }
+        }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && liveOverlays)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && liveInspectorOverlays)
+    }
+}
+
+/// Extracted full-screen Duo Space overlay so `ChatNavigationView.duoShell` keeps minimal stack depth.
+private struct DuoSpaceOverlayLayer<SpaceOverlay: View>: View {
+    let safe: EdgeInsets
+    let topLayout: CantripDuoTopBarLayout
+    @ViewBuilder let overlay: (_ layout: CantripDuoTopBarLayout) -> SpaceOverlay
+
+    var body: some View {
+        ZStack(alignment: .topLeading) {
+            VStack(spacing: 0) {
+                CantripHomeTheme.canvasBackground
+                    .frame(height: safe.top + topLayout.spaceStatusTopPadding)
+                overlay(topLayout)
+                    .environment(\.cantripDuoSpaceLeadingInset, topLayout.spaceHeaderLeadingInset)
+                    .environment(\.cantripDuoSpaceTrailingInset, topLayout.spaceHeaderTrailingInset)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(.leading, safe.leading)
+                    .padding(.trailing, safe.trailing)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CantripHomeTheme.canvasBackground.ignoresSafeArea())
+
+            CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > safe.leading)
+                .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
+                .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
+                .allowsHitTesting(false)
+        }
     }
 }
