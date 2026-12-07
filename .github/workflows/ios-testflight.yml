@@ -137,6 +137,15 @@ jobs:
           test "$SDK" = "iphoneos27.1"
           test "$MINIMUM" = "26.0"
 
+      - name: Release launch smoke check
+        run: |
+          BUNDLE_ID=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$RUNNER_TEMP/Hermes.xcarchive/Products/Applications/Hermes.app/Info.plist")
+          /usr/bin/python3 ../../Scripts/ios-release-launch-check.py \
+            --project "$PROJECT" \
+            --scheme "$SCHEME" \
+            --bundle-id "$BUNDLE_ID" \
+            --configuration "$CONFIGURATION"
+
       - name: Export & upload to TestFlight
         run: |
           xcodebuild -exportArchive \
