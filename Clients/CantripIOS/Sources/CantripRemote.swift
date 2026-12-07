@@ -1345,7 +1345,10 @@ final class CantripRemoteModel: ObservableObject {
     /// Selects Cantrip Home in the caller's update, showing its last copy (if one is cached) while
     /// `loadHome` fetches it. Nil when Home is already showing.
     func showHome() -> CantripSelectionLoad? {
-        if isHomeSelected, !isFamiliarSelected, selectedSession?.isCantripHome == true { return nil }
+        if isHomeSelected, !isFamiliarSelected,
+           selectedSession?.isCantripHome == true || homeLoadsInFlight > 0 {
+            return nil
+        }
         if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = selectedSessionID }
         cancelDetailRefresh()
         selectionRevision += 1

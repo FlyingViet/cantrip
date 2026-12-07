@@ -643,7 +643,7 @@ final class ServerProfilesTests: XCTestCase {
             let body: [String: Any]
             if path == "/api/v1/sessions" {
                 body = ["sessions": [tabObj], "home": homeObj]
-            } else if path == "/api/v1/home" {
+            } else if path == "/api/v1/home" || path == "/api/v1/sessions/\(homeID)" {
                 body = ["session": homeObj]
             } else {
                 body = ["session": tabObj]
@@ -666,6 +666,9 @@ final class ServerProfilesTests: XCTestCase {
         // Switch to Work Mac while on a project tab -> must default to Work Mac's Home chat, NOT Work Project.
         try await model.selectServer(workMac)
         XCTAssertTrue(model.isHomeSelected, "Switching Macs must select Home synchronously before polling runs")
+        for _ in 0..<40 where model.selectedSession?.title != "Work Home" {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         await model.refresh()
         XCTAssertTrue(model.isHomeSelected)
         XCTAssertEqual(model.selectedSession?.title, "Work Home")
@@ -676,6 +679,9 @@ final class ServerProfilesTests: XCTestCase {
         XCTAssertFalse(model.isHomeSelected)
         try await model.selectServer(homeMac)
         XCTAssertTrue(model.isHomeSelected, "Switching back to Home Mac must default to Home chat")
+        for _ in 0..<40 where model.selectedSession?.title != "Main Home" {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         await model.refresh()
         XCTAssertTrue(model.isHomeSelected)
         XCTAssertEqual(model.selectedSession?.title, "Main Home")
@@ -714,7 +720,7 @@ final class ServerProfilesTests: XCTestCase {
             let body: [String: Any]
             if path == "/api/v1/sessions" {
                 body = ["sessions": [tabObj], "familiar": familiarObj]
-            } else if path == "/api/v1/home/familiar" {
+            } else if path == "/api/v1/home/familiar" || path == "/api/v1/sessions/\(familiarID)" {
                 body = ["session": familiarObj]
             } else {
                 body = ["session": tabObj]
@@ -729,6 +735,9 @@ final class ServerProfilesTests: XCTestCase {
         try await model.selectServer(homeMac)
         try await model.selectServer(workMac)
         XCTAssertTrue(model.isFamiliarSelected, "Switching Macs in Familiar mode must stay on Familiar chat")
+        for _ in 0..<40 where model.selectedSession?.isFamiliar != true {
+            try await Task.sleep(for: .milliseconds(50))
+        }
         await model.refresh()
         XCTAssertTrue(model.isFamiliarSelected)
         XCTAssertEqual(model.selectedSession?.isFamiliar, true)
