@@ -5,7 +5,7 @@ import { MOODS } from "../src/gateway/ui/pip/mascot";
 import { personalMascotPose } from "../src/gateway/ui/pip/privateMascot";
 import { deferred, revisionA, revisionB, settle, syntheticPack } from "./private-mascot-fixture";
 
-const swift = readFileSync(new URL("../../../../Sources/Cantrip/RemoteControlServer.swift", import.meta.url), "utf8");
+const swift = readFileSync(new URL("../../../../Sources/Cantrip/RemoteControl/RemoteWebApp.swift", import.meta.url), "utf8");
 const template = swift.slice(swift.indexOf('static let webAppTemplate = """'));
 const start = template.indexOf("    // Private artwork: one decoded pack");
 const end = template.indexOf("    async function startRemoteUI()", start);
