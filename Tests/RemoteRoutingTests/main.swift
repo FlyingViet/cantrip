@@ -542,7 +542,7 @@ private func runTests() async throws {
     } catch is RemoteRouteError {}
 
     try await MainActor.run {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    let refreshTask=null,refreshRequested=false,")!
         let end = source.range(of: "    function renderSessions", range: start.upperBound..<source.endIndex)!
         let refresh = String(source[start.lowerBound..<end.lowerBound])

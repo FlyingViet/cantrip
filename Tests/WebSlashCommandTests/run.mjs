@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import vm from "node:vm";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
-const swift = readFileSync(`${root}Sources/Cantrip/RemoteControlServer.swift`, "utf8");
+const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;

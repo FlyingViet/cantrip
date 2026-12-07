@@ -339,7 +339,7 @@ extension SessionTabTests {
     /// Cancel posts nothing else.
     @MainActor
     private static func testMuseRequestWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    // Home's Muse request: the exact text Send delivers.")!
         let end = source.range(of: "    async function childAction(", range: start.upperBound..<source.endIndex)!
         let script = String(source[start.lowerBound..<end.lowerBound])

@@ -651,7 +651,7 @@ extension SessionTabTests {
 
     @MainActor
     private static func testPrivateLocalWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    let privateEditorState")!
         let end = source.range(of: "    let inputState", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!

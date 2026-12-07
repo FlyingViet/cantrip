@@ -9,7 +9,7 @@ extension SessionTabTests {
     @MainActor
     static func testSettingsManifestWeb() throws {
         // The sheet's script has no Swift escapes, so the source reads as the browser gets it.
-        let page = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let page = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         guard let start = page.range(of: "    let macSettingsState="),
               let end = page.range(of: "    function openDesktop(", range: start.upperBound..<page.endIndex) else {
             preconditionFailure("The web app has no Mac Settings script")

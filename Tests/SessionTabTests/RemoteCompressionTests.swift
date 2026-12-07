@@ -144,7 +144,7 @@ extension SessionTabTests {
     /// failed reads and a new pairing carry no tag. Runs the page's own `api()` against a stub Mac.
     @MainActor
     static func testRemoteWebRevalidation() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    // GET answers the Mac tagged")!
         let end = source.range(of: "    function pair(show)", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!

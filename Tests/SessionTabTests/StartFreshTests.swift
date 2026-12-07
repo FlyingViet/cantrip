@@ -457,7 +457,7 @@ extension SessionTabTests {
 
     @MainActor
     private static func testStartFreshWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         func slice(from start: String, to end: String) -> Substring {
             let from = source.range(of: start)!
             let to = source.range(of: end, range: from.upperBound..<source.endIndex)!

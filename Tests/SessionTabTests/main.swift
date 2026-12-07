@@ -550,7 +550,7 @@ struct SessionTabTests {
         context.exceptionHandler = { _, error in
             fatalError("Prompt JavaScript failed: \(error?.toString() ?? "")")
         }
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let from = source.range(of: "    function promptSlice")!
         let to = source.range(of: "    function render(session,", range: from.upperBound..<source.endIndex)!
         context.evaluateScript("""
@@ -764,7 +764,7 @@ struct SessionTabTests {
 
     @MainActor
     static func testWebTabControls() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    let editingTab")!
         let end = source.range(of: "    let privateEditorState", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!

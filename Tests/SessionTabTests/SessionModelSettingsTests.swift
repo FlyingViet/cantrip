@@ -314,7 +314,7 @@ extension SessionTabTests {
 
     @MainActor
     private static func testModelSettingsWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    let modelEditorState")!
         let end = source.range(of: "    let editingTab", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!

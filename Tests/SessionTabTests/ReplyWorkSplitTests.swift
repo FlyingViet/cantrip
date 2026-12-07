@@ -93,7 +93,7 @@ extension SessionTabTests {
     /// the latest note while running; subagent cards stay on their side of the cut.
     @MainActor
     private static func testReplyWorkSplitWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         func slice(_ from: String, _ to: String) -> String {
             let start = source.range(of: from)!
             let end = source.range(of: to, range: start.upperBound..<source.endIndex)!

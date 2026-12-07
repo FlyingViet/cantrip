@@ -382,7 +382,7 @@ extension SessionTabTests {
     /// The browser Remote: rows after a quoted reply that stay in its thread share its line.
     @MainActor
     private static func testThreadLinesWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         guard let from = source.range(of: "    function drawsRow(message,answered)"),
               let to = source.range(of: "    function openThread(state)", range: from.upperBound..<source.endIndex)
         else { preconditionFailure("the web thread line functions moved") }

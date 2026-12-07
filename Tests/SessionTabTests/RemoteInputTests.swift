@@ -168,7 +168,7 @@ extension SessionTabTests {
 
     @MainActor
     private static func testInputWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControlServer.swift", encoding: .utf8)
+        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
         let start = source.range(of: "    let inputState")!
         let end = source.range(of: "    let desktopState", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!
