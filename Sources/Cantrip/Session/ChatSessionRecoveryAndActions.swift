@@ -908,9 +908,9 @@ extension ChatSession {
         if rest.isEmpty {
             councilMode
                 ? sendCouncil(next.text, includesAmbientContext: next.includesAmbientContext,
-                              consumesStagedContext: false, queuedItem: next)
+                              consumesStagedContext: false, queuedItem: next, replyTo: next.replyTo)
                 : send(next.text, includesAmbientContext: next.includesAmbientContext,
-                       consumesStagedContext: false, queuedItem: next)
+                       consumesStagedContext: false, queuedItem: next, replyTo: next.replyTo)
             removeQueued(next)
             deliveryStatus = "Sent the next queued message."
         } else {
@@ -918,7 +918,7 @@ extension ChatSession {
             // Ambient Mac context only when every message came from the Mac itself.
             send(QueueGroupingPolicy.combinedPrompt(group.map(\.text)),
                  includesAmbientContext: group.allSatisfy(\.includesAmbientContext),
-                 consumesStagedContext: false, queuedItem: next, combinedItems: rest)
+                 consumesStagedContext: false, queuedItem: next, combinedItems: rest, replyTo: next.replyTo)
             for item in group { removeQueued(item) }
             deliveryStatus = "Sent \(group.count) related queued messages together."
         }
@@ -1261,6 +1261,19 @@ extension ChatSession {
         )
 
         messages.remove(atOffsets: IndexSet(indexes))
+        // Scrub any later quote-replies that pointed at a deleted message.
+        for idx in messages.indices {
+            if let reply = messages[idx].replyTo, reply.sourceSessionID == nil,
+               removedIDs.contains(reply.messageID) {
+                messages[idx].replyTo = MessageReplyReference(
+                    messageID: reply.messageID,
+                    excerpt: MessageReplyFormatting.deletedPlaceholder,
+                    author: reply.author,
+                    sourceSessionID: nil,
+                    quote: nil
+                )
+            }
+        }
         deletedMessageIDs = Array((deletedMessageIDs + removed.map(\.id)).suffix(Self.deletedMessageMemory))
         UserDefaults.standard.set(deletedMessageIDs.map(\.uuidString), forKey: TabDefaults.deletedMessages(id))
         if let run = currentRunID, ownedRuns.contains(run) {
@@ -1590,5 +1603,93 @@ extension ChatSession {
                 }
             }
         }
+    }
+
+    // MARK: - Message replies
+
+    /// Resolves a client or panel reply request against this session's transcript (or one of its
+    /// non-private child tabs when `sourceSessionID` is given), returning a verified reference with
+    /// a sanitized excerpt.
+    func resolveReplyReference(
+        _ request: MessageReplyRequest,
+        store: ChildTabStore = .shared
+    ) throws -> MessageReplyReference {
+        guard !isMuseTab, !isCantripHomeBackground else {
+            throw SessionModelSettingsError(409, "This conversation doesn't support message replies.")
+        }
+        let target: ChatMessage
+        let defaultAuthor: String?
+        if let childID = request.sourceSessionID {
+            guard let record = store.record(childID), record.parentID == id else {
+                throw SessionModelSettingsError(404, "That child tab is not part of this conversation.")
+            }
+            let childMessages = Self.openSessionMessagesProvider?(childID)
+                ?? SessionManager.loadArchivedMessages(id: childID)
+                ?? []
+            guard let found = childMessages.first(where: { $0.id == request.messageID }),
+                  found.role != .freshStart else {
+                throw SessionModelSettingsError(409, "That message is no longer available in this child tab.")
+            }
+            target = found
+            defaultAuthor = found.author ?? "Child tab · \(record.title)"
+        } else {
+            guard let found = messages.first(where: { $0.id == request.messageID }),
+                  found.role != .freshStart else {
+                throw SessionModelSettingsError(409, "That message is no longer available in this conversation.")
+            }
+            target = found
+            defaultAuthor = found.author
+        }
+        let (author, rawText) = Self.replySource(for: target, defaultAuthor: defaultAuthor,
+                                                 isHome: isAttendedHomeOrFamiliar)
+        let excerptSource = request.quote ?? rawText
+        let excerpt = MessageReplyFormatting.plainExcerpt(from: excerptSource)
+        return MessageReplyReference(
+            messageID: target.id,
+            excerpt: excerpt.isEmpty ? "Previous response" : excerpt,
+            author: author,
+            sourceSessionID: request.sourceSessionID,
+            quote: request.quote
+        )
+    }
+
+    /// Formats the model-facing context note for a message reply by looking up the referenced
+    /// response's full text (falling back to the stored excerpt if it's no longer on disk).
+    func replyContextNote(for reference: MessageReplyReference, store: ChildTabStore = .shared) -> String {
+        let target: ChatMessage?
+        if let childID = reference.sourceSessionID,
+           let record = store.record(childID), record.parentID == id {
+            let childMessages = Self.openSessionMessagesProvider?(childID)
+                ?? SessionManager.loadArchivedMessages(id: childID)
+                ?? []
+            target = childMessages.first(where: { $0.id == reference.messageID })
+        } else {
+            target = messages.first(where: { $0.id == reference.messageID })
+        }
+        let sourceText: String
+        if let target {
+            sourceText = Self.replySource(for: target, defaultAuthor: reference.author,
+                                          isHome: isAttendedHomeOrFamiliar).text
+        } else {
+            sourceText = reference.quote ?? reference.excerpt
+        }
+        return MessageReplyFormatting.backendPromptNote(for: reference, sourceText: sourceText)
+    }
+
+    private static func replySource(for message: ChatMessage, defaultAuthor: String?,
+                                    isHome: Bool) -> (author: String?, text: String) {
+        if let child = message.childResult {
+            let text = child.displaySummary.isEmpty ? child.prompt : child.displaySummary
+            return ("Child tab · \(child.title)", text)
+        }
+        if let handoff = message.handoffResult {
+            let text = handoff.detail.isEmpty ? handoff.summary : handoff.detail
+            return (handoff.tabTitle.isEmpty ? defaultAuthor : handoff.tabTitle, text)
+        }
+        if message.role == .assistant {
+            let text = isHome ? CantripHomeProtocol.visibleText(message.text, streaming: false) : message.text
+            return (defaultAuthor, text)
+        }
+        return (defaultAuthor, message.text)
     }
 }

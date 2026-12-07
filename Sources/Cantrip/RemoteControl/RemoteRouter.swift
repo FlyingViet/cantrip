@@ -636,11 +636,22 @@ extension RemoteControlServer {
         let tail = String(request.path.dropFirst("/api/v1/sessions/".count))
         let parts = tail.split(separator: "/", omittingEmptySubsequences: true)
         guard let rawID = parts.first,
-              let id = UUID(uuidString: String(rawID)),
-              let session = manager.managedSession(id: id),
+              let id = UUID(uuidString: String(rawID))
+        else {
+            sendError(404, "session not found", on: connection)
+            return
+        }
+        guard let session = manager.managedSession(id: id),
               !session.isPrivate,
               (!SessionManager.isCantripHomeReserved(session) || AppSettings.shared.cantripHomeEnabled)
         else {
+            // Read-only assets and step/reasoning details for an archived (merged/closed) child tab,
+            // so clients can replay its full conversation and generated images inline without restoring it.
+            if request.method == "GET", parts.count >= 2,
+               ["previews", "attachments", "messages"].contains(String(parts[1])),
+               handleArchivedChildAsset(request, childID: id, parts: parts, manager: manager, on: connection) {
+                return
+            }
             sendError(404, "session not found", on: connection)
             return
         }
@@ -678,6 +689,37 @@ extension RemoteControlServer {
             return
         }
         if parts.count >= 2, parts[1] == "children" {
+            if parts.count == 4, request.method == "GET", parts[3] == "conversation",
+               let childID = UUID(uuidString: String(parts[2])) {
+                guard let conversation = manager.readableChildConversation(childID: childID, parentID: session.id) else {
+                    sendError(404, "child tab not found", on: connection)
+                    return
+                }
+                let messages = conversation.messages
+                let liveReplyID = conversation.liveReplyID
+                let title = conversation.record.title
+                let isOpen = conversation.isOpen
+                let parentID = session.id
+                let summaries = connection.trace.usesStepSummaries
+                let reasoningSummaries = connection.trace.usesReasoningSummaries
+                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                    let encodedMessages = messages.map {
+                        self.messageSnapshot($0, sessionID: childID, liveReplyID: liveReplyID,
+                                             stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
+                    }
+                    let payload: [String: Any] = [
+                        "conversation": [
+                            "childID": childID.uuidString,
+                            "parentID": parentID.uuidString,
+                            "title": title,
+                            "isOpen": isOpen,
+                            "messages": encodedMessages,
+                        ] as [String: Any],
+                    ]
+                    return try JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])
+                }
+                return
+            }
             guard parts.count == 4, request.method == "POST", let childID = UUID(uuidString: String(parts[2])) else {
                 sendError(404, "child tab action not found", on: connection)
                 return
@@ -1348,6 +1390,8 @@ extension RemoteControlServer {
                     inputRequestID = id
                 } else { inputRequestID = nil }
                 let images = try RemoteImageAttachments.decode(body["images"])
+                let replyRequest = try MessageReplyRequest.parse(body["replyTo"])
+                let replyTo = try replyRequest.map { try session.resolveReplyReference($0) }
                 // Where the device is, when its "Share location" setting is on; nil means the Mac's
                 // location stands in. Only the message's backend prompt carries it.
                 let location = try RemoteClientLocation.parse(body["location"])
@@ -1411,11 +1455,11 @@ extension RemoteControlServer {
                                 images: images, sessionID: session.id
                             )
                             if let inputRequestID { try session.respondInChat(id: inputRequestID, text: prompt) }
-                            else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext) }
+                            else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext, replyTo: replyTo) }
                             // A paired client's queued message may auto-fork, like one sent with Auto.
                             else {
                                 let client = RemoteClientMessage(location: await location?.named())
-                                session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true)
+                                session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true, replyTo: replyTo)
                             }
                             sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
                         } catch let error as InputRequestError {
@@ -1449,7 +1493,7 @@ extension RemoteControlServer {
                     text, images: images, sessionID: session.id
                 )
                 if let inputRequestID { try session.respondInChat(id: inputRequestID, text: prompt) }
-                else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext) }
+                else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext, replyTo: replyTo) }
                 else if let location, location.label == nil {
                     // Name the place first (a browser or Windows PC sends coordinates only).
                     Task {
@@ -1458,14 +1502,20 @@ extension RemoteControlServer {
                             sendError(409, "The session closed before the message could be sent.", on: connection)
                             return
                         }
-                        session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true)
+                        session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true, replyTo: replyTo)
                         sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
                     }
                     return
                 } else {
                     session.submitRemote(prompt, mode: mode, autoForkEligible: true,
-                                         client: RemoteClientMessage(location: location), fromUser: true)
+                                         client: RemoteClientMessage(location: location), fromUser: true, replyTo: replyTo)
                 }
+            } catch let error as MessageReplyRequest.Invalid {
+                sendError(400, error.localizedDescription, on: connection)
+                return
+            } catch let error as SessionModelSettingsError {
+                sendError(error.status, error.message, on: connection)
+                return
             } catch let error as RemoteClientLocation.Invalid {
                 sendError(400, error.localizedDescription, on: connection)
                 return
@@ -1568,5 +1618,117 @@ extension RemoteControlServer {
         default:
             sendError(404, "action not found", on: connection)
         }
+    }
+
+    /// Serves read-only generated image previews, user image attachments, and message details for
+    /// an archived (merged/settled) child tab whose parent is open and non-private, without
+    /// restoring the child tab into the open tab list.
+    @MainActor
+    func handleArchivedChildAsset(
+        _ request: HTTPRequest,
+        childID: UUID,
+        parts: [Substring],
+        manager: SessionManager,
+        on connection: RemoteRequestConnection
+    ) -> Bool {
+        guard let record = ChildTabStore.shared.record(childID),
+              let parent = manager.managedSession(id: record.parentID),
+              !parent.isPrivate else {
+            return false
+        }
+        let messages = SessionManager.loadArchivedMessages(id: childID) ?? []
+        if parts[1] == "previews" {
+            guard parts.count == 4 || (parts.count == 5 && parts[4] == "thumbnail"),
+                  let messageID = UUID(uuidString: String(parts[2])) else {
+                sendError(404, "preview not found", on: connection)
+                return true
+            }
+            let imageID = "previews/\(parts[2])/\(parts[3])"
+            guard RemoteGeneratedImages.validID(imageID),
+                  let message = messages.first(where: { $0.id == messageID && $0.role == .assistant }),
+                  let reference = RemoteGeneratedImages.presentation(
+                    message.text,
+                    messageID: messageID,
+                    additionalRoots: generatedImageRoots(sessionID: childID)
+                  ).images.first(where: { $0.id == imageID }) else {
+                sendError(404, "preview not found in this session", on: connection)
+                return true
+            }
+            let thumbnail = parts.count == 5
+            let parentID = record.parentID
+            Task {
+                do {
+                    let data = try await generatedImages.read(reference, sessionID: childID, thumbnail: thumbnail)
+                    guard manager.managedSession(id: parentID).map({ !$0.isPrivate }) == true else {
+                        sendError(404, "session not found", on: connection)
+                        return
+                    }
+                    sendJSON(["data": data.base64EncodedString()], on: connection)
+                } catch {
+                    Log.write("remote-control: archived child preview failed: \(error.localizedDescription)")
+                    sendError(404, "The generated image is no longer available or cannot be previewed on the Mac.",
+                              on: connection)
+                }
+            }
+            return true
+        }
+        if parts[1] == "attachments" {
+            guard parts.count == 4 || (parts.count == 5 && parts[4] == "thumbnail") else {
+                sendError(404, "image not found", on: connection)
+                return true
+            }
+            let imageID = "\(parts[2])/\(parts[3])"
+            let prompts = messages.filter { $0.role == .user }.map(\.text)
+            guard RemoteImageAttachments.validID(imageID),
+                  prompts.contains(where: {
+                      RemoteImageAttachments.presentation($0, sessionID: childID).imageIDs.contains(imageID)
+                  }) else {
+                sendError(404, "image not found in this session", on: connection)
+                return true
+            }
+            let thumbnail = parts.count == 5
+            let parentID = record.parentID
+            Task {
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        try RemoteImageAttachments.read(id: imageID, sessionID: childID, thumbnail: thumbnail)
+                    }.value
+                    guard manager.managedSession(id: parentID).map({ !$0.isPrivate }) == true else {
+                        sendError(404, "session not found", on: connection)
+                        return
+                    }
+                    sendJSON(["data": data.base64EncodedString()], on: connection)
+                } catch {
+                    Log.write("remote-control: archived child attachment read failed: \(error.localizedDescription)")
+                    sendError(404, "The attached image is no longer available on the Mac.", on: connection)
+                }
+            }
+            return true
+        }
+        if parts[1] == "messages", parts.count >= 3, let messageID = UUID(uuidString: String(parts[2])),
+           let message = messages.first(where: { $0.id == messageID }) {
+            if parts.count == 4, parts[3] == "reasoning" {
+                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                    try JSONSerialization.data(withJSONObject: RemoteHistory.reasoning(message), options: [.sortedKeys])
+                }
+                return true
+            }
+            if parts.count == 5, parts[3] == "steps",
+               let activity = message.activities.first(where: { $0.id == String(parts[4]) }) {
+                let object = RemoteHistory.step(activity)
+                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                    try JSONSerialization.data(withJSONObject: ["step": object], options: [.sortedKeys])
+                }
+                return true
+            }
+            if parts.count == 3 {
+                let object = messageSnapshot(message, sessionID: childID, liveReplyID: nil)
+                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                    try JSONSerialization.data(withJSONObject: ["message": object], options: [.sortedKeys])
+                }
+                return true
+            }
+        }
+        return false
     }
 }

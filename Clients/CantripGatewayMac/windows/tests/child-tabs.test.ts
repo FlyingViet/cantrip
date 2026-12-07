@@ -3,6 +3,7 @@ import type { RemoteChildResult } from "../src/gateway/api/types";
 import {
   bannerText, chipTone, conflictLead, conflictOptions, excerptLineKind, extraActions, firstLine, summaryText,
 } from "../src/gateway/state/childTabs";
+import { makeReplyDraft, replyExcerpt, sanitizeQuote, toReplyWirePayload } from "../src/gateway/state/messageReply";
 
 function child(overrides: Partial<RemoteChildResult>): RemoteChildResult {
   return {
@@ -54,5 +55,36 @@ describe("child tab cards", () => {
     expect(chipTone("failed")).toBe("bad");
     expect(chipTone("rebasing")).toBe("plain");
     expect(["  context", "…", "child   applyModel()", "main    removeOnce()"].map(excerptLineKind)).toEqual(["ctx", "ctx", "theirs", "ours"]);
+  });
+});
+
+describe("message quote-replies", () => {
+  it("strips mention tokens and markdown images in reply excerpts", () => {
+    const text = "See @[Docs](cantrip-tab:11111111-1111-1111-1111-111111111111) and ![Diagram](/tmp/d.png)\n```ts\nconst a = 1;\n```";
+    const excerpt = replyExcerpt(text);
+    expect(excerpt).toContain("@Docs");
+    expect(excerpt).toContain("[Image: Diagram]");
+    expect(excerpt).not.toContain("cantrip-tab:");
+    expect(excerpt).not.toContain("```");
+  });
+
+  it("builds reply drafts and wire payloads for in-tab and child-tab quotes", () => {
+    const draft = makeReplyDraft(
+      { id: "m-1", text: "Full response text", author: undefined },
+      { defaultAuthor: "Child tab · Charts", sourceSessionID: "c-1", quote: "  specific line  " },
+    );
+    expect(draft).toEqual({
+      messageID: "m-1",
+      excerpt: "specific line",
+      author: "Child tab · Charts",
+      sourceSessionID: "c-1",
+      quote: "specific line",
+    });
+    expect(toReplyWirePayload(draft)).toEqual({
+      messageID: "m-1",
+      quote: "specific line",
+      sourceSessionID: "c-1",
+    });
+    expect(sanitizeQuote("   \n  ")).toBeUndefined();
   });
 });

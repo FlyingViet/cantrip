@@ -148,6 +148,34 @@ final class SessionManager: ObservableObject {
         tabAsks.attach()
         ChatSession.tabContextProvider = { [weak self] session, prompt in self?.tabContextNotes(for: session, prompt: prompt) }
         ChatSession.queuedItemClaimedElsewhere = { [weak self] id in self?.childTabs.isForking(id) ?? false }
+        ChatSession.openSessionMessagesProvider = { [weak self] id in
+            guard let session = self?.managedSession(id: id), !session.isPrivate else { return nil }
+            return session.messages
+        }
+    }
+
+    /// Loads an archived (closed) non-private tab's saved transcript from disk without restoring
+    /// the tab into the open tab list.
+    static func loadArchivedMessages(id: UUID) -> [ChatMessage]? {
+        let url = chatsDir.appendingPathComponent("\(id.uuidString).json")
+        guard let data = try? Data(contentsOf: url),
+              let messages = try? JSONDecoder().decode([ChatMessage].self, from: data) else { return nil }
+        return messages
+    }
+
+    /// Reads a child tab's full conversation (live when open, or from its archived transcript on
+    /// disk when settled/closed) without restoring the child tab. Returns nil if the child isn't a
+    /// non-private child of `parentID`.
+    func readableChildConversation(childID: UUID, parentID: UUID,
+                                   store: ChildTabStore = .shared) -> (record: ChildTab, messages: [ChatMessage], liveReplyID: UUID?, isOpen: Bool)? {
+        guard let record = store.record(childID), record.parentID == parentID else { return nil }
+        if let parent = managedSession(id: parentID), parent.isPrivate { return nil }
+        if let open = sessions.first(where: { $0.id == childID }) {
+            guard !open.isPrivate else { return nil }
+            return (record, open.messages, open.liveReplyID, true)
+        }
+        let archived = Self.loadArchivedMessages(id: childID) ?? []
+        return (record, archived, nil, false)
     }
 
     /// What `session`'s model hears about other tabs with its next message `prompt`: its child

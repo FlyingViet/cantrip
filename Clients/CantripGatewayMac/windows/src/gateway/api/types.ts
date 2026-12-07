@@ -778,6 +778,35 @@ export interface RemoteWork {
   hasAnswer: boolean;
 }
 
+/** A child tab's full conversation fetched inline without restoring closed tabs (`GET .../children/<id>/conversation`). */
+export interface RemoteChildConversation {
+  childID: UUIDString;
+  parentID: UUIDString;
+  title: string;
+  isOpen: boolean;
+  messages: RemoteMessage[];
+}
+
+export interface ChildConversationResponse {
+  conversation: RemoteChildConversation;
+}
+
+/** A user message's quote-reply reference to an earlier response (or a message inside a child tab). */
+export interface RemoteMessageReply {
+  messageID: UUIDString;
+  excerpt: string;
+  author?: string;
+  sourceSessionID?: UUIDString;
+  quote?: string;
+}
+
+/** Wire payload sent in `POST /api/v1/sessions/<id>/messages` under `replyTo`. */
+export interface SendMessageReplyRef {
+  messageID: UUIDString;
+  quote?: string;
+  sourceSessionID?: UUIDString;
+}
+
 export interface RemoteMessage {
   id: UUIDString;
   role: MessageRole;
@@ -788,6 +817,8 @@ export interface RemoteMessage {
   activities: RemoteActivity[];
   /** Always present: true only in the Private Local tab. */
   isLocalPrivate: boolean;
+  /** Explicit quote-reply to a specific earlier response; absent from older Macs. */
+  replyTo?: RemoteMessageReply;
   /** Council mode: the model that wrote it. */
   author?: string;
   /** User messages with usage only. */
@@ -1015,6 +1046,10 @@ export interface RemoteSessionSummary {
   supportsBackendCommands?: boolean;
   /** Queued messages can run in child tabs (POST .../queue/<id>/fork). Absent on older hosts. */
   supportsChildTabs?: boolean;
+  /** Full inline child tab conversations (GET .../children/<id>/conversation). Absent on older hosts. */
+  supportsChildConversation?: boolean;
+  /** Quote-replying to specific responses (POST .../messages with replyTo). Absent on older hosts. */
+  supportsMessageReplies?: boolean;
   /** Queued messages carry `plan`. Absent on older hosts. */
   supportsQueuePlans?: boolean;
   /** Why this tab can't start a child tab now (caps full, a child itself, …). */
@@ -1294,6 +1329,8 @@ export interface SendMessageRequest {
   fileIDs?: UUIDString[];
   /** Answer this pending question in chat instead of sending a new prompt. */
   inputRequestID?: UUIDString;
+  /** Explicit quote-reply to a specific earlier response. */
+  replyTo?: SendMessageReplyRef;
   /** Where this PC is (Settings › Location); omitted while sharing is off. */
   location?: ClientLocation;
 }

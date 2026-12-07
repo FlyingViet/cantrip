@@ -12,6 +12,7 @@ import * as remote from "../../state/remote";
 import {
   addMention, encodeMentions, insertMention, remainingMentions, removeMentionText, supportsMentions, uniqueMentionLabel, type TabMention,
 } from "../../state/tabMentions";
+import { toReplyWirePayload, type ReplyDraft } from "../../state/messageReply";
 import { threadLines } from "../../state/threads";
 import { BackgroundTaskButton, PinnedSubagents } from "../activity/Subagents";
 import { QueueButton } from "../activity/Queue";
@@ -40,11 +41,12 @@ interface Draft {
   images: ImageDraft[];
   files: FileDraft[];
   video: VideoDraft | null;
+  replyTo: ReplyDraft | null;
 }
 
 /** Drafts per session (like the Mac's per-tab @State drafts); they never follow a switch. */
 const drafts = new Map<string, Draft>();
-const emptyDraft = (): Draft => ({ text: "", mentions: [], images: [], files: [], video: null });
+const emptyDraft = (): Draft => ({ text: "", mentions: [], images: [], files: [], video: null, replyTo: null });
 
 /** `log`: Cantrip Home's background log (Background › Full Log), read-only: no composer, terminal or drops. */
 export function ChatView(props: { isTab: boolean; log?: boolean }): JSX.Element {
@@ -80,7 +82,8 @@ export function ChatView(props: { isTab: boolean; log?: boolean }): JSX.Element 
         void composer.current?.addFiles(Array.from(event.dataTransfer.files));
       }}>
       <Notices />
-      <Transcript session={session} messages={detail?.messages ?? []} isTab={props.isTab} log={props.log} detailLoaded={detail !== null} />
+      <Transcript session={session} messages={detail?.messages ?? []} isTab={props.isTab} log={props.log} detailLoaded={detail !== null}
+        onReply={props.log || !session?.supportsMessageReplies ? undefined : (draft) => composer.current?.setReply(draft)} />
       {session && pinned.length ? (
         <div class="pinned-column"><PinnedSubagents sessionID={session.id} subagents={pinned} maxHeight={Math.max(120, height * 0.35)} /></div>
       ) : null}
@@ -130,7 +133,14 @@ function LogFooter(): JSX.Element {
   );
 }
 
-function Transcript(props: { session: RemoteSessionSummary | null; messages: RemoteMessage[]; isTab: boolean; log?: boolean; detailLoaded: boolean }): JSX.Element {
+function Transcript(props: {
+  session: RemoteSessionSummary | null;
+  messages: RemoteMessage[];
+  isTab: boolean;
+  log?: boolean;
+  detailLoaded: boolean;
+  onReply?: (draft: ReplyDraft) => void;
+}): JSX.Element {
   const { session, messages } = props;
   const scroller = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
@@ -255,7 +265,17 @@ function Transcript(props: { session: RemoteSessionSummary | null; messages: Rem
           {!messages.length ? <EmptyState isTab={props.isTab} log={props.log} loaded={props.detailLoaded} /> : null}
           {session ? messages.map((message) => (
             <MessageRow key={message.id} message={message} session={session} lane={lane}
-              streaming={Boolean(session.isStreaming && message.id === lastAssistantID)} reported={reported} threadLine={lines.get(message.id)} />
+              streaming={Boolean(session.isStreaming && message.id === lastAssistantID)} reported={reported} threadLine={lines.get(message.id)}
+              onReply={props.onReply}
+              onJumpToMessage={(targetID) => {
+                const node = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(targetID)}"]`);
+                if (!node) return;
+                follow.current = false;
+                node.scrollIntoView({ behavior: "smooth", block: "center" });
+                node.classList.remove("jump-flash");
+                void node.offsetWidth;
+                node.classList.add("jump-flash");
+              }} />
           )) : null}
           {session && !props.log ? <InputTranscript session={session} /> : null}
         </div>
@@ -338,6 +358,7 @@ function EmptyState(props: { isTab: boolean; log?: boolean; loaded: boolean }): 
 
 interface ComposerHandle {
   addFiles(files: File[]): Promise<void>;
+  setReply(draft: ReplyDraft): void;
 }
 
 function InputBar(props: { session: RemoteSessionSummary | null; isTab: boolean; height: number; handle: { current: ComposerHandle | null } }): JSX.Element {
@@ -504,7 +525,13 @@ function Composer(props: { session: RemoteSessionSummary | null; isTab: boolean;
       setImporting(false);
     }
   };
-  props.handle.current = { addFiles };
+  props.handle.current = {
+    addFiles,
+    setReply: (reply) => {
+      update({ replyTo: reply });
+      requestAnimationFrame(() => textRef.current?.focus());
+    },
+  };
 
   const pasteImage = async () => {
     try {
@@ -549,6 +576,8 @@ function Composer(props: { session: RemoteSessionSummary | null; isTab: boolean;
         return;
       }
       body.inputRequestID = question.id;
+    } else if (current.replyTo) {
+      body.replyTo = toReplyWirePayload(current.replyTo);
     }
     if (current.images.length) body.images = current.images.map((image) => ({ data: image.data }));
     const originalText = current.text;
@@ -570,6 +599,7 @@ function Composer(props: { session: RemoteSessionSummary | null; isTab: boolean;
         images: after.images.filter((image) => !sentImages.has(image.id)),
         files: after.files.filter((file) => !sentFiles.has(file.id)),
         video: after.video?.id === current.video?.id ? null : after.video,
+        replyTo: after.replyTo?.messageID === current.replyTo?.messageID ? null : after.replyTo,
       });
       nav.deliveryMode.value = "auto";
       setVersion((value) => value + 1);
@@ -637,6 +667,18 @@ function Composer(props: { session: RemoteSessionSummary | null; isTab: boolean;
     <>
       <Attachments draft={draft} disabled={busy} update={update} importing={importing} />
       <MentionChips mentions={draft.mentions} disabled={busy} onRemove={removeMention} />
+      {draft.replyTo ? (
+        <div class="reply-banner" role="status" aria-label={`Replying to ${draft.replyTo.author || "Cantrip"}`}>
+          <div class="reply-banner-body">
+            <span class="reply-banner-head"><Icon name="arrow.uturn.backward" size={12} />Replying to {draft.replyTo.author || "Cantrip"}</span>
+            <span class="reply-banner-excerpt">{draft.replyTo.excerpt}</span>
+          </div>
+          <button type="button" class="icon-btn" aria-label="Cancel reply" title="Cancel reply" disabled={busy}
+            onClick={() => update({ replyTo: null })}>
+            <Icon name="xmark" size={14} />
+          </button>
+        </div>
+      ) : null}
       {progress ? (
         <div class="upload-progress" role="status">
           <div class="progress"><div style={{ width: `${Math.round(progress.fraction * 100)}%` }} /></div>
@@ -678,6 +720,11 @@ function Composer(props: { session: RemoteSessionSummary | null; isTab: boolean;
             onKeyDown={(event) => {
               if (slash.onKeyDown(event)) return;
               if (mentions.onKeyDown(event)) return;
+              if (event.key === "Escape" && draft.replyTo && !draft.text) {
+                event.preventDefault();
+                update({ replyTo: null });
+                return;
+              }
               if (event.key === "Enter" && !event.shiftKey && !event.altKey && !event.isComposing) {
                 event.preventDefault();
                 void send();

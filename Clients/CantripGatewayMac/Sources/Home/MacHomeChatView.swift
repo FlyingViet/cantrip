@@ -28,6 +28,10 @@ struct MacHomeChatView: View {
     @State private var fileDrafts: [String: [ChatFileAttachment]] = [:]
     /// Tabs picked from the "@" suggestions, per draft (`remoteDraftKey`).
     @State private var mentionDrafts: [String: [CantripTabMention]] = [:]
+    /// Quote-reply target per draft (`remoteDraftKey`), cleared once sent.
+    @State private var replyDrafts: [String: CantripMessageReplyDraft] = [:]
+    @State private var jumpToTurnID: UUID? = nil
+    @State private var jumpToTurnNonce = 0
     /// The composer's caret (UTF-16 offset; -1 while a range is selected), read from its text
     /// view for "@" suggestions. Nil: the end of the text. Only read, never pushed back: a
     /// `TextField(selection:)` binding on the Mac lags while typing and restores a stale caret.
@@ -127,6 +131,8 @@ struct MacHomeChatView: View {
     private var transcript: some View {
         ChatTranscriptScrollView(
             scrollRequest: vm.scrollToLatestRequest,
+            scrollToTargetID: jumpToTurnID,
+            scrollToTargetNonce: jumpToTurnNonce,
             prependRevision: vm.historyPrependRevision,
             prependAnchor: vm.historyPrependAnchor,
             loadOlder: { remote.requestOlderMessages() }
@@ -138,6 +144,7 @@ struct MacHomeChatView: View {
             }
             if vm.turns.isEmpty { emptyState }
             let threadLines = CantripThreadLine.lines(in: remote.selectedSession?.transcript ?? [])
+            let canReply = remote.selectedSession?.supportsMessageReplies == true
             ForEach(vm.turns) { turn in
                 let message = vm.remoteMessage(for: turn.id)
                 TurnView(
@@ -150,6 +157,16 @@ struct MacHomeChatView: View {
                     // Handoff cards open the tab right here, in the sidebar's Tabs section.
                     onOpenTab: { navigation.openTab($0) },
                     onOpenSpace: isTab ? nil : { navigation.openSpace($0) },
+                    onReply: canReply ? { draft in
+                        guard let sessionID = remote.selectedSessionID else { return }
+                        replyDrafts[remoteDraftKey(sessionID)] = draft
+                        focusComposerField()
+                    } : nil,
+                    onJumpToMessage: { messageID in
+                        guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
+                        jumpToTurnID = turnID
+                        jumpToTurnNonce += 1
+                    },
                     threadLine: message.flatMap { threadLines[$0.id] }
                 )
                 .equatable()
@@ -353,6 +370,14 @@ struct MacHomeChatView: View {
                                            disabled: imagePickerDisabled || importingImages)
                     CantripMentionChips(mentions: mentionDrafts[remoteDraftKey(sessionID)] ?? [],
                                         disabled: vm.sending || submittingRemote, onRemove: removeMention)
+                    if let replyDraft = replyDrafts[remoteDraftKey(sessionID)] {
+                        CantripComposerReplyBanner(
+                            draft: replyDraft,
+                            disabled: vm.sending || submittingRemote
+                        ) {
+                            replyDrafts.removeValue(forKey: remoteDraftKey(sessionID))
+                        }
+                    }
                     if importingImages {
                         Button("Cancel attachment preparation") { imageImportID = nil }
                     }
@@ -970,6 +995,7 @@ struct MacHomeChatView: View {
         let images = imageDrafts[draftKey] ?? []
         let video = videoDrafts[draftKey]
         let files = fileDrafts[draftKey] ?? []
+        let replyDraft = replyDrafts[draftKey]
         let originalInput = input
         // Picked tabs go out as tokens with their IDs; the draft keeps the plain text.
         let mentions = CantripTabMentions.remaining(mentionDrafts[draftKey] ?? [], in: text)
@@ -980,8 +1006,16 @@ struct MacHomeChatView: View {
         submittingRemote = true
         Task { @MainActor in
             defer { submittingRemote = false }
-            let sent = await vm.sendRemote(wireText, images: images, video: video, files: files, sessionID: sessionID,
-                                           macContext: macContext)
+            let sent = await vm.sendRemote(
+                wireText,
+                images: images,
+                video: video,
+                files: files,
+                sessionID: sessionID,
+                macContext: macContext,
+                replyTo: replyDraft?.wirePayload,
+                replyPreview: replyDraft?.preview
+            )
             if sent {
                 launcher.didSend(macContext)
                 let sentIDs = Set(images.map(\.id))
@@ -989,6 +1023,7 @@ struct MacHomeChatView: View {
                 if videoDrafts[draftKey]?.id == video?.id { videoDrafts.removeValue(forKey: draftKey) }
                 let sentFiles = Set(files.map(\.id))
                 fileDrafts[draftKey]?.removeAll { sentFiles.contains($0.id) }
+                if replyDrafts[draftKey] == replyDraft { replyDrafts.removeValue(forKey: draftKey) }
                 if remoteDraftKey(remote.selectedSessionID ?? "") == draftKey, input == originalInput {
                     input = ""
                     mentionDrafts.removeValue(forKey: draftKey)

@@ -488,7 +488,21 @@ deletes that message's prompt and reply everywhere the Mac keeps them (see
 It returns `400` for any other body, `404` when the message is gone and `409`
 while the tab runs. Sessions advertise `supportsDeleteMessage` and list
 `deletedMessageIDs` (the tab's last 500); clients drop those messages from any
-history pages they cached, so a deletion on one device reaches the others.
+history pages they cached, so a deletion on one device reaches the others. Any
+later message whose `replyTo` referenced a deleted message has its excerpt
+scrubbed to `[deleted message]`.
+
+## Reply to a specific response
+
+Sessions advertise `supportsMessageReplies`. `POST /api/v1/sessions/{id}/messages`
+accepts an optional `"replyTo": {"messageID": "<UUID>", "quote"?: "<string>", "sourceSessionID"?: "<UUID>"}`
+field referencing an earlier message in the tab (or a message inside a non-private
+child tab of that tab when `sourceSessionID` is provided). The host validates the
+referenced message, saves a sanitized `replyTo` summary (`messageID`, `excerpt`,
+optional `author`, `sourceSessionID`, `quote`) on the user message, and passes
+the referenced response or selected passage to the backend model as context. It
+returns `400` on malformed fields and `409` when the referenced message is no
+longer available.
 
 ## Continue a failed run
 
@@ -1617,7 +1631,14 @@ Cantrip Gateway for Windows do the same: plans and **Run in child tab** in the
 queue sheet, indented child rows with a branch mark, the card and the child's
 banner. Older clients show children as ordinary tabs and the card as text.
 
-API (`supportsChildTabs`, `supportsQueuePlans` on each session):
+API (`supportsChildTabs`, `supportsChildConversation`, `supportsQueuePlans` on each session):
+- `GET /api/v1/sessions/{parentID}/children/{childID}/conversation` returns
+  `{conversation: {childID, parentID, title, isOpen, messages}}` with the full
+  snapshot of every message (including `displayText`, generated `images`,
+  `work`, `cards`, and `reasoning`) without restoring a closed/merged child
+  tab. Read-only `GET /api/v1/sessions/{childID}/previews/...`,
+  `/attachments/...`, and `/messages/{id}/reasoning|steps/...` continue to
+  serve archived child tabs while their parent session is open and non-private.
 - Queue items carry `plan` (`{kind: fork|batch|wait|queue, reason, title,
   repo?, readOnly?, autoFork?}`) while the tab works. `reason` is the row's
   chip, including why an eligible message waits (*Auto-forks when a child tab

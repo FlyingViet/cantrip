@@ -59,10 +59,13 @@ extension ChatSession {
         _ text: String,
         includesAmbientContext: Bool = true,
         consumesStagedContext: Bool = true,
-        queuedItem: QueuedPrompt? = nil
+        queuedItem: QueuedPrompt? = nil,
+        replyTo: MessageReplyReference? = nil
     ) {
+        let effectiveReply = replyTo ?? queuedItem?.replyTo
         if isLocalPrivate {
-            send(text, includesAmbientContext: false, consumesStagedContext: false, queuedItem: queuedItem)
+            send(text, includesAmbientContext: false, consumesStagedContext: false, queuedItem: queuedItem,
+                 replyTo: effectiveReply)
             return
         }
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -74,7 +77,8 @@ extension ChatSession {
                 prompt,
                 includesAmbientContext: includesAmbientContext,
                 consumesStagedContext: consumesStagedContext,
-                queuedItem: queuedItem
+                queuedItem: queuedItem,
+                replyTo: effectiveReply
             )
             return
         }
@@ -86,7 +90,8 @@ extension ChatSession {
                 prompt,
                 includesAmbientContext: includesAmbientContext,
                 consumesStagedContext: consumesStagedContext,
-                queuedItem: queuedItem
+                queuedItem: queuedItem,
+                replyTo: effectiveReply
             )
             return
         }
@@ -96,7 +101,8 @@ extension ChatSession {
                 prompt,
                 includesAmbientContext: includesAmbientContext,
                 consumesStagedContext: consumesStagedContext,
-                queuedItem: queuedItem
+                queuedItem: queuedItem,
+                replyTo: effectiveReply
             )
             return
         }
@@ -123,7 +129,9 @@ extension ChatSession {
         let isFirstOfConversation = messages.isEmpty
         let previousTurns = completedConversationTurns()
         if automaticTitle == "New chat" { automaticTitle = String(TabMentions.plain(prompt).prefix(34)) }
-        appendRunMessage(ChatMessage(role: .user, text: prompt))
+        var userMessage = ChatMessage(role: .user, text: prompt)
+        userMessage.replyTo = effectiveReply
+        appendRunMessage(userMessage)
         isStreaming = true
         councilRunning = true
         councilAnswers = []
@@ -131,7 +139,8 @@ extension ChatSession {
         councilSynthesizing = false
         statusText = "Council of \(members.count) deliberating…"
 
-        let composed = composeContext(onto: prompt, query: prompt,
+        let councilPrompt = effectiveReply.map { replyContextNote(for: $0) + "\n\n" + prompt } ?? prompt
+        let composed = composeContext(onto: councilPrompt, query: prompt,
                                       isFirstOfConversation: isFirstOfConversation,
                                       backendKind: nil,
                                       includesAmbientContext: includesAmbientContext,

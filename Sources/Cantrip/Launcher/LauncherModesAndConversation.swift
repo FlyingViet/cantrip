@@ -186,6 +186,56 @@ extension LauncherView {
         .padding(.bottom, 8)
     }
 
+    func replyChip(_ target: MessageReplyReference) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "arrowshape.turn.up.left")
+                .font(.caption)
+                .foregroundStyle(Color.accentColor)
+            Text("Replying to \(target.author.flatMap { $0.isEmpty ? nil : $0 } ?? "Cantrip"):")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text(verbatim: target.excerpt)
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .lineLimit(1)
+            Spacer()
+            Button(action: { replyTargets.removeValue(forKey: session.id) }) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.tertiary)
+            }
+            .buttonStyle(.plain)
+            .help("Cancel reply")
+            .accessibilityLabel("Cancel reply")
+        }
+        .padding(.horizontal, 16)
+        .padding(.bottom, 8)
+    }
+
+    func startReply(to message: ChatMessage, from child: ChildTab? = nil) {
+        var selectedQuote: String? = nil
+        if let textView = NSApp.keyWindow?.firstResponder as? NSTextView {
+            let range = textView.selectedRange()
+            if range.length > 0 {
+                let raw = (textView.string as NSString).substring(with: range)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                let normSource = message.text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                let normSel = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+                if !normSel.isEmpty, normSource.localizedCaseInsensitiveContains(normSel) {
+                    selectedQuote = MessageReplyFormatting.sanitizeQuote(raw)
+                }
+            }
+        }
+        let request = MessageReplyRequest(
+            messageID: message.id,
+            quote: selectedQuote,
+            sourceSessionID: child?.id
+        )
+        guard let resolved = try? session.resolveReplyReference(request) else { return }
+        replyTargets[session.id] = resolved
+        inputFocused = true
+    }
+
     // MARK: - History
 
     var historyView: some View {
@@ -317,9 +367,10 @@ extension LauncherView {
             tabMentions[session.id] = nil
             return
         }
+        let pendingReply = replyTargets.removeValue(forKey: session.id)
         query = ""
         tabMentions[session.id] = nil
-        session.submit(text, mode: interrupt ? .interrupt : inject ? .inject : deliveryMode)
+        session.submit(text, mode: interrupt ? .interrupt : inject ? .inject : deliveryMode, replyTo: pendingReply)
         deliveryMode = .auto
     }
 
@@ -422,6 +473,9 @@ extension LauncherView {
                     }
                     let liveReplyID = session.isStreaming ? transcriptMessages.last { $0.role == .assistant }?.id : nil
                     ForEach(transcriptMessages) { message in
+                        let canReply = message.role == .assistant && !session.isMuseTab
+                            && !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                            && message.id != liveReplyID
                         MessageRow(message: message, localOnly: session.isLocalPrivate,
                                    appActions: settings.copilotMCPApps ? mcpAppActions : nil,
                                    openSubagents: { background in
@@ -436,10 +490,22 @@ extension LauncherView {
                                    childTabOpen: message.childResult.map { child in
                                        manager.sessions.contains { $0.id == child.id }
                                    } ?? false,
+                                   loadChildConversation: { child in
+                                       manager.readableChildConversation(childID: child.id, parentID: session.id)?.messages ?? []
+                                   },
+                                   onReplyToChildMessage: session.isMuseTab ? nil : { childMessage, child in
+                                       startReply(to: childMessage, from: child)
+                                   },
+                                   onReply: canReply ? { startReply(to: message) } : nil,
+                                   onJumpToMessage: { targetID in scrollToMessageID = targetID },
                                    streaming: message.id == liveReplyID)
-                            .modifier(DeleteMessageAction(isAvailable: MessageDeletionRequest.offers(message, in: session)) {
-                                deletingMessage = MessageDeletionRequest(session: session, messageID: message.id)
-                            })
+                            .modifier(DeleteMessageAction(
+                                isAvailable: MessageDeletionRequest.offers(message, in: session),
+                                delete: {
+                                    deletingMessage = MessageDeletionRequest(session: session, messageID: message.id)
+                                },
+                                reply: canReply ? { startReply(to: message) } : nil
+                            ))
                             .id(message.id)
                     }
                     RemoteInputView(session: session, openSecureInput: { showingInputRequests = true })
@@ -507,6 +573,13 @@ extension LauncherView {
             // the end of the latest reply in view.
             .onChange(of: lowerSectionMaxHeight) {
                 scrollConversationToBottom(proxy)
+            }
+            .onChange(of: scrollToMessageID) { _, target in
+                guard let target else { return }
+                scrollToMessageID = nil
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(target, anchor: .center)
+                }
             }
         }
     }

@@ -643,13 +643,14 @@ final class ChildTabCoordinator {
         parent.resumeQueueAfterChildMerge()
     }
 
-    /// A settled child leaves the tab list; its card still opens it.
+    /// A settled child leaves the tab list; its card still replays its full conversation.
     private func archive(_ record: ChildTab) {
         resources.release(record.id)
         childSubscriptions[record.id] = nil
         guard let manager, let child = manager.sessions.first(where: { $0.id == record.id }) else { return }
         child.workdir = parent(of: record)?.workdir ?? AppSettings.shared.claudeWorkdir
         child.clearChildTabPolicy()
+        child.persistTranscript()
         manager.close(record.id)
     }
 

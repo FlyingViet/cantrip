@@ -408,7 +408,8 @@ extension ChatSession {
                 var added = RunJournal.Event(sessionID: sessionID, runID: queueRunID, kind: .queueAdded)
                 added.queueItem = RunJournal.QueueItem(id: item.id, text: item.text,
                                                        includesAmbientContext: item.includesAmbientContext,
-                                                       waitNotice: item.waitNotice)
+                                                       waitNotice: item.waitNotice,
+                                                       replyTo: item.replyTo)
                 return added
             }
         return { state in
@@ -820,11 +821,13 @@ extension ChatSession {
     }
 
     @discardableResult
-    func enqueue(_ text: String, includesAmbientContext: Bool) -> QueuedPrompt {
+    func enqueue(_ text: String, includesAmbientContext: Bool,
+                 replyTo: MessageReplyReference? = nil) -> QueuedPrompt {
         var item = QueuedPrompt(
             text: text,
             includesAmbientContext: includesAmbientContext,
-            waitNotice: incomingWaitNotice
+            waitNotice: incomingWaitNotice,
+            replyTo: replyTo
         )
         incomingWaitNotice = nil
         if item.waitNotice != nil { item = replacingEarlierWaitNotices(with: item) }
@@ -846,7 +849,8 @@ extension ChatSession {
                 id: $0.id,
                 text: $0.text,
                 includesAmbientContext: $0.includesAmbientContext,
-                waitNotice: $0.waitNotice
+                waitNotice: $0.waitNotice,
+                replyTo: $0.replyTo
             )
         }
         lastJournalRunID = state.lastRunID

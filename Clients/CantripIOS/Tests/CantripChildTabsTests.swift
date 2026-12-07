@@ -296,4 +296,106 @@ final class CantripChildTabsTests: XCTestCase {
         let parent = try JSONDecoder().decode(CantripRemoteSession.self, from: data(parentJSON()))
         XCTAssertEqual(CantripSessionPicker.accessibilityTitle(for: parent), "Cantrip, Working")
     }
+
+    func testChildConversationEndpointDecodesFullMessagesAndImages() async throws {
+        let messageID = "44444444-4444-4444-4444-444444444444"
+        let previewID = "previews/\(messageID)/" + String(repeating: "a", count: 64) + ".jpg"
+        let payload = try data([
+            "conversation": [
+                "childID": childID,
+                "parentID": parentID,
+                "title": "Latency Chart",
+                "isOpen": false,
+                "messages": [
+                    ["id": "m-user", "role": "user", "text": "Plot latency", "thinking": "", "activities": []],
+                    [
+                        "id": messageID, "role": "assistant", "text": "![Chart](/tmp/chart.png)",
+                        "displayText": "![Chart](cantrip-preview://image/\(previewID))",
+                        "thinking": "", "activities": [],
+                        "images": [["id": previewID, "altText": "Chart"]],
+                    ] as [String: Any],
+                ],
+            ] as [String: Any],
+        ])
+        var requestedPath = ""
+        ChildTabRequestProtocol.handler = { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            requestedPath = request.url?.path ?? ""
+            return (200, payload)
+        }
+        let conversation = try await api().childConversation(parentID: parentID, childID: childID)
+        XCTAssertEqual(requestedPath, "/api/v1/sessions/\(parentID)/children/\(childID)/conversation")
+        XCTAssertFalse(conversation.isOpen)
+        XCTAssertEqual(conversation.messages.count, 2)
+        XCTAssertEqual(conversation.messages[1].images?.first?.id, previewID)
+        XCTAssertEqual(conversation.messages[1].images?.first?.altText, "Chart")
+    }
+
+    func testMessageReplyEncodingAndCapabilityCheck() async throws {
+        let replyID = "55555555-5555-5555-5555-555555555555"
+        var supportedParent = parentJSON()
+        supportedParent["supportsMessageReplies"] = true
+        supportedParent["supportsAutoDelivery"] = true
+        let supportedBody = try data(["session": supportedParent])
+        ChildTabRequestProtocol.handler = { _ in (200, supportedBody) }
+
+        let wire = try await api().prepareMessage(
+            "Explain step 2",
+            mode: .auto,
+            sessionID: parentID,
+            images: [],
+            replyTo: CantripMessageBody.ReplyTo(messageID: replyID, quote: "step 2 details", sourceSessionID: childID)
+        )
+        let decoded = try JSONSerialization.jsonObject(with: wire) as? [String: Any]
+        let replyObj = decoded?["replyTo"] as? [String: Any]
+        XCTAssertEqual(replyObj?["messageID"] as? String, replyID)
+        XCTAssertEqual(replyObj?["quote"] as? String, "step 2 details")
+        XCTAssertEqual(replyObj?["sourceSessionID"] as? String, childID)
+
+        // Older Mac without supportsMessageReplies must refuse cleanly.
+        var olderParent = parentJSON()
+        olderParent["supportsAutoDelivery"] = true
+        let olderBody = try data(["session": olderParent])
+        ChildTabRequestProtocol.handler = { _ in (200, olderBody) }
+        do {
+            _ = try await api().prepareMessage(
+                "Explain step 2",
+                mode: .auto,
+                sessionID: parentID,
+                images: [],
+                replyTo: CantripMessageBody.ReplyTo(messageID: replyID)
+            )
+            XCTFail("Expected older host without supportsMessageReplies to fail")
+        } catch let error as ServerConfigurationError {
+            XCTAssertTrue(error.localizedDescription.contains("Update"))
+        }
+    }
+
+    func testMessageReplyDraftFormattingAndDecoding() throws {
+        let json = try data([
+            "id": "m-reply", "role": "user", "text": "Clarify this?", "thinking": "", "activities": [],
+            "replyTo": [
+                "messageID": "55555555-5555-5555-5555-555555555555",
+                "excerpt": "L2 uses SQLite",
+                "author": "Child tab · Metrics",
+                "sourceSessionID": childID,
+                "quote": "L2 uses SQLite",
+            ],
+        ] as [String: Any])
+        let message = try JSONDecoder().decode(CantripRemoteMessage.self, from: json)
+        XCTAssertEqual(message.replyTo?.author, "Child tab · Metrics")
+        XCTAssertEqual(message.replyTo?.sourceSessionID, childID)
+        XCTAssertEqual(message.replyTo?.quote, "L2 uses SQLite")
+
+        let assistant = try JSONDecoder().decode(CantripRemoteMessage.self, from: data([
+            "id": "m-asst", "role": "assistant",
+            "text": "Check @[Build](cantrip-tab:\(parentID)) and ![Shot](/tmp/a.png)\n```swift\nlet x = 1\n```",
+            "thinking": "", "activities": [],
+        ] as [String: Any]))
+        let draft = CantripMessageReplyDraft.from(message: assistant, defaultAuthor: "Cantrip")
+        XCTAssertEqual(draft.messageID, "m-asst")
+        XCTAssertTrue(draft.excerpt.contains("@Build"))
+        XCTAssertTrue(draft.excerpt.contains("[Image: Shot]"))
+        XCTAssertFalse(draft.excerpt.contains("cantrip-tab:"))
+    }
 }

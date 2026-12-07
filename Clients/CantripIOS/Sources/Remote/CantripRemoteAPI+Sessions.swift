@@ -58,6 +58,19 @@ extension CantripRemoteAPI {
         return response.thread
     }
 
+    /// A child tab's full conversation (messages + generated image references) read without
+    /// restoring a closed/merged child tab.
+    func childConversation(parentID: String, childID: String) async throws -> CantripRemoteChildConversation {
+        guard UUID(uuidString: parentID) != nil, UUID(uuidString: childID) != nil else {
+            throw CantripRemoteError.invalidResponse
+        }
+        struct Response: Decodable { let conversation: CantripRemoteChildConversation }
+        let response: Response = try await request(
+            path: "/api/v1/sessions/\(parentID)/children/\(childID)/conversation"
+        )
+        return response.conversation
+    }
+
     /// One step's title, input and output in full.
     func step(_ ref: CantripRemoteStepRef) async throws -> CantripRemoteActivity {
         guard UUID(uuidString: ref.sessionID) != nil, UUID(uuidString: ref.messageID) != nil else {
@@ -155,10 +168,11 @@ extension CantripRemoteAPI {
         _ text: String,
         mode: CantripDeliveryMode,
         sessionID: String,
-        images: [ChatImageAttachment] = []
+        images: [ChatImageAttachment] = [],
+        replyTo: CantripMessageBody.ReplyTo? = nil
     ) async throws
         -> CantripRemoteSession {
-        let body = try await prepareMessage(text, mode: mode, sessionID: sessionID, images: images)
+        let body = try await prepareMessage(text, mode: mode, sessionID: sessionID, images: images, replyTo: replyTo)
         return try await sendMessage(body, sessionID: sessionID)
     }
 
@@ -166,7 +180,7 @@ extension CantripRemoteAPI {
         _ text: String, mode: CantripDeliveryMode, sessionID: String,
         images: [ChatImageAttachment], videoID: String? = nil, fileIDs: [String] = [],
         inputRequestID: UUID? = nil, location: CantripClientLocation? = nil,
-        macContext: CantripMacContext? = nil
+        macContext: CantripMacContext? = nil, replyTo: CantripMessageBody.ReplyTo? = nil
     ) async throws -> Data {
         guard images.count <= ImageAttachmentProcessor.maximumCount else {
             throw ImageAttachmentError.tooMany
@@ -182,6 +196,9 @@ extension CantripRemoteAPI {
             }) == true else {
                 throw CantripRemoteError.http(409, "This question was already answered, cancelled or expired. Your reply was not queued.")
             }
+        }
+        if replyTo != nil, host.supportsMessageReplies != true {
+            throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to reply to specific responses.")
         }
         guard images.isEmpty || host.supportsImageAttachments == true else {
             throw CantripRemoteError.imagesUnsupported
@@ -208,7 +225,7 @@ extension CantripRemoteAPI {
         return try JSONEncoder().encode(CantripMessageBody(text: wireText, mode: mode, images: images,
                                                          videoID: videoID, fileIDs: fileIDs,
                                                          inputRequestID: inputRequestID, location: location,
-                                                         macContext: context))
+                                                         macContext: context, replyTo: replyTo))
     }
 
     /// This client is Cantrip's own app on the Mac it talks to (loopback with the local key).

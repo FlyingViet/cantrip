@@ -7,6 +7,8 @@ enum ChatTranscriptLayout {
 
 struct ChatTranscriptScrollView<Content: View>: View {
     var scrollRequest = 0
+    var scrollToTargetID: UUID? = nil
+    var scrollToTargetNonce = 0
     var prependRevision = 0
     var prependAnchor: UUID?
     var dismissKeyboard: () -> Void = {}
@@ -97,6 +99,16 @@ struct ChatTranscriptScrollView<Content: View>: View {
         }
         .onChange(of: scrollRequest) { _, _ in
             scrollToLatest(proxy)
+        }
+        .onChange(of: scrollToTargetNonce) { _, _ in
+            guard let target = scrollToTargetID else { return }
+            followsBottom = false
+            #if os(macOS)
+            holdsLatest = false
+            #endif
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(target, anchor: .center)
+            }
         }
         #if os(iOS)
         // The bottom anchor leaves a transcript at its top when it starts shorter than the

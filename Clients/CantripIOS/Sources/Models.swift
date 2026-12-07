@@ -166,6 +166,7 @@ struct ChatTurn: Identifiable, Codable, Equatable {
     var placeCard: CantripPlaceCard? = nil
     var weatherCard: CantripWeatherCard? = nil
     var cards: [CantripCard]? = nil
+    var replyTo: CantripRemoteMessageReply? = nil
     /// A Cantrip error that repeats the one before it; offers Start Fresh and Change Model.
     var isRepeatedError: Bool? = nil
     /// A Cantrip failed run's latest error; offers Continue (`CantripContinue`).

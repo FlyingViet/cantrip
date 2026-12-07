@@ -197,7 +197,9 @@ final class ChatViewModel: ObservableObject {
         video: ChatVideoAttachment? = nil,
         files: [ChatFileAttachment] = [],
         sessionID: String? = nil,
-        macContext: CantripMacContext? = nil
+        macContext: CantripMacContext? = nil,
+        replyTo: CantripMessageBody.ReplyTo? = nil,
+        replyPreview: CantripRemoteMessageReply? = nil
     ) async -> Bool {
         guard activeLane.usesCantripRemote,
               !UserDefaults.standard.bool(forKey: "hermes.paused"),
@@ -233,7 +235,8 @@ final class ChatViewModel: ObservableObject {
                 text: text + (video.map { "\n\nVideo: \($0.name)" } ?? "")
                     + files.map { "\n\n📎 \($0.name)" }.joined(),
                 executionLane: activeLane,
-                images: images.map(ChatMessageImage.init)
+                images: images.map(ChatMessageImage.init),
+                replyTo: replyPreview
             ))
             turns.append(
                 ChatTurn(
@@ -253,7 +256,8 @@ final class ChatViewModel: ObservableObject {
             video: video,
             files: files,
             sessionID: targetSessionID,
-            macContext: macContext
+            macContext: macContext,
+            replyTo: replyTo
         )
         sending = false
         if sent {
@@ -295,6 +299,10 @@ final class ChatViewModel: ObservableObject {
     func remoteMessage(for turnID: UUID) -> CantripRemoteMessage? {
         remote.selectedSession?.transcript.first { remoteMessageIDs[$0.id] == turnID }
             .map { CantripHandoffCards.visible($0, reported: reportedHandoffIDs) }
+    }
+
+    func turnID(forRemoteMessageID messageID: String) -> UUID? {
+        remoteMessageIDs[messageID]
     }
 
     var historyPrependAnchor: UUID? {
@@ -353,6 +361,7 @@ final class ChatViewModel: ObservableObject {
                 placeCard: message.placeCard,
                 weatherCard: message.weatherCard,
                 cards: message.cards,
+                replyTo: message.replyTo,
                 isRepeatedError: isError && message.id == session?.repeatedErrorMessageID ? true : nil,
                 isContinuable: isError && session?.continuableMessageIDs?.contains(message.id) == true ? true : nil
             )

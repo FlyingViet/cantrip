@@ -62,6 +62,9 @@ final class ChatSession: ObservableObject {
     /// replies to its `cantrip tab ask` questions and the tabs the message @mentions
     /// (SessionManager.tabContextNotes; the String is the message).
     static var tabContextProvider: ((ChatSession, String) -> String?)?
+    /// Reads an open non-private session's live messages by ID (used when replying to a message
+    /// inside an open child tab). Nil if the session is closed or private.
+    static var openSessionMessagesProvider: ((UUID) -> [ChatMessage]?)?
     @Published var pendingInputs: [InputRequestSnapshot] = [] {
         didSet { remoteMessageRevision = UUID() }
     }
@@ -433,25 +436,26 @@ final class ChatSession: ObservableObject {
         forKey: TabDefaults.deletedMessages(id)
     ) ?? []).compactMap(UUID.init(uuidString:))
 
-    func submit(_ text: String, mode: MessageDeliveryMode = .auto) {
+    func submit(_ text: String, mode: MessageDeliveryMode = .auto, replyTo: MessageReplyReference? = nil) {
         if mode == .auto, let request = chatInputRequest {
             do { try submitInputReply(text, id: request.id) }
             catch { deliveryStatusForInput(error.localizedDescription) }
             return
         }
-        receive(text, mode: mode, includesAmbientContext: true, fromUser: true)
+        receive(text, mode: mode, includesAmbientContext: true, fromUser: true, replyTo: replyTo)
     }
 
     /// A message typed into Cantrip's panel while the background agents run the tabs: it runs like
     /// `submit` (the Mac's ambient context included), with the selected text and screenshots the
     /// app sent along (`RemoteMacContext`).
-    func submitFromMac(_ text: String, mode: MessageDeliveryMode = .auto, context: RemoteMacContext) {
+    func submitFromMac(_ text: String, mode: MessageDeliveryMode = .auto, context: RemoteMacContext,
+                       replyTo: MessageReplyReference? = nil) {
         if let selection = context.selection {
             selectionContext = SelectionContext(text: selection.text, appName: selection.appName)
         }
         ScreenCapture.shared.adopt(context.screenshots)
         Log.write("panel: message from this Mac's panel (selection: \(context.selection == nil ? "no" : "\(context.selection!.text.count) chars"), screenshots: \(context.screenshots.count))")
-        submit(text, mode: mode)
+        submit(text, mode: mode, replyTo: replyTo)
     }
 
     func submitCantripHomeTask(
@@ -542,10 +546,11 @@ final class ChatSession: ObservableObject {
     /// `fromUser`: typed by the user on a paired device (the messages API, voice), not written by
     /// a tab, Home or a model (`tab ask`, handoffs). Only the user's messages may reach Muse.
     func submitRemote(_ text: String, mode: MessageDeliveryMode = .auto, autoForkEligible: Bool = false,
-                      client: RemoteClientMessage? = nil, fromUser: Bool = false) {
+                      client: RemoteClientMessage? = nil, fromUser: Bool = false,
+                      replyTo: MessageReplyReference? = nil) {
         if let client { rememberClientMessage(client, text: text) }
         let before = autoForkEligible ? Set(queued.map(\.id)) : []
-        receive(text, mode: mode, includesAmbientContext: false, fromUser: fromUser)
+        receive(text, mode: mode, includesAmbientContext: false, fromUser: fromUser, replyTo: replyTo)
         guard autoForkEligible, mode == .queue else { return }
         for item in queued where !before.contains(item.id) { noteAutoDelivered(item.id) }
     }
@@ -642,7 +647,8 @@ final class ChatSession: ObservableObject {
         }
     }
 
-    func receive(_ text: String, mode: MessageDeliveryMode, includesAmbientContext: Bool, fromUser: Bool = false) {
+    func receive(_ text: String, mode: MessageDeliveryMode, includesAmbientContext: Bool,
+                 fromUser: Bool = false, replyTo: MessageReplyReference? = nil) {
         if let privateStorageError {
             tabActionError = privateStorageError
             return
@@ -668,12 +674,12 @@ final class ChatSession: ObservableObject {
         deliveryStatus = nil
         let wasBusy = isStreaming || !queued.isEmpty || autoResumePending
         if !pendingInputs.isEmpty, mode != .interrupt {
-            enqueue(prompt, includesAmbientContext: includesAmbientContext)
+            enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: replyTo)
             deliveryStatus = "Queued. Answer the input request above to continue the current task."
             return
         }
         if isLocalPrivate, mode == .auto, isStreaming {
-            enqueue(prompt, includesAmbientContext: false)
+            enqueue(prompt, includesAmbientContext: false, replyTo: replyTo)
             deliveryStatus = "Queued locally. Private Local never uses cloud message routing."
             return
         }
@@ -688,17 +694,18 @@ final class ChatSession: ObservableObject {
            activeBackend.supportsMidTurnInjection, preparationTask == nil {
             injectWhileWaitingOnWatchers(
                 prompt,
-                includesAmbientContext: includesAmbientContext
+                includesAmbientContext: includesAmbientContext,
+                replyTo: replyTo
             )
             return
         }
         guard mode == .auto, isStreaming else {
             submit(prompt, interrupt: mode == .interrupt, inject: mode == .inject,
                    includesAmbientContext: includesAmbientContext,
-                   consumesStagedContext: !wasBusy)
+                   consumesStagedContext: !wasBusy, replyTo: replyTo)
             return
         }
-        let item = enqueue(prompt, includesAmbientContext: includesAmbientContext)
+        let item = enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: replyTo)
         guard currentRunMode == .single, !councilRunning,
               !prompt.hasPrefix("!"), !prompt.hasPrefix("/"), prompt.count <= 6_000 else {
             deliveryStatus = "Queued: commands, councils, and large messages run in order."
@@ -787,10 +794,12 @@ final class ChatSession: ObservableObject {
             case .redirect:
                 self.submit(item.text, interrupt: true, inject: false,
                             includesAmbientContext: item.includesAmbientContext,
-                            consumesStagedContext: false, queuedItem: item)
+                            consumesStagedContext: false, queuedItem: item, replyTo: item.replyTo)
                 self.removeQueued(item)
             case .cancel:
-                self.appendRunMessage(ChatMessage(role: .user, text: item.text), queueItemID: item.id)
+                var cancelledMsg = ChatMessage(role: .user, text: item.text)
+                cancelledMsg.replyTo = item.replyTo
+                self.appendRunMessage(cancelledMsg, queueItemID: item.id)
                 self.removeQueued(item)
                 self.cancel(keepQueue: true)
                 self.deliveryStatus = resolution.explanation
@@ -800,15 +809,17 @@ final class ChatSession: ObservableObject {
 
     func submit(_ text: String, interrupt: Bool, inject: Bool,
                         includesAmbientContext: Bool, consumesStagedContext: Bool = true,
-                        queuedItem: QueuedPrompt? = nil) {
+                        queuedItem: QueuedPrompt? = nil,
+                        replyTo: MessageReplyReference? = nil) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty else { return }
+        let effectiveReply = replyTo ?? queuedItem?.replyTo
         guard isStreaming else {
             // Messages wait behind an interrupted run that is about to continue, unless redirected,
             // and behind a child tab's merge into this checkout (a few seconds).
             // A paused queue stays put: a new message runs now instead of waiting behind it.
             if (!queued.isEmpty && !queuePaused) || (autoResumePending && !interrupt) || childMergeHold {
-                enqueue(prompt, includesAmbientContext: includesAmbientContext)
+                enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
                 if autoResumePending {
                     deliveryStatus = "Queued: Cantrip finishes the interrupted task first."
                 } else if childMergeHold {
@@ -819,17 +830,17 @@ final class ChatSession: ObservableObject {
             }
             councilMode
                 ? sendCouncil(prompt, includesAmbientContext: includesAmbientContext,
-                              consumesStagedContext: consumesStagedContext)
+                              consumesStagedContext: consumesStagedContext, replyTo: effectiveReply)
                 : send(prompt, includesAmbientContext: includesAmbientContext,
-                       consumesStagedContext: consumesStagedContext)
+                       consumesStagedContext: consumesStagedContext, replyTo: effectiveReply)
             return
         }
         if councilRunning, inject, !interrupt {
-            enqueue(prompt, includesAmbientContext: includesAmbientContext)
+            enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
             return
         }
         if inject, !interrupt {
-            let item = enqueue(prompt, includesAmbientContext: includesAmbientContext)
+            let item = enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
             guard preparationTask == nil else {
                 deliveryStatus = "Queued: context preparation is still running."
                 return
@@ -849,9 +860,11 @@ final class ChatSession: ObservableObject {
             finishStream(dequeue: false, notify: false, waitForJournal: false)
             councilMode
                 ? sendCouncil(prompt, includesAmbientContext: includesAmbientContext,
-                              consumesStagedContext: consumesStagedContext, queuedItem: queuedItem)
+                              consumesStagedContext: consumesStagedContext, queuedItem: queuedItem,
+                              replyTo: effectiveReply)
                 : send(prompt, includesAmbientContext: includesAmbientContext,
-                       consumesStagedContext: consumesStagedContext, queuedItem: queuedItem)
+                       consumesStagedContext: consumesStagedContext, queuedItem: queuedItem,
+                       replyTo: effectiveReply)
             return
         }
         if interrupt {
@@ -879,14 +892,16 @@ final class ChatSession: ObservableObject {
             finishStream(dequeue: false, notify: false, waitForJournal: false)
             if councilMode {
                 sendCouncil(prompt, includesAmbientContext: includesAmbientContext,
-                            consumesStagedContext: consumesStagedContext, queuedItem: queuedItem)
+                            consumesStagedContext: consumesStagedContext, queuedItem: queuedItem,
+                            replyTo: effectiveReply)
             } else {
                 send(prompt, interrupted: true, preamble: interruptContext,
                      includesAmbientContext: includesAmbientContext,
-                     consumesStagedContext: consumesStagedContext, queuedItem: queuedItem)
+                     consumesStagedContext: consumesStagedContext, queuedItem: queuedItem,
+                     replyTo: effectiveReply)
             }
         } else {
-            enqueue(prompt, includesAmbientContext: includesAmbientContext)
+            enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
         }
     }
 
@@ -985,7 +1000,9 @@ final class ChatSession: ObservableObject {
                 // boundary. Recovery keeps the context, but cannot blindly send it twice.
                 queueIndex = self.queued.firstIndex(where: { $0.id == item.id }) ?? 0
                 claimed = true
-                claimedMessages = [self.appendRunMessage(ChatMessage(role: .user, text: item.text), queueItemID: item.id),
+                var userMsg = ChatMessage(role: .user, text: item.text)
+                userMsg.replyTo = item.replyTo
+                claimedMessages = [self.appendRunMessage(userMsg, queueItemID: item.id),
                                    self.appendRunMessage(ChatMessage(role: .assistant, text: ""))]
                 self.removeQueued(item)
                 self.recordInjection(item, status: "submitting")
@@ -1000,7 +1017,8 @@ final class ChatSession: ObservableObject {
                 // The root takes the message now, so new messages no longer bypass the queue.
                 if sendNow || atPause { self.isWaitingOnBackgroundWatchers = false }
                 if atPause { self.pauseDeliveryAwaitingResume = true }
-                let delivered = self.withClientContext(item.text)
+                let deliveredBase = self.withClientContext(item.text)
+                let delivered = item.replyTo.map { self.replyContextNote(for: $0) + "\n\n" + deliveredBase } ?? deliveredBase
                 let text = parallel ? MessageRoutingPolicy.parallelDelivery(delivered)
                     : waitNotice && !sendNow ? Self.waitNoticePreface + "\n\n" + delivered
                     : atPause ? Self.pauseDeliveryPreface + "\n\n" + delivered : delivered
@@ -1120,16 +1138,20 @@ final class ChatSession: ObservableObject {
 
     func injectWhileWaitingOnWatchers(
         _ prompt: String,
-        includesAmbientContext: Bool
+        includesAmbientContext: Bool,
+        replyTo: MessageReplyReference? = nil
     ) {
         let item = QueuedPrompt(
             text: prompt,
-            includesAmbientContext: includesAmbientContext
+            includesAmbientContext: includesAmbientContext,
+            replyTo: replyTo
         )
         let generation = streamGeneration
         let privacy = isPrivate
         let predecessor = injectionTask
-        appendRunMessage(ChatMessage(role: .user, text: prompt))
+        var userMsg = ChatMessage(role: .user, text: prompt)
+        userMsg.replyTo = replyTo
+        appendRunMessage(userMsg)
         let assistantID = appendRunMessage(ChatMessage(role: .assistant, text: ""))
         pendingInjections.insert(item.id)
         isWaitingOnBackgroundWatchers = false
@@ -1160,8 +1182,10 @@ final class ChatSession: ObservableObject {
                     return
                 }
                 dispatched = true
+                let baseText = self.withClientContext(item.text)
+                let injectedText = item.replyTo.map { self.replyContextNote(for: $0) + "\n\n" + baseText } ?? baseText
                 let result = await withCheckedContinuation { continuation in
-                    self.activeBackend.injectMidTurn(self.withClientContext(item.text)) { result in
+                    self.activeBackend.injectMidTurn(injectedText) { result in
                         continuation.resume(returning: result)
                     }
                 }
@@ -1238,7 +1262,8 @@ final class ChatSession: ObservableObject {
                       consumesStagedContext: Bool = true,
                       queuedItem: QueuedPrompt? = nil,
                       combinedItems: [QueuedPrompt] = [],
-                      continuing: (runID: UUID, prompt: String)? = nil) {
+                      continuing: (runID: UUID, prompt: String)? = nil,
+                      replyTo: MessageReplyReference? = nil) {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty, !isStreaming else { return }
         if !isLocalPrivate, prompt == "/login github" {
@@ -1416,13 +1441,21 @@ final class ChatSession: ObservableObject {
         let previousTurns = automatedRun == nil ? completedConversationTurns() : []
         if automaticTitle == "New chat" { automaticTitle = String(TabMentions.plain(prompt).prefix(34)) }
         // A combined turn shows each queued message as the user wrote it, in one run.
-        var shownTexts = [displayText ?? prompt]
+        var shownEntries: [(text: String, replyTo: MessageReplyReference?)] = [
+            (displayText ?? prompt, replyTo ?? queuedItem?.replyTo),
+        ]
         if let queuedItem, !combinedItems.isEmpty {
-            shownTexts = ([queuedItem] + combinedItems).map(\.text)
+            shownEntries = ([queuedItem] + combinedItems).map { ($0.text, $0.replyTo) }
         }
-        for shown in shownTexts {
-            var message = ChatMessage(role: .user, text: shown)
+        let replyNotes = shownEntries.compactMap(\.replyTo).map { replyContextNote(for: $0) }
+        if !replyNotes.isEmpty {
+            let joined = replyNotes.joined(separator: "\n\n")
+            preamble = (preamble.map { $0 + "\n\n" } ?? "") + joined
+        }
+        for entry in shownEntries {
+            var message = ChatMessage(role: .user, text: entry.text)
             message.continuesRunID = continuing?.runID
+            message.replyTo = entry.replyTo
             promptUsageMessageID = appendRunMessage(message)
         }
         appendRunMessage(ChatMessage(role: .assistant, text: ""))

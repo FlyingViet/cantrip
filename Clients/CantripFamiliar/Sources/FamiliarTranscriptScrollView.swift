@@ -156,6 +156,8 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
     var scrollRequest = 0
     /// Increment when Chat becomes visible again (tab switch, Space close) to settle at bottom ONLY if following.
     var settleIfFollowingRequest = 0
+    var scrollToMessageID: String? = nil
+    var scrollToMessageNonce = 0
     var prependRevision = 0
     var hasPrependAnchor = false
     var maxContentWidth: CGFloat? = nil
@@ -274,6 +276,13 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
         }
         .onChange(of: scrollRequest) { _, _ in
             scrollToLatest(proxy)
+        }
+        .onChange(of: scrollToMessageNonce) { _, _ in
+            guard let target = scrollToMessageID else { return }
+            followsBottom = false
+            withAnimation(.easeOut(duration: 0.2)) {
+                proxy.scrollTo(target, anchor: .center)
+            }
         }
         .onChange(of: settleIfFollowingRequest) { _, _ in
             if canFollow {

@@ -18,6 +18,9 @@ struct LauncherView: View {
     @StateObject var speech = SpeechRecognizer()
     @State var query = ""
     @State var tabDrafts: [UUID: String] = [:]
+    /// Per-tab quote-reply target waiting to be sent with the next prompt.
+    @State var replyTargets: [UUID: MessageReplyReference] = [:]
+    @State var scrollToMessageID: UUID? = nil
     @State var suppressVoiceSubmission = false
     @State var deliveryMode: MessageDeliveryMode = .auto
     @State var showSettings = false
@@ -449,6 +452,9 @@ struct LauncherView: View {
             }
             if let selection = session.selectionContext {
                 selectionChip(selection)
+            }
+            if let replyTarget = replyTargets[session.id] {
+                replyChip(replyTarget)
             }
             if !session.queued.isEmpty || session.isStreaming || session.deliveryStatus != nil {
                 queueView
