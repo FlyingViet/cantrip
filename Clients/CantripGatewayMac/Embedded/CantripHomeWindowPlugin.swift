@@ -224,10 +224,15 @@ final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
             .preferredColorScheme(.dark)
         let hosting = NSHostingController(rootView: EmbeddedSheetGate(surfaces: surfaces, isPanel: false, content: root))
         hosting.sceneBridgingOptions = [.toolbars, .title]
-        let window = NSWindow(contentViewController: hosting)
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1180, height: 820),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = hosting
         window.title = "Cantrip Home"
         window.appearance = NSAppearance(named: .darkAqua)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
@@ -237,6 +242,7 @@ final class EmbeddedHomeWindowController: NSObject, NSWindowDelegate {
         window.delegate = self
         window.setFrameAutosaveName("CantripHomeWindow")
         if !window.setFrameUsingName("CantripHomeWindow") { window.center() }
+        MacHomeWindowChrome.ensureTitlebarAboveContentView(in: window)
         self.window = window
     }
 

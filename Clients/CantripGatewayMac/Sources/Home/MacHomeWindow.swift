@@ -792,8 +792,8 @@ extension View {
 
 /// Synchronizes the hosting `NSWindow`'s titlebar chrome so the detail top bar blends seamlessly
 /// with the chat canvas (no contrasting gray slab in Dark or Light appearance) while keeping
-/// native unified traffic lights, window drag, and `NavigationStack` back support.
-private struct MacHomeWindowChrome: NSViewRepresentable {
+/// native unified traffic lights, window drag, toolbar buttons, and `NavigationStack` back support.
+struct MacHomeWindowChrome: NSViewRepresentable {
     let windowTitle: String
     let isDark: Bool
     let canvasColor: NSColor
@@ -834,6 +834,24 @@ private struct MacHomeWindowChrome: NSViewRepresentable {
         if let rootVC = window.contentViewController {
             clearSplitTitlebarSeparators(in: rootVC)
         }
+        ensureTitlebarAboveContentView(in: window)
+    }
+
+    /// AppKit can leave `contentView` ordered above `NSTitlebarContainerView` inside `NSThemeFrame`
+    /// when attaching an `NSHostingController` with bridged toolbars to a `.fullSizeContentView`
+    /// window, causing the full-bleed canvas background to cover and intercept clicks for the
+    /// traffic lights, inline title, and top-right toolbar actions. Keep the titlebar above content.
+    @MainActor
+    static func ensureTitlebarAboveContentView(in window: NSWindow) {
+        guard let contentView = window.contentView,
+              let frameView = contentView.superview else { return }
+        let subviews = frameView.subviews
+        guard let contentIndex = subviews.firstIndex(of: contentView),
+              let titlebarIndex = subviews.firstIndex(where: {
+                  NSStringFromClass(type(of: $0)).contains("TitlebarContainer")
+              }),
+              titlebarIndex < contentIndex else { return }
+        frameView.addSubview(subviews[titlebarIndex], positioned: .above, relativeTo: contentView)
     }
 
     @MainActor
@@ -850,11 +868,36 @@ private struct MacHomeWindowChrome: NSViewRepresentable {
 
     final class ChromeObserverView: NSView {
         var apply: ((NSWindow) -> Void)?
+        private var windowObservers: [NSObjectProtocol] = []
+
+        deinit {
+            for token in windowObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+        }
+
+        override func viewWillMove(toWindow newWindow: NSWindow?) {
+            super.viewWillMove(toWindow: newWindow)
+            for token in windowObservers {
+                NotificationCenter.default.removeObserver(token)
+            }
+            windowObservers.removeAll()
+        }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
             guard let window else { return }
             apply?(window)
+            let center = NotificationCenter.default
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didExitFullScreenNotification] {
+                let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self, weak window] _ in
+                    MainActor.assumeIsolated {
+                        guard let self, let window else { return }
+                        self.apply?(window)
+                    }
+                }
+                windowObservers.append(token)
+            }
             // Re-apply on the next turn after NavigationSplitView finishes building its NSSplitViewController.
             DispatchQueue.main.async { [weak self, weak window] in
                 guard let self, let window else { return }

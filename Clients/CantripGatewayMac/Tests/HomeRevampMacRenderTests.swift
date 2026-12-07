@@ -325,6 +325,9 @@ final class HomeRevampMacRenderTests: XCTestCase {
             window.appearance = NSAppearance(named: appearanceName)
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
             window.toolbarStyle = .unified
+            window.titlebarAppearsTransparent = true
+            window.titlebarSeparatorStyle = .none
+            window.backgroundColor = NSColor(CantripHomeTheme.canvasSurface(for: scheme))
             window.setContentSize(NSSize(width: 1440, height: 860))
             window.isReleasedWhenClosed = false
             window.makeKeyAndOrderFront(nil)
@@ -341,24 +344,46 @@ final class HomeRevampMacRenderTests: XCTestCase {
             XCTAssertEqual(window.titlebarSeparatorStyle, .none, "\(label): titlebar separator must be .none")
             XCTAssertNotEqual(window.toolbar?.showsBaselineSeparator, true, "\(label): toolbar baseline separator must be off")
 
-            // Verify vertical alignment of inline title & right-side controls against traffic lights.
+            // Verify NSTitlebarContainerView sits strictly above contentView in NSThemeFrame so the
+            // full-bleed canvas never occludes or steals clicks from the top bar controls.
+            let contentView = try XCTUnwrap(window.contentView)
+            let frameView = try XCTUnwrap(contentView.superview)
+            let contentIndex = try XCTUnwrap(frameView.subviews.firstIndex(of: contentView))
+            let titlebarIndex = try XCTUnwrap(frameView.subviews.firstIndex(where: {
+                NSStringFromClass(type(of: $0)).contains("TitlebarContainer")
+            }))
+            XCTAssertGreaterThan(titlebarIndex, contentIndex,
+                                 "\(label): NSTitlebarContainerView must sit above contentView in NSThemeFrame")
+            let titlebarView = frameView.subviews[titlebarIndex]
+
+            // Verify vertical alignment, right-edge placement, and hit-testing of inline title & right-side controls.
             let closeBtn = try XCTUnwrap(window.standardWindowButton(.closeButton))
             let closeRect = closeBtn.convert(closeBtn.bounds, to: nil)
-            let visibleItems = (window.toolbar?.items ?? []).compactMap { item -> CGRect? in
+            let visibleItems = (window.toolbar?.items ?? []).compactMap { item -> (NSView, CGRect)? in
                 guard let v = item.view, v.bounds.width > 10, v.bounds.height > 10 else { return nil }
-                return v.convert(v.bounds, to: nil)
-            }.sorted { $0.minX < $1.minX }
+                return (v, v.convert(v.bounds, to: nil))
+            }.sorted { $0.1.minX < $1.1.minX }
             XCTAssertGreaterThanOrEqual(visibleItems.count, 2, "\(label): expected inline title + right-side action group")
-            if let titleRect = visibleItems.first, let actionsRect = visibleItems.last {
+            if let (_, titleRect) = visibleItems.first, let (actionsView, actionsRect) = visibleItems.last {
                 XCTAssertEqual(titleRect.midY, closeRect.midY, accuracy: 2.5,
                                "\(label): inline title must align vertically with traffic lights")
                 XCTAssertEqual(actionsRect.midY, closeRect.midY, accuracy: 2.5,
                                "\(label): right-side toolbar buttons must align vertically with traffic lights")
                 XCTAssertGreaterThanOrEqual(actionsRect.maxX, window.frame.width - 40,
                                             "\(label): right-side toolbar buttons must sit flush-right (got maxX=\(actionsRect.maxX))")
+                // Hit-test across the trailing action group (Background, Inspector, Terminal, More)
+                // to confirm clicks reach the toolbar item instead of being swallowed by contentView.
+                for fraction in [0.18, 0.52, 0.78, 0.93] as [CGFloat] {
+                    let pt = NSPoint(x: actionsRect.minX + actionsRect.width * fraction, y: actionsRect.midY)
+                    let hit = try XCTUnwrap(frameView.hitTest(pt), "\(label): hitTest returned nil at \(pt)")
+                    XCTAssertTrue(hit.isDescendant(of: titlebarView),
+                                  "\(label): click at \(pt) hit \(type(of: hit)) outside NSTitlebarContainerView")
+                    XCTAssertTrue(hit.isDescendant(of: actionsView),
+                                  "\(label): click at \(pt) hit \(type(of: hit)) instead of trailing toolbar actions")
+                }
             }
 
-            let rep = try captureBitmap(window, preferWindowServer: outDir != nil)
+            let rep = try captureBitmap(window, preferWindowServer: true)
             if let outDir {
                 try XCTUnwrap(rep.representation(using: .png, properties: [:]))
                     .write(to: outDir.appendingPathComponent("macos-topbar-\(label).png"))
@@ -380,12 +405,67 @@ final class HomeRevampMacRenderTests: XCTestCase {
                 "\(label): detail top bar (\(topBarColor)) must blend seamlessly with chat canvas (\(canvasColor)), delta=\(maxDelta)"
             )
 
-            if label == "dark", let outDir {
+            // Prove the trailing buttons actually rendered visible pixels above the canvas (not occluded).
+            if let (_, actionsRect) = visibleItems.last {
+                let xStart = max(0, Int(actionsRect.minX * scaleX))
+                let xEnd = min(rep.pixelsWide - 1, Int(actionsRect.maxX * scaleX))
+                let yTop = max(0, Int((window.frame.height - actionsRect.maxY) * scaleY))
+                let yBottom = min(rep.pixelsHigh - 1, Int((window.frame.height - actionsRect.minY) * scaleY))
+                var contrastingPixels = 0
+                for py in stride(from: yTop, to: yBottom, by: 2) {
+                    for px in stride(from: xStart, to: xEnd, by: 2) {
+                        if let c = rep.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) {
+                            let d = max(
+                                abs(c.redComponent - canvasColor.redComponent),
+                                abs(c.greenComponent - canvasColor.greenComponent),
+                                abs(c.blueComponent - canvasColor.blueComponent)
+                            )
+                            if d > 0.12 { contrastingPixels += 1 }
+                        }
+                    }
+                }
+                XCTAssertGreaterThan(contrastingPixels, 40,
+                                     "\(label): right-side toolbar buttons must render visible pixels (found \(contrastingPixels))")
+            }
+
+            // Exercise live section/tab switching and verify trailing controls remain above contentView.
+            if label == "dark" {
+                for section in [CantripHomeSection.tasks, .spaces, .artifacts, .chat] {
+                    navigation.showHome(section)
+                    try await Task.sleep(for: .milliseconds(150))
+                    let ci = try XCTUnwrap(frameView.subviews.firstIndex(of: contentView))
+                    let ti = try XCTUnwrap(frameView.subviews.firstIndex(where: {
+                        NSStringFromClass(type(of: $0)).contains("TitlebarContainer")
+                    }))
+                    XCTAssertGreaterThan(ti, ci, "section \(section.rawValue): titlebar must stay above contentView")
+                }
+
+                // Switch to a project tab (tabToolbar) and verify controls remain hit-testable.
+                navigation.openTab(cantripTabID)
+                try await Task.sleep(for: .milliseconds(250))
+                let tabItems = (window.toolbar?.items ?? []).compactMap { item -> (NSView, CGRect)? in
+                    guard let v = item.view, v.bounds.width > 10, v.bounds.height > 10 else { return nil }
+                    return (v, v.convert(v.bounds, to: nil))
+                }.sorted { $0.1.minX < $1.1.minX }
+                if let (tabActions, tabRect) = tabItems.last {
+                    let pt = NSPoint(x: tabRect.midX, y: tabRect.midY)
+                    let hit = try XCTUnwrap(frameView.hitTest(pt))
+                    XCTAssertTrue(hit.isDescendant(of: tabActions), "tab view: trailing toolbar must remain hit-testable")
+                }
+                if let outDir {
+                    try captureWindow(window, to: outDir.appendingPathComponent("macos-topbar-dark-tab.png"),
+                                      preferWindowServer: true)
+                }
+
+                // Return to Home chat, toggle Inspector open, and capture full-width inspector screenshot.
+                navigation.showHome(.chat)
                 navigation.inspectorSegment = .live
                 navigation.showingInspector = true
-                try await Task.sleep(for: .milliseconds(500))
-                try captureWindow(window, to: outDir.appendingPathComponent("macos-topbar-dark-inspector.png"),
-                                  preferWindowServer: true)
+                try await Task.sleep(for: .milliseconds(450))
+                if let outDir {
+                    try captureWindow(window, to: outDir.appendingPathComponent("macos-topbar-dark-inspector.png"),
+                                      preferWindowServer: true)
+                }
             }
         }
     }
