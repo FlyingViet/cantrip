@@ -249,10 +249,6 @@
       "asyncAfter": 0,
       "taskSleep": 1
     },
-    "Sources/Cantrip/ChatSession.swift": {
-      "asyncAfter": 6,
-      "taskSleep": 4
-    },
     "Sources/Cantrip/ChildTabCoordinator.swift": {
       "asyncAfter": 0,
       "taskSleep": 3
@@ -285,7 +281,7 @@
       "asyncAfter": 1,
       "taskSleep": 0
     },
-    "Sources/Cantrip/LauncherView.swift": {
+    "Sources/Cantrip/Launcher/LauncherPluginsAndTypeahead.swift": {
       "asyncAfter": 1,
       "taskSleep": 0
     },
@@ -400,6 +396,22 @@
     "Sources/Cantrip/RemoteRouteClient.swift": {
       "asyncAfter": 2,
       "taskSleep": 0
+    },
+    "Sources/Cantrip/Session/ChatSessionPersistence.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/Session/ChatSessionPrivacyAndContext.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/Session/ChatSessionQueueAndChildTabs.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/Session/ChatSessionRecoveryAndActions.swift": {
+      "asyncAfter": 5,
+      "taskSleep": 1
     },
     "Sources/Cantrip/Settings.swift": {
       "asyncAfter": 1,

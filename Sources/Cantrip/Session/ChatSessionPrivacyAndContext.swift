@@ -1,0 +1,458 @@
+import Foundation
+import SwiftUI
+import Combine
+
+@MainActor
+extension ChatSession {
+    // MARK: Privacy Gate
+
+    /// The key Home/Familiar chat's "stays local" state is kept under; Start Fresh clears it.
+    static let privacyHomeConversationKey = "home-chat"
+    static let privacyFamiliarConversationKey = "familiar-chat"
+
+    var privacyConversationKey: String {
+        isFamiliar ? Self.privacyFamiliarConversationKey : Self.privacyHomeConversationKey
+    }
+
+    func privacyGateRequest(kind: PrivacyGateRequest.Kind, prompt: String, prepared: String,
+                                    previousTurns: [ConversationTurn], backendKind: BackendKind) -> PrivacyGateRequest {
+        let taskID = kind == .homeTask ? cantripHomeTask?.id : nil
+        let turns = previousTurns.suffix(3)
+        let earlier = turns.map { $0.user + "\n" + $0.assistant }.joined(separator: "\n\n")
+        let configured = CantripHomeTaskTools.configuredServers()
+        let servers = kind == .homeTask ? configured.filter { !CantripHomeTaskTools.disabledServers(configured: configured).contains($0) }
+            : configured
+        return PrivacyGateRequest(
+            kind: kind, taskID: taskID,
+            taskTitle: taskID.flatMap { id in CantripHomeStore.shared.tasks.first { $0.id == id }?.title },
+            conversationKey: taskID.map { "task:\($0.uuidString)" } ?? privacyConversationKey,
+            request: prompt, earlier: earlier, message: prepared, workdir: workdir,
+            backend: backendKind.rawValue, mcpServers: servers,
+            classifierEarlier: PrivacyGate.classifierConversation(Array(turns)))
+    }
+
+    /// Records what the gate would do, beside a run that has already been sent unchanged.
+    func observePrivacy(_ gate: PrivacyGateRequest, settings: PrivacyGateSettings, messageID: UUID?) {
+        let started = Date()
+        let session = WeakSessionBox(self)
+        let content = beginContentRouting(gate, settings: settings)
+        Task.detached(priority: .utility) {
+            let decision = await PrivacyGate.shared.decide(gate, settings: settings)
+            let total = Int(Date().timeIntervalSince(started) * 1000)
+            content.map { PrivacyContentRouting.shared.noteGateRoute(run: $0.run, route: decision.route?.rawValue ?? "offline") }
+            PrivacyGate.shared.record(decision, request: gate, settings: settings, applied: false, totalMs: total,
+                                      content: content?.plan)
+            let badge = PrivacyGate.badge(decision, kind: gate.kind, settings: settings, applied: false, totalMs: total)
+            await MainActor.run { session.value?.setPrivacyBadge(badge, on: messageID) }
+        }
+    }
+
+    /// A scheduled task run's content-aware plan (observe only): logged beside the gate's decision,
+    /// and its tool results are judged as they finish (`observeContent`).
+    func beginContentRouting(_ gate: PrivacyGateRequest, settings: PrivacyGateSettings)
+        -> (run: UUID, plan: PrivacyContentRouting.Plan)? {
+        guard gate.kind == .homeTask, let taskID = gate.taskID else { return nil }
+        let endpoint = try? PrivacyClassifierEndpoint.resolve(settings.classifier,
+                                                              privateLocal: PrivacyGate.shared.privateLocal()).get()
+        let plan = PrivacyContentRouting.shared.begin(run: id, taskID: taskID, taskTitle: gate.taskTitle,
+                                                      prompt: gate.request, gateRoute: nil, gate: settings,
+                                                      endpoint: endpoint)
+        return (id, plan)
+    }
+
+    /// A finished tool call of an observed task run.
+    func observeContent(_ activity: ToolActivity) {
+        guard isCantripHomeBackground, cantripHomeTask != nil,
+              activity.state == .succeeded || activity.state == .failed else { return }
+        PrivacyContentRouting.shared.observe(run: id, activityID: activity.id, tool: activity.toolName,
+                                             input: activity.input ?? activity.terminalCommand, output: activity.output)
+    }
+
+    /// Lets a detached task reach the session without holding it.
+    private final class WeakSessionBox: @unchecked Sendable {
+        weak var value: ChatSession?
+        init(_ value: ChatSession) { self.value = value }
+    }
+
+    /// Decides first, then routes: local, cloud (without private tools unless the run's own route
+    /// keeps them), ask, or hold. Never falls back to the cloud when the classifier can't answer.
+    func enforcePrivacy(_ gate: PrivacyGateRequest, settings: PrivacyGateSettings, request: BackendRequest,
+                                backendKind: BackendKind, generation: Int, messageID: UUID?) {
+        let started = Date()
+        statusText = "Checking privacy…"
+        let content = beginContentRouting(gate, settings: settings)
+        Task { [weak self] in
+            let decision = await PrivacyGate.shared.decide(gate, settings: settings, skipsClassifierWhenFixed: true)
+            content.map { PrivacyContentRouting.shared.noteGateRoute(run: $0.run, route: decision.route?.rawValue ?? "offline") }
+            guard let self, self.streamGeneration == generation, self.isStreaming else { return }
+            let total = Int(Date().timeIntervalSince(started) * 1000)
+            PrivacyGate.shared.record(decision, request: gate, settings: settings, applied: true, totalMs: total,
+                                      content: content?.plan)
+            self.setPrivacyBadge(PrivacyGate.badge(decision, kind: gate.kind, settings: settings, applied: true, totalMs: total),
+                                 on: messageID)
+            self.statusText = "Thinking…"
+            self.followPrivacy(PrivacyEnforcement.of(decision, kind: gate.kind, settings: settings), decision: decision,
+                               gate: gate, settings: settings, request: request, backendKind: backendKind,
+                               generation: generation, messageID: messageID)
+        }
+    }
+
+    func followPrivacy(_ enforcement: PrivacyEnforcement, decision: PrivacyDecision, gate: PrivacyGateRequest,
+                               settings: PrivacyGateSettings, request: BackendRequest, backendKind: BackendKind,
+                               generation: Int, messageID: UUID?) {
+        switch enforcement {
+        case .local:
+            applyPrivacyCloudRestriction(nil)
+            do {
+                let backend = try privacyLocalBackend(for: gate.kind)
+                privacyRoutedBackend = backend
+                Log.write("privacy: routed \(gate.kind.rawValue) to the local model")
+                dispatchRun(gate.kind == .homeChat ? homeLocalRequest(request, gate: gate) : request,
+                            backend: backend, generation: generation)
+            } catch {
+                endPrivacyRun("Not sent: the Privacy Gate routed this to your local model, but "
+                              + error.localizedDescription)
+            }
+        case .cloud:
+            applyPrivacyCloudRestriction(nil)
+            dispatchRun(request, backend: backend(for: backendKind), generation: generation)
+        case .cloudRestricted:
+            applyPrivacyCloudRestriction(PrivacyCloudRestriction(settings.cloudRuns))
+            dispatchRun(request, backend: backend(for: backendKind), generation: generation)
+        case .ask:
+            askPrivacyRoute(decision, gate: gate, settings: settings) { [weak self] chosen in
+                guard let self, self.streamGeneration == generation, self.isStreaming else { return }
+                guard let chosen else {
+                    self.endPrivacyRun("Not sent: you chose not to send this to the cloud.")
+                    return
+                }
+                self.followPrivacy(chosen, decision: decision, gate: gate, settings: settings, request: request,
+                                   backendKind: backendKind, generation: generation, messageID: messageID)
+            }
+        case .hold:
+            holdForPrivacyCheck(gate: gate, settings: settings, request: request, backendKind: backendKind,
+                                generation: generation, messageID: messageID)
+        case .cancel:
+            endPrivacyRun("Not sent: the privacy check couldn't run (\(decision.reason)).")
+        }
+    }
+
+    /// Ends this run without a model, with a short reply saying why.
+    func endPrivacyRun(_ text: String) {
+        Log.write("privacy: \(text.prefix(160))")
+        handle(.textDelta(text))
+        handle(.done)
+    }
+
+    /// Enforce mode's local backend: Private Local (no tools) for Home chat, the Local Model backend
+    /// pointed at the same server (with tools) for a scheduled task.
+    func privacyLocalBackend(for kind: PrivacyGateRequest.Kind) throws -> Backend {
+        if let privacyLocalBackendOverride { return privacyLocalBackendOverride }
+        let configuration = try privateLocalConfiguration()
+        do { try configuration.validate() } catch {
+            throw SessionModelSettingsError(400, "Private Local isn't set up: \(error.localizedDescription)")
+        }
+        if kind == .homeChat {
+            // Home chat's local route stays tool-free; read-only tools are the Private Local tab's.
+            var configuration = configuration
+            configuration.tools.enabled = false
+            privateLocalModel.configuration = configuration
+            return privateLocalModel
+        }
+        guard configuration.api == .openAI else {
+            throw SessionModelSettingsError(400, "scheduled tasks need Private Local on an OpenAI-compatible server for tools.")
+        }
+        localModel.baseURLOverride = configuration.baseURL
+        localModel.modelOverride = configuration.model
+        localModel.contextBudgetTokens = configuration.contextWindow - HomeLocalProfile.outputReserveTokens
+        return localModel
+    }
+
+    /// Home chat's data sections this turn (cantripHomeChatTurnContext), and what the Copilot
+    /// conversation already holds of them.
+
+    /// What composeContext added after Home's own data this turn (location, calendar, selection,
+    /// attachments), kept for Home chat's local profile.
+
+    /// Home chat's message for the local model: Home's block rules as a fixed system prompt, then
+    /// only what this message needs, within the local budget (HomeLocalProfile).
+    func homeLocalRequest(_ request: BackendRequest, gate: PrivacyGateRequest) -> BackendRequest {
+        let store = CantripHomeStore.shared
+        let prepared = gate.message
+        let notes = prepared.range(of: gate.request).map {
+            String(prepared[..<$0.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+        } ?? ""
+        let window = (try? privateLocalConfiguration().contextWindow) ?? PrivateLocalConfiguration().contextWindow
+        let profile = HomeLocalProfile.build(HomeLocalProfile.Inputs(
+            request: gate.request, notes: String(notes.prefix(1_500)),
+            taskIndex: store.tasks.prefix(30).map(CantripHomeTaskContext.indexLine),
+            workspaces: CantripHomeTaskContext.mentionedWorkspaces(
+                CantripHomeTaskContext.relevantTasks(for: gate.request, in: store.tasks)),
+            tabs: CantripHomeDelegations.shared.compactTabLines,
+            ambient: homeAmbientContext.trimmingCharacters(in: .whitespacesAndNewlines),
+            memoryCore: HomeLocalProfile.memoryCore(in: prepared),
+            retrieved: PrivacyRules.split(message: prepared).retrieved,
+            turns: request.previousTurns
+        ), budget: HomeLocalProfile.budget(window: window))
+        privateLocalModel.configuration.systemPrompt = profile.system
+        Log.write("privacy: local Home message ~\(profile.estimatedTokens) tokens (\(profile.breakdown))"
+                  + (profile.trimmed.isEmpty ? "" : ", shortened: \(profile.trimmed.joined(separator: ", "))"))
+        return BackendRequest(prompt: profile.message, userMessage: request.userMessage, previousTurns: profile.turns,
+                              replay: profile.replay)
+    }
+
+    /// MCP servers enforce mode added to each backend's exclusions for the current cloud run, so the
+    /// next run can take back exactly those and keep what its own settings excluded.
+    struct PrivacyAddedExclusions {
+        var claude: Set<String> = []
+        var codex: Set<String> = []
+        var copilot: Set<String> = []
+        var copilotHadNoList = false
+        var servers: Set<String> = []
+    }
+
+    /// Cloud runs in enforce mode lose the private MCP servers (never started) and their folders
+    /// (refused per call); nil gives back what the last cloud run took away.
+    func applyPrivacyCloudRestriction(_ restriction: PrivacyCloudRestriction?) {
+        let backends: [AnyObject] = [copilot as AnyObject, copilotRemote as AnyObject, claudeCode, codex, antigravity,
+                                     localModel, privateLocalModel]
+        for backend in backends { PrivacyRunRestrictions.set(restriction, for: backend) }
+        let copilotBackend = copilot as? CopilotBackend
+        let added = privacyAddedExclusions
+        claudeCode.excludedMcpServers.subtract(added.claude)
+        codex.excludedMcpServers.subtract(added.codex)
+        if let copilotBackend, !added.copilot.isEmpty {
+            let remaining = (copilotBackend.disabledMcpServers ?? []).filter { !added.copilot.contains($0) }
+            copilotBackend.disabledMcpServers = remaining.isEmpty && added.copilotHadNoList ? nil : remaining
+        }
+        privacyAddedExclusions = PrivacyAddedExclusions()
+        guard let servers = restriction?.excludedServers, !servers.isEmpty else { return }
+        var next = PrivacyAddedExclusions(servers: servers)
+        next.claude = servers.subtracting(claudeCode.excludedMcpServers)
+        next.codex = servers.subtracting(codex.excludedMcpServers)
+        claudeCode.excludedMcpServers.formUnion(servers)
+        codex.excludedMcpServers.formUnion(servers)
+        if let copilotBackend {
+            let current = copilotBackend.disabledMcpServers
+            next.copilotHadNoList = current == nil
+            next.copilot = servers.subtracting(current ?? [])
+            copilotBackend.disabledMcpServers = Array(Set(current ?? []).union(servers)).sorted()
+        }
+        privacyAddedExclusions = next
+        Log.write("privacy: cloud run without \(servers.sorted().joined(separator: ", "))")
+    }
+
+    /// The MCP servers enforce mode keeps out of this tab's current cloud run (tests read it).
+    var privacyExcludedServers: Set<String> { privacyAddedExclusions.servers }
+
+    /// Asks before cloud: run locally, send to the cloud without private tools, or don't send.
+    func askPrivacyRoute(_ decision: PrivacyDecision, gate: PrivacyGateRequest, settings: PrivacyGateSettings,
+                                 completion: @escaping (PrivacyEnforcement?) -> Void) {
+        let offline = decision.route == nil
+        let local = "Run locally", cloud = "Send to cloud without private tools", stop = "Don't send"
+        let choices = offline ? [cloud, stop] : [local, cloud, stop]
+        let minutes = gate.kind == .homeChat ? settings.approvalTimeoutMinutes.chat : settings.approvalTimeoutMinutes.tasks
+        let detail = (offline
+            ? "The privacy check couldn't reach the classifier, so Cantrip can't tell whether this is private. "
+            : "The Privacy Gate found what may be personal details: ") + decision.reason
+            + ". Nothing has been sent yet. Without an answer in \(minutes) min, it isn't sent."
+        let request = BackendInputRequest(
+            kind: .question, source: "Privacy Gate",
+            title: offline ? "Send without a privacy check?" : "Send this to the cloud?",
+            detail: detail, choices: choices, lifetime: TimeInterval(minutes * 60)
+        ) { answer in
+            DispatchQueue.main.async {
+                guard answer.decision == .submit, let text = answer.text else { completion(nil); return }
+                completion(text == local ? .local : text == cloud ? .cloudRestricted : nil)
+            }
+        }
+        receiveInput(request)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(minutes * 60)) { [weak request] in request?.cancel() }
+    }
+
+    /// A scheduled task whose privacy check can't reach the classifier waits for it (it never goes
+    /// to the cloud unchecked), checking every minute until the task approval timeout.
+    func holdForPrivacyCheck(gate: PrivacyGateRequest, settings: PrivacyGateSettings, request: BackendRequest,
+                                     backendKind: BackendKind, generation: Int, messageID: UUID?) {
+        let deadline = Date().addingTimeInterval(TimeInterval(settings.approvalTimeoutMinutes.tasks * 60))
+        statusText = "Waiting for the privacy check (the classifier is offline)…"
+        Log.write("privacy: holding \(gate.taskTitle ?? "a task") until the classifier answers")
+        Task { [weak self] in
+            while Date() < deadline {
+                try? await Task.sleep(nanoseconds: PrivacyGate.holdRetryNanoseconds)
+                guard let self, self.streamGeneration == generation, self.isStreaming else { return }
+                let decision = await PrivacyGate.shared.decide(gate, settings: settings, skipsClassifierWhenFixed: true)
+                guard self.streamGeneration == generation, self.isStreaming else { return }
+                guard decision.route != nil else { continue }
+                PrivacyGate.shared.record(decision, request: gate, settings: settings, applied: true, totalMs: 0)
+                self.setPrivacyBadge(PrivacyGate.badge(decision, kind: gate.kind, settings: settings, applied: true, totalMs: 0),
+                                     on: messageID)
+                self.statusText = "Thinking…"
+                self.followPrivacy(PrivacyEnforcement.of(decision, kind: gate.kind, settings: settings), decision: decision,
+                                   gate: gate, settings: settings, request: request, backendKind: backendKind,
+                                   generation: generation, messageID: messageID)
+                return
+            }
+            guard let self, self.streamGeneration == generation, self.isStreaming else { return }
+            self.endPrivacyRun("Not sent: the privacy check stayed offline for \(settings.approvalTimeoutMinutes.tasks) min.")
+        }
+    }
+
+    func setPrivacyBadge(_ badge: PrivacyBadge, on messageID: UUID?) {
+        guard let messageID, let index = messages.firstIndex(where: { $0.id == messageID }) else { return }
+        messages[index].privacy = badge
+        if !isStreaming { persistTranscript() }
+    }
+
+    /// With `taskHead`, memory goes between that static head and `prompt`, and retrieved
+    /// snippets go last, so a scheduled-task run's message starts with a shared prefix.
+    func prepareMemory(onto prompt: String, query: String, previous: ConversationTurn? = nil,
+                               backendKind: BackendKind?,
+                               generation: Int, includeMemory: Bool = true, taskHead: String? = nil,
+                               completion: @escaping (String) -> Void) {
+        let memoryEnabled = settings.memoryEnabled && !isLocalPrivate && includeMemory
+        let path = settings.memoryPath
+        let searchIndex = settings.memorySearchIndex
+        let privacy = isPrivate
+        let directory = workdir
+        let configuredBackend = effectiveBackendKind
+        statusText = "Preparing context..."
+        preparationTask = Task { [weak self] in
+            guard let self else { return }
+            do { try await self.flushJournal() }
+            catch {
+                guard self.streamGeneration == generation else { return }
+                self.reportJournalFailure(error)
+                self.finishStream(dequeue: false, notify: false, waitForJournal: false)
+                return
+            }
+            var block = ""
+            var parts = (stable: "", retrieved: "")
+            if memoryEnabled, taskHead != nil {
+                parts = await MemoryStore.contextParts(query: query, path: path, searchIndex: searchIndex,
+                                                       previous: previous)
+            } else if memoryEnabled {
+                block = await MemoryStore.contextBlock(
+                    query: query, path: path, isPrivate: privacy, isLocal: backendKind == .localModel,
+                    searchIndex: searchIndex, previous: previous
+                )
+            }
+            guard !Task.isCancelled, self.streamGeneration == generation,
+                  self.isStreaming else { return }
+            self.preparationTask = nil
+            guard self.isPrivate == privacy, self.workdir == directory,
+                  (self.isLocalPrivate || self.effectiveBackendKind == configuredBackend),
+                  (self.isLocalPrivate || (self.settings.memoryEnabled && includeMemory) == memoryEnabled),
+                  self.settings.memoryPath == path else {
+                self.cancel(keepQueue: true)
+                self.deliveryStatus = "Preparation cancelled because session settings changed. Send again to use the new settings."
+                return
+            }
+            self.statusText = "Thinking…"
+            if let taskHead {
+                completion(taskHead + parts.stable + prompt + parts.retrieved)
+            } else {
+                completion(prompt + block)
+            }
+        }
+    }
+
+    /// Everything Cantrip knows that the model should too: continuity
+    /// digest, location, file RAG, calendar, grabbed selection,
+    /// attachments, screenshots, and the memory-vault protocol. Consumes
+    /// per-turn state (selection, attachments) — call exactly once per
+    /// user turn, and share the result between council members.
+    func composeContext(onto prompt: String, query: String,
+                                isFirstOfConversation: Bool,
+                                backendKind: BackendKind?,
+                                includesAmbientContext: Bool = true,
+                                consumesStagedContext: Bool = true,
+                                includesHomeInstructions: Bool = true,
+                                compactHome: Bool = false) -> String {
+        if isLocalPrivate { return prompt }
+        var backendPrompt = prompt
+        if includesHomeInstructions, isAttendedHomeOrFamiliar || isCantripHomeBackground {
+            // A task run's later turns (a resume) repeat only the shared task protocol.
+            backendPrompt += isCantripHomeBackground && cantripHomeTask != nil
+                ? cantripHomeTaskStaticInstructions
+                : compactHome
+                    ? (isFamiliar ? familiarChatTurnContext(query: query) : cantripHomeChatTurnContext(query: query))
+                    : cantripHomeInstructions
+        }
+        let ambientStart = backendPrompt.utf8.count
+        defer {
+            homeAmbientContext = isAttendedHomeOrFamiliar
+                ? String(decoding: backendPrompt.utf8.dropFirst(ambientStart), as: UTF8.self) : ""
+        }
+        if isFirstOfConversation,
+           let digest = UserDefaults.standard.string(forKey: "lastConversationDigest"),
+           !digest.isEmpty {
+            backendPrompt += "\n\n(Context — summary of my previous conversation, for continuity: \(digest))"
+        }
+        if includesAmbientContext, settings.shareLocation,
+           let location = LocationProvider.shared.contextLine {
+            backendPrompt += "\n\n(Context: my current location is \(location), local time \(Date().formatted(date: .abbreviated, time: .shortened)). Use this if relevant to my request; otherwise ignore it and don't mention it.)"
+        }
+        if includesAmbientContext, settings.fileRAGEnabled,
+           let files = FileRAG.shared.injection() {
+            backendPrompt += "\n\n(FILES — content excerpts from documents on my disk that match this query, found via the Spotlight index:\n\(files)\nUse them if relevant — you may open the full file at its path for more context. If they're unrelated to my request, ignore them and don't mention them.)"
+        }
+        if includesAmbientContext, settings.shareCalendar,
+           let agenda = CalendarProvider.shared.contextLine {
+            backendPrompt += "\n\n(Context — my calendar for the next 48 hours:\n\(agenda.prefix(1500))\nUse this if relevant to my request; otherwise ignore it and don't mention it.)"
+        }
+        if includesAmbientContext, consumesStagedContext {
+            backendPrompt = consumeStagedContext(onto: backendPrompt, backendKind: backendKind)
+        }
+        if includesAmbientContext {
+            SpeechSynth.shared.stop()
+            OverlayController.shared.clear()
+        }
+        if includesAmbientContext, settings.attachScreen, backendKind != .localModel,
+           !ScreenCapture.shared.lastCaptures.isEmpty {
+            let captures = ScreenCapture.shared.lastCaptures
+            let list = captures.map { capture in
+                "display \(capture.index)\(capture.isMain ? " (main)" : "") — \(capture.path)"
+            }.joined(separator: "; ")
+            backendPrompt += """
+
+
+            (Context: screenshots of \(captures.count == 1 ? "my screen" : "ALL my displays"), taken just before I asked this: \(list). View whichever image(s) help answer my request — e.g. questions about what I'm working on or what's on my screen. If I have multiple displays, check the others too before saying something isn't visible.
+
+            IMPORTANT — on-screen tooltips: if you are teaching me where to click or look in the UI visible in that screenshot, you MUST first view the screenshot image, then end your reply with a fenced code block whose language tag is exactly `overlay`, like this:
+
+            ```overlay
+            [{"x":0.42,"y":0.13,"label":"Crossfader"},{"x":0.66,"y":0.31,"label":"LOOP button","display":2}]
+            ```
+
+            x/y are fractions 0–1 of that screenshot's width/height (origin top-left), centered on the exact UI element; "display" is the screenshot's display number (omit for display 1); up to 5 entries; labels under 8 words. My launcher renders this block as numbered tooltips floating directly on my real screen, so refer to them by number (1, 2, …) in your text. NEVER describe tooltips in prose or write "Tooltip:" text — the block is the only way they appear. If the relevant app isn't visible in the screenshot, say so instead of guessing coordinates.)
+            """
+        }
+        return backendPrompt
+    }
+
+    func consumeStagedContext(onto prompt: String, backendKind: BackendKind?, consume: Bool = true) -> String {
+        var result = prompt
+        if let selection = selectionContext {
+            result += "\n\n(Selected text from \(selection.appName), which my request refers to:\n\"\"\"\n\(selection.text.prefix(4000))\n\"\"\")"
+            if consume { selectionContext = nil }
+        }
+        for key in mcpAppContext.keys.sorted() {
+            guard let entry = mcpAppContext[key] else { continue }
+            result += "\n\n(Context from the \(entry.server) app view shown in this chat, which my request may refer to:\n\(entry.text)\n)"
+        }
+        if consume { mcpAppContext.removeAll() }
+        if backendKind != .localModel {
+            let imageExts: Set<String> = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp", "svg"]
+            for path in attachments {
+                let isImage = imageExts.contains((path as NSString).pathExtension.lowercased())
+                result += isImage
+                    ? "\n\n(Attached image: \(path) — view this image file; it is part of my request.)"
+                    : "\n\n(Attached file: \(path) — read/analyze this file; it is part of my request.)"
+            }
+        }
+        if consume { attachments.removeAll() }
+        return result
+    }
+
+}
