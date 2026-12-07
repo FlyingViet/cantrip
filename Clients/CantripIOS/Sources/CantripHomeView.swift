@@ -516,29 +516,29 @@ struct CantripHomeTasksView: View {
         }
         .refreshable { await remote.refreshHomeData() }
         .task { await remote.refreshHomeData() }
-        .onReceive(remote.$homeTasks.removeDuplicates()) { tasks = $0 }
-        .onReceive(remote.$homeViews.removeDuplicates()) { views = $0 }
-        .onReceive(remote.$homeViewsSupported.removeDuplicates()) { viewsSupported = $0 }
-        .onReceive(remote.$homeViewsError.removeDuplicates()) { viewsError = $0 }
-        .onReceive(remote.$homeUpcoming.removeDuplicates()) { upcoming = $0 }
-        .onReceive(remote.$homeUpcomingSupported.removeDuplicates()) { upcomingSupported = $0 }
-        .onReceive(remote.$homeUpcomingError.removeDuplicates()) { upcomingError = $0 }
-        .onReceive(remote.$homeUpcomingChangingID.removeDuplicates()) { upcomingChangingID = $0 }
         .onAppear { remote.setHomeUpcomingShown(true) }
         .onDisappear { remote.setHomeUpcomingShown(false) }
-        .onReceive(remote.$homeBackground.map(Self.waitingRuns).removeDuplicates()) { waitingRuns = $0 }
-        .onReceive(remote.$homeTasksSupportReordering.removeDuplicates()) {
-            supportsReordering = $0
-        }
-        .onReceive(remote.$isMutating.removeDuplicates()) { isMutating = $0 }
-        .onReceive(remote.$homeDataError.removeDuplicates()) { homeDataError = $0 }
-        .onReceive(remote.$isLoadingHomeData.removeDuplicates()) { isLoadingHomeData = $0 }
-        .onReceive(
-            remote.$selectedSession
-                .map { $0?.isCantripHome == true }
-                .removeDuplicates()
-        ) { homeAvailable = $0 }
-        .onReceive(remote.$detailError.removeDuplicates()) { detailError = $0 }
+        .modifier(CantripHomeTasksViewsUpcomingSyncModifier(
+            remote: remote,
+            tasks: $tasks,
+            views: $views,
+            viewsSupported: $viewsSupported,
+            viewsError: $viewsError,
+            upcoming: $upcoming,
+            upcomingSupported: $upcomingSupported,
+            upcomingError: $upcomingError,
+            upcomingChangingID: $upcomingChangingID
+        ))
+        .modifier(CantripHomeTasksStatusSyncModifier(
+            remote: remote,
+            waitingRuns: $waitingRuns,
+            supportsReordering: $supportsReordering,
+            isMutating: $isMutating,
+            homeDataError: $homeDataError,
+            isLoadingHomeData: $isLoadingHomeData,
+            homeAvailable: $homeAvailable,
+            detailError: $detailError
+        ))
         .sheet(item: $editing) { task in
             CantripHomeTaskEditView(remote: remote, task: task, openChat: openChat)
                 #if os(macOS)
@@ -770,6 +770,56 @@ struct CantripHomeTasksView: View {
         default:
             Image(systemName: "clock.fill").foregroundStyle(.blue)
         }
+    }
+}
+
+private struct CantripHomeTasksViewsUpcomingSyncModifier: ViewModifier {
+    let remote: CantripRemoteModel
+    @Binding var tasks: [CantripHomeTask]
+    @Binding var views: [CantripHomeViewSummary]
+    @Binding var viewsSupported: Bool
+    @Binding var viewsError: String?
+    @Binding var upcoming: [CantripHomeUpcomingItem]
+    @Binding var upcomingSupported: Bool
+    @Binding var upcomingError: String?
+    @Binding var upcomingChangingID: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(remote.$homeTasks.removeDuplicates()) { tasks = $0 }
+            .onReceive(remote.$homeViews.removeDuplicates()) { views = $0 }
+            .onReceive(remote.$homeViewsSupported.removeDuplicates()) { viewsSupported = $0 }
+            .onReceive(remote.$homeViewsError.removeDuplicates()) { viewsError = $0 }
+            .onReceive(remote.$homeUpcoming.removeDuplicates()) { upcoming = $0 }
+            .onReceive(remote.$homeUpcomingSupported.removeDuplicates()) { upcomingSupported = $0 }
+            .onReceive(remote.$homeUpcomingError.removeDuplicates()) { upcomingError = $0 }
+            .onReceive(remote.$homeUpcomingChangingID.removeDuplicates()) { upcomingChangingID = $0 }
+    }
+}
+
+private struct CantripHomeTasksStatusSyncModifier: ViewModifier {
+    let remote: CantripRemoteModel
+    @Binding var waitingRuns: [UUID: String]
+    @Binding var supportsReordering: Bool
+    @Binding var isMutating: Bool
+    @Binding var homeDataError: String?
+    @Binding var isLoadingHomeData: Bool
+    @Binding var homeAvailable: Bool
+    @Binding var detailError: String?
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(remote.$homeBackground.map(CantripHomeTasksView.waitingRuns).removeDuplicates()) { waitingRuns = $0 }
+            .onReceive(remote.$homeTasksSupportReordering.removeDuplicates()) { supportsReordering = $0 }
+            .onReceive(remote.$isMutating.removeDuplicates()) { isMutating = $0 }
+            .onReceive(remote.$homeDataError.removeDuplicates()) { homeDataError = $0 }
+            .onReceive(remote.$isLoadingHomeData.removeDuplicates()) { isLoadingHomeData = $0 }
+            .onReceive(
+                remote.$selectedSession
+                    .map { $0?.isCantripHome == true }
+                    .removeDuplicates()
+            ) { homeAvailable = $0 }
+            .onReceive(remote.$detailError.removeDuplicates()) { detailError = $0 }
     }
 }
 
