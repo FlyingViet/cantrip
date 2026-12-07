@@ -171,6 +171,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var prependAnchorState = HistoryPrependAnchor()
     @State private var tracker = FamiliarTranscriptFollowTracker()
+    @State private var layoutState = CantripAdaptiveTranscriptState()
 
     static var endID: String { "familiar.chat.transcript.end" }
 
@@ -182,18 +183,30 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
 
     private func transcript(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            CantripFrozenWidthTranscriptContainer {
-                VStack(spacing: 0) {
-                    // Measure every row in a non-lazy VStack so variable-height UITextView Markdown,
-                    // folding work notes, cards, and Space launchers never drift into blank space.
-                    VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
-                        .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
-                        .frame(maxWidth: .infinity)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.endID)
+            VStack(spacing: 0) {
+                // Measure every row in a non-lazy adaptive stack so variable-height UITextView Markdown,
+                // folding work notes, cards, and Space launchers never drift into blank space, while
+                // side-by-side Duo sidebar slides reflow only the visible rows live at 120Hz.
+                CantripAdaptiveTranscriptStack(
+                    spacing: ChatTranscriptLayout.rowSpacing,
+                    padding: EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16),
+                    maxContentWidth: maxContentWidth,
+                    state: layoutState,
+                    content: content
+                )
+                Color.clear
+                    .frame(height: 1)
+                    .id(Self.endID)
+            }
+        }
+        .onAppear {
+            layoutState.onOffscreenHeightDelta = { delta in
+                guard !followsBottom, !userIsScrolling else { return }
+                let targetY = max(0, layoutState.visibleRect.minY + layoutState.topInset + delta)
+                var instant = Transaction(animation: nil)
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    position.scrollTo(y: targetY)
                 }
             }
         }
@@ -207,6 +220,13 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             FamiliarTranscriptScrollMetrics($0)
         } action: { _, metrics in
             tracker.latestMetrics = metrics
+            layoutState.visibleRect = CGRect(
+                x: 0,
+                y: metrics.contentOffsetY,
+                width: metrics.containerWidth,
+                height: metrics.containerHeight
+            )
+            layoutState.topInset = metrics.topInset
         }
         .onScrollGeometryChange(for: Bool.self) { geometry in
             FamiliarTranscriptScrollMetrics(geometry).isNearBottom()

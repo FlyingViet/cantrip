@@ -22,6 +22,7 @@ struct ChatTranscriptScrollView<Content: View>: View {
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var prependAnchorState = HistoryPrependAnchor()
     @State private var follow = TranscriptFollowTracker()
+    @State private var layoutState = CantripAdaptiveTranscriptState()
     #if os(macOS)
     /// A transcript that just opened (a tab switch) keeps its latest message in view until the
     /// reader scrolls, whatever loads into it meanwhile.
@@ -41,26 +42,47 @@ struct ChatTranscriptScrollView<Content: View>: View {
 
     private func transcript(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            CantripFrozenWidthTranscriptContainer {
-                VStack(spacing: 0) {
-                    // Lazy height estimates drift with long Markdown replies and replaced
-                    // optimistic messages. Measure the transcript before anchoring its end.
-                    #if os(macOS)
-                    // No scroll targets: `position` then tracks the reader's offset, not the row at
-                    // the top, which SwiftUI would scroll back to when the transcript changes. A fast
-                    // scroll reports that row late, so a reply arriving mid-scroll pulled the reader back.
-                    VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                    #else
-                    VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
-                        .scrollTargetLayout()
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding()
-                    #endif
-                    Color.clear.frame(height: 1).id(Self.endID)
+            VStack(spacing: 0) {
+                // Measure every row in a non-lazy adaptive stack so height estimates never drift,
+                // while side-by-side Duo sidebar slides reflow only the visible rows live at 120Hz.
+                #if os(macOS)
+                // No scroll targets: `position` then tracks the reader's offset, not the row at
+                // the top, which SwiftUI would scroll back to when the transcript changes. A fast
+                // scroll reports that row late, so a reply arriving mid-scroll pulled the reader back.
+                CantripAdaptiveTranscriptStack(
+                    spacing: ChatTranscriptLayout.rowSpacing,
+                    padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
+                    state: layoutState,
+                    content: content
+                )
+                #else
+                CantripAdaptiveTranscriptStack(
+                    spacing: ChatTranscriptLayout.rowSpacing,
+                    padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
+                    state: layoutState,
+                    content: content
+                )
+                .scrollTargetLayout()
+                #endif
+                Color.clear.frame(height: 1).id(Self.endID)
+            }
+        }
+        .onAppear {
+            layoutState.onOffscreenHeightDelta = { delta in
+                guard !followsBottom, !userIsScrolling else { return }
+                let targetY = max(0, layoutState.visibleRect.minY + layoutState.topInset + delta)
+                var instant = Transaction(animation: nil)
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    position.scrollTo(y: targetY)
                 }
             }
+        }
+        .onScrollGeometryChange(for: CantripTranscriptViewport.self) {
+            CantripTranscriptViewport(visibleRect: $0.visibleRect, topInset: $0.contentInsets.top)
+        } action: { _, viewport in
+            layoutState.visibleRect = viewport.visibleRect
+            layoutState.topInset = viewport.topInset
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)

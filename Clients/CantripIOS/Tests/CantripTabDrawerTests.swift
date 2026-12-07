@@ -451,15 +451,28 @@ final class CantripTabDrawerTests: XCTestCase {
     }
 
     func testFrozenWidthTranscriptLayoutPreventsPerFrameTextKitRelayoutDuringDrag() throws {
+        // Pure visible-band selection checks (only rows intersecting viewport + buffer reflow live).
+        let origins = (0..<30).map { CGFloat($0) * 120 }
+        let sizes = Array(repeating: CGSize(width: 631, height: 106), count: 30)
+        let bottomIndices = CantripAdaptiveTranscriptState.visibleRowIndices(
+            originsY: origins, sizes: sizes, visibleRect: CGRect(x: 0, y: 2950, width: 663, height: 650)
+        )
+        XCTAssertTrue(bottomIndices.contains(29), "Bottom-most visible row must reflow live")
+        XCTAssertFalse(bottomIndices.contains(0), "Far off-screen row 0 must stay cached during slide")
+        XCTAssertLessThanOrEqual(bottomIndices.count, 10, "Only visible viewport + safety buffer rows should reflow")
+
         let scene = try XCTUnwrap(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         )
-        let motion = CantripDrawerMotion(isOpen: false)
+        // Start with sidebar OPEN (width 288 -> chat width 663 -> inner row width 631) so swiping
+        // closed tests expanding visible text fluidly from 631 -> 775 -> 919 with zero right void.
+        let motion = CantripDrawerMotion(isOpen: true)
+        let widthTracker = RowWidthTracker()
         let paragraphs = (0..<30).map { index in
             "Turn \(index): Long assistant markdown reply describing architecture trade-offs, TextKit 2 measurement caches, CoreAnimation GPU transforms, and unfolded iPhone Duo side-by-side layout smoothness across 120Hz ProMotion frames."
         }
         let controller = UIHostingController(
-            rootView: FrozenTranscriptDragHarness(motion: motion, paragraphs: paragraphs)
+            rootView: FrozenTranscriptDragHarness(motion: motion, paragraphs: paragraphs, tracker: widthTracker)
         )
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
@@ -470,14 +483,34 @@ final class CantripTabDrawerTests: XCTestCase {
             window.rootViewController = nil
         }
         controller.view.layoutIfNeeded()
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
 
-        motion.beginDrag(currentlyOpen: false, signedTranslationX: 12, panelWidth: 288, freezesTranscriptWidth: true)
+        let settledOpenWidth = widthTracker.lastRowWidth
+        XCTAssertGreaterThan(settledOpenWidth, 450, "Settled open-sidebar row width must populate")
+        XCTAssertEqual(widthTracker.firstRowWidth, settledOpenWidth, accuracy: 2)
+
+        motion.beginDrag(currentlyOpen: true, signedTranslationX: -12, panelWidth: 288, freezesTranscriptWidth: true)
         controller.view.layoutIfNeeded()
 
+        // Mid-slide at progress = 0.5 (sidebar retracts 144pt -> chat gains exactly 144pt):
+        // the visible row MUST fluidly expand by +144pt (zero empty void on the right!),
+        // while the off-screen top row stays frozen at `settledOpenWidth`.
+        motion.updateDrag(signedTranslationX: -144, panelWidth: 288)
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        XCTAssertEqual(
+            widthTracker.lastRowWidth, settledOpenWidth + 144, accuracy: 3,
+            "Visible transcript row must fluidly adjust its width mid-slide (got \(widthTracker.lastRowWidth)pt, expected \(settledOpenWidth + 144)pt)"
+        )
+        XCTAssertEqual(
+            widthTracker.firstRowWidth, settledOpenWidth, accuracy: 3,
+            "Off-screen top row must stay frozen at its cached settled width during the slide"
+        )
+
+        // Benchmark 25 continuous drag frames across all 30 TextKit turns.
         let start = CFAbsoluteTimeGetCurrent()
         for step in 1...25 {
-            motion.updateDrag(signedTranslationX: CGFloat(12 + step * 11), panelWidth: 288)
+            motion.updateDrag(signedTranslationX: -CGFloat(12 + step * 11), panelWidth: 288)
             controller.view.layoutIfNeeded()
         }
         let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
@@ -485,17 +518,20 @@ final class CantripTabDrawerTests: XCTestCase {
         XCTAssertLessThanOrEqual(
             scroll.contentSize.width,
             scroll.bounds.width + 1,
-            "Frozen transcript layout must report viewport width so horizontal scrolling never activates"
+            "Adaptive transcript layout must report viewport width so horizontal scrolling never activates"
         )
         XCTAssertLessThan(
             elapsedMs,
             400,
-            "25 side-by-side drag frames over 30 TextKit turns must stay fast when frozen (took \(String(format: "%.1f", elapsedMs)) ms)"
+            "25 side-by-side live-reflow drag frames over 30 TextKit turns must stay fast (took \(String(format: "%.1f", elapsedMs)) ms)"
         )
 
-        motion.reset(toOpen: true)
+        motion.reset(toOpen: false)
         controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
         XCTAssertFalse(motion.widthFreeze.isFrozen)
+        XCTAssertEqual(widthTracker.firstRowWidth, settledOpenWidth + 288, accuracy: 3, "Off-screen row must unlock to full width after settle")
+        XCTAssertEqual(widthTracker.lastRowWidth, settledOpenWidth + 288, accuracy: 3, "Visible row remains at full width with zero snap")
     }
 
     private func scrollView(in view: UIView) -> UIScrollView? {
@@ -593,9 +629,16 @@ private struct IsolatedMotionPanel: View {
     }
 }
 
+@MainActor
+private final class RowWidthTracker {
+    var firstRowWidth: CGFloat = 0
+    var lastRowWidth: CGFloat = 0
+}
+
 private struct FrozenTranscriptDragHarness: View {
     let motion: CantripDrawerMotion
     let paragraphs: [String]
+    let tracker: RowWidthTracker
 
     var body: some View {
         HStack(spacing: 0) {
@@ -605,9 +648,13 @@ private struct FrozenTranscriptDragHarness: View {
                     .modifier(CantripSideBySideRevealModifier(motion: motion, totalWidth: 288))
             }
             ChatTranscriptScrollView {
-                ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, text in
+                ForEach(Array(paragraphs.enumerated()), id: \.offset) { index, text in
                     CantripMarkdownText(markdown: text)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+                            if index == 0 { tracker.firstRowWidth = w }
+                            if index == paragraphs.count - 1 { tracker.lastRowWidth = w }
+                        }
                 }
             }
             .environment(\.cantripTranscriptWidthFreeze, motion.widthFreeze)

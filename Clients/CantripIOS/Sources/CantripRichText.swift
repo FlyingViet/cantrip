@@ -681,11 +681,14 @@ extension CantripRichText {
         guard let proposed = proposal.width else { return cached(-1, &cache) { measure(nil) } }
         if proposed <= 0 { return .zero }
         if !proposed.isFinite { return cached(-1, &cache) { measure(nil) } }
-        return cached(proposed, &cache) { CGSize(width: proposed, height: measure(proposed).height) }
+        let roundedKey = (proposed * 2).rounded() / 2
+        let measured = cached(roundedKey, &cache) { CGSize(width: roundedKey, height: measure(roundedKey).height) }
+        return CGSize(width: proposed, height: measured.height)
     }
 
     private static func cached(_ key: CGFloat, _ cache: inout [CGFloat: CGSize], _ make: () -> CGSize) -> CGSize {
         if let size = cache[key] { return size }
+        if cache.count >= 48 { cache.removeAll(keepingCapacity: true) }
         let size = make()
         cache[key] = size
         return size

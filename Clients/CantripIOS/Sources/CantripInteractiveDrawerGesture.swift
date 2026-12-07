@@ -162,53 +162,278 @@ extension EnvironmentValues {
     @Entry var cantripTranscriptWidthFreeze: CantripTranscriptWidthFreeze? = nil
 }
 
-/// Reference box caching the last unsettled width inside `CantripFrozenWidthTranscriptLayout`
-/// without triggering SwiftUI `@State` mutations during layout.
-final class CantripSettledWidthBox {
-    var width: CGFloat = 0
+struct CantripTranscriptViewport: Equatable {
+    let visibleRect: CGRect
+    let topInset: CGFloat
 }
 
-/// Lays out its child at its last settled width while `isFrozen` is true (pinned to the leading
-/// edge) while reporting the viewport's proposed width to the enclosing `ScrollView` so horizontal
-/// scrolling never activates. Unlocks immediately once the sidebar slide settles.
-struct CantripFrozenWidthTranscriptLayout: Layout {
-    let isFrozen: Bool
-    let widthBox: CantripSettledWidthBox
+/// Holds cached per-row transcript geometry and the current visible viewport band inside
+/// `CantripAdaptiveTranscriptLayout` without triggering SwiftUI `@State` mutations during scroll
+/// or 120Hz layout passes.
+final class CantripAdaptiveTranscriptState {
+    /// Latest ScrollView visible rect in content coordinates (updated via `onScrollGeometryChange`).
+    var visibleRect: CGRect = .zero
+    /// Top content inset of the enclosing ScrollView (for exact scrolled-up offset compensation).
+    var topInset: CGFloat = 0
+    /// Last settled inner content width (while not sliding).
+    var settledWidth: CGFloat = 0
+    /// Last settled size of every row in the transcript (`0..<subviews.count`).
+    var cachedSizes: [CGSize] = []
+    /// Last settled Y origin of every row in content coordinates (including top padding).
+    var cachedOriginsY: [CGFloat] = []
+    /// True while a side-by-side slide is currently active.
+    var wasSliding: Bool = false
+    /// Subset of row indices intersecting the visible viewport (+ vertical safety buffer) that
+    /// reflow live at 120Hz while off-screen rows stay O(1) cached until the slide settles.
+    var liveIndices: Set<Int> = []
+    /// Per-row sizes measured during the active slide for `liveIndices`.
+    var slideSizes: [Int: CGSize] = [:]
+    /// The `contentWidth` at which `slideSizes` were measured.
+    var slideMeasuredWidth: CGFloat = 0
+    /// First live row index (all rows `< liveAnchorIndex` stay frozen off-screen during the slide).
+    var liveAnchorIndex: Int? = nil
+    /// Combined height of rows `< liveAnchorIndex` before the slide began.
+    var frozenAboveHeight: CGFloat = 0
+    /// Called once after a slide finishes if off-screen rows above the viewport changed height.
+    var onOffscreenHeightDelta: ((CGFloat) -> Void)?
+
+    /// Computes which row indices intersect `visibleRect` (expanded by `buffer`) so only visible
+    /// rows run TextKit measurement during a slide.
+    static func visibleRowIndices(
+        originsY: [CGFloat],
+        sizes: [CGSize],
+        visibleRect: CGRect,
+        fallbackTailCount: Int = 8
+    ) -> Set<Int> {
+        let count = min(originsY.count, sizes.count)
+        guard count > 0 else { return [] }
+        guard visibleRect.height > 1 else {
+            let start = max(0, count - fallbackTailCount)
+            return Set(start..<count)
+        }
+        let buffer = max(220, visibleRect.height * 0.45)
+        let bandMinY = visibleRect.minY - buffer
+        let bandMaxY = visibleRect.maxY + buffer
+        var indices = Set<Int>()
+        for i in 0..<count {
+            let rowMinY = originsY[i]
+            let rowMaxY = rowMinY + sizes[i].height
+            if rowMaxY >= bandMinY && rowMinY <= bandMaxY {
+                indices.insert(i)
+            }
+        }
+        if indices.isEmpty {
+            let start = max(0, count - fallbackTailCount)
+            return Set(start..<count)
+        }
+        return indices
+    }
+}
+
+/// Viewport-aware vertical transcript stack:
+/// - While idle (`isSliding == false`), measures every row cleanly like a non-lazy `VStack` and
+///   caches each row's height and Y origin.
+/// - During a side-by-side sidebar slide (`isSliding == true`), reflows ONLY the ~3–8 rows
+///   intersecting the visible viewport live on every drag/spring frame (so visible text, cards, and
+///   bubbles adapt fluidly to the exact live width with zero empty space on the right and zero
+///   post-swipe snap), while keeping off-screen rows O(1) cached until the slide settles.
+struct CantripAdaptiveTranscriptLayout: Layout {
+    let spacing: CGFloat
+    let padding: EdgeInsets
+    let maxContentWidth: CGFloat?
+    let isSliding: Bool
+    let state: CantripAdaptiveTranscriptState
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        guard let child = subviews.first else { return .zero }
-        let proposed = proposal.width
-        if !isFrozen, let proposed, proposed.isFinite, proposed > 0 {
-            widthBox.width = proposed
+        let count = subviews.count
+        let proposedWidth = proposal.width
+        let availableWidth: CGFloat
+        if let proposedWidth, proposedWidth.isFinite, proposedWidth > 0 {
+            availableWidth = proposedWidth
+        } else if state.settledWidth > 0 {
+            availableWidth = state.settledWidth + padding.leading + padding.trailing
+        } else {
+            availableWidth = 0
         }
-        let effectiveWidth: CGFloat? = (isFrozen && widthBox.width > 0) ? widthBox.width : proposed
-        let childSize = child.sizeThatFits(ProposedViewSize(width: effectiveWidth, height: nil))
-        let reportedWidth = proposed ?? childSize.width
-        return CGSize(width: reportedWidth, height: childSize.height)
+        let rawContentWidth = max(0, availableWidth - padding.leading - padding.trailing)
+        let contentWidth = maxContentWidth.map { min(rawContentWidth, $0) } ?? rawContentWidth
+
+        guard count > 0 else {
+            if !isSliding {
+                state.settledWidth = contentWidth
+                state.cachedSizes = []
+                state.cachedOriginsY = []
+                state.wasSliding = false
+                state.liveIndices.removeAll()
+                state.slideSizes.removeAll()
+            }
+            return CGSize(width: availableWidth, height: padding.top + padding.bottom)
+        }
+
+        let canUsePartialReflow = isSliding
+            && state.settledWidth > 0
+            && state.cachedSizes.count == count
+            && state.cachedOriginsY.count == count
+
+        if canUsePartialReflow {
+            if !state.wasSliding {
+                state.wasSliding = true
+                let live = CantripAdaptiveTranscriptState.visibleRowIndices(
+                    originsY: state.cachedOriginsY,
+                    sizes: state.cachedSizes,
+                    visibleRect: state.visibleRect
+                )
+                state.liveIndices = live
+                state.slideSizes.removeAll(keepingCapacity: true)
+                let anchor = live.min()
+                state.liveAnchorIndex = anchor
+                if let anchor, anchor > 0 {
+                    state.frozenAboveHeight = (0..<anchor).reduce(0) { $0 + state.cachedSizes[$1].height }
+                } else {
+                    state.frozenAboveHeight = 0
+                }
+            }
+
+            var totalHeight = padding.top + padding.bottom
+            state.slideMeasuredWidth = contentWidth
+            for i in 0..<count {
+                if state.liveIndices.contains(i) {
+                    let measured = subviews[i].sizeThatFits(
+                        ProposedViewSize(width: contentWidth, height: nil)
+                    )
+                    let rowSize = CGSize(width: contentWidth, height: measured.height)
+                    state.slideSizes[i] = rowSize
+                    totalHeight += rowSize.height
+                } else {
+                    totalHeight += state.cachedSizes[i].height
+                }
+                if i + 1 < count { totalHeight += spacing }
+            }
+            return CGSize(width: availableWidth, height: totalHeight)
+        }
+
+        // Settled full pass (normal rendering, or the single unlock pass right after a slide ends).
+        let justFinishedSlide = state.wasSliding && !isSliding
+        let previousAnchor = justFinishedSlide ? state.liveAnchorIndex : nil
+        let previousAboveHeight = justFinishedSlide ? state.frozenAboveHeight : 0
+
+        var sizes = Array(repeating: CGSize.zero, count: count)
+        var originsY = Array(repeating: CGFloat.zero, count: count)
+        var y = padding.top
+        for i in 0..<count {
+            let measured = subviews[i].sizeThatFits(
+                ProposedViewSize(width: contentWidth, height: nil)
+            )
+            let rowSize = CGSize(width: contentWidth, height: measured.height)
+            sizes[i] = rowSize
+            originsY[i] = y
+            y += rowSize.height
+            if i + 1 < count { y += spacing }
+        }
+
+        state.settledWidth = contentWidth
+        state.cachedSizes = sizes
+        state.cachedOriginsY = originsY
+        if !isSliding {
+            state.wasSliding = false
+            state.liveIndices.removeAll(keepingCapacity: true)
+            state.slideSizes.removeAll(keepingCapacity: true)
+            state.slideMeasuredWidth = 0
+            state.liveAnchorIndex = nil
+            state.frozenAboveHeight = 0
+        }
+
+        if let anchor = previousAnchor, anchor > 0, anchor <= count {
+            let newAboveHeight = (0..<anchor).reduce(0) { $0 + sizes[$1].height }
+            let delta = newAboveHeight - previousAboveHeight
+            if abs(delta) > 0.5, let notify = state.onOffscreenHeightDelta {
+                DispatchQueue.main.async {
+                    notify(delta)
+                }
+            }
+        }
+
+        return CGSize(width: availableWidth, height: y + padding.bottom)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let child = subviews.first else { return }
-        let effectiveWidth = (isFrozen && widthBox.width > 0) ? widthBox.width : bounds.width
-        child.place(
-            at: CGPoint(x: bounds.minX, y: bounds.minY),
-            anchor: .topLeading,
-            proposal: ProposedViewSize(width: effectiveWidth, height: nil)
-        )
+        let count = subviews.count
+        guard count > 0 else { return }
+        let rawContentWidth = max(0, bounds.width - padding.leading - padding.trailing)
+        let contentWidth = maxContentWidth.map { min(rawContentWidth, $0) } ?? rawContentWidth
+        let leadingX = bounds.minX + padding.leading + max(0, (rawContentWidth - contentWidth) / 2)
+
+        let usingPartialReflow = isSliding
+            && state.wasSliding
+            && state.settledWidth > 0
+            && state.cachedSizes.count == count
+
+        let widthMatchesSlide = abs(contentWidth - state.slideMeasuredWidth) <= 0.5
+        let widthMatchesSettled = abs(contentWidth - state.settledWidth) <= 0.5
+
+        var y = bounds.minY + padding.top
+        for i in 0..<count {
+            if usingPartialReflow {
+                if state.liveIndices.contains(i) {
+                    let rowSize: CGSize
+                    if widthMatchesSlide, let cached = state.slideSizes[i] {
+                        rowSize = cached
+                    } else {
+                        let measured = subviews[i].sizeThatFits(ProposedViewSize(width: contentWidth, height: nil))
+                        rowSize = CGSize(width: contentWidth, height: measured.height)
+                    }
+                    subviews[i].place(
+                        at: CGPoint(x: leadingX, y: y),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: contentWidth, height: rowSize.height)
+                    )
+                    y += rowSize.height
+                } else {
+                    let cached = state.cachedSizes[i]
+                    subviews[i].place(
+                        at: CGPoint(x: leadingX, y: y),
+                        anchor: .topLeading,
+                        proposal: ProposedViewSize(width: state.settledWidth, height: cached.height)
+                    )
+                    y += cached.height
+                }
+            } else {
+                let rowSize: CGSize
+                if widthMatchesSettled, i < state.cachedSizes.count {
+                    rowSize = state.cachedSizes[i]
+                } else {
+                    let measured = subviews[i].sizeThatFits(ProposedViewSize(width: contentWidth, height: nil))
+                    rowSize = CGSize(width: contentWidth, height: measured.height)
+                }
+                subviews[i].place(
+                    at: CGPoint(x: leadingX, y: y),
+                    anchor: .topLeading,
+                    proposal: ProposedViewSize(width: contentWidth, height: rowSize.height)
+                )
+                y += rowSize.height
+            }
+            if i + 1 < count { y += spacing }
+        }
     }
 }
 
-/// Wraps a transcript's inner non-lazy `VStack` so side-by-side sidebar slides keep the inner
-/// content width frozen at 120fps and unlock cleanly once the slide finishes.
-struct CantripFrozenWidthTranscriptContainer<Content: View>: View {
+/// Drop-in transcript stack container combining `CantripAdaptiveTranscriptLayout` with the
+/// environment's active side-by-side slide signal.
+struct CantripAdaptiveTranscriptStack<Content: View>: View {
     @Environment(\.cantripTranscriptWidthFreeze) private var freeze
-    @State private var widthBox = CantripSettledWidthBox()
+    let spacing: CGFloat
+    let padding: EdgeInsets
+    var maxContentWidth: CGFloat? = nil
+    let state: CantripAdaptiveTranscriptState
     @ViewBuilder let content: () -> Content
 
     var body: some View {
-        CantripFrozenWidthTranscriptLayout(
-            isFrozen: freeze?.isFrozen == true,
-            widthBox: widthBox
+        CantripAdaptiveTranscriptLayout(
+            spacing: spacing,
+            padding: padding,
+            maxContentWidth: maxContentWidth,
+            isSliding: freeze?.isFrozen == true,
+            state: state
         ) {
             content()
         }
