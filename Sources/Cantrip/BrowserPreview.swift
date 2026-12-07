@@ -223,6 +223,7 @@ actor BrowserPreviewCapture {
     private var socket: URLSessionWebSocketTask?
     private var generation = 0
     private var opening = false
+    private var openingWaiters: [CheckedContinuation<Void, Never>] = []
     private var streamTarget: String?
     private var streamURL: String?
     private var streamWidth = 0
@@ -357,13 +358,28 @@ actor BrowserPreviewCapture {
 
     // MARK: - Stream
 
+    private func waitUntilNotOpening() async {
+        while opening {
+            await withCheckedContinuation { continuation in
+                openingWaiters.append(continuation)
+            }
+        }
+    }
+
+    private func finishOpening() {
+        opening = false
+        let waiters = openingWaiters
+        openingWaiters.removeAll()
+        for waiter in waiters { waiter.resume() }
+    }
+
     private func ensureStream(_ target: Target, width: Int) async throws {
-        while opening { try await Task.sleep(for: .milliseconds(20)) }
+        await waitUntilNotOpening()
         if socket != nil, streamTarget == target.id {
             // A wider view opened, or the last one closed a while ago: ask Chrome for that size.
             guard width > streamWidth || BrowserPreview.shouldScale(frameWidth: streamWidth, requested: width) else { return }
             opening = true
-            defer { opening = false }
+            defer { finishOpening() }
             do { try await startScreencast(width: width) } catch {
                 stopStream()
                 throw error
@@ -371,7 +387,7 @@ actor BrowserPreviewCapture {
             return
         }
         opening = true
-        defer { opening = false }
+        defer { finishOpening() }
         stopStream()
         guard let address = target.webSocketDebuggerUrl.flatMap(URL.init(string:)),
               address.host == "127.0.0.1" || address.host == "localhost" else {

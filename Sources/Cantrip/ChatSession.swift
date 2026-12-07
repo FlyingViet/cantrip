@@ -1,5 +1,4 @@
 import Foundation
-import SwiftUI
 import Combine
 
 /// Drives the conversation: routes queries to the selected backend,

@@ -512,6 +512,41 @@ class PrivacyAndTypecheckHookTests(unittest.TestCase):
             self.assertEqual(findings2[0].rule, "windows-typecheck")
 
 
+class ModuleBoundaryAndSizeRuleTests(unittest.TestCase):
+    def test_module_boundaries_catch_forbidden_ui_imports(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "Sources/Cantrip/RemoteControl/GoodRoute.swift", "import Foundation\n")
+            _write(root, "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift", "import Foundation\n")
+            _write(root, "Clients/CantripIOS/Sources/Chat/ChatViewModel.swift", "import SwiftUI\n")
+            self.assertEqual(chk.check_module_boundaries(root), [])
+
+            _write(root, "Sources/Cantrip/RemoteControl/BadRoute.swift", "import Foundation\nimport SwiftUI\n")
+            _write(root, "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift", "import Foundation\nimport UIKit\n")
+            _write(root, "Clients/CantripIOS/Sources/Chat/ChatViewModel.swift", "import SwiftUI\nimport MarkdownUI\n")
+            findings = chk.check_module_boundaries(root)
+            self.assertEqual(len(findings), 3)
+            self.assertTrue(all(f.rule == "module-boundaries" for f in findings))
+
+    def test_file_size_guard_enforces_limit_and_exempt_ceilings(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "Sources/Cantrip/Small.swift", "\n".join(["let x = 1"] * 50) + "\n")
+            _write(root, "Sources/Cantrip/Exempt.swift", "\n".join(["let x = 1"] * 120) + "\n")
+            _write(
+                root,
+                "Scripts/check-size-baseline.json",
+                json.dumps({"maxLines": 100, "files": {"Sources/Cantrip/Exempt.swift": 120}}),
+            )
+            self.assertEqual(chk.check_file_sizes(root), [])
+
+            _write(root, "Sources/Cantrip/NewGodFile.swift", "\n".join(["let x = 1"] * 101) + "\n")
+            _write(root, "Sources/Cantrip/Exempt.swift", "\n".join(["let x = 1"] * 121) + "\n")
+            findings = chk.check_file_sizes(root)
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f.rule == "file-size-guard" for f in findings))
+
+
 class RepoAndWorkflowIntegrationTests(unittest.TestCase):
     def test_live_repo_passes_make_check(self) -> None:
         proc = subprocess.run(

@@ -1108,6 +1108,159 @@ def check_feature_map(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# Rule 8: Domain module boundary enforcement (`module-boundaries`)
+# ---------------------------------------------------------------------------
+
+MODULE_BOUNDARY_RULES: list[tuple[str, tuple[str, ...], str]] = [
+    (
+        "Sources/Cantrip/RemoteControl/*.swift",
+        ("SwiftUI", "AppKit"),
+        "Host HTTP/WebSocket route modules must stay UI-free (no SwiftUI/AppKit imports).",
+    ),
+    (
+        "Sources/Cantrip/ChatSession.swift",
+        ("SwiftUI", "AppKit"),
+        "Host ChatSession core must stay UI-free (move views to Sources/Cantrip/Launcher/).",
+    ),
+    (
+        "Sources/Cantrip/Session/ChatMessage.swift",
+        ("SwiftUI", "AppKit", "Combine"),
+        "ChatMessage data model must stay pure Foundation.",
+    ),
+    (
+        "Sources/Cantrip/Session/*.swift",
+        ("SwiftUI", "AppKit"),
+        "Host Session domain modules must stay UI-free (move views to Sources/Cantrip/Launcher/).",
+    ),
+    (
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModels.swift",
+        ("SwiftUI", "UIKit", "AppKit", "MarkdownUI", "Network"),
+        "Client Remote DTO models must stay pure Foundation with zero UI/Network dependencies.",
+    ),
+    (
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteTransport.swift",
+        ("SwiftUI", "UIKit", "AppKit", "MarkdownUI"),
+        "Client Remote transport layer must stay UI-free.",
+    ),
+    (
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteAPI*.swift",
+        ("SwiftUI", "MarkdownUI"),
+        "Client Remote HTTP API layer must not import SwiftUI or MarkdownUI.",
+    ),
+    (
+        "Clients/CantripIOS/Sources/CantripRemote.swift",
+        ("SwiftUI", "MarkdownUI"),
+        "CantripRemoteModel state layer must not import SwiftUI or MarkdownUI (keep views in Remote/CantripRemoteViews.swift).",
+    ),
+    (
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+*.swift",
+        ("SwiftUI", "MarkdownUI"),
+        "CantripRemoteModel extensions must stay view-free (keep SwiftUI views in Remote/CantripRemoteViews.swift).",
+    ),
+    (
+        "Clients/CantripIOS/Sources/Chat/ChatViewModel.swift",
+        ("MarkdownUI",),
+        "ChatViewModel must not depend on MarkdownUI rendering components.",
+    ),
+]
+
+
+def check_module_boundaries(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    for glob_pattern, forbidden_imports, reason in MODULE_BOUNDARY_RULES:
+        for swift_file in sorted(root.glob(glob_pattern)):
+            if not swift_file.is_file():
+                continue
+            rel = str(swift_file.relative_to(root))
+            code = strip_swift_comments_preserve_lines(swift_file.read_text(encoding="utf-8"))
+            for idx, ln in enumerate(code.splitlines(), 1):
+                m = re.match(r"^\s*import\s+([A-Za-z0-9_]+)\b", ln)
+                if m and m.group(1) in forbidden_imports:
+                    findings.append(Finding(
+                        "module-boundaries",
+                        rel,
+                        idx,
+                        f"Forbidden `import {m.group(1)}` violates module boundary `{glob_pattern}`.",
+                        reason,
+                    ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Rule 9: Max Swift file-size ceiling (`file-size-guard`)
+# ---------------------------------------------------------------------------
+
+SIZE_BASELINE_REL = "Scripts/check-size-baseline.json"
+DEFAULT_MAX_SWIFT_LINES = 2200
+
+
+def collect_oversized_files(root: Path, max_lines: int = DEFAULT_MAX_SWIFT_LINES) -> dict[str, int]:
+    oversized: dict[str, int] = {}
+    for rel_dir in TIMER_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            rel = str(swift_file.relative_to(root))
+            count = len(swift_file.read_text(encoding="utf-8").splitlines())
+            if count > max_lines:
+                oversized[rel] = count
+    return dict(sorted(oversized.items()))
+
+
+def write_size_baseline(root: Path, max_lines: int = DEFAULT_MAX_SWIFT_LINES) -> Path:
+    baseline_path = root / SIZE_BASELINE_REL
+    payload = {
+        "comment": (
+            f"Per-file ceiling for pre-existing non-test Swift files exceeding the {max_lines}-line "
+            "modularization limit. Ceilings may only shrink; split any file before growing it past "
+            f"{max_lines} lines."
+        ),
+        "maxLines": max_lines,
+        "files": collect_oversized_files(root, max_lines=max_lines),
+    }
+    baseline_path.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    return baseline_path
+
+
+def check_file_sizes(root: Path) -> list[Finding]:
+    baseline_path = root / SIZE_BASELINE_REL
+    if not baseline_path.exists():
+        return []
+    try:
+        data = json.loads(baseline_path.read_text(encoding="utf-8"))
+        max_lines = int(data.get("maxLines", DEFAULT_MAX_SWIFT_LINES))
+        exempt: dict[str, int] = {k: int(v) for k, v in data.get("files", {}).items()}
+    except Exception as exc:
+        return [Finding(
+            "file-size-guard",
+            SIZE_BASELINE_REL,
+            None,
+            f"Could not parse `{SIZE_BASELINE_REL}`: {exc}",
+            "Regenerate with `python3 Scripts/check.py --update-size-baseline`.",
+        )]
+
+    findings: list[Finding] = []
+    for rel_dir in TIMER_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            rel = str(swift_file.relative_to(root))
+            count = len(swift_file.read_text(encoding="utf-8").splitlines())
+            ceiling = exempt.get(rel, max_lines)
+            if count > ceiling:
+                findings.append(Finding(
+                    "file-size-guard",
+                    rel,
+                    None,
+                    f"Swift file has {count} lines (limit {ceiling}).",
+                    "Extract a focused domain extension/module into the feature directory instead of growing a hub file.",
+                ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # Runner / CLI
 # ---------------------------------------------------------------------------
 
@@ -1129,6 +1282,8 @@ def run_all_checks(
     findings.extend(check_watch_audio_activation(root))
     findings.extend(check_timers(root))
     findings.extend(check_feature_map(root))
+    findings.extend(check_module_boundaries(root))
+    findings.extend(check_file_sizes(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()
@@ -1158,12 +1313,17 @@ def main(argv: Iterable[str] | None = None) -> int:
     parser.add_argument("--require-typecheck", action="store_true", help="Fail if Windows node_modules is missing when triggered.")
     parser.add_argument("--no-privacy", action="store_true", help="Skip privacy scan hook.")
     parser.add_argument("--update-timer-baseline", action="store_true", help="Regenerate Scripts/check-timer-baseline.json.")
+    parser.add_argument("--update-size-baseline", action="store_true", help="Regenerate Scripts/check-size-baseline.json.")
     parser.add_argument("--json", action="store_true", dest="json_output", help="Emit machine-readable JSON output.")
     args = parser.parse_args(list(argv) if argv is not None else None)
 
     root = Path(args.root).resolve()
     if args.update_timer_baseline:
         out = write_timer_baseline(root)
+        print(f"Wrote {out.relative_to(root)}")
+        return 0
+    if args.update_size_baseline:
+        out = write_size_baseline(root)
         print(f"Wrote {out.relative_to(root)}")
         return 0
 

@@ -1,0 +1,8 @@
+{
+  "comment": "Per-file ceiling for pre-existing non-test Swift files exceeding the 2,200-line modularization limit. Ceilings may only shrink; split any file before growing it past 2,200 lines.",
+  "maxLines": 2200,
+  "files": {
+    "Sources/Cantrip/CantripHome.swift": 2887,
+    "Sources/Cantrip/RemoteControl/RemoteWebApp.swift": 3128
+  }
+}

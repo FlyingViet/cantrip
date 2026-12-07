@@ -1,5 +1,4 @@
 import SwiftUI
-import MarkdownUI
 
 @MainActor
 final class ChatViewModel: ObservableObject {
@@ -513,12 +512,7 @@ final class ChatViewModel: ObservableObject {
                 return
             } catch is CancellationError {
                 return
-            } catch let error as HermesError {
-                if error.isRetryable {
-                    runStatusText = "Waiting to reconnect · the request will not be duplicated"
-                    try? await Task.sleep(for: .seconds(3))
-                    continue
-                }
+            } catch let error as HermesError where !error.isRetryable {
                 finishRun(
                     pending.assistantTurnID,
                     error: error.localizedDescription
@@ -526,7 +520,7 @@ final class ChatViewModel: ObservableObject {
                 return
             } catch {
                 runStatusText = "Waiting to reconnect · the request will not be duplicated"
-                try? await Task.sleep(for: .seconds(3))
+                try? await Task.sleep(for: .seconds(3)) // check:allow-timer: bounded reconnect backoff
             }
         }
     }

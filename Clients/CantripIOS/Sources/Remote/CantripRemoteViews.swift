@@ -5,6 +5,13 @@ import SwiftUI
 import UIKit
 #endif
 
+enum CantripAccessibility {
+    @MainActor
+    static func announce(_ message: String) {
+        AccessibilityNotification.Announcement(message).post()
+    }
+}
+
 struct CantripRemoteView: View {
     @EnvironmentObject var model: CantripRemoteModel
     @State var showSettings = false

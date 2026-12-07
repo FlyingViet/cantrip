@@ -1,10 +1,9 @@
 import CryptoKit
 import Foundation
 import UserNotifications
-import MarkdownUI
 import Network
 import Security
-import SwiftUI
+import Combine
 #if canImport(UIKit)
 import UIKit
 #endif
@@ -54,7 +53,7 @@ extension CantripRemoteModel {
             let message = "Couldn't load older messages. \(error.localizedDescription)"
             olderHistoryFailures[current.id] = message
             // Announce every failure, so a retry that fails the same way is not silent.
-            AccessibilityNotification.Announcement(message).post()
+            CantripAccessibility.announce(message)
             handleReadFailure(error, detailOnly: true)
         }
     }

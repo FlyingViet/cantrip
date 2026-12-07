@@ -13,11 +13,20 @@
 
 ## macOS commands
 
-- `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, `docs/feature-map.json` validation, and privacy scan hook)
+- `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, `docs/feature-map.json` validation, domain module-boundary & 2,200-line file-size guards, and privacy scan hook)
 - `Scripts/cantrip-verify` — shared Feature Map (`docs/feature-map.json`) verification driver across macOS host, iOS/Duo, Familiar, and Watch. Run `Scripts/cantrip-verify list`, `Scripts/cantrip-verify show <feature-id>`, or `Scripts/cantrip-verify run <feature-id>` (automatically leases/releases simulators through `Cantrip sim acquire`/`release` and writes JSON reports + verified PNG screenshots; never invent one-off `simctl` harnesses).
 - `make build`
 - `make test`
 - `./install.sh`
+
+## Domain Module Layout
+
+Large hub files are split into cohesive domain directories with boundaries enforced by `make check`:
+- Host control plane: `Sources/Cantrip/RemoteControlServer.swift` + `Sources/Cantrip/RemoteControl/` (UI-free)
+- Host session engine: `Sources/Cantrip/ChatSession.swift` + `Sources/Cantrip/Session/` (UI-free)
+- Host macOS panel UI: `Sources/Cantrip/LauncherView.swift` + `Sources/Cantrip/Launcher/`
+- Client Remote stack: `Clients/CantripIOS/Sources/CantripRemote.swift` + `Clients/CantripIOS/Sources/Remote/` (Models/Transport/API/Model stay SwiftUI/MarkdownUI-free; views live in `Remote/CantripRemoteViews.swift`)
+- Client Chat stack: `Clients/CantripIOS/Sources/ChatView.swift` + `Clients/CantripIOS/Sources/Chat/` (`ChatViewModel` stays MarkdownUI-free)
 
 Requires macOS 14+ and Xcode Command Line Tools.
 

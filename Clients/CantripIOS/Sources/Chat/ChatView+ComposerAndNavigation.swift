@@ -105,10 +105,8 @@ extension ChatView {
         #if DEBUG
         .task {
             guard CantripUITestFixtures.settingsTarget != nil || CantripUITestFixtures.opensModelSettings else { return }
-            for _ in 0..<200 where !(destinationReady && remote.isConnected) {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
-            try? await Task.sleep(for: .seconds(1))
+            _ = await CantripUITestFixtures.waitUntil { destinationReady && remote.isConnected }
+            await CantripUITestFixtures.settle(seconds: 1)
             if CantripUITestFixtures.settingsTarget != nil {
                 showSettings = true
             } else if let session = remote.selectedSession {
@@ -117,17 +115,17 @@ extension ChatView {
         }
         .task {
             if CantripUITestFixtures.composerText == nil, let name = CantripUITestFixtures.slashCommandToChoose {
-                // The Duo sidebar's Skills rows: choose from the chat's command list.
-                for _ in 0..<200 {
-                    if destinationReady, let context = remote.slashCommandContext,
-                       let response = slashCommands.response(for: context.key),
-                       let index = response.commands.firstIndex(where: { $0.name == name }) {
-                        try? await Task.sleep(for: .seconds(2))
-                        chooseBackendCommand(BackendCommandMatch(command: response.commands[index], score: 1, index: index),
-                                             via: .activate)
-                        return
-                    }
-                    try? await Task.sleep(for: .milliseconds(100))
+                var picked: BackendCommandMatch?
+                _ = await CantripUITestFixtures.waitUntil {
+                    guard destinationReady, let context = remote.slashCommandContext,
+                          let response = slashCommands.response(for: context.key),
+                          let index = response.commands.firstIndex(where: { $0.name == name }) else { return false }
+                    picked = BackendCommandMatch(command: response.commands[index], score: 1, index: index)
+                    return true
+                }
+                if let picked {
+                    await CantripUITestFixtures.settle(seconds: 2)
+                    chooseBackendCommand(picked, via: .activate)
                 }
                 return
             }
@@ -135,13 +133,15 @@ extension ChatView {
                 input = text
                 composerFocused = true
                 guard let name = CantripUITestFixtures.slashCommandToChoose else { return }
-                for _ in 0..<150 {
-                    if let match = backendSlashPresentation?.matches.first(where: { $0.command.name == name }) {
-                        try? await Task.sleep(for: .seconds(1))
-                        chooseBackendCommand(match, via: .activate)
-                        return
-                    }
-                    try? await Task.sleep(for: .milliseconds(100))
+                var picked: BackendCommandMatch?
+                _ = await CantripUITestFixtures.waitUntil(attempts: 150) {
+                    guard let match = backendSlashPresentation?.matches.first(where: { $0.command.name == name }) else { return false }
+                    picked = match
+                    return true
+                }
+                if let picked {
+                    await CantripUITestFixtures.settle(seconds: 1)
+                    chooseBackendCommand(picked, via: .activate)
                 }
             }
         }

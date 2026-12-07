@@ -25,7 +25,7 @@ enum CantripUITestFixtures {
     static func turnToLandscapeIfAsked() async {
         #if os(iOS)
         guard ProcessInfo.processInfo.arguments.contains("-CantripUITestLandscape") else { return }
-        try? await Task.sleep(for: .seconds(1))
+        await settle(seconds: 1)
         let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
         scene?.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
         #endif
@@ -174,14 +174,29 @@ enum CantripUITestFixtures {
     static var composerText: String? { UserDefaults.standard.string(forKey: "CantripUITestComposerText") }
 
     @MainActor
+    static func waitUntil(
+        attempts: Int = 200,
+        interval: Duration = .milliseconds(100),
+        _ condition: () -> Bool
+    ) async -> Bool {
+        for _ in 0..<attempts {
+            if condition() { return true }
+            try? await Task.sleep(for: interval) // check:allow-timer: debug-only UITest fixture readiness poll
+        }
+        return condition()
+    }
+
+    @MainActor
+    static func settle(seconds: Double) async {
+        guard seconds > 0 else { return }
+        try? await Task.sleep(for: .seconds(seconds)) // check:allow-timer: debug-only UITest fixture settle wait
+    }
+
+    @MainActor
     static func composerTextWhenReady(_ isReady: () -> Bool) async -> String? {
         guard let text = composerText else { return nil }
-        for _ in 0..<200 where !isReady() {
-            try? await Task.sleep(for: .milliseconds(100))
-        }
-        guard isReady() else { return nil }
-        // Let the conversation settle so the focused composer isn't recreated under the text.
-        try? await Task.sleep(for: .seconds(1))
+        guard await waitUntil(isReady) else { return nil }
+        await settle(seconds: 1)
         return text
     }
 
@@ -216,9 +231,7 @@ enum CantripUITestFixtures {
             await remote.selectHome()
         } else {
             env.select(.cantrip)
-            for _ in 0..<50 where remote.sessions.isEmpty {
-                try? await Task.sleep(for: .milliseconds(100))
-            }
+            _ = await waitUntil(attempts: 50) { !remote.sessions.isEmpty }
             if remote.selectedSession == nil, let first = remote.sessions.first {
                 await remote.selectSession(first.id)
             }
@@ -226,7 +239,7 @@ enum CantripUITestFixtures {
         // `-CantripUITestNotifyTab <session> -CantripUITestNotifyAfter <seconds>` taps a tab's
         // completion push, which opens the tab inside Cantrip Home.
         if let sessionID = defaults.string(forKey: "CantripUITestNotifyTab"), let serverID = remote.selectedServerID {
-            try? await Task.sleep(for: .seconds(defaults.double(forKey: "CantripUITestNotifyAfter")))
+            await settle(seconds: defaults.double(forKey: "CantripUITestNotifyAfter"))
             CantripNotifications.shared.simulateTapForUITest([
                 "cantrip": [
                     "eventID": UUID().uuidString, "serverID": serverID.uuidString, "sessionID": sessionID,
@@ -235,7 +248,7 @@ enum CantripUITestFixtures {
             ])
         }
         if let sessionID = defaults.string(forKey: "CantripUITestNotifyHomeRun"), let serverID = remote.selectedServerID {
-            try? await Task.sleep(for: .seconds(defaults.double(forKey: "CantripUITestNotifyAfter")))
+            await settle(seconds: defaults.double(forKey: "CantripUITestNotifyAfter"))
             CantripNotifications.shared.simulateTapForUITest([
                 "cantrip": [
                     "eventID": UUID().uuidString, "serverID": serverID.uuidString, "sessionID": sessionID,

@@ -1,6 +1,4 @@
 import Foundation
-import SwiftUI
-import Combine
 
 struct ChatMessage: Identifiable, Equatable, Codable {
     var id = UUID()
