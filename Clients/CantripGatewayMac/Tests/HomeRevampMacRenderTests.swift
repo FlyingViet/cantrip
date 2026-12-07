@@ -233,6 +233,12 @@ final class HomeRevampMacRenderTests: XCTestCase {
 
         StartFreshRequestProtocol.handler = { request in
             let path = request.url?.path ?? ""
+            if path == "/health" {
+                if request.url?.host == "studio-box.cantrip.example" {
+                    return (200, Data(#"{"status":"ok"}"#.utf8))
+                }
+                return (502, Data("offline".utf8))
+            }
             switch path {
             case "/api/v1/home": return (200, homePayload)
             case "/api/v1/sessions": return (200, sessionsPayload)

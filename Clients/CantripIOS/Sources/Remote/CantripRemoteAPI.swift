@@ -126,12 +126,74 @@ struct CantripRemoteAPI {
         return URLSession(configuration: configuration)
     }()
 
+    /// Short-timeout session for background server reachability probes so offline machines settle
+    /// quickly without sharing connection pools with active polling.
+    static let probeSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 3
+        configuration.timeoutIntervalForResource = 4
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
     /// Drops idle keep-alive sockets when backgrounding so foreground resume opens a fresh
     /// connection immediately instead of stalling on a background-killed TCP flow.
     static func flushIdleConnections() {
         readSession.flush {}
         contentSession.flush {}
         session.flush {}
+        probeSession.flush {}
+    }
+
+    /// Lightweight reachability check (`GET /health`). Over LAN/direct TLS-PSK the handshake also
+    /// verifies the pairing token; over HTTPS/loopback it confirms a live Cantrip host answered
+    /// with `{"status":"ok"}`.
+    func probeHealth() async -> Bool {
+        struct HealthPayload: Decodable { let status: String }
+        switch transport {
+        case .lan(let endpoint):
+            do {
+                let response = try await CantripLANRequest(
+                    endpoint: endpoint,
+                    token: token,
+                    method: "GET",
+                    path: "/health",
+                    body: nil
+                ).run()
+                guard response.statusCode == 200,
+                      let payload = try? JSONDecoder().decode(HealthPayload.self, from: response.body) else {
+                    return false
+                }
+                return payload.status == "ok"
+            } catch {
+                return false
+            }
+        case .remote(let baseURL):
+            do {
+                let url = try endpoint(path: "/health", baseURL: baseURL)
+                var request = URLRequest(
+                    url: url,
+                    cachePolicy: .reloadIgnoringLocalCacheData,
+                    timeoutInterval: 3
+                )
+                request.httpMethod = "GET"
+                request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+                request.setValue("application/json", forHTTPHeaderField: "Accept")
+                if let localKey = CantripLocalClientKey.key(for: url) {
+                    request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
+                }
+                let (data, response) = try await (urlSession ?? Self.probeSession).data(for: request)
+                guard let http = response as? HTTPURLResponse,
+                      http.statusCode == 200,
+                      let payload = try? JSONDecoder().decode(HealthPayload.self, from: data) else {
+                    return false
+                }
+                return payload.status == "ok"
+            } catch {
+                return false
+            }
+        }
     }
 
     func sessions() async throws -> [CantripRemoteSession] {

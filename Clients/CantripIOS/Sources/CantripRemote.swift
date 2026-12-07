@@ -297,6 +297,13 @@ final class CantripRemoteModel: ObservableObject {
     var lastAuthenticatedAt: Date?
     var configurationGeneration = 0
     var lanEndpoints: [NWEndpoint] = []
+    /// Live Bonjour endpoints for all Cantrip hosts on this LAN, keyed by 8-byte token fingerprint.
+    var lanEndpointsByFingerprint: [String: [NWEndpoint]] = [:]
+    /// Live reachability of non-selected saved servers, updated asynchronously as probes settle.
+    @Published var serverReachability: [UUID: CantripServerReachability] = [:]
+    var serverReachabilityTasks: [UUID: Task<Void, Never>] = [:]
+    var serverReachabilityProbeIDs: [UUID: UUID] = [:]
+    var lastServerReachabilityRefresh: Date?
     /// The selected profile's saved direct address (host:port of the Mac's TLS-PSK listener).
     @Published var directAddress: String?
     var directEndpoint: NWEndpoint?
@@ -411,7 +418,10 @@ final class CantripRemoteModel: ObservableObject {
     }
 
     func addServer(_ draft: ServerDraft) throws {
-        try servers.add(draft)
+        let added = try servers.add(draft)
+        if appIsActive, !added.tailscaleOnly {
+            startLANDiscovery()
+        }
     }
 
     func selectServer(_ server: SavedServer) async throws {
@@ -450,6 +460,8 @@ final class CantripRemoteModel: ObservableObject {
 
     func connect(to server: SavedServer) async throws {
         let credential = try servers.credential(for: server)
+        let previousServerID = selectedServerID
+        let previousRoute = isConnected ? routeLabel : nil
         guard await configure(
             url: server.url, pairingToken: credential, tailscaleOnly: server.tailscaleOnly,
             directAddress: server.directAddress
@@ -458,9 +470,18 @@ final class CantripRemoteModel: ObservableObject {
         }
         try servers.select(server)
         selectedServerID = server.id
+        serverReachabilityTasks.removeValue(forKey: server.id)?.cancel()
+        serverReachabilityProbeIDs.removeValue(forKey: server.id)
+        serverReachability.removeValue(forKey: server.id)
+        if let previousServerID, previousServerID != server.id, let previousRoute {
+            serverReachability[previousServerID] = .online(route: previousRoute)
+        }
         syncLiveStatusPairing()
         notificationStatus = nil
         refreshCompletionNotificationRegistration(force: true)
+        if appIsActive {
+            startLANDiscovery()
+        }
     }
 
     func removeServer(_ server: SavedServer) throws {
@@ -491,6 +512,9 @@ final class CantripRemoteModel: ObservableObject {
                 token: credential
             ))
         }
+        serverReachabilityTasks.removeValue(forKey: server.id)?.cancel()
+        serverReachabilityProbeIDs.removeValue(forKey: server.id)
+        serverReachability.removeValue(forKey: server.id)
         try servers.remove(server)
         if subscribed { completionAlerts.forget(serverID: server.id) }
     }
@@ -519,6 +543,7 @@ final class CantripRemoteModel: ObservableObject {
             videoUploadTask?.cancel()
             lanBrowser.stop()
             stopPolling()
+            cancelServerReachabilityProbes()
             CantripRemoteAPI.flushIdleConnections()
             savedCopy.writePending()
         }
@@ -884,6 +909,10 @@ final class CantripRemoteModel: ObservableObject {
             savedCopyParts = []
             stopPolling()
             lanBrowser.stop()
+            cancelServerReachabilityProbes()
+            serverReachability = [:]
+            lanEndpointsByFingerprint = [:]
+            lastServerReachabilityRefresh = nil
             configurationGeneration += 1
             privateMascot.reset()
             hostMascot.reset()

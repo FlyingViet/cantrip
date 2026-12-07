@@ -129,6 +129,9 @@ struct CantripServerSelectorFooter: View {
         .sheet(isPresented: $showingPairSheet) {
             SettingsPairMacSheet(remote: remote)
         }
+        .task(id: "\(servers.selectedID?.uuidString ?? "")-\(servers.servers.count)") {
+            await remote.refreshServerReachability(force: false)
+        }
     }
 
     private var serverButton: some View {
@@ -346,16 +349,29 @@ private struct CantripServerSelectorMenuCard: View {
         }
         .padding(12)
         .frame(minWidth: 268, maxWidth: 320)
+        .task {
+            await remote.refreshServerReachability(force: true)
+        }
         #if os(iOS)
         .fixedSize(horizontal: false, vertical: true)
         .presentationBackground(CantripHomeTheme.elevatedSurface)
         #endif
     }
 
+    private func dotColor(for state: CantripServerDotState) -> Color {
+        switch state {
+        case .online: CantripHomeTheme.connectedGreen
+        case .reconnecting: CantripHomeTheme.workingAmber
+        case .missingCredential: .orange
+        case .offline: CantripHomeTheme.idleDot
+        }
+    }
+
     private func serverRow(_ server: SavedServer) -> some View {
         let isSelected = server.id == servers.selectedID
         let isLocal = server.id == remote.localServerID
         let missing = servers.missingCredentialIDs.contains(server.id)
+        let dotState = remote.dotState(for: server)
         let title = CantripServerDisplay.friendlyName(for: server, isLocal: isLocal)
         let detail = CantripServerDisplay.endpointDetail(
             for: server,
@@ -368,7 +384,7 @@ private struct CantripServerSelectorMenuCard: View {
         return Button { onSelect(server) } label: {
             HStack(spacing: 8) {
                 Circle()
-                    .fill(isSelected ? statusColor : missing ? .orange : CantripHomeTheme.idleDot)
+                    .fill(dotColor(for: dotState))
                     .frame(width: 7, height: 7)
                 VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
@@ -409,6 +425,7 @@ private struct CantripServerSelectorMenuCard: View {
             .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         }
         .buttonStyle(.plain)
+        .accessibilityValue(remote.serverStatusAccessibilityValue(for: server))
         .accessibilityIdentifier("serverSelector.server.\(title)")
     }
 }
