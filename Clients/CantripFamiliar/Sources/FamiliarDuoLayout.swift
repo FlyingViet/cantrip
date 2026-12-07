@@ -729,10 +729,10 @@ struct FamiliarSidebarView: View {
                             } else if tab == .spaces && !store.spaces.isEmpty {
                                 Text("\(store.spaces.count)")
                                     .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(.secondary)
+                                    .foregroundStyle(CantripHomeTheme.timestampText)
                             }
                         }
-                        .foregroundStyle(store.selectedTab == tab ? .white : .secondary)
+                        .foregroundStyle(store.selectedTab == tab ? Color.white : CantripHomeTheme.sectionHeaderText)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
@@ -752,7 +752,7 @@ struct FamiliarSidebarView: View {
                 Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 8)
                 Text("PINNED SPACES")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                     .padding(.horizontal, 16)
                     .padding(.bottom, 2)
 
@@ -799,7 +799,7 @@ struct FamiliarSidebarView: View {
                 } label: {
                     Label("Settings", systemImage: "gearshape")
                         .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                         .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                         .padding(.horizontal, 16)
                         .contentShape(Rectangle())

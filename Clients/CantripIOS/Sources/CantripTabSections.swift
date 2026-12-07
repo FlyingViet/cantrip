@@ -189,7 +189,7 @@ struct CantripTabSectionMenuButton: View {
         } label: {
             Image(systemName: "ellipsis")
                 .font(.body.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                 .frame(width: 36, height: 36)
                 .contentShape(Rectangle())
         }

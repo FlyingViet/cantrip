@@ -236,11 +236,13 @@ struct CantripServerSelectorFooter: View {
                 }
                 switchingServerID = server.id
                 switchError = nil
+                // Dismiss the popover before switching so closing the drawer on server change
+                // never leaves a detached popover hovering over the reconnecting screen.
+                showingServerPopover = false
                 Task {
                     defer { switchingServerID = nil }
                     do {
                         try await remote.selectServer(server)
-                        showingServerPopover = false
                     } catch {
                         switchError = error.localizedDescription
                     }

@@ -138,7 +138,7 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
                             panel()
                                 .frame(width: panelWidth)
                                 .frame(maxHeight: .infinity)
-                                .background(.regularMaterial)
+                                .background(CantripHomeTheme.sidebarBackground)
                                 .shadow(
                                     color: progress > 0.01 ? Color.black.opacity(0.32 * progress) : .clear,
                                     radius: 14,

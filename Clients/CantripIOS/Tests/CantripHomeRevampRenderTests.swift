@@ -533,4 +533,114 @@ final class CantripHomeRevampRenderTests: XCTestCase {
             scene: scene
         )
     }
+
+    /// Regression test: section headers (e.g. `HARNESS · 2`, `APPS · 2`) and inactive quick-nav
+    /// tile icons inside `CantripDuoSidebar` mounted in `CantripTabDrawer` must render with crisp
+    /// contrast against `CantripHomeTheme.sidebarBackground` (never collapsing into the background
+    /// under `.regularMaterial` vibrancy or dark-mode secondary styling).
+    func testSidebarSectionHeadersAndQuickNavIconsVisibleInsideTabDrawer() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let (remote, _) = try await fixture()
+
+        let harness = Color.black.ignoresSafeArea()
+            .cantripTabDrawer(isPresented: .constant(true), isEnabled: true) {
+                CantripDuoSidebar(
+                    model: remote,
+                    slashCommands: remote.slashCommands,
+                    isHomeShown: true,
+                    homeSection: .chat,
+                    showsSkills: false,
+                    slashToken: nil,
+                    highlighted: nil,
+                    canOpenModelSettings: true,
+                    backgroundStatus: nil,
+                    isListening: false,
+                    isSpeaking: false,
+                    onSelectSection: { _ in },
+                    onSelectTab: { _ in },
+                    onCreateTab: {},
+                    onRename: { _ in },
+                    onClose: { _ in },
+                    onOpenBackground: {},
+                    onCustomizeMascot: {},
+                    onChoose: { _ in },
+                    placement: .drawer,
+                    isModal: true,
+                    onOpenSettings: {},
+                    onManageHosts: {},
+                    onSelectLocal: {},
+                    isLocalActive: false
+                )
+            }
+
+        let size = CGSize(width: 466, height: 678)
+        let controller = UIHostingController(rootView: harness.preferredColorScheme(.dark))
+        controller.overrideUserInterfaceStyle = .dark
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: size)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        try await Task.sleep(for: .milliseconds(550))
+        controller.view.layoutIfNeeded()
+
+        let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+            window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+        }
+        let cgImage = try XCTUnwrap(image.cgImage)
+
+        // Locate the first section header button frame (`drawer.section.sec-harness`) and verify
+        // bright readable foreground pixels exist in its left title region (not dark-on-dark).
+        func maxLuminance(in rect: CGRect) -> Double {
+            guard let dataProvider = cgImage.dataProvider, let cfData = dataProvider.data else { return 0 }
+            let ptr = CFDataGetBytePtr(cfData)!
+            let bpp = cgImage.bitsPerPixel / 8
+            let bpr = cgImage.bytesPerRow
+            let scaleX = CGFloat(cgImage.width) / size.width
+            let scaleY = CGFloat(cgImage.height) / size.height
+            let minX = max(0, Int(rect.minX * scaleX))
+            let maxX = min(cgImage.width - 1, Int(rect.maxX * scaleX))
+            let minY = max(0, Int(rect.minY * scaleY))
+            let maxY = min(cgImage.height - 1, Int(rect.maxY * scaleY))
+            var best = 0.0
+            for y in minY...maxY {
+                for x in minX...maxX {
+                    let offset = y * bpr + x * bpp
+                    let r = Double(ptr[offset]) / 255.0
+                    let g = Double(ptr[offset + 1]) / 255.0
+                    let b = Double(ptr[offset + 2]) / 255.0
+                    let lum = (r + g + b) / 3.0
+                    if lum > best { best = lum }
+                }
+            }
+            return best
+        }
+
+        // Exact coordinates of section header titles (`HARNESS · 2`, `APPS · 2`) and inactive
+        // quick-nav tile icons (`Tasks`, `Spaces`) inside `CantripTabDrawer` on 466x678.
+        let harnessHeaderLum = maxLuminance(in: CGRect(x: 16, y: 224, width: 140, height: 28))
+        let appsHeaderLum = maxLuminance(in: CGRect(x: 16, y: 352, width: 140, height: 30))
+        let tasksIconLum = maxLuminance(in: CGRect(x: 180, y: 82, width: 18, height: 20))
+        let spacesIconLum = maxLuminance(in: CGRect(x: 18, y: 128, width: 18, height: 20))
+
+        XCTAssertGreaterThan(
+            harnessHeaderLum, 0.45,
+            "First section header (`HARNESS · 2`) must have readable contrast inside CantripTabDrawer (got \(harnessHeaderLum))"
+        )
+        XCTAssertGreaterThan(
+            appsHeaderLum, 0.45,
+            "Second section header (`APPS · 2`) must have readable contrast inside CantripTabDrawer (got \(appsHeaderLum))"
+        )
+        XCTAssertGreaterThan(
+            tasksIconLum, 0.45,
+            "Inactive `Tasks` tile icon must have readable contrast inside CantripTabDrawer (got \(tasksIconLum))"
+        )
+        XCTAssertGreaterThan(
+            spacesIconLum, 0.45,
+            "Inactive `Spaces` tile icon must have readable contrast inside CantripTabDrawer (got \(spacesIconLum))"
+        )
+    }
 }

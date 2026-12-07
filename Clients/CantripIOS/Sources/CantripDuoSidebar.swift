@@ -140,7 +140,7 @@ struct CantripDuoSidebar: View {
             } label: {
                 Image(systemName: isSearching ? "xmark" : "magnifyingglass")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -152,7 +152,7 @@ struct CantripDuoSidebar: View {
             Button(action: onCreateTab) {
                 Image(systemName: "plus")
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                     .frame(width: 34, height: 34)
                     .contentShape(Rectangle())
             }
@@ -191,7 +191,7 @@ struct CantripDuoSidebar: View {
                             .frame(width: 6, height: 6)
                         Text("Cantrip Home")
                             .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                             .lineLimit(1)
                     }
                 }
@@ -334,7 +334,7 @@ struct CantripDuoSidebar: View {
             HStack(spacing: 7) {
                 Image(systemName: section.systemImage)
                     .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(selected ? CantripHomeTheme.accentSky : .secondary)
+                    .foregroundStyle(selected ? CantripHomeTheme.accentSky : CantripHomeTheme.sectionHeaderText)
                     .frame(width: 16)
                 Text(section.title)
                     .font(.system(size: 12.5, weight: selected ? .semibold : .medium))
@@ -382,7 +382,7 @@ struct CantripDuoSidebar: View {
         Text("Results · \(matches.count)")
             .textCase(.uppercase)
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(CantripHomeTheme.sectionHeaderText)
             .padding(.horizontal, 12)
             .padding(.top, 10)
             .padding(.bottom, 4)
@@ -393,7 +393,7 @@ struct CantripDuoSidebar: View {
         if matches.isEmpty {
             Text("No tabs match “\(query)”")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CantripHomeTheme.timestampText)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
         }
@@ -434,6 +434,7 @@ struct CantripDuoSidebar: View {
                 } label: {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
@@ -478,6 +479,7 @@ struct CantripDuoSidebar: View {
                 Button(action: onCreateTab) {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                         .frame(width: 36, height: 36)
                         .contentShape(Rectangle())
                 }
@@ -494,7 +496,7 @@ struct CantripDuoSidebar: View {
             if model.sessions.isEmpty {
                 Text(model.isConfigured ? "No tabs yet" : "Not connected")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.timestampText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
             }
@@ -621,7 +623,7 @@ struct CantripDuoSidebar: View {
         case .loading:
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Loading commands…").font(.subheadline).foregroundStyle(.secondary)
+                Text("Loading commands…").font(.subheadline).foregroundStyle(CantripHomeTheme.timestampText)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -642,7 +644,7 @@ struct CantripDuoSidebar: View {
                         Text("\(section.matches.count)")
                     }
                     .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                     .padding(.horizontal, 12)
                     .padding(.top, 8)
                     .padding(.bottom, 4)
@@ -665,7 +667,7 @@ struct CantripDuoSidebar: View {
             if matches.isEmpty {
                 Text("No matching commands")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(CantripHomeTheme.timestampText)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
             }
@@ -687,7 +689,7 @@ struct CantripDuoSidebar: View {
         if let status {
             Text(status)
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CantripHomeTheme.timestampText)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.horizontal, 12)
                 .padding(.vertical, 6)
@@ -743,13 +745,13 @@ struct CantripDuoSidebar: View {
                                 .lineLimit(1)
                         } else {
                             Text(detail)
-                                .foregroundStyle(Color.secondary)
+                                .foregroundStyle(CantripHomeTheme.timestampText)
                                 .lineLimit(1)
                         }
                     }
                 }
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                 .frame(minHeight: 36)
                 .contentShape(Rectangle())
             }
