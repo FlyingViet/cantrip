@@ -58,10 +58,30 @@ struct TurnView: View, Equatable {
                         if !turn.text.isEmpty { PromptTextView(text: turn.text, mentionStyle: .onAccent) }
                         ChatImageGallery(images: turn.images ?? [], remote: remote)
                     }
-                        .padding(.horizontal, 14).padding(.vertical, 9)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-                        .foregroundStyle(.white)
-                        .modifier(messageMenu(previewCornerRadius: 18))
+                    .padding(.horizontal, 15).padding(.vertical, 10)
+                    .background(
+                        CantripHomeTheme.userBubbleSurface,
+                        in: UnevenRoundedRectangle(
+                            topLeadingRadius: 16,
+                            bottomLeadingRadius: 16,
+                            bottomTrailingRadius: 5,
+                            topTrailingRadius: 16,
+                            style: .continuous
+                        )
+                    )
+                    .overlay(
+                        UnevenRoundedRectangle(
+                            topLeadingRadius: 16,
+                            bottomLeadingRadius: 16,
+                            bottomTrailingRadius: 5,
+                            topTrailingRadius: 16,
+                            style: .continuous
+                        )
+                        .strokeBorder(CantripHomeTheme.userBubbleBorder, lineWidth: 1)
+                    )
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: 640, alignment: .trailing)
+                    .modifier(messageMenu(previewCornerRadius: 16))
                 }
                 if let message = remoteMessage, let sessionID = cantripSessionID {
                     TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)

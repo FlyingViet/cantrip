@@ -64,15 +64,16 @@ struct ChatMicrophoneButton: View {
     let onStart: () -> Void
     let onFinish: () -> Void
     let onContinuousVoice: () -> Void
+    var compact: Bool = false
 
     @State private var gesture = MicrophoneGesture()
     @State private var pressed = false
 
     var body: some View {
         Image(systemName: isListening ? "mic.fill" : "mic")
-            .font(.system(size: 24))
-            .foregroundStyle(isListening ? Color.red : Color.accentColor)
-            .frame(width: 44, height: 44)
+            .font(.system(size: compact ? 15 : 24, weight: compact ? .medium : .regular))
+            .foregroundStyle(isListening ? Color.red : (compact ? Color.secondary : Color.accentColor))
+            .frame(width: compact ? 28 : 44, height: compact ? 28 : 44)
             .scaleEffect(pressed && isListening ? 1.12 : 1)
             .animation(.easeOut(duration: 0.12), value: pressed && isListening)
             .contentShape(Rectangle())

@@ -177,6 +177,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripSkillsTests.swift
       - path: ../CantripIOS/Tests/CantripBackendsTests.swift
       - path: ../CantripIOS/Tests/CantripSettingsManifestTests.swift
+      - path: ../CantripIOS/Tests/CantripHomeRevampTests.swift
     dependencies:
       - target: CantripGatewayMac
     settings:

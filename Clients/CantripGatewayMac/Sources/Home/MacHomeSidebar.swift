@@ -8,53 +8,223 @@ enum MacHomeDestination: Hashable {
     case directLocal
 }
 
-/// Pip, the connection, Home's sections (Chat, Tasks, Artifacts) and every project tab.
+/// Compact mascot header, 2×2 quick-nav grid, borderless decluttered tabs list,
+/// and unified multi-server + Local footer (Concept 1).
 struct MacHomeSidebar: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     @ObservedObject var voice: VoiceController
     @ObservedObject var navigation: MacHomeNavigation
     let customizeMascot: () -> Void
+    @Environment(\.macOpenSettings) private var macOpenSettings
     @AppStorage(CantripMascotOutfit.storageKey) private var outfit: CantripMascotOutfit = .starryPlush
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @ObservedObject private var collapse = CantripTabSectionCollapse.shared
     /// The section header a drag is over (outlined).
     @State private var dropTarget: String?
+    @State private var isSearching = false
+    @State private var searchQuery = ""
+    @FocusState private var searchFocused: Bool
 
     var body: some View {
-        // Header and footer sit outside the list (not as safe-area insets, which let rows scroll
-        // underneath them), so Home's sections and the tabs scroll only inside their own box.
         VStack(spacing: 0) {
-            header
+            topSection
             list
-                .clipShape(Self.listBox)
-                .background(Self.listBox.fill(.white.opacity(0.03)))
-                .overlay(Self.listBox.strokeBorder(.white.opacity(0.08)))
-                .padding(.horizontal, 8)
+                .scrollContentBackground(.hidden)
             footer
+        }
+        .background(CantripHomeTheme.sidebarBackground)
+    }
+
+    private var topSection: some View {
+        VStack(spacing: 10) {
+            compactIdentityRow
+            if isSearching {
+                searchField
+            }
+            quickNavGrid
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+    }
+
+    private var compactIdentityRow: some View {
+        HStack(spacing: 9) {
+            Button(action: customizeMascot) {
+                HStack(spacing: 10) {
+                    CantripMascotView(mood: mood, outfit: outfit, size: 36)
+                        .frame(width: 38, height: 38)
+                        .clipShape(Circle())
+                        .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1.25))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(CantripMascotName.display(mascotName))
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        HStack(spacing: 5) {
+                            Circle()
+                                .fill(remote.isConnected ? CantripHomeTheme.connectedGreen : CantripHomeTheme.idleDot)
+                                .frame(width: 6, height: 6)
+                            Text("Cantrip Home")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Customize \(CantripMascotName.display(mascotName))")
+            .accessibilityLabel(CantripMascotName.display(mascotName))
+            .accessibilityValue(mood.accessibilityStatus ?? mood.title)
+            .accessibilityHint("Customizes the mascot")
+
+            Spacer(minLength: 4)
+
+            Button {
+                if isSearching {
+                    searchQuery = ""
+                    searchFocused = false
+                    isSearching = false
+                } else {
+                    isSearching = true
+                    searchFocused = true
+                }
+            } label: {
+                Image(systemName: isSearching ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(remote.sessions.isEmpty)
+            .help(isSearching ? "Close search" : "Search tabs")
+            .accessibilityLabel(isSearching ? "Close Search" : "Search Tabs")
+            .accessibilityIdentifier("sidebar.searchButton")
+
+            Button {
+                navigation.createTab()
+            } label: {
+                Image(systemName: "plus")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 24, height: 24)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!remote.isConfigured || remote.isMutating)
+            .help("New Tab (⌘T)")
+            .accessibilityLabel("New Tab")
+            .accessibilityIdentifier("sidebar.header.newTab")
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 11, style: .continuous)
+                .strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1)
+        )
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            TextField("Search tabs…", text: $searchQuery)
+                .focused($searchFocused)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12.5))
+                .accessibilityIdentifier("sidebar.search")
+            if !searchQuery.isEmpty {
+                Button { searchQuery = "" } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1))
+    }
+
+    private var quickNavGrid: some View {
+        let columns = [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)]
+        return LazyVGrid(columns: columns, spacing: 6) {
+            ForEach(CantripHomeSection.allCases) { section in
+                let isSelected = !navigation.showingDirectLocal
+                    && !(env.executionLane == .cantrip && !remote.isHomeSelected)
+                    && navigation.section == section
+                let count = badge(for: section)
+                Button {
+                    navigation.showHome(section)
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: section.systemImage)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(isSelected ? CantripHomeTheme.accentSky : CantripHomeTheme.sectionHeaderText)
+                            .frame(width: 14)
+                        Text(section.title)
+                            .font(.system(size: 12, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? Color.white : Color.white.opacity(0.78))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.88)
+                        Spacer(minLength: 2)
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .monospacedDigit()
+                                .foregroundStyle(CantripHomeTheme.workingAmber)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 1)
+                                .background(CantripHomeTheme.workingAmber.opacity(0.15), in: Capsule())
+                        }
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 8)
+                    .background(
+                        isSelected ? CantripHomeTheme.activeTileFill : CantripHomeTheme.inactiveTileFill,
+                        in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    )
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 9, style: .continuous)
+                            .strokeBorder(
+                                isSelected ? CantripHomeTheme.activeTileBorder : CantripHomeTheme.inactiveTileBorder,
+                                lineWidth: 1
+                            )
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+                .accessibilityIdentifier("home.section.\(section.rawValue)")
+            }
         }
     }
 
-    private static let listBox = RoundedRectangle(cornerRadius: 12, style: .continuous)
-
     private var list: some View {
         List(selection: selection) {
-            Section {
-                ForEach(CantripHomeSection.allCases) { section in
-                    Label(section.title, systemImage: section.systemImage)
-                        .badge(badge(for: section))
-                        .tag(MacHomeDestination.section(section))
-                        .accessibilityIdentifier("home.section.\(section.rawValue)")
+            if !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let matches = CantripHomeTabSearch.filter(remote.sessions, query: searchQuery)
+                Section {
+                    Text("Results · \(matches.count)")
+                        .foregroundStyle(.tertiary)
+                        .modifier(MacSidebarHeaderRow())
+                    tabRows(matches)
+                    if matches.isEmpty {
+                        Text("No tabs match “\(searchQuery)”")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .selectionDisabled()
+                    }
                 }
-            }
-            Section {
-                Text("On This Mac")
-                    .foregroundStyle(.tertiary)
-                    .modifier(MacSidebarHeaderRow())
-                MacDirectLocalRow()
-                    .tag(MacHomeDestination.directLocal)
-            }
-            if let groups = CantripTabGrouping.groups(remote.sessions, sections: remote.tabSections) {
+            } else if let groups = CantripTabGrouping.groups(remote.sessions, sections: remote.tabSections) {
                 ForEach(groups) { group in
                     sectionedTabs(group)
                 }
@@ -70,7 +240,7 @@ struct MacHomeSidebar: View {
                     }
                 }
             }
-            if remote.supportsTabSections {
+            if searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, remote.supportsTabSections {
                 Section {
                     CantripNewSectionButton(model: remote)
                         .selectionDisabled()
@@ -82,7 +252,8 @@ struct MacHomeSidebar: View {
         // Typing while the list has focus goes to the composer: a stray letter never picks a tab by
         // its first letter. The arrow keys still move through the list.
         .onKeyPress(phases: .down) { press in
-            guard let text = MacHomeSidebar.composerText(press.characters, modifiers: press.modifiers) else { return .ignored }
+            guard !searchFocused,
+                  let text = MacHomeSidebar.composerText(press.characters, modifiers: press.modifiers) else { return .ignored }
             navigation.typeIntoComposer(text)
             return .handled
         }
@@ -159,7 +330,7 @@ struct MacHomeSidebar: View {
             if group.sessions.isEmpty, !collapsed {
                 Text(group.section == nil ? "No unfiled tabs" : "Drop a tab on this header, or use Move to Section")
                     .font(.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(CantripHomeTheme.timestampText)
                     .selectionDisabled()
             }
         }
@@ -229,11 +400,11 @@ struct MacHomeSidebar: View {
     private var selection: Binding<MacHomeDestination?> {
         Binding(
             get: {
-                if navigation.showingDirectLocal { return .directLocal }
+                if navigation.showingDirectLocal { return nil }
                 if env.executionLane == .cantrip, !remote.isHomeSelected {
                     return remote.selectedSessionID.map { .tab($0) }
                 }
-                return .section(navigation.section)
+                return nil
             },
             set: { destination in
                 switch destination {
@@ -248,14 +419,20 @@ struct MacHomeSidebar: View {
 
     private var tabsHeader: some View {
         HStack(spacing: 4) {
-            Text("Tabs · \(remote.sessions.count)")
+            Text("Tabs")
                 .foregroundStyle(.tertiary)
-            Spacer(minLength: 4)
+            Text("\(remote.sessions.count)")
+                .foregroundStyle(.quaternary)
             let working = CantripHomeTabCounts.working(in: remote.sessions)
             if working > 0 {
                 Text("\(working) working")
-                    .foregroundStyle(CantripHomeBackgroundStyle.activeTint)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(CantripHomeTheme.workingAmber)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
             }
+            Spacer(minLength: 4)
             Button {
                 navigation.createTab()
             } label: {
@@ -272,45 +449,28 @@ struct MacHomeSidebar: View {
         }
     }
 
-    private var header: some View {
-        VStack(spacing: 6) {
-            Button(action: customizeMascot) {
-                CantripMascotView(mood: mood, outfit: outfit, size: 88)
-                    .frame(width: 96, height: 96)
-            }
-            .buttonStyle(.plain)
-            .help("Customize \(CantripMascotName.display(mascotName))")
-            .accessibilityLabel(CantripMascotName.display(mascotName))
-            .accessibilityValue(mood.accessibilityStatus ?? mood.title)
-            .accessibilityHint("Customizes the mascot")
-            Text(CantripMascotName.display(mascotName))
-                .font(.title3.weight(.semibold))
-            Text("Cantrip Home")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 8)
-        .padding(.bottom, 12)
-    }
-
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            ChatConnectionIndicator(
-                host: remote.endpointHost, isConnected: remote.isConnected,
-                statusOverride: remote.connectionLabel
-            )
-            .frame(height: 28)
-            if !remote.isConfigured {
-                MacSettingsLink {
-                    Label("Connect to Cantrip…", systemImage: "antenna.radiowaves.left.and.right")
+        CantripServerSelectorFooter(
+            remote: remote,
+            isLocalActive: navigation.showingDirectLocal,
+            onSelectLocal: {
+                if navigation.showingDirectLocal {
+                    navigation.showHome()
+                } else {
+                    navigation.showDirectLocal()
                 }
-                .buttonStyle(.link)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.top, 6)
-        .padding(.bottom, 10)
+            },
+            onManageHosts: {
+                UserDefaults.standard.set(SettingsPage.macs.rawValue, forKey: SettingsPage.lastPageKey)
+                if let open = macOpenSettings {
+                    open()
+                } else {
+                    NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+                }
+            },
+            idPrefix: "sidebar.",
+            localHelp: "Chat with a model running on this Mac. Not sent through Cantrip and not synced. (⇧⌘L)"
+        )
     }
 
     /// Home itself while it is showing, else its listed summary (a tab is open).
@@ -322,7 +482,7 @@ struct MacHomeSidebar: View {
         switch section {
         case .chat: home?.isCantripHome == true ? home?.pendingInputCount ?? 0 : 0
         case .tasks: remote.homeTasks.filter { $0.state == "running" }.count
-        case .spaces: 0
+        case .spaces: remote.homeSpaces.count
         case .artifacts: 0
         }
     }
@@ -367,29 +527,39 @@ struct MacDirectLocalRow: View {
 }
 
 /// One project tab: spinner or dot, name, and how long ago it last ran.
+/// Hides repeated lock icons by default (keeping Private Local's shield and lock metadata in tooltip/VoiceOver).
 struct MacHomeTabRow: View {
     let session: CantripRemoteSession
 
     var body: some View {
         HStack(spacing: 8) {
             CantripTabStatusIndicator(session: session)
-                .frame(width: 16)
-            HStack(spacing: 3) {
+                .frame(width: 14)
+            HStack(spacing: 4) {
                 if session.isChildTab {
                     CantripChildTabGlyph()
                 }
                 if session.isLocalPrivate == true {
-                    Image(systemName: "lock.shield.fill").font(.caption2)
-                } else if session.isLocked == true {
-                    Image(systemName: "lock.fill").font(.caption2)
+                    Image(systemName: "lock.shield.fill")
+                        .font(.caption2)
+                        .foregroundStyle(CantripHomeTheme.connectedGreen)
                 }
                 Text(session.title)
+                    .font(.system(size: 12.8, weight: session.isStreaming ? .medium : .regular))
+                    .foregroundStyle(session.isStreaming ? Color.white : Color.primary.opacity(0.84))
                     .lineLimit(1)
                     .truncationMode(.tail)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             CantripTabBackgroundNote(count: session.backgroundTaskCount ?? 0, compact: true)
-            CantripTabAgeText(date: session.lastActivityDate)
+            if session.isStreaming {
+                Text("now")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(CantripHomeTheme.workingAmber)
+                    .fixedSize()
+            } else {
+                CantripTabAgeText(date: session.lastActivityDate)
+            }
         }
         .cantripChildTabIndent(session, by: 14)
         .help(session.child.map { "Child tab of \($0.parentTitle) · \($0.statusLine)" }

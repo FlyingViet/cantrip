@@ -132,7 +132,8 @@ extension CantripRemoteModel {
             } else if CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards) {
                 await refreshHomeLiveCards()
             }
-            if (selectedSession?.backgroundInputCount ?? 0) > 0
+            if homeInspectorViewers > 0
+                || (selectedSession?.backgroundInputCount ?? 0) > 0
                 || homeBackground?.runs.contains(where: \.needsInput) == true {
                 await refreshHomeBackground()
             }
@@ -194,7 +195,7 @@ extension CantripRemoteModel {
 
     /// Home's interactive Spaces list, sent with its revision while the shown list matches.
     func refreshHomeSpaces() async {
-        guard (isHomeSelected || isFamiliarSelected), isConfigured, !homeSpacesRefreshInFlight else { return }
+        guard (isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0), isConfigured, !homeSpacesRefreshInFlight else { return }
         homeSpacesRefreshInFlight = true
         let showLoading = homeSpaces.isEmpty && homeSpacesFetched == nil
         if showLoading { isLoadingHomeSpaces = true }
@@ -205,7 +206,7 @@ extension CantripRemoteModel {
         let revision = homeSpacesFetched.flatMap { $0.spaces == homeSpaces ? $0.revision : nil }
         do {
             let snapshot = try await performHistoryRead { try await $0.homeSpaces(ifChangedFrom: revision) }
-            guard isHomeSelected || isFamiliarSelected else { return }
+            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
             if !homeSpacesSupported { homeSpacesSupported = true }
             if homeSpacesError != nil { homeSpacesError = nil }
             guard let snapshot else { return }
@@ -215,13 +216,13 @@ extension CantripRemoteModel {
         } catch is CancellationError {
             return
         } catch CantripRemoteError.http(404, _) {
-            guard isHomeSelected || isFamiliarSelected else { return }
+            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
             homeSpacesSupported = false
             homeSpaces = []
             homeSpacesFetched = nil
             homeSpacesError = nil
         } catch {
-            guard isHomeSelected || isFamiliarSelected else { return }
+            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
             let message = error.localizedDescription
             if homeSpacesError != message { homeSpacesError = message }
         }
@@ -245,27 +246,43 @@ extension CantripRemoteModel {
         if shown, homeUpcomingViewers == 1 { Task { await refreshHomeUpcoming() } }
     }
 
+    /// An Inspector pane appeared or went away: keeps Spaces, Upcoming and Background live even while a project tab is open.
+    func setHomeInspectorShown(_ shown: Bool) {
+        homeInspectorViewers = Swift.max(0, homeInspectorViewers + (shown ? 1 : -1))
+        if shown, homeInspectorViewers == 1 {
+            Task { await refreshInspectorData() }
+        }
+    }
+
+    func refreshInspectorData() async {
+        guard isConfigured, homeInspectorViewers > 0 else { return }
+        async let spaces: Void = homeSpacesSupported ? refreshHomeSpaces() : ()
+        async let upcoming: Void = refreshHomeUpcoming()
+        async let background: Void = refreshHomeBackground()
+        _ = await (spaces, upcoming, background)
+    }
+
     /// Upcoming, sent with its revision while the shown list is still the one fetched. An older Mac
     /// answers 404: the section stays hidden.
     func refreshHomeUpcoming() async {
-        guard isHomeSelected, isConfigured, !homeUpcomingRefreshInFlight, homeUpcomingChangingID == nil else { return }
+        guard (isHomeSelected || homeInspectorViewers > 0), isConfigured, !homeUpcomingRefreshInFlight, homeUpcomingChangingID == nil else { return }
         homeUpcomingRefreshInFlight = true
         defer { homeUpcomingRefreshInFlight = false }
         let revision = homeUpcomingFetched.flatMap { $0.items == homeUpcoming ? $0.revision : nil }
         let changes = homeUpcomingChanges
         do {
             let snapshot = try await performHistoryRead { try await $0.homeUpcoming(ifChangedFrom: revision) }
-            guard isHomeSelected, changes == homeUpcomingChanges else { return }
+            guard (isHomeSelected || homeInspectorViewers > 0), changes == homeUpcomingChanges else { return }
             if let snapshot { keepHomeUpcoming(snapshot) }
             if !homeUpcomingSupported { homeUpcomingSupported = true }
             if homeUpcomingError != nil { homeUpcomingError = nil }
         } catch is CancellationError {
             return
         } catch CantripRemoteError.http(404, _) {
-            guard isHomeSelected else { return }
+            guard isHomeSelected || homeInspectorViewers > 0 else { return }
             resetHomeUpcoming()
         } catch {
-            guard isHomeSelected, homeUpcomingSupported else { return }
+            guard (isHomeSelected || homeInspectorViewers > 0), homeUpcomingSupported else { return }
             let message = CantripHomeUpcoming.errorMessage(error)
             if homeUpcomingError != message { homeUpcomingError = message }
         }

@@ -14,6 +14,7 @@ struct MacHomeWindow: View {
     @StateObject private var usageModel = CopilotUsageModel()
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("hermes.paused") private var paused = false
+    @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
     @State private var showingMaintenance = false
     @State private var confirmingDirectLocalClear = false
 
@@ -35,11 +36,43 @@ struct MacHomeWindow: View {
             MacHomeSidebar(env: env, remote: remote, voice: voice, navigation: navigation) {
                 navigation.sheet = .mascot
             }
-            .navigationSplitViewColumnWidth(min: 220, ideal: 248, max: 320)
+            .navigationSplitViewColumnWidth(min: 254, ideal: 268, max: 320)
         } detail: {
-            NavigationStack { detail }
-                .id(navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
+            HStack(spacing: 0) {
+                NavigationStack { detail }
+                    .id(navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if navigation.showingInspector, !navigation.showingDirectLocal {
+                    Rectangle()
+                        .fill(CantripHomeTheme.hairline)
+                        .frame(width: 1)
+                    CantripHomeInspectorView(
+                        remote: remote,
+                        segment: $navigation.inspectorSegment,
+                        selectedSpaceID: $navigation.inspectorSpaceID,
+                        onOpenTab: { navigation.openTab($0) },
+                        onOpenHomeChat: { navigation.openChat(prefill: $0) },
+                        onSendToHomeChat: { navigation.sendToHomeChat($0) },
+                        onOpenBackground: { sessionID in
+                            if let sessionID {
+                                navigation.openRun(sessionID, remote: remote)
+                            } else {
+                                navigation.showBackground()
+                            }
+                        },
+                        onOpenTasks: { navigation.showHome(.tasks) },
+                        onOpenSpaceFullScreen: { id in navigation.openSpace(id) },
+                        onClose: { navigation.showingInspector = false }
+                    )
+                    .frame(width: CantripHomeTheme.inspectorIdealWidth)
+                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                }
+            }
+            .animation(.easeOut(duration: 0.18), value: navigation.showingInspector)
+            .background(CantripHomeTheme.canvasBackground)
         }
+        .navigationTitle(detailNavigationTitle)
+        .navigationSubtitle(detailNavigationSubtitle)
         .frame(minWidth: 760, minHeight: 540)
         .toolbar { toolbar }
         .focusedSceneValue(\.startFreshTabID, startFreshTabID)
@@ -67,6 +100,13 @@ struct MacHomeWindow: View {
             remote.setFrontmost(NSApplication.shared.isActive)
             #if DEBUG
             if !DirectLocalQA.isActive { voice.requestAuth() }
+            if UserDefaults.standard.bool(forKey: "CantripUITestInspector") {
+                if let raw = UserDefaults.standard.string(forKey: "CantripUITestInspectorSegment"),
+                   let seg = CantripInspectorSegment(rawValue: raw) {
+                    navigation.inspectorSegment = seg
+                }
+                navigation.showingInspector = true
+            }
             #else
             voice.requestAuth()
             #endif
@@ -121,6 +161,37 @@ struct MacHomeWindow: View {
 
     /// The lane the chat actually shows; a requested switch waits for an in-flight send.
     private var isTabOpen: Bool { vm.activeLane == .cantrip }
+
+    private var detailNavigationTitle: String {
+        if navigation.showingDirectLocal { return "Local Model" }
+        if isTabOpen {
+            return remote.selectedSession?.title
+                ?? remote.sessions.first(where: { $0.id == remote.selectedSessionID })?.title
+                ?? "Tab"
+        }
+        if navigation.section == .chat {
+            return CantripMascotName.display(mascotName)
+        }
+        return navigation.section.title
+    }
+
+    private var detailNavigationSubtitle: String {
+        if navigation.showingDirectLocal { return "On this Mac · not synced" }
+        if paused { return "Agent paused" }
+        if vm.isWorking { return vm.runStatusText ?? "Working…" }
+        if !remote.isConnected { return remote.connectionLabel }
+        if isTabOpen || navigation.section == .chat,
+           let metadata = remote.selectedSession?.conciseHeaderMetadata {
+            if isTabOpen, let folder = remote.selectedSession?.workdir, !folder.isEmpty {
+                return "\(metadata) · \((folder as NSString).abbreviatingWithTildeInPath)"
+            }
+            return metadata
+        }
+        if isTabOpen, let folder = remote.selectedSession?.workdir, !folder.isEmpty {
+            return (folder as NSString).abbreviatingWithTildeInPath
+        }
+        return ""
+    }
 
     /// The tab on screen (a project tab, or Home's chat).
     private var visibleTabID: String? {
@@ -199,7 +270,8 @@ struct MacHomeWindow: View {
         }
     }
 
-    /// A project tab: Stop, delivery (Auto) and the tab's More menu.
+    /// A project tab: Stop (when working), collapsible Inspector toggle, and More menu.
+    /// Delivery mode and Model/Backend controls live cleanly inside the floating composer card.
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             CantripStopButton(
@@ -211,28 +283,61 @@ struct MacHomeWindow: View {
                 onStop: vm.stopRemote
             )
             .disabled(vm.sending)
-            if remote.selectedSession != nil {
-                CantripDeliveryPicker(deliveryMode: $vm.remoteDeliveryMode, compact: true)
-                    .disabled(remote.isMutating || vm.sending)
-                    .help("Delivery: how a message reaches a working tab")
-            }
-            MacTerminalButton(navigation: navigation, session: remote.selectedSession)
+            inspectorToolbarButton
             moreMenu
         }
     }
 
     @ToolbarContentBuilder private var homeToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
-            MacHomeBackgroundButton(activeCount: backgroundCount, inputCount: backgroundInputCount) {
-                navigation.showingBackground = true
-            }
-            if navigation.section == .chat, remote.selectedSession != nil {
-                CantripDeliveryPicker(deliveryMode: $vm.remoteDeliveryMode, compact: true)
-                    .disabled(remote.isMutating || vm.sending)
-                MacTerminalButton(navigation: navigation, session: remote.selectedSession)
-            }
+            inspectorToolbarButton
             moreMenu
         }
+    }
+
+    private var inspectorToolbarButton: some View {
+        let attention = CantripInspectorState.attentionCount(
+            sessions: remote.sessions,
+            homeSummary: remote.currentHomeSummary,
+            background: remote.homeBackground
+        )
+        let active = navigation.showingInspector
+        return Button {
+            withAnimation(.easeOut(duration: 0.18)) {
+                navigation.toggleInspector()
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "sidebar.right")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.82))
+                Text("Inspector")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(active ? Color(red: 0.576, green: 0.773, blue: 0.992) : Color.primary.opacity(0.82))
+                if attention > 0, !active {
+                    Circle()
+                        .fill(CantripHomeTheme.workingAmber)
+                        .frame(width: 6, height: 6)
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 27)
+            .background(
+                active ? CantripHomeTheme.accentSky.opacity(0.16) : Color.white.opacity(0.04),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        active ? CantripHomeTheme.accentSky.opacity(0.32) : Color.white.opacity(0.08),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help(active ? "Hide Inspector (⌘])" : "Show Inspector — Live, Spaces & Terminal (⌘])")
+        .accessibilityLabel(active ? "Hide Inspector" : "Show Inspector")
+        .accessibilityIdentifier("home.inspector.toggle")
     }
 
     /// The one More menu in every toolbar: the open tab's actions (or Home's model and
@@ -282,6 +387,16 @@ struct MacHomeWindow: View {
             // Pause Agent is app-wide (Settings, the app menu and the Dock menu); Voice Mode opens
             // from the composer's microphone and Tab › Voice Mode (⇧⌘V).
             Section {
+                if !navigation.showingDirectLocal {
+                    Button("Background Runs…", systemImage: "gearshape.2") {
+                        navigation.showingBackground = true
+                    }
+                    Button(navigation.showingInspector && navigation.inspectorSegment == .terminal
+                           ? "Hide Terminal" : "Terminal", systemImage: "apple.terminal") {
+                        navigation.toggleTerminalInspector()
+                    }
+                    .disabled(remote.selectedSession == nil)
+                }
                 if navigation.showingDirectLocal || isTabOpen {
                     Button("Back to Home", systemImage: "house") { navigation.showHome() }
                 }

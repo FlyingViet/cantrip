@@ -287,6 +287,8 @@ final class CantripRemoteModel: ObservableObject {
     var homeUpcomingChanges = 0
     /// Tasks screens showing now: the poll reads Upcoming only while one is.
     var homeUpcomingViewers = 0
+    /// Inspector panes showing now: the poll keeps Spaces, Upcoming and Background current even while a project tab is open.
+    var homeInspectorViewers = 0
     var pollingTask: Task<Void, Never>?
     var detailRefreshTask: Task<Void, Never>?
     var detailRefreshKey: String?

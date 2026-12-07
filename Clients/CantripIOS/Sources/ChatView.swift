@@ -41,6 +41,12 @@ struct ChatView: View {
     /// The window's top safe area (the status bar) without the header's inset.
     @State var windowTopInset: CGFloat = 0
     @State var showSettings = false
+    @State var settingsInitialPage: SettingsPage? = nil
+    /// Collapsible right Inspector (Concept 2): side-by-side/overlay on iPad & unfolded Duo, sheet on iPhone/folded Duo.
+    @State var showInspector = false
+    @State var inspectorSegment: CantripInspectorSegment = .live
+    @State var inspectorSpaceID: String? = nil
+    @State var conversationWidth: CGFloat = 0
     /// The unfolded iPhone Duo's sidebar, closed by default for maximum width (matching Familiar).
     /// Saved, so folding, unfolding, rotating and the keyboard preserve the user's choice.
     @AppStorage("cantrip.duoSidebar.expanded") var duoSidebarOpen = false
@@ -125,6 +131,9 @@ struct ChatView: View {
             showsPersistentSidebar: showsDuoSidebar,
             sidebarOverlays: $duoSidebarOverlays,
             dismissPersistentSidebar: { withAnimation(.snappy) { isDuoSidebarOpen = false } },
+            showsInspector: usesInlineInspector && showInspector && !isSpaceFullWidth,
+            inspectorWidth: isPad ? CantripHomeTheme.inspectorIdealWidth : CantripHomeTheme.inspectorCompactWidth,
+            dismissInspector: { withAnimation(.snappy) { showInspector = false } },
             usesDuoTopBar: usesDuoTopBar,
             showsDuoTopBar: !isSpaceFullWidth,
             canSwipeOpenPersistentSidebar: effectiveTraits.isUnfoldedDuo && !isSpaceFullWidth && vm.activeLane.usesCantripRemote && remoteTabsEnabled,
@@ -202,6 +211,7 @@ struct ChatView: View {
             .fullScreenCover(
                 isPresented: $showSettings,
                 onDismiss: {
+                    settingsInitialPage = nil
                     if vm.activeLane == .home {
                         Task {
                             await remote.selectHome()
@@ -214,7 +224,16 @@ struct ChatView: View {
                 }
             ) {
                 SettingsView(env: env, remote: remote, voice: voice,
-                             canChangeGateway: !vm.sending, displayTraits: effectiveTraits)
+                             canChangeGateway: !vm.sending, displayTraits: effectiveTraits,
+                             initialPage: settingsInitialPage)
+            }
+            .sheet(isPresented: Binding(
+                get: { showInspector && !usesInlineInspector },
+                set: { if !$0 { showInspector = false } }
+            )) {
+                inspectorPanel(showsCloseButton: true)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
             }
             .sheet(isPresented: $showNewSpaceSheet) {
                 CantripNewSpaceSheet { description in
@@ -339,6 +358,8 @@ struct ChatView: View {
             duoAppRail
         } duoTopBar: { barWidth in
             duoInlineTopBar(barWidth: barWidth)
+        } inspector: {
+            inspectorPanel(showsCloseButton: false)
         }
         // Inside a tab, the same swipe right (from anywhere) that opens the drawer in Home drags the tab
         // away to Home (on the iPhone Duo it opens the tab picker instead).
@@ -554,6 +575,14 @@ struct ChatView: View {
             transcriptList
                 .id(transcriptIdentity)
                 .environment(\.cantripStepDetails, vm.activeLane.usesCantripRemote ? remote.stepDetailsLoader : nil)
+                .environment(\.cantripProseMaxWidth, usesWideReadingColumn ? CantripHomeTheme.proseMaxWidth : nil)
+                .contentMargins(
+                    .horizontal,
+                    usesWideReadingColumn
+                        ? max(20, (conversationWidth - CantripHomeTheme.wideContentMaxWidth) / 2)
+                        : 0,
+                    for: .scrollContent
+                )
             if vm.activeLane.usesCantripRemote {
                 CantripPinnedSubagents(
                     remote: remote,
@@ -564,9 +593,22 @@ struct ChatView: View {
                     maxHeight: max(120, chatAvailableHeight * 0.35),
                     compact: compactActivity
                 )
+                .frame(maxWidth: usesWideReadingColumn ? CantripHomeTheme.wideContentMaxWidth : .infinity)
             }
             inputBar
         }
+        .background(vm.activeLane.usesCantripRemote ? CantripHomeTheme.canvasBackground : Color(.systemBackground))
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { conversationWidth = $0 }
+    }
+
+    /// True on wide canvases (iPad regular width & unfolded iPhone Duo) where tables/code expand to 1020pt while prose stays ~820pt.
+    var usesWideReadingColumn: Bool {
+        vm.activeLane.usesCantripRemote && conversationWidth >= 660
+    }
+
+    /// True when the collapsible right Inspector renders inline/overlay beside chat (iPad & unfolded Duo), vs sheet on compact iPhone/folded Duo.
+    var usesInlineInspector: Bool {
+        vm.activeLane.usesCantripRemote && (isPad || effectiveTraits.isUnfoldedDuo)
     }
 
     /// The folded iPhone Duo's outer display is short: the running work above the composer (subagents,
@@ -597,41 +639,24 @@ struct ChatView: View {
 
     func chatHeader(statusBand: CGFloat? = nil) -> some View {
         ChatHeader(
-            style: showsDuoSidebar ? .sidebar
-                : vm.activeLane == .home ? .mascot
+            style: (showsDuoSidebar || isPad) ? .sidebar
+                : vm.activeLane == .home ? .compact
                 : vm.activeLane == .cantrip ? .tab : .standard,
             // On the Duo the one navigation bar holds the actions (`duoBarItems`).
             usesDuoBar: true,
             actionsInRail: showsDuoAppRail,
             statusBand: statusBand,
-            mac: viewMacButton
+            mac: viewMacButton,
+            inspector: inspectorHeaderButton
         ) {
             if vm.activeLane == .cantrip {
                 CantripTabHeaderTitle(
                     session: remote.selectedSession,
                     connectionState: remote.connectionState,
-                    alignment: showsDuoSidebar ? .leading : .center
+                    alignment: (showsDuoSidebar || isPad) ? .leading : .center
                 )
-            } else if vm.activeLane == .home, showsDuoSidebar {
-                // Pip is in the sidebar; the header names the section like Gateway Mac's toolbar.
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(homeSection.title).font(.headline).lineLimit(1)
-                    Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                .accessibilityIdentifier("chat.header.title")
             } else if vm.activeLane == .home {
-                ExecutionLanePicker(
-                    env: env,
-                    remote: remote,
-                    centeredTitle: "Cantrip Home",
-                    mascotMood: homeMascotMood
-                )
-                .disabled(vm.sending || importingImages || submittingRemote)
+                quietHomeHeaderTitle(leading: showsDuoSidebar || isPad)
             } else {
                 ChatHeaderTitle(title: vm.tabTitle, isLocked: vm.isTabLocked,
                                 isWorking: vm.isWorking)
@@ -659,7 +684,6 @@ struct ChatView: View {
             }
         } delivery: {
             if showsDuoSidebar, vm.activeLane == .cantrip {
-                // Gateway Mac's toolbar order: Stop, delivery, then the tab's menu.
                 CantripStopButton(
                     session: remote.selectedSession,
                     isConnected: remote.isConnected,
@@ -670,10 +694,6 @@ struct ChatView: View {
                     onStop: vm.stopRemote
                 )
                 .disabled(vm.sending || importingImages || submittingRemote)
-            }
-            if vm.activeLane.usesCantripRemote, remote.selectedSession != nil {
-                CantripDeliveryPicker(deliveryMode: $vm.remoteDeliveryMode, compact: true)
-                    .disabled(remote.isMutating || vm.sending || importingImages || submittingRemote)
             }
         } settings: {
             ChatSettingsButton { showSettings = true }
@@ -688,6 +708,128 @@ struct ChatView: View {
         } trailing: {
             chatMenu
         }
+    }
+
+    /// Quieter Home chat header: compact mascot + name + concise model/context metadata (no raw Tailscale URL).
+    func quietHomeHeaderTitle(leading: Bool) -> some View {
+        let subtitle = quietHeaderMetadata(compact: !leading)
+        return Button {
+            composerFocused = false
+            showMascotCustomization = true
+        } label: {
+            HStack(spacing: 8) {
+                CantripMascotView(mood: homeMascotMood, outfit: mascotOutfit, size: 28)
+                    .frame(width: 30, height: 30)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.14), lineWidth: 1))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(CantripMascotName.display(mascotName))
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let subtitle {
+                        Text(subtitle)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                }
+                if leading { Spacer(minLength: 0) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(CantripMascotName.display(mascotName))
+        .accessibilityValue(subtitle ?? (remote.isConnected ? "Connected" : remote.connectionLabel))
+        .accessibilityHint("Customizes the mascot")
+        .accessibilityIdentifier("chat.header.title")
+    }
+
+    func quietHeaderMetadata(compact: Bool) -> String? {
+        if paused { return "Agent paused" }
+        if vm.isWorking { return vm.runStatusText ?? "Working…" }
+        if !remote.isConnected { return remote.connectionLabel }
+        return compact
+            ? remote.selectedSession?.compactContextMetadata
+            : remote.selectedSession?.conciseHeaderMetadata
+    }
+
+    var inspectorHeaderButton: AnyView? {
+        guard vm.activeLane.usesCantripRemote else { return nil }
+        let attention = CantripInspectorState.attentionCount(
+            sessions: remote.sessions,
+            homeSummary: remote.currentHomeSummary,
+            background: remote.homeBackground
+        )
+        return AnyView(
+            Button {
+                composerFocused = false
+                withAnimation(.snappy) { showInspector.toggle() }
+            } label: {
+                Image(systemName: showInspector ? "sidebar.right" : "sidebar.right")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(showInspector ? CantripHomeTheme.accentSky : Color.primary)
+                    .overlay(alignment: .topTrailing) {
+                        if attention > 0, !showInspector {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 7, height: 7)
+                                .offset(x: 3, y: -2)
+                        }
+                    }
+                    .chatBarItemFrame()
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showInspector ? "Hide Inspector" : "Show Inspector")
+            .accessibilityIdentifier("home.inspector.toggle")
+        )
+    }
+
+    func inspectorPanel(showsCloseButton: Bool) -> some View {
+        CantripHomeInspectorView(
+            remote: remote,
+            segment: $inspectorSegment,
+            selectedSpaceID: $inspectorSpaceID,
+            onOpenTab: { id in
+                if !usesInlineInspector { showInspector = false }
+                openTab(id)
+            },
+            onOpenHomeChat: { prefill in
+                if !usesInlineInspector { showInspector = false }
+                openHomeChat(prefill: prefill)
+                if vm.activeLane != .home { returnHome() }
+            },
+            onSendToHomeChat: { prompt in
+                if !usesInlineInspector { showInspector = false }
+                if vm.activeLane != .home { returnHome() }
+                sendToHomeChat(prompt)
+            },
+            onOpenBackground: { sessionID in
+                if !usesInlineInspector { showInspector = false }
+                if let sessionID {
+                    openHomeRun(sessionID)
+                } else {
+                    showHomeBackground = true
+                }
+            },
+            onOpenTasks: {
+                if !usesInlineInspector { showInspector = false }
+                homeSection = .tasks
+                if vm.activeLane != .home { returnHome() }
+            },
+            onOpenSpaceFullScreen: { id in
+                showInspector = false
+                if vm.activeLane != .home { returnHome() }
+                openHomeSpace(id)
+            },
+            onClose: {
+                withAnimation(.snappy) { showInspector = false }
+            },
+            showsCloseButton: showsCloseButton
+        )
     }
 
     /// Everything `chatMenu` renders. The menu only rebuilds when this changes.

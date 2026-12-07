@@ -37,13 +37,17 @@ struct MacHomeCommands: Commands {
                     .keyboardShortcut(KeyEquivalent(Character("\(index + 1)")), modifiers: .command)
             }
             Button("Local Model on This Mac") { navigation.showDirectLocal() }
-                .keyboardShortcut("4", modifiers: .command)
+                .keyboardShortcut("l", modifiers: [.command, .shift])
             Divider()
+            Button(navigation.showingInspector ? "Hide Inspector" : "Show Inspector") {
+                navigation.toggleInspector()
+            }
+            .keyboardShortcut("]", modifiers: .command)
             Button("Background") { navigation.showBackground() }
                 .keyboardShortcut("b", modifiers: .command)
             Button("GitHub Builds") { navigation.sheet = .builds }
                 .keyboardShortcut("b", modifiers: [.command, .shift])
-            Button("Toggle Terminal") { navigation.showingTerminal.toggle() }
+            Button("Toggle Terminal") { navigation.toggleTerminalInspector() }
                 .keyboardShortcut("`", modifiers: .control)
             Divider()
         }

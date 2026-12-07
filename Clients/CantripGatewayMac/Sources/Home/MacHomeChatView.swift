@@ -57,8 +57,12 @@ struct MacHomeChatView: View {
         let index: Int
     }
 
-    /// Messages and the composer stay in a readable column on wide windows.
+    /// Compact panel reading width; main Home window expands adaptively (`wideContentMaxWidth` vs `proseMaxWidth`).
     static let readableWidth: CGFloat = 860
+
+    private var contentMaxWidth: CGFloat {
+        launcher.isActive ? Self.readableWidth : CantripHomeTheme.wideContentMaxWidth
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -71,19 +75,12 @@ struct MacHomeChatView: View {
                 subagents: CantripPinnedSubagents.liveForeground(in: remote.selectedSession?.transcript ?? []),
                 maxHeight: max(120, size.height * 0.35)
             )
-            .frame(maxWidth: Self.readableWidth)
+            .frame(maxWidth: contentMaxWidth)
             inputBar
-            if showsTerminal, navigation.showingTerminal, let session = remote.selectedSession,
-               session.id == remote.selectedSessionID {
-                MacTerminalPane(remote: remote, session: session, takesFocus: {
-                    defer { navigation.terminalWantsFocus = false }
-                    return navigation.terminalWantsFocus
-                }, onFocusChange: { navigation.terminalFocused = $0 }) { navigation.showingTerminal = false }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
         }
+        .background(launcher.isActive ? Color.clear : CantripHomeTheme.canvasBackground)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .navigationTitle(isTab ? remote.selectedSession?.title ?? openingTab?.title ?? "Tab" : "Chat")
+        .navigationTitle(isTab ? (remote.selectedSession?.title ?? openingTab?.title ?? "Tab") : CantripMascotName.display(mascotName))
         .navigationSubtitle(subtitle)
         .onDrop(of: [.fileURL, .image], isTargeted: $isDropTargeted, perform: dropImages)
         .overlay {
@@ -169,11 +166,15 @@ struct MacHomeChatView: View {
         // Mentions of open tabs open them in the sidebar's Tabs section.
         .cantripMentionLinks(remote: remote, onOpenTab: { navigation.openTab($0) })
         .environment(\.cantripStepDetails, remote.stepDetailsLoader)
+        .environment(\.cantripProseMaxWidth, launcher.isActive ? nil : CantripHomeTheme.proseMaxWidth)
         .contentMargins(.horizontal, sideMargin, for: .scrollContent)
         .textSelection(.enabled)
     }
 
-    private var sideMargin: CGFloat { max(0, (size.width - Self.readableWidth) / 2) }
+    private var sideMargin: CGFloat {
+        let minEdge: CGFloat = launcher.isActive ? 0 : 28
+        return max(minEdge, (size.width - contentMaxWidth) / 2)
+    }
 
     /// A tab picked in the sidebar whose conversation is still loading (none was cached), or has
     /// loaded and not reached this view yet: never "No tab open" or an empty tab in between.
@@ -283,7 +284,7 @@ struct MacHomeChatView: View {
                 }
                 CantripDetailNotice(model: remote)
             }
-            .frame(maxWidth: Self.readableWidth)
+            .frame(maxWidth: contentMaxWidth)
             .padding(.horizontal, 16)
             .padding(.vertical, 8)
             .frame(maxWidth: .infinity)
@@ -292,16 +293,23 @@ struct MacHomeChatView: View {
         }
     }
 
+    /// Quieter chat header metadata: concise backend + real context usage, without duplicating the Tailscale URL.
     private var subtitle: String {
         if paused { return "Agent paused" }
+        if vm.isWorking { return vm.runStatusText ?? "Working…" }
+        if !remote.isConnected { return remote.connectionLabel }
+        if let metadata = remote.selectedSession?.conciseHeaderMetadata {
+            if isTab, let folder = remote.selectedSession?.workdir, !folder.isEmpty {
+                return "\(metadata) · \((folder as NSString).abbreviatingWithTildeInPath)"
+            }
+            return metadata
+        }
         if isTab {
-            // "Working · ~/Coding/Plexa", like the tab rows' state.
             let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState).text
             guard let folder = remote.selectedSession?.workdir, !folder.isEmpty else { return state }
             return "\(state) · \((folder as NSString).abbreviatingWithTildeInPath)"
         }
-        if vm.isWorking { return vm.runStatusText ?? "Working…" }
-        return remote.isConnected ? remote.endpointHost : remote.connectionLabel
+        return ""
     }
 
     // MARK: Input
@@ -384,14 +392,29 @@ struct MacHomeChatView: View {
                         onPick: pickMention
                     )
                 }
-                composer
+                if launcher.isActive {
+                    composer
+                } else {
+                    floatingComposer
+                }
             }
         }
-        .frame(maxWidth: Self.readableWidth)
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
+        .frame(maxWidth: launcher.isActive ? Self.readableWidth : CantripHomeTheme.composerMaxWidth)
+        .padding(.horizontal, launcher.isActive ? 16 : 28)
+        .padding(.top, launcher.isActive ? 10 : 6)
+        .padding(.bottom, launcher.isActive ? 10 : 18)
         .frame(maxWidth: .infinity)
-        .background(.bar)
+        .background {
+            if launcher.isActive {
+                Rectangle().fill(.bar)
+            } else {
+                LinearGradient(
+                    colors: [CantripHomeTheme.canvasBackground.opacity(0), CantripHomeTheme.canvasBackground],
+                    startPoint: .top,
+                    endPoint: UnitPoint(x: 0.5, y: 0.32)
+                )
+            }
+        }
         .background {
             MacSlashKeyMonitor(isActive: slashPresentation != nil, onKey: handleSlashKey)
                 .frame(width: 0, height: 0)
@@ -642,6 +665,137 @@ struct MacHomeChatView: View {
         guard let mentions = mentionDrafts[key], !mentions.isEmpty else { return }
         let kept = CantripTabMentions.remaining(mentions, in: input)
         if kept != mentions { mentionDrafts[key] = kept.isEmpty ? nil : kept }
+    }
+
+    /// Concept 1 floating rounded multi-line composer card used in the main Home window.
+    private var floatingComposer: some View {
+        let canSend = !paused && !importingImages && !submittingRemote && !vm.sending
+            && destinationReady && composerAcceptsText && !remote.isMutating
+            && (!input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || hasImageDraft)
+        let session = remote.selectedSession
+        let supportsMentions = CantripTabMentions.supportsMentions(session)
+        let supportsSlash = remote.slashCommandContext != nil
+        let isPrivateLocal = session?.isLocalPrivate == true
+        let canOpenModel = session?.supportsModelSettings == true || isPrivateLocal
+
+        return CantripFloatingComposer(
+            showsMentionButton: supportsMentions,
+            showsSlashButton: supportsSlash,
+            isDisabled: !destinationReady || !composerAcceptsText || vm.sending || submittingRemote,
+            onInsertMention: { insertComposerTrigger("@") },
+            onInsertSlash: { insertComposerTrigger("/") }
+        ) {
+            if let sessionID = remote.selectedSessionID {
+                ImageAttachmentPicker(
+                    attachments: imageDraft(for: sessionID),
+                    importID: $imageImportID,
+                    imageSupport: session?.id == sessionID ? session?.supportsImageAttachments : nil,
+                    disabled: imagePickerDisabled,
+                    video: videoDraft(for: sessionID),
+                    videoSupport: session?.id == sessionID ? session?.supportsVideoAttachments : nil,
+                    files: fileDraft(for: sessionID),
+                    fileSupport: session?.id == sessionID ? session?.supportsFileAttachments : nil,
+                    mixedSupport: session?.id == sessionID ? session?.supportsMixedAttachments : nil,
+                    paste: $composerPaste,
+                    compact: true
+                )
+                .id(sessionID)
+            }
+        } message: {
+            TextField(
+                CantripInputComposer.placeholder(
+                    for: remote.chatInputRequest, mode: vm.remoteDeliveryMode,
+                    recipient: isTab ? session?.title ?? "Cantrip" : CantripMascotName.display(mascotName)
+                ),
+                text: Binding(get: { input }, set: { input = $0; fieldText = $0 }),
+                axis: .vertical
+            )
+            .id(composerRevision)
+            .focused($composerFocused)
+            .textFieldStyle(.plain)
+            .font(.system(size: 14))
+            .lineLimit(1...12)
+            .padding(.top, 2)
+            .padding(.bottom, 4)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .disabled(!destinationReady || !composerAcceptsText || vm.sending || submittingRemote)
+            .macComposerNewlineKeys(focused: composerFocused)
+            .onSubmit(sendText)
+            .help("Return sends. Shift-Return or Option-Return adds a new line. Type / for commands and skills, @ to mention another tab.")
+            .composerPaste(isEnabled: !imagePickerDisabled && !importingImages) {
+                composerPaste = ComposerPasteRequest(providers: $0)
+            }
+            .accessibilityIdentifier("chat.message")
+        } trailing: {
+            if session != nil, !isPrivateLocal {
+                CantripComposerDeliveryChip(
+                    deliveryMode: $vm.remoteDeliveryMode,
+                    isDisabled: remote.isMutating || vm.sending || submittingRemote
+                )
+            }
+            if canOpenModel, let session {
+                CantripComposerModelChip(
+                    label: session.effectiveBackendLabel ?? "Model",
+                    isPrivateLocal: isPrivateLocal,
+                    isDisabled: remote.isMutating
+                ) {
+                    remote.modelSettingsSession = session
+                }
+            }
+            CantripStopButton(
+                session: session,
+                isConnected: remote.isConnected,
+                isMutating: remote.isMutating,
+                isStopping: remote.stoppingSessionID != nil
+                    && remote.stoppingSessionID == remote.selectedSessionID,
+                iconOnly: true,
+                compact: true,
+                onStop: vm.stopRemote
+            )
+            .disabled(vm.sending || importingImages || submittingRemote)
+            ChatMicrophoneButton(
+                isListening: voice.isListening,
+                isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+                onStart: {
+                    if voice.isSpeaking { vm.interruptAndListen() } else { voice.startListening() }
+                },
+                onFinish: { voice.stopListening(finalize: true) },
+                onContinuousVoice: {
+                    voice.stopListening(finalize: false)
+                    navigation.sheet = .voiceMode
+                },
+                compact: true
+            )
+            .help("Talk to Cantrip: hold and release, or click to start and click again to send. Double-click for voice mode.")
+            CantripComposerSendButton(
+                isBusy: vm.sending || submittingRemote || importingImages,
+                canSend: canSend,
+                accessibilityLabel: vm.remoteDeliveryMode == .auto && remote.chatInputRequest != nil
+                    ? "Send reply" : "Send prompt",
+                action: sendText
+            )
+        } accessory: {
+            CantripInputComposer(
+                model: remote, deliveryMode: vm.remoteDeliveryMode,
+                maxHeight: min(360, max(72, size.height * 0.45)),
+                busy: vm.sending || submittingRemote || importingImages
+            )
+        }
+    }
+
+    private func insertComposerTrigger(_ trigger: String) {
+        if trigger == "/" {
+            input = "/"
+            fieldText = "/"
+            remote.refreshSlashCommandsIfNeeded()
+        } else {
+            let needsSpace = !input.isEmpty && !input.hasSuffix(" ") && !input.hasSuffix("\n")
+            input += needsSpace ? " @" : "@"
+            fieldText = input
+            composerCaret = nil
+        }
+        composerFocused = true
+        MacSlashKeyMonitor.moveInsertionPointToEnd()
     }
 
     private var composer: some View {
