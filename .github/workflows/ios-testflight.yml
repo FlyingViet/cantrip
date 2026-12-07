@@ -35,11 +35,12 @@ env:
 
 jobs:
   testflight:
-    # Self-hosted Apple Silicon Mac with the side-by-side Xcode 27.1 Duo SDK.
-    # If other self-hosted runners
-    # share the machine, build serially (concurrent codesign collides on the
-    # login keychain).
-    runs-on: [self-hosted, macOS]
+    # Self-hosted Apple Silicon Mac with Xcode 27.1 (Duo SDK).
+    # Requiring the `xcode-27.1` runner label prevents Xcode-27.2-only runners
+    # from claiming TestFlight jobs and failing toolchain selection.
+    # If other self-hosted runners share the machine, build serially (concurrent
+    # codesign collides on the login keychain).
+    runs-on: [self-hosted, macOS, xcode-27.1]
     timeout-minutes: 40
     environment: testflight
     defaults:
@@ -56,9 +57,36 @@ jobs:
 
       - name: Select Duo toolchain for this job
         run: |
-          DEVELOPER_DIR="$HOME/Applications/Xcode-27.1-beta.app/Contents/Developer"
-          test -d "$DEVELOPER_DIR"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
+          REQUIRED_SDK="27.1"
+          SELECTED=""
+          CHECKED=""
+          candidates=()
+          if ACTIVE_DEV=$(xcode-select -p 2>/dev/null); then
+            candidates+=("$ACTIVE_DEV")
+          fi
+          candidates+=("/Applications/Xcode.app/Contents/Developer")
+          shopt -s nullglob
+          for app in /Applications/Xcode*.app "$HOME"/Applications/Xcode*.app "$HOME"/Applications/Xcode*/*.app; do
+            [ -d "$app/Contents/Developer" ] && candidates+=("$app/Contents/Developer")
+          done
+          shopt -u nullglob
+          for dev in "${candidates[@]}"; do
+            [ -d "$dev" ] || continue
+            case " $CHECKED " in *" $dev "*) continue ;; esac
+            CHECKED="$CHECKED $dev"
+            sdk=$(DEVELOPER_DIR="$dev" xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || true)
+            echo "Checking $dev -> iphoneos SDK ${sdk:-unknown}"
+            if [ "$sdk" = "$REQUIRED_SDK" ]; then
+              SELECTED="$dev"
+              break
+            fi
+          done
+          if [ -z "$SELECTED" ]; then
+            echo "::error::No installed Xcode with iphoneos SDK $REQUIRED_SDK found (checked:${CHECKED:- none})."
+            exit 1
+          fi
+          echo "Selected DEVELOPER_DIR=$SELECTED (iphoneos $REQUIRED_SDK)"
+          echo "DEVELOPER_DIR=$SELECTED" >> "$GITHUB_ENV"
 
       - name: Toolchain versions
         run: |

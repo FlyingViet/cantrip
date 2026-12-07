@@ -1,0 +1,532 @@
+#!/usr/bin/env python3
+"""Unit tests for Scripts/check.py (`make check`) and ios-testflight.yml toolchain selection."""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CHECK_SCRIPT = REPO_ROOT / "Scripts/check.py"
+
+spec = importlib.util.spec_from_file_location("cantrip_check", CHECK_SCRIPT)
+assert spec and spec.loader
+chk = importlib.util.module_from_spec(spec)
+sys.modules["cantrip_check"] = chk
+spec.loader.exec_module(chk)
+
+
+def _write(root: Path, rel: str, content: str) -> Path:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8")
+    return path
+
+
+def _scaffold_valid_mascot_repo(root: Path) -> None:
+    _write(
+        root,
+        "Clients/CantripIOS/Sources/CantripMascot.swift",
+        """
+        enum CantripMascotMood: Equatable, CaseIterable {
+            case idle
+            case thinking
+            case searching
+            case working
+            case writing
+            case sleeping
+
+            var isBusy: Bool {
+                switch self {
+                case .thinking, .searching, .working, .writing: true
+                default: false
+                }
+            }
+        }
+        enum CantripMascotActivity: Equatable {
+            case thinking
+            case searching
+            case working
+            case writing
+        }
+        enum CantripMascotOutfit: String, CaseIterable {
+            case luma
+            case starryPlush
+            case dinoHoodie
+        }
+        """,
+    )
+    _write(
+        root,
+        "Clients/CantripIOS/Watch/WatchMascotView.swift",
+        """
+        enum WatchMascotOutfit: String, CaseIterable {
+            case luma
+            case starryPlush
+            case dinoHoodie
+        }
+        """,
+    )
+    _write(
+        root,
+        "Sources/Cantrip/MascotLibrary.swift",
+        """
+        final class MascotLibrary {
+            static let builtInIDs: [String] = ["luma", "starryPlush", "dinoHoodie"]
+            static let validFrameStates: [String] = ["idle", "blink", "listening", "thinking", "speaking", "sleeping"]
+        }
+        """,
+    )
+    _write(
+        root,
+        "Sources/Cantrip/MascotGenerator.swift",
+        """
+        enum MascotStyle: String, CaseIterable {
+            case auto
+            case pixel
+            case retro
+        }
+        enum MascotSVGSanitizer {
+            static let stateOrder: [String] = ["idle", "blink", "listening", "thinking", "speaking", "sleeping"]
+        }
+        """,
+    )
+    _write(
+        root,
+        "Clients/CantripIOS/Shared/CantripMascotCore.swift",
+        """
+        struct CantripHostMascotProfile: Codable {
+            var name: String
+            var activeMascotID: String
+            var updatedAt: TimeInterval
+            var revision: String
+        }
+        struct CantripHostMascotPalette: Codable {
+            let bgTop: String
+            let bgBottom: String
+        }
+        struct CantripHostMascotVectorSpec: Codable {
+            let archetype: String
+        }
+        struct CantripHostMascotSummary: Codable {
+            let id: String
+            let title: String
+        }
+        struct CantripHostMascotCatalog: Codable {
+            let profile: CantripHostMascotProfile
+            let packs: [CantripHostMascotSummary]
+        }
+        enum CantripHostMascotStyle: String, CaseIterable {
+            case auto
+            case pixel
+            case retro
+        }
+        """,
+    )
+    _write(
+        root,
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/mascot.ts",
+        """
+        export type MascotMood = "idle" | "thinking" | "searching" | "working" | "writing" | "sleeping";
+        export const MOODS: readonly MascotMood[] = ["idle", "thinking", "searching", "working", "writing", "sleeping"];
+        export type MascotActivity = "thinking" | "searching" | "working" | "writing";
+        export function isBusy(mood: MascotMood): boolean {
+          return mood === "thinking" || mood === "searching" || mood === "working" || mood === "writing";
+        }
+        const MOOD_TITLES: Record<MascotMood, string> = {
+          idle: "Resting",
+          thinking: "Thinking",
+          searching: "Searching",
+          working: "Working",
+          writing: "Writing",
+          sleeping: "Asleep",
+        };
+        export type OutfitID = "starryPlush" | "dinoHoodie";
+        """,
+    )
+    _write(
+        root,
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/Pip.tsx",
+        """
+        export function renderMood(mood: MascotMood) {
+          if (mood === "sleeping") return "z";
+          return isBusy(mood) ? "b" : "i";
+        }
+        """,
+    )
+    _write(
+        root,
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/MascotCustomization.tsx",
+        """
+        const MOOD_ICONS = {
+          idle: A,
+          thinking: B,
+          searching: C,
+          working: D,
+          writing: E,
+          sleeping: F,
+        };
+        export function View() {
+          return (
+            <select aria-label="Mascot art style">
+              <option value="auto">Any</option>
+              <option value="pixel">Pixel</option>
+              <option value="retro">Retro</option>
+            </select>
+          );
+        }
+        """,
+    )
+    _write(
+        root,
+        "Clients/CantripGatewayMac/windows/src/gateway/api/types.ts",
+        """
+        export interface HostMascotProfile {
+          name: string;
+          activeMascotID: string;
+          updatedAt: number;
+          revision: string;
+        }
+        export interface HostMascotPalette {
+          bgTop: string;
+          bgBottom: string;
+        }
+        export interface HostMascotVectorSpec {
+          archetype: string;
+        }
+        export interface HostMascotSummary {
+          id: string;
+          title: string;
+        }
+        export interface HostMascotCatalog {
+          profile: HostMascotProfile;
+          packs: HostMascotSummary[];
+        }
+        """,
+    )
+
+
+class MascotParityRuleTests(unittest.TestCase):
+    def test_passes_when_swift_and_windows_match(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _scaffold_valid_mascot_repo(root)
+            self.assertEqual(chk.check_mascot_parity(root), [])
+
+    def test_catches_invalid_pip_mood_comparison_like_812f724d(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _scaffold_valid_mascot_repo(root)
+            _write(
+                root,
+                "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/Pip.tsx",
+                """
+                export function spriteFrameForMood(mood: MascotMood) {
+                  if (mood === "thinking" || mood === "running" || mood === "editing") return "busy";
+                  return "idle";
+                }
+                """,
+            )
+            findings = chk.check_mascot_parity(root)
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f.rule == "mascot-parity" for f in findings))
+            self.assertTrue(any("running" in f.message for f in findings))
+            self.assertTrue(any("editing" in f.message for f in findings))
+
+    def test_catches_mood_style_outfit_and_wire_contract_drift(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _scaffold_valid_mascot_repo(root)
+            # Drift 1: remove a style option from Windows customization dropdown
+            custom = root / "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/MascotCustomization.tsx"
+            custom.write_text(custom.read_text().replace('<option value="retro">Retro</option>', ""), encoding="utf-8")
+            # Drift 2: add a wire field in Swift without updating Windows types.ts
+            core = root / "Clients/CantripIOS/Shared/CantripMascotCore.swift"
+            core.write_text(
+                core.read_text().replace("var revision: String", "var revision: String\n    var badge: String"),
+                encoding="utf-8",
+            )
+            findings = chk.check_mascot_parity(root)
+            messages = [f.message for f in findings]
+            self.assertTrue(any("style picker" in m for m in messages), messages)
+            self.assertTrue(any("HostMascotProfile" in m for m in messages), messages)
+
+
+class WatchNetworkRuleTests(unittest.TestCase):
+    def test_ignores_comments_and_catches_real_nwconnection_and_import_network(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/GoodWatchClient.swift",
+                """
+                import Foundation
+                // Per TN3135, never use NWConnection or import Network on watchOS.
+                let note = "No NWConnection here"
+                """,
+            )
+            self.assertEqual(chk.check_watch_network(root), [])
+
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/BadWatchClient.swift",
+                """
+                import Foundation
+                import Network
+                final class BadSocket {
+                    var conn: NWConnection?
+                }
+                """,
+            )
+            findings = chk.check_watch_network(root)
+            self.assertEqual(len(findings), 2)
+            self.assertEqual(findings[0].rule, "watch-network")
+            self.assertIn("TN3135", findings[0].fix)
+
+
+class SiriIntentNamesRuleTests(unittest.TestCase):
+    def test_catches_apple_product_names_and_allows_neutral_copy(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/GoodIntent.swift",
+                """
+                import AppIntents
+                // Apple Watch / Mac / Siri mentioned only in comments are fine.
+                struct GoodIntent: AppIntent {
+                    static let title: LocalizedStringResource = "Ask Cantrip"
+                    static let description = IntentDescription("Send a request to Cantrip Home.")
+                }
+                struct GoodShortcuts: AppShortcutsProvider {
+                    static var appShortcuts: [AppShortcut] {
+                        AppShortcut(
+                            intent: GoodIntent(),
+                            phrases: ["Ask \\(.applicationName)"],
+                            shortTitle: "Ask Cantrip",
+                            systemImageName: "waveform"
+                        )
+                    }
+                }
+                """,
+            )
+            self.assertEqual(chk.check_siri_intent_names(root), [])
+
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/BadIntent.swift",
+                """
+                import AppIntents
+                struct BadIntent: AppIntent {
+                    static let title: LocalizedStringResource = "Ask Mac"
+                    static let description = IntentDescription("Talk to your Apple Watch and iPhone.")
+                }
+                struct BadShortcuts: AppShortcutsProvider {
+                    static var appShortcuts: [AppShortcut] {
+                        AppShortcut(
+                            intent: BadIntent(),
+                            phrases: ["Ask Siri with \\(.applicationName)"],
+                            shortTitle: "Watch Helper",
+                            systemImageName: "mic"
+                        )
+                    }
+                }
+                """,
+            )
+            findings = chk.check_siri_intent_names(root)
+            self.assertGreaterEqual(len(findings), 4)
+            self.assertTrue(all(f.rule == "siri-names" for f in findings))
+            self.assertTrue(all("ITMS-90626" in f.fix for f in findings))
+
+
+class WatchAudioActivationRuleTests(unittest.TestCase):
+    def test_passes_async_first_and_catches_sync_before_async_or_ws_before_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/WatchDuplexAudioEngine.swift",
+                """
+                final class LiveBackend {
+                    func activateSessionAsync() async throws {
+                        AVAudioSession.sharedInstance().activate(options: []) { _, _ in }
+                    }
+                    func setSessionActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {
+                        try AVAudioSession.sharedInstance().setActive(active, options: options)
+                    }
+                }
+                final class Engine {
+                    func configureAudioSessionAsync() async throws {
+                        try await backend.activateSessionAsync()
+                        if !route.hasInputs {
+                            try backend.setSessionActive(true, options: [])
+                        }
+                    }
+                }
+                """,
+            )
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/WatchDuplexClient.swift",
+                """
+                final class Controller {
+                    func start(client: Client) async -> Bool {
+                        try await audioEngine.start()
+                        let res = await openWebSocket(candidateRequests: reqs, startJSON: "{}")
+                        return res != nil
+                    }
+                }
+                """,
+            )
+            self.assertEqual(chk.check_watch_audio_activation(root), [])
+
+            # Break 1: sync setSessionActive(true) BEFORE activateSessionAsync()
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/WatchDuplexAudioEngine.swift",
+                """
+                final class LiveBackend {
+                    func activateSessionAsync() async throws {
+                        try AVAudioSession.sharedInstance().setActive(true, options: [])
+                    }
+                }
+                final class Engine {
+                    func configureAudioSessionAsync() async throws {
+                        try backend.setSessionActive(true, options: [])
+                        try await backend.activateSessionAsync()
+                    }
+                }
+                """,
+            )
+            # Break 2: openWebSocket BEFORE audioEngine.start()
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/WatchDuplexClient.swift",
+                """
+                final class Controller {
+                    func start(client: Client) async -> Bool {
+                        let res = await openWebSocket(candidateRequests: reqs, startJSON: "{}")
+                        try await audioEngine.start()
+                        return res != nil
+                    }
+                }
+                """,
+            )
+            findings = chk.check_watch_audio_activation(root)
+            self.assertGreaterEqual(len(findings), 3)
+            self.assertTrue(all(f.rule == "watch-audio-init" for f in findings))
+
+
+class TimerGuardRuleTests(unittest.TestCase):
+    def test_baseline_passes_blocks_new_unannotated_and_allows_annotated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            target = _write(
+                root,
+                "Sources/Cantrip/SampleState.swift",
+                """
+                func existing() {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {}
+                }
+                """,
+            )
+            chk.write_timer_baseline(root)
+            self.assertEqual(chk.check_timers(root), [])
+
+            # Adding an unannotated Task.sleep fails
+            target.write_text(
+                target.read_text() + "\nfunc bad() async { try? await Task.sleep(for: .seconds(1)) }\n",
+                encoding="utf-8",
+            )
+            findings = chk.check_timers(root)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule, "timer-guard")
+            self.assertIn("Task.sleep", findings[0].message)
+
+            # Annotating with explicit reason passes cleanly
+            target.write_text(
+                target.read_text().replace(
+                    "try? await Task.sleep(for: .seconds(1))",
+                    "try? await Task.sleep(for: .seconds(1)) // check:allow-timer: bounded retry backoff",
+                ),
+                encoding="utf-8",
+            )
+            self.assertEqual(chk.check_timers(root), [])
+
+            # New file with unannotated asyncAfter fails (implicit baseline 0)
+            _write(
+                root,
+                "Clients/CantripIOS/Watch/NewAudioFile.swift",
+                "func delay() { queue.asyncAfter(deadline: .now() + 0.5) {} }\n",
+            )
+            findings2 = chk.check_timers(root)
+            self.assertEqual(len(findings2), 1)
+            self.assertEqual(findings2[0].path, "Clients/CantripIOS/Watch/NewAudioFile.swift")
+
+
+class PrivacyAndTypecheckHookTests(unittest.TestCase):
+    def test_privacy_hook_flags_uncommitted_token_and_external_scanner_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            subprocess.run(["git", "-C", str(root), "init", "-q", "-b", "main"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.name", "Test"], check=True)
+            subprocess.run(["git", "-C", str(root), "config", "user.email", "test@example.com"], check=True)
+            _write(root, "Sources/Cantrip/File.swift", "let ok = 1\n")
+            subprocess.run(["git", "-C", str(root), "add", "."], check=True)
+            subprocess.run(["git", "-C", str(root), "commit", "-q", "-m", "init"], check=True)
+            subprocess.run(["git", "-C", str(root), "branch", "base"], check=True)
+
+            # Uncommitted tailnet hostname leak caught by built-in diff hygiene
+            leaked_host = "my-box." + "tail" + "a1b2c3" + ".ts" + ".net"
+            _write(root, "Sources/Cantrip/File.swift", f'let host = "{leaked_host}"\n')
+            findings, _ = chk.check_privacy_hook(root, base_ref="base", privacy_script=Path("/nonexistent"))
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule, "privacy-scan")
+
+            # Clean file + failing external scanner on unpushed commit
+            _write(root, "Sources/Cantrip/File.swift", "let ok = 2\n")
+            subprocess.run(["git", "-C", str(root), "commit", "-qam", "second"], check=True)
+            fake_scanner = _write(root, "fake_scan.py", "import sys\nprint('leaked term')\nsys.exit(1)\n")
+            findings2, _ = chk.check_privacy_hook(root, base_ref="base", privacy_script=fake_scanner)
+            self.assertEqual(len(findings2), 1)
+            self.assertIn("leaked term", findings2[0].message)
+
+    def test_windows_typecheck_triggered_only_when_windows_or_mascot_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "windows/package.json", "{}")
+            # Unrelated change -> skipped silently
+            findings, notes = chk.check_windows_typecheck(root, changed={"Sources/Cantrip/Log.swift"})
+            self.assertEqual(findings, [])
+            self.assertEqual(notes, [])
+            # Windows change with missing node_modules & require_deps=True -> actionable error
+            findings2, _ = chk.check_windows_typecheck(root, changed={"windows/src/app.ts"}, require_deps=True)
+            self.assertEqual(len(findings2), 1)
+            self.assertEqual(findings2[0].rule, "windows-typecheck")
+
+
+class RepoAndWorkflowIntegrationTests(unittest.TestCase):
+    def test_live_repo_passes_make_check(self) -> None:
+        proc = subprocess.run(
+            [sys.executable, str(CHECK_SCRIPT), "--root", str(REPO_ROOT), "--no-typecheck", "--no-privacy"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_ios_testflight_workflow_resolves_xcode_27_1_dynamically(self) -> None:
+        wf = (REPO_ROOT / ".github/workflows/ios-testflight.yml").read_text(encoding="utf-8")
+        self.assertNotIn("Xcode-27.1-beta.app", wf, "Must not hardcode removed Xcode-27.1-beta.app path")
+        self.assertIn("xcode-27.1", wf, "Must pin TestFlight job to runners with the xcode-27.1 label")
+        self.assertIn("xcrun --sdk iphoneos --show-sdk-version", wf)
+        self.assertIn("REQUIRED_SDK=\"27.1\"", wf)
+
+
+if __name__ == "__main__":
+    unittest.main()

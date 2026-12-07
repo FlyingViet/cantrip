@@ -1,0 +1,429 @@
+{
+  "comment": "Per-file ceiling for pre-existing DispatchQueue.asyncAfter and Task.sleep calls in non-test Swift files. Prefer event-driven callbacks/continuations over sleep/delay timers; annotate genuinely required bounded protocol timers with `// check:allow-timer: <reason>`.",
+  "files": {
+    "Clients/CantripFamiliar/Sources/FamiliarStore.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripFamiliar/Sources/FamiliarTodayView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripFamiliar/Sources/FamiliarTranscriptScrollView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripGatewayMac/Sources/DirectLocal/DirectLocalMCP.swift": {
+      "asyncAfter": 4,
+      "taskSleep": 1
+    },
+    "Clients/CantripGatewayMac/Sources/DirectLocal/DirectLocalQA.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripGatewayMac/Sources/Home/MacHomeChatView.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Clients/CantripIOS/Sources/BackendSlashSuggestionList.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripArtifactDownloads.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Clients/CantripIOS/Sources/CantripBackends.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripBiometrics.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripBrowserPreview.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripDuoSidebar.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripHomeBackground.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripHomeSpaces.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripHomeView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripHomeViewGrid.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripHomeViews.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripInputRequests.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripLaunchSplash.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 3
+    },
+    "Clients/CantripIOS/Sources/CantripLocationSharing.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripMCPServers.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripMacAccess.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripMaintenanceView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripMascot.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripModelSettings.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripNotifications.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripRemote.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 4
+    },
+    "Clients/CantripIOS/Sources/CantripSavedCopy.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Clients/CantripIOS/Sources/CantripSkills.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/CantripTabBackTransition.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Clients/CantripIOS/Sources/CantripTabDrawer.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripTerminal.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/CantripUITestFixtures.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 8
+    },
+    "Clients/CantripIOS/Sources/ChatTranscriptScrollView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 4
+    },
+    "Clients/CantripIOS/Sources/ChatView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 10
+    },
+    "Clients/CantripIOS/Sources/CopilotUsageView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/DictationPolish.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/DuplexAudioEngine.swift": {
+      "asyncAfter": 5,
+      "taskSleep": 0
+    },
+    "Clients/CantripIOS/Sources/DuplexVoiceController.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/GitHubBuildsView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/Settings/SettingsManifestViews.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/Settings/SettingsPolicySecrets.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Watch/CantripWatchApp.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Watch/CantripWatchClient.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Watch/WatchDuplexAudioEngine.swift": {
+      "asyncAfter": 4,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Watch/WatchDuplexClient.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Watch/WatchLocationSharing.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Watch/WatchPhoneLink.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Watch/WatchRecorder.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Watch/WatchVoiceModel.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 5
+    },
+    "Sources/Cantrip/AppDelegate.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/BackendCommandCatalog.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/BackendCommandDiscovery.swift": {
+      "asyncAfter": 4,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/BackendStatus.swift": {
+      "asyncAfter": 4,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Backends/AntigravityBackend.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Backends/ClaudeCodeBackend.swift": {
+      "asyncAfter": 4,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Backends/CodexAppServer.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Backends/CopilotACPBackend.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Backends/CopilotBackend.swift": {
+      "asyncAfter": 8,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/BrowserPreview.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 5
+    },
+    "Sources/Cantrip/CantripHomeArtifactThumbnails.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/CantripHomeCards.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/ChatSession.swift": {
+      "asyncAfter": 6,
+      "taskSleep": 4
+    },
+    "Sources/Cantrip/ChildTabCoordinator.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 3
+    },
+    "Sources/Cantrip/CodeMode.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Consolidator.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/CopilotUsageView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/DuplexVoiceGateway.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/FileRAG.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/FileSearch.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/GitHubAuthMonitor.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/LauncherView.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/MCPOAuth.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/MCPServerHub.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/MarkdownContent.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/MessageRouter.swift": {
+      "asyncAfter": 3,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Muse.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Sources/Cantrip/MuseBridge.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/MuseChromeSignIn.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Sources/Cantrip/MuseFeeds.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/MuseRequests.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/MuseTab.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/NetworkMonitor.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/OneShotCompletion.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/OpenAIEndpoint.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/PersistentShell.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Plugins.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/PrivacyClassifier.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/PrivacyContentRouting.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/PrivateLocalTools.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/RemoteClientLocation.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/RemoteConnectionView.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/RemoteControlServer.swift": {
+      "asyncAfter": 3,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/RemoteInput.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/RemoteLANClient.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/RemoteLiveStatus.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/RemoteMaintenance.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/RemoteNotifications.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/RemoteRequestTrace.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/RemoteRouteClient.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/Settings.swift": {
+      "asyncAfter": 1,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/SettingsManifest.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/StorageUpkeepStatus.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
+    },
+    "Sources/Cantrip/TabAskChild.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 4
+    },
+    "Sources/Cantrip/VoiceTurns.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Sources/Cantrip/WeatherCards.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    }
+  }
+}

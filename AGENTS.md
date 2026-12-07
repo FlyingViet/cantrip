@@ -13,6 +13,7 @@
 
 ## macOS commands
 
+- `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, and privacy scan hook)
 - `make build`
 - `make test`
 - `./install.sh`

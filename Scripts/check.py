@@ -1,0 +1,1162 @@
+#!/usr/bin/env python3
+"""Fast deterministic linter and cross-platform parity checker for Cantrip (`make check`).
+
+Rules:
+  1. mascot-parity    Cross-platform parity between Swift mascot moods/activities/styles/
+                      outfits/contracts and Windows TypeScript (plus `npm run typecheck`
+                      when Windows or mascot-parity files change).
+  2. watch-network    No `NWConnection` / `Network` framework sockets in `Clients/CantripIOS/Watch/`
+                      (blocked by Apple TN3135 on real watchOS hardware).
+  3. siri-names       No Apple product/device names in Siri `AppIntent` / `AppShortcutsProvider`
+                      titles, descriptions, parameter titles/dialogs, or phrases (ITMS-90626).
+  4. watch-audio-init Watch duplex audio activates asynchronously (`activate(options:)`) before
+                      any sync `setActive(true)` fallback and before opening the WebSocket.
+  5. timer-guard      Prevents unannotated new `DispatchQueue.asyncAfter` / `Task.sleep`
+                      workarounds in non-test Swift files beyond `Scripts/check-timer-baseline.json`
+                      (or annotated with `// check:allow-timer: <reason>`).
+  6. privacy-scan     Catches leaked secrets/tailnet names in uncommitted diffs and invokes an
+                      optional local privacy scanner (`CANTRIP_PRIVACY_SCAN` or
+                      `~/.cache/Cantrip/scrub/privacy_scan.py`) on unpushed commits.
+"""
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import time
+from typing import Iterable
+
+
+@dataclass
+class Finding:
+    rule: str
+    path: str
+    line: int | None
+    message: str
+    fix: str
+
+    def format_text(self) -> str:
+        loc = f"{self.path}:{self.line}" if self.line is not None else self.path
+        return f"[{self.rule}] {loc}: {self.message}\n  Fix: {self.fix}"
+
+
+# ---------------------------------------------------------------------------
+# Comment & string stripping helpers
+# ---------------------------------------------------------------------------
+
+def strip_swift_comments_preserve_lines(source: str) -> str:
+    """Replaces Swift // and /* ... */ comments with spaces while keeping line numbers intact."""
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    in_string = False
+    in_multiline_string = False
+    block_depth = 0
+    while i < n:
+        ch = source[i]
+        nxt = source[i + 1] if i + 1 < n else ""
+        if block_depth > 0:
+            if ch == "/" and nxt == "*":
+                block_depth += 1
+                out.extend((" ", " "))
+                i += 2
+            elif ch == "*" and nxt == "/":
+                block_depth -= 1
+                out.extend((" ", " "))
+                i += 2
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+            continue
+        if in_multiline_string:
+            if source[i : i + 3] == '"""':
+                in_multiline_string = False
+                out.append('"""')
+                i += 3
+            elif ch == "\\" and i + 1 < n:
+                out.append(source[i : i + 2])
+                i += 2
+            else:
+                out.append(ch)
+                i += 1
+            continue
+        if in_string:
+            if ch == "\\" and i + 1 < n:
+                out.append(source[i : i + 2])
+                i += 2
+            elif ch == '"':
+                in_string = False
+                out.append(ch)
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+            continue
+        if source[i : i + 3] == '"""':
+            in_multiline_string = True
+            out.append('"""')
+            i += 3
+        elif ch == '"':
+            in_string = True
+            out.append(ch)
+            i += 1
+        elif ch == "/" and nxt == "/":
+            while i < n and source[i] != "\n":
+                out.append(" ")
+                i += 1
+        elif ch == "/" and nxt == "*":
+            block_depth = 1
+            out.extend((" ", " "))
+            i += 2
+        else:
+            out.append(ch)
+            i += 1
+    return "".join(out)
+
+
+def strip_swift_comments_and_strings(source: str) -> str:
+    """Strips Swift comments AND string literal contents, preserving newlines."""
+    no_comments = strip_swift_comments_preserve_lines(source)
+    out: list[str] = []
+    i = 0
+    n = len(no_comments)
+    in_string = False
+    in_multiline = False
+    while i < n:
+        ch = no_comments[i]
+        if in_multiline:
+            if no_comments[i : i + 3] == '"""':
+                in_multiline = False
+                out.append("   ")
+                i += 3
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        elif in_string:
+            if ch == "\\" and i + 1 < n:
+                out.append("\n" if no_comments[i + 1] == "\n" else "  ")
+                i += 2
+            elif ch == '"':
+                in_string = False
+                out.append(" ")
+                i += 1
+            elif ch == "\n":
+                out.append("\n")
+                i += 1
+            else:
+                out.append(" ")
+                i += 1
+        else:
+            if no_comments[i : i + 3] == '"""':
+                in_multiline = True
+                out.append("   ")
+                i += 3
+            elif ch == '"':
+                in_string = True
+                out.append(" ")
+                i += 1
+            else:
+                out.append(ch)
+                i += 1
+    return "".join(out)
+
+
+def extract_brace_block(text: str, start_brace_index: int) -> str | None:
+    """Returns the substring inside `{ ... }` starting at `start_brace_index`."""
+    if start_brace_index < 0 or start_brace_index >= len(text) or text[start_brace_index] != "{":
+        return None
+    depth = 0
+    for idx in range(start_brace_index, len(text)):
+        ch = text[idx]
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start_brace_index + 1 : idx]
+    return None
+
+
+def line_number_at(text: str, offset: int) -> int:
+    return text.count("\n", 0, max(0, offset)) + 1
+
+
+# ---------------------------------------------------------------------------
+# Rule 1: Swift <-> Windows mascot & contract parity (+ Windows typecheck)
+# ---------------------------------------------------------------------------
+
+def _extract_swift_enum_cases(text: str, enum_name: str) -> list[str] | None:
+    clean = strip_swift_comments_preserve_lines(text)
+    m = re.search(rf"\benum\s+{re.escape(enum_name)}\b[^{{]*\{{", clean)
+    if not m:
+        return None
+    body = extract_brace_block(clean, m.end() - 1)
+    if body is None:
+        return None
+    # Scan only top-level depth (ignore switch `case .foo:` inside nested methods/properties).
+    cases: list[str] = []
+    depth = 0
+    for line in body.splitlines():
+        if depth == 0:
+            stripped = line.strip()
+            if stripped.startswith("case ") and not stripped.startswith("case ."):
+                payload = stripped[5:]
+                for part in payload.split(","):
+                    ident = re.match(r"([A-Za-z_][A-Za-z0-9_]*)", part.strip())
+                    if ident:
+                        cases.append(ident.group(1))
+        depth += line.count("{") - line.count("}")
+    return cases
+
+
+def _extract_swift_struct_fields(text: str, struct_name: str) -> list[str] | None:
+    clean = strip_swift_comments_preserve_lines(text)
+    m = re.search(rf"\bstruct\s+{re.escape(struct_name)}\b[^{{]*\{{", clean)
+    if not m:
+        return None
+    body = extract_brace_block(clean, m.end() - 1)
+    if body is None:
+        return None
+    fields: list[str] = []
+    depth = 0
+    for line in body.splitlines():
+        if depth == 0:
+            fm = re.match(r"^\s*(?:public\s+|internal\s+)?(?:let|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:", line)
+            if fm and not re.search(r"\bstatic\b", line):
+                # Skip computed properties (`var foo: Bool { ... }`)
+                if "{" not in line:
+                    fields.append(fm.group(1))
+        depth += line.count("{") - line.count("}")
+    return fields
+
+
+def _extract_ts_interface_fields(text: str, interface_name: str) -> list[str] | None:
+    m = re.search(rf"\bexport\s+interface\s+{re.escape(interface_name)}\s*\{{", text)
+    if not m:
+        return None
+    body = extract_brace_block(text, m.end() - 1)
+    if body is None:
+        return None
+    fields: list[str] = []
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("/*"):
+            continue
+        fm = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\??\s*:", stripped)
+        if fm:
+            fields.append(fm.group(1))
+    return fields
+
+
+def _extract_ts_string_union(text: str, type_name: str) -> list[str] | None:
+    m = re.search(rf"\bexport\s+type\s+{re.escape(type_name)}\s*=\s*([^;]+);", text, re.S)
+    if not m:
+        return None
+    return re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1)) and [
+        a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))
+    ]
+
+
+def _extract_ts_string_array(text: str, const_name: str) -> list[str] | None:
+    m = re.search(rf"\bexport\s+const\s+{re.escape(const_name)}\b[^=]*=\s*\[([^\]]+)\]", text, re.S)
+    if not m:
+        return None
+    return [a or b for a, b in re.findall(r'"([^"]+)"|\'([^\']+)\'', m.group(1))]
+
+
+def _extract_ts_record_keys(text: str, const_name: str) -> list[str] | None:
+    m = re.search(rf"\b(?:export\s+)?const\s+{re.escape(const_name)}\b[^=]*=\s*\{{", text)
+    if not m:
+        return None
+    body = extract_brace_block(text, m.end() - 1)
+    if body is None:
+        return None
+    keys: list[str] = []
+    for line in body.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("//"):
+            continue
+        km = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\s*:", stripped)
+        if km:
+            keys.append(km.group(1))
+    return keys
+
+
+def _extract_swift_string_array(text: str, static_name: str) -> list[str] | None:
+    clean = strip_swift_comments_preserve_lines(text)
+    m = re.search(rf"\bstatic\s+let\s+{re.escape(static_name)}\b[^=]*=\s*\[([^\]]+)\]", clean, re.S)
+    if not m:
+        return None
+    return re.findall(r'"([^"]+)"', m.group(1))
+
+
+def _extract_swift_is_busy_moods(text: str) -> list[str] | None:
+    clean = strip_swift_comments_preserve_lines(text)
+    m = re.search(r"\bvar\s+isBusy\s*:\s*Bool\s*\{", clean)
+    if not m:
+        return None
+    body = extract_brace_block(clean, m.end() - 1)
+    if body is None:
+        return None
+    case_line = re.search(r"\bcase\s+([^:]+):\s*(?:return\s+)?true\b", body)
+    if not case_line:
+        return None
+    return re.findall(r"\.([A-Za-z_][A-Za-z0-9_]*)", case_line.group(1))
+
+
+def _extract_ts_is_busy_moods(text: str) -> list[str] | None:
+    m = re.search(r"\bexport\s+function\s+isBusy\s*\([^)]*\)[^{]*\{", text)
+    if not m:
+        return None
+    body = extract_brace_block(text, m.end() - 1)
+    if body is None:
+        return None
+    return re.findall(r'mood\s*===\s*"([^"]+)"', body)
+
+
+def check_mascot_parity(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+
+    ios_mascot = root / "Clients/CantripIOS/Sources/CantripMascot.swift"
+    ios_core = root / "Clients/CantripIOS/Shared/CantripMascotCore.swift"
+    watch_mascot = root / "Clients/CantripIOS/Watch/WatchMascotView.swift"
+    host_lib = root / "Sources/Cantrip/MascotLibrary.swift"
+    host_gen = root / "Sources/Cantrip/MascotGenerator.swift"
+    win_mascot = root / "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/mascot.ts"
+    win_custom = root / "Clients/CantripGatewayMac/windows/src/gateway/ui/pip/MascotCustomization.tsx"
+    win_types = root / "Clients/CantripGatewayMac/windows/src/gateway/api/types.ts"
+
+    # Only run checks for files present in this repository layout.
+    if ios_mascot.exists() and win_mascot.exists():
+        swift_src = ios_mascot.read_text(encoding="utf-8")
+        ts_src = win_mascot.read_text(encoding="utf-8")
+
+        swift_moods = _extract_swift_enum_cases(swift_src, "CantripMascotMood")
+        ts_mood_union = _extract_ts_string_union(ts_src, "MascotMood")
+        ts_moods_arr = _extract_ts_string_array(ts_src, "MOODS")
+        ts_mood_titles = _extract_ts_record_keys(ts_src, "MOOD_TITLES")
+
+        if swift_moods is None:
+            findings.append(Finding(
+                "mascot-parity", str(ios_mascot.relative_to(root)), None,
+                "Could not locate `enum CantripMascotMood` cases.",
+                "Ensure `CantripMascotMood` declares its mood cases in `CantripMascot.swift`."
+            ))
+        else:
+            if ts_mood_union != swift_moods:
+                findings.append(Finding(
+                    "mascot-parity", str(win_mascot.relative_to(root)), None,
+                    f"`MascotMood` type ({ts_mood_union}) drifted from Swift `CantripMascotMood` ({swift_moods}).",
+                    "Keep `MascotMood` in `mascot.ts` identical in members and order to `CantripMascotMood` in `CantripMascot.swift`."
+                ))
+            if ts_moods_arr != swift_moods:
+                findings.append(Finding(
+                    "mascot-parity", str(win_mascot.relative_to(root)), None,
+                    f"`MOODS` array ({ts_moods_arr}) drifted from Swift `CantripMascotMood` ({swift_moods}).",
+                    "Update `MOODS` in `mascot.ts` to match `CantripMascotMood.allCases`."
+                ))
+            if ts_mood_titles != swift_moods:
+                findings.append(Finding(
+                    "mascot-parity", str(win_mascot.relative_to(root)), None,
+                    f"`MOOD_TITLES` keys ({ts_mood_titles}) drifted from Swift `CantripMascotMood` ({swift_moods}).",
+                    "Update `MOOD_TITLES` in `mascot.ts` to cover every `CantripMascotMood` case."
+                ))
+
+        swift_busy = _extract_swift_is_busy_moods(swift_src)
+        ts_busy = _extract_ts_is_busy_moods(ts_src)
+        if swift_busy is not None and ts_busy != swift_busy:
+            findings.append(Finding(
+                "mascot-parity", str(win_mascot.relative_to(root)), None,
+                f"`isBusy()` moods ({ts_busy}) drifted from Swift `CantripMascotMood.isBusy` ({swift_busy}).",
+                "Keep `isBusy(mood)` in `mascot.ts` aligned with `CantripMascotMood.isBusy`."
+            ))
+
+        swift_activities = _extract_swift_enum_cases(swift_src, "CantripMascotActivity")
+        ts_activities = _extract_ts_string_union(ts_src, "MascotActivity")
+        if swift_activities is not None and ts_activities != swift_activities:
+            findings.append(Finding(
+                "mascot-parity", str(win_mascot.relative_to(root)), None,
+                f"`MascotActivity` ({ts_activities}) drifted from Swift `CantripMascotActivity` ({swift_activities}).",
+                "Update `MascotActivity` in `mascot.ts` to match `CantripMascotActivity`."
+            ))
+
+        if win_custom.exists() and swift_moods is not None:
+            custom_src = win_custom.read_text(encoding="utf-8")
+            ts_icons = _extract_ts_record_keys(custom_src, "MOOD_ICONS")
+            if ts_icons != swift_moods:
+                findings.append(Finding(
+                    "mascot-parity", str(win_custom.relative_to(root)), None,
+                    f"`MOOD_ICONS` keys ({ts_icons}) drifted from Swift `CantripMascotMood` ({swift_moods}).",
+                    "Add matching Lucide icon entries to `MOOD_ICONS` in `MascotCustomization.tsx`."
+                ))
+
+        # Verify every mood comparison in Gateway Windows pip/*.ts(x) and hostMascot.ts uses a valid Swift mood.
+        if swift_moods is not None:
+            valid_moods = set(swift_moods)
+            ts_mood_files = list((root / "Clients/CantripGatewayMac/windows/src/gateway/ui/pip").glob("*.ts*"))
+            host_mascot_ts = root / "Clients/CantripGatewayMac/windows/src/gateway/state/hostMascot.ts"
+            if host_mascot_ts.exists():
+                ts_mood_files.append(host_mascot_ts)
+            for ts_file in sorted(ts_mood_files):
+                src = ts_file.read_text(encoding="utf-8")
+                no_comments = strip_swift_comments_preserve_lines(src)
+                for m in re.finditer(r"\bmood\s*[!=]==\s*[\"']([^\"']+)[\"']", no_comments):
+                    val = m.group(1)
+                    if val not in valid_moods:
+                        findings.append(Finding(
+                            "mascot-parity",
+                            str(ts_file.relative_to(root)),
+                            line_number_at(no_comments, m.start()),
+                            f"Invalid mascot mood comparison `{m.group(0)}` (`{val}` is not in `CantripMascotMood`: {swift_moods}).",
+                            "Use a valid `MascotMood` value or `isBusy(mood)` from `mascot.ts`."
+                        ))
+                for sw in re.finditer(r"\bswitch\s*\(\s*(?:this\.|props\.|state\.)?mood\s*\)\s*\{", no_comments):
+                    body = extract_brace_block(no_comments, sw.end() - 1) or ""
+                    for cm in re.finditer(r'\bcase\s+["\']([^"\']+)["\']\s*:', body):
+                        val = cm.group(1)
+                        if val not in valid_moods:
+                            findings.append(Finding(
+                                "mascot-parity",
+                                str(ts_file.relative_to(root)),
+                                line_number_at(no_comments, sw.end() + cm.start()),
+                                f"Invalid mascot mood switch case `\"{val}\"` (not in `CantripMascotMood`: {swift_moods}).",
+                                "Replace with a valid `MascotMood` value matching `CantripMascotMood` in `CantripMascot.swift`."
+                            ))
+
+        # Outfits parity across Swift iOS, Watch, Host library, and Windows Gateway.
+        swift_outfits = _extract_swift_enum_cases(swift_src, "CantripMascotOutfit")
+        ts_outfits = _extract_ts_string_union(ts_src, "OutfitID")
+        if swift_outfits is not None:
+            expected_ts_outfits = [o for o in swift_outfits if o != "luma"]
+            if ts_outfits != expected_ts_outfits:
+                findings.append(Finding(
+                    "mascot-parity", str(win_mascot.relative_to(root)), None,
+                    f"`OutfitID` ({ts_outfits}) drifted from Swift non-Luma outfits ({expected_ts_outfits}).",
+                    "Keep `OutfitID` and `OUTFITS` in `mascot.ts` aligned with `CantripMascotOutfit`."
+                ))
+            if watch_mascot.exists():
+                watch_outfits = _extract_swift_enum_cases(watch_mascot.read_text(encoding="utf-8"), "WatchMascotOutfit")
+                if watch_outfits != swift_outfits:
+                    findings.append(Finding(
+                        "mascot-parity", str(watch_mascot.relative_to(root)), None,
+                        f"`WatchMascotOutfit` ({watch_outfits}) drifted from `CantripMascotOutfit` ({swift_outfits}).",
+                        "Keep `WatchMascotOutfit` in `WatchMascotView.swift` identical to `CantripMascotOutfit`."
+                    ))
+            if host_lib.exists():
+                host_builtins = _extract_swift_string_array(host_lib.read_text(encoding="utf-8"), "builtInIDs")
+                if host_builtins != swift_outfits:
+                    findings.append(Finding(
+                        "mascot-parity", str(host_lib.relative_to(root)), None,
+                        f"`MascotLibrary.builtInIDs` ({host_builtins}) drifted from `CantripMascotOutfit` ({swift_outfits}).",
+                        "Keep `MascotLibrary.builtInIDs` in sync with `CantripMascotOutfit`."
+                    ))
+
+    # Mascot generator styles parity: Host MascotStyle == iOS/Shared CantripHostMascotStyle == Windows <select>.
+    if host_gen.exists() and ios_core.exists():
+        host_styles = _extract_swift_enum_cases(host_gen.read_text(encoding="utf-8"), "MascotStyle")
+        ios_styles = _extract_swift_enum_cases(ios_core.read_text(encoding="utf-8"), "CantripHostMascotStyle")
+        if host_styles is not None and ios_styles != host_styles:
+            findings.append(Finding(
+                "mascot-parity", str(ios_core.relative_to(root)), None,
+                f"`CantripHostMascotStyle` ({ios_styles}) drifted from host `MascotStyle` ({host_styles}).",
+                "Keep `CantripHostMascotStyle` in `CantripMascotCore.swift` identical to `MascotStyle` in `MascotGenerator.swift`."
+            ))
+        if host_styles is not None and win_custom.exists():
+            custom_src = win_custom.read_text(encoding="utf-8")
+            sel = re.search(r'<select[^>]*aria-label="Mascot art style"[^>]*>(.*?)</select>', custom_src, re.S)
+            win_styles = re.findall(r'<option\s+value="([^"]+)"', sel.group(1)) if sel else None
+            if win_styles != host_styles:
+                findings.append(Finding(
+                    "mascot-parity", str(win_custom.relative_to(root)), None,
+                    f"Windows mascot style picker ({win_styles}) drifted from host `MascotStyle` ({host_styles}).",
+                    "Update `<select aria-label=\"Mascot art style\">` in `MascotCustomization.tsx` to match `MascotStyle`."
+                ))
+
+    # Frame states parity: MascotLibrary.validFrameStates == MascotSVGSanitizer.stateOrder.
+    if host_lib.exists() and host_gen.exists():
+        lib_states = _extract_swift_string_array(host_lib.read_text(encoding="utf-8"), "validFrameStates")
+        gen_states = _extract_swift_string_array(host_gen.read_text(encoding="utf-8"), "stateOrder")
+        if lib_states is not None and gen_states != lib_states:
+            findings.append(Finding(
+                "mascot-parity", str(host_gen.relative_to(root)), None,
+                f"`MascotSVGSanitizer.stateOrder` ({gen_states}) drifted from `MascotLibrary.validFrameStates` ({lib_states}).",
+                "Keep both 6-state sprite lists identical."
+            ))
+
+    # Host mascot wire contract parity: CantripMascotCore.swift <-> Gateway Windows types.ts.
+    if ios_core.exists() and win_types.exists():
+        core_src = ios_core.read_text(encoding="utf-8")
+        types_src = win_types.read_text(encoding="utf-8")
+        pairs = [
+            ("CantripHostMascotProfile", "HostMascotProfile"),
+            ("CantripHostMascotPalette", "HostMascotPalette"),
+            ("CantripHostMascotVectorSpec", "HostMascotVectorSpec"),
+            ("CantripHostMascotSummary", "HostMascotSummary"),
+            ("CantripHostMascotCatalog", "HostMascotCatalog"),
+        ]
+        for swift_struct, ts_iface in pairs:
+            s_fields = _extract_swift_struct_fields(core_src, swift_struct)
+            t_fields = _extract_ts_interface_fields(types_src, ts_iface)
+            if s_fields is not None and t_fields != s_fields:
+                findings.append(Finding(
+                    "mascot-parity", str(win_types.relative_to(root)), None,
+                    f"Windows `{ts_iface}` fields ({t_fields}) drifted from Swift `{swift_struct}` ({s_fields}).",
+                    f"Update `{ts_iface}` in `Clients/CantripGatewayMac/windows/src/gateway/api/types.ts` to match `{swift_struct}`."
+                ))
+
+    return findings
+
+
+def _changed_files(root: Path, base_ref: str | None) -> set[str]:
+    changed: set[str] = set()
+    cmds = [
+        ["git", "-C", str(root), "diff", "--name-only"],
+        ["git", "-C", str(root), "diff", "--cached", "--name-only"],
+        ["git", "-C", str(root), "ls-files", "--others", "--exclude-standard"],
+    ]
+    if base_ref:
+        cmds.append(["git", "-C", str(root), "diff", "--name-only", f"{base_ref}...HEAD"])
+    for cmd in cmds:
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        if proc.returncode == 0:
+            for line in proc.stdout.splitlines():
+                if line.strip():
+                    changed.add(line.strip())
+    return changed
+
+
+def check_windows_typecheck(
+    root: Path,
+    changed: set[str],
+    force: bool = False,
+    require_deps: bool = False,
+) -> tuple[list[Finding], list[str]]:
+    findings: list[Finding] = []
+    notes: list[str] = []
+
+    mascot_swift_triggers = (
+        "Clients/CantripIOS/Sources/CantripMascot.swift",
+        "Clients/CantripIOS/Shared/CantripMascotCore.swift",
+        "Sources/Cantrip/MascotLibrary.swift",
+        "Sources/Cantrip/MascotGenerator.swift",
+    )
+    gateway_changed = force or any(
+        p.startswith("Clients/CantripGatewayMac/windows/") or p in mascot_swift_triggers
+        for p in changed
+    )
+    host_win_changed = force or any(p.startswith("windows/") for p in changed)
+
+    targets: list[tuple[str, Path]] = []
+    if gateway_changed and (root / "Clients/CantripGatewayMac/windows/package.json").exists():
+        targets.append(("Clients/CantripGatewayMac/windows", root / "Clients/CantripGatewayMac/windows"))
+    if host_win_changed and (root / "windows/package.json").exists():
+        targets.append(("windows", root / "windows"))
+
+    for rel, pkg_dir in targets:
+        if not (pkg_dir / "node_modules").is_dir():
+            if require_deps:
+                findings.append(Finding(
+                    "windows-typecheck", rel, None,
+                    f"`{rel}/node_modules` is missing; cannot run `npm run typecheck`.",
+                    f"Run `npm ci` in `{rel}` before running `make check`."
+                ))
+            else:
+                notes.append(f"skipped `{rel}` typecheck (no node_modules; run `npm ci` in `{rel}` to enable)")
+            continue
+        proc = subprocess.run(
+            ["npm", "run", "typecheck"],
+            cwd=str(pkg_dir),
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            output = (proc.stdout + "\n" + proc.stderr).strip()
+            snippet = "\n    ".join(output.splitlines()[:12])
+            findings.append(Finding(
+                "windows-typecheck", rel, None,
+                f"`npm run typecheck` failed in `{rel}`:\n    {snippet}",
+                f"Fix the TypeScript errors in `{rel}` and verify with `npm --prefix {rel} run typecheck`."
+            ))
+        else:
+            notes.append(f"ran `{rel}` `npm run typecheck` (ok)")
+
+    return findings, notes
+
+
+# ---------------------------------------------------------------------------
+# Rule 2: No NWConnection / Network framework in Clients/CantripIOS/Watch/
+# ---------------------------------------------------------------------------
+
+WATCH_FORBIDDEN_NETWORK_RX = re.compile(
+    r"(?:^\s*import\s+Network\b|\bNW(?:Connection|Listener|Browser|PathMonitor|Endpoint|Parameters)\b)",
+    re.M,
+)
+
+
+def check_watch_network(root: Path) -> list[Finding]:
+    watch_dir = root / "Clients/CantripIOS/Watch"
+    if not watch_dir.is_dir():
+        return []
+    findings: list[Finding] = []
+    for swift_file in sorted(watch_dir.rglob("*.swift")):
+        raw = swift_file.read_text(encoding="utf-8")
+        if "NW" not in raw and "Network" not in raw:
+            continue
+        code = strip_swift_comments_and_strings(raw)
+        for m in WATCH_FORBIDDEN_NETWORK_RX.finditer(code):
+            line = line_number_at(code, m.start())
+            symbol = m.group(0).strip()
+            findings.append(Finding(
+                "watch-network",
+                str(swift_file.relative_to(root)),
+                line,
+                f"Forbidden watchOS low-level networking API `{symbol}` found in Watch target.",
+                "Per Apple TN3135, watchOS blocks Network framework sockets (`NWConnection`, etc.) on real Watch hardware. Use `URLSession` / `URLSessionWebSocketTask` instead."
+            ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Rule 3: No Apple product/device names in Siri AppIntent metadata (ITMS-90626)
+# ---------------------------------------------------------------------------
+
+APPLE_PRODUCT_NAMES_RX = re.compile(
+    r"\b("
+    r"Apple\s+Watch|Apple\s+TV|Vision\s+Pro|HomePod|AirPods|AirTag|"
+    r"iPhone|iPadOS|iPad|macOS|watchOS|tvOS|visionOS|iOS|"
+    r"MacBook|iMac|Mac\s+Studio|Mac\s+mini|Mac|Siri|CarPlay|iCloud|iMessage|FaceTime|Watch"
+    r")\b",
+    re.IGNORECASE,
+)
+
+INTENT_METADATA_CONTEXT_RX = re.compile(
+    r"(?:static\s+(?:let|var)\s+(?:title|description)\b|@Parameter\s*\(|shortTitle\s*:|phrases\s*:\s*\[)",
+)
+
+
+def _extract_quoted_strings_with_lines(text: str, base_line: int) -> list[tuple[int, str]]:
+    results: list[tuple[int, str]] = []
+    # Match Swift single-line string literals (handling escaped quotes and `\(...)` interpolations).
+    i = 0
+    n = len(text)
+    while i < n:
+        if text[i] == '"':
+            start = i
+            i += 1
+            buf: list[str] = []
+            while i < n:
+                ch = text[i]
+                if ch == "\\" and i + 1 < n:
+                    if text[i + 1] == "(":
+                        # Skip interpolation `\(...)`
+                        depth = 1
+                        i += 2
+                        while i < n and depth > 0:
+                            if text[i] == "(":
+                                depth += 1
+                            elif text[i] == ")":
+                                depth -= 1
+                            i += 1
+                        buf.append(" ")
+                        continue
+                    buf.append(text[i + 1])
+                    i += 2
+                    continue
+                if ch == '"':
+                    results.append((base_line + text.count("\n", 0, start), "".join(buf)))
+                    i += 1
+                    break
+                if ch == "\n":
+                    break
+                buf.append(ch)
+                i += 1
+        else:
+            i += 1
+    return results
+
+
+def check_siri_intent_names(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    search_roots = [
+        root / "Clients/CantripIOS/Watch",
+        root / "Clients/CantripIOS/Sources",
+        root / "Clients/CantripFamiliar/Sources",
+        root / "Sources/Cantrip",
+    ]
+    for base in search_roots:
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            raw = swift_file.read_text(encoding="utf-8")
+            if "AppIntent" not in raw and "AppShortcutsProvider" not in raw:
+                continue
+            code = strip_swift_comments_preserve_lines(raw)
+            if not re.search(r":\s*[^{]*\b(?:AppIntent|AppShortcutsProvider)\b", code):
+                continue
+
+            # Inspect each struct/class conforming to AppIntent or AppShortcutsProvider.
+            for decl in re.finditer(
+                r"\b(?:struct|class|enum)\s+\w+\s*:[^{]*\b(?:AppIntent|AppShortcutsProvider)\b[^{]*\{",
+                code,
+            ):
+                body = extract_brace_block(code, decl.end() - 1)
+                if body is None:
+                    continue
+                body_start_line = line_number_at(code, decl.end() - 1)
+                lines = body.splitlines()
+                idx = 0
+                while idx < len(lines):
+                    line_text = lines[idx]
+                    if INTENT_METADATA_CONTEXT_RX.search(line_text):
+                        # Collect full statement (handles multi-line `phrases: [...]` or `@Parameter(...)`).
+                        chunk_lines = [line_text]
+                        open_brackets = line_text.count("[") - line_text.count("]")
+                        open_parens = line_text.count("(") - line_text.count(")")
+                        j = idx + 1
+                        while j < len(lines) and (open_brackets > 0 or open_parens > 0):
+                            chunk_lines.append(lines[j])
+                            open_brackets += lines[j].count("[") - lines[j].count("]")
+                            open_parens += lines[j].count("(") - lines[j].count(")")
+                            j += 1
+                        chunk = "\n".join(chunk_lines)
+                        for lit_line, literal in _extract_quoted_strings_with_lines(chunk, body_start_line + idx):
+                            for match in APPLE_PRODUCT_NAMES_RX.finditer(literal):
+                                term = match.group(0)
+                                findings.append(Finding(
+                                    "siri-names",
+                                    str(swift_file.relative_to(root)),
+                                    lit_line,
+                                    f"Siri AppIntent/AppShortcut metadata contains Apple product name `{term}` in \"{literal}\".",
+                                    "App Store Connect rejects AppIntent/AppShortcut titles, descriptions, and phrases naming Apple products (ITMS-90626). Replace with app-neutral phrasing (e.g. 'Cantrip Home')."
+                                ))
+                        idx = j
+                    else:
+                        idx += 1
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Rule 4: Watch duplex audio async activation before sync setActive & WebSocket
+# ---------------------------------------------------------------------------
+
+def check_watch_audio_activation(root: Path) -> list[Finding]:
+    findings: list[Finding] = []
+    audio_path = root / "Clients/CantripIOS/Watch/WatchDuplexAudioEngine.swift"
+    client_path = root / "Clients/CantripIOS/Watch/WatchDuplexClient.swift"
+
+    if audio_path.exists():
+        raw = audio_path.read_text(encoding="utf-8")
+        code = strip_swift_comments_preserve_lines(raw)
+
+        # 1. LiveWatchDuplexAudioBackend.activateSessionAsync must call AVAudioSession async activate(options:).
+        m_act = re.search(r"\bfunc\s+activateSessionAsync\s*\(\s*\)\s*async\s+throws\s*\{", code)
+        if not m_act:
+            findings.append(Finding(
+                "watch-audio-init", str(audio_path.relative_to(root)), None,
+                "Missing `activateSessionAsync() async throws` in `WatchDuplexAudioEngine.swift`.",
+                "Per Apple TN3135, watchOS duplex audio must call `AVAudioSession.sharedInstance().activate(options:completionHandler:)` asynchronously."
+            ))
+        else:
+            body = extract_brace_block(code, m_act.end() - 1) or ""
+            if not re.search(r"\.activate\s*\(\s*options\s*:", body):
+                findings.append(Finding(
+                    "watch-audio-init", str(audio_path.relative_to(root)), line_number_at(code, m_act.start()),
+                    "`activateSessionAsync()` does not call `AVAudioSession.activate(options:completionHandler:)`.",
+                    "Call `session.activate(options: []) { ... }` inside `activateSessionAsync()` so watchOS unlocks low-level WebSocket networking (TN3135)."
+                ))
+
+        # 2. configureAudioSessionAsync must call activateSessionAsync() BEFORE any setSessionActive(true ...).
+        m_cfg = re.search(r"\bfunc\s+configureAudioSessionAsync\b[^{]*\{", code)
+        if not m_cfg:
+            findings.append(Finding(
+                "watch-audio-init", str(audio_path.relative_to(root)), None,
+                "Missing `configureAudioSessionAsync` in `WatchDuplexAudioEngine.swift`.",
+                "Keep Watch duplex audio session activation in `configureAudioSessionAsync` calling `activateSessionAsync()` first."
+            ))
+        else:
+            body = extract_brace_block(code, m_cfg.end() - 1) or ""
+            async_pos = body.find("activateSessionAsync()")
+            sync_true_m = re.search(r"\bsetSessionActive\s*\(\s*true\b|\bsetActive\s*\(\s*true\b", body)
+            if async_pos == -1:
+                findings.append(Finding(
+                    "watch-audio-init", str(audio_path.relative_to(root)), line_number_at(code, m_cfg.start()),
+                    "`configureAudioSessionAsync` does not call `activateSessionAsync()`.",
+                    "Always activate `AVAudioSession` asynchronously before starting `AVAudioEngine` or opening a WebSocket on watchOS (TN3135)."
+                ))
+            elif sync_true_m is not None and sync_true_m.start() < async_pos:
+                findings.append(Finding(
+                    "watch-audio-init",
+                    str(audio_path.relative_to(root)),
+                    line_number_at(code, m_cfg.end() + sync_true_m.start()),
+                    "Synchronous `setActive(true)` is called before async `activateSessionAsync()` in `configureAudioSessionAsync`.",
+                    "Invoke `try await backend.activateSessionAsync()` first; only call `setSessionActive(true)` afterwards if `route.hasInputs` is empty."
+                ))
+
+        # 3. No direct AVAudioSession.sharedInstance().setActive(true) outside setSessionActive(_:options:).
+        m_wrap = re.search(r"\bfunc\s+setSessionActive\s*\([^)]*\)[^{]*\{", code)
+        wrap_span = (m_wrap.start(), m_wrap.end() + len(extract_brace_block(code, m_wrap.end() - 1) or "") + 1) if m_wrap else (-1, -1)
+        for direct in re.finditer(r"AVAudioSession\.sharedInstance\(\)\.setActive\s*\(\s*true\b", code):
+            if not (wrap_span[0] <= direct.start() <= wrap_span[1]):
+                findings.append(Finding(
+                    "watch-audio-init",
+                    str(audio_path.relative_to(root)),
+                    line_number_at(code, direct.start()),
+                    "Direct synchronous `AVAudioSession.sharedInstance().setActive(true)` bypasses TN3135 async activation.",
+                    "Route audio session activation through `activateSessionAsync()` in `configureAudioSessionAsync`."
+                ))
+
+    if client_path.exists():
+        raw = client_path.read_text(encoding="utf-8")
+        code = strip_swift_comments_preserve_lines(raw)
+        # In WatchDuplexController.start(...), audioEngine.start() must precede openWebSocket(...) / webSocketTask(...).
+        m_start = re.search(r"\bfunc\s+start\s*\(\s*client\s*:", code)
+        if m_start:
+            brace_idx = code.find("{", m_start.end())
+            body = extract_brace_block(code, brace_idx) or ""
+            audio_m = re.search(r"\baudioEngine\.start\s*\(\s*\)", body)
+            ws_m = re.search(r"\b(?:openWebSocket|webSocketTask)\s*\(", body)
+            if audio_m is None:
+                findings.append(Finding(
+                    "watch-audio-init",
+                    str(client_path.relative_to(root)),
+                    line_number_at(code, m_start.start()),
+                    "`WatchDuplexController.start(client:)` does not start `audioEngine` before WebSocket setup.",
+                    "Start `WatchDuplexAudioEngine` (which asynchronously activates `AVAudioSession`) before opening `URLSessionWebSocketTask` per TN3135."
+                ))
+            elif ws_m is not None and ws_m.start() < audio_m.start():
+                findings.append(Finding(
+                    "watch-audio-init",
+                    str(client_path.relative_to(root)),
+                    line_number_at(code, brace_idx + ws_m.start()),
+                    "`WatchDuplexController.start(client:)` opens the WebSocket before `audioEngine.start()`.",
+                    "Per Apple TN3135, `try await audioEngine.start()` must complete BEFORE opening `URLSessionWebSocketTask`, or watchOS blocks networking with ENETDOWN."
+                ))
+
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Rule 5: Guardrail against new asyncAfter / Task.sleep timer workarounds
+# ---------------------------------------------------------------------------
+
+TIMER_SCAN_ROOTS = (
+    "Sources/Cantrip",
+    "Clients/CantripIOS/Sources",
+    "Clients/CantripIOS/Shared",
+    "Clients/CantripIOS/Watch",
+    "Clients/CantripFamiliar/Sources",
+    "Clients/CantripGatewayMac/Sources",
+)
+
+TIMER_CALL_RX = re.compile(r"\b(asyncAfter|Task\.sleep)\s*\(")
+TIMER_ALLOW_RX = re.compile(r"//\s*check:allow-timer\s*:\s*\S+")
+TIMER_BASELINE_REL = "Scripts/check-timer-baseline.json"
+
+
+def _scan_file_timers(raw: str) -> tuple[list[int], list[int]]:
+    """Returns (asyncAfter line numbers, Task.sleep line numbers) excluding comments & allow-annotated lines."""
+    if "asyncAfter" not in raw and "Task.sleep" not in raw:
+        return [], []
+    code = strip_swift_comments_and_strings(raw)
+    raw_lines = raw.splitlines()
+    code_lines = code.splitlines()
+    async_after_lines: list[int] = []
+    task_sleep_lines: list[int] = []
+    for idx, code_line in enumerate(code_lines):
+        raw_line = raw_lines[idx] if idx < len(raw_lines) else ""
+        prev_raw = raw_lines[idx - 1] if idx > 0 else ""
+        if TIMER_ALLOW_RX.search(raw_line) or TIMER_ALLOW_RX.search(prev_raw):
+            continue
+        for m in TIMER_CALL_RX.finditer(code_line):
+            if m.group(1) == "asyncAfter":
+                async_after_lines.append(idx + 1)
+            else:
+                task_sleep_lines.append(idx + 1)
+    return async_after_lines, task_sleep_lines
+
+
+def collect_timer_counts(root: Path) -> dict[str, dict[str, int]]:
+    counts: dict[str, dict[str, int]] = {}
+    for rel_dir in TIMER_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            rel = str(swift_file.relative_to(root))
+            a_lines, s_lines = _scan_file_timers(swift_file.read_text(encoding="utf-8"))
+            if a_lines or s_lines:
+                counts[rel] = {"asyncAfter": len(a_lines), "taskSleep": len(s_lines)}
+    return dict(sorted(counts.items()))
+
+
+def write_timer_baseline(root: Path) -> Path:
+    baseline_path = root / TIMER_BASELINE_REL
+    baseline_path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "comment": (
+            "Per-file ceiling for pre-existing DispatchQueue.asyncAfter and Task.sleep calls "
+            "in non-test Swift files. Prefer event-driven callbacks/continuations over sleep/delay "
+            "timers; annotate genuinely required bounded protocol timers with `// check:allow-timer: <reason>`."
+        ),
+        "files": collect_timer_counts(root),
+    }
+    baseline_path.write_text(json.dumps(payload, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+    return baseline_path
+
+
+def check_timers(root: Path) -> list[Finding]:
+    baseline_path = root / TIMER_BASELINE_REL
+    if not baseline_path.exists():
+        return [Finding(
+            "timer-guard",
+            TIMER_BASELINE_REL,
+            None,
+            f"Missing timer baseline file `{TIMER_BASELINE_REL}`.",
+            "Generate it with `python3 Scripts/check.py --update-timer-baseline` and commit it."
+        )]
+    try:
+        data = json.loads(baseline_path.read_text(encoding="utf-8"))
+        baseline_files: dict[str, dict[str, int]] = data.get("files", {})
+    except Exception as exc:
+        return [Finding(
+            "timer-guard",
+            TIMER_BASELINE_REL,
+            None,
+            f"Could not parse `{TIMER_BASELINE_REL}`: {exc}",
+            "Regenerate with `python3 Scripts/check.py --update-timer-baseline`."
+        )]
+
+    findings: list[Finding] = []
+    for rel_dir in TIMER_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            rel = str(swift_file.relative_to(root))
+            a_lines, s_lines = _scan_file_timers(swift_file.read_text(encoding="utf-8"))
+            allowed = baseline_files.get(rel, {})
+            max_a = int(allowed.get("asyncAfter", 0))
+            max_s = int(allowed.get("taskSleep", 0))
+            if len(a_lines) > max_a:
+                findings.append(Finding(
+                    "timer-guard",
+                    rel,
+                    a_lines[-1],
+                    f"New `asyncAfter` timer introduced ({len(a_lines)} > baseline {max_a}; lines {a_lines}).",
+                    "Avoid sleep/delay workarounds in audio/UI state machines; drive transitions from explicit callbacks/events. If a bounded retry/debounce timer is genuinely required, add `// check:allow-timer: <reason>` on the call line."
+                ))
+            if len(s_lines) > max_s:
+                findings.append(Finding(
+                    "timer-guard",
+                    rel,
+                    s_lines[-1],
+                    f"New `Task.sleep` timer introduced ({len(s_lines)} > baseline {max_s}; lines {s_lines}).",
+                    "Avoid sleep/delay workarounds in audio/UI state machines; await explicit signals/continuations instead. If a bounded retry/polling interval is genuinely required, add `// check:allow-timer: <reason>` on the call line."
+                ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Rule 6: Clean privacy scan hook (built-in diff hygiene + optional external scanner)
+# ---------------------------------------------------------------------------
+
+DIFF_HYGIENE_PATTERNS: list[tuple[re.Pattern[str], str]] = [
+    (re.compile(r"\b(?:gho|ghp|ghs|ghu)_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b"), "GitHub token"),
+    (re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b"), "Anthropic API key"),
+    (re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"), "private key block"),
+    (re.compile(r"\b[a-z0-9-]+\.tail[0-9a-f]{5,}\.ts\.net\b", re.IGNORECASE), "personal Tailscale hostname"),
+]
+
+HYGIENE_SKIP_PATH_RX = re.compile(r"(^|/)(Tests?|tests?|UITests|fixtures?)(/|$)|Tests?\.swift$|\.test\.tsx?$")
+
+
+def check_privacy_hook(
+    root: Path,
+    base_ref: str | None = None,
+    privacy_script: Path | None = None,
+) -> tuple[list[Finding], list[str]]:
+    findings: list[Finding] = []
+    notes: list[str] = []
+
+    # 1. Built-in fast hygiene scan over uncommitted (staged + unstaged) diff added lines.
+    if (root / ".git").exists():
+        for diff_cmd in (
+            ["git", "-C", str(root), "diff", "--no-color", "--unified=0", "--no-ext-diff"],
+            ["git", "-C", str(root), "diff", "--cached", "--no-color", "--unified=0", "--no-ext-diff"],
+        ):
+            proc = subprocess.run(diff_cmd, capture_output=True, text=True, errors="ignore")
+            if proc.returncode != 0:
+                continue
+            cur_path = ""
+            cur_line = 0
+            for raw_line in proc.stdout.splitlines():
+                if raw_line.startswith("+++ b/"):
+                    cur_path = raw_line[6:]
+                elif raw_line.startswith("@@ "):
+                    hm = re.search(r"\+(\d+)", raw_line)
+                    cur_line = int(hm.group(1)) if hm else 0
+                elif raw_line.startswith("+") and not raw_line.startswith("+++"):
+                    added = raw_line[1:]
+                    if cur_path and not HYGIENE_SKIP_PATH_RX.search(cur_path):
+                        for rx, label in DIFF_HYGIENE_PATTERNS:
+                            if rx.search(added):
+                                findings.append(Finding(
+                                    "privacy-scan",
+                                    cur_path,
+                                    cur_line or None,
+                                    f"Added line appears to contain a {label}.",
+                                    "Remove personal hostnames, tokens, or private keys before committing to a public repository."
+                                ))
+                    cur_line += 1
+
+    # 2. Optional external pre-push privacy scanner on unpushed commits (if installed locally).
+    scanner = privacy_script
+    if scanner is None:
+        env_path = os.environ.get("CANTRIP_PRIVACY_SCAN", "").strip()
+        if env_path:
+            scanner = Path(env_path).expanduser()
+        else:
+            default_scanner = Path("~/.cache/Cantrip/scrub/privacy_scan.py").expanduser()
+            if default_scanner.exists():
+                scanner = default_scanner
+
+    if scanner is not None and scanner.exists() and (root / ".git").exists():
+        rng_base = base_ref or "origin/main"
+        rev_check = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--verify", "--quiet", rng_base],
+            capture_output=True,
+            text=True,
+        )
+        if rev_check.returncode == 0:
+            rng = f"{rng_base}..HEAD"
+            count_proc = subprocess.run(
+                ["git", "-C", str(root), "rev-list", "--count", rng],
+                capture_output=True,
+                text=True,
+            )
+            commit_count = int(count_proc.stdout.strip() or "0") if count_proc.returncode == 0 else 0
+            if commit_count > 0:
+                proc = subprocess.run(
+                    [sys.executable, str(scanner), str(root), rng],
+                    capture_output=True,
+                    text=True,
+                )
+                if proc.returncode != 0:
+                    detail = (proc.stdout + "\n" + proc.stderr).strip()
+                    snippet = "\n    ".join(detail.splitlines()[:10])
+                    findings.append(Finding(
+                        "privacy-scan",
+                        rng,
+                        None,
+                        f"Privacy scanner reported findings on `{rng}`:\n    {snippet}",
+                        "Scrub private names, addresses, or hostnames from the listed commits before pushing to a public repo."
+                    ))
+                else:
+                    notes.append(f"privacy scan clean on `{rng}` ({commit_count} commit(s))")
+
+    return findings, notes
+
+
+# ---------------------------------------------------------------------------
+# Runner / CLI
+# ---------------------------------------------------------------------------
+
+def run_all_checks(
+    root: Path,
+    base_ref: str | None = None,
+    run_typecheck: bool = True,
+    force_typecheck: bool = False,
+    require_typecheck_deps: bool = False,
+    run_privacy: bool = True,
+    privacy_script: Path | None = None,
+) -> tuple[list[Finding], list[str]]:
+    findings: list[Finding] = []
+    notes: list[str] = []
+
+    findings.extend(check_mascot_parity(root))
+    findings.extend(check_watch_network(root))
+    findings.extend(check_siri_intent_names(root))
+    findings.extend(check_watch_audio_activation(root))
+    findings.extend(check_timers(root))
+
+    if run_typecheck:
+        changed = _changed_files(root, base_ref) if not force_typecheck else set()
+        tc_findings, tc_notes = check_windows_typecheck(
+            root,
+            changed=changed,
+            force=force_typecheck,
+            require_deps=require_typecheck_deps,
+        )
+        findings.extend(tc_findings)
+        notes.extend(tc_notes)
+
+    if run_privacy:
+        p_findings, p_notes = check_privacy_hook(root, base_ref=base_ref, privacy_script=privacy_script)
+        findings.extend(p_findings)
+        notes.extend(p_notes)
+
+    return findings, notes
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Cantrip fast deterministic linter (`make check`).")
+    parser.add_argument("--root", default=".", help="Repository root directory (default: cwd).")
+    parser.add_argument("--base", default=None, help="Git base ref for changed-file / privacy checks (e.g. origin/main).")
+    parser.add_argument("--typecheck", action="store_true", help="Always run Windows `npm run typecheck` even if unchanged.")
+    parser.add_argument("--no-typecheck", action="store_true", help="Skip Windows `npm run typecheck`.")
+    parser.add_argument("--require-typecheck", action="store_true", help="Fail if Windows node_modules is missing when triggered.")
+    parser.add_argument("--no-privacy", action="store_true", help="Skip privacy scan hook.")
+    parser.add_argument("--update-timer-baseline", action="store_true", help="Regenerate Scripts/check-timer-baseline.json.")
+    parser.add_argument("--json", action="store_true", dest="json_output", help="Emit machine-readable JSON output.")
+    args = parser.parse_args(list(argv) if argv is not None else None)
+
+    root = Path(args.root).resolve()
+    if args.update_timer_baseline:
+        out = write_timer_baseline(root)
+        print(f"Wrote {out.relative_to(root)}")
+        return 0
+
+    t0 = time.monotonic()
+    findings, notes = run_all_checks(
+        root=root,
+        base_ref=args.base,
+        run_typecheck=not args.no_typecheck,
+        force_typecheck=args.typecheck or os.environ.get("CANTRIP_CHECK_TYPECHECK") == "1",
+        require_typecheck_deps=args.require_typecheck,
+        run_privacy=not args.no_privacy,
+    )
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+
+    if args.json_output:
+        print(json.dumps({
+            "ok": len(findings) == 0,
+            "elapsedMs": elapsed_ms,
+            "notes": notes,
+            "findings": [asdict(f) for f in findings],
+        }, indent=2))
+    else:
+        if findings:
+            print(f"make check FAILED ({len(findings)} issue(s) in {elapsed_ms} ms):")
+            for finding in findings:
+                print(finding.format_text())
+        else:
+            extra = f" ({'; '.join(notes)})" if notes else ""
+            print(f"make check passed (0 issues in {elapsed_ms} ms){extra}")
+
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
