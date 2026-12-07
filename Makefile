@@ -68,6 +68,8 @@ test-cantrip-paths:
 	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/CantripPaths.swift Sources/Cantrip/CantripInstall.swift Sources/Cantrip/TabDefaults.swift Tests/CantripPathsTests/main.swift -o "$$BIN" && "$$BIN"
 
+CANTRIP_LIB_SOURCES = $(shell find Sources/Cantrip -name '*.swift' ! -name 'main.swift' | sort)
+
 test-github-builds:
 	@BIN="/tmp/cantrip-github-build-tests-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
@@ -76,26 +78,26 @@ test-github-builds:
 test-session-tabs:
 	@BIN="/tmp/cantrip-session-tab-tests-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc -parse-as-library $(filter-out Sources/Cantrip/main.swift,$(wildcard Sources/Cantrip/*.swift Sources/Cantrip/Backends/*.swift)) Tests/SessionTabTests/*.swift -o "$$BIN" && "$$BIN"
+	swiftc -parse-as-library $(CANTRIP_LIB_SOURCES) Tests/SessionTabTests/*.swift -o "$$BIN" && "$$BIN"
 
 # A view refreshing 4 tool sources at once through the real relay, 50 times, built optimized like
 # the app: the Swift 6.4 task-body miscompile it guards against (docs/views.md) only shows with -O.
 test-views-stress:
 	@BIN="/tmp/cantrip-views-stress-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc -O -wmo -parse-as-library $(filter-out Sources/Cantrip/main.swift,$(wildcard Sources/Cantrip/*.swift Sources/Cantrip/Backends/*.swift)) Tests/SessionTabTests/*.swift -o "$$BIN" && CANTRIP_TAB_TEST_ONLY=views-stress "$$BIN"
+	swiftc -O -wmo -parse-as-library $(CANTRIP_LIB_SOURCES) Tests/SessionTabTests/*.swift -o "$$BIN" && CANTRIP_TAB_TEST_ONLY=views-stress "$$BIN"
 
 # The settings manifest alone (it's also part of test-session-tabs).
 test-settings-manifest:
 	@BIN="/tmp/cantrip-settings-manifest-tests-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
-	swiftc -parse-as-library $(filter-out Sources/Cantrip/main.swift,$(wildcard Sources/Cantrip/*.swift Sources/Cantrip/Backends/*.swift)) Tests/SessionTabTests/*.swift -o "$$BIN" && CANTRIP_TAB_TEST_ONLY=settings "$$BIN"
+	swiftc -parse-as-library $(CANTRIP_LIB_SOURCES) Tests/SessionTabTests/*.swift -o "$$BIN" && CANTRIP_TAB_TEST_ONLY=settings "$$BIN"
 
 # Paired-device maintenance (check, update, rebuild, restart) for source and release installs.
 test-maintenance:
 	@BIN="/tmp/cantrip-maintenance-tests-$$$$"; H="$$(mktemp -d)"; \
 	trap 'rm -f "$$BIN"; rm -rf "$$H"; defaults delete "$${BIN##*/}" >/dev/null 2>&1; rm -f "$$HOME/Library/Preferences/$${BIN##*/}.plist"' EXIT; \
-	swiftc -parse-as-library $(filter-out Sources/Cantrip/main.swift,$(wildcard Sources/Cantrip/*.swift Sources/Cantrip/Backends/*.swift)) Tests/SessionTabTests/*.swift -o "$$BIN" && \
+	swiftc -parse-as-library $(CANTRIP_LIB_SOURCES) Tests/SessionTabTests/*.swift -o "$$BIN" && \
 	HOME="$$H" CFFIXED_USER_HOME="$$H" CANTRIP_TAB_TEST_HOME="$$H" CANTRIP_TAB_TEST_ONLY=maintenance "$$BIN"
 
 test-message-routing:

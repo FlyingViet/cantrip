@@ -1,0 +1,1572 @@
+import Foundation
+import CryptoKit
+
+extension RemoteControlServer {
+    @MainActor
+    func route(_ request: HTTPRequest, json: [String: Any]?, on connection: RemoteRequestConnection,
+                       voiceOnly: Bool = false) {
+        if voiceOnly {
+            guard Self.isAllowedVoiceOnlyPath(request.path) else {
+                sendError(404, "not found", on: connection)
+                return
+            }
+            if case .failure(let failure) = watchDevices.verify(method: request.method, target: request.rawTarget ?? request.target,
+                                                                 headers: request.headers, body: request.body) {
+                sendError(401, failure.localizedDescription, on: connection)
+                return
+            }
+            if request.path == "/api/v1/watch/location" {
+                handleWatchLocation(request, on: connection)
+                return
+            }
+            handleVoice(request, on: connection, voiceOnly: true)
+            return
+        }
+        // Frame navigations cannot carry the pairing header, so views load
+        // through short-lived single-use URLs minted by an authorized request.
+        if request.method == "GET", request.path.hasPrefix("/mcp-app/") {
+            serveMCPAppView(String(request.path.dropFirst("/mcp-app/".count)), on: connection)
+            return
+        }
+        if request.method == "GET", request.path == "/" {
+            send(
+                status: 200,
+                contentType: "text/html; charset=utf-8",
+                body: Data(Self.webApp.utf8),
+                on: connection
+            )
+            return
+        }
+        if request.path.hasPrefix("/api/v1/voice/"), request.path != "/api/v1/voice/vocabulary" {
+            // The pairing token, or the signature of a registered Apple Watch (voice only).
+            if !authorized(request.headers["authorization"]) {
+                guard WatchDeviceRegistry.isSigned(request.headers) else {
+                    sendError(401, "invalid pairing token", on: connection)
+                    return
+                }
+                if case .failure(let failure) = watchDevices.verify(method: request.method, target: request.rawTarget ?? request.target,
+                                                                     headers: request.headers, body: request.body) {
+                    sendError(401, failure.localizedDescription, on: connection)
+                    return
+                }
+            }
+            handleVoice(request, on: connection, voiceOnly: false)
+            return
+        }
+        if request.path == "/api/v1/watch/location" {
+            if !authorized(request.headers["authorization"]) {
+                guard WatchDeviceRegistry.isSigned(request.headers) else {
+                    sendError(401, "invalid pairing token", on: connection)
+                    return
+                }
+                if case .failure(let failure) = watchDevices.verify(method: request.method, target: request.rawTarget ?? request.target,
+                                                                     headers: request.headers, body: request.body) {
+                    sendError(401, failure.localizedDescription, on: connection)
+                    return
+                }
+            }
+            handleWatchLocation(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/watch/devices" || request.path.hasPrefix("/api/v1/watch/devices/") {
+            guard authorized(request.headers["authorization"]) else {
+                sendError(401, "invalid pairing token", on: connection)
+                return
+            }
+            handleWatchDevices(request, on: connection)
+            return
+        }
+        guard request.path == "/api/v1/sessions"
+                || request.path == "/api/v1/ready"
+                || request.path.hasPrefix("/api/v1/sessions/")
+                || request.path == "/api/v1/sections"
+                || request.path.hasPrefix("/api/v1/sections/")
+                || request.path == "/api/v1/home"
+                || request.path.hasPrefix("/api/v1/home/")
+                || request.path == "/api/v1/github/builds"
+                || request.path == "/api/v1/memory"
+                || request.path == "/api/v1/memory/document"
+                || request.path == "/api/v1/voice/vocabulary"
+                || request.path == "/api/v1/notifications"
+                || request.path == "/api/v1/notifications/opened"
+                || request.path == "/api/v1/live-status"
+                || request.path == "/api/v1/live-status/subscription"
+                || request.path == "/api/v1/maintenance"
+                || request.path == "/api/v1/mac-access"
+                || request.path.hasPrefix("/api/v1/desktop/")
+                || request.path == "/api/v1/copilot/usage"
+                || request.path == "/api/v1/browser"
+                || request.path == "/api/v1/browser/frame"
+                || request.path == "/api/v1/usage-fallback"
+                || request.path == "/api/v1/policy"
+                || request.path == "/api/v1/policy/privacy-test"
+                || request.path == "/api/v1/muse"
+                || request.path.hasPrefix("/api/v1/muse/")
+                || request.path == "/api/v1/model-tiers"
+                || request.path == "/api/v1/mcp"
+                || request.path == "/api/v1/backends"
+                || request.path == "/api/v1/skills"
+                || request.path == "/api/v1/secrets"
+                || request.path == "/api/v1/settings"
+                || request.path == "/api/v1/mascot"
+                || request.path == "/api/v1/mascots"
+                || request.path.hasPrefix("/api/v1/mascots/")
+                || request.path == "/api/v1/link-previews/image"
+                || request.path.hasPrefix("/api/v1/link-previews/image/")
+                || request.path == "/api/v1/map-tile" else {
+            sendError(404, "not found", on: connection)
+            return
+        }
+        guard authorized(request.headers["authorization"]) else {
+            sendError(401, "invalid pairing token", on: connection)
+            return
+        }
+        if request.path == "/api/v1/mascot" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            do {
+                guard let pack = try privateMascot.snapshot() else {
+                    sendError(404, "No personal mascot is configured on this Mac.", on: connection)
+                    return
+                }
+                if let revision = request.query("revision"), revision != pack.revision {
+                    sendError(409, "The personal mascot changed. Refresh the tab list and try again.", on: connection)
+                    return
+                }
+                sendEncoded(on: connection) { try JSONEncoder().encode(pack) }
+            } catch {
+                Log.write("private-mascot: \(error.localizedDescription)")
+                sendError(500, "The personal mascot could not be loaded. Check its files on the Mac.", on: connection)
+            }
+            return
+        }
+        if request.path == "/api/v1/mascots" || request.path.hasPrefix("/api/v1/mascots/") {
+            handleMascots(request, on: connection, allowMutations: true)
+            return
+        }
+        if request.path == "/api/v1/mac-access" || request.path.hasPrefix("/api/v1/desktop/") {
+            handleMacAccess(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/mcp" {
+            handleMCP(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/backends" {
+            handleBackends(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/skills" {
+            handleSkills(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/secrets" {
+            handleSecrets(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/settings" {
+            handleSettings(request, json: json, on: connection)
+            return
+        }
+        if request.path == "/api/v1/maintenance" {
+            guard ["GET", "POST"].contains(request.method) else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard let manager else {
+                sendError(503, "session manager unavailable", on: connection)
+                return
+            }
+            let maintenance = self.maintenance ?? RemoteMaintenance(manager: manager)
+            self.maintenance = maintenance
+            do {
+                let value: RemoteMaintenanceSnapshot
+                if request.method == "POST" {
+                    guard request.body.count <= 1024, let json,
+                          Set(json.keys) == ["id", "action", "revision"],
+                          let action = try? JSONDecoder().decode(RemoteMaintenanceRequest.self, from: request.body) else {
+                        sendError(400, "Provide UUID id and revision values, and one action: check, update, rebuild, or restart.", on: connection)
+                        return
+                    }
+                    value = try maintenance.start(action)
+                } else {
+                    value = maintenance.snapshot()
+                }
+                sendEncoded(status: request.method == "POST" ? 202 : 200, on: connection) {
+                    try JSONEncoder().encode(value)
+                }
+            } catch let error as RemoteMaintenanceError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                Log.write("remote-maintenance: request failed: \(error.localizedDescription)")
+                sendError(500, "Could not save maintenance state on the Mac. No new operation was started.", on: connection)
+            }
+            return
+        }
+        if request.path == "/api/v1/notifications/opened" {
+            // The device opened the app and cleared its icon badge; later pushes count only newer alerts.
+            let fingerprint = RemoteLANProtocol.tokenFingerprint(token)
+            struct Opened: Decodable { let installationID: UUID; let serverID: UUID; var topic: String? = nil }
+            guard request.method == "POST" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard request.body.count <= 1024,
+                  let opened = try? JSONDecoder().decode(Opened.self, from: request.body),
+                  opened.topic == nil || RemotePushTopic.allowed.contains(opened.topic!) else {
+                sendError(400, "Provide installationID and serverID (UUIDs).", on: connection)
+                return
+            }
+            Task {
+                do {
+                    let badge = try await notifications.appOpened(installationID: opened.installationID,
+                                                                  serverID: opened.serverID,
+                                                                  fingerprint: fingerprint,
+                                                                  topic: opened.topic)
+                    sendJSON(["badge": badge], on: connection)
+                } catch let error as RemotePushError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    sendError(500, "Could not update notifications on the Mac.", on: connection)
+                }
+            }
+            return
+        }
+        if request.path == "/api/v1/notifications" {
+            let fingerprint = RemoteLANProtocol.tokenFingerprint(token)
+            guard ["GET", "POST", "DELETE"].contains(request.method) else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard request.body.count <= 4096 else {
+                sendError(413, "notification registration is too large", on: connection)
+                return
+            }
+            let queryTopic = request.query("topic")
+            if let queryTopic, !RemotePushTopic.allowed.contains(queryTopic) {
+                sendError(400, "Unsupported notification topic.", on: connection)
+                return
+            }
+            Task {
+                do {
+                    var statusTopic = queryTopic ?? RemotePushTopic.cantripAgent
+                    if request.method == "POST" {
+                        let registration: RemotePushRegistration
+                        do { registration = try JSONDecoder().decode(RemotePushRegistration.self, from: request.body) }
+                        catch { throw RemotePushError(status: 400, message: "Invalid notification registration.") }
+                        try await notifications.register(registration, fingerprint: fingerprint)
+                        statusTopic = registration.effectiveTopic
+                    } else if request.method == "DELETE" {
+                        struct Removal: Decodable { let installationID: UUID; let serverID: UUID; var topic: String? = nil }
+                        let removal: Removal
+                        do { removal = try JSONDecoder().decode(Removal.self, from: request.body) }
+                        catch { throw RemotePushError(status: 400, message: "Invalid notification removal.") }
+                        if let topic = removal.topic, !RemotePushTopic.allowed.contains(topic) {
+                            throw RemotePushError(status: 400, message: "Invalid notification removal.")
+                        }
+                        try await notifications.unregister(installationID: removal.installationID,
+                                                           serverID: removal.serverID,
+                                                           fingerprint: fingerprint,
+                                                           topic: removal.topic)
+                        statusTopic = removal.topic ?? statusTopic
+                    }
+                    let status = await notifications.status(topic: statusTopic)
+                    sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+                } catch let error as RemotePushError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    Log.write("remote-notifications: request failed: \(error.localizedDescription)")
+                    sendError(500, "Could not update notification registration on the Mac.", on: connection)
+                }
+            }
+            return
+        }
+        if request.path == "/api/v1/live-status/subscription" {
+            let fingerprint = RemoteLANProtocol.tokenFingerprint(token)
+            guard ["GET", "POST", "DELETE"].contains(request.method) else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard request.body.count <= 4096 else {
+                sendError(413, "live status subscription is too large", on: connection)
+                return
+            }
+            let activation = currentLiveStatusActivation()
+            Task {
+                do {
+                    await activation?.value
+                    if request.method == "POST" {
+                        guard let json = request.json else {
+                            throw RemotePushError(status: 400, message: "Invalid live status subscription.")
+                        }
+                        try await liveStatus.merge(RemoteLiveStatusSubscriptionUpdate(json: json),
+                                                   fingerprint: fingerprint)
+                    } else if request.method == "DELETE" {
+                        guard let json = request.json else {
+                            throw RemotePushError(status: 400, message: "Invalid live status subscription removal.")
+                        }
+                        try await liveStatus.unregister(RemoteLiveStatusSubscriptionRemoval(json: json),
+                                                        fingerprint: fingerprint)
+                    }
+                    let status = await liveStatus.status()
+                    sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+                } catch let error as RemotePushError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    Log.write("remote-live-status: request failed: \(error.localizedDescription)")
+                    sendError(500, "Could not update live status subscription on the Mac.", on: connection)
+                }
+            }
+            return
+        }
+        if request.path == "/api/v1/memory" || request.path == "/api/v1/memory/document" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let path = AppSettings.shared.memoryPath
+            guard !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                sendError(503, "Configure a Cantrip memory folder on the Mac first.", on: connection)
+                return
+            }
+            serveMemory(request, directory: URL(fileURLWithPath: path),
+                        enabled: AppSettings.shared.memoryEnabled, on: connection)
+            return
+        }
+        if request.path == "/api/v1/voice/vocabulary" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            serveVoiceVocabulary(on: connection)
+            return
+        }
+        if request.path == "/api/v1/browser" || request.path == "/api/v1/browser/frame" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            if request.path == "/api/v1/browser" {
+                let status = BrowserPreview.status()
+                sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+                return
+            }
+            let width = request.query("width").flatMap(Int.init)
+            let after = request.query("after").flatMap(Int.init)
+            let pairingToken = token
+            Task {
+                do {
+                    let frame = try await BrowserPreviewCapture.shared.frame(width: width, after: after)
+                    guard self.token == pairingToken, !self.token.isEmpty else {
+                        sendError(401, "Pairing changed during capture.", on: connection)
+                        return
+                    }
+                    sendEncoded(on: connection) { try JSONEncoder().encode(frame) }
+                } catch let error as BrowserPreview.PreviewError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    sendError(503, "The agent browser preview isn't available.", on: connection)
+                }
+            }
+            return
+        }
+        if request.path == "/api/v1/copilot/usage" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            usage.refreshQuotas()
+            var snapshot = usage.copilotUsage
+            snapshot.activeBackend = AppSettings.shared.backend.rawValue
+            snapshot.tiers = TierUsageSnapshot.current(usage)
+            snapshot.endpoint = EndpointUsageLedger.shared.snapshot(
+                enabled: AppSettings.shared.openAIEndpointEnabled,
+                listening: AppSettings.shared.openAIEndpointListeningPort)
+            sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+            return
+        }
+        if request.path == "/api/v1/muse" || request.path.hasPrefix("/api/v1/muse/") {
+            handleMuse(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/policy/privacy-test" {
+            guard request.method == "POST" else { sendError(405, "method not allowed", on: connection); return }
+            Task { @MainActor in
+                let result = await PrivacyGate.shared.testClassifier()
+                self.sendEncoded(on: connection) { try JSONEncoder().encode(result) }
+            }
+            return
+        }
+        if request.path == "/api/v1/policy" {
+            do {
+                let snapshot: AgentPolicyRemoteSnapshot
+                switch request.method {
+                case "GET": snapshot = AgentPolicyRemote.snapshot()
+                case "POST":
+                    guard request.body.count <= 262_144, let json = request.json else {
+                        throw AgentPolicyStore.SaveError(status: 400, message: "Send a JSON object.")
+                    }
+                    snapshot = try AgentPolicyRemote.apply(json)
+                default: throw AgentPolicyStore.SaveError(status: 405, message: "method not allowed")
+                }
+                sendEncoded(on: connection) {
+                    let encoder = JSONEncoder()
+                    encoder.dateEncodingStrategy = .iso8601
+                    return try encoder.encode(snapshot)
+                }
+            } catch let error as AgentPolicyStore.SaveError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(500, "Could not read the agent policy on the Mac.", on: connection)
+            }
+            return
+        }
+        if request.path == "/api/v1/usage-fallback" {
+            do {
+                let snapshot: UsageFallbackSnapshot
+                switch request.method {
+                case "GET": snapshot = UsageFallbackRemote.snapshot()
+                case "POST":
+                    guard request.body.count <= 1024, let json else {
+                        throw UsageFallbackError(status: 400, message: "Send a JSON object.")
+                    }
+                    snapshot = try UsageFallbackRemote.apply(json)
+                default: throw UsageFallbackError(status: 405, message: "method not allowed")
+                }
+                sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+            } catch let error as UsageFallbackError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(500, "Could not read the usage limit fallback on the Mac.", on: connection)
+            }
+            return
+        }
+        if request.path == "/api/v1/model-tiers" {
+            do {
+                let snapshot: ModelTierSnapshot
+                switch request.method {
+                case "GET": snapshot = ModelTierRemote.snapshot()
+                case "POST":
+                    guard request.body.count <= ModelTierRemote.maximumBody, let json else {
+                        throw ModelTierError(status: 400, message: "Send a JSON object.")
+                    }
+                    snapshot = try ModelTierRemote.apply(json)
+                default: throw ModelTierError(status: 405, message: "method not allowed")
+                }
+                sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+            } catch let error as ModelTierError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(500, "Could not read the model tiers on the Mac.", on: connection)
+            }
+            return
+        }
+        if request.path == "/api/v1/github/builds" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            Task {
+                let snapshot = await buildMonitor.snapshot()
+                sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+            }
+            return
+        }
+        if request.path == "/api/v1/link-previews/image" || request.path.hasPrefix("/api/v1/link-previews/image/") {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let rawID = request.query("id") ?? String(request.path.dropFirst("/api/v1/link-previews/image/".count))
+            guard LinkPreviewSecurity.isValidImageID(rawID) else {
+                sendError(400, "Invalid preview image ID.", on: connection)
+                return
+            }
+            let wantsRaw = request.query("raw") == "1" || request.query("format") == "raw"
+            Task {
+                guard let data = await LinkPreviewStore.shared.imageData(id: rawID) else {
+                    self.sendError(404, "Preview image not found.", on: connection)
+                    return
+                }
+                if wantsRaw {
+                    self.send(status: 200, contentType: "image/jpeg", body: data, on: connection)
+                } else {
+                    self.sendJSON(["data": data.base64EncodedString()], on: connection)
+                }
+            }
+            return
+        }
+        if request.path == "/api/v1/map-tile" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard let z = request.query("z").flatMap(Int.init),
+                  let x = request.query("x").flatMap(Int.init),
+                  let y = request.query("y").flatMap(Int.init),
+                  MapTileProxy.isValidTile(z: z, x: x, y: y) else {
+                sendError(400, "Provide valid z, x, and y tile coordinates.", on: connection)
+                return
+            }
+            let wantsJSON = request.query("format") == "json"
+            Task {
+                do {
+                    let data = try await MapTileProxy.shared.tile(z: z, x: x, y: y)
+                    if wantsJSON {
+                        self.sendJSON(["data": data.base64EncodedString()], on: connection)
+                    } else {
+                        self.send(status: 200, contentType: "image/png", body: data, on: connection)
+                    }
+                } catch {
+                    self.sendError(502, "Map tile unavailable.", on: connection)
+                }
+            }
+            return
+        }
+        guard let manager else {
+            sendError(503, "session manager unavailable", on: connection)
+            return
+        }
+
+        if request.path == "/api/v1/live-status" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let snapshot = liveStatusSnapshot(from: manager)
+            sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+            return
+        }
+
+        if request.path == "/api/v1/ready" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let sessions = manager.sessions.filter { !$0.isPrivate }
+                .map { snapshot($0, includeMessages: false, on: connection) }
+            sendJSON(["status": "ready", "sessions": sessions, "supportsUsageFallback": true, "supportsModelTiers": true,
+                      "supportsSettings": true, "settingsRevision": SettingsManifest.revision()], on: connection)
+            return
+        }
+        let recentExchanges: Int?
+        if connection.trace.usesPagedHistory, let raw = request.query("recentExchanges") {
+            guard let count = Int(raw), (1...3).contains(count) else {
+                sendError(400, "recentExchanges must be between 1 and 3.", on: connection)
+                return
+            }
+            recentExchanges = count
+        } else {
+            recentExchanges = nil
+        }
+        if request.path == "/api/v1/sections" || request.path.hasPrefix("/api/v1/sections/") {
+            handleTabSections(request, on: connection)
+            return
+        }
+
+        if request.path == "/api/v1/sessions" {
+            switch request.method {
+            case "GET":
+                let sessions = manager.sessions
+                    .filter { !$0.isPrivate }
+                    .map { snapshot($0, includeMessages: false, on: connection) }
+                var listing: [String: Any] = ["sessions": sessions, "uiRevision": Self.webAppRevision,
+                                              "sections": manager.tabSections.map(\.json), "supportsTabSections": true,
+                                              "supportsUsageFallback": true, "supportsModelTiers": true,
+                                              "supportsSettings": true, "settingsRevision": SettingsManifest.revision()]
+                do {
+                    listing["privateMascotRevision"] = try privateMascot.snapshot()?.revision ?? NSNull()
+                    privateMascotError = nil
+                } catch {
+                    if privateMascotError != error.localizedDescription {
+                        Log.write("private-mascot: \(error.localizedDescription)")
+                        privateMascotError = error.localizedDescription
+                    }
+                    listing["privateMascotRevision"] = NSNull()
+                    listing["privateMascotError"] = "The personal mascot could not be loaded. Check its files on the Mac."
+                }
+                let mascotCatalog = mascotLibrary.catalog()
+                listing["mascotProfile"] = mascotCatalog.profile.json
+                listing["mascotCatalogRevision"] = mascotCatalog.catalogRevision
+                if AppSettings.shared.cantripHomeEnabled {
+                    // Web clients pin it as their first tab; tab-list clients ignore it.
+                    listing["home"] = snapshot(manager.homeSession, includeMessages: false, on: connection)
+                    listing["familiar"] = snapshot(manager.familiarSession, includeMessages: false, on: connection)
+                }
+                let homeInputs = Self.homeInputs()
+                if !homeInputs.isEmpty { listing["homeInputs"] = homeInputs }
+                sendJSON(listing, on: connection)
+            case "POST":
+                // Optional {"sectionID": "<uuid>"} files the new tab under a section.
+                let rawSection = request.body.isEmpty ? nil : request.json?["sectionID"]
+                let sectionID: UUID?
+                if let rawSection, !(rawSection is NSNull) {
+                    guard let text = rawSection as? String, let id = UUID(uuidString: text) else {
+                        sendError(400, "sectionID must be a UUID or null.", on: connection)
+                        return
+                    }
+                    sectionID = id
+                } else {
+                    sectionID = nil
+                }
+                do {
+                    let session = try manager.newSession(inSection: sectionID)
+                    sendSession(session, status: 201, recentExchanges: recentExchanges, on: connection)
+                } catch let error as TabSectionError {
+                    sendError(error.status, error.localizedDescription, on: connection)
+                } catch {
+                    sendError(500, error.localizedDescription, on: connection)
+                }
+            default:
+                sendError(405, "method not allowed", on: connection)
+            }
+            return
+        }
+
+        if request.path == "/api/v1/home" || request.path.hasPrefix("/api/v1/home/") {
+            handleCantripHome(
+                request, json: json, manager: manager,
+                recentExchanges: recentExchanges, on: connection
+            )
+            return
+        }
+
+        let tail = String(request.path.dropFirst("/api/v1/sessions/".count))
+        let parts = tail.split(separator: "/", omittingEmptySubsequences: true)
+        guard let rawID = parts.first,
+              let id = UUID(uuidString: String(rawID)),
+              let session = manager.managedSession(id: id),
+              !session.isPrivate,
+              (!SessionManager.isCantripHomeReserved(session) || AppSettings.shared.cantripHomeEnabled)
+        else {
+            sendError(404, "session not found", on: connection)
+            return
+        }
+
+        if parts.count >= 3, parts[1] == "apps" {
+            handleMCPApp(request, json: json, session: session, appID: String(parts[2]),
+                         action: parts.count == 4 ? String(parts[3]) : parts.count == 3 ? nil : "invalid",
+                         on: connection)
+            return
+        }
+
+        // Child tabs: fork a queued message; act on a child's card in its parent.
+        if parts.count == 4, parts[1] == "queue", parts[3] == "fork" {
+            guard request.method == "POST" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard let promptID = UUID(uuidString: String(parts[2])) else {
+                sendError(400, "queued message ID must be a UUID", on: connection)
+                return
+            }
+            Task {
+                do {
+                    let child = try await manager.childTabs.fork(parentID: session.id, itemID: promptID)
+                    Log.write("remote-control: forked a queued message into a child tab")
+                    var body = ["session": snapshot(session, on: connection)] as [String: Any]
+                    body["childID"] = child.id.uuidString
+                    sendJSON(body, on: connection)
+                } catch let error as ChildTabError {
+                    sendError(error.status, error.localizedDescription, on: connection)
+                } catch {
+                    sendError(409, error.localizedDescription, on: connection)
+                }
+            }
+            return
+        }
+        if parts.count >= 2, parts[1] == "children" {
+            guard parts.count == 4, request.method == "POST", let childID = UUID(uuidString: String(parts[2])) else {
+                sendError(404, "child tab action not found", on: connection)
+                return
+            }
+            guard let record = ChildTabStore.shared.record(childID), record.parentID == session.id else {
+                sendError(404, "child tab not found", on: connection)
+                return
+            }
+            do {
+                try manager.childTabs.perform(String(parts[3]), childID: childID)
+                sendSession(session, recentExchanges: recentExchanges, on: connection)
+            } catch let error as ChildTabError {
+                sendError(error.status, error.localizedDescription, on: connection)
+            } catch {
+                sendError(409, error.localizedDescription, on: connection)
+            }
+            return
+        }
+
+        if parts.count >= 2, parts[1] == "commands" {
+            guard parts.count == 2 else {
+                sendError(404, "not found", on: connection)
+                return
+            }
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            let refresh = request.query("refresh") == "true"
+            Task { @MainActor in
+                let list = await BackendCommandCatalog.shared.list(for: session, refresh: refresh)
+                self.sendEncoded(on: connection) { try JSONEncoder().encode(list) }
+            }
+            return
+        }
+
+        if parts.count >= 2, parts[1] == "subagents" {
+            guard parts.count == 4, parts[3] == "cancel", !parts[2].isEmpty, parts[2].count <= 128 else {
+                sendError(404, "not found", on: connection)
+                return
+            }
+            guard request.method == "POST" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard request.body.count <= 1024 else {
+                sendError(400, "Stopping a subagent takes no request body.", on: connection)
+                return
+            }
+            session.cancelSubagent(agentID: String(parts[2])) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let cancelled):
+                    self.sendJSON(["cancelled": cancelled], on: connection)
+                case .failure(let error):
+                    let notFound = (error as? SubagentCancelError) == .notFound
+                    self.sendError(notFound ? 404 : 409, error.localizedDescription, on: connection)
+                }
+            }
+            return
+        }
+
+        if parts.count >= 2, parts[1] == "input" {
+            if parts.count == 2, request.method == "GET" {
+                let requests = Self.presentedInputs(session)
+                sendEncoded(on: connection) { try JSONEncoder().encode(["requests": requests]) }
+            } else if parts.count == 3, request.method == "POST",
+                      let requestID = UUID(uuidString: String(parts[2])) {
+                guard request.body.count <= 12000, let json,
+                      Set(json.keys).isSubset(of: ["decision", "text"]), json["decision"] is String,
+                      json["text"] == nil || json["text"] is String else {
+                    sendError(400, "Provide a decision and, only when requested, a text value.", on: connection)
+                    return
+                }
+                do {
+                    let answer = try JSONDecoder().decode(InputRequestAnswer.self, from: request.body)
+                    try session.respondToInput(id: requestID, answer: answer)
+                    sendJSON(["accepted": true], on: connection)
+                } catch let error as InputRequestError {
+                    sendError(error == .unavailable ? 409 : 400, error.localizedDescription, on: connection)
+                } catch {
+                    sendError(400, "Invalid input response.", on: connection)
+                }
+            } else { sendError(405, "method not allowed", on: connection) }
+            return
+        }
+
+        if parts.count >= 2, parts[1] == "videos" {
+            guard session.supportsRemoteImages else {
+                sendError(409, "Choose a Claude, Copilot, or Codex backend to analyze videos.", on: connection)
+                return
+            }
+            guard (parts.count == 3 || (parts.count == 4 && parts[3] == "prepare")),
+                  let uploadID = UUID(uuidString: String(parts[2])) else {
+                sendError(400, "invalid video upload ID", on: connection)
+                return
+            }
+            let method = request.method
+            guard (parts.count == 3 && ["GET", "PUT"].contains(method))
+                    || (parts.count == 4 && method == "POST") else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            Task {
+                do {
+                    let upload: RemoteVideoUpload?
+                    if method == "GET" {
+                        upload = try await RemoteVideoAttachments.shared.status(sessionID: id, uploadID: uploadID)
+                    } else if method == "PUT" {
+                        guard let offset = request.query("offset").flatMap(Int.init),
+                              let total = request.query("totalBytes").flatMap(Int.init),
+                              let format = request.query("format"), let name = request.query("name"),
+                              let sha256 = request.query("sha256") else {
+                            throw RemoteVideoError(status: 400, message: "Video upload metadata is required.")
+                        }
+                        upload = try await RemoteVideoAttachments.shared.receive(
+                            sessionID: id, uploadID: uploadID, offset: offset,
+                            upload: RemoteVideoUpload(totalBytes: total, format: format, name: name,
+                                                      sha256: sha256, receivedBytes: 0),
+                            data: request.body
+                        )
+                    } else {
+                        try await RemoteVideoAttachments.shared.prepare(sessionID: id, uploadID: uploadID)
+                        upload = nil
+                    }
+                    guard manager.managedSession(id: id).map({ !$0.isPrivate }) == true else {
+                        sendError(404, "session not found", on: connection)
+                        return
+                    }
+                    if let upload {
+                        sendEncoded(on: connection) {
+                            try JSONEncoder().encode(["upload": upload])
+                        }
+                    } else {
+                        sendJSON(["ready": true], on: connection)
+                    }
+                } catch let error as RemoteVideoError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    Log.write("remote-control: video preparation failed: \(error.localizedDescription)")
+                    sendError(422, "Could not save or decode this video on the Mac. Choose a playable MOV or MP4 and check disk space.", on: connection)
+                }
+            }
+            return
+        }
+
+        if parts.count >= 2, parts[1] == "files" {
+            guard session.supportsRemoteImages else {
+                sendError(409, "Choose a Claude, Copilot, or Codex backend to attach files.", on: connection)
+                return
+            }
+            guard parts.count == 3, let uploadID = UUID(uuidString: String(parts[2])) else {
+                sendError(400, "invalid file upload ID", on: connection)
+                return
+            }
+            let method = request.method
+            guard ["GET", "PUT"].contains(method) else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            Task {
+                do {
+                    let upload: RemoteFileUpload
+                    if method == "GET" {
+                        upload = try await RemoteFileAttachments.shared.status(sessionID: id, uploadID: uploadID)
+                    } else {
+                        guard let offset = request.query("offset").flatMap(Int.init),
+                              let total = request.query("totalBytes").flatMap(Int.init),
+                              let name = request.query("name"), let sha256 = request.query("sha256") else {
+                            throw RemoteVideoError(status: 400, message: "File upload metadata is required.")
+                        }
+                        upload = try await RemoteFileAttachments.shared.receive(
+                            sessionID: id, uploadID: uploadID, offset: offset,
+                            upload: RemoteFileUpload(totalBytes: total, name: name, sha256: sha256, receivedBytes: 0),
+                            data: request.body
+                        )
+                    }
+                    guard manager.managedSession(id: id).map({ !$0.isPrivate }) == true else {
+                        sendError(404, "session not found", on: connection)
+                        return
+                    }
+                    sendEncoded(on: connection) { try JSONEncoder().encode(["upload": upload]) }
+                } catch let error as RemoteVideoError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    Log.write("remote-control: file upload failed: \(error.localizedDescription)")
+                    sendError(422, "Could not save this file on the Mac. Check disk space and try again.", on: connection)
+                }
+            }
+            return
+        }
+
+        // A reply's reasoning in full, for clients that got its step titles only (`reasoningBytes`).
+        if parts.count == 4, parts[1] == "messages", parts[3] == "reasoning", request.method == "GET" {
+            guard let messageID = UUID(uuidString: String(parts[2])),
+                  let message = session.messages.first(where: { $0.id == messageID }) else {
+                sendError(404, "message no longer available", on: connection)
+                return
+            }
+            sendEncoded(on: connection, queue: detailEncodingQueue) {
+                try JSONSerialization.data(withJSONObject: RemoteHistory.reasoning(message), options: [.sortedKeys])
+            }
+            return
+        }
+        // One step in full: its title, input and output, for clients that got `detailBytes` in its place.
+        if parts.count == 5, parts[1] == "messages", parts[3] == "steps", request.method == "GET" {
+            guard let messageID = UUID(uuidString: String(parts[2])),
+                  let message = session.messages.first(where: { $0.id == messageID }),
+                  let activity = message.activities.first(where: { $0.id == String(parts[4]) }) else {
+                sendError(404, "step no longer available", on: connection)
+                return
+            }
+            let object = RemoteHistory.step(activity)
+            sendEncoded(on: connection, queue: detailEncodingQueue) {
+                try JSONSerialization.data(withJSONObject: ["step": object], options: [.sortedKeys])
+            }
+            return
+        }
+        if parts.count == 3, parts[1] == "messages", request.method == "GET" {
+            guard let messageID = UUID(uuidString: String(parts[2])),
+                  let message = session.messages.first(where: { $0.id == messageID }) else {
+                sendError(404, "message no longer available", on: connection)
+                return
+            }
+            let index = session.messages.firstIndex { $0.id == messageID } ?? 0
+            let tags = ThreadTags.tags(in: session.messages, range: index..<index + 1, sessionID: id)
+            let object = messageSnapshot(message, sessionID: id, liveReplyID: session.liveReplyID,
+                                         home: HomeReplyView(session), thread: tags[messageID])
+            sendEncoded(on: connection, queue: detailEncodingQueue) {
+                try JSONSerialization.data(withJSONObject: ["message": object], options: [.sortedKeys])
+            }
+            return
+        }
+        // A thread tag's thread: its prompt and the earlier messages in it (Home).
+        if parts.count == 3, parts[1] == "threads", request.method == "GET" {
+            let home = HomeReplyView(session)
+            guard let threadID = UUID(uuidString: String(parts[2])),
+                  let thread = ThreadTags.thread(
+                    threadID, in: session.messages, before: request.query("before").flatMap(UUID.init(uuidString:)),
+                    sessionID: id, visibleText: { message in
+                        message.role == .assistant ? home?.text(of: message) ?? message.text : message.text
+                    },
+                    tabConversation: { [manager] handoff in
+                        // The tab's side of a handoff: an open or archived tab other tabs may read.
+                        guard let tab = try? TabInsight.resolve(handoff.tabID.uuidString, in: manager) else { return nil }
+                        return .init(tabID: tab.id, tabTitle: tab.title,
+                                     messages: CantripHomeDelegations.conversation(of: handoff, in: tab.messages))
+                    }
+                  ) else {
+                sendError(404, "This thread's first message is no longer available.", on: connection)
+                return
+            }
+            sendEncoded(on: connection, queue: detailEncodingQueue) {
+                try JSONSerialization.data(withJSONObject: ["thread": thread], options: [.sortedKeys])
+            }
+            return
+        }
+        if parts.count == 2, ["private-settings", "private-models", "private-tools"].contains(String(parts[1])) {
+            do {
+                guard session.isLocalPrivate else { throw SessionModelSettingsError(404, "Private Local tab not found.") }
+                if parts[1] == "private-tools" {
+                    // The servers Private Local may use and each one's read-only tools.
+                    guard request.method == "GET" else { throw SessionModelSettingsError(405, "method not allowed") }
+                    let refresh = request.query("refresh") == "1"
+                    Task {
+                        let tools = PrivateLocalTools.shared
+                        let servers = tools.summary(await tools.catalog(refresh: refresh))
+                        let encoder = JSONEncoder()
+                        if let data = try? encoder.encode(["servers": servers]) {
+                            send(status: 200, contentType: "application/json; charset=utf-8", body: data, on: connection)
+                        } else {
+                            sendError(500, "Couldn't list Private Local tools.", on: connection)
+                        }
+                    }
+                    return
+                }
+                if parts[1] == "private-models" {
+                    guard request.method == "GET" else { throw SessionModelSettingsError(405, "method not allowed") }
+                    var configuration = try session.privateLocalConfiguration()
+                    if let baseURL = request.query("baseURL") { configuration.baseURL = baseURL }
+                    // Older clients send only the URL and keep the saved server API.
+                    if let api = request.query("api") {
+                        guard let value = PrivateLocalAPI(rawValue: api) else {
+                            throw SessionModelSettingsError(400, "Choose Ollama or an OpenAI-compatible server API.")
+                        }
+                        configuration.api = value
+                    }
+                    try configuration.validate(requireModel: false)
+                    Task {
+                        let client = PrivateLocalClient()
+                        defer { client.close() }
+                        do {
+                            let models = try await client.models(configuration)
+                            sendJSON(["models": models], on: connection)
+                        } catch {
+                            sendError(502, error.localizedDescription, on: connection)
+                        }
+                    }
+                    return
+                }
+                if request.method == "POST" {
+                    guard let json, Set(json.keys) == ["revision", "configuration"],
+                          let revision = json["revision"] as? String,
+                          let fields = json["configuration"] as? [String: Any] else {
+                        throw SessionModelSettingsError(400, "Provide revision and the complete Private Local configuration.")
+                    }
+                    let saved = try session.privateLocalConfiguration()
+                    let configuration = try PrivateLocalConfiguration.remote(fields, savedAPI: saved.api, savedTools: saved.tools)
+                    try session.updatePrivateLocalSettings(configuration, revision: revision)
+                } else if request.method != "GET" {
+                    throw SessionModelSettingsError(405, "method not allowed")
+                }
+                let data = try JSONEncoder().encode(session.privateLocalSnapshot())
+                send(status: 200, contentType: "application/json; charset=utf-8", body: data, on: connection)
+            } catch let error as SessionModelSettingsError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(400, "Could not read or save Private Local settings. Reload before retrying.", on: connection)
+            }
+            return
+        }
+        if parts.count == 2, parts[1] == "model-settings" {
+            do {
+                guard !session.isLocalPrivate else {
+                    throw SessionModelSettingsError(409, "Private Local cannot use cloud models. Open Private Local Settings.")
+                }
+                guard !session.isCantripHomeBackground else {
+                    throw SessionModelSettingsError(409, "Background runs use Cantrip Home's model. Change it in Home.")
+                }
+                // `?backend=Claude Code` (or `mac`): the settings this tab would have there, unsaved.
+                var preview: BackendKind?
+                if request.method == "POST" {
+                    guard let json, let revision = json["revision"] as? String else {
+                        throw SessionModelSettingsError(400, "Provide revision and usesDefaults.")
+                    }
+                    // `backend`: one of the tab backends, or null for the Mac's; absent keeps it.
+                    var change = TabBackendChange.unchanged
+                    if let value = json["backend"] {
+                        if value is NSNull {
+                            change = .mac
+                        } else if let name = value as? String, let kind = BackendKind(rawValue: name) {
+                            change = .backend(kind)
+                        } else {
+                            throw SessionModelSettingsError(400, "backend must be a backend's name or null.")
+                        }
+                    }
+                    let fields = Set(json.keys).subtracting(["backend"])
+                    if fields == ["revision"], change != .unchanged {
+                        try session.updateModelSettings(nil, revision: revision, backend: change, keepsSelection: true)
+                    } else {
+                        guard let inherit = json["usesDefaults"] as? NSNumber, CFGetTypeID(inherit) == CFBooleanGetTypeID() else {
+                            throw SessionModelSettingsError(400, "Provide revision and usesDefaults.")
+                        }
+                        let selection: SessionModelSelection?
+                        if inherit.boolValue {
+                            guard fields == ["revision", "usesDefaults"] else {
+                                throw SessionModelSettingsError(400, "Do not include overrides when using Mac defaults.")
+                            }
+                            selection = nil
+                        } else {
+                            guard fields == ["revision", "usesDefaults", "model", "effort", "contextTier"],
+                                  let model = json["model"] as? String, let effort = json["effort"] as? String,
+                                  let tier = json["contextTier"] as? String else {
+                                throw SessionModelSettingsError(400, "Provide model, effort and contextTier strings.")
+                            }
+                            selection = SessionModelSelection(model: model, effort: effort, contextTier: tier)
+                        }
+                        try session.updateModelSettings(selection, revision: revision, backend: change)
+                    }
+                } else if request.method == "GET" {
+                    if let name = request.query("backend") {
+                        if name == "mac" {
+                            preview = session.isLocalPrivate ? nil : session.settings.backend
+                        } else if let kind = BackendKind(rawValue: name), AppSettings.tabBackends.contains(kind) {
+                            preview = kind
+                        } else {
+                            throw SessionModelSettingsError(400, "Ask about Copilot, Claude Code, Codex, Antigravity or mac.")
+                        }
+                    }
+                    let backend = AppSettings.tabModelBackend(for: preview ?? session.effectiveBackendKind)
+                    if request.query("refresh") == "true" {
+                        session.settings.refreshTabModels(for: backend)
+                    } else if session.settings.tabModelCatalog(for: backend).refreshError == nil {
+                        session.settings.refreshTabModelsIfNeeded(for: backend)
+                    }
+                } else {
+                    throw SessionModelSettingsError(405, "method not allowed")
+                }
+                let data = try JSONEncoder().encode(session.modelSettingsSnapshot(on: preview))
+                send(status: 200, contentType: "application/json; charset=utf-8", body: data, on: connection)
+            } catch let error as SessionModelSettingsError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                Log.write("remote-control: model settings failed: \(error.localizedDescription)")
+                sendError(500, "Could not save model settings on the Mac. Reload before retrying.", on: connection)
+            }
+            return
+        }
+        if parts.count == 2, parts[1] == "move" {
+            guard request.method == "POST" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard let json, Set(json.keys) == ["targetID", "placement"],
+                  let rawTarget = json["targetID"] as? String,
+                  let targetID = UUID(uuidString: rawTarget),
+                  let placement = json["placement"] as? String,
+                  ["before", "after"].contains(placement) else {
+                sendError(400, "targetID must be a UUID and placement must be before or after", on: connection)
+                return
+            }
+            guard manager.sessions.contains(where: { $0.id == targetID && !$0.isPrivate }) else {
+                sendError(404, "session not found", on: connection)
+                return
+            }
+            do {
+                try manager.moveSession(id, relativeTo: targetID, after: placement == "after")
+                let sessions = manager.sessions.filter { !$0.isPrivate }
+                    .map { snapshot($0, includeMessages: false, on: connection) }
+                sendJSON(["sessions": sessions, "sections": manager.tabSections.map(\.json)], on: connection)
+            } catch {
+                sendError(409, error.localizedDescription, on: connection)
+            }
+            return
+        }
+
+        if parts.count >= 2, parts[1] == "terminal" {
+            let from = request.query("from").flatMap(Int.init)
+            let epoch = request.query("epoch")
+            switch (request.method, parts.count) {
+            case ("GET", 2):
+                guard !session.isLocalPrivate else {
+                    sendError(409, "Shell commands and tools are disabled in Private Local.", on: connection)
+                    return
+                }
+                let snapshot = TabTerminalRemote.snapshot(session, from: from, epoch: epoch)
+                sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+            case ("POST", 2), ("POST", 3):
+                guard request.body.count <= TabTerminalRemote.maximumCommandLength + 1024 else {
+                    sendError(413, "That command is too long for the terminal.", on: connection)
+                    return
+                }
+                do {
+                    let snapshot = try TabTerminalRemote.perform(parts.count == 3 ? String(parts[2]) : nil,
+                                                                 json: json, session: session,
+                                                                 from: from, epoch: epoch)
+                    sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+                } catch let error as TabTerminalError {
+                    sendError(error.status, error.message, on: connection)
+                } catch {
+                    sendError(500, "The terminal could not run that on the Mac.", on: connection)
+                }
+            default:
+                sendError(parts.count > 3 ? 404 : 405, parts.count > 3 ? "not found" : "method not allowed",
+                          on: connection)
+            }
+            return
+        }
+        if parts.count >= 2, parts[1] == "previews" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard parts.count == 4 || (parts.count == 5 && parts[4] == "thumbnail"),
+                  let messageID = UUID(uuidString: String(parts[2])) else {
+                sendError(404, "preview not found", on: connection)
+                return
+            }
+            let imageID = "previews/\(parts[2])/\(parts[3])"
+            guard !session.isLocalPrivate, RemoteGeneratedImages.validID(imageID),
+                  let text = Self.previewSourceText(in: session, id: messageID),
+                  let reference = RemoteGeneratedImages.presentation(
+                    text,
+                    messageID: messageID,
+                    additionalRoots: generatedImageRoots(sessionID: session.id)
+                  )
+                    .images.first(where: { $0.id == imageID }) else {
+                sendError(404, "preview not found in this session", on: connection)
+                return
+            }
+            Task {
+                do {
+                    let data = try await generatedImages.read(reference, sessionID: id, thumbnail: parts.count == 5)
+                    guard                     let current = manager.managedSession(id: id), !current.isPrivate,
+                          let text = Self.previewSourceText(in: current, id: messageID),
+                          RemoteGeneratedImages.presentation(
+                            text,
+                            messageID: messageID,
+                            additionalRoots: generatedImageRoots(sessionID: current.id)
+                          )
+                            .images.contains(where: { $0.id == imageID }) else {
+                        sendError(404, "preview not found in this session", on: connection)
+                        return
+                    }
+                    sendJSON(["data": data.base64EncodedString()], on: connection)
+                } catch {
+                    Log.write("remote-control: generated preview failed: \(error.localizedDescription)")
+                    sendError(404, "The generated image is no longer available or cannot be previewed on the Mac.",
+                              on: connection)
+                }
+            }
+            return
+        }
+        if parts.count >= 2, parts[1] == "attachments" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard parts.count == 4 || (parts.count == 5 && parts[4] == "thumbnail") else {
+                sendError(404, "image not found", on: connection)
+                return
+            }
+            let imageID = "\(parts[2])/\(parts[3])"
+            let prompts = session.messages.filter { $0.role == .user }.map(\.text)
+                + session.queued.map(\.text)
+            guard RemoteImageAttachments.validID(imageID),
+                  prompts.contains(where: {
+                      RemoteImageAttachments.presentation($0, sessionID: id).imageIDs.contains(imageID)
+                  }) else {
+                sendError(404, "image not found in this session", on: connection)
+                return
+            }
+            let thumbnail = parts.count == 5
+            Task {
+                do {
+                    let data = try await Task.detached(priority: .userInitiated) {
+                        try RemoteImageAttachments.read(id: imageID, sessionID: id, thumbnail: thumbnail)
+                    }.value
+                    guard manager.managedSession(id: id).map({ !$0.isPrivate }) == true else {
+                        sendError(404, "session not found", on: connection)
+                        return
+                    }
+                    sendJSON(["data": data.base64EncodedString()], on: connection)
+                } catch {
+                    Log.write("remote-control: attachment read failed: \(error.localizedDescription)")
+                    sendError(404, "The attached image is no longer available on the Mac.", on: connection)
+                }
+            }
+            return
+        }
+        if parts.count == 1, request.method == "GET" {
+            if connection.trace.usesPagedHistory {
+                let summary = snapshot(session, includeMessages: false, on: connection)
+                if request.query("before") == nil,
+                   request.query("revision") == summary["historyRevision"] as? String {
+                    sendJSON(["unchanged": true], on: connection)
+                    return
+                }
+                var end = session.messages.endIndex
+                if let before = request.query("before") {
+                    guard let cursor = UUID(uuidString: before),
+                          let index = session.messages.firstIndex(where: { $0.id == cursor }) else {
+                        sendError(409, "History changed. Refresh the conversation before loading older messages.", on: connection)
+                        return
+                    }
+                    end = index
+                }
+                sendPagedSession(session, summary: summary, end: end,
+                                 recentExchanges: request.query("before") == nil ? recentExchanges : nil,
+                                 on: connection)
+                return
+            }
+            sendJSON(["session": snapshot(session, on: connection)], on: connection)
+            return
+        }
+        if parts.count == 3, parts[1] == "queue", request.method == "DELETE" {
+            guard let promptID = UUID(uuidString: String(parts[2])) else {
+                sendError(400, "queued message ID must be a UUID", on: connection)
+                return
+            }
+            guard let index = session.queued.firstIndex(where: { $0.id == promptID }) else {
+                sendError(409, "This message is no longer queued. It may have started or been removed on another device.", on: connection)
+                return
+            }
+            // Resolve and remove on the main actor without yielding to queue draining.
+            session.removeQueued(at: index)
+            sendSession(session, recentExchanges: recentExchanges, on: connection)
+            return
+        }
+        if parts.count == 4, parts[1] == "queue", parts[3] == "send" {
+            guard request.method == "POST" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            guard request.body.count <= 1024 else {
+                sendError(400, "Sending a queued message now takes no request body.", on: connection)
+                return
+            }
+            guard let promptID = UUID(uuidString: String(parts[2])) else {
+                sendError(400, "queued message ID must be a UUID", on: connection)
+                return
+            }
+            if let problem = session.sendQueuedNow(id: promptID) {
+                sendError(409, problem, on: connection)
+                return
+            }
+            sendSession(session, recentExchanges: recentExchanges, on: connection)
+            return
+        }
+        guard request.method == "POST", parts.count == 2 else {
+            sendError(405, "method not allowed", on: connection)
+            return
+        }
+
+        switch parts[1] {
+        case "seen":
+            // A client opened the tab: its alerts stop counting toward that app icon's badge.
+            let topic = session.isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
+            Task {
+                let badge = await notifications.markSeen(session.id, topic: topic)
+                sendJSON(["badge": badge], on: connection)
+            }
+        case "metadata":
+            guard let body = json,
+                  !body.isEmpty,
+                  Set(body.keys).isSubset(of: ["customTitle", "isLocked", "sectionID", "mergeChildTabsWhenIdle"]),
+                  body["customTitle"] == nil || body["customTitle"] is String,
+                  ["isLocked", "mergeChildTabsWhenIdle"].allSatisfy({ key in
+                      body[key] == nil || (body[key] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true
+                  }),
+                  body["sectionID"] == nil || body["sectionID"] is NSNull
+                    || (body["sectionID"] as? String).flatMap(UUID.init(uuidString:)) != nil else {
+                sendError(400, "Provide customTitle (string), isLocked (boolean), mergeChildTabsWhenIdle (boolean) and/or sectionID (UUID or null).", on: connection)
+                return
+            }
+            do {
+                if body.keys.contains("sectionID") {
+                    try manager.setSection((body["sectionID"] as? String).flatMap(UUID.init(uuidString:)), for: session.id)
+                }
+                try session.updateTab(name: body["customTitle"] as? String,
+                                      isLocked: body["isLocked"] as? Bool)
+                if let whenIdle = body["mergeChildTabsWhenIdle"] as? Bool { try session.setMergesChildTabsWhenIdle(whenIdle) }
+                sendSession(session, recentExchanges: recentExchanges, on: connection)
+            } catch let error as SessionTabError {
+                sendError(400, error.localizedDescription, on: connection)
+            } catch let error as TabSectionError {
+                sendError(error.status, error.localizedDescription, on: connection)
+            } catch let error as SessionModelSettingsError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                Log.write("remote-control: tab metadata storage failed: \(error.localizedDescription)")
+                sendError(500, "Could not save the tab on the Mac.", on: connection)
+            }
+        case "messages":
+            if let message = session.privateStorageError {
+                sendError(503, message, on: connection)
+                return
+            }
+            guard let body = json,
+                  let text = body["text"] as? String
+            else {
+                sendError(400, "message text is required", on: connection)
+                return
+            }
+            guard let rawMode = (body["mode"] ?? "auto") as? String,
+                  let mode = MessageDeliveryMode(rawValue: rawMode) else {
+                sendError(400, "mode must be auto, queue, interrupt, or inject", on: connection)
+                return
+            }
+            do {
+                let inputRequestID: UUID?
+                if let value = body["inputRequestID"] {
+                    guard let raw = value as? String, let id = UUID(uuidString: raw), mode == .auto else {
+                        sendError(400, "A chat reply requires an input request UUID and auto delivery.", on: connection)
+                        return
+                    }
+                    try session.validateChatInput(id: id)
+                    inputRequestID = id
+                } else { inputRequestID = nil }
+                let images = try RemoteImageAttachments.decode(body["images"])
+                // Where the device is, when its "Share location" setting is on; nil means the Mac's
+                // location stands in. Only the message's backend prompt carries it.
+                let location = try RemoteClientLocation.parse(body["location"])
+                // Cantrip's own panel on this Mac (the background agents' app): the selected text and
+                // screenshots it took, so the message runs like one typed into the panel.
+                let sendsMacContext = body["macContext"] != nil
+                if sendsMacContext, !LocalClientKey.matches(request.headers[LocalClientKey.header]) {
+                    sendError(403, "Only Cantrip on this Mac can send what's on its screen.", on: connection)
+                    return
+                }
+                let macContext = sendsMacContext
+                    ? try RemoteMacContext.parse(body["macContext"], captureDirectory: CantripPaths.cache) : nil
+                var videoID: UUID?
+                if let value = body["videoID"] {
+                    guard let raw = value as? String, let uploadID = UUID(uuidString: raw) else {
+                        sendError(400, "videoID must be a video upload ID.", on: connection)
+                        return
+                    }
+                    videoID = uploadID
+                }
+                var fileIDs: [UUID] = []
+                if let value = body["fileIDs"] {
+                    let raw = value as? [String] ?? []
+                    fileIDs = raw.compactMap(UUID.init(uuidString:))
+                    guard !raw.isEmpty, raw.count <= RemoteFileAttachments.maximumCount,
+                          fileIDs.count == raw.count, Set(fileIDs).count == fileIDs.count else {
+                        sendError(400, "Attach up to five files, each sent once.", on: connection)
+                        return
+                    }
+                }
+                if videoID != nil || !fileIDs.isEmpty {
+                    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard session.supportsRemoteImages else {
+                        sendError(409, videoID != nil
+                                  ? "The selected backend does not support video analysis."
+                                  : "The selected backend can't read attached files.", on: connection)
+                        return
+                    }
+                    guard !trimmed.hasPrefix("!"), !trimmed.hasPrefix("/") else {
+                        sendError(400, "Attach videos and files to an agent prompt, not a shell or slash command.",
+                                  on: connection)
+                        return
+                    }
+                    Task {
+                        do {
+                            var video: String?
+                            if let videoID {
+                                video = try await RemoteVideoAttachments.shared.claim(sessionID: id, uploadID: videoID)
+                            }
+                            var files: [String] = []
+                            for fileID in fileIDs {
+                                files.append(try await RemoteFileAttachments.shared.claim(sessionID: id, uploadID: fileID))
+                            }
+                            guard manager.managedSession(id: id) === session, !session.isPrivate,
+                                  session.supportsRemoteImages else {
+                                sendError(409, "The session changed before the attachments could be sent.", on: connection)
+                                return
+                            }
+                            let prompt = try RemoteImageAttachments.preparePrompt(
+                                RemoteFileAttachments.prompt(trimmed, video: video, files: files, imageCount: images.count),
+                                images: images, sessionID: session.id
+                            )
+                            if let inputRequestID { try session.respondInChat(id: inputRequestID, text: prompt) }
+                            else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext) }
+                            // A paired client's queued message may auto-fork, like one sent with Auto.
+                            else {
+                                let client = RemoteClientMessage(location: await location?.named())
+                                session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true)
+                            }
+                            sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+                        } catch let error as InputRequestError {
+                            sendError(error == .unavailable ? 409 : 400, error.localizedDescription, on: connection)
+                        } catch let error as RemoteVideoError {
+                            sendError(error.status, error.message, on: connection)
+                        } catch let error as RemoteImageAttachmentError {
+                            sendError(400, error.localizedDescription, on: connection)
+                        } catch {
+                            Log.write("remote-control: attachment claim failed: \(error.localizedDescription)")
+                            sendError(500, "Could not retain the attachments for this session.", on: connection)
+                        }
+                    }
+                    return
+                }
+                guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        || !images.isEmpty else {
+                    sendError(400, "message text or images are required", on: connection)
+                    return
+                }
+                guard images.isEmpty || session.supportsRemoteImages else {
+                    sendError(409, "The selected Cantrip backend does not support image attachments.", on: connection)
+                    return
+                }
+                let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard images.isEmpty || (!trimmed.hasPrefix("!") && !trimmed.hasPrefix("/")) else {
+                    sendError(400, "Attach images to an agent prompt, not a shell or slash command.", on: connection)
+                    return
+                }
+                let prompt = try RemoteImageAttachments.preparePrompt(
+                    text, images: images, sessionID: session.id
+                )
+                if let inputRequestID { try session.respondInChat(id: inputRequestID, text: prompt) }
+                else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext) }
+                else if let location, location.label == nil {
+                    // Name the place first (a browser or Windows PC sends coordinates only).
+                    Task {
+                        let client = RemoteClientMessage(location: await location.named())
+                        guard manager.managedSession(id: id) === session else {
+                            sendError(409, "The session closed before the message could be sent.", on: connection)
+                            return
+                        }
+                        session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true)
+                        sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+                    }
+                    return
+                } else {
+                    session.submitRemote(prompt, mode: mode, autoForkEligible: true,
+                                         client: RemoteClientMessage(location: location), fromUser: true)
+                }
+            } catch let error as RemoteClientLocation.Invalid {
+                sendError(400, error.localizedDescription, on: connection)
+                return
+            } catch let error as RemoteMacContext.Invalid {
+                sendError(400, error.localizedDescription, on: connection)
+                return
+            } catch let error as InputRequestError {
+                sendError(error == .unavailable ? 409 : 400, error.localizedDescription, on: connection)
+                return
+            } catch let error as RemoteImageAttachmentError {
+                sendError(400, error.localizedDescription, on: connection)
+                return
+            } catch {
+                Log.write("remote-control: image storage failed: \(error.localizedDescription)")
+                sendError(500, "Could not save the attached images on the Mac.", on: connection)
+                return
+            }
+            sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+        case "cancel":
+            // Stop: the running turn ends and the queue waits, paused, for resumeQueue.
+            session.stop()
+            sendSession(session, recentExchanges: recentExchanges, on: connection)
+        case "resumeQueue":
+            session.resumeQueue()
+            sendSession(session, recentExchanges: recentExchanges, on: connection)
+        case "delete-message":
+            // Deletes a prompt and its replies everywhere the Mac keeps them (ChatSession.deleteExchange).
+            guard request.body.count <= 1024, let body = json, Set(body.keys) == ["messageID"],
+                  let messageID = (body["messageID"] as? String).flatMap(UUID.init(uuidString:)) else {
+                sendError(400, "Send {\"messageID\": <message UUID>}.", on: connection)
+                return
+            }
+            do {
+                try session.deleteExchange(containing: messageID)
+                sendSession(session, recentExchanges: recentExchanges, on: connection)
+            } catch let error as SessionModelSettingsError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(500, "Could not delete the message on the Mac.", on: connection)
+            }
+        case "resume":
+            // Continue on a failed run's message: {"messageID": …} from `continuableMessageIDs`.
+            if let raw = json?["messageID"] {
+                guard let messageID = (raw as? String).flatMap(UUID.init(uuidString:)) else {
+                    sendError(400, "messageID must be a message UUID.", on: connection)
+                    return
+                }
+                if let reason = session.continueFailedRun(from: messageID, includesAmbientContext: false) {
+                    sendError(409, reason, on: connection)
+                    return
+                }
+                sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+                return
+            }
+            guard session.canResume, !session.isStreaming else {
+                sendError(409, "session is not resumable", on: connection)
+                return
+            }
+            session.resumeInterrupted()
+            sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+        case "new-conversation":
+            guard !session.isLocked else {
+                sendError(409, session.lockedReason, on: connection)
+                return
+            }
+            guard !session.isStreaming else {
+                sendError(409, "stop the running session before resetting it", on: connection)
+                return
+            }
+            session.newConversation()
+            sendSession(session, recentExchanges: recentExchanges, on: connection)
+        case "start-fresh":
+            guard request.body.count <= 1024, json?.isEmpty ?? true else {
+                sendError(400, "Starting fresh takes no request body.", on: connection)
+                return
+            }
+            do {
+                try session.startFresh()
+                sendSession(session, recentExchanges: recentExchanges, on: connection)
+            } catch let error as SessionModelSettingsError {
+                sendError(error.status, error.message, on: connection)
+            } catch {
+                sendError(500, "Could not start this tab fresh on the Mac.", on: connection)
+            }
+        case "close":
+            guard !session.isLocked else {
+                sendError(409, session.lockedReason, on: connection)
+                return
+            }
+            guard let sessionIndex = manager.sessions.firstIndex(where: { $0 === session }) else {
+                sendError(409, "This permanent session cannot be closed.", on: connection)
+                return
+            }
+            manager.close(sessionIndex)
+            let candidate = manager.sessions[min(sessionIndex, manager.sessions.count - 1)]
+            let replacement = candidate.isPrivate
+                ? manager.sessions.first(where: { !$0.isPrivate }) ?? manager.newSession()
+                : candidate
+            sendSession(replacement, recentExchanges: recentExchanges, afterJournal: session, on: connection)
+        default:
+            sendError(404, "action not found", on: connection)
+        }
+    }
+}
