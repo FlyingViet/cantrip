@@ -162,6 +162,23 @@ final class ChatImagePreviewTests: XCTestCase {
         let full = try await remote.image(sessionID: sessionID, imageID: imageID, thumbnail: false)
         XCTAssertEqual(full.size, CGSize(width: 1200, height: 600))
         XCTAssertEqual(requestedPaths.last, "/api/v1/sessions/\(sessionID)/\(imageID)")
+
+        // Copying from an inline preview loads full resolution rather than the 320px thumbnail,
+        // and falls back cleanly to the already-loaded preview if full fetch fails.
+        var copiedImages: [UIImage] = []
+        ChatImageClipboard.writer = { copiedImages.append($0) }
+        defer { ChatImageClipboard.writer = nil }
+        let thumb = try ChatImageDecoder.decode(pixels, maximumDimension: 320)
+        let source = ChatMessageImage(id: imageID, sessionID: sessionID, altText: "Preview")
+        let copiedFull = await ChatImageClipboard.copy(source, remote: remote, fallback: thumb)
+        XCTAssertEqual(copiedFull?.size, CGSize(width: 1200, height: 600))
+        XCTAssertEqual(copiedImages.last?.size, CGSize(width: 1200, height: 600))
+
+        let offlineSource = ChatMessageImage(id: "previews/\(UUID().uuidString)/\(String(repeating: "f", count: 64)).jpg",
+                                             sessionID: nil, altText: "Offline")
+        let copiedFallback = await ChatImageClipboard.copy(offlineSource, remote: remote, fallback: thumb)
+        XCTAssertEqual(copiedFallback?.size, CGSize(width: 320, height: 160))
+        XCTAssertEqual(copiedImages.count, 2)
     }
 
     func testPreviewDecodeIsBoundedWhileFullImageKeepsUploadedPixels() throws {

@@ -93,6 +93,16 @@ struct CantripBrowserPreviewCard: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .contextMenu {
+                    if let image {
+                        Button {
+                            ChatImageClipboard.copy(image)
+                            CantripAccessibility.announce("Copied image")
+                        } label: {
+                            Label("Copy Image", systemImage: "doc.on.doc")
+                        }
+                    }
+                }
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(live ? "Agent browser, live" : "Agent browser")
                 .accessibilityValue(frame?.title ?? "")

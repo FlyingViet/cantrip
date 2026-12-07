@@ -262,6 +262,39 @@ private struct ChatPreviewImageProvider: ImageProvider {
     }
 }
 
+@MainActor
+enum ChatImageClipboard {
+    /// Optional test seam to capture copied images without touching the system pasteboard.
+    static var writer: ((UIImage) -> Void)?
+
+    static func copy(_ image: UIImage) {
+        if let writer {
+            writer(image)
+        } else {
+            UIPasteboard.general.image = image
+        }
+    }
+
+    /// Loads the full-resolution image for `source` before copying, falling back to `fallback`
+    /// if the full download fails so inline previews put crisp images on the clipboard.
+    @discardableResult
+    static func copy(
+        _ source: ChatMessageImage,
+        remote: CantripRemoteModel,
+        fallback: UIImage? = nil
+    ) async -> UIImage? {
+        let resolved: UIImage?
+        if let full = try? await ChatImageDecoder.load(source, remote: remote, thumbnail: false) {
+            resolved = full
+        } else {
+            resolved = fallback
+        }
+        guard let resolved else { return nil }
+        copy(resolved)
+        return resolved
+    }
+}
+
 struct ChatGeneratedImagePreview: View {
     let source: ChatMessageImage
     @ObservedObject var remote: CantripRemoteModel
@@ -269,6 +302,8 @@ struct ChatGeneratedImagePreview: View {
     @State private var errorMessage: String?
     @State private var retry = 0
     @State private var viewerSource = CantripViewerSource()
+    @State private var copied = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
 
     private var label: String {
         if let alt = source.altText, !alt.isEmpty { return alt }
@@ -279,8 +314,7 @@ struct ChatGeneratedImagePreview: View {
         Button {
             guard CantripSwipeTaps.allowsTap() else { return }
             if let image {
-                ChatImageViewer.present(source, remote: remote, index: 0,
-                                        placeholder: image, sourceFrame: viewerSource.frame)
+                openFullImage(image)
             } else if errorMessage != nil { retry += 1 }
         } label: {
             Group {
@@ -305,9 +339,35 @@ struct ChatGeneratedImagePreview: View {
             }
             .background(.quaternary)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topTrailing) {
+                if copied {
+                    Label("Copied", systemImage: "checkmark")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(.black.opacity(0.72), in: Capsule())
+                        .padding(8)
+                        .allowsHitTesting(false)
+                }
+            }
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if let image {
+                Button {
+                    copyImage(fallback: image)
+                } label: {
+                    Label("Copy Image", systemImage: "doc.on.doc")
+                }
+                Button {
+                    openFullImage(image)
+                } label: {
+                    Label("View Full Size", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+        }
         .accessibilityLabel(label)
         .accessibilityValue(errorMessage ?? (image == nil ? "Loading" : ""))
         .accessibilityHint(errorMessage == nil ? "View full image. Pinch to zoom." : "Double-tap to retry loading")
@@ -322,6 +382,23 @@ struct ChatGeneratedImagePreview: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+        .onDisappear { copyFeedbackTask?.cancel() }
+    }
+
+    private func openFullImage(_ placeholder: UIImage) {
+        ChatImageViewer.present(source, remote: remote, index: 0,
+                                placeholder: placeholder, sourceFrame: viewerSource.frame)
+    }
+
+    private func copyImage(fallback: UIImage) {
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = Task {
+            guard await ChatImageClipboard.copy(source, remote: remote, fallback: fallback) != nil else { return }
+            copied = true
+            CantripAccessibility.announce("Copied image")
+            try? await Task.sleep(for: .seconds(1.5)) // check:allow-timer: brief copied confirmation badge reset
+            if !Task.isCancelled { copied = false }
         }
     }
 }
@@ -382,6 +459,25 @@ struct ChatImageThumbnail: View {
             .contentShape(RoundedRectangle(cornerRadius: 10))
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if let image {
+                Button {
+                    Task {
+                        if await ChatImageClipboard.copy(source, remote: remote, fallback: image) != nil {
+                            CantripAccessibility.announce("Copied image")
+                        }
+                    }
+                } label: {
+                    Label("Copy Image", systemImage: "doc.on.doc")
+                }
+                Button {
+                    ChatImageViewer.present(source, remote: remote, index: index,
+                                            placeholder: image, sourceFrame: viewerSource.frame)
+                } label: {
+                    Label("View Full Size", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+        }
         .accessibilityLabel("Attached image \(index + 1)")
         .accessibilityValue(errorMessage ?? (image == nil ? "Loading" : ""))
         .accessibilityHint(errorMessage == nil ? "View full image" : "Double-tap to retry loading")

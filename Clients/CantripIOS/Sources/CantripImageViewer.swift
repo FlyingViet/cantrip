@@ -293,6 +293,8 @@ struct CantripImageViewer: View {
     @State private var retry = 0
     @State private var chromeOpacity: Double = 1
     @State private var control = CantripImageViewerControl()
+    @State private var copied = false
+    @State private var copyFeedbackTask: Task<Void, Never>?
 
     var body: some View {
         ZStack {
@@ -320,12 +322,23 @@ struct CantripImageViewer: View {
         }
         .overlay(alignment: .top) { chrome.opacity(chromeOpacity) }
         .overlay(alignment: .bottom) {
-            if placeholder != nil, image == nil {
+            if copied {
+                Label("Copied image", systemImage: "checkmark")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.7), in: Capsule())
+                    .padding(.bottom, 24)
+                    .opacity(chromeOpacity)
+                    .accessibilityIdentifier("imageViewer.copiedToast")
+            } else if placeholder != nil, image == nil {
                 status.opacity(chromeOpacity)
             }
         }
         .environment(\.colorScheme, .dark)
         .accessibilityAction(.escape) { close() }
+        .onDisappear { copyFeedbackTask?.cancel() }
         .task(id: "\(loadID)/\(retry)") {
             errorMessage = nil
             do {
@@ -340,6 +353,25 @@ struct CantripImageViewer: View {
 
     private var chrome: some View {
         ZStack {
+            #if os(macOS)
+            Text(title)
+                .font(.headline)
+                .lineLimit(1)
+                .padding(.horizontal, 160)
+                .accessibilityAddTraits(.isHeader)
+                .allowsHitTesting(false)
+            HStack(spacing: 8) {
+                Spacer()
+                if let shown = image ?? placeholder {
+                    copyButton(shown)
+                }
+                Button("Done") { close() }
+                    .font(.body.weight(.semibold))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityHint("Closes the image")
+                    .accessibilityIdentifier("imageViewer.done")
+            }
+            #else
             Text(title)
                 .font(.headline)
                 .lineLimit(1)
@@ -347,6 +379,9 @@ struct CantripImageViewer: View {
                 .accessibilityAddTraits(.isHeader)
                 .allowsHitTesting(false)
             HStack {
+                if let shown = image ?? placeholder {
+                    copyButton(shown)
+                }
                 Spacer()
                 Button("Done") { close() }
                     .font(.body.weight(.semibold))
@@ -354,6 +389,7 @@ struct CantripImageViewer: View {
                     .accessibilityHint("Closes the image")
                     .accessibilityIdentifier("imageViewer.done")
             }
+            #endif
         }
         .foregroundStyle(.white)
         .padding(.horizontal, 16)
@@ -361,6 +397,31 @@ struct CantripImageViewer: View {
         .background(LinearGradient(colors: [.black.opacity(0.6), .clear], startPoint: .top, endPoint: .bottom)
             .ignoresSafeArea(edges: .top)
             .allowsHitTesting(false))
+    }
+
+    private func copyButton(_ shown: UIImage) -> some View {
+        Button {
+            copyImage(shown)
+        } label: {
+            #if os(macOS)
+            Label(copied ? "Copied" : "Copy", systemImage: copied ? "checkmark" : "doc.on.doc")
+                .font(.body.weight(.medium))
+                .padding(.horizontal, 10)
+                .frame(minHeight: 32)
+                .background(.white.opacity(0.14), in: Capsule())
+            #else
+            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                .font(.body.weight(.semibold))
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+            #endif
+        }
+        .buttonStyle(.plain)
+        .keyboardShortcut("c", modifiers: .command)
+        .accessibilityLabel(copied ? "Copied image" : "Copy image")
+        .accessibilityHint("Copies the image to the clipboard")
+        .accessibilityIdentifier("imageViewer.copy")
+        .help("Copy image (⌘C)")
     }
 
     @ViewBuilder private var status: some View {
@@ -382,6 +443,17 @@ struct CantripImageViewer: View {
         .padding(.vertical, 8)
         .background(.black.opacity(0.6), in: Capsule())
         .padding(.bottom, 24)
+    }
+
+    private func copyImage(_ shown: UIImage) {
+        ChatImageClipboard.copy(shown)
+        copied = true
+        CantripAccessibility.announce("Copied image")
+        copyFeedbackTask?.cancel()
+        copyFeedbackTask = Task {
+            try? await Task.sleep(for: .seconds(1.5)) // check:allow-timer: brief copied confirmation badge reset
+            if !Task.isCancelled { copied = false }
+        }
     }
 
     private func close() {

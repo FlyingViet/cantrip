@@ -61,4 +61,15 @@ final class CantripImageViewerUITests: XCTestCase {
         viewer.image.swipeDown()
         XCTAssertTrue(viewer.done.waitForNonExistence(timeout: 3), "Back at minimum zoom, swiping dismisses again")
     }
+
+    func testCopyButtonCopiesImageAndShowsFeedback() {
+        let viewer = openViewer()
+        let copy = app.buttons["imageViewer.copy"]
+        XCTAssertTrue(copy.waitForExistence(timeout: 5), "Copy image button is visible in viewer")
+        copy.tap()
+        let toast = app.staticTexts["Copied image"].firstMatch
+        XCTAssertTrue(toast.waitForExistence(timeout: 3), "Tapping Copy confirms the image was copied")
+        viewer.done.tap()
+        XCTAssertTrue(viewer.done.waitForNonExistence(timeout: 3))
+    }
 }

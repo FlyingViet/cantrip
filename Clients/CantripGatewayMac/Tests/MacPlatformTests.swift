@@ -117,6 +117,19 @@ final class MacImageViewerTests: XCTestCase {
         let unknown = CantripImageViewerPresenter.initialFrame(for: nil, screen: screen)
         XCTAssertEqual(unknown.size, CGSize(width: 960, height: 720))
     }
+
+    func testChatImageClipboardCopiesImageOnMac() throws {
+        var captured: NSImage?
+        ChatImageClipboard.writer = { captured = $0 }
+        defer { ChatImageClipboard.writer = nil }
+        let sample = NSImage(size: CGSize(width: 64, height: 32), flipped: false) { rect in
+            NSColor.systemBlue.setFill()
+            rect.fill()
+            return true
+        }
+        ChatImageClipboard.copy(sample)
+        XCTAssertEqual(captured?.size, CGSize(width: 64, height: 32))
+    }
 }
 
 @MainActor

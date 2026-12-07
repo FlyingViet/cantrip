@@ -17,7 +17,7 @@ import { threadReplies, threadTag, type ThreadLine } from "../../state/threads";
 import { SubagentStack } from "../activity/Subagents";
 import { Icon, StatusIcon } from "../icons";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "../kit";
-import { openViewer } from "../viewer";
+import { copyImage, openViewer } from "../viewer";
 import { ChildResultCard } from "./ChildTabs";
 import { MCPAppStack } from "./MCPApp";
 import { BrowserCard, latestBrowserActivityKey, showsBrowserPreview } from "./BrowserPreview";
@@ -61,8 +61,27 @@ export function MacImage(props: { sessionID: string; image: MessageImageRef; lab
     if (src) openViewer({ title: props.label, placeholder: src, load: () => loadImage(sessionID, image.id, true) });
     else if (error) { setError(null); setAttempt((value) => value + 1); }
   };
+  const copy = () => {
+    loadImage(sessionID, image.id, true)
+      .catch(() => src)
+      .then((resolved) => {
+        if (!resolved) throw new Error("Image isn't loaded yet.");
+        return copyImage(resolved);
+      })
+      .then(() => toast("Copied the image."), (failure: Error) => toast(`Couldn't copy the image: ${failure.message}`));
+  };
+  const onContextMenu = (event: MouseEvent) => {
+    if (!src) return;
+    event.preventDefault();
+    event.stopPropagation();
+    openMenu({ x: event.clientX, y: event.clientY }, [
+      { label: "Copy Image", icon: "doc.on.doc", onSelect: copy },
+      { label: "View Full Size", icon: "photo", onSelect: open },
+    ], { label: props.label });
+  };
   return (
     <button ref={ref} type="button" class={`mac-image ${props.kind}${error ? " failed" : ""}`} onClick={open}
+      onContextMenu={onContextMenu}
       aria-label={error ? `${props.label}. Could not load. Activate to retry.` : src ? `${props.label}. View full image.` : `${props.label}. Loading.`}
       title={error ?? undefined}>
       {src ? <img src={src} alt="" /> : error ? (

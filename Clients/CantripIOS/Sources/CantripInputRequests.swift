@@ -302,6 +302,25 @@ struct CantripInputImageThumbnail: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if let image {
+                Button {
+                    Task {
+                        if await ChatImageClipboard.copy(source, remote: remote, fallback: image) != nil {
+                            CantripAccessibility.announce("Copied image")
+                        }
+                    }
+                } label: {
+                    Label("Copy Image", systemImage: "doc.on.doc")
+                }
+                Button {
+                    ChatImageViewer.present(source, remote: remote, index: 0,
+                                            placeholder: image, sourceFrame: viewerSource.frame)
+                } label: {
+                    Label("View Full Size", systemImage: "arrow.up.left.and.arrow.down.right")
+                }
+            }
+        }
         .accessibilityElement(children: .ignore)
         .accessibilityAddTraits(.isButton)
         .accessibilityLabel(label)

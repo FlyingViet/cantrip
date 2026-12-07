@@ -7,7 +7,7 @@ import { Spinner, toast } from "./kit";
 
 /** Copies an image (data: or blob: URL) as PNG: the CSP blocks fetch(data:), and Chromium's
  *  clipboard takes PNG but not JPEG. */
-async function copyImage(src: string): Promise<void> {
+export async function copyImage(src: string): Promise<void> {
   const image = new Image();
   image.src = src;
   await image.decode();
@@ -64,7 +64,13 @@ export function ImageViewer(): JSX.Element | null {
   };
   return (
     <div class="viewer" role="dialog" aria-modal="true" aria-label={request.title}
-      onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); close(); } }}>
+      onKeyDown={(event) => {
+        if (event.key === "Escape") { event.stopPropagation(); close(); }
+        else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" && src) {
+          event.preventDefault();
+          copyImage(src).then(() => toast("Copied the image."), (failure: Error) => toast(`Couldn't copy the image: ${failure.message}`));
+        }
+      }}>
       <div class="viewer-bar">
         <h2 class="truncate">{request.title}</h2>
         {error ? <button type="button" class="btn" onClick={() => setAttempt((value) => value + 1)}>Retry</button> : null}

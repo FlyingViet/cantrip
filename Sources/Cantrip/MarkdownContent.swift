@@ -162,9 +162,11 @@ private struct CodeBlockView: View {
     }
 }
 
-/// Inline preview of a local image file or remote URL; click opens it.
+/// Inline preview of a local image file or remote URL; click opens it, hover/right-click copies it.
 private struct ImageBlock: View {
     let target: String
+    @State private var copied = false
+    @State private var hovering = false
 
     var body: some View {
         if target.hasPrefix("http"), let url = URL(string: target) {
@@ -175,50 +177,92 @@ private struct ImageBlock: View {
             }
             .frame(maxWidth: 440, maxHeight: 280, alignment: .leading)
             .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contextMenu {
+                Button("Copy Image") { copyRemoteImage(url) }
+                Button("Copy URL") {
+                    let pb = NSPasteboard.general
+                    pb.clearContents()
+                    pb.setString(url.absoluteString, forType: .string)
+                }
+            }
         } else {
             let path = (target as NSString).expandingTildeInPath
             if let nsImage = NSImage(contentsOfFile: path) {
-                Image(nsImage: nsImage)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(maxHeight: 280)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(.white.opacity(0.15)))
-                    .onTapGesture {
-                        NSWorkspace.shared.open(URL(fileURLWithPath: path))
-                    }
-                    .help("\(path) — click to open, right-click to copy")
-                    .contextMenu {
-                        Button("Copy Image") {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.writeObjects([nsImage])
-                        }
-                        Button("Copy as File") {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.writeObjects([URL(fileURLWithPath: path) as NSURL])
-                        }
-                        Button("Copy Path") {
-                            let pb = NSPasteboard.general
-                            pb.clearContents()
-                            pb.setString(path, forType: .string)
-                        }
-                        Divider()
-                        Button("Open") {
+                ZStack(alignment: .topTrailing) {
+                    Image(nsImage: nsImage)
+                        .resizable()
+                        .scaledToFit()
+                        .frame(maxHeight: 280)
+                        .clipShape(RoundedRectangle(cornerRadius: 8))
+                        .overlay(RoundedRectangle(cornerRadius: 8)
+                            .strokeBorder(.white.opacity(0.15)))
+                        .onTapGesture {
                             NSWorkspace.shared.open(URL(fileURLWithPath: path))
                         }
-                        Button("Show in Finder") {
-                            NSWorkspace.shared.activateFileViewerSelecting(
-                                [URL(fileURLWithPath: path)])
+                    if hovering || copied {
+                        Button { copyNSImage(nsImage) } label: {
+                            Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(copied ? Color.green : Color.white)
+                                .padding(6)
+                                .background(.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 6))
                         }
+                        .buttonStyle(.plain)
+                        .padding(6)
+                        .help("Copy image")
+                        .accessibilityLabel(copied ? "Copied image" : "Copy image")
                     }
+                }
+                .onHover { hovering = $0 }
+                .help("\(path) — click to open, right-click to copy")
+                .contextMenu {
+                    Button("Copy Image") { copyNSImage(nsImage) }
+                    Button("Copy as File") {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.writeObjects([URL(fileURLWithPath: path) as NSURL])
+                    }
+                    Button("Copy Path") {
+                        let pb = NSPasteboard.general
+                        pb.clearContents()
+                        pb.setString(path, forType: .string)
+                    }
+                    Divider()
+                    Button("Open") {
+                        NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                    }
+                    Button("Show in Finder") {
+                        NSWorkspace.shared.activateFileViewerSelecting(
+                            [URL(fileURLWithPath: path)])
+                    }
+                }
             } else {
                 Label(target, systemImage: "photo")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+        }
+    }
+
+    private func copyNSImage(_ image: NSImage) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        let item = NSPasteboardItem()
+        if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil),
+           let png = NSBitmapImageRep(cgImage: cgImage).representation(using: .png, properties: [:]) {
+            item.setData(png, forType: .png)
+        }
+        if let tiff = image.tiffRepresentation { item.setData(tiff, forType: .tiff) }
+        if item.types.isEmpty { pb.writeObjects([image]) } else { pb.writeObjects([item]) }
+        copied = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false } // check:allow-timer: brief copied badge reset
+    }
+
+    private func copyRemoteImage(_ url: URL) {
+        Task {
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = NSImage(data: data) else { return }
+            await MainActor.run { copyNSImage(image) }
         }
     }
 }

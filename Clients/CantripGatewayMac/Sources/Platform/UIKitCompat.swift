@@ -118,7 +118,22 @@ final class UIPasteboard {
         get { NSImage(pasteboard: NSPasteboard.general) }
         set {
             NSPasteboard.general.clearContents()
-            if let newValue { NSPasteboard.general.writeObjects([newValue]) }
+            guard let newValue else { return }
+            let item = NSPasteboardItem()
+            if let cgImage = newValue.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                let rep = NSBitmapImageRep(cgImage: cgImage)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    item.setData(png, forType: .png)
+                }
+            }
+            if let tiff = newValue.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
+            }
+            if item.types.isEmpty {
+                NSPasteboard.general.writeObjects([newValue])
+            } else {
+                NSPasteboard.general.writeObjects([item])
+            }
         }
     }
 
