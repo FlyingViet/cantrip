@@ -537,8 +537,11 @@ final class ChildTabCoordinator {
                     ? ChildTabMerge.checkResolution(snapshot, parentDone: parentIdleWithEmptyQueue)
                     : whileBusy ? ChildTabMerge.performWhileBusy(snapshot) : ChildTabMerge.perform(snapshot, option: option)
             }.value
-            // An idle-time attempt starts the busy-time checks afresh.
-            if !whileBusy { merged.heldSignature = nil }
+            // An idle-time attempt starts checkout-based busy checks afresh, but keeps a
+            // pre-merge check failure signature so unchanged failing commits don't spin-loop.
+            if !whileBusy, merged.heldSignature?.hasPrefix(ChildTabMerge.preMergeCheckSignaturePrefix) != true {
+                merged.heldSignature = nil
+            }
             guard let self else { return }
             self.mergeRunning = false
             self.mergingParent = nil
@@ -735,6 +738,7 @@ final class ChildTabCoordinator {
         case "retry", "merge":
             record.state = .finished
             record.note = nil
+            record.heldSignature = nil
             save(record)
             queueMerge(childID)
         default:
@@ -1273,6 +1277,102 @@ enum ChildTabMerge {
     static let commitLimit = 8
     /// How a merge held while its parent works retries.
     static let busyRetryNote = "Cantrip tries again when the parent tab commits or changes files, and when it's idle."
+    /// Prefix for `heldSignature` values produced by a failing pre-merge verification gate.
+    static let preMergeCheckSignaturePrefix = "check:"
+    /// Whether local auto-merges run the repository's pre-merge verification command when present.
+    static var preMergeCheckEnabled = true
+    /// Hard wall-clock ceiling for one pre-merge check run in a child worktree.
+    static var preMergeCheckTimeout: TimeInterval = 45
+    static let preMergeCheckDiagnosticLimit = 360
+
+    struct PreMergeCheckCommand: Equatable {
+        let label: String
+        let executable: String
+        let arguments: [String]
+    }
+
+    enum PreMergeCheckResult: Equatable {
+        case skipped
+        case passed(label: String)
+        case failed(label: String, detail: String)
+    }
+
+    /// Optional test seam for intercepting pre-merge checks without spawning a subprocess.
+    static var preMergeCheckOverride: ((_ worktree: String, _ baseCommit: String?) -> PreMergeCheckResult)?
+
+    /// Discovers a repository's fast pre-merge verification command inside `worktree`:
+    ///   1. Executable `.cantrip/pre-merge-check` script, if present.
+    ///   2. `make check` when a Makefile declares a top-level `check:` target.
+    /// Returns nil when the repository configures neither, cleanly skipping the gate.
+    static func preMergeCheckCommand(in worktree: String) -> PreMergeCheckCommand? {
+        let fm = FileManager.default
+        let customScript = (worktree as NSString).appendingPathComponent(".cantrip/pre-merge-check")
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: customScript, isDirectory: &isDir), !isDir.boolValue,
+           fm.isExecutableFile(atPath: customScript) {
+            return PreMergeCheckCommand(label: ".cantrip/pre-merge-check", executable: customScript, arguments: [])
+        }
+        for name in ["GNUmakefile", "makefile", "Makefile"] {
+            let makefilePath = (worktree as NSString).appendingPathComponent(name)
+            guard let text = try? String(contentsOfFile: makefilePath, encoding: .utf8) else { continue }
+            if text.range(of: #"(?m)^check[ \t]*:(?!=)"#, options: .regularExpression) != nil {
+                return PreMergeCheckCommand(label: "make check", executable: "/usr/bin/make", arguments: ["check"])
+            }
+            break
+        }
+        return nil
+    }
+
+    static func preMergeCheckSignature(tip: String) -> String {
+        preMergeCheckSignaturePrefix + tip
+    }
+
+    /// Runs the repository's pre-merge check inside the child's worktree with a bounded timeout.
+    static func runPreMergeCheck(in worktree: String, baseCommit: String?) -> PreMergeCheckResult {
+        guard preMergeCheckEnabled else { return .skipped }
+        if let override = preMergeCheckOverride { return override(worktree, baseCommit) }
+        guard FileManager.default.fileExists(atPath: worktree),
+              let command = preMergeCheckCommand(in: worktree) else { return .skipped }
+
+        var env = ToolPath.environment()
+        env["CANTRIP_PRE_MERGE_CHECK"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if let baseCommit, !baseCommit.isEmpty {
+            env["CANTRIP_CHECK_BASE"] = baseCommit
+        }
+
+        let timeout = max(0.2, preMergeCheckTimeout)
+        do {
+            let result = try ProcessRunner.run(
+                command.executable,
+                command.arguments,
+                environment: env,
+                directory: URL(fileURLWithPath: worktree),
+                errorOutput: .merge,
+                timeout: timeout,
+                outputLimit: 64_000
+            )
+            if result.succeeded { return .passed(label: command.label) }
+            if result.timedOut {
+                return .failed(label: command.label, detail: "timed out after \(Int(timeout.rounded()))s")
+            }
+            let detail = summarizeCheckDiagnostic(result.text, status: result.status)
+            return .failed(label: command.label, detail: detail)
+        } catch {
+            return .failed(label: command.label, detail: "couldn't start (\(error.localizedDescription))")
+        }
+    }
+
+    private static func summarizeCheckDiagnostic(_ raw: String, status: Int32) -> String {
+        let lines = raw
+            .components(separatedBy: .newlines)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty && !$0.hasPrefix("make: ***") && !$0.hasPrefix("make[") }
+        let joined = lines.joined(separator: " | ")
+        guard !joined.isEmpty else { return "exited with status \(status)" }
+        if joined.count <= preMergeCheckDiagnosticLimit { return joined }
+        return String(joined.prefix(preMergeCheckDiagnosticLimit - 1)) + "…"
+    }
 
     static func fileList(_ files: [String]) -> String {
         let shown = files.prefix(4).joined(separator: ", ")
@@ -1319,6 +1419,11 @@ enum ChildTabMerge {
             return record
         }
         if option == nil {
+            let tip = ChildTabGit.commit(repo, branch)
+            let checkSig = tip.map(preMergeCheckSignature)
+            if record.state == .finished, record.note != nil, let checkSig, record.heldSignature == checkSig {
+                return record
+            }
             switch ChildTabGit.checkMerge(repo: repo, branch: branch, parentLabel: current) {
             case .clean:
                 break
@@ -1328,10 +1433,19 @@ enum ChildTabMerge {
                 record.conflictExcerpt = excerpt
                 record.cleanFileCount = max(0, record.files.count - files.count)
                 record.note = nil
+                record.heldSignature = nil
                 return record
             case .failed(let text):
                 record.state = .unmerged
                 record.note = "Git couldn't check the merge: \(text.prefix(200))"
+                return record
+            }
+            if let worktree = record.worktree,
+               case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: base) {
+                Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
+                record.state = .finished
+                record.note = "Waiting: pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again."
+                record.heldSignature = checkSig
                 return record
             }
         }
@@ -1396,7 +1510,11 @@ enum ChildTabMerge {
             return perform(record)
         }
         let signature = ChildTabGit.checkoutSignature(repo, branch: branch)
-        if let signature, record.state == .finished, record.note != nil, record.heldSignature == signature {
+        let tip = ChildTabGit.commit(repo, branch)
+        let checkSig = tip.map(preMergeCheckSignature)
+        if record.state == .finished, record.note != nil,
+           (signature != nil && record.heldSignature == signature)
+            || (checkSig != nil && record.heldSignature == checkSig) {
             return record
         }
         record.files = ChildTabGit.numstat(repo: repo, base: base, branch: branch)
@@ -1423,6 +1541,12 @@ enum ChildTabMerge {
         if !clashing.isEmpty {
             return hold("the parent tab has uncommitted changes to \(fileList(clashing)), which this merge changes. "
                         + busyRetryNote, signature: signature)
+        }
+        if let worktree = record.worktree,
+           case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: base) {
+            Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
+            return hold("pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again.",
+                        signature: checkSig ?? signature)
         }
         record.commits = ChildTabGit.commitLines(repo, base: base, branch: branch, limit: commitLimit)
         switch ChildTabGit.merge(repo: repo, branch: branch, message: "Merge child tab: \(record.title)") {
@@ -1604,6 +1728,7 @@ enum ChildTabMerge {
         record.conflictFiles = []
         record.conflictExcerpt = nil
         record.note = nil
+        record.heldSignature = nil
         return record
     }
 }

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -526,6 +527,23 @@ class RepoAndWorkflowIntegrationTests(unittest.TestCase):
         self.assertIn("xcode-27.1", wf, "Must pin TestFlight job to runners with the xcode-27.1 label")
         self.assertIn("xcrun --sdk iphoneos --show-sdk-version", wf)
         self.assertIn("REQUIRED_SDK=\"27.1\"", wf)
+
+    def test_ci_workflow_covers_make_check_and_swift_host_verification(self) -> None:
+        ci = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        self.assertIn("make check", ci)
+        self.assertIn("make test-check", ci)
+        self.assertIn("swift test", ci)
+        self.assertIn("child-busy-merge", ci)
+
+    def test_check_cli_honors_cantrip_check_base_env(self) -> None:
+        env = dict(os.environ, CANTRIP_CHECK_BASE="HEAD", PYTHONDONTWRITEBYTECODE="1")
+        proc = subprocess.run(
+            [sys.executable, str(CHECK_SCRIPT), "--root", str(REPO_ROOT), "--no-typecheck", "--no-privacy"],
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
 
 if __name__ == "__main__":

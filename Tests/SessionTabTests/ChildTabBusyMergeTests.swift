@@ -269,6 +269,192 @@ extension SessionTabTests {
         print("Child tab merges while the parent works passed")
     }
 
+    /// Pre-merge verification gate in `ChildTabMerge`:
+    /// 1. Cleanly skips repos with no `check:` target / `.cantrip/pre-merge-check`.
+    /// 2. Holds local auto-merge (both busy and idle) when `make check` fails, surfacing exact
+    ///    diagnostics while leaving the parent checkout untouched.
+    /// 3. Uses `heldSignature` (`check:<tip>`) so retry ticks do not spin-loop `make check` on an
+    ///    unchanged failing commit.
+    /// 4. Automatically re-runs and merges as soon as a new commit in the child worktree fixes it.
+    /// 5. Enforces `preMergeCheckTimeout` on hung checks, and lets explicit Retry re-run the check.
+    @MainActor
+    static func testChildTabPreMergeCheckGate() async throws {
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork)
+        settings.backend = .copilot
+        settings.memoryEnabled = false
+        settings.voiceMode = false
+        settings.childTabsAutoFork = false
+        let savedBusyRetry = ChildTabCoordinator.busyRetryInterval
+        let savedWaitRetry = ChildTabCoordinator.waitingRetryInterval
+        let savedTimeout = ChildTabMerge.preMergeCheckTimeout
+        let savedEnabled = ChildTabMerge.preMergeCheckEnabled
+        let savedOverride = ChildTabMerge.preMergeCheckOverride
+        ChildTabCoordinator.busyRetryInterval = 150_000_000
+        ChildTabCoordinator.waitingRetryInterval = 150_000_000
+        ChildTabMerge.preMergeCheckEnabled = true
+        ChildTabMerge.preMergeCheckOverride = nil
+        ChildTabMerge.preMergeCheckTimeout = 10
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork) = saved
+            ChildTabCoordinator.busyRetryInterval = savedBusyRetry
+            ChildTabCoordinator.waitingRetryInterval = savedWaitRetry
+            ChildTabMerge.preMergeCheckTimeout = savedTimeout
+            ChildTabMerge.preMergeCheckEnabled = savedEnabled
+            ChildTabMerge.preMergeCheckOverride = savedOverride
+        }
+
+        let files = FileManager.default
+        let repoURL = files.homeDirectoryForCurrentUser.appendingPathComponent("Coding/child-premerge-demo", isDirectory: true)
+        let scratch = files.temporaryDirectory.appendingPathComponent("cantrip-premerge-gate-\(UUID().uuidString)", isDirectory: true)
+        try? files.removeItem(at: repoURL)
+        try files.createDirectory(at: repoURL, withIntermediateDirectories: true)
+        try files.createDirectory(at: scratch, withIntermediateDirectories: true)
+        defer {
+            try? files.removeItem(at: repoURL)
+            try? files.removeItem(at: scratch)
+            ChildTabRepositories.invalidate()
+        }
+
+        let repo = repoURL.path
+        let counterFile = scratch.appendingPathComponent("check-runs.log").path
+        func checkRunCount() -> Int {
+            guard let text = try? String(contentsOfFile: counterFile, encoding: .utf8) else { return 0 }
+            return text.split(whereSeparator: \.isNewline).count
+        }
+        @discardableResult
+        func git(_ arguments: String..., in directory: String? = nil) -> String {
+            let result = ChildTabGit.run(directory ?? repo, arguments, timeout: 30)
+            precondition(result?.succeeded == true, "git \(arguments.joined(separator: " ")): \(result?.error ?? "timed out")")
+            return result?.output ?? ""
+        }
+        func write(_ text: String, _ path: String) throws { try text.write(toFile: path, atomically: true, encoding: .utf8) }
+        func read(_ path: String) -> String { (try? String(contentsOfFile: path, encoding: .utf8)) ?? "" }
+
+        git("init", "-q", "-b", "main")
+        git("config", "user.name", "PreMerge Gate Test")
+        git("config", "user.email", "premerge-gate@example.com")
+
+        // 1. Repo with no Makefile check target cleanly skips discovery.
+        try write("ok\n", repo + "/status.txt")
+        precondition(ChildTabMerge.preMergeCheckCommand(in: repo) == nil, "no Makefile -> no pre-merge check")
+        try write("check := 1\nall:\n\t@true\n", repo + "/Makefile")
+        precondition(ChildTabMerge.preMergeCheckCommand(in: repo) == nil, "variable assignment check := must not match target")
+
+        // Now add a real Makefile with `check:` target that logs each invocation and verifies status.txt.
+        try write("""
+        .PHONY: check
+        check:
+        \t@echo run >> "\(counterFile)"
+        \t@if grep -q "HANG" status.txt; then sleep 5; fi
+        \t@if grep -q "BROKEN" status.txt; then echo "[lint] status.txt:1: BROKEN marker found"; exit 1; fi
+        \t@echo "check ok"
+        """, repo + "/Makefile")
+        precondition(ChildTabMerge.preMergeCheckCommand(in: repo)?.label == "make check")
+
+        git("add", "-A")
+        git("commit", "-q", "-m", "Init with check target")
+
+        let store = ChildTabStore.shared
+        let manager = SessionManager()
+        let coordinator: ChildTabCoordinator = manager.childTabs
+        var backends: [UUID: BusyMergeChildBackend] = [:]
+        coordinator.makeSession = { id in
+            let backend = BusyMergeChildBackend()
+            backends[id] = backend
+            return ChatSession(id: id, copilotBackend: backend)
+        }
+        coordinator.worktreesRoot = scratch.appendingPathComponent("worktrees", isDirectory: true)
+        let parentBackend = BusyMergeParentBackend()
+        let parent = ChatSession(copilotBackend: parentBackend)
+        parent.workdir = repo
+        try parent.updateTab(name: "GateRepo")
+        manager.sessions = [parent]
+        manager.select(parent.id)
+        defer { for session in manager.sessions { session.cancel() } }
+
+        parent.submitRemote("Main task", mode: .queue)
+        try await waitForJournalTest { parentBackend.prompts.count == 1 }
+
+        // 2. Failing `make check` holds the busy merge with exact diagnostic and leaves main untouched.
+        let headBefore = ChildTabGit.head(repo)
+        parent.submitRemote("Break status", mode: .queue)
+        let item1 = try requireBusyMerge(parent.queued.last)
+        let child1 = try await coordinator.fork(parentID: parent.id, itemID: item1.id)
+        let child1Backend = try requireBusyMerge(backends[child1.id])
+        try await waitForJournalTest { child1Backend.prompts.count == 1 }
+        let tree1 = try requireBusyMerge(store.record(child1.id)?.worktree)
+        try write("BROKEN\n", tree1 + "/status.txt")
+        git("add", "-A", in: tree1)
+        git("commit", "-q", "-m", "Introduce broken marker", in: tree1)
+        let badTip = try requireBusyMerge(ChildTabGit.head(tree1))
+        child1Backend.finish("Done.\n\nSummary: updated status.")
+
+        try await waitForJournalTest { store.record(child1.id)?.note != nil }
+        let held1 = try requireBusyMerge(store.record(child1.id))
+        precondition(held1.state == .finished, "failing check must hold merge, got \(held1.state)")
+        precondition(held1.note?.contains("pre-merge check (make check) failed") == true
+                     && held1.note?.contains("[lint] status.txt:1: BROKEN marker found") == true,
+                     "note must carry exact diagnostic: \(held1.note ?? "nil")")
+        precondition(held1.heldSignature == "check:\(badTip)", "heldSignature should pin failing tip: \(held1.heldSignature ?? "nil")")
+        precondition(ChildTabGit.head(repo) == headBefore && read(repo + "/status.txt") == "ok\n",
+                     "parent checkout must stay untouched on check failure")
+
+        // 3. Multiple busy retry ticks AND finishing parent turn (idle) must NOT re-run make check on unchanged tip.
+        let runsAfterFail = checkRunCount()
+        precondition(runsAfterFail == 1, "expected 1 check run, got \(runsAfterFail)")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        precondition(checkRunCount() == 1, "busy retry ticks must not spin-loop make check (got \(checkRunCount()))")
+        parentBackend.finish("Main task done.")
+        try await Task.sleep(nanoseconds: 500_000_000)
+        precondition(checkRunCount() == 1, "idle retry must keep check:<tip> heldSignature and not spin-loop (got \(checkRunCount()))")
+        precondition(store.record(child1.id)?.state == .finished, "still held after parent idle")
+
+        // 4. Fixing the issue in the child worktree with a new commit changes tip -> re-runs check -> auto-merges!
+        try write("fixed\n", tree1 + "/status.txt")
+        git("add", "-A", in: tree1)
+        git("commit", "-q", "-m", "Fix status", in: tree1)
+        try await waitForJournalTest { store.record(child1.id)?.state == .merged }
+        let merged1 = try requireBusyMerge(store.record(child1.id))
+        precondition(merged1.heldSignature == nil && merged1.note == nil)
+        precondition(read(repo + "/status.txt") == "fixed\n", "fixed child changes landed on main")
+        precondition(checkRunCount() == 2, "expected exactly 2 check runs total (1 fail + 1 pass), got \(checkRunCount())")
+
+        // 5. Timeout-bounded check holds cleanly without hanging, and explicit Retry clears heldSignature.
+        ChildTabMerge.preMergeCheckTimeout = 0.6
+        parent.submitRemote("Second main task", mode: .queue)
+        try await waitForJournalTest { parentBackend.prompts.count == 2 }
+        parent.submitRemote("Hung check", mode: .queue)
+        let item2 = try requireBusyMerge(parent.queued.last)
+        let child2 = try await coordinator.fork(parentID: parent.id, itemID: item2.id)
+        let child2Backend = try requireBusyMerge(backends[child2.id])
+        try await waitForJournalTest { child2Backend.prompts.count == 1 }
+        let tree2 = try requireBusyMerge(store.record(child2.id)?.worktree)
+        try write("HANG\n", tree2 + "/status.txt")
+        git("add", "-A", in: tree2)
+        git("commit", "-q", "-m", "Trigger timeout", in: tree2)
+        child2Backend.finish("Done.\n\nSummary: hang test.")
+
+        try await waitForJournalTest { store.record(child2.id)?.note != nil }
+        let timedOut = try requireBusyMerge(store.record(child2.id))
+        precondition(timedOut.state == .finished && timedOut.note?.contains("timed out") == true,
+                     "expected timeout hold note, got \(timedOut.note ?? "nil")")
+        let runsAfterTimeout = checkRunCount()
+        try await Task.sleep(nanoseconds: 400_000_000)
+        precondition(checkRunCount() == runsAfterTimeout, "timed-out tip must not spin-loop")
+
+        // Fix without waiting for retry timer, then invoke explicit Retry action -> clears heldSignature & merges.
+        ChildTabMerge.preMergeCheckTimeout = 10
+        try write("recovered\n", tree2 + "/status.txt")
+        git("add", "-A", in: tree2)
+        git("commit", "-q", "-m", "Recover from timeout", in: tree2)
+        try coordinator.perform("retry", childID: child2.id)
+        try await waitForJournalTest { store.record(child2.id)?.state == .merged }
+        precondition(read(repo + "/status.txt") == "recovered\n")
+        parentBackend.finish("All done.")
+        print("Child tab pre-merge verification gate passed")
+    }
+
     private static func requireBusyMerge<T>(_ value: T?, line: UInt = #line) throws -> T {
         guard let value else { preconditionFailure("missing value at line \(line)") }
         return value

@@ -1029,8 +1029,14 @@ def check_privacy_hook(
             scanner = Path(env_path).expanduser()
         else:
             default_scanner = Path("~/.cache/Cantrip/scrub/privacy_scan.py").expanduser()
-            if default_scanner.exists():
-                scanner = default_scanner
+            if default_scanner.exists() and (root / ".git").exists():
+                remote_proc = subprocess.run(
+                    ["git", "-C", str(root), "remote", "get-url", "origin"],
+                    capture_output=True,
+                    text=True,
+                )
+                if remote_proc.returncode == 0 and "flyingviet/cantrip" in remote_proc.stdout.lower():
+                    scanner = default_scanner
 
     if scanner is not None and scanner.exists() and (root / ".git").exists():
         rng_base = base_ref or "origin/main"
@@ -1128,10 +1134,12 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(f"Wrote {out.relative_to(root)}")
         return 0
 
+    base_ref = args.base or os.environ.get("CANTRIP_CHECK_BASE", "").strip() or None
+
     t0 = time.monotonic()
     findings, notes = run_all_checks(
         root=root,
-        base_ref=args.base,
+        base_ref=base_ref,
         run_typecheck=not args.no_typecheck,
         force_typecheck=args.typecheck or os.environ.get("CANTRIP_CHECK_TYPECHECK") == "1",
         require_typecheck_deps=args.require_typecheck,

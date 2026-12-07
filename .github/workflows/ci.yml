@@ -1,0 +1,65 @@
+name: Cantrip CI
+
+# Fast deterministic push & PR checks for Cantrip host, cross-platform contracts, and linter rules.
+# Windows builds run in gateway-windows.yml and release-windows.yml; TestFlight is manual in ios-testflight.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "Clients/**"
+      - "Scripts/**"
+      - "Makefile"
+      - "Package.swift"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/ios-testflight.yml"
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "Tests/**"
+      - "Clients/**"
+      - "Scripts/**"
+      - "Makefile"
+      - "Package.swift"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/ios-testflight.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cantrip-ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: Linter & Parity (make check)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - name: Run Cantrip linter & cross-platform parity check
+        run: make check CHECK_ARGS="--no-typecheck --no-privacy"
+      - name: Run linter self-tests
+        run: make test-check
+
+  host-swift:
+    name: macOS Host Verification
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Swift toolchain version
+        run: swift --version
+      - name: Run SwiftPM host XCTests (DuplexVoice, MascotLibrary, WatchRoute)
+        run: swift test
+      - name: Run fast deterministic host suites
+        run: |
+          make test-iso-date test-cantrip-paths test-process-runner test-context \
+               test-copilot-parser test-agent-policy test-message-routing \
+               test-rich-cards test-mcp-on-demand test-web-slash
+      - name: Run child-tab busy-merge & pre-merge check gate tests
+        run: CANTRIP_TAB_TEST_ONLY=child-busy-merge make test-session-tabs

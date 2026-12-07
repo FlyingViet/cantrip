@@ -238,6 +238,7 @@ struct SessionTabTests {
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "child-busy-merge" {
             try await testChildTabBusyMerge()
+            try await testChildTabPreMergeCheckGate()
             return
         }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "home-child-tabs" {
