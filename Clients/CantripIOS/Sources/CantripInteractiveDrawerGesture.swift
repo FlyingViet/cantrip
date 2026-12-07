@@ -1,11 +1,12 @@
+import Observation
 import SwiftUI
 #if os(iOS)
 import UIKit
 #endif
 
-// Shared interactive finger-tracking pan gesture & animation helpers for all left menus
-// (CantripTabDrawer on iPhone/folded Duo, plus overlay and side-by-side persistent sidebars
-// on unfolded Duo in both Cantrip Agent and Familiar).
+// Shared interactive finger-tracking pan gesture, zero-relayout motion state, & spring settle
+// helpers for all left menus (CantripTabDrawer on iPhone/folded Duo, plus overlay and side-by-side
+// persistent sidebars on unfolded Duo in both Cantrip Agent and Familiar).
 
 extension CantripDrawerGesture {
     static let minimumSwipeDistance: CGFloat = 50
@@ -13,6 +14,8 @@ extension CantripDrawerGesture {
     static let flickVelocityThreshold: CGFloat = 400
     static let defaultSettleDuration: TimeInterval = 0.24
     static let minimumSettleDuration: TimeInterval = 0.12
+    static let springResponseDuration: TimeInterval = 0.24
+    static let maximumNormalizedSpringVelocity: CGFloat = 12
 
     /// True when a pan should begin interactively tracking the left menu in or away.
     /// `signedTranslationX` and `signedVelocityX` are positive toward open (right in LTR)
@@ -95,13 +98,30 @@ extension CantripDrawerGesture {
         let byVelocity = movingTowardTarget ? Double(remaining / max(abs(signedVelocityX), 1)) : .infinity
         return min(max(min(byDistance, byVelocity), minimumSettleDuration), defaultSettleDuration)
     }
+
+    /// Converts a finger release velocity (pt/s) into SwiftUI's normalized `initialVelocity`
+    /// (displacement-units/s toward `target`) for `.interpolatingSpring(duration:bounce:initialVelocity:)`.
+    /// Positive values carry momentum toward `target`; negative values smoothly reverse a gentle pullback.
+    static func normalizedSpringVelocity(
+        from progress: CGFloat,
+        to target: CGFloat,
+        signedVelocityX: CGFloat,
+        panelWidth: CGFloat
+    ) -> CGFloat {
+        let remainingSigned = (target - progress) * max(panelWidth, 1)
+        guard abs(remainingSigned) >= 4 else { return 0 }
+        let raw = signedVelocityX / remainingSigned
+        return min(max(raw, -maximumNormalizedSpringVelocity), maximumNormalizedSpringVelocity)
+    }
 }
 
-/// Runs a settle animation and invokes `completion` once finished, handling Reduce Motion cleanly
-/// without any timer/sleep workarounds.
+/// Runs a velocity-matched, critically-damped spring settle animation and invokes `completion`
+/// as soon as the motion visually reaches rest (`.logicallyComplete`), handling Reduce Motion cleanly
+/// without timer/sleep workarounds.
 @MainActor
 func cantripRunDrawerSettleAnimation(
-    duration: TimeInterval,
+    duration: TimeInterval = CantripDrawerGesture.springResponseDuration,
+    initialVelocity: CGFloat = 0,
     reduceMotion: Bool,
     changes: @escaping () -> Void,
     completion: @escaping () -> Void
@@ -110,11 +130,396 @@ func cantripRunDrawerSettleAnimation(
         changes()
         completion()
     } else {
-        withAnimation(.easeOut(duration: duration), completionCriteria: .removed) {
+        let springDuration = min(max(duration, 0.16), 0.28)
+        withAnimation(
+            .interpolatingSpring(
+                duration: springDuration,
+                bounce: 0,
+                initialVelocity: Double(initialVelocity)
+            ),
+            completionCriteria: .logicallyComplete
+        ) {
             changes()
         } completion: {
             completion()
         }
+    }
+}
+
+// MARK: - Isolated Motion State & Zero-Relayout Transcript Freeze
+
+/// Holds a side-by-side layout freeze flag so heavy eager transcript scroll views keep their
+/// settled layout width while the sidebar slides, preventing 120Hz TextKit `sizeThatFits` passes.
+@MainActor
+@Observable
+final class CantripTranscriptWidthFreeze {
+    var isFrozen: Bool = false
+}
+
+extension EnvironmentValues {
+    /// Active width freeze supplied by `DuoShellColumns` / `FamiliarDuoShellColumns` while a
+    /// side-by-side sidebar slide is in progress; nil in overlay modes and on macOS.
+    @Entry var cantripTranscriptWidthFreeze: CantripTranscriptWidthFreeze? = nil
+}
+
+/// Reference box caching the last unsettled width inside `CantripFrozenWidthTranscriptLayout`
+/// without triggering SwiftUI `@State` mutations during layout.
+final class CantripSettledWidthBox {
+    var width: CGFloat = 0
+}
+
+/// Lays out its child at its last settled width while `isFrozen` is true (pinned to the leading
+/// edge) while reporting the viewport's proposed width to the enclosing `ScrollView` so horizontal
+/// scrolling never activates. Unlocks immediately once the sidebar slide settles.
+struct CantripFrozenWidthTranscriptLayout: Layout {
+    let isFrozen: Bool
+    let widthBox: CantripSettledWidthBox
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let proposed = proposal.width
+        if !isFrozen, let proposed, proposed.isFinite, proposed > 0 {
+            widthBox.width = proposed
+        }
+        let effectiveWidth: CGFloat? = (isFrozen && widthBox.width > 0) ? widthBox.width : proposed
+        let childSize = child.sizeThatFits(ProposedViewSize(width: effectiveWidth, height: nil))
+        let reportedWidth = proposed ?? childSize.width
+        return CGSize(width: reportedWidth, height: childSize.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let effectiveWidth = (isFrozen && widthBox.width > 0) ? widthBox.width : bounds.width
+        child.place(
+            at: CGPoint(x: bounds.minX, y: bounds.minY),
+            anchor: .topLeading,
+            proposal: ProposedViewSize(width: effectiveWidth, height: nil)
+        )
+    }
+}
+
+/// Wraps a transcript's inner non-lazy `VStack` so side-by-side sidebar slides keep the inner
+/// content width frozen at 120fps and unlock cleanly once the slide finishes.
+struct CantripFrozenWidthTranscriptContainer<Content: View>: View {
+    @Environment(\.cantripTranscriptWidthFreeze) private var freeze
+    @State private var widthBox = CantripSettledWidthBox()
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        CantripFrozenWidthTranscriptLayout(
+            isFrozen: freeze?.isFrozen == true,
+            widthBox: widthBox
+        ) {
+            content()
+        }
+    }
+}
+
+/// Isolated per-frame interactive left-menu motion state.
+///
+/// Storing `progress` in an `@Observable` reference object (instead of `@State` on the outer shell)
+/// ensures 120Hz touch-move updates only invalidate the tiny transform/clip leaf modifiers that read
+/// `progress` — never re-evaluating `CantripDuoSidebar`, `ChatView`, `FamiliarSidebarView`, or
+/// `CantripDrawerPanInstaller.updateUIView` during a drag or settle.
+@MainActor
+@Observable
+final class CantripDrawerMotion {
+    /// Openness progress `[0, 1]`. Read ONLY by leaf slide/backdrop/reveal modifiers.
+    var progress: CGFloat
+    /// True while a finger drag or spring slide animation is actively driving `progress`.
+    var isInteracting: Bool = false
+    /// True while the sidebar/drawer panel must be mounted in the hierarchy.
+    var isMounted: Bool
+    /// True while a post-release or programmatic spring settle is running.
+    var isSettling: Bool = false
+
+    @ObservationIgnored let widthFreeze = CantripTranscriptWidthFreeze()
+    @ObservationIgnored private var isDragging: Bool = false
+    @ObservationIgnored private var dragStartProgress: CGFloat = 0
+    @ObservationIgnored private var animationGeneration: Int = 0
+
+    init(isOpen: Bool = false) {
+        self.progress = isOpen ? 1 : 0
+        self.isMounted = isOpen
+    }
+
+    func reset(toOpen isOpen: Bool) {
+        animationGeneration += 1
+        isDragging = false
+        isSettling = false
+        isInteracting = false
+        widthFreeze.isFrozen = false
+        isMounted = isOpen
+        progress = isOpen ? 1 : 0
+    }
+
+    func beginDrag(
+        currentlyOpen: Bool,
+        signedTranslationX: CGFloat,
+        panelWidth: CGFloat,
+        freezesTranscriptWidth: Bool = false
+    ) {
+        animationGeneration += 1
+        isDragging = true
+        isSettling = false
+        let start: CGFloat = isInteracting ? progress : (currentlyOpen ? 1 : 0)
+        dragStartProgress = start
+        if freezesTranscriptWidth {
+            widthFreeze.isFrozen = true
+        }
+        isInteracting = true
+        isMounted = true
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            progress = CantripDrawerGesture.progress(
+                startProgress: start,
+                signedTranslationX: signedTranslationX,
+                panelWidth: panelWidth
+            )
+        }
+    }
+
+    func updateDrag(signedTranslationX: CGFloat, panelWidth: CGFloat) {
+        guard isDragging, !isSettling else { return }
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            progress = CantripDrawerGesture.progress(
+                startProgress: dragStartProgress,
+                signedTranslationX: signedTranslationX,
+                panelWidth: panelWidth
+            )
+        }
+    }
+
+    func endDrag(
+        startedOpen: Bool,
+        signedTranslationX: CGFloat,
+        signedVelocityX: CGFloat,
+        panelWidth: CGFloat,
+        reduceMotion: Bool,
+        commitOpen: @escaping (Bool) -> Void
+    ) {
+        isDragging = false
+        let current = CantripDrawerGesture.progress(
+            startProgress: dragStartProgress,
+            signedTranslationX: signedTranslationX,
+            panelWidth: panelWidth
+        )
+        let shouldOpen = CantripDrawerGesture.shouldSettleOpen(
+            startedOpen: startedOpen,
+            progress: current,
+            signedTranslationX: signedTranslationX,
+            signedVelocityX: signedVelocityX,
+            panelWidth: panelWidth
+        )
+        settle(
+            toOpen: shouldOpen,
+            from: current,
+            signedVelocityX: signedVelocityX,
+            panelWidth: panelWidth,
+            reduceMotion: reduceMotion,
+            commitOpen: commitOpen
+        )
+    }
+
+    func cancelDrag(
+        startedOpen: Bool,
+        panelWidth: CGFloat,
+        reduceMotion: Bool,
+        commitOpen: @escaping (Bool) -> Void
+    ) {
+        guard isDragging else { return }
+        isDragging = false
+        settle(
+            toOpen: startedOpen,
+            from: progress,
+            signedVelocityX: 0,
+            panelWidth: panelWidth,
+            reduceMotion: reduceMotion,
+            commitOpen: commitOpen
+        )
+    }
+
+    /// Animates a programmatic open/close toggle (e.g. tapping the sidebar/tabs button or picking
+    /// a tab in overlay mode) through the same smooth, layout-frozen spring pipeline as swipes.
+    /// Retargets cleanly if toggled again mid-animation so rapid taps never desync `isMounted`.
+    func animateProgrammatic(
+        toOpen: Bool,
+        reduceMotion: Bool,
+        freezesTranscriptWidth: Bool = false
+    ) {
+        let target: CGFloat = toOpen ? 1 : 0
+        guard !isDragging else { return }
+        if !isSettling, abs(progress - target) < 0.001, isMounted == toOpen {
+            return
+        }
+        animationGeneration += 1
+        let gen = animationGeneration
+        let wasMounted = isMounted
+
+        if reduceMotion {
+            isSettling = false
+            isInteracting = false
+            widthFreeze.isFrozen = false
+            isMounted = toOpen
+            progress = target
+            return
+        }
+
+        if freezesTranscriptWidth {
+            widthFreeze.isFrozen = true
+        }
+        isInteracting = true
+        isSettling = true
+
+        let runSpring: @MainActor @Sendable () -> Void = { [weak self] in
+            guard let self, self.animationGeneration == gen else { return }
+            cantripRunDrawerSettleAnimation(
+                duration: CantripDrawerGesture.springResponseDuration,
+                initialVelocity: 0,
+                reduceMotion: false
+            ) {
+                self.progress = target
+            } completion: { [weak self] in
+                guard let self, self.animationGeneration == gen else { return }
+                self.isSettling = false
+                var instant = Transaction(animation: nil)
+                instant.disablesAnimations = true
+                withTransaction(instant) {
+                    self.isMounted = toOpen
+                    self.isInteracting = false
+                    self.widthFreeze.isFrozen = false
+                }
+            }
+        }
+
+        if !wasMounted && toOpen {
+            // Mount at progress 0 first so the spring animates smoothly from 0 -> 1 on the next frame
+            // rather than popping straight to 1 in the mounting transaction.
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                progress = 0
+                isMounted = true
+            }
+            DispatchQueue.main.async(execute: runSpring)
+        } else {
+            runSpring()
+        }
+    }
+
+    private func settle(
+        toOpen: Bool,
+        from current: CGFloat,
+        signedVelocityX: CGFloat,
+        panelWidth: CGFloat,
+        reduceMotion: Bool,
+        commitOpen: @escaping (Bool) -> Void
+    ) {
+        let target: CGFloat = toOpen ? 1 : 0
+        animationGeneration += 1
+        let gen = animationGeneration
+        isSettling = true
+
+        let finish = { [weak self] in
+            guard let self, self.animationGeneration == gen else { return }
+            self.isSettling = false
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                // Commit external state only after the visual glide finishes so UserDefaults writes,
+                // ChatView rebuilds, and Home snapshots never stall finger lift.
+                commitOpen(toOpen)
+                self.isMounted = toOpen
+                self.isInteracting = false
+                self.widthFreeze.isFrozen = false
+            }
+        }
+
+        if reduceMotion || abs(target - current) < 0.001 {
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                progress = target
+            }
+            finish()
+            return
+        }
+
+        let velocity = CantripDrawerGesture.normalizedSpringVelocity(
+            from: current,
+            to: target,
+            signedVelocityX: signedVelocityX,
+            panelWidth: panelWidth
+        )
+        cantripRunDrawerSettleAnimation(
+            duration: CantripDrawerGesture.springResponseDuration,
+            initialVelocity: velocity,
+            reduceMotion: false
+        ) {
+            self.progress = target
+        } completion: {
+            finish()
+        }
+    }
+}
+
+// MARK: - Leaf Visual Modifiers (Only These Re-evaluate at 120Hz)
+
+/// Leaf backdrop opacity driver reading `motion.progress` without invalidating parent or sidebar views.
+struct CantripDrawerBackdropModifier: ViewModifier {
+    let motion: CantripDrawerMotion
+    let maxOpacity: Double
+
+    func body(content: Content) -> some View {
+        content.opacity(maxOpacity * Double(motion.progress))
+    }
+}
+
+/// Leaf GPU-only horizontal slide driver reading `motion.progress` without invalidating panel contents.
+struct CantripDrawerSlideModifier: ViewModifier {
+    let motion: CantripDrawerMotion
+    let travel: CGFloat
+    let directionSign: CGFloat
+
+    func body(content: Content) -> some View {
+        content.offset(x: -directionSign * travel * (1 - motion.progress))
+    }
+}
+
+/// Leaf side-by-side clip reveal reading `motion.progress` without rebuilding the sidebar or main shell.
+struct CantripSideBySideRevealModifier: ViewModifier {
+    let motion: CantripDrawerMotion
+    let totalWidth: CGFloat
+
+    func body(content: Content) -> some View {
+        content
+            .frame(width: max(0, totalWidth * motion.progress), alignment: .trailing)
+            .clipped()
+    }
+}
+
+/// Zero-offscreen-pass gradient edge shadow for overlay drawers and sidebars (replaces dynamic
+/// `.shadow(radius: 14)` which forces per-frame alpha-mask offscreen rendering on complex scroll trees).
+struct CantripDrawerEdgeShadow: View {
+    let motion: CantripDrawerMotion
+    let isRightToLeft: Bool
+
+    static let width: CGFloat = 18
+
+    var body: some View {
+        LinearGradient(
+            colors: [Color.black.opacity(0.32), Color.black.opacity(0.10), .clear],
+            startPoint: isRightToLeft ? .trailing : .leading,
+            endPoint: isRightToLeft ? .leading : .trailing
+        )
+        .frame(width: Self.width)
+        .opacity(Double(motion.progress))
+        .ignoresSafeArea(.container, edges: .vertical)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 

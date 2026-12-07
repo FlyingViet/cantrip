@@ -70,16 +70,21 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
     @ViewBuilder var panel: () -> Panel
 
     @State private var containerWidth: CGFloat = 0
-    @State private var dragProgress: CGFloat? = nil
-    @State private var dragStartProgress: CGFloat = 0
-    @State private var isSettling = false
-    @State private var suppressTransition = false
-    @State private var animationGeneration = 0
+    @State private var motion: CantripDrawerMotion
+
+    init(
+        isPresented: Binding<Bool>,
+        isEnabled: Bool,
+        @ViewBuilder panel: @escaping () -> Panel
+    ) {
+        _isPresented = isPresented
+        self.isEnabled = isEnabled
+        self.panel = panel
+        _motion = State(initialValue: CantripDrawerMotion(isOpen: isPresented.wrappedValue))
+    }
 
     private var isRightToLeft: Bool { layoutDirection == .rightToLeft }
     private var directionSign: CGFloat { isRightToLeft ? -1 : 1 }
-    private var isVisible: Bool { isPresented || dragProgress != nil }
-    private var effectiveProgress: CGFloat { dragProgress ?? (isPresented ? 1 : 0) }
 
     func body(content: Content) -> some View {
         let measuredPanelWidth = max(CantripDrawerGesture.panelWidth(available: containerWidth), 240)
@@ -94,21 +99,37 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
                 #if os(iOS)
                 CantripDrawerPanInstaller(
                     isMenuOpen: isPresented,
-                    canOpen: isEnabled && !isSettling,
-                    canClose: isPresented && !isSettling,
+                    canOpen: isEnabled && !motion.isSettling,
+                    canClose: isPresented && !motion.isSettling,
                     closeStripWidth: nil,
                     isRightToLeft: isRightToLeft,
                     onBegan: { tx in
-                        beginDrag(signedTranslationX: tx, panelWidth: measuredPanelWidth)
+                        motion.beginDrag(
+                            currentlyOpen: isPresented,
+                            signedTranslationX: tx,
+                            panelWidth: measuredPanelWidth
+                        )
                     },
                     onChanged: { tx in
-                        updateDrag(signedTranslationX: tx, panelWidth: measuredPanelWidth)
+                        motion.updateDrag(signedTranslationX: tx, panelWidth: measuredPanelWidth)
                     },
                     onEnded: { tx, vx in
-                        endDrag(signedTranslationX: tx, signedVelocityX: vx, panelWidth: measuredPanelWidth)
+                        motion.endDrag(
+                            startedOpen: isPresented,
+                            signedTranslationX: tx,
+                            signedVelocityX: vx,
+                            panelWidth: measuredPanelWidth,
+                            reduceMotion: reduceMotion
+                        ) { shouldOpen in
+                            if isPresented != shouldOpen { isPresented = shouldOpen }
+                        }
                     },
                     onCancelled: {
-                        cancelDrag(panelWidth: measuredPanelWidth)
+                        motion.cancelDrag(
+                            startedOpen: isPresented,
+                            panelWidth: measuredPanelWidth,
+                            reduceMotion: reduceMotion
+                        ) { _ in }
                     }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -120,155 +141,48 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
             .overlay {
                 GeometryReader { geometry in
                     let panelWidth = CantripDrawerGesture.panelWidth(available: geometry.size.width)
-                    let progress = effectiveProgress
-                    let offsetX = -directionSign * panelWidth * (1 - progress)
 
                     ZStack(alignment: isRightToLeft ? .trailing : .leading) {
-                        if isVisible {
-                            Color.black.opacity(0.4 * progress)
+                        if motion.isMounted {
+                            Color.black
                                 .ignoresSafeArea()
+                                .modifier(CantripDrawerBackdropModifier(motion: motion, maxOpacity: 0.4))
                                 .contentShape(Rectangle())
                                 .onTapGesture {
-                                    if dragProgress == nil { isPresented = false }
+                                    if !motion.isInteracting { isPresented = false }
                                 }
                                 .accessibilityHidden(true)
-                                .transition(suppressTransition ? .identity : .opacity)
-                        }
-                        if isVisible {
+                                .transition(.identity)
+
                             panel()
                                 .frame(width: panelWidth)
                                 .frame(maxHeight: .infinity)
                                 .background(CantripHomeTheme.sidebarBackground)
-                                .shadow(
-                                    color: progress > 0.01 ? Color.black.opacity(0.32 * progress) : .clear,
-                                    radius: 14,
-                                    x: directionSign * 4,
-                                    y: 0
-                                )
-                                .offset(x: offsetX)
-                                .allowsHitTesting(dragProgress == nil)
+                                .overlay(alignment: isRightToLeft ? .leading : .trailing) {
+                                    CantripDrawerEdgeShadow(motion: motion, isRightToLeft: isRightToLeft)
+                                        .offset(x: directionSign * CantripDrawerEdgeShadow.width)
+                                }
+                                .modifier(CantripDrawerSlideModifier(motion: motion, travel: panelWidth, directionSign: directionSign))
+                                .allowsHitTesting(!motion.isInteracting)
                                 .accessibilityElement(children: .contain)
                                 .accessibilityAddTraits(.isModal)
                                 .accessibilityAction(.escape) { isPresented = false }
                                 .accessibilityIdentifier("cantrip-tab-drawer")
-                                .transition(
-                                    suppressTransition
-                                        ? .identity
-                                        : (reduceMotion ? .opacity : .offset(x: -directionSign * panelWidth))
-                                )
+                                .transition(.identity)
                         }
                     }
-                    .allowsHitTesting(isVisible)
-                    .animation(suppressTransition || reduceMotion ? nil : .easeOut(duration: 0.22), value: isPresented)
+                    .allowsHitTesting(motion.isMounted)
                 }
+            }
+            .onChange(of: isPresented) { _, open in
+                motion.animateProgrammatic(toOpen: open, reduceMotion: reduceMotion)
             }
             .onChange(of: isEnabled) { _, enabled in
                 if !enabled {
-                    animationGeneration += 1
-                    isSettling = false
-                    dragProgress = nil
-                    suppressTransition = false
+                    motion.reset(toOpen: false)
                     isPresented = false
                 }
             }
-    }
-
-    private func beginDrag(signedTranslationX: CGFloat, panelWidth: CGFloat) {
-        animationGeneration += 1
-        isSettling = false
-        let start: CGFloat = dragProgress ?? (isPresented ? 1 : 0)
-        dragStartProgress = start
-        var instant = Transaction(animation: nil)
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            suppressTransition = true
-            dragProgress = CantripDrawerGesture.progress(
-                startProgress: start,
-                signedTranslationX: signedTranslationX,
-                panelWidth: panelWidth
-            )
-        }
-    }
-
-    private func updateDrag(signedTranslationX: CGFloat, panelWidth: CGFloat) {
-        guard !isSettling else { return }
-        var instant = Transaction(animation: nil)
-        instant.disablesAnimations = true
-        withTransaction(instant) {
-            dragProgress = CantripDrawerGesture.progress(
-                startProgress: dragStartProgress,
-                signedTranslationX: signedTranslationX,
-                panelWidth: panelWidth
-            )
-        }
-    }
-
-    private func endDrag(signedTranslationX: CGFloat, signedVelocityX: CGFloat, panelWidth: CGFloat) {
-        let current = CantripDrawerGesture.progress(
-            startProgress: dragStartProgress,
-            signedTranslationX: signedTranslationX,
-            panelWidth: panelWidth
-        )
-        let shouldOpen = CantripDrawerGesture.shouldSettleOpen(
-            startedOpen: isPresented,
-            progress: current,
-            signedTranslationX: signedTranslationX,
-            signedVelocityX: signedVelocityX,
-            panelWidth: panelWidth
-        )
-        settle(toOpen: shouldOpen, from: current, signedVelocityX: signedVelocityX, panelWidth: panelWidth)
-    }
-
-    private func cancelDrag(panelWidth: CGFloat) {
-        guard let current = dragProgress else { return }
-        settle(toOpen: isPresented, from: current, signedVelocityX: 0, panelWidth: panelWidth)
-    }
-
-    private func settle(toOpen: Bool, from current: CGFloat, signedVelocityX: CGFloat, panelWidth: CGFloat) {
-        let target: CGFloat = toOpen ? 1 : 0
-        let duration = CantripDrawerGesture.settleDuration(
-            from: current,
-            to: target,
-            signedVelocityX: signedVelocityX,
-            panelWidth: panelWidth
-        )
-        animationGeneration += 1
-        let gen = animationGeneration
-        isSettling = true
-
-        if toOpen && !isPresented {
-            var instant = Transaction(animation: nil)
-            instant.disablesAnimations = true
-            withTransaction(instant) {
-                isPresented = true
-            }
-        }
-
-        cantripRunDrawerSettleAnimation(duration: duration, reduceMotion: reduceMotion) {
-            dragProgress = target
-        } completion: {
-            guard animationGeneration == gen else { return }
-            isSettling = false
-            var instant = Transaction(animation: nil)
-            instant.disablesAnimations = true
-            withTransaction(instant) {
-                if !toOpen && isPresented {
-                    suppressTransition = true
-                    isPresented = false
-                }
-                dragProgress = nil
-                if toOpen {
-                    suppressTransition = false
-                }
-            }
-            if !toOpen {
-                DispatchQueue.main.async {
-                    if animationGeneration == gen, dragProgress == nil {
-                        suppressTransition = false
-                    }
-                }
-            }
-        }
     }
 }
 

@@ -1,6 +1,39 @@
 import SwiftUI
 import MarkdownUI
 
+/// Quantized reading-column layout derived from the conversation container's width.
+/// Equatable so continuous side-by-side sidebar drags on unfolded iPhone Duo (~645–951 pt) never
+/// mutate root `ChatView` state or trigger redundant full-tree body rebuilds per frame.
+struct ConversationReadingLayout: Equatable {
+    let usesWideReadingColumn: Bool
+    let isCompactWidth: Bool
+    let horizontalMargin: CGFloat
+
+    static let compact = ConversationReadingLayout(
+        usesWideReadingColumn: false,
+        isCompactWidth: false,
+        horizontalMargin: 0
+    )
+
+    init(usesWideReadingColumn: Bool, isCompactWidth: Bool, horizontalMargin: CGFloat) {
+        self.usesWideReadingColumn = usesWideReadingColumn
+        self.isCompactWidth = isCompactWidth
+        self.horizontalMargin = horizontalMargin
+    }
+
+    init(width: CGFloat) {
+        // 620 pt keeps unfolded iPhone Duo landscape (~645–662 pt beside the 288 pt sidebar)
+        // steadily in the wide reading column so opening/closing never flips `cantripProseMaxWidth`
+        // or jumps content margins mid-slide.
+        let wide = width >= 620
+        self.usesWideReadingColumn = wide
+        self.isCompactWidth = width > 0 && width < 380
+        self.horizontalMargin = wide
+            ? max(20, ((width - CantripHomeTheme.wideContentMaxWidth) / 2).rounded())
+            : 0
+    }
+}
+
 struct ChatView: View {
     @Environment(\.scenePhase) var scenePhase
     @Environment(\.colorScheme) var colorScheme
@@ -50,7 +83,7 @@ struct ChatView: View {
     @State var showInspector = false
     @State var inspectorSegment: CantripInspectorSegment = .live
     @State var inspectorSpaceID: String? = nil
-    @State var conversationWidth: CGFloat = 0
+    @State var conversationLayout = ConversationReadingLayout.compact
     /// The unfolded iPhone Duo's sidebar, closed by default for maximum width (matching Familiar).
     /// Saved, so folding, unfolding, rotating and the keyboard preserve the user's choice.
     @AppStorage("cantrip.duoSidebar.expanded") var duoSidebarOpen = false
@@ -138,7 +171,7 @@ struct ChatView: View {
             isReorderingTabs: remote.isReorderingTabs,
             showsPersistentSidebar: showsDuoSidebar,
             sidebarOverlays: $duoSidebarOverlays,
-            dismissPersistentSidebar: { withAnimation(.snappy) { isDuoSidebarOpen = false } },
+            dismissPersistentSidebar: { isDuoSidebarOpen = false },
             showsInspector: usesInlineInspector && showInspector,
             inspectorWidth: isPad ? CantripHomeTheme.inspectorIdealWidth : CantripHomeTheme.inspectorCompactWidth,
             dismissInspector: { withAnimation(.snappy) { showInspector = false } },
@@ -492,9 +525,7 @@ struct ChatView: View {
                 .environment(\.cantripProseMaxWidth, usesWideReadingColumn ? CantripHomeTheme.proseMaxWidth : nil)
                 .contentMargins(
                     .horizontal,
-                    usesWideReadingColumn
-                        ? max(20, (conversationWidth - CantripHomeTheme.wideContentMaxWidth) / 2)
-                        : 0,
+                    usesWideReadingColumn ? conversationLayout.horizontalMargin : 0,
                     for: .scrollContent
                 )
             if vm.activeLane.usesCantripRemote {
@@ -512,12 +543,16 @@ struct ChatView: View {
             inputBar
         }
         .background(vm.activeLane.usesCantripRemote ? CantripHomeTheme.canvasBackground : Color(.systemBackground))
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { conversationWidth = $0 }
+        .onGeometryChange(for: ConversationReadingLayout.self) {
+            ConversationReadingLayout(width: $0.size.width)
+        } action: {
+            conversationLayout = $0
+        }
     }
 
     /// True on wide canvases (iPad regular width & unfolded iPhone Duo) where tables/code expand to 1020pt while prose stays ~820pt.
     var usesWideReadingColumn: Bool {
-        vm.activeLane.usesCantripRemote && conversationWidth >= 660
+        vm.activeLane.usesCantripRemote && conversationLayout.usesWideReadingColumn
     }
 
     /// True when the collapsible right Inspector renders inline/overlay beside chat (iPad & unfolded Duo), vs sheet on compact iPhone/folded Duo.

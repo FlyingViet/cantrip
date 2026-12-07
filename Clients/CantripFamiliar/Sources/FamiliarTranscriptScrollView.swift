@@ -164,6 +164,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
     var loadOlder: () -> Void = {}
     @ViewBuilder var content: () -> Content
 
+    @Environment(\.cantripTranscriptWidthFreeze) private var widthFreeze
     @State private var followsBottom = true
     @State private var userIsScrolling = false
     @State private var scrollPhase = ScrollPhase.idle
@@ -181,17 +182,19 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
 
     private func transcript(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            VStack(spacing: 0) {
-                // Measure every row in a non-lazy VStack so variable-height UITextView Markdown,
-                // folding work notes, cards, and Space launchers never drift into blank space.
-                VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
-                    .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
-                    .frame(maxWidth: .infinity)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                Color.clear
-                    .frame(height: 1)
-                    .id(Self.endID)
+            CantripFrozenWidthTranscriptContainer {
+                VStack(spacing: 0) {
+                    // Measure every row in a non-lazy VStack so variable-height UITextView Markdown,
+                    // folding work notes, cards, and Space launchers never drift into blank space.
+                    VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
+                        .frame(maxWidth: maxContentWidth ?? .infinity, alignment: .leading)
+                        .frame(maxWidth: .infinity)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 12)
+                    Color.clear
+                        .frame(height: 1)
+                        .id(Self.endID)
+                }
             }
         }
         .scrollPosition($position)
@@ -252,6 +255,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             FamiliarTranscriptLayoutSample($0)
         } action: { _, sample in
             tracker.latestMetrics = sample.metrics
+            guard widthFreeze?.isFrozen != true else { return }
             if FamiliarTranscriptScrollPolicy.actionOnLayoutChange(
                 metrics: sample.metrics,
                 followsBottom: followsBottom,

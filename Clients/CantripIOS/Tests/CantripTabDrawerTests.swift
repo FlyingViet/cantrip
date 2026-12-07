@@ -342,6 +342,162 @@ final class CantripTabDrawerTests: XCTestCase {
         XCTAssertFalse(pan.isEnabled, "Disabling the drawer must disable its pan recognizer")
     }
 
+    func testNormalizedSpringVelocityMatchesFingerDirectionAndClamps() {
+        // Opening flick toward target: positive normalized velocity.
+        let openVel = CantripDrawerGesture.normalizedSpringVelocity(
+            from: 0.2, to: 1.0, signedVelocityX: 1152, panelWidth: 288
+        )
+        XCTAssertEqual(openVel, 5.0, accuracy: 0.001)
+
+        // Closing flick toward target (both remaining and velocity negative): positive normalized velocity.
+        let closeVel = CantripDrawerGesture.normalizedSpringVelocity(
+            from: 0.8, to: 0.0, signedVelocityX: -1152, panelWidth: 288
+        )
+        XCTAssertEqual(closeVel, 5.0, accuracy: 0.001)
+
+        // Short open drag released while still drifting slightly right -> reverses smoothly back to 0.
+        let cancelVel = CantripDrawerGesture.normalizedSpringVelocity(
+            from: 0.2, to: 0.0, signedVelocityX: 115.2, panelWidth: 288
+        )
+        XCTAssertEqual(cancelVel, -2.0, accuracy: 0.001)
+
+        // Tiny remaining distance avoids division blow-up.
+        XCTAssertEqual(
+            CantripDrawerGesture.normalizedSpringVelocity(from: 0.995, to: 1.0, signedVelocityX: 2000, panelWidth: 288),
+            0
+        )
+
+        // Extreme flick clamps cleanly to maximumNormalizedSpringVelocity.
+        XCTAssertEqual(
+            CantripDrawerGesture.normalizedSpringVelocity(from: 0.5, to: 1.0, signedVelocityX: 50_000, panelWidth: 288),
+            CantripDrawerGesture.maximumNormalizedSpringVelocity
+        )
+    }
+
+    func testConversationReadingLayoutStaysStableAcrossDuoSidebarWidths() {
+        let closed = ConversationReadingLayout(width: 951)
+        let open = ConversationReadingLayout(width: 645)
+        XCTAssertEqual(closed, open, "Unfolded Duo side-by-side sidebar drag must not invalidate ChatView layout state")
+        XCTAssertTrue(closed.usesWideReadingColumn)
+        XCTAssertFalse(closed.isCompactWidth)
+        XCTAssertEqual(closed.horizontalMargin, 20)
+
+        let compactPhone = ConversationReadingLayout(width: 360)
+        XCTAssertFalse(compactPhone.usesWideReadingColumn)
+        XCTAssertTrue(compactPhone.isCompactWidth)
+        XCTAssertEqual(compactPhone.horizontalMargin, 0)
+
+        let wideIPad = ConversationReadingLayout(width: 1200)
+        XCTAssertTrue(wideIPad.usesWideReadingColumn)
+        XCTAssertEqual(wideIPad.horizontalMargin, 90)
+    }
+
+    func testDrawerMotionIsolatesPerFrameDragFromPanelRebuildsAndDefersCommit() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let motion = CantripDrawerMotion(isOpen: false)
+        let counts = MotionRebuildCounter()
+        let controller = UIHostingController(rootView: IsolatedMotionHarness(motion: motion, counts: counts))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        motion.beginDrag(currentlyOpen: false, signedTranslationX: 16, panelWidth: 288, freezesTranscriptWidth: true)
+        XCTAssertTrue(motion.isMounted)
+        XCTAssertTrue(motion.isInteracting)
+        XCTAssertTrue(motion.widthFreeze.isFrozen, "Side-by-side drag must freeze transcript width before progress moves")
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        let shellAfterMount = counts.shellBodyCount
+        let panelAfterMount = counts.panelBodyCount
+        for step in 1...25 {
+            motion.updateDrag(signedTranslationX: CGFloat(16 + step * 10), panelWidth: 288)
+            controller.view.layoutIfNeeded()
+        }
+        XCTAssertEqual(counts.shellBodyCount, shellAfterMount, "120Hz drag frames must never re-evaluate the outer shell body")
+        XCTAssertEqual(counts.panelBodyCount, panelAfterMount, "120Hz drag frames must never re-evaluate the sidebar panel body")
+
+        var committed: [Bool] = []
+        motion.endDrag(
+            startedOpen: false,
+            signedTranslationX: 266,
+            signedVelocityX: 900,
+            panelWidth: 288,
+            reduceMotion: true
+        ) { committed.append($0) }
+        XCTAssertEqual(committed, [true])
+        XCTAssertFalse(motion.isInteracting)
+        XCTAssertFalse(motion.widthFreeze.isFrozen, "Transcript width must unfreeze once settle completes")
+        XCTAssertTrue(motion.isMounted)
+        XCTAssertEqual(motion.progress, 1.0, accuracy: 0.001)
+
+        // Rapid double-tap programmatic toggle mid-flight must retarget cleanly and never leave sidebar stuck.
+        motion.animateProgrammatic(toOpen: false, reduceMotion: false, freezesTranscriptWidth: true)
+        XCTAssertTrue(motion.isSettling)
+        motion.animateProgrammatic(toOpen: true, reduceMotion: true, freezesTranscriptWidth: true)
+        XCTAssertTrue(motion.isMounted)
+        XCTAssertFalse(motion.isSettling)
+        XCTAssertFalse(motion.widthFreeze.isFrozen)
+        XCTAssertEqual(motion.progress, 1.0, accuracy: 0.001)
+    }
+
+    func testFrozenWidthTranscriptLayoutPreventsPerFrameTextKitRelayoutDuringDrag() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        let motion = CantripDrawerMotion(isOpen: false)
+        let paragraphs = (0..<30).map { index in
+            "Turn \(index): Long assistant markdown reply describing architecture trade-offs, TextKit 2 measurement caches, CoreAnimation GPU transforms, and unfolded iPhone Duo side-by-side layout smoothness across 120Hz ProMotion frames."
+        }
+        let controller = UIHostingController(
+            rootView: FrozenTranscriptDragHarness(motion: motion, paragraphs: paragraphs)
+        )
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 951, height: 669)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        controller.view.layoutIfNeeded()
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.15))
+
+        motion.beginDrag(currentlyOpen: false, signedTranslationX: 12, panelWidth: 288, freezesTranscriptWidth: true)
+        controller.view.layoutIfNeeded()
+
+        let start = CFAbsoluteTimeGetCurrent()
+        for step in 1...25 {
+            motion.updateDrag(signedTranslationX: CGFloat(12 + step * 11), panelWidth: 288)
+            controller.view.layoutIfNeeded()
+        }
+        let elapsedMs = (CFAbsoluteTimeGetCurrent() - start) * 1000
+        let scroll = try XCTUnwrap(scrollView(in: controller.view))
+        XCTAssertLessThanOrEqual(
+            scroll.contentSize.width,
+            scroll.bounds.width + 1,
+            "Frozen transcript layout must report viewport width so horizontal scrolling never activates"
+        )
+        XCTAssertLessThan(
+            elapsedMs,
+            400,
+            "25 side-by-side drag frames over 30 TextKit turns must stay fast when frozen (took \(String(format: "%.1f", elapsedMs)) ms)"
+        )
+
+        motion.reset(toOpen: true)
+        controller.view.layoutIfNeeded()
+        XCTAssertFalse(motion.widthFreeze.isFrozen)
+    }
+
     private func scrollView(in view: UIView) -> UIScrollView? {
         if let scroll = view as? UIScrollView { return scroll }
         return view.subviews.lazy.compactMap { self.scrollView(in: $0) }.first
@@ -399,6 +555,62 @@ private struct DrawerHarness: View {
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {
                     state.panelFrame = $0
                 }
+        }
+    }
+}
+
+@MainActor
+private final class MotionRebuildCounter {
+    var shellBodyCount = 0
+    var panelBodyCount = 0
+}
+
+private struct IsolatedMotionHarness: View {
+    let motion: CantripDrawerMotion
+    let counts: MotionRebuildCounter
+
+    var body: some View {
+        counts.shellBodyCount += 1
+        return HStack(spacing: 0) {
+            if motion.isMounted {
+                IsolatedMotionPanel(counts: counts)
+                    .frame(width: 288)
+                    .modifier(CantripSideBySideRevealModifier(motion: motion, totalWidth: 288))
+            }
+            Color.clear
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct IsolatedMotionPanel: View {
+    let counts: MotionRebuildCounter
+
+    var body: some View {
+        counts.panelBodyCount += 1
+        return Text("Sidebar")
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct FrozenTranscriptDragHarness: View {
+    let motion: CantripDrawerMotion
+    let paragraphs: [String]
+
+    var body: some View {
+        HStack(spacing: 0) {
+            if motion.isMounted {
+                Color.gray
+                    .frame(width: 288)
+                    .modifier(CantripSideBySideRevealModifier(motion: motion, totalWidth: 288))
+            }
+            ChatTranscriptScrollView {
+                ForEach(Array(paragraphs.enumerated()), id: \.offset) { _, text in
+                    CantripMarkdownText(markdown: text)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }
+            .environment(\.cantripTranscriptWidthFreeze, motion.widthFreeze)
         }
     }
 }

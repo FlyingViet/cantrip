@@ -107,8 +107,8 @@ struct CantripDuoSidebar: View {
         .frame(maxWidth: placement == .beside ? nil : .infinity, maxHeight: placement == .beside ? nil : .infinity)
         .background(CantripHomeTheme.sidebarBackground, ignoresSafeAreaEdges: .all)
         .onAppear {
-            model.refreshSlashCommandsIfNeeded()
             headerFocused = isModal
+            Task { @MainActor in model.refreshSlashCommandsIfNeeded() }
         }
         .onChange(of: model.sessions.isEmpty) { _, empty in
             if empty { closeSearch() }

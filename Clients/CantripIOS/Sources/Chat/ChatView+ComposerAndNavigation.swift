@@ -294,7 +294,11 @@ extension ChatView {
     func toggleDuoNavigation() {
         composerFocused = false
         if effectiveTraits.isUnfoldedDuo {
-            withAnimation(.snappy) { isDuoSidebarOpen.toggle() }
+            if usesDuoTopBar {
+                isDuoSidebarOpen.toggle()
+            } else {
+                withAnimation(.snappy) { isDuoSidebarOpen.toggle() }
+            }
         } else {
             showRemoteTabs.toggle()
         }
@@ -993,7 +997,7 @@ extension ChatView {
         let supportsSlash = remote.slashCommandContext != nil
         let isPrivateLocal = session?.isLocalPrivate == true
         let canOpenModel = session?.supportsModelSettings == true || isPrivateLocal
-        let isCompactWidth = conversationWidth > 0 && conversationWidth < 380
+        let isCompactWidth = conversationLayout.isCompactWidth
 
         return CantripFloatingComposer(
             showsMentionButton: supportsMentions,

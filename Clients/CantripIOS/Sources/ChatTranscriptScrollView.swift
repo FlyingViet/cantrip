@@ -15,6 +15,7 @@ struct ChatTranscriptScrollView<Content: View>: View {
     var loadOlder: () -> Void = {}
     @ViewBuilder var content: () -> Content
 
+    @Environment(\.cantripTranscriptWidthFreeze) private var widthFreeze
     @State private var followsBottom = true
     @State private var userIsScrolling = false
     @State private var scrollPhase = ScrollPhase.idle
@@ -40,23 +41,25 @@ struct ChatTranscriptScrollView<Content: View>: View {
 
     private func transcript(_ proxy: ScrollViewProxy) -> some View {
         ScrollView {
-            VStack(spacing: 0) {
-                // Lazy height estimates drift with long Markdown replies and replaced
-                // optimistic messages. Measure the transcript before anchoring its end.
-                #if os(macOS)
-                // No scroll targets: `position` then tracks the reader's offset, not the row at
-                // the top, which SwiftUI would scroll back to when the transcript changes. A fast
-                // scroll reports that row late, so a reply arriving mid-scroll pulled the reader back.
-                VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                #else
-                VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
-                    .scrollTargetLayout()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding()
-                #endif
-                Color.clear.frame(height: 1).id(Self.endID)
+            CantripFrozenWidthTranscriptContainer {
+                VStack(spacing: 0) {
+                    // Lazy height estimates drift with long Markdown replies and replaced
+                    // optimistic messages. Measure the transcript before anchoring its end.
+                    #if os(macOS)
+                    // No scroll targets: `position` then tracks the reader's offset, not the row at
+                    // the top, which SwiftUI would scroll back to when the transcript changes. A fast
+                    // scroll reports that row late, so a reply arriving mid-scroll pulled the reader back.
+                    VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                    #else
+                    VStack(alignment: .leading, spacing: ChatTranscriptLayout.rowSpacing, content: content)
+                        .scrollTargetLayout()
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding()
+                    #endif
+                    Color.clear.frame(height: 1).id(Self.endID)
+                }
             }
         }
         .scrollPosition($position)
@@ -115,7 +118,7 @@ struct ChatTranscriptScrollView<Content: View>: View {
         // viewport and then grows past it (a tab opening on iPhone Duo's short, wide window
         // before its full transcript arrives), so move a reader who follows it to the end.
         .onScrollGeometryChange(for: TranscriptFollowSample.self) { TranscriptFollowSample($0) } action: { _, current in
-            guard current.isAwayFromBottom, canFollow else { return }
+            guard widthFreeze?.isFrozen != true, current.isAwayFromBottom, canFollow else { return }
             followToLatest(proxy)
         }
         // A tab's first transcript can finish laying out while the tab slides in, without any
