@@ -709,7 +709,7 @@ struct CantripSpaceRunnerScreen: View {
                 Divider().overlay(Color.white.opacity(0.08))
             }
             #else
-            if usesDuoTopBar && !embeddedInInspector {
+            if (usesDuoTopBar || onBack != nil) && !embeddedInInspector {
                 duoInlineHeaderBar
                 Divider().overlay(CantripHomeTheme.hairline)
             }
@@ -824,9 +824,9 @@ struct CantripSpaceRunnerScreen: View {
         #if os(iOS)
         .navigationTitle(embeddedInInspector ? "" : (summary?.name ?? "Space"))
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar((usesDuoTopBar || embeddedInInspector) ? .hidden : .visible, for: .navigationBar)
+        .toolbar((usesDuoTopBar || onBack != nil || embeddedInInspector) ? .hidden : .visible, for: .navigationBar)
         .toolbar {
-            if !usesDuoTopBar && !embeddedInInspector {
+            if !usesDuoTopBar && onBack == nil && !embeddedInInspector {
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         editRequestText = ""

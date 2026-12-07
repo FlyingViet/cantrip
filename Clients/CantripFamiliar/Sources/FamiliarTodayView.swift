@@ -625,7 +625,10 @@ struct FamiliarSpaceTile: View {
     }
 
     var body: some View {
-        Button(action: onOpen) {
+        Button {
+            guard CantripSwipeTaps.allowsTap() else { return }
+            onOpen()
+        } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .top) {
                     Image(systemName: space.symbol)

@@ -552,7 +552,10 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
             }
             if navigationAction.navigationType == .linkActivated,
                let external = FamiliarSpaceKit.externalLinkURL(navigationAction.request.url) {
-                Task { @MainActor in FamiliarSpaceKit.openExternalLink(external) }
+                Task { @MainActor in
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    FamiliarSpaceKit.openExternalLink(external)
+                }
             }
             decisionHandler(.cancel)
         }
@@ -561,7 +564,10 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
                      for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if navigationAction.navigationType == .linkActivated,
                let external = FamiliarSpaceKit.externalLinkURL(navigationAction.request.url) {
-                Task { @MainActor in FamiliarSpaceKit.openExternalLink(external) }
+                Task { @MainActor in
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    FamiliarSpaceKit.openExternalLink(external)
+                }
             }
             return nil
         }

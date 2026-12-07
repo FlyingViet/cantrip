@@ -792,6 +792,7 @@ private struct FamiliarMessageRow: View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(mentionedSpaces) { space in
                 Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
                     onOpenSpace(space.id)
                 } label: {
                     HStack(spacing: 10) {
@@ -820,6 +821,7 @@ private struct FamiliarMessageRow: View {
                     )
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("familiar.chat.spaceLaunch.\(space.id)")
             }
         }
     }

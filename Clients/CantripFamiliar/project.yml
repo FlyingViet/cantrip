@@ -33,6 +33,14 @@ schemes:
     test:
       targets:
         - CantripFamiliarTests
+  CantripFamiliarUITests:
+    build:
+      targets:
+        CantripFamiliar: all
+        CantripFamiliarUITests: [test]
+    test:
+      targets:
+        - CantripFamiliarUITests
 targets:
   CantripFamiliar:
     type: application
@@ -114,3 +122,15 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Familiar.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Familiar"
         BUNDLE_LOADER: "$(TEST_HOST)"
+  CantripFamiliarUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: UITests
+    dependencies:
+      - target: CantripFamiliar
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: CantripFamiliar

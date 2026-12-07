@@ -1012,7 +1012,10 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
         }
         if navigationAction.navigationType == .linkActivated,
            let external = CantripSpaceKit.externalLinkURL(navigationAction.request.url) {
-            Task { @MainActor in CantripSpaceKit.openExternalLink(external) }
+            Task { @MainActor in
+                guard CantripSwipeTaps.allowsTap() else { return }
+                CantripSpaceKit.openExternalLink(external)
+            }
         }
         decisionHandler(.cancel)
     }
@@ -1021,7 +1024,10 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
                  for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
         if navigationAction.navigationType == .linkActivated,
            let external = CantripSpaceKit.externalLinkURL(navigationAction.request.url) {
-            Task { @MainActor in CantripSpaceKit.openExternalLink(external) }
+            Task { @MainActor in
+                guard CantripSwipeTaps.allowsTap() else { return }
+                CantripSpaceKit.openExternalLink(external)
+            }
         }
         return nil
     }

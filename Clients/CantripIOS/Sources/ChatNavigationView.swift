@@ -23,9 +23,12 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     var usesDuoTopBar = false
     /// True to show the full inline top bar; false while an interactive Space owns its own header.
     var showsDuoTopBar = true
-    /// True while a full-screen Duo Space overlay is presented above the stable navigation shell
+    /// True while a full-screen Space overlay is presented above the stable navigation shell
     /// (keeps sidebar, top bar, and Spaces grid widths untouched so opening/closing never reflows).
     var isSpaceOverlayPresented = false
+    /// Suppresses SwiftUI's slide-out transition after an interactive swipe already moved the Space off screen.
+    var spaceDismissedBySwipe = false
+    var onDismissSpaceBySwipe: () -> Void = {}
     /// Allows swiping right from anywhere to open the unfolded Duo sidebar when closed.
     var canSwipeOpenPersistentSidebar = false
     var openPersistentSidebar: () -> Void = {}
@@ -39,8 +42,8 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     @ViewBuilder var duoTopBar: (_ layout: CantripDuoTopBarLayout) -> DuoTopBar
     /// Collapsible trailing Inspector column for wide screens (iPad & unfolded Duo).
     @ViewBuilder var inspector: () -> Inspector
-    /// Full-screen Space overlay rendered smoothly above the Duo shell without resizing the grid beneath.
-    @ViewBuilder var duoSpaceOverlay: (_ layout: CantripDuoTopBarLayout) -> SpaceOverlay
+    /// Full-screen Space overlay rendered smoothly above any shell without resizing the screen beneath.
+    @ViewBuilder var duoSpaceOverlay: (_ layout: CantripDuoTopBarLayout?) -> SpaceOverlay
 
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var containerWidth: CGFloat = 0
@@ -106,7 +109,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         }
         .cantripTabDrawer(
             isPresented: drawerPresentation,
-            isEnabled: hasTabs && (canSelectTabs || isReorderingTabs) && !usesSidebar && !showsPersistentSidebar && !canSwipeOpenPersistentSidebar
+            isEnabled: hasTabs && (canSelectTabs || isReorderingTabs) && !usesSidebar && !showsPersistentSidebar && !canSwipeOpenPersistentSidebar && !isSpaceOverlayPresented
         ) {
             sidebar(true, { isTabListPresented = false })
         }
@@ -129,20 +132,35 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     }
 
     private var standardPhoneShell: some View {
-        HStack(spacing: 0) {
-            if showsPersistentSidebar, !overlays {
-                persistentSidebar()
-                Divider().ignoresSafeArea()
+        ZStack(alignment: .topLeading) {
+            HStack(spacing: 0) {
+                if showsPersistentSidebar, !overlays {
+                    persistentSidebar()
+                    Divider().ignoresSafeArea()
+                }
+                NavigationStack { content() }
+                persistentRail()
             }
-            NavigationStack { content() }
-            persistentRail()
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                containerWidth = size.width
+                onContainerSizeChange(size)
+            }
+            .overlay(alignment: .leading) {
+                if !isSpaceOverlayPresented { overlaySidebar }
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && overlays)
+            .allowsHitTesting(!isSpaceOverlayPresented)
+            .accessibilityHidden(isSpaceOverlayPresented)
+
+            if isSpaceOverlayPresented {
+                StandardSpaceOverlayLayer(
+                    onDismissBySwipe: onDismissSpaceBySwipe,
+                    overlay: { duoSpaceOverlay(nil) }
+                )
+                .zIndex(50)
+                .transition(spaceDismissedBySwipe ? .identity : (reduceMotion ? .opacity : .move(edge: .trailing)))
+            }
         }
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            containerWidth = size.width
-            onContainerSizeChange(size)
-        }
-        .overlay(alignment: .leading) { overlaySidebar }
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsPersistentSidebar && overlays)
         .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
     }
 
@@ -191,13 +209,14 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
             corners: corners,
             isLandscape: screen.width > screen.height
         )
-        let showingInlineRootTopBar = showsDuoTopBar && !isSpaceOverlayPresented
+        let showingInlineRootTopBar = showsDuoTopBar || isSpaceOverlayPresented
         let topChromeHeight = isSpaceOverlayPresented
             ? topLayout.headerBackgroundHeight
             : (showsDuoTopBar ? topLayout.headerBackgroundHeight : (safe.top + topLayout.spaceStatusTopPadding))
 
         return ZStack(alignment: .topLeading) {
-            // Underlying navigation shell keeps stable geometry even while a Space overlay slides over it.
+            // Underlying navigation shell keeps stable geometry and visible top bar so interactive
+            // swipe-back smoothly reveals the real previous screen right behind the Space.
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
                     CantripHomeTheme.canvasBackground
@@ -231,7 +250,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                     duoTopBar(topLayout)
                         .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
                         .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
-                } else if !isSpaceOverlayPresented {
+                } else {
                     CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > safe.leading)
                         .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
                         .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
@@ -245,13 +264,13 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                 DuoSpaceOverlayLayer(
                     safe: safe,
                     topLayout: topLayout,
-                    overlay: duoSpaceOverlay
+                    onDismissBySwipe: onDismissSpaceBySwipe,
+                    overlay: { duoSpaceOverlay($0) }
                 )
                 .zIndex(50)
-                .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                .transition(spaceDismissedBySwipe ? .identity : (reduceMotion ? .opacity : .move(edge: .trailing)))
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: isSpaceOverlayPresented)
         .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
         .onChange(of: geo.size, initial: true) { _, newSize in
             containerWidth = newSize.width
@@ -330,31 +349,44 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                     .toolbar(.hidden, for: .navigationBar)
             }
         } detail: {
-            HStack(spacing: 0) {
-                content()
-                    .toolbar(removing: .sidebarToggle)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if showsInspector, !splitInspectorOverlays {
-                    Rectangle()
-                        .fill(CantripHomeTheme.hairline)
-                        .frame(width: 1)
-                        .ignoresSafeArea()
-                    inspector()
-                        .frame(width: inspectorWidth)
-                        .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+            ZStack(alignment: .topLeading) {
+                HStack(spacing: 0) {
+                    content()
+                        .toolbar(removing: .sidebarToggle)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    if showsInspector, !splitInspectorOverlays {
+                        Rectangle()
+                            .fill(CantripHomeTheme.hairline)
+                            .frame(width: 1)
+                            .ignoresSafeArea()
+                        inspector()
+                            .frame(width: inspectorWidth)
+                            .transition(reduceMotion ? .opacity : .move(edge: .trailing))
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !splitInspectorOverlays)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
+                    splitDetailWidth = size.width
+                    onContainerSizeChange(size)
+                }
+                .overlay(alignment: .trailing) {
+                    if !isSpaceOverlayPresented, showsInspector, splitInspectorOverlays {
+                        overlayInspectorContent
+                    }
+                }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && splitInspectorOverlays)
+                .allowsHitTesting(!isSpaceOverlayPresented)
+                .accessibilityHidden(isSpaceOverlayPresented)
+
+                if isSpaceOverlayPresented {
+                    StandardSpaceOverlayLayer(
+                        onDismissBySwipe: onDismissSpaceBySwipe,
+                        overlay: { duoSpaceOverlay(nil) }
+                    )
+                    .zIndex(50)
+                    .transition(spaceDismissedBySwipe ? .identity : (reduceMotion ? .opacity : .move(edge: .trailing)))
                 }
             }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: showsInspector && !splitInspectorOverlays)
-            .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-                splitDetailWidth = size.width
-                onContainerSizeChange(size)
-            }
-            .overlay(alignment: .trailing) {
-                if showsInspector, splitInspectorOverlays {
-                    overlayInspectorContent
-                }
-            }
-            .animation(reduceMotion ? nil : .easeOut(duration: 0.22), value: showsInspector && splitInspectorOverlays)
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -520,10 +552,11 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
     }
 }
 
-/// Extracted full-screen Duo Space overlay so `ChatNavigationView.duoShell` keeps minimal stack depth.
+/// Extracted full-screen Duo Space overlay with interactive leading-edge swipe-back.
 private struct DuoSpaceOverlayLayer<SpaceOverlay: View>: View {
     let safe: EdgeInsets
     let topLayout: CantripDuoTopBarLayout
+    let onDismissBySwipe: () -> Void
     @ViewBuilder let overlay: (_ layout: CantripDuoTopBarLayout) -> SpaceOverlay
 
     var body: some View {
@@ -546,5 +579,19 @@ private struct DuoSpaceOverlayLayer<SpaceOverlay: View>: View {
                 .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
                 .allowsHitTesting(false)
         }
+        .cantripSpaceSwipeBack(onDismissBySwipe: onDismissBySwipe)
+    }
+}
+
+/// Extracted full-screen Space overlay for standard iPhone & iPad with leading-edge swipe-back.
+private struct StandardSpaceOverlayLayer<SpaceOverlay: View>: View {
+    let onDismissBySwipe: () -> Void
+    @ViewBuilder let overlay: () -> SpaceOverlay
+
+    var body: some View {
+        overlay()
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(CantripHomeTheme.canvasBackground.ignoresSafeArea())
+            .cantripSpaceSwipeBack(onDismissBySwipe: onDismissBySwipe)
     }
 }

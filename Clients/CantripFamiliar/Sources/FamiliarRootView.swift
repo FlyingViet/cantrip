@@ -98,9 +98,17 @@ struct FamiliarRootView: View {
     }
 
     private var isSidebarCurrentlyOpen: Bool {
-        guard usesSidebarNavigation, store.activeSpaceID == nil else { return false }
+        guard usesSidebarNavigation else { return false }
         if isPad { return true }
         return sidebarOverlays ? overlaySidebarOpen : duoSidebarOpen
+    }
+
+    private func dismissSpaceBySwipe() {
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            store.closeSpace(bySwipe: true)
+        }
     }
 
     var body: some View {
@@ -140,7 +148,7 @@ struct FamiliarRootView: View {
         .environment(\.familiarUsesTopBar, usesTopHorizontalBar)
         .collectsCantripSwipeExemptions()
         .cantripSwipesCancelTaps()
-        .animation(.easeInOut(duration: 0.2), value: store.activeSpaceID)
+        .animation(store.dismissedSpaceBySwipe || reduceMotion ? nil : .easeInOut(duration: 0.22), value: store.activeSpaceID)
         .animation(.easeInOut(duration: 0.2), value: store.toastMessage)
         .onChange(of: sidebarOverlays) { _, _ in
             overlaySidebarOpen = false
@@ -252,80 +260,7 @@ struct FamiliarRootView: View {
 
     private var duoPairedShell: some View {
         GeometryReader { geo in
-            let safe = geo.safeAreaInsets
-            let screen = CGSize(
-                width: geo.size.width + safe.leading + safe.trailing,
-                height: geo.size.height + safe.top + safe.bottom
-            )
-            let occlusions = FamiliarDivisionReader.screenOcclusions(in: geo)
-            let topLayout = FamiliarDuoLayoutMetrics.topBarLayout(
-                screen: screen,
-                safe: safe,
-                occlusions: occlusions,
-                isLandscape: screen.width > screen.height
-            )
-            let showingInlineRootTopBar = store.activeSpaceID == nil
-            let topChromeHeight = showingInlineRootTopBar
-                ? topLayout.headerBackgroundHeight
-                : (safe.top + topLayout.spaceStatusTopPadding)
-            let spaceHeaderTrailingCameraInset: CGFloat = (safe.top < 60 && topLayout.spaceStatusRect.maxX < screen.width)
-                ? max(0, screen.width - topLayout.spaceStatusRect.maxX)
-                : 0
-
-            ZStack(alignment: .topLeading) {
-                VStack(spacing: 0) {
-                    Color(red: 0.07, green: 0.078, blue: 0.115)
-                        .frame(height: topChromeHeight)
-                    if showingInlineRootTopBar {
-                        Divider().overlay(Color.white.opacity(0.08))
-                    }
-
-                    HStack(spacing: 0) {
-                        if isSidebarCurrentlyOpen && !sidebarOverlays {
-                            FamiliarSidebarView(
-                                store: store,
-                                remote: remote,
-                                placement: .beside,
-                                showsFooterSettings: false,
-                                onDismiss: {}
-                            )
-                            .cantripSwipeAwayGesture {
-                                withAnimation(.snappy) { duoSidebarOpen = false }
-                            }
-                            Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
-                        }
-
-                        centerContent(spaceHeaderTrailingInset: spaceHeaderTrailingCameraInset)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .padding(.leading, safe.leading)
-                    .padding(.trailing, safe.trailing)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                if showingInlineRootTopBar {
-                    FamiliarTopBar(
-                        store: store,
-                        remote: remote,
-                        isUnfolded: effectiveTraits.isUnfoldedDuo,
-                        isSidebarOpen: isSidebarCurrentlyOpen,
-                        showsInlineClockAndBattery: hidesSystemSideColumn,
-                        barWidth: topLayout.barRect.width,
-                        onToggleNavigation: toggleNavigationMenu
-                    )
-                    .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
-                    .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
-                } else if hidesSystemSideColumn {
-                    FamiliarStatusStrip()
-                        .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
-                        .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
-                        .allowsHitTesting(false)
-                }
-            }
-            .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
-            .onChange(of: geo.size, initial: true) { _, newSize in
-                containerSize = newSize
-            }
+            duoPairedShellBody(geo: geo)
         }
         .simultaneousGesture(
             DragGesture(minimumDistance: 20, coordinateSpace: .global)
@@ -349,6 +284,109 @@ struct FamiliarRootView: View {
         )
     }
 
+    private func duoPairedShellBody(geo: GeometryProxy) -> some View {
+        let safe = geo.safeAreaInsets
+        let screen = CGSize(
+            width: geo.size.width + safe.leading + safe.trailing,
+            height: geo.size.height + safe.top + safe.bottom
+        )
+        let occlusions = FamiliarDivisionReader.screenOcclusions(in: geo)
+        let topLayout = FamiliarDuoLayoutMetrics.topBarLayout(
+            screen: screen,
+            safe: safe,
+            occlusions: occlusions,
+            isLandscape: screen.width > screen.height
+        )
+        let spaceHeaderTrailingCameraInset: CGFloat = (safe.top < 60 && topLayout.spaceStatusRect.maxX < screen.width)
+            ? max(0, screen.width - topLayout.spaceStatusRect.maxX)
+            : 0
+        let spaceOpen = store.activeSpaceID != nil
+
+        return ZStack(alignment: .topLeading) {
+            // Keep the root Duo shell (top bar, optional sidebar, and tabs) frozen underneath so
+            // interactive swipe-back reveals the real previous screen with zero layout reflow.
+            ZStack(alignment: .topLeading) {
+                VStack(spacing: 0) {
+                    Color(red: 0.07, green: 0.078, blue: 0.115)
+                        .frame(height: topLayout.headerBackgroundHeight)
+                    Divider().overlay(Color.white.opacity(0.08))
+
+                    HStack(spacing: 0) {
+                        if isSidebarCurrentlyOpen && !sidebarOverlays {
+                            FamiliarSidebarView(
+                                store: store,
+                                remote: remote,
+                                placement: .beside,
+                                showsFooterSettings: false,
+                                onDismiss: {}
+                            )
+                            .cantripSwipeAwayGesture {
+                                withAnimation(.snappy) { duoSidebarOpen = false }
+                            }
+                            Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                        }
+
+                        centerTabs
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .padding(.leading, safe.leading)
+                    .padding(.trailing, safe.trailing)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                FamiliarTopBar(
+                    store: store,
+                    remote: remote,
+                    isUnfolded: effectiveTraits.isUnfoldedDuo,
+                    isSidebarOpen: isSidebarCurrentlyOpen,
+                    showsInlineClockAndBattery: hidesSystemSideColumn,
+                    barWidth: topLayout.barRect.width,
+                    onToggleNavigation: toggleNavigationMenu
+                )
+                .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
+                .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+            }
+            .allowsHitTesting(!spaceOpen)
+            .accessibilityHidden(spaceOpen)
+
+            if let openSpaceID = store.activeSpaceID {
+                ZStack(alignment: .topLeading) {
+                    VStack(spacing: 0) {
+                        Color(red: 0.07, green: 0.078, blue: 0.115)
+                            .frame(height: safe.top + topLayout.spaceStatusTopPadding)
+                        FamiliarSpaceRunnerView(
+                            store: store,
+                            remote: remote,
+                            spaceID: openSpaceID,
+                            showingEditSheet: $showingSpaceEditSheet,
+                            showingDeleteConfirm: $showingSpaceDeleteConfirm,
+                            headerTrailingClearance: spaceHeaderTrailingCameraInset
+                        )
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .padding(.leading, safe.leading)
+                        .padding(.trailing, safe.trailing)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+
+                    if hidesSystemSideColumn {
+                        FamiliarStatusStrip()
+                            .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
+                            .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
+                            .allowsHitTesting(false)
+                    }
+                }
+                .cantripSpaceSwipeBack(onDismissBySwipe: dismissSpaceBySwipe)
+                .zIndex(50)
+                .transition(store.dismissedSpaceBySwipe ? .identity : (reduceMotion ? .opacity : .move(edge: .trailing)))
+            }
+        }
+        .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
+        .onChange(of: geo.size, initial: true) { _, newSize in
+            containerSize = newSize
+        }
+    }
+
     private func toggleNavigationMenu() {
         if effectiveTraits.isUnfoldedDuo {
             withAnimation(.snappy) {
@@ -363,32 +401,35 @@ struct FamiliarRootView: View {
         }
     }
 
+    private var centerTabs: some View {
+        // Keep the 3 tabs mounted in one stable TabView so drafts and scroll positions
+        // survive folding, unfolding, rotation, and launching/closing Spaces.
+        TabView(selection: $store.selectedTab) {
+            FamiliarChatView(store: store, remote: remote)
+                .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
+                .tabItem { Label(FamiliarTab.chat.title, systemImage: FamiliarTab.chat.symbol) }
+                .tag(FamiliarTab.chat)
+
+            FamiliarTodayView(store: store, remote: remote)
+                .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
+                .tabItem { Label(FamiliarTab.today.title, systemImage: FamiliarTab.today.symbol) }
+                .tag(FamiliarTab.today)
+                .badge(store.suggestions.count)
+
+            FamiliarSpacesView(store: store, remote: remote)
+                .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
+                .tabItem { Label(FamiliarTab.spaces.title, systemImage: FamiliarTab.spaces.symbol) }
+                .tag(FamiliarTab.spaces)
+        }
+        .tint(Color(red: 0.96, green: 0.76, blue: 0.42))
+    }
+
     @ViewBuilder
     private func centerContent(spaceHeaderTrailingInset: CGFloat) -> some View {
         ZStack {
-            // Keep the 3 tabs mounted in one stable TabView so drafts and scroll positions
-            // survive folding, unfolding, rotation, and launching/closing Spaces.
-            TabView(selection: $store.selectedTab) {
-                FamiliarChatView(store: store, remote: remote)
-                    .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
-                    .tabItem { Label(FamiliarTab.chat.title, systemImage: FamiliarTab.chat.symbol) }
-                    .tag(FamiliarTab.chat)
-
-                FamiliarTodayView(store: store, remote: remote)
-                    .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
-                    .tabItem { Label(FamiliarTab.today.title, systemImage: FamiliarTab.today.symbol) }
-                    .tag(FamiliarTab.today)
-                    .badge(store.suggestions.count)
-
-                FamiliarSpacesView(store: store, remote: remote)
-                    .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
-                    .tabItem { Label(FamiliarTab.spaces.title, systemImage: FamiliarTab.spaces.symbol) }
-                    .tag(FamiliarTab.spaces)
-            }
-            .tint(Color(red: 0.96, green: 0.76, blue: 0.42))
-            .opacity(store.activeSpaceID == nil ? 1 : 0)
-            .allowsHitTesting(store.activeSpaceID == nil)
-            .accessibilityHidden(store.activeSpaceID != nil)
+            centerTabs
+                .allowsHitTesting(store.activeSpaceID == nil)
+                .accessibilityHidden(store.activeSpaceID != nil)
 
             if let openSpaceID = store.activeSpaceID {
                 FamiliarSpaceRunnerView(
@@ -399,7 +440,9 @@ struct FamiliarRootView: View {
                     showingDeleteConfirm: $showingSpaceDeleteConfirm,
                     headerTrailingClearance: spaceHeaderTrailingInset
                 )
-                .transition(.move(edge: .trailing).combined(with: .opacity))
+                .cantripSpaceSwipeBack(onDismissBySwipe: dismissSpaceBySwipe)
+                .zIndex(50)
+                .transition(store.dismissedSpaceBySwipe ? .identity : (reduceMotion ? .opacity : .move(edge: .trailing)))
             }
         }
     }
@@ -407,7 +450,7 @@ struct FamiliarRootView: View {
     /// Overlay sidebar for unfolded Duo upright or narrow split-screen windows.
     @ViewBuilder
     private var overlaySidebar: some View {
-        if isSidebarCurrentlyOpen && sidebarOverlays {
+        if isSidebarCurrentlyOpen && sidebarOverlays && store.activeSpaceID == nil {
             ZStack(alignment: .leading) {
                 Color.black.opacity(0.45)
                     .ignoresSafeArea()

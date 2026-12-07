@@ -39,6 +39,7 @@ final class FamiliarStore: ObservableObject {
     @Published var scoutRunning: Bool = false
     @Published var activeSpaceID: String?
     @Published var activeSpaceDetail: CantripSpaceDetail?
+    @Published var dismissedSpaceBySwipe: Bool = false
     @Published var activeViewID: String?
     @Published var isLoadingSpace: Bool = false
     @Published var isRefreshing: Bool = false
@@ -148,11 +149,13 @@ final class FamiliarStore: ObservableObject {
     // MARK: - Spaces actions
 
     func openSpace(id: String) {
+        dismissedSpaceBySwipe = false
         activeSpaceID = id
         Task { await reloadActiveSpace(id: id, silent: false) }
     }
 
-    func closeSpace() {
+    func closeSpace(bySwipe: Bool = false) {
+        dismissedSpaceBySwipe = bySwipe
         activeSpaceID = nil
         activeSpaceDetail = nil
     }

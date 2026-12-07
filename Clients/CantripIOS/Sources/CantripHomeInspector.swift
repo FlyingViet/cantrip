@@ -572,6 +572,9 @@ struct CantripHomeInspectorView: View {
     private func inspectorSpaceTile(_ space: CantripSpaceSummary) -> some View {
         let accent = Color(cantripSpaceHex: space.accent) ?? CantripHomeTheme.accentSky
         return Button {
+            #if os(iOS)
+            guard CantripSwipeTaps.allowsTap() else { return }
+            #endif
             selectedSpaceID = space.id
             withAnimation(.easeOut(duration: 0.14)) {
                 segment = .spaces
@@ -683,117 +686,143 @@ struct CantripHomeInspectorView: View {
     // MARK: Spaces Segment
 
     @ViewBuilder private var spacesBody: some View {
-        if let spaceID = selectedSpaceID,
-           let space = remote.homeSpaces.first(where: { $0.id == spaceID }) {
-            VStack(spacing: 0) {
-                HStack(spacing: 8) {
-                    Button {
-                        selectedSpaceID = nil
-                    } label: {
-                        HStack(spacing: 3) {
-                            Image(systemName: "chevron.left")
-                                .font(.caption.weight(.semibold))
-                            Text("Spaces")
-                                .font(.caption.weight(.medium))
-                        }
-                        .foregroundStyle(CantripHomeTheme.accentSky)
-                    }
-                    .buttonStyle(.plain)
-
-                    Spacer(minLength: 4)
-
-                    HStack(spacing: 5) {
-                        Image(systemName: space.symbol)
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(Color(cantripSpaceHex: space.accent) ?? CantripHomeTheme.accentSky)
-                        Text(space.name)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                    }
-
-                    Spacer(minLength: 4)
-
-                    Button {
-                        onOpenSpaceFullScreen(spaceID)
-                    } label: {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.caption.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .frame(width: 24, height: 24)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Open Space full width")
-                    .accessibilityLabel("Open Space full width")
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 8)
-                .background(Color.white.opacity(0.02))
-                Divider().overlay(CantripHomeTheme.hairline)
-
-                CantripSpaceRunnerScreen(
-                    remote: remote,
-                    spaceID: spaceID,
-                    initialSummary: space,
-                    openChat: onOpenHomeChat,
-                    sendToChat: onSendToHomeChat,
-                    embeddedInInspector: true
-                )
-                .id(spaceID)
-            }
-        } else {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(spacing: 8) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "magnifyingglass")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                            TextField("Search Spaces", text: $spaceSearch)
-                                .textFieldStyle(.plain)
-                                .font(.callout)
-                        }
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-
-                        Button {
-                            showingNewSpaceSheet = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.caption.weight(.semibold))
-                                .foregroundStyle(.white)
-                                .frame(width: 28, height: 28)
-                                .background(CantripHomeTheme.accentBlue, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        }
-                        .buttonStyle(.plain)
-                        .help("New Space")
-                        .accessibilityLabel("New Space")
-                    }
-
-                    let filtered = filteredSpaces
-                    if filtered.isEmpty {
-                        VStack(spacing: 8) {
-                            Image(systemName: "sparkles.rectangle.stack")
-                                .font(.title2)
-                                .foregroundStyle(.secondary)
-                            Text(remote.homeSpaces.isEmpty ? "No Spaces yet" : "No matching Spaces")
-                                .font(.callout.weight(.medium))
-                                .foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.top, 36)
-                    } else {
-                        LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                            ForEach(filtered) { space in
-                                inspectorSpaceTile(space)
-                            }
-                        }
-                    }
-                }
-                .padding(14)
-            }
-            .accessibilityIdentifier("inspector.spaces")
+        let openSpace = selectedSpaceID.flatMap { id in
+            remote.homeSpaces.first(where: { $0.id == id })
         }
+        ZStack {
+            inspectorSpacesList
+                .allowsHitTesting(openSpace == nil)
+                .accessibilityHidden(openSpace != nil)
+
+            if let space = openSpace {
+                inspectorSpaceDetail(space)
+                    #if os(iOS)
+                    .cantripSpaceSwipeBack {
+                        var instant = Transaction(animation: nil)
+                        instant.disablesAnimations = true
+                        withTransaction(instant) {
+                            selectedSpaceID = nil
+                        }
+                    }
+                    #endif
+                    .zIndex(20)
+            }
+        }
+    }
+
+    private func inspectorSpaceDetail(_ space: CantripSpaceSummary) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 8) {
+                Button {
+                    selectedSpaceID = nil
+                } label: {
+                    HStack(spacing: 3) {
+                        Image(systemName: "chevron.left")
+                            .font(.caption.weight(.semibold))
+                        Text("Spaces")
+                            .font(.caption.weight(.medium))
+                    }
+                    .foregroundStyle(CantripHomeTheme.accentSky)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("inspector.space.back")
+
+                Spacer(minLength: 4)
+
+                HStack(spacing: 5) {
+                    Image(systemName: space.symbol)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color(cantripSpaceHex: space.accent) ?? CantripHomeTheme.accentSky)
+                    Text(space.name)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    onOpenSpaceFullScreen(space.id)
+                } label: {
+                    Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 24, height: 24)
+                }
+                .buttonStyle(.plain)
+                .help("Open Space full width")
+                .accessibilityLabel("Open Space full width")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(Color.white.opacity(0.02))
+            Divider().overlay(CantripHomeTheme.hairline)
+
+            CantripSpaceRunnerScreen(
+                remote: remote,
+                spaceID: space.id,
+                initialSummary: space,
+                openChat: onOpenHomeChat,
+                sendToChat: onSendToHomeChat,
+                embeddedInInspector: true
+            )
+            .id(space.id)
+        }
+        .background(CantripHomeTheme.inspectorBackground)
+    }
+
+    private var inspectorSpacesList: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        TextField("Search Spaces", text: $spaceSearch)
+                            .textFieldStyle(.plain)
+                            .font(.callout)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+                    Button {
+                        showingNewSpaceSheet = true
+                    } label: {
+                        Image(systemName: "plus")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 28, height: 28)
+                            .background(CantripHomeTheme.accentBlue, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .help("New Space")
+                    .accessibilityLabel("New Space")
+                }
+
+                let filtered = filteredSpaces
+                if filtered.isEmpty {
+                    VStack(spacing: 8) {
+                        Image(systemName: "sparkles.rectangle.stack")
+                            .font(.title2)
+                            .foregroundStyle(.secondary)
+                        Text(remote.homeSpaces.isEmpty ? "No Spaces yet" : "No matching Spaces")
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.top, 36)
+                } else {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
+                        ForEach(filtered) { space in
+                            inspectorSpaceTile(space)
+                        }
+                    }
+                }
+            }
+            .padding(14)
+        }
+        .accessibilityIdentifier("inspector.spaces")
     }
 
     private var filteredSpaces: [CantripSpaceSummary] {

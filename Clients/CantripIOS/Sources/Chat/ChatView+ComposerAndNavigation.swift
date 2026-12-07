@@ -251,10 +251,9 @@ extension ChatView {
         vm.activeLane == .cantrip && isDuoDevice
     }
 
-    /// True while an interactive Space is open full width on iPhone Duo (or iOS Home).
+    /// True while an interactive Space is open full width on iPhone, iPad, or iPhone Duo.
     var isSpaceFullWidth: Bool {
-        if usesDuoTopBar { return openDuoSpaceID != nil }
-        return vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen
+        openDuoSpaceID != nil || (vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen)
     }
 
     /// iPhone Duo unfolded, in Cantrip, with its sidebar open: Gateway Mac's sidebar beside the chat.

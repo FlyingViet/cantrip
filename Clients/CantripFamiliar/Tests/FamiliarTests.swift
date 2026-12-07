@@ -119,6 +119,95 @@ final class FamiliarTests: XCTestCase {
 
         store.showToast("Saved")
         XCTAssertEqual(store.toastMessage, "Saved")
+
+        // Opening a Space from Today or Chat and dismissing by swipe preserves the previous tab
+        // and marks dismissedSpaceBySwipe so SwiftUI skips double slide-out animation.
+        store.selectedTab = .today
+        store.openSpace(id: "trip-space")
+        XCTAssertEqual(store.activeSpaceID, "trip-space")
+        XCTAssertFalse(store.dismissedSpaceBySwipe)
+
+        store.closeSpace(bySwipe: true)
+        XCTAssertNil(store.activeSpaceID)
+        XCTAssertTrue(store.dismissedSpaceBySwipe)
+        XCTAssertEqual(store.selectedTab, .today, "Closing a Space must return directly to the previous tab")
+
+        store.openSpace(id: "bills-space")
+        XCTAssertFalse(store.dismissedSpaceBySwipe, "Re-opening a Space must restore normal slide-in transition")
+    }
+
+    @MainActor
+    func testFamiliarRootViewSpaceOverlayInstallsAndDetachesLeadingEdgeSwipeRecognizer() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let suite = "FamiliarSwipeBackTest.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var credStore: [String: String] = [:]
+        let credentials = ServerCredentialStore(
+            read: { credStore[$0] },
+            write: { credStore[$0] = $1 },
+            remove: { credStore.removeValue(forKey: $0) }
+        )
+        let profiles = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: credentials)
+        let server = try profiles.add(ServerDraft(
+            name: "Home",
+            url: "https://home.cantrip.example",
+            credential: "tok-home",
+            tailscaleOnly: true
+        ))
+        try profiles.select(server)
+        let remote = CantripRemoteModel(servers: profiles)
+        let env = HermesEnv(
+            servers: ServerProfiles(kind: .hermes, defaults: defaults, credentials: credentials),
+            defaults: defaults
+        )
+        let store = FamiliarStore()
+        store.selectedTab = .today
+        store.spaces = [
+            CantripSpaceSummary(
+                id: "trip",
+                name: "Toronto Trip",
+                subtitle: "Dec 12–29",
+                icon: "airplane",
+                accent: "#38BDF8",
+                pinned: true,
+                bundleRevision: "r1",
+                stateRevision: "s1"
+            )
+        ]
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        let controller = UIHostingController(rootView: FamiliarRootView(env: env, remote: remote, store: store))
+        let window = UIWindow(windowScene: scene)
+        window.frame = scene.coordinateSpace.bounds
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(
+            (window.gestureRecognizers ?? []).compactMap { $0 as? CantripSpaceEdgePanRecognizer }.count,
+            0,
+            "No Space swipe-back recognizer should be attached before a Space opens"
+        )
+
+        store.openSpace(id: "trip")
+        try await Task.sleep(for: .milliseconds(450))
+        let installed = (window.gestureRecognizers ?? []).compactMap { $0 as? CantripSpaceEdgePanRecognizer }
+        XCTAssertEqual(installed.count, 1, "Familiar Space overlay must attach CantripSpaceEdgePanRecognizer to the window")
+        let gr = try XCTUnwrap(installed.first)
+        XCTAssertTrue(gr.cancelsTouchesInView, "Familiar Space edge swipe must cancel WebView taps when dragging")
+
+        store.closeSpace(bySwipe: true)
+        try await Task.sleep(for: .milliseconds(350))
+        XCTAssertEqual(
+            (window.gestureRecognizers ?? []).compactMap { $0 as? CantripSpaceEdgePanRecognizer }.count,
+            0,
+            "Closing Familiar Space by swipe must detach the recognizer cleanly"
+        )
+        XCTAssertEqual(store.selectedTab, .today, "Swiping back from Space opened over Today must stay on Today")
     }
 
     @MainActor

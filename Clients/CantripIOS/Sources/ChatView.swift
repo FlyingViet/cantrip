@@ -83,9 +83,10 @@ struct ChatView: View {
     @State var homeSection = CantripHomeSection.chat
     @State var launchedSpaceID: String?
     @State var isHomeSpaceOpen = false
-    /// Active Space presented in the full-screen Duo overlay so opening/closing never resizes the
-    /// sidebar, top bar, or Spaces grid beneath it.
+    /// Active Space presented in the full-screen overlay across iPhone, iPhone Duo, and iPad so
+    /// opening/closing never resizes the underlying screen and swipe-back returns to the exact prior screen.
     @State var openDuoSpaceID: String?
+    @State var spaceDismissedBySwipe = false
     @State var renamingRemoteSession: CantripRemoteSession?
     @State var showRenameLocalTab = false
     @State var tabName = ""
@@ -143,7 +144,9 @@ struct ChatView: View {
             dismissInspector: { withAnimation(.snappy) { showInspector = false } },
             usesDuoTopBar: usesDuoTopBar,
             showsDuoTopBar: !isSpaceFullWidth,
-            isSpaceOverlayPresented: usesDuoTopBar && openDuoSpaceID != nil,
+            isSpaceOverlayPresented: openDuoSpaceID != nil,
+            spaceDismissedBySwipe: spaceDismissedBySwipe,
+            onDismissSpaceBySwipe: { closeDuoSpace(bySwipe: true) },
             canSwipeOpenPersistentSidebar: effectiveTraits.isUnfoldedDuo && !isSpaceFullWidth && vm.activeLane.usesCantripRemote && remoteTabsEnabled,
             openPersistentSidebar: {
                 composerFocused = false
@@ -209,7 +212,7 @@ struct ChatView: View {
         .cantripTabBackSwipe(
             backTransition,
             isEnabled: vm.activeLane == .cantrip && !vm.sending && !importingImages && !submittingRemote
-                && !showsDuoSidebar && !usesDuoTabPicker,
+                && !showsDuoSidebar && !usesDuoTabPicker && !isSpaceFullWidth,
             isHomeReady: isHomeLoadedAfterReturn,
             pop: returnHome
         )
@@ -248,15 +251,13 @@ struct ChatView: View {
                     scheduleHomeSnapshot(after: .milliseconds(600))
                 }
             },
-            onHomeSectionChanged: { section in
-                if section != .spaces {
-                    isHomeSpaceOpen = false
-                    openDuoSpaceID = nil
-                }
+            onHomeSectionChanged: { _ in
+                isHomeSpaceOpen = false
+                openDuoSpaceID = nil
                 scheduleHomeSnapshot()
             },
             onActiveLaneChanged: { lane in
-                if lane != .home { openDuoSpaceID = nil }
+                openDuoSpaceID = nil
                 if lane == .home {
                     scheduleHomeSnapshot(after: .seconds(2))
                     if opensDrawerAfterReturningHome {
@@ -433,7 +434,7 @@ struct ChatView: View {
                         sendToChat: sendToHomeChat,
                         launchedSpaceID: $launchedSpaceID,
                         isSpaceOpen: $isHomeSpaceOpen,
-                        onOpenSpace: usesDuoTopBar ? { openDuoSpace($0) } : nil
+                        onOpenSpace: { openHomeSpace($0) }
                     )
                 } artifacts: {
                     CantripHomeArtifactsView(remote: remote, openChat: openHomeChat)
@@ -735,7 +736,6 @@ struct ChatView: View {
             },
             onOpenSpaceFullScreen: { id in
                 showInspector = false
-                if vm.activeLane != .home { returnHome() }
                 openHomeSpace(id)
             },
             onClose: {
@@ -1182,13 +1182,7 @@ struct ChatView: View {
     }
 
     func openHomeSpace(_ id: String) {
-        if usesDuoTopBar {
-            openDuoSpace(id)
-        } else {
-            composerFocused = false
-            homeSection = .spaces
-            launchedSpaceID = id
-        }
+        openDuoSpace(id)
     }
 
     func openDuoSpace(_ id: String) {
@@ -1198,15 +1192,25 @@ struct ChatView: View {
         #if os(iOS)
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         #endif
-        homeSection = .spaces
+        spaceDismissedBySwipe = false
         withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
             openDuoSpaceID = id
         }
     }
 
-    func closeDuoSpace() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
-            openDuoSpaceID = nil
+    func closeDuoSpace(bySwipe: Bool = false) {
+        if bySwipe {
+            spaceDismissedBySwipe = true
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                openDuoSpaceID = nil
+            }
+        } else {
+            spaceDismissedBySwipe = false
+            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.24)) {
+                openDuoSpaceID = nil
+            }
         }
     }
 
@@ -1218,10 +1222,12 @@ struct ChatView: View {
                 initialSummary: remote.homeSpaces.first(where: { $0.id == spaceID }),
                 openChat: { prefill in
                     closeDuoSpace()
+                    if vm.activeLane != .home { returnHome() }
                     openHomeChat(prefill: prefill)
                 },
                 sendToChat: { prompt in
                     closeDuoSpace()
+                    if vm.activeLane != .home { returnHome() }
                     sendToHomeChat(prompt)
                 },
                 onBack: { closeDuoSpace() }
