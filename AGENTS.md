@@ -13,7 +13,8 @@
 
 ## macOS commands
 
-- `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, and privacy scan hook)
+- `make check` — fast linter & cross-platform parity check (Swift/Windows mascot moods, styles, outfits & wire contracts, Windows `npm run typecheck` when Windows/mascot files change, watchOS TN3135 `NWConnection` & async audio activation guards, Siri ITMS-90626 Apple-name check, `asyncAfter`/`Task.sleep` baseline guard, `docs/feature-map.json` validation, and privacy scan hook)
+- `Scripts/cantrip-verify` — shared Feature Map (`docs/feature-map.json`) verification driver across macOS host, iOS/Duo, Familiar, and Watch. Run `Scripts/cantrip-verify list`, `Scripts/cantrip-verify show <feature-id>`, or `Scripts/cantrip-verify run <feature-id>` (automatically leases/releases simulators through `Cantrip sim acquire`/`release` and writes JSON reports + verified PNG screenshots; never invent one-off `simctl` harnesses).
 - `make build`
 - `make test`
 - `./install.sh`

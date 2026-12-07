@@ -9,7 +9,7 @@ APP_PENDING = .$(APP_NAME).app.pending
 # Historical cert name is preferred so existing permission grants survive.
 CERT_NAME = AgentSpotlight Dev
 
-.PHONY: all build home-window check test test-check test-cli-routing test-mcp-relay test-prune prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-skills test-secrets test-environments test-upcoming cert artwork icon app run clean test-memory-index
+.PHONY: all build home-window check verify test test-check test-verify test-cli-routing test-mcp-relay test-prune prune-builds test-architectures test-tool-path test-process-runner test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-run-journal test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-settings-manifest test-maintenance test-release-updater test-github-builds test-mcp-on-demand test-cli-routing test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-browser-preview test-browser-preview-live test-rich-cards test-agent-policy test-skills test-secrets test-environments test-upcoming cert artwork icon app run clean test-memory-index
 
 all: app
 
@@ -19,10 +19,16 @@ build:
 check:
 	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/check.py $(CHECK_ARGS)
 
+verify:
+	@PYTHONDONTWRITEBYTECODE=1 python3 Scripts/cantrip-verify $(VERIFY_ARGS)
+
 test-check:
 	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/CheckLinterTests -p 'test_*.py' -v
 
-test: test-check test-prune test-mcp-relay test-architectures test-tool-path test-process-runner test-machine-jobs test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-background-engine test-release-updater test-run-journal test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-github-builds test-mcp-on-demand test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-browser-preview test-rich-cards test-agent-policy test-skills test-secrets test-environments test-memory-index test-upcoming
+test-verify:
+	@PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s Tests/VerifyCLITests -p 'test_*.py' -v
+
+test: test-check test-verify test-prune test-mcp-relay test-architectures test-tool-path test-process-runner test-machine-jobs test-iso-date test-cantrip-paths test-context test-features test-copilot-parser test-package-tracking test-recovery test-background-engine test-release-updater test-run-journal test-message-deletion test-remote-images test-mac-context test-github-auth test-remote-routing test-message-routing test-session-tabs test-github-builds test-mcp-on-demand test-consolidation test-voice-vocabulary test-backend-commands test-web-slash test-storage-upkeep test-build-caches test-simulator-pool test-browser-preview test-rich-cards test-agent-policy test-skills test-secrets test-environments test-memory-index test-upcoming
 
 test-agent-policy:
 	@BIN="/tmp/cantrip-agent-policy-tests-$$$$"; HOME_DIR="$$(mktemp -d)"; \

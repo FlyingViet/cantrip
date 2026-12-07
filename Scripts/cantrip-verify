@@ -1,0 +1,745 @@
+#!/usr/bin/env python3
+"""Cantrip Reusable Feature Verification Driver (`Scripts/cantrip-verify`).
+
+Reads `docs/feature-map.json` and drives repeatable, pool-safe verification across:
+  - Cantrip macOS host (`host-smoke`, `shell-test`)
+  - Cantrip iOS & iPhone Duo (`xcuitest`, `sim-launch`, `maestro`)
+  - Familiar (`xcuitest`, `sim-launch`)
+  - Apple Watch (`xcuitest`, `sim-launch` with `WatchQA` base64 JSON fixtures)
+
+Simulator safety invariant:
+  - ALWAYS leases simulators via `Cantrip sim acquire --device <kind> [--os <ver>]`
+    and releases them in `finally` via `Cantrip sim release`.
+  - NEVER runs `xcrun simctl create`, `clone`, `delete`, or `erase`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+from dataclasses import asdict, dataclass
+import json
+import os
+from pathlib import Path
+import plistlib
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from typing import Any, Iterable
+
+
+VALID_PLATFORMS = {"macos", "ios", "duo", "familiar", "watch"}
+VALID_DRIVERS = {"host-smoke", "shell-test", "xcuitest", "sim-launch", "maestro"}
+VALID_SIM_DEVICES = {"iPhone", "iPhone Duo", "iPad", "Apple Watch", "Apple TV"}
+UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b", re.IGNORECASE)
+FORBIDDEN_SIMCTL_SUBCOMMANDS = {"create", "clone", "delete", "erase"}
+
+
+@dataclass
+class VerificationReport:
+    featureId: str
+    platform: str
+    driver: str
+    ok: bool
+    elapsedSeconds: float
+    udid: str | None = None
+    screenshot: str | None = None
+    screenshotSize: list[int] | None = None
+    assertions: list[dict[str, Any]] | None = None
+    error: str | None = None
+    dryRunCommands: list[list[str]] | None = None
+
+
+def default_repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def default_cantrip_binary(repo_root: Path) -> str:
+    env_bin = os.environ.get("CANTRIP_BIN", "").strip()
+    if env_bin:
+        return env_bin
+    app_bin = repo_root / "Cantrip.app/Contents/MacOS/Cantrip"
+    if app_bin.exists():
+        return str(app_bin)
+    cli = shutil.which("cantrip")
+    if cli:
+        return cli
+    return str(app_bin)
+
+
+def load_feature_map(map_path: Path) -> dict[str, Any]:
+    return json.loads(map_path.read_text(encoding="utf-8"))
+
+
+def validate_feature_map(repo_root: Path, map_path: Path) -> list[str]:
+    errors: list[str] = []
+    if not map_path.exists():
+        return [f"Feature map not found at {map_path}"]
+    try:
+        data = load_feature_map(map_path)
+    except Exception as exc:
+        return [f"Could not parse {map_path}: {exc}"]
+
+    if data.get("version") != 1:
+        errors.append(f"Expected version 1 in {map_path}, got {data.get('version')!r}")
+    features = data.get("features")
+    if not isinstance(features, list) or not features:
+        errors.append("`features` must be a non-empty list")
+        return errors
+
+    seen_ids: set[str] = set()
+    platforms_seen: set[str] = set()
+    for idx, feat in enumerate(features):
+        prefix = f"features[{idx}]"
+        if not isinstance(feat, dict):
+            errors.append(f"{prefix}: expected JSON object")
+            continue
+        fid = feat.get("id")
+        if not isinstance(fid, str) or not re.match(r"^[a-z0-9-]+$", fid):
+            errors.append(f"{prefix}: invalid id {fid!r} (use kebab-case)")
+            continue
+        if fid in seen_ids:
+            errors.append(f"{prefix}: duplicate feature id {fid!r}")
+        seen_ids.add(fid)
+
+        platform = feat.get("platform")
+        if platform not in VALID_PLATFORMS:
+            errors.append(f"{fid}: invalid platform {platform!r} (expected one of {sorted(VALID_PLATFORMS)})")
+        else:
+            platforms_seen.add(platform)
+
+        driver = feat.get("driver")
+        if driver not in VALID_DRIVERS:
+            errors.append(f"{fid}: invalid driver {driver!r} (expected one of {sorted(VALID_DRIVERS)})")
+
+        if not isinstance(feat.get("title"), str) or not feat["title"].strip():
+            errors.append(f"{fid}: missing title")
+        if not isinstance(feat.get("navigation"), str) or not feat["navigation"].strip():
+            errors.append(f"{fid}: missing user navigation description")
+
+        owner_paths = feat.get("ownerPaths")
+        if not isinstance(owner_paths, list) or not owner_paths:
+            errors.append(f"{fid}: ownerPaths must be a non-empty list")
+        else:
+            for rel in owner_paths:
+                if not (repo_root / rel).exists():
+                    errors.append(f"{fid}: ownerPath does not exist: {rel}")
+
+        sim_device = feat.get("simDevice")
+        if driver in {"xcuitest", "sim-launch", "maestro"}:
+            if sim_device not in VALID_SIM_DEVICES:
+                errors.append(f"{fid}: driver `{driver}` requires valid simDevice in {sorted(VALID_SIM_DEVICES)}")
+        elif sim_device is not None and sim_device not in VALID_SIM_DEVICES:
+            errors.append(f"{fid}: invalid simDevice {sim_device!r}")
+
+        spec = feat.get("spec")
+        if not isinstance(spec, dict):
+            errors.append(f"{fid}: missing spec object")
+            continue
+        if driver in {"xcuitest", "sim-launch"}:
+            proj_dir = spec.get("projectDir")
+            if not isinstance(proj_dir, str) or not (repo_root / proj_dir).is_dir():
+                errors.append(f"{fid}: spec.projectDir does not exist: {proj_dir!r}")
+            if not spec.get("scheme"):
+                errors.append(f"{fid}: spec.scheme is required")
+        if driver == "sim-launch":
+            for key in ("sdk", "appProduct"):
+                if not spec.get(key):
+                    errors.append(f"{fid}: sim-launch requires spec.{key}")
+        if driver == "shell-test":
+            cmd = spec.get("command")
+            if not isinstance(cmd, list) or not cmd:
+                errors.append(f"{fid}: shell-test requires non-empty spec.command list")
+        if driver == "maestro":
+            flow = spec.get("flow")
+            if not isinstance(flow, str) or not (repo_root / flow).exists():
+                errors.append(f"{fid}: maestro flow does not exist: {flow!r}")
+
+        proof = feat.get("proof")
+        if not isinstance(proof, dict) or not proof.get("assertions"):
+            errors.append(f"{fid}: proof.assertions must be non-empty")
+
+    missing_platforms = VALID_PLATFORMS - platforms_seen
+    if missing_platforms:
+        errors.append(f"Feature map is missing coverage for platform(s): {sorted(missing_platforms)}")
+    return errors
+
+
+def parse_sim_acquire_udid(output: str) -> str | None:
+    """Extracts the leased simulator UDID from `Cantrip sim acquire` stdout."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    for line in reversed(lines):
+        if UDID_RE.fullmatch(line):
+            return line.upper()
+    m = UDID_RE.search(output)
+    return m.group(0).upper() if m else None
+
+
+def encode_watch_qa_payload(raw_qa: dict[str, Any]) -> str:
+    """Builds a base64 CANTRIP_WATCH_QA payload with deterministic synthetic device credentials."""
+    payload = dict(raw_qa)
+    payload.setdefault("deviceID", "6F1C2A4E-0000-4000-8000-000000000099")
+    payload.setdefault("tailnet", "https://127.0.0.1:8765")
+    # Deterministic 32-byte non-zero synthetic scalar for simulator QA only (never used for real auth).
+    payload.setdefault("privateKeyRaw", base64.b64encode(bytes(range(1, 33))).decode("ascii"))
+    encoded = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    return base64.b64encode(encoded).decode("ascii")
+
+
+def inspect_png(path: Path) -> tuple[int, int, int]:
+    """Validates PNG signature & IHDR header, returning (width, height, byte_size)."""
+    data = path.read_bytes()
+    if len(data) < 24 or data[:8] != b"\x89PNG\r\n\x1a\n" or data[12:16] != b"IHDR":
+        raise ValueError(f"{path} is not a valid PNG image ({len(data)} bytes)")
+    width, height = struct.unpack(">II", data[16:24])
+    return width, height, len(data)
+
+
+class SimulatorLease:
+    """Pool-safe lease manager around `Cantrip sim acquire` and `Cantrip sim release`."""
+
+    def __init__(
+        self,
+        cantrip_bin: str,
+        device: str,
+        os_version: str | None = None,
+        dry_run: bool = False,
+        command_runner: Any = None,
+    ) -> None:
+        self.cantrip_bin = cantrip_bin
+        self.device = device
+        self.os_version = os_version
+        self.dry_run = dry_run
+        self.runner = command_runner or subprocess.run
+        self.udid: str | None = None
+        self.commands: list[list[str]] = []
+
+    def acquire_command(self) -> list[str]:
+        cmd = [self.cantrip_bin, "sim", "acquire", "--device", self.device]
+        if self.os_version:
+            cmd.extend(["--os", self.os_version])
+        return cmd
+
+    def release_command(self) -> list[str]:
+        return [self.cantrip_bin, "sim", "release"]
+
+    def __enter__(self) -> str:
+        cmd = self.acquire_command()
+        self.commands.append(cmd)
+        if self.dry_run:
+            self.udid = "00000000-0000-0000-0000-000000000000"
+            return self.udid
+        proc = self.runner(cmd, capture_output=True, text=True)
+        combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+        if proc.returncode != 0:
+            raise RuntimeError(f"Failed to acquire simulator ({self.device}): {combined.strip()}")
+        udid = parse_sim_acquire_udid(combined)
+        if not udid:
+            raise RuntimeError(f"Could not parse UDID from `sim acquire` output: {combined.strip()}")
+        self.udid = udid
+        return udid
+
+    def __exit__(self, _exc_type: Any, _exc: Any, _tb: Any) -> None:
+        cmd = self.release_command()
+        self.commands.append(cmd)
+        if self.dry_run or self.udid is None:
+            return
+        try:
+            self.runner(cmd, capture_output=True, text=True)
+        except Exception:
+            pass
+
+
+def _guard_simctl_cmd(cmd: list[str]) -> None:
+    """Defensive runtime assertion guaranteeing we never invoke simctl create/clone/delete/erase."""
+    if len(cmd) >= 3 and os.path.basename(cmd[0]) == "xcrun" and cmd[1] == "simctl":
+        if cmd[2] in FORBIDDEN_SIMCTL_SUBCOMMANDS:
+            raise RuntimeError(f"Forbidden simctl subcommand `{cmd[2]}`; use Cantrip simulator pool only.")
+
+
+def _ensure_xcodeproj(project_dir: Path, project_name: str, dry_run: bool, commands: list[list[str]], runner: Any) -> None:
+    if (project_dir / project_name).exists():
+        return
+    if not (project_dir / "project.yml").exists():
+        return
+    cmd = ["xcodegen", "generate"]
+    commands.append(cmd)
+    if dry_run:
+        return
+    proc = runner(cmd, cwd=str(project_dir), capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(f"xcodegen generate failed in {project_dir}: {(proc.stdout + proc.stderr).strip()}")
+
+
+def _run_host_smoke(
+    repo_root: Path,
+    feat: dict[str, Any],
+    cantrip_bin: str,
+    dry_run: bool,
+    runner: Any,
+) -> tuple[bool, list[dict[str, Any]], list[list[str]], str | None]:
+    spec = feat["spec"]
+    assertions: list[dict[str, Any]] = []
+    commands: list[list[str]] = []
+
+    status_args = spec.get("statusCommand")
+    if status_args:
+        cmd = [cantrip_bin, *status_args]
+        commands.append(cmd)
+        if not dry_run:
+            proc = runner(cmd, capture_output=True, text=True)
+            if proc.returncode != 0:
+                return False, assertions, commands, f"`{' '.join(cmd)}` failed: {(proc.stdout + proc.stderr).strip()}"
+            try:
+                parsed = json.loads(proc.stdout)
+                ok = bool(parsed.get("build")) and bool(parsed.get("pid"))
+                assertions.append({"check": "status_json", "ok": ok, "build": parsed.get("build"), "pid": parsed.get("pid")})
+                if not ok:
+                    return False, assertions, commands, "status JSON missing build or pid"
+            except Exception as exc:
+                return False, assertions, commands, f"Invalid status JSON: {exc}"
+
+    for probe in spec.get("probes", []):
+        url = probe["url"]
+        expected = set(probe.get("expectStatus", [200]))
+        commands.append(["curl", "-sS", "-o", "/dev/null", "-w", "%{http_code}", url])
+        if dry_run:
+            continue
+        code = 0
+        err_msg = None
+        try:
+            with urllib.request.urlopen(url, timeout=4) as resp:
+                code = resp.status
+        except urllib.error.HTTPError as http_err:
+            code = http_err.code
+        except Exception as exc:
+            err_msg = str(exc)
+        ok = err_msg is None and code in expected
+        assertions.append({"check": probe["name"], "url": url, "status": code, "expected": sorted(expected), "ok": ok})
+        if not ok:
+            return False, assertions, commands, f"Probe {probe['name']} ({url}) got {err_msg or code}, expected {sorted(expected)}"
+
+    return True, assertions, commands, None
+
+
+def _run_shell_test(
+    repo_root: Path,
+    feat: dict[str, Any],
+    dry_run: bool,
+    runner: Any,
+) -> tuple[bool, list[dict[str, Any]], list[list[str]], str | None]:
+    spec = feat["spec"]
+    cmd = list(spec["command"])
+    env = dict(os.environ)
+    for k, v in (spec.get("env") or {}).items():
+        env[str(k)] = str(v)
+    if dry_run:
+        return True, [], [cmd], None
+    proc = runner(cmd, cwd=str(repo_root), env=env, capture_output=True, text=True)
+    ok = proc.returncode == 0
+    tail = "\n".join(((proc.stdout or "") + "\n" + (proc.stderr or "")).strip().splitlines()[-12:])
+    assertions = [{"check": "command", "command": cmd, "returncode": proc.returncode, "ok": ok}]
+    return ok, assertions, [cmd], (None if ok else tail or f"exited with {proc.returncode}")
+
+
+def _run_xcuitest(
+    repo_root: Path,
+    feat: dict[str, Any],
+    cantrip_bin: str,
+    dry_run: bool,
+    runner: Any,
+) -> tuple[bool, str | None, list[dict[str, Any]], list[list[str]], str | None]:
+    spec = feat["spec"]
+    project_dir = repo_root / spec["projectDir"]
+    commands: list[list[str]] = []
+    _ensure_xcodeproj(project_dir, spec["project"], dry_run, commands, runner)
+
+    lease = SimulatorLease(
+        cantrip_bin=cantrip_bin,
+        device=feat["simDevice"],
+        os_version=feat.get("simOS"),
+        dry_run=dry_run,
+        command_runner=runner,
+    )
+    ok = False
+    udid: str | None = None
+    assertions: list[dict[str, Any]] = []
+    err: str | None = None
+    with lease as leased_udid:
+        udid = leased_udid
+        cmd = [
+            "xcodebuild",
+            "test",
+            "-project",
+            spec["project"],
+            "-scheme",
+            spec["scheme"],
+            "-destination",
+            f"id={udid}",
+        ]
+        for target in spec.get("onlyTesting", []):
+            cmd.append(f"-only-testing:{target}")
+        commands.append(cmd)
+        if dry_run:
+            ok = True
+        else:
+            proc = runner(cmd, cwd=str(project_dir), capture_output=True, text=True)
+            ok = proc.returncode == 0
+            output = (proc.stdout or "") + "\n" + (proc.stderr or "")
+            summary_lines = [
+                ln for ln in output.splitlines()
+                if any(tok in ln for tok in ("Executed ", "TEST SUCCEEDED", "TEST FAILED", "error:"))
+            ][-10:]
+            assertions = [{"check": "xcodebuild_test", "scheme": spec["scheme"], "ok": ok, "summary": summary_lines}]
+            err = None if ok else "\n".join(summary_lines) or f"exit {proc.returncode}"
+    all_commands = [lease.acquire_command(), *commands, lease.release_command()]
+    return ok, udid, assertions, all_commands, err
+
+
+def _resolve_bundle_id(spec: dict[str, Any], app_path: Path) -> str:
+    explicit = spec.get("bundleID")
+    if explicit:
+        return str(explicit)
+    info_plist = app_path / "Info.plist"
+    if info_plist.exists():
+        with info_plist.open("rb") as fh:
+            info = plistlib.load(fh)
+        bid = info.get("CFBundleIdentifier")
+        if isinstance(bid, str) and bid:
+            return bid
+    raise RuntimeError(f"Could not determine CFBundleIdentifier from {info_plist}")
+
+
+def _run_sim_launch(
+    repo_root: Path,
+    feat: dict[str, Any],
+    cantrip_bin: str,
+    out_dir: Path,
+    dry_run: bool,
+    runner: Any,
+) -> tuple[bool, str | None, str | None, list[int] | None, list[dict[str, Any]], list[list[str]], str | None]:
+    spec = feat["spec"]
+    proof = feat.get("proof", {})
+    project_dir = repo_root / spec["projectDir"]
+    commands: list[list[str]] = []
+    _ensure_xcodeproj(project_dir, spec["project"], dry_run, commands, runner)
+
+    derived = Path.home() / ".cache/Cantrip/verify-dd" / f"{spec['scheme']}-{spec['sdk']}"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    screenshot_path = out_dir / f"{feat['id']}-{int(time.time())}.png"
+
+    lease = SimulatorLease(
+        cantrip_bin=cantrip_bin,
+        device=feat["simDevice"],
+        os_version=feat.get("simOS"),
+        dry_run=dry_run,
+        command_runner=runner,
+    )
+    ok = False
+    udid: str | None = None
+    shot_out: str | None = None
+    dims_out: list[int] | None = None
+    assertions: list[dict[str, Any]] = []
+    err: str | None = None
+    with lease as leased_udid:
+        udid = leased_udid
+        build_cmd = [
+            "xcodebuild",
+            "-project",
+            spec["project"],
+            "-scheme",
+            spec["scheme"],
+            "-configuration",
+            "Debug",
+            "-sdk",
+            spec["sdk"],
+            "-destination",
+            f"id={udid}",
+            "-derivedDataPath",
+            str(derived),
+            "CODE_SIGNING_ALLOWED=NO",
+            "build",
+        ]
+        commands.append(build_cmd)
+        app_path = derived / "Build/Products" / f"Debug-{spec['sdk']}" / spec["appProduct"]
+        boot_cmd = ["xcrun", "simctl", "bootstatus", udid, "-b"]
+        install_cmd = ["xcrun", "simctl", "install", udid, str(app_path)]
+        bundle_id_placeholder = spec.get("bundleID") or "<CFBundleIdentifier>"
+        terminate_cmd = ["xcrun", "simctl", "terminate", udid, bundle_id_placeholder]
+        launch_cmd = ["xcrun", "simctl", "launch", udid, bundle_id_placeholder, *spec.get("launchArgs", [])]
+        shot_cmd = ["xcrun", "simctl", "io", udid, "screenshot"]
+        if spec.get("display"):
+            shot_cmd.append(f"--display={spec['display']}")
+        shot_cmd.append(str(screenshot_path))
+
+        for sc in (boot_cmd, install_cmd, terminate_cmd, launch_cmd, shot_cmd):
+            _guard_simctl_cmd(sc)
+            commands.append(sc)
+
+        if dry_run:
+            ok = True
+            shot_out = str(screenshot_path)
+        else:
+            proc = runner(build_cmd, cwd=str(project_dir), capture_output=True, text=True)
+            if proc.returncode != 0:
+                tail = "\n".join(((proc.stdout or "") + "\n" + (proc.stderr or "")).splitlines()[-15:])
+                err = f"build failed:\n{tail}"
+            elif not app_path.exists():
+                err = f"Built app not found at {app_path}"
+            else:
+                bundle_id = _resolve_bundle_id(spec, app_path)
+                terminate_cmd = ["xcrun", "simctl", "terminate", udid, bundle_id]
+                launch_cmd = ["xcrun", "simctl", "launch", udid, bundle_id, *spec.get("launchArgs", [])]
+                for step_name, sc in (("boot", boot_cmd), ("install", install_cmd)):
+                    p = runner(sc, capture_output=True, text=True)
+                    if p.returncode != 0:
+                        err = f"{step_name} failed: {(p.stdout + p.stderr).strip()}"
+                        break
+                if err is None:
+                    runner(terminate_cmd, capture_output=True, text=True)
+                    launch_env = dict(os.environ)
+                    for k, v in (spec.get("launchEnv") or {}).items():
+                        launch_env[f"SIMCTL_CHILD_{k}"] = str(v)
+                    if "watchQA" in spec:
+                        launch_env["SIMCTL_CHILD_CANTRIP_WATCH_QA"] = encode_watch_qa_payload(spec["watchQA"])
+                    p_launch = runner(launch_cmd, env=launch_env, capture_output=True, text=True)
+                    if p_launch.returncode != 0:
+                        err = f"launch failed: {(p_launch.stdout + p_launch.stderr).strip()}"
+                if err is None:
+                    settle = float(spec.get("settleSeconds", 2.0))
+                    if settle > 0:
+                        time.sleep(settle)
+                    p_shot = runner(shot_cmd, capture_output=True, text=True)
+                    if p_shot.returncode != 0 or not screenshot_path.exists():
+                        err = f"screenshot failed: {(p_shot.stdout + p_shot.stderr).strip()}"
+                if err is None:
+                    width, height, nbytes = inspect_png(screenshot_path)
+                    min_w = int(proof.get("minWidth", 100))
+                    min_h = int(proof.get("minHeight", 100))
+                    size_ok = width >= min_w and height >= min_h and nbytes >= 1024
+                    assertions = [{
+                        "check": "screenshot_png",
+                        "path": str(screenshot_path),
+                        "width": width,
+                        "height": height,
+                        "bytes": nbytes,
+                        "ok": size_ok,
+                    }]
+                    shot_out = str(screenshot_path)
+                    dims_out = [width, height]
+                    ok = size_ok
+                    if not size_ok:
+                        err = f"Screenshot too small or blank ({width}x{height}, {nbytes} bytes)"
+    all_commands = [lease.acquire_command(), *commands, lease.release_command()]
+    return ok, udid, shot_out, dims_out, assertions, all_commands, err
+
+
+def _run_maestro(
+    repo_root: Path,
+    feat: dict[str, Any],
+    cantrip_bin: str,
+    dry_run: bool,
+    runner: Any,
+) -> tuple[bool, str | None, list[dict[str, Any]], list[list[str]], str | None]:
+    spec = feat["spec"]
+    flow_path = repo_root / spec["flow"]
+    lease = SimulatorLease(
+        cantrip_bin=cantrip_bin,
+        device=feat["simDevice"],
+        os_version=feat.get("simOS"),
+        dry_run=dry_run,
+        command_runner=runner,
+    )
+    ok = False
+    udid: str | None = None
+    assertions: list[dict[str, Any]] = []
+    err: str | None = None
+    cmd: list[str] = []
+    with lease as leased_udid:
+        udid = leased_udid
+        cmd = ["maestro", "--device", udid, "test", str(flow_path)]
+        if dry_run:
+            ok = True
+        else:
+            proc = runner(cmd, cwd=str(repo_root), capture_output=True, text=True)
+            ok = proc.returncode == 0
+            assertions = [{"check": "maestro", "flow": spec["flow"], "ok": ok}]
+            err = None if ok else ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()[-600:]
+    all_commands = [lease.acquire_command(), cmd, lease.release_command()]
+    return ok, udid, assertions, all_commands, err
+
+
+def run_feature(
+    repo_root: Path,
+    map_path: Path,
+    feature_id: str,
+    out_dir: Path,
+    dry_run: bool = False,
+    cantrip_bin: str | None = None,
+    runner: Any = None,
+) -> VerificationReport:
+    data = load_feature_map(map_path)
+    match = next((f for f in data.get("features", []) if f.get("id") == feature_id), None)
+    if match is None:
+        raise KeyError(f"Unknown feature id: {feature_id}")
+
+    t0 = time.monotonic()
+    bin_path = cantrip_bin or default_cantrip_binary(repo_root)
+    cmd_runner = runner or subprocess.run
+    driver = match["driver"]
+
+    udid: str | None = None
+    screenshot: str | None = None
+    screenshot_size: list[int] | None = None
+    assertions: list[dict[str, Any]] = []
+    commands: list[list[str]] = []
+    error: str | None = None
+    ok = False
+
+    try:
+        if driver == "host-smoke":
+            ok, assertions, commands, error = _run_host_smoke(repo_root, match, bin_path, dry_run, cmd_runner)
+        elif driver == "shell-test":
+            ok, assertions, commands, error = _run_shell_test(repo_root, match, dry_run, cmd_runner)
+        elif driver == "xcuitest":
+            ok, udid, assertions, commands, error = _run_xcuitest(repo_root, match, bin_path, dry_run, cmd_runner)
+        elif driver == "sim-launch":
+            ok, udid, screenshot, screenshot_size, assertions, commands, error = _run_sim_launch(
+                repo_root, match, bin_path, out_dir, dry_run, cmd_runner
+            )
+        elif driver == "maestro":
+            ok, udid, assertions, commands, error = _run_maestro(repo_root, match, bin_path, dry_run, cmd_runner)
+        else:
+            error = f"Unsupported driver: {driver}"
+    except Exception as exc:
+        ok = False
+        error = str(exc)
+
+    report = VerificationReport(
+        featureId=feature_id,
+        platform=match["platform"],
+        driver=driver,
+        ok=ok,
+        elapsedSeconds=round(time.monotonic() - t0, 2),
+        udid=udid,
+        screenshot=screenshot,
+        screenshotSize=screenshot_size,
+        assertions=assertions,
+        error=error,
+        dryRunCommands=commands if dry_run else None,
+    )
+    if not dry_run:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / f"{feature_id}-report.json").write_text(
+            json.dumps(asdict(report), indent=2) + "\n", encoding="utf-8"
+        )
+    return report
+
+
+def main(argv: Iterable[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Cantrip Feature Map & Reusable Verification Driver CLI.")
+    parser.add_argument("--root", default=str(default_repo_root()), help="Repository root.")
+    parser.add_argument("--map", dest="map_path", default=None, help="Path to feature-map.json.")
+    sub = parser.add_subparsers(dest="subcommand", required=True)
+
+    p_list = sub.add_parser("list", help="List features from docs/feature-map.json.")
+    p_list.add_argument("--platform", choices=sorted(VALID_PLATFORMS), default=None)
+    p_list.add_argument("--json", action="store_true", dest="json_output")
+
+    p_show = sub.add_parser("show", help="Show navigation path, driver, and proof assertions for one feature.")
+    p_show.add_argument("feature_id")
+    p_show.add_argument("--json", action="store_true", dest="json_output")
+
+    sub.add_parser("validate", help="Validate docs/feature-map.json schema and repo paths.")
+
+    p_run = sub.add_parser("run", help="Run verification for a feature ID via host smoke or leased simulator.")
+    p_run.add_argument("feature_id")
+    p_run.add_argument("--out", default=str(Path.home() / ".cache/Cantrip/verify"), help="Artifact output folder.")
+    p_run.add_argument("--dry-run", action="store_true", help="Print the exact command plan without executing.")
+    p_run.add_argument("--json", action="store_true", dest="json_output")
+
+    args = parser.parse_args(list(argv) if argv is not None else None)
+    repo_root = Path(args.root).resolve()
+    map_path = Path(args.map_path).resolve() if args.map_path else (repo_root / "docs/feature-map.json")
+
+    if args.subcommand == "validate":
+        errors = validate_feature_map(repo_root, map_path)
+        if errors:
+            print(f"Feature map validation FAILED ({len(errors)} issue(s)):")
+            for err in errors:
+                print(f" - {err}")
+            return 1
+        data = load_feature_map(map_path)
+        print(f"Feature map valid: {len(data['features'])} features across {sorted({f['platform'] for f in data['features']})}")
+        return 0
+
+    if args.subcommand == "list":
+        data = load_feature_map(map_path)
+        feats = data["features"]
+        if args.platform:
+            feats = [f for f in feats if f["platform"] == args.platform]
+        if args.json_output:
+            print(json.dumps(feats, indent=2))
+            return 0
+        for f in feats:
+            sim = f" [{f['simDevice']}{' ' + f['simOS'] if f.get('simOS') else ''}]" if f.get("simDevice") else ""
+            print(f"{f['id']:<24} {f['platform']:<9} {f['driver']:<11}{sim}  {f['title']}")
+        return 0
+
+    if args.subcommand == "show":
+        data = load_feature_map(map_path)
+        feat = next((f for f in data["features"] if f["id"] == args.feature_id), None)
+        if feat is None:
+            print(f"Unknown feature: {args.feature_id}", file=sys.stderr)
+            return 2
+        if args.json_output:
+            print(json.dumps(feat, indent=2))
+            return 0
+        print(f"{feat['id']} — {feat['title']} ({feat['platform']} / {feat['driver']})")
+        print(f"Reach it: {feat['navigation']}")
+        print(f"Owners:   {', '.join(feat['ownerPaths'])}")
+        print("Proof:")
+        for item in feat["proof"]["assertions"]:
+            print(f"  - {item}")
+        return 0
+
+    if args.subcommand == "run":
+        try:
+            report = run_feature(
+                repo_root=repo_root,
+                map_path=map_path,
+                feature_id=args.feature_id,
+                out_dir=Path(args.out).expanduser().resolve(),
+                dry_run=args.dry_run,
+            )
+        except KeyError as exc:
+            print(str(exc), file=sys.stderr)
+            return 2
+        if args.json_output:
+            print(json.dumps(asdict(report), indent=2))
+        else:
+            status = "PASS" if report.ok else "FAIL"
+            print(f"[{status}] {report.featureId} ({report.platform}/{report.driver}, {report.elapsedSeconds:.2f}s)")
+            if report.udid:
+                print(f"  Simulator UDID: {report.udid}")
+            if report.screenshot:
+                dims = f" ({report.screenshotSize[0]}x{report.screenshotSize[1]})" if report.screenshotSize else ""
+                print(f"  Screenshot: {report.screenshot}{dims}")
+            if report.dryRunCommands:
+                print("  Planned commands:")
+                for c in report.dryRunCommands:
+                    print(f"    {' '.join(c)}")
+            if report.error:
+                print(f"  Error: {report.error}")
+        return 0 if report.ok else 1
+
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -1076,6 +1076,38 @@ def check_privacy_hook(
 
 
 # ---------------------------------------------------------------------------
+# Rule 7: Feature Map integrity (`docs/feature-map.json`)
+# ---------------------------------------------------------------------------
+
+def check_feature_map(root: Path) -> list[Finding]:
+    map_path = root / "docs/feature-map.json"
+    cli_path = root / "Scripts/cantrip-verify"
+    if not map_path.exists() or not cli_path.exists():
+        return []
+    import importlib.machinery
+    import importlib.util
+
+    loader = importlib.machinery.SourceFileLoader("cantrip_verify_check", str(cli_path))
+    spec = importlib.util.spec_from_loader("cantrip_verify_check", loader)
+    if spec is None:
+        return []
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["cantrip_verify_check"] = mod
+    loader.exec_module(mod)
+    errors = mod.validate_feature_map(root, map_path)
+    return [
+        Finding(
+            "feature-map",
+            "docs/feature-map.json",
+            None,
+            err,
+            "Update `docs/feature-map.json` to keep ownerPaths, schemes, and simulator targets valid."
+        )
+        for err in errors
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Runner / CLI
 # ---------------------------------------------------------------------------
 
@@ -1096,6 +1128,7 @@ def run_all_checks(
     findings.extend(check_siri_intent_names(root))
     findings.extend(check_watch_audio_activation(root))
     findings.extend(check_timers(root))
+    findings.extend(check_feature_map(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()

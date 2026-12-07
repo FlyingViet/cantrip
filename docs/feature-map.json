@@ -1,0 +1,600 @@
+{
+  "version": 1,
+  "description": "Shared user-facing Feature Map for Cantrip (macOS host, iOS/Duo, Familiar, Apple Watch). Used by Scripts/cantrip-verify and validated by make check.",
+  "features": [
+    {
+      "id": "macos-host-health",
+      "platform": "macos",
+      "title": "Cantrip macOS Host Services & Routes",
+      "ownerPaths": [
+        "Sources/Cantrip/RemoteControlServer.swift",
+        "Sources/Cantrip/WatchInternetRoute.swift",
+        "Sources/Cantrip/OpenAIEndpoint.swift"
+      ],
+      "navigation": "Launch Cantrip.app (Option+Space or background engine); verify status in Gear -> Version or CLI `cantrip status --json`.",
+      "driver": "host-smoke",
+      "spec": {
+        "statusCommand": ["status", "--json"],
+        "probes": [
+          {"name": "remote_health", "url": "http://127.0.0.1:8765/health", "expectStatus": [200]},
+          {"name": "llm_api_models", "url": "http://127.0.0.1:11439/v1/models", "expectStatus": [200, 401]},
+          {"name": "watch_voice_route", "url": "http://127.0.0.1:8799/api/v1/voice/duplex/status", "expectStatus": [401]}
+        ]
+      },
+      "proof": {
+        "assertions": [
+          "cantrip status --json returns valid JSON with non-empty build and pid",
+          "Remote :8765/health returns HTTP 200",
+          "Watch voice loopback :8799 enforces P-256 auth (HTTP 401 unsigned)"
+        ]
+      }
+    },
+    {
+      "id": "macos-duplex-voice",
+      "platform": "macos",
+      "title": "Host Full-Duplex Voice Gateway & Dual-Brain Orchestration",
+      "ownerPaths": [
+        "Sources/Cantrip/DuplexVoiceGateway.swift",
+        "Sources/Cantrip/DuplexVoiceBrain.swift",
+        "Sources/Cantrip/WebSocketFrame.swift"
+      ],
+      "navigation": "Start Voice on iPhone, Familiar, or Apple Watch while Studio Speech I/O worker is enabled in Settings -> Voice.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "DuplexVoiceHostXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "DuplexVoiceHostXCTests passes (URL policy, WebSocket relay, barge-in, delegation, hold acks, Watch weather push)"
+        ]
+      }
+    },
+    {
+      "id": "macos-mascot-library",
+      "platform": "macos",
+      "title": "Host Mascot Library, SVG Sanitizer & 6-State Generator",
+      "ownerPaths": [
+        "Sources/Cantrip/MascotLibrary.swift",
+        "Sources/Cantrip/MascotGenerator.swift"
+      ],
+      "navigation": "Open Mascot Customization in Cantrip Home / Gateway / iOS, enter a prompt or import an image, and select Generate.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "MascotLibraryXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "MascotLibraryXCTests passes (SVG security sanitizer, 6-state headless WKWebView PNG rasterization, HTTP & Watch sync)"
+        ]
+      }
+    },
+    {
+      "id": "macos-watch-route",
+      "platform": "macos",
+      "title": "Apple Watch Voice-Only Listener & Tailscale Funnel Scoping",
+      "ownerPaths": [
+        "Sources/Cantrip/WatchInternetRoute.swift",
+        "Sources/Cantrip/RemoteControlServer.swift"
+      ],
+      "navigation": "Settings -> Remote Control -> Apple Watch Internet Route; exposes only P-256 signed voice endpoints on :8799.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "WatchInternetRouteXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "WatchInternetRouteXCTests passes (voice-only listener bound, Tailscale CLI env, non-voice paths return 404)"
+        ]
+      }
+    },
+    {
+      "id": "macos-child-tabs",
+      "platform": "macos",
+      "title": "Child Tab Busy Merge & Pre-Merge Verification Gate",
+      "ownerPaths": [
+        "Sources/Cantrip/ChildTabCoordinator.swift",
+        "Sources/Cantrip/ChildTabs.swift"
+      ],
+      "navigation": "Queue an independent message while a project tab is running -> Cantrip forks a child tab, verifies `make check`, and merges cleanly.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-session-tabs"],
+        "env": {"CANTRIP_TAB_TEST_ONLY": "child-busy-merge"}
+      },
+      "proof": {
+        "assertions": [
+          "Child tab busy-merge and pre-merge check gate tests pass (hold on failing check, no retry spin-loop, auto-merge after fix)"
+        ]
+      }
+    },
+    {
+      "id": "macos-watch-surfaces",
+      "platform": "macos",
+      "title": "Declarative Watch Surfaces & Grounding Verifier",
+      "ownerPaths": [
+        "Sources/Cantrip/WatchSurfaces.swift",
+        "Sources/Cantrip/DuplexVoiceGateway.swift"
+      ],
+      "navigation": "Ask for weather, approvals, or tool cards from Apple Watch -> host pushes grounded WatchSurface payloads over WebSocket and GET /api/v1/voice/surfaces.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-session-tabs"],
+        "env": {"CANTRIP_TAB_TEST_ONLY": "watch-surfaces"}
+      },
+      "proof": {
+        "assertions": [
+          "watch-surfaces SessionTabTests passes (schema, grounding, P-256 scoping, WebSocket push)"
+        ]
+      }
+    },
+    {
+      "id": "macos-gateway-home",
+      "platform": "macos",
+      "title": "Cantrip Gateway Mac Home Window & Shared Client Suite",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/Sources",
+        "Clients/CantripIOS/Sources"
+      ],
+      "navigation": "Open Cantrip Home window (or Cantrip Gateway Mac.app) -> sidebar, chat, tasks, upcoming, spaces, and mascot views.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "-C", "Clients/CantripGatewayMac", "test"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripGatewayMacTests suite passes with 0 failures"
+        ]
+      }
+    },
+    {
+      "id": "ios-duplex-voice",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS Full-Duplex Audio & Interruption Recovery",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/DuplexAudioEngine.swift",
+        "Clients/CantripIOS/Sources/DuplexVoiceController.swift",
+        "Clients/CantripIOS/Shared/DuplexVoiceCore.swift"
+      ],
+      "navigation": "Open Cantrip Agent on iPhone -> tap Voice mic button -> live full-duplex conversation with barge-in and jitter pre-roll.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/DuplexVoiceTests"]
+      },
+      "proof": {
+        "assertions": [
+          "HermesTests/DuplexVoiceTests passes on leased iPhone simulator"
+        ]
+      }
+    },
+    {
+      "id": "ios-mascot",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS Mascot Reactivity & Customization",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripMascot.swift",
+        "Clients/CantripIOS/Sources/CantripHostMascotStore.swift",
+        "Clients/CantripIOS/Shared/CantripMascotCore.swift"
+      ],
+      "navigation": "Open Cantrip Agent -> tap Pip/Luma mascot in sidebar or header -> Customize Mascot sheet.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/CantripMascotTests"]
+      },
+      "proof": {
+        "assertions": [
+          "HermesTests/CantripMascotTests passes on leased iPhone simulator"
+        ]
+      }
+    },
+    {
+      "id": "ios-image-viewer",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS Full-Screen Image Viewer",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripUITestFixtures.swift",
+        "Clients/CantripIOS/Sources/ChatView.swift"
+      ],
+      "navigation": "Open any chat message containing an image attachment -> tap thumbnail to open full-screen zoomable viewer.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestImageViewer"],
+        "settleSeconds": 2.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "App launches into ImageViewer fixture and renders a non-blank screenshot"
+        ]
+      }
+    },
+    {
+      "id": "ios-pairing-ui",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS Pairing Flow (XCUITest)",
+      "ownerPaths": [
+        "Clients/CantripIOS/UITests/CantripPairingUITests.swift",
+        "Clients/CantripIOS/Sources/CantripRemote.swift"
+      ],
+      "navigation": "Launch Cantrip Agent unpaired (or Settings -> Macs -> Pair a Mac) -> enter host address & pairing token.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "HermesUITests",
+        "onlyTesting": ["HermesUITests/CantripPairingUITests"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripPairingUITests passes real-touch UI assertions on leased iPhone simulator"
+        ]
+      }
+    },
+    {
+      "id": "duo-top-bar",
+      "platform": "duo",
+      "title": "Cantrip Agent iPhone Duo Inline Top Bar & Layout Metrics",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/CantripDuoSidebar.swift",
+        "Clients/CantripIOS/Tests/CantripDuoBarTests.swift"
+      ],
+      "navigation": "Open Cantrip Agent on iPhone Duo (folded or unfolded) -> single inline top bar with left drawer toggle, centered title, right actions.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.1",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "onlyTesting": ["HermesTests/CantripDuoBarTests"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripDuoBarTests passes on leased iPhone Duo 27.1 simulator"
+        ]
+      }
+    },
+    {
+      "id": "duo-folded-ui",
+      "platform": "duo",
+      "title": "Cantrip Agent Folded iPhone Duo Navigation (XCUITest)",
+      "ownerPaths": [
+        "Clients/CantripIOS/UITests/CantripDuoFoldedUITests.swift",
+        "Clients/CantripIOS/Sources/ChatView.swift"
+      ],
+      "navigation": "Open Cantrip Agent on folded iPhone Duo -> swipe-right for drawer, switch sections, focus composer.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.1",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "HermesUITests",
+        "onlyTesting": ["HermesUITests/CantripDuoFoldedUITests"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripDuoFoldedUITests passes on leased iPhone Duo 27.1 simulator"
+        ]
+      }
+    },
+    {
+      "id": "familiar-suite",
+      "platform": "familiar",
+      "title": "Familiar iOS Core, Spaces, Voice & Duo Layout Suite",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarRootView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
+        "Clients/CantripFamiliar/Tests/FamiliarTests.swift"
+      ],
+      "navigation": "Open Familiar -> Chat / Today / Spaces via left swipe drawer or Duo sidebar, plus live duplex Voice sheet.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliar",
+        "onlyTesting": ["CantripFamiliarTests"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripFamiliarTests passes with 0 failures on leased iPhone simulator"
+        ]
+      }
+    },
+    {
+      "id": "familiar-duo-layout",
+      "platform": "familiar",
+      "title": "Familiar iPhone Duo 27.2 Single Inline Top Bar & Sidebar",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarDuoLayout.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarRootView.swift"
+      ],
+      "navigation": "Open Familiar on iPhone Duo -> single inline top bar with camera occlusion clearance and swipeable left sidebar.",
+      "driver": "xcuitest",
+      "simDevice": "iPhone Duo",
+      "simOS": "27.2",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliar",
+        "onlyTesting": ["CantripFamiliarTests"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripFamiliarTests passes on leased iPhone Duo 27.2 simulator"
+        ]
+      }
+    },
+    {
+      "id": "familiar-today-ui",
+      "platform": "familiar",
+      "title": "Familiar Today Screen Visual Verification",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarTodayView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarApp.swift"
+      ],
+      "navigation": "Open Familiar -> swipe right from left edge -> tap Today.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliar",
+        "sdk": "iphonesimulator",
+        "appProduct": "Familiar.app",
+        "launchArgs": ["-FamiliarUITestTab", "today"],
+        "settleSeconds": 2.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Familiar launches directly to Today view and captures a non-blank screenshot"
+        ]
+      }
+    },
+    {
+      "id": "familiar-spaces-ui",
+      "platform": "familiar",
+      "title": "Familiar Spaces Screen Visual Verification",
+      "ownerPaths": [
+        "Clients/CantripFamiliar/Sources/FamiliarSpacesView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarApp.swift"
+      ],
+      "navigation": "Open Familiar -> swipe right from left edge -> tap Spaces.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliar",
+        "sdk": "iphonesimulator",
+        "appProduct": "Familiar.app",
+        "launchArgs": ["-FamiliarUITestTab", "spaces"],
+        "settleSeconds": 2.0
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Familiar launches directly to Spaces view and captures a non-blank screenshot"
+        ]
+      }
+    },
+    {
+      "id": "watch-suite",
+      "platform": "watch",
+      "title": "Apple Watch Duplex Audio, TN3135 Renewal, Surfaces & Mascot Tests",
+      "ownerPaths": [
+        "Clients/CantripIOS/Watch/WatchDuplexAudioEngine.swift",
+        "Clients/CantripIOS/Watch/WatchDuplexClient.swift",
+        "Clients/CantripIOS/Watch/WatchVoiceModel.swift",
+        "Clients/CantripIOS/WatchTests/CantripWatchTests.swift"
+      ],
+      "navigation": "Open Cantrip on Apple Watch -> tap full-screen mascot to start Familiar full-duplex voice.",
+      "driver": "xcuitest",
+      "simDevice": "Apple Watch",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "CantripWatch",
+        "onlyTesting": ["CantripWatchTests"]
+      },
+      "proof": {
+        "assertions": [
+          "CantripWatchTests passes with 0 failures on leased Apple Watch simulator"
+        ]
+      }
+    },
+    {
+      "id": "watch-mascot-face",
+      "platform": "watch",
+      "title": "Apple Watch Full-Screen Mascot Companion Face (Idle)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Watch/WatchFaceModeView.swift",
+        "Clients/CantripIOS/Watch/WatchMascotView.swift"
+      ],
+      "navigation": "Open Cantrip on Apple Watch (wrist raised, idle) -> edge-to-edge mascot with corner Settings icon.",
+      "driver": "sim-launch",
+      "simDevice": "Apple Watch",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "CantripWatch",
+        "sdk": "watchsimulator",
+        "appProduct": "CantripWatch.app",
+        "watchQA": {
+          "faceMode": true,
+          "phase": "ready",
+          "duplexReady": true,
+          "workingTabCount": 2,
+          "totalTabCount": 4,
+          "mascotName": "Luma",
+          "activeMascotID": "luma"
+        },
+        "settleSeconds": 2.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 150,
+        "minHeight": 180,
+        "assertions": [
+          "Full-screen mascot fills Watch face cleanly with corner Settings icon and zero clipping"
+        ]
+      }
+    },
+    {
+      "id": "watch-duplex-live",
+      "platform": "watch",
+      "title": "Apple Watch Active Full-Duplex Voice Speaking Screen",
+      "ownerPaths": [
+        "Clients/CantripIOS/Watch/WatchFaceModeView.swift",
+        "Clients/CantripIOS/Watch/WatchDuplexClient.swift"
+      ],
+      "navigation": "Tap mascot on Apple Watch -> active full-duplex voice showing SPEAKING status pill, bottom-left Mute, bottom-right End.",
+      "driver": "sim-launch",
+      "simDevice": "Apple Watch",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "CantripWatch",
+        "sdk": "watchsimulator",
+        "appProduct": "CantripWatch.app",
+        "watchQA": {
+          "faceMode": true,
+          "duplexLive": true,
+          "phase": "speaking",
+          "mascotName": "Luma",
+          "activeMascotID": "luma"
+        },
+        "settleSeconds": 2.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 150,
+        "minHeight": 180,
+        "assertions": [
+          "Active Watch voice shows SPEAKING pill, animated mascot, bottom-left Mute, and bottom-right End buttons cleanly inside corners"
+        ]
+      }
+    },
+    {
+      "id": "watch-weather-surface",
+      "platform": "watch",
+      "title": "Apple Watch Interactive Weather Surface Card",
+      "ownerPaths": [
+        "Clients/CantripIOS/Watch/WatchSurfaceViews.swift",
+        "Clients/CantripIOS/Watch/WatchVoiceModel.swift"
+      ],
+      "navigation": "Ask for the weather during Watch voice -> live weather card slides in over mascot with current temp, high/low, and dismiss back to mascot.",
+      "driver": "sim-launch",
+      "simDevice": "Apple Watch",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "CantripWatch",
+        "sdk": "watchsimulator",
+        "appProduct": "CantripWatch.app",
+        "watchQA": {
+          "faceMode": true,
+          "duplexLive": true,
+          "phase": "speaking",
+          "surfaces": [
+            {
+              "version": 1,
+              "id": "weather-sample",
+              "kind": "weather",
+              "title": "Portland, OR",
+              "priority": 60,
+              "status": "active",
+              "updatedAt": "2026-12-06T22:00:00.000Z",
+              "blocks": [
+                {
+                  "type": "weather",
+                  "weather": {
+                    "place": "Portland, OR",
+                    "unit": "F",
+                    "isDay": true,
+                    "conditionCode": 0,
+                    "currentTemp": 58,
+                    "condition": "Clear",
+                    "symbol": "sun.max.fill",
+                    "high": 61,
+                    "low": 44,
+                    "hourly": [],
+                    "daily": [],
+                    "attribution": "Weather data by Open-Meteo.com"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        "settleSeconds": 2.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 150,
+        "minHeight": 180,
+        "assertions": [
+          "Weather surface card renders Portland, OR temperature and condition cleanly with top-left back button"
+        ]
+      }
+    },
+    {
+      "id": "watch-aod-pendant",
+      "platform": "watch",
+      "title": "Apple Watch Pendant Always-On Display (OLED)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Watch/WatchFaceModeView.swift"
+      ],
+      "navigation": "Lower wrist (or leave Watch off-wrist in Pendant Always-On mode) -> pure #000000 OLED dimmed mascot with live status caption.",
+      "driver": "sim-launch",
+      "simDevice": "Apple Watch",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "CantripWatch",
+        "sdk": "watchsimulator",
+        "appProduct": "CantripWatch.app",
+        "watchQA": {
+          "faceMode": true,
+          "pendantAlwaysOn": true,
+          "luminanceReduced": true,
+          "duplexLive": true,
+          "phase": "listening",
+          "mascotName": "Luma",
+          "activeMascotID": "luma"
+        },
+        "settleSeconds": 2.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 150,
+        "minHeight": 180,
+        "assertions": [
+          "Pendant Always-On Display renders dimmed mascot on pure black OLED with live voice cue"
+        ]
+      }
+    }
+  ]
+}

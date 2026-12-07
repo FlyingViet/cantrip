@@ -1,0 +1,202 @@
+import base64
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import tempfile
+import types
+import unittest
+
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CLI_PATH = REPO_ROOT / "Scripts/cantrip-verify"
+
+
+def _load_cli_module():
+    import sys
+    loader = importlib.machinery.SourceFileLoader("cantrip_verify", str(CLI_PATH))
+    spec = importlib.util.spec_from_loader("cantrip_verify", loader)
+    assert spec is not None
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["cantrip_verify"] = mod
+    loader.exec_module(mod)
+    return mod
+
+
+cv = _load_cli_module()
+
+
+def _make_png(width: int = 390, height: int = 844, pad: int = 2048) -> bytes:
+    header = b"\x89PNG\r\n\x1a\n"
+    ihdr_len = struct.pack(">I", 13)
+    ihdr_data = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    ihdr_crc = struct.pack(">I", 0)
+    return header + ihdr_len + b"IHDR" + ihdr_data + ihdr_crc + (b"\x00" * pad)
+
+
+class CantripVerifyCLITests(unittest.TestCase):
+    def test_real_feature_map_is_valid_and_covers_all_platforms(self) -> None:
+        map_path = REPO_ROOT / "docs/feature-map.json"
+        errors = cv.validate_feature_map(REPO_ROOT, map_path)
+        self.assertEqual(errors, [])
+        data = cv.load_feature_map(map_path)
+        platforms = {f["platform"] for f in data["features"]}
+        self.assertEqual(platforms, {"macos", "ios", "duo", "familiar", "watch"})
+
+    def test_validate_rejects_missing_owner_path_and_bad_sim_device(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "docs").mkdir()
+            (root / "Clients/App").mkdir(parents=True)
+            bad = {
+                "version": 1,
+                "features": [
+                    {
+                        "id": "bad-feat",
+                        "platform": "ios",
+                        "title": "Bad",
+                        "ownerPaths": ["Clients/App/Missing.swift"],
+                        "navigation": "Open app",
+                        "driver": "xcuitest",
+                        "simDevice": "iPhone 17 Pro Max",
+                        "spec": {"projectDir": "Clients/App", "project": "App.xcodeproj", "scheme": "App"},
+                        "proof": {"assertions": ["ok"]},
+                    }
+                ],
+            }
+            p = root / "docs/feature-map.json"
+            p.write_text(json.dumps(bad), encoding="utf-8")
+            errors = cv.validate_feature_map(root, p)
+            self.assertTrue(any("ownerPath does not exist" in e for e in errors), errors)
+            self.assertTrue(any("valid simDevice" in e for e in errors), errors)
+
+    def test_simulator_lease_always_releases_on_exception(self) -> None:
+        calls: list[list[str]] = []
+
+        def fake_runner(cmd, **_kwargs):
+            calls.append(list(cmd))
+            if "acquire" in cmd:
+                return types.SimpleNamespace(returncode=0, stdout="11111111-2222-3333-4444-555555555555\n", stderr="")
+            return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with self.assertRaises(RuntimeError):
+            with cv.SimulatorLease("/bin/cantrip", "iPhone Duo", os_version="27.2", command_runner=fake_runner) as udid:
+                self.assertEqual(udid, "11111111-2222-3333-4444-555555555555")
+                raise RuntimeError("boom inside test")
+
+        self.assertEqual(
+            calls,
+            [
+                ["/bin/cantrip", "sim", "acquire", "--device", "iPhone Duo", "--os", "27.2"],
+                ["/bin/cantrip", "sim", "release"],
+            ],
+        )
+
+    def test_guard_blocks_forbidden_simctl_subcommands(self) -> None:
+        for verb in ("create", "clone", "delete", "erase"):
+            with self.assertRaises(RuntimeError):
+                cv._guard_simctl_cmd(["xcrun", "simctl", verb, "some-udid"])
+        cv._guard_simctl_cmd(["xcrun", "simctl", "bootstatus", "UDID", "-b"])
+        cv._guard_simctl_cmd(["xcrun", "simctl", "io", "UDID", "screenshot", "/tmp/a.png"])
+
+    def test_encode_watch_qa_payload_round_trip(self) -> None:
+        b64 = cv.encode_watch_qa_payload({"faceMode": True, "duplexLive": True, "phase": "speaking"})
+        decoded = json.loads(base64.b64decode(b64).decode("utf-8"))
+        self.assertTrue(decoded["faceMode"])
+        self.assertEqual(decoded["phase"], "speaking")
+        self.assertEqual(len(base64.b64decode(decoded["privateKeyRaw"])), 32)
+
+    def test_sim_launch_driver_leases_captures_and_releases(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            proj_dir = root / "Clients/CantripIOS"
+            proj_dir.mkdir(parents=True)
+            (proj_dir / "Hermes.xcodeproj").mkdir()
+            (proj_dir / "Dummy.swift").write_text("// ok\n", encoding="utf-8")
+            (root / "docs").mkdir()
+            out_dir = root / "out"
+
+            feat_map = {
+                "version": 1,
+                "features": [
+                    {
+                        "id": "watch-smoke",
+                        "platform": "watch",
+                        "title": "Watch Smoke",
+                        "ownerPaths": ["Clients/CantripIOS/Dummy.swift"],
+                        "navigation": "Open Watch app",
+                        "driver": "sim-launch",
+                        "simDevice": "Apple Watch",
+                        "spec": {
+                            "projectDir": "Clients/CantripIOS",
+                            "project": "Hermes.xcodeproj",
+                            "scheme": "CantripWatch",
+                            "sdk": "watchsimulator",
+                            "appProduct": "CantripWatch.app",
+                            "bundleID": "com.example.watch",
+                            "watchQA": {"faceMode": True, "phase": "ready"},
+                            "settleSeconds": 0,
+                        },
+                        "proof": {"screenshot": True, "minWidth": 150, "minHeight": 180, "assertions": ["renders"]},
+                    }
+                ],
+            }
+            map_path = root / "docs/feature-map.json"
+            map_path.write_text(json.dumps(feat_map), encoding="utf-8")
+
+            seen_cmds: list[list[str]] = []
+            seen_watch_qa: list[str] = []
+
+            def fake_runner(cmd, **kwargs):
+                seen_cmds.append(list(cmd))
+                env = kwargs.get("env") or {}
+                if "SIMCTL_CHILD_CANTRIP_WATCH_QA" in env:
+                    seen_watch_qa.append(env["SIMCTL_CHILD_CANTRIP_WATCH_QA"])
+                if len(cmd) >= 3 and cmd[1:3] == ["sim", "acquire"]:
+                    return types.SimpleNamespace(returncode=0, stdout="AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE\n", stderr="")
+                if cmd[0] == "xcodebuild":
+                    dd_idx = cmd.index("-derivedDataPath") + 1
+                    app_path = Path(cmd[dd_idx]) / "Build/Products/Debug-watchsimulator/CantripWatch.app"
+                    app_path.mkdir(parents=True, exist_ok=True)
+                    return types.SimpleNamespace(returncode=0, stdout="BUILD SUCCEEDED", stderr="")
+                if len(cmd) >= 5 and cmd[1:3] == ["simctl", "io"] and cmd[4] == "screenshot":
+                    Path(cmd[-1]).write_bytes(_make_png(208, 251, pad=2048))
+                return types.SimpleNamespace(returncode=0, stdout="", stderr="")
+
+            report = cv.run_feature(
+                repo_root=root,
+                map_path=map_path,
+                feature_id="watch-smoke",
+                out_dir=out_dir,
+                dry_run=False,
+                cantrip_bin="/fake/Cantrip",
+                runner=fake_runner,
+            )
+            self.assertTrue(report.ok, report.error)
+            self.assertEqual(report.udid, "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE")
+            self.assertEqual(report.screenshotSize, [208, 251])
+            self.assertTrue(seen_watch_qa, "WatchQA env should be injected on launch")
+            self.assertEqual(seen_cmds[0], ["/fake/Cantrip", "sim", "acquire", "--device", "Apple Watch"])
+            self.assertEqual(seen_cmds[-1], ["/fake/Cantrip", "sim", "release"])
+            report_file = out_dir / "watch-smoke-report.json"
+            self.assertTrue(report_file.exists())
+            saved = json.loads(report_file.read_text(encoding="utf-8"))
+            self.assertTrue(saved["ok"])
+
+    def test_dry_run_plans_pool_acquire_and_release_without_running(self) -> None:
+        report = cv.run_feature(
+            repo_root=REPO_ROOT,
+            map_path=REPO_ROOT / "docs/feature-map.json",
+            feature_id="watch-mascot-face",
+            out_dir=Path(tempfile.gettempdir()) / "cantrip-verify-dry-run-test",
+            dry_run=True,
+        )
+        self.assertTrue(report.ok)
+        assert report.dryRunCommands is not None
+        self.assertTrue(any("acquire" in c for c in report.dryRunCommands))
+        self.assertTrue(any("release" in c for c in report.dryRunCommands))
+
+
+if __name__ == "__main__":
+    unittest.main()
