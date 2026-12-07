@@ -1,0 +1,462 @@
+import SwiftUI
+import MarkdownUI
+
+/// One transcript message; also used by Cantrip Gateway Mac's Home window. It redraws only when
+/// what it shows changes (`Equatable`, applied with `.equatable()`), not on every poll of the Mac,
+/// so it doesn't observe `remote`; the parts that follow the Mac's live state observe it themselves.
+struct TurnView: View, Equatable {
+    let turn: ChatTurn
+    let remote: CantripRemoteModel
+    var cantripSessionID: String?
+    var remoteMessage: CantripRemoteMessage?
+    var onAction: (ChatAction) -> Void = { _ in }
+    var onApproval: (String) -> Void = { _ in }
+    var onOpenTab: ((String) -> Void)? = nil
+    var onOpenSpace: ((String) -> Void)? = nil
+    /// Cantrip Home: this row's place on a quoted reply's thread line.
+    var threadLine: CantripThreadLine? = nil
+
+    /// Parse inline markdown (bold/italic/code/links) while preserving the
+    /// newlines streamed from the agent; falls back to plain text on a partial
+    /// (mid-stream) markdown token.
+    static func markdown(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(s)
+    }
+
+    /// Dimmer tint for the decline-ish choice.
+    func isCancel(_ command: String) -> Bool {
+        ["/cancel", "/deny", "/no", "/nevermind"].contains(command.lowercased())
+    }
+
+    var body: some View {
+        row.modifier(CantripThreadRail(line: threadLine))
+    }
+
+    @ViewBuilder var row: some View {
+        if let child = remoteMessage?.childResult, let parentID = cantripSessionID {
+            CantripChildTabCard(child: child, parentID: parentID, remote: remote, onOpenTab: onOpenTab)
+        } else if let request = remoteMessage?.museRequest, remoteMessage?.isHandoffResult == true {
+            CantripMuseRequestCard(card: request, remote: remote)
+        } else if let result = remoteMessage?.handoffResult, remoteMessage?.isHandoffResult == true {
+            VStack(alignment: .leading, spacing: 8) {
+                if let message = remoteMessage, message.thread != nil {
+                    CantripThreadHeader(tag: message.thread, messageID: message.id,
+                                        sessionID: cantripSessionID, remote: remote, continues: threadLine == .start)
+                } else if threadLine == .end {
+                    CantripThreadLaneRow()
+                }
+                CantripHandoffResultCard(result: result, onOpenTab: onOpenTab)
+            }
+        } else if turn.role == .freshStart {
+            CantripFreshStartDivider(text: turn.text)
+        } else if turn.role == .user {
+            VStack(alignment: .trailing, spacing: 2) {
+                HStack {
+                    Spacer(minLength: 40)
+                    VStack(alignment: .leading, spacing: 8) {
+                        if !turn.text.isEmpty { PromptTextView(text: turn.text, mentionStyle: .onAccent) }
+                        ChatImageGallery(images: turn.images ?? [], remote: remote)
+                    }
+                        .padding(.horizontal, 14).padding(.vertical, 9)
+                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                        .foregroundStyle(.white)
+                        .modifier(messageMenu(previewCornerRadius: 18))
+                }
+                if let message = remoteMessage, let sessionID = cantripSessionID {
+                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                }
+                if let usage = remoteMessage?.promptUsage {
+                    CantripPromptUsageLine(usage: usage)
+                        .padding(.trailing, 6)
+                }
+                if let privacy = remoteMessage?.privacy, privacy.isVisible {
+                    CantripPrivacyBadgeView(badge: privacy)
+                        .padding(.leading, 40)
+                        .padding(.trailing, 6)
+                }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                if let message = remoteMessage, message.thread != nil {
+                    CantripThreadHeader(lane: turn.executionLane, tag: message.thread, messageID: message.id,
+                                        sessionID: cantripSessionID, remote: remote, continues: threadLine == .start)
+                } else if threadLine == .end {
+                    CantripThreadLaneRow(lane: turn.executionLane)
+                } else if let lane = turn.executionLane {
+                    ExecutionLaneBadge(lane: lane)
+                }
+                if let author = turn.author, !author.isEmpty {
+                    Text(author)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+                let fold = turn.isLocalPrivate == true ? nil
+                    : CantripWorkFold.make(text: turn.text, work: remoteMessage?.work, streaming: turn.streaming)
+                let placed = CantripReplyBlocks.placed(cantripSubagents)
+                if !cantripReasoning.isEmpty {
+                    CantripReasoningSteps(steps: cantripReasoning, streaming: turn.streaming, load: reasoningLoader)
+                } else if turn.executionLane?.usesCantripRemote != true, hasIntermediateSteps {
+                    IntermediateStepsView(
+                        thinking: turn.thinking,
+                        tools: turn.tools,
+                        streaming: turn.streaming,
+                        fullToolOutput: turn.executionLane?.usesCantripRemote == true
+                    )
+                }
+                if !cantripApps.isEmpty {
+                    CantripMCPAppStack(remote: remote, sessionID: cantripSessionID, apps: cantripApps)
+                }
+                if let activities = remoteMessage?.activities,
+                   CantripBrowserPreviewLogic.showsPreview(for: activities, live: turn.streaming) {
+                    CantripBrowserPreviewCard(
+                        remote: remote,
+                        live: turn.streaming,
+                        activityKey: CantripBrowserPreviewLogic.latestActivityKey(in: activities)
+                    )
+                }
+                if let fold {
+                    // Notes written between tool calls fold above the answer.
+                    let split = fold.place(placed)
+                    CantripWorkNotes(fold: fold) {
+                        replyParts(fold.notes, placed: split.notes, size: .small)
+                    }
+                    replyParts(fold.answer, placed: split.answer)
+                } else {
+                    replyParts(turn.text, placed: placed)
+                }
+                let cards = CantripCard.forReply(cards: remoteMessage?.cards ?? turn.cards,
+                                                 weather: remoteMessage?.weatherCard ?? turn.weatherCard,
+                                                 places: remoteMessage?.placeCard ?? turn.placeCard,
+                                                 links: remoteMessage?.linkPreviews ?? turn.linkPreviews)
+                if !cards.isEmpty, turn.isLocalPrivate != true {
+                    CantripCardStack(cards: cards, remote: remote)
+                }
+                if let onOpenSpace, turn.role == .assistant {
+                    let lower = turn.text.lowercased()
+                    if lower.contains("space ready:") || lower.contains("space updated:") {
+                        CantripLiveChatSpaceLaunchCards(
+                            messageText: turn.text,
+                            remote: remote,
+                            onOpenSpace: onOpenSpace
+                        )
+                    }
+                }
+                if let handoffs = remoteMessage?.delegations, !handoffs.isEmpty {
+                    CantripHandoffStack(handoffs: handoffs, onOpenTab: onOpenTab)
+                }
+                if !turn.actions.isEmpty {
+                    HStack(spacing: 8) {
+                        ForEach(turn.actions) { a in
+                            Button { onAction(a) } label: { Text(a.label).font(.callout.weight(.medium)) }
+                                .buttonStyle(.borderedProminent)
+                                .tint(isCancel(a.command) ? Color.secondary : Color.accentColor)
+                        }
+                    }
+                    .padding(.top, 4)
+                }
+                if let approval = turn.approval {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Label(
+                            approval.description ?? "This action needs approval.",
+                            systemImage: "exclamationmark.shield"
+                        )
+                        .font(.caption)
+                        if let command = approval.command, !command.isEmpty {
+                            Text(command)
+                                .font(.caption2.monospaced())
+                                .foregroundStyle(.secondary)
+                                .lineLimit(6)
+                        }
+                        HStack(spacing: 8) {
+                            ForEach(approval.choices, id: \.self) { choice in
+                                Button(approvalTitle(choice)) {
+                                    onApproval(choice)
+                                }
+                                .buttonStyle(.borderedProminent)
+                                .tint(
+                                    choice == "deny"
+                                        ? Color.secondary
+                                        : Color.accentColor
+                                )
+                            }
+                        }
+                    }
+                    .padding(10)
+                    .background(
+                        Color.orange.opacity(0.1),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                }
+                if turn.streaming && turn.text.isEmpty && !showsWork && cantripApps.isEmpty && cantripSubagents.isEmpty {
+                    ThinkingView(size: 22, color: .gray)
+                }
+                if let err = turn.error {
+                    Label(err, systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.red)
+                    if turn.isContinuable == true || turn.isRepeatedError == true, let sessionID = cantripSessionID {
+                        TurnErrorActions(remote: remote, sessionID: sessionID, messageID: remoteMessage?.id,
+                                         continuable: turn.isContinuable == true, repeated: turn.isRepeatedError == true)
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            // Errors only: replies keep native text selection (Look Up, Translate, partial copy).
+            .modifier(messageMenu())
+        }
+    }
+
+    /// Reply text with each finished subagent's card where the reply had got to when it ended.
+    @ViewBuilder
+    func replyParts(_ text: String, placed: [(block: Int, subagents: [CantripRemoteSubagent])],
+                            size: CantripRichText.Size = .body) -> some View {
+        let parts = CantripReplyBlocks.split(text, before: placed.map(\.block))
+        VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(parts.enumerated()), id: \.offset) { index, part in
+                if index > 0 {
+                    CantripSubagentStack(remote: remote, sessionID: cantripSessionID,
+                                         subagents: placed[index - 1].subagents)
+                }
+                if !part.isEmpty {
+                    // Private Local renders Markdown like other tabs but never loads an image.
+                    let local = turn.isLocalPrivate == true
+                    ChatAssistantText(text: part, images: local ? [] : turn.images ?? [], remote: remote,
+                                      size: size, secondary: size == .small, loadsImages: !local)
+                }
+            }
+        }
+    }
+
+    var hasIntermediateSteps: Bool {
+        !(turn.thinking?.isEmpty ?? true) || !turn.tools.isEmpty
+    }
+
+    /// Actions (`onAction`, `onApproval`, `onOpenTab`) aren't compared: callers pass ones that
+    /// only reach long-lived models, so an older copy does the same thing.
+    static func == (lhs: TurnView, rhs: TurnView) -> Bool {
+        lhs.turn == rhs.turn && lhs.remoteMessage == rhs.remoteMessage && lhs.remote === rhs.remote
+            && lhs.cantripSessionID == rhs.cantripSessionID && lhs.threadLine == rhs.threadLine
+    }
+
+    /// Loads the reasoning text of a reply the Mac sent with step titles only.
+    var reasoningLoader: (() async throws -> [CantripRemoteReasoningStep])? {
+        guard let message = remoteMessage, message.reasoningBytes != nil, let sessionID = cantripSessionID else { return nil }
+        let live = turn.streaming
+        let remote = remote
+        return { try await remote.reasoningSteps(sessionID: sessionID, messageID: message.id, live: live) }
+    }
+
+    /// Cantrip replies show reasoning steps; tool calls stay on the Mac.
+    var cantripReasoning: [CantripRemoteReasoningStep] {
+        guard turn.role == .assistant, turn.executionLane?.usesCantripRemote == true else { return [] }
+        return CantripReasoningFormat.steps(for: remoteMessage, thinking: turn.thinking)
+    }
+
+    var showsWork: Bool {
+        turn.executionLane?.usesCantripRemote == true ? !cantripReasoning.isEmpty : !turn.tools.isEmpty
+    }
+
+    var cantripApps: [CantripRemoteMCPAppSummary] {
+        guard turn.role == .assistant else { return [] }
+        return remoteMessage?.apps ?? []
+    }
+
+    /// Finished subagents; running ones are pinned above the composer.
+    var cantripSubagents: [CantripRemoteSubagent] {
+        guard turn.role == .assistant else { return [] }
+        return (remoteMessage?.subagents ?? []).filter { !$0.status.isLive }
+    }
+
+    func approvalTitle(_ choice: String) -> String {
+        switch choice {
+        case "once": "Allow Once"
+        case "session": "Allow Session"
+        case "always": "Always Allow"
+        case "deny": "Deny"
+        default: choice.capitalized
+        }
+    }
+}
+
+/// "N Replies" under a Home prompt whose thread other messages split up. The count comes with
+/// the conversation, so prompts in older pages stay current too.
+struct TurnThreadReplies: View {
+    @ObservedObject var remote: CantripRemoteModel
+    let message: CantripRemoteMessage
+    let sessionID: String
+
+    var body: some View {
+        if let session = remote.selectedSession, session.id == sessionID,
+           let count = session.threadReplies?[message.id], count > 0 {
+            CantripThreadRepliesButton(count: count, promptID: message.id, prompt: message.presentedText,
+                                       sessionID: sessionID, remote: remote)
+                .padding(.trailing, 6)
+        }
+    }
+}
+
+/// Continue, or Start Fresh and Change Model, under a failed Cantrip reply in the open tab.
+struct TurnErrorActions: View {
+    @ObservedObject var remote: CantripRemoteModel
+    let sessionID: String
+    let messageID: String?
+    let continuable: Bool
+    let repeated: Bool
+
+    var body: some View {
+        if let session = remote.selectedSession, session.id == sessionID {
+            if continuable, let messageID {
+                CantripContinueButton(model: remote, session: session, messageID: messageID)
+            }
+            if repeated {
+                CantripRepeatedErrorActions(model: remote, session: session)
+            }
+        }
+    }
+}
+
+/// Keeps all reasoning and tool activity for one response behind one summary.
+struct IntermediateStepsView: View {
+    let thinking: String?
+    let tools: [ToolActivity]
+    let streaming: Bool
+    let fullToolOutput: Bool
+    @State var expanded = false
+
+    var hasThinking: Bool {
+        !(thinking?.isEmpty ?? true)
+    }
+
+    var stepCount: Int {
+        tools.count + (hasThinking ? 1 : 0)
+    }
+
+    var isActive: Bool {
+        streaming || tools.contains { !$0.done }
+    }
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                if let thinking, !thinking.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Label("Reasoning", systemImage: "brain")
+                            .font(.caption.weight(.semibold))
+                        Text(thinking)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        Color(.tertiarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 10)
+                    )
+                }
+                ForEach(tools) { ToolRow(tool: $0, fullOutput: fullToolOutput) }
+            }
+            .padding(.top, 6)
+        } label: {
+            HStack(spacing: 7) {
+                if isActive {
+                    ProgressView()
+                        .controlSize(.mini)
+                } else {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                }
+                Text("Intermediate steps")
+                    .fontWeight(.semibold)
+                Spacer(minLength: 8)
+                Text("\(stepCount) \(stepCount == 1 ? "step" : "steps")")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.caption)
+        }
+    }
+}
+
+/// Collapsible tool/skill activity row — the "see Hermes working" surface.
+struct ToolRow: View {
+    let tool: ToolActivity
+    let fullOutput: Bool
+    @State var expanded = false
+    @Environment(\.cantripStepDetails) var loadStepDetails
+    /// A remote step's input and output, loaded when the row opened (`remoteDetails`).
+    @State var loaded: (ref: CantripRemoteStepRef, arguments: String, output: String?)?
+    @State var loadError: String?
+    @State var loadAttempt = 0
+
+    var details: (arguments: String, output: String?)? {
+        guard let ref = tool.remoteDetails else { return (tool.arguments, tool.output) }
+        guard let loaded, loaded.ref == ref else { return nil }
+        return (loaded.arguments, loaded.output)
+    }
+
+    var loadKey: String? {
+        guard expanded, let ref = tool.remoteDetails, details == nil else { return nil }
+        return "\(ref.stepID):\(ref.bytes):\(loadAttempt)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button { withAnimation { expanded.toggle() } } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: tool.done ? "checkmark.circle.fill" : "circle.dotted")
+                        .foregroundStyle(tool.done ? .green : .secondary)
+                        .symbolEffect(.pulse, isActive: !tool.done)
+                    Text(tool.label).font(.caption.weight(.semibold).monospaced())
+                    Spacer()
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(.plain)
+            if expanded {
+                if let details {
+                    if !details.arguments.isEmpty {
+                        Text(details.arguments).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    }
+                    if let out = details.output, !out.isEmpty {
+                        Text(out).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                            .lineLimit(fullOutput ? nil : 12)
+                    }
+                } else if let loadError {
+                    Text(loadError).font(.caption2).foregroundStyle(.orange)
+                    Button("Retry") { loadAttempt += 1 }.font(.caption2)
+                } else {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.mini)
+                        Text("Loading this step…").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    .accessibilityElement(children: .combine)
+                }
+            }
+        }
+        .padding(10)
+        .background(Color(.tertiarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+        .task(id: loadKey) {
+            guard loadKey != nil, let ref = tool.remoteDetails, let loadStepDetails else { return }
+            loadError = nil
+            do {
+                let step = try await loadStepDetails(ref)
+                loaded = (ref, [step.title, step.input].compactMap { $0 }.joined(separator: "\n"),
+                          step.output ?? (step.state == "running" ? nil : step.state.capitalized))
+            } catch is CancellationError {
+                return
+            } catch {
+                loadError = "Couldn't load this step. \(error.localizedDescription)"
+            }
+        }
+    }
+}
+
+/// Where the last dictation went in the composer, so cleanup can be swapped
+/// in (or undone) and your edits before sending can be learned.
+struct DictationInsertion: Equatable {
+    let id: UUID
+    let prefix: String
+    var inserted: String
+    var beforeCleanup: String?
+    var undone = false
+}

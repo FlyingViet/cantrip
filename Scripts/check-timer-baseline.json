@@ -106,8 +106,8 @@
       "taskSleep": 1
     },
     "Clients/CantripIOS/Sources/CantripRemote.swift": {
-      "asyncAfter": 2,
-      "taskSleep": 4
+      "asyncAfter": 0,
+      "taskSleep": 1
     },
     "Clients/CantripIOS/Sources/CantripSavedCopy.swift": {
       "asyncAfter": 1,
@@ -133,13 +133,21 @@
       "asyncAfter": 0,
       "taskSleep": 8
     },
+    "Clients/CantripIOS/Sources/Chat/ChatView+ComposerAndNavigation.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 6
+    },
+    "Clients/CantripIOS/Sources/Chat/ChatViewModel.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 3
+    },
     "Clients/CantripIOS/Sources/ChatTranscriptScrollView.swift": {
       "asyncAfter": 0,
       "taskSleep": 4
     },
     "Clients/CantripIOS/Sources/ChatView.swift": {
       "asyncAfter": 0,
-      "taskSleep": 10
+      "taskSleep": 1
     },
     "Clients/CantripIOS/Sources/CopilotUsageView.swift": {
       "asyncAfter": 0,
@@ -160,6 +168,18 @@
     "Clients/CantripIOS/Sources/GitHubBuildsView.swift": {
       "asyncAfter": 0,
       "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Actions.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 1
+    },
+    "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Sync.swift": {
+      "asyncAfter": 0,
+      "taskSleep": 2
+    },
+    "Clients/CantripIOS/Sources/Remote/CantripRemoteTransport.swift": {
+      "asyncAfter": 2,
+      "taskSleep": 0
     },
     "Clients/CantripIOS/Sources/Settings/SettingsManifestViews.swift": {
       "asyncAfter": 0,

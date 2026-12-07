@@ -1,0 +1,1163 @@
+import SwiftUI
+import MarkdownUI
+
+extension ChatView {
+    var inputBar: some View {
+        VStack(spacing: 8) {
+            // Home keeps background work behind its top-left Background button.
+            if vm.activeLane == .cantrip, !activeBackgroundTasks.isEmpty {
+                CantripBackgroundTaskButton(subagents: activeBackgroundTasks) {
+                    composerFocused = false
+                    showBackgroundTasks = true
+                }
+            }
+            if vm.activeLane.usesCantripRemote,
+               let session = remote.selectedSession,
+               session.id == remote.selectedSessionID,
+               session.queuedCount > 0 {
+                queueButton(session)
+            }
+            if paused {
+                pausedBar
+            } else {
+                if !suggestions.isEmpty { suggestionList }
+                voiceStatus
+                if vm.activeLane.usesCantripRemote, let sessionID = remote.selectedSessionID {
+                    ImageAttachmentPreviews(
+                        attachments: imageDraft(for: sessionID),
+                        remote: remote,
+                        disabled: imagePickerDisabled,
+                        isImporting: importingImages
+                    )
+                    if let video = videoDraft(for: sessionID).wrappedValue {
+                        VideoAttachmentPreview(video: video, disabled: imagePickerDisabled || importingImages) {
+                            videoDraft(for: sessionID).wrappedValue = nil
+                        }
+                    }
+                    FileAttachmentPreviews(files: fileDraft(for: sessionID),
+                                           disabled: imagePickerDisabled || importingImages)
+                    CantripMentionChips(mentions: mentionDrafts[remoteDraftKey(sessionID)] ?? [],
+                                        disabled: vm.sending || submittingRemote, onRemove: removeMention)
+                    if importingImages {
+                        Button("Cancel attachment preparation") { imageImportID = nil }
+                            .frame(minHeight: 44)
+                    }
+                    if let progress = remote.videoUploadProgress {
+                        VStack(alignment: .leading) {
+                            ProgressView(value: progress.fraction)
+                            Text(progress.label).font(.caption).foregroundStyle(.secondary)
+                            Button("Cancel upload") { remote.cancelVideoUpload() }
+                                .frame(minHeight: 44)
+                        }
+                        .accessibilityElement(children: .contain)
+                    }
+                }
+                // The Duo sidebar's Skills section filters instead of a pop-up over the chat.
+                if !showsDuoSidebar, let presentation = backendSlashPresentation {
+                    BackendSlashSuggestionList(
+                        presentation: presentation,
+                        highlighted: backendSlashHighlightIndex,
+                        maxHeight: max(120, chatAvailableHeight * 0.4),
+                        canOpenModelSettings: canOpenModelSettingsFromSlash,
+                        maxVisibleRows: 2.5,
+                        onChoose: { chooseBackendCommand($0, via: .activate) }
+                    )
+                }
+                // "@" suggestions sit above the composer in every layout, Duo's sidebar one included.
+                if let popup = mentionPopup {
+                    CantripMentionSuggestionList(
+                        popup: popup,
+                        sessions: Dictionary(remote.sessions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first }),
+                        highlighted: CantripMentionHighlight.index(mentionHighlight, popup: popup),
+                        maxHeight: max(120, chatAvailableHeight * 0.4),
+                        onPick: pickMention
+                    )
+                }
+                messageComposer
+            }
+        }
+        .padding(.horizontal).padding(.vertical, 8)
+        .background(.bar)
+        .onChange(of: input) { _, text in
+            // Text the app put in (a draft, dictation, a command) puts the caret at its end, as
+            // without a selection binding; typing keeps the field's own caret.
+            if text != fieldText {
+                fieldText = text
+                composerSelection = TextSelection(insertionPoint: text.endIndex)
+            }
+            refreshMentions()
+        }
+        .onChange(of: composerSelection) { _, _ in refreshMentions() }
+        .onChange(of: BackendSlashCommands.slashToken(input) != nil) { _, entered in
+            if entered { remote.refreshSlashCommandsIfNeeded() }
+        }
+        .onChange(of: input) { _, text in
+            if text != backendSlashDismissedText { backendSlashDismissedText = nil }
+        }
+        .onChange(of: composerFocused) { _, focused in
+            // Prefetch while the keyboard comes up, so "/" usually shows a cached list at once.
+            if focused, vm.activeLane.usesCantripRemote { remote.refreshSlashCommandsIfNeeded() }
+        }
+        .onChange(of: remote.slashCommandContext) { _, _ in
+            // Another tab, folder or backend while the list is open.
+            if backendSlashToken != nil { remote.refreshSlashCommandsIfNeeded() }
+        }
+        #if DEBUG
+        .task {
+            guard CantripUITestFixtures.settingsTarget != nil || CantripUITestFixtures.opensModelSettings else { return }
+            for _ in 0..<200 where !(destinationReady && remote.isConnected) {
+                try? await Task.sleep(for: .milliseconds(100))
+            }
+            try? await Task.sleep(for: .seconds(1))
+            if CantripUITestFixtures.settingsTarget != nil {
+                showSettings = true
+            } else if let session = remote.selectedSession {
+                remote.modelSettingsSession = session
+            }
+        }
+        .task {
+            if CantripUITestFixtures.composerText == nil, let name = CantripUITestFixtures.slashCommandToChoose {
+                // The Duo sidebar's Skills rows: choose from the chat's command list.
+                for _ in 0..<200 {
+                    if destinationReady, let context = remote.slashCommandContext,
+                       let response = slashCommands.response(for: context.key),
+                       let index = response.commands.firstIndex(where: { $0.name == name }) {
+                        try? await Task.sleep(for: .seconds(2))
+                        chooseBackendCommand(BackendCommandMatch(command: response.commands[index], score: 1, index: index),
+                                             via: .activate)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+                return
+            }
+            if let text = await CantripUITestFixtures.composerTextWhenReady({ destinationReady && composerAcceptsText }) {
+                input = text
+                composerFocused = true
+                guard let name = CantripUITestFixtures.slashCommandToChoose else { return }
+                for _ in 0..<150 {
+                    if let match = backendSlashPresentation?.matches.first(where: { $0.command.name == name }) {
+                        try? await Task.sleep(for: .seconds(1))
+                        chooseBackendCommand(match, via: .activate)
+                        return
+                    }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
+        }
+        #endif
+    }
+
+    var isPad: Bool {
+        #if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad
+        #else
+        false
+        #endif
+    }
+
+    var effectiveTraits: ChatDisplayTraits {
+        CantripDuoLayoutMetrics.effectiveTraits(
+            displayTraits: displayTraits,
+            hingeStatus: hingeStatus,
+            windowSize: containerSize,
+            isPad: isPad
+        )
+    }
+
+    var isDuoDevice: Bool {
+        CantripDuoLayoutMetrics.isDuoDevice(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    var usesDuoTopBar: Bool {
+        CantripDuoLayoutMetrics.usesTopHorizontalBar(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    var hidesSystemSideColumn: Bool {
+        CantripDuoLayoutMetrics.hidesSystemSideColumn(
+            traits: effectiveTraits,
+            hingeStatus: hingeStatus,
+            isPad: isPad
+        )
+    }
+
+    /// A tab on the iPhone Duo, folded or not: no way back to Home. The left-edge swipe and the Tabs
+    /// button (folded; unfolded, the sidebar toggle) bring out the tab picker, with Home pinned first.
+    var usesDuoTabPicker: Bool {
+        vm.activeLane == .cantrip && isDuoDevice
+    }
+
+    /// True while an interactive Space is open in Home so it gets full screen width (matching Familiar).
+    var isSpaceFullWidth: Bool {
+        vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen
+    }
+
+    /// iPhone Duo unfolded, in Cantrip, with its sidebar open: Gateway Mac's sidebar beside the chat.
+    /// Automatically hidden while an interactive Space is open so the Space uses the full Duo canvas.
+    var showsDuoSidebar: Bool {
+        effectiveTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote && !isSpaceFullWidth
+    }
+
+    /// Whichever open state applies: over the chat (narrow) or beside it (saved).
+    var isDuoSidebarOpen: Bool {
+        get { duoSidebarOverlays ? duoOverlaySidebarOpen : duoSidebarOpen }
+        nonmutating set {
+            if duoSidebarOverlays { duoOverlaySidebarOpen = newValue } else { duoSidebarOpen = newValue }
+        }
+    }
+
+    /// Legacy unfolded upright right app rail (superseded on Duo by `usesDuoTopBar`).
+    var showsDuoAppRail: Bool {
+        !usesDuoTopBar && effectiveTraits.usesAppRail && vm.activeLane.usesCantripRemote
+    }
+
+    var duoTopBarStatusColor: Color {
+        if remote.selectedSession?.isStreaming == true {
+            return Color(red: 0.96, green: 0.76, blue: 0.42)
+        }
+        switch remote.connectionState {
+        case .connected: return .green
+        case .reconnecting: return .orange
+        case .disconnected: return .gray
+        }
+    }
+
+    var buildsPageURL: URL? {
+        remote.homeBuilds?.pageURL.flatMap(URL.init(string:)).flatMap { $0.scheme == "https" ? $0 : nil }
+    }
+
+    func toggleDuoNavigation() {
+        composerFocused = false
+        if effectiveTraits.isUnfoldedDuo {
+            withAnimation(.snappy) { isDuoSidebarOpen.toggle() }
+        } else {
+            showRemoteTabs.toggle()
+        }
+    }
+
+    /// Single-row inline Duo top bar (matching Familiar): menu/sidebar button + status dot + left-aligned
+    /// time & battery + compact context title + right action capsule clear of the top-right camera.
+    func duoInlineTopBar(barWidth: CGFloat) -> some View {
+        let busy = vm.sending || importingImages || submittingRemote
+        let working = CantripHomeTabCounts.working(in: remote.sessions)
+        let needingInput = CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount
+        let navOpen = effectiveTraits.isUnfoldedDuo ? isDuoSidebarOpen : showRemoteTabs
+        let showsWideAux = barWidth >= 560
+
+        return CantripDuoTopBar(
+            isUnfolded: effectiveTraits.isUnfoldedDuo,
+            isSidebarOpen: navOpen,
+            workingCount: working,
+            inputCount: needingInput,
+            statusColor: duoTopBarStatusColor,
+            showsInlineClockAndBattery: hidesSystemSideColumn,
+            isNavigationEnabled: effectiveTraits.isUnfoldedDuo ? vm.activeLane.usesCantripRemote : remoteTabsEnabled,
+            onToggleNavigation: toggleDuoNavigation
+        ) {
+            duoTopBarTitle(barWidth: barWidth)
+        } auxiliary: {
+            if showsWideAux,
+               vm.activeLane.usesCantripRemote,
+               vm.activeLane == .cantrip || homeSection == .chat,
+               let session = remote.selectedSession,
+               session.isStreaming || session.queuedCount > 0 || vm.remoteDeliveryMode != .auto {
+                CantripDeliveryPicker(deliveryMode: $vm.remoteDeliveryMode, compact: true)
+                    .disabled(remote.isMutating || busy)
+            }
+        } capsuleActions: {
+            duoTopBarSectionAction(busy: busy)
+
+            if vm.activeLane.usesCantripRemote {
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    composerFocused = false
+                    #if os(iOS)
+                    CantripViewMacPresenter.present(remote: remote)
+                    #else
+                    remote.showingMacAccess = true
+                    #endif
+                } label: {
+                    Image(systemName: "display")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(remote.isConfigured ? .white : .white.opacity(0.35))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!remote.isConfigured)
+                .accessibilityLabel("View Mac")
+                .accessibilityIdentifier("chat.viewMac")
+            }
+
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                composerFocused = false
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityLabel("Settings")
+            .accessibilityIdentifier("chat.settings")
+
+            chatMenuButton(compactInDuoTopBar: true)
+        }
+    }
+
+    @ViewBuilder
+    func duoTopBarTitle(barWidth: CGFloat) -> some View {
+        if vm.activeLane == .home && homeSection == .chat {
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                composerFocused = false
+                showMascotCustomization = true
+            } label: {
+                HStack(spacing: 6) {
+                    CantripMascotView(mood: homeMascotMood, outfit: mascotOutfit, size: 26)
+                    if barWidth >= 340 {
+                        Text(CantripMascotName.display(mascotName))
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                    if barWidth >= 560 {
+                        Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                .padding(.leading, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(CantripMascotName.display(mascotName))
+            .accessibilityHint("Customizes the mascot")
+            .accessibilityIdentifier("chat.header.title")
+        } else if vm.activeLane == .cantrip {
+            let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState)
+            HStack(spacing: 5) {
+                if remote.selectedSession?.isLocalPrivate == true {
+                    Image(systemName: "lock.shield.fill")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if remote.selectedSession?.isLocked == true {
+                    Image(systemName: "lock.fill")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                }
+                Text(remote.selectedSession?.title ?? "Tab")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
+                if barWidth >= 520 {
+                    Text(state.text)
+                        .font(.caption)
+                        .foregroundStyle(state.isActive ? CantripHomeBackgroundStyle.activeTint : .secondary)
+                        .lineLimit(1)
+                } else if remote.selectedSession?.isStreaming == true {
+                    ProgressView()
+                        .controlSize(.mini)
+                        .tint(CantripHomeBackgroundStyle.activeTint)
+                }
+            }
+            .padding(.leading, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("chat.header.title")
+        } else if vm.activeLane == .home {
+            HStack(spacing: 6) {
+                Text(homeSection.title)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                if barWidth >= 560 {
+                    Text(remote.isConnected ? remote.endpointHost : remote.connectionLabel)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+            .padding(.leading, 4)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isHeader)
+            .accessibilityIdentifier("chat.header.title")
+        } else {
+            Text(vm.tabTitle)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+                .padding(.leading, 4)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("chat.header.title")
+        }
+    }
+
+    @ViewBuilder
+    func duoTopBarSectionAction(busy: Bool) -> some View {
+        if vm.activeLane == .home {
+            switch homeSection {
+            case .chat:
+                EmptyView()
+            case .tasks:
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    openHomeChat(prefill: "Create a task to ")
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel("Create task in Chat")
+                .accessibilityIdentifier("home.tasks.new")
+            case .spaces:
+                let canCreate = remote.selectedSession?.isCantripHome == true && remote.homeSpacesSupported
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    composerFocused = false
+                    showNewSpaceSheet = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(canCreate ? .white : .white.opacity(0.35))
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canCreate || busy)
+                .accessibilityLabel("New Space")
+                .accessibilityIdentifier("home.spaces.new")
+            case .artifacts:
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    openHomeChat(prefill: "Create a ")
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 32, height: 32)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .disabled(busy)
+                .accessibilityLabel("Create artifact in Chat")
+                .accessibilityIdentifier("home.artifacts.new")
+            #if os(iOS)
+            case .builds:
+                if let page = buildsPageURL {
+                    Button {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        openURL(page)
+                    } label: {
+                        Image(systemName: "safari")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Open install page in Safari")
+                    .accessibilityIdentifier("home.builds.openPage")
+                }
+            #endif
+            }
+        }
+    }
+
+    /// The unfolded iPhone Duo's rail when the app draws it: the same items, in the same order, as
+    /// the system's vertical bar holds on its side.
+    @ViewBuilder var duoAppRail: some View {
+        if showsDuoAppRail {
+            // Beside a header in the status band the rail's edge starts below it: one bar across the top.
+            CantripDuoAppRail(dividerTop: headerInStatusBand ? windowTopInset : 0, items: duoBarItems)
+        }
+    }
+
+    /// The iPhone Duo's one navigation bar, in the system's vertical bar or the app-drawn rail, always
+    /// open with only actions: the sidebar toggle (unfolded) or Tabs (folded), Settings, View Mac and the
+    /// menu.
+    var duoBarItems: CantripDuoBarItems {
+        let busy = vm.sending || importingImages || submittingRemote
+        let leading: AnyView? = effectiveTraits.isUnfoldedDuo ? duoSidebarToggle
+            : vm.activeLane.usesCantripRemote ? AnyView(remoteTabsButton()) : nil
+        return CantripDuoBarItems(
+            leading: leading,
+            settings: AnyView(ChatSettingsButton { showSettings = true }.disabled(busy)),
+            mac: viewMacButton,
+            menu: AnyView(chatMenu)
+        )
+    }
+
+    var duoBarLayout: CantripDuoBarLayout {
+        CantripDuoBarLayout(
+            toolbar: ChatToolbarLayout(traits: effectiveTraits),
+            hasLeading: effectiveTraits.isUnfoldedDuo ? duoSidebarToggle != nil : vm.activeLane.usesCantripRemote,
+            hasMac: viewMacButton != nil
+        )
+    }
+
+    /// Opens the tab drawer, which also holds background jobs (the Pip title is already the lane menu).
+    func remoteTabsButton() -> some View {
+        CantripHomeTabsButton(
+            workingCount: CantripHomeTabCounts.working(in: remote.sessions),
+            inputCount: CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount,
+            isEnabled: remoteTabsEnabled
+        ) {
+            composerFocused = false
+            // A toggle: the system's vertical bar stays above the open drawer.
+            showRemoteTabs.toggle()
+        }
+    }
+
+    /// View Mac in the header (Home and tabs), wherever the header's actions are.
+    var viewMacButton: AnyView? {
+        guard vm.activeLane.usesCantripRemote else { return nil }
+        return AnyView(CantripViewMacButton {
+            composerFocused = false
+            #if os(iOS)
+            CantripViewMacPresenter.present(remote: remote)
+            #else
+            remote.showingMacAccess = true
+            #endif
+        }
+        .disabled(!remote.isConfigured))
+    }
+
+    /// The rail's first item on an unfolded iPhone Duo: opens and closes the sidebar.
+    var duoSidebarToggle: AnyView? {
+        guard vm.activeLane.usesCantripRemote else { return nil }
+        return AnyView(CantripDuoSidebarToggle(
+            isOpen: isDuoSidebarOpen,
+            workingCount: CantripHomeTabCounts.working(in: remote.sessions),
+            inputCount: CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount
+        ) {
+            // The bar stays open: the sidebar changes this screen, so the toggle is wanted again.
+            composerFocused = false
+            withAnimation(.snappy) { isDuoSidebarOpen.toggle() }
+        })
+    }
+
+    var duoSidebar: some View {
+        leftMenu(.beside, isModal: duoSidebarOverlays, dismiss: closeOverlaySidebar)
+    }
+
+    /// The app's one left menu: beside (or over) the chat on the unfolded iPhone Duo, else the tab
+    /// drawer's panel or iPad's sidebar column. Picking a section or tab puts it away when it covers
+    /// the chat; the drawer also steps aside for anything else it opens.
+    func leftMenu(_ placement: CantripLeftMenuPlacement, isModal: Bool,
+                          dismiss: @escaping () -> Void) -> some View {
+        let afterPick: () -> Void = placement == .beside || isModal ? dismiss : {}
+        let beforeOpening: () -> Void = placement == .drawer && isModal ? dismiss : {}
+        return CantripDuoSidebar(
+            model: remote,
+            slashCommands: slashCommands,
+            isHomeShown: vm.activeLane == .home,
+            homeSection: homeSection,
+            showsSkills: vm.activeLane == .cantrip || homeSection == .chat,
+            slashToken: backendSlashToken,
+            highlighted: backendSlashHighlightIndex,
+            canOpenModelSettings: canOpenModelSettingsFromSlash,
+            backgroundStatus: duoSidebarBackground,
+            isListening: voice.isListening,
+            isSpeaking: voice.isSpeaking,
+            onSelectSection: { section in
+                afterPick()
+                homeSection = section
+                if vm.activeLane != .home { returnHome() }
+            },
+            onSelectTab: { id in
+                afterPick()
+                // The drawer is still on screen: keep the picture of Home taken as it opened.
+                openTab(id, picturesHome: false)
+            },
+            onCreateTab: {
+                beforeOpening()
+                createRemoteSession()
+            },
+            onRename: { session in
+                beforeOpening()
+                renamingRemoteSession = session
+            },
+            onClose: closeRemoteSession,
+            onOpenBackground: {
+                beforeOpening()
+                composerFocused = false
+                showHomeBackground = true
+            },
+            onCustomizeMascot: {
+                beforeOpening()
+                composerFocused = false
+                showMascotCustomization = true
+            },
+            onChoose: { match in
+                beforeOpening()
+                chooseBackendCommand(match, via: .activate)
+            },
+            placement: placement,
+            isModal: isModal,
+            // On an iPhone Duo its top bar holds Settings; elsewhere the menu's footer is the way there.
+            onOpenSettings: (effectiveTraits.hasDuoBar || usesDuoTopBar) ? nil : {
+                beforeOpening()
+                composerFocused = false
+                showSettings = true
+            }
+        )
+        .disabled(vm.sending || importingImages || submittingRemote)
+    }
+
+    /// Over the chat, the sidebar steps aside once something is picked, like the tab drawer.
+    func closeOverlaySidebar() {
+        if duoSidebarOverlays { withAnimation(.snappy) { duoOverlaySidebarOpen = false } }
+    }
+
+    /// Home's runs and the Mac's build queue; in a project tab, from Home's listed summary (like the drawer).
+    var duoSidebarBackground: CantripDuoSidebarBackground? {
+        guard vm.activeLane.usesCantripRemote else { return nil }
+        let home = remote.currentHomeSummary
+        let onHome = remote.selectedSession?.isCantripHome == true
+        let summary = CantripBackgroundJobsSummary(
+            runs: onHome ? homeBackgroundCount : home?.backgroundActiveCount ?? 0,
+            inputs: onHome ? homeBackgroundInputCount : home?.backgroundInputCount ?? 0,
+            home: home,
+            tabs: remote.sessions
+        )
+        guard home?.supportsBackgroundRuns == true || summary.isActive else { return nil }
+        return .init(summary)
+    }
+
+    /// The typed "/" token while a Cantrip tab's or Home's backend suggestions can show.
+    var backendSlashToken: String? {
+        guard vm.activeLane.usesCantripRemote, !paused, composerFocused, composerAcceptsText,
+              backendSlashDismissedText != input,
+              // A reply to the agent's question is never a command.
+              !(vm.remoteDeliveryMode == .auto && remote.chatInputRequest != nil),
+              remote.slashCommandContext != nil else { return nil }
+        return BackendSlashCommands.slashToken(input)
+    }
+
+    var backendSlashPresentation: BackendSlashPresentation? {
+        guard let context = remote.slashCommandContext else { return nil }
+        return BackendSlashCommands.presentation(
+            token: backendSlashToken,
+            response: slashCommands.response(for: context.key),
+            isLoading: slashCommands.isLoading(context.key)
+        )
+    }
+
+    var canOpenModelSettingsFromSlash: Bool {
+        remote.selectedSession?.supportsModelSettings == true
+    }
+
+    /// The arrow-key row for this text, else the default: a strong, runnable first match. The list
+    /// shows it only with compact rows and a hardware keyboard.
+    var backendSlashHighlightIndex: Int? {
+        guard let token = backendSlashToken, let presentation = backendSlashPresentation else { return nil }
+        if let highlight = backendSlashHighlight, highlight.text == input { return highlight.index }
+        return BackendSlashCommands.defaultHighlight(token: token, matches: presentation.matches)
+    }
+
+    /// Hardware-keyboard keys while compact rows show (`BackendSlashKeyPresses` checks the style).
+    func handleBackendSlashKey(_ key: BackendSlashKey) -> Bool {
+        guard let presentation = backendSlashPresentation else { return false }
+        switch BackendSlashCommands.handle(key, matches: presentation.matches, highlighted: backendSlashHighlightIndex) {
+        case .ignore:
+            return false
+        case .highlight(let index):
+            backendSlashHighlight = (input, index)
+        case .choose(let match, let trigger):
+            chooseBackendCommand(match, via: trigger)
+        case .dismiss:
+            backendSlashDismissedText = input
+        }
+        return true
+    }
+
+    /// A chosen suggestion: model settings open, a command without arguments sends now (tap or
+    /// Return), and anything else (or Tab) is inserted with the keyboard still up for its argument.
+    func chooseBackendCommand(_ match: BackendCommandMatch, via trigger: BackendCommandTrigger) {
+        guard let choice = BackendSlashCommands.choose(
+            match.command, via: trigger, canOpenModelSettings: canOpenModelSettingsFromSlash
+        ) else { return }
+        input = choice.text
+        backendSlashHighlight = nil
+        if choice.opensModelSettings {
+            composerFocused = false
+            remote.modelSettingsSession = remote.selectedSession
+        } else if choice.sendsImmediately {
+            sendText()
+        } else {
+            composerFocused = true
+        }
+    }
+
+    // MARK: Tab mentions
+
+    /// "@" suggestions for the composer's caret, while the open tab (or Home) takes mentions.
+    var mentionPopup: CantripTabMentions.Popup? {
+        guard vm.activeLane.usesCantripRemote, !paused, composerFocused, composerAcceptsText,
+              backendSlashToken == nil,
+              // A reply to the agent's question goes to the question, not to the model.
+              !(vm.remoteDeliveryMode == .auto && remote.chatInputRequest != nil),
+              let session = remote.selectedSession, session.id == remote.selectedSessionID,
+              CantripTabMentions.supportsMentions(session),
+              let caret = CantripMentionCaret.position(in: input, selection: composerSelection) else { return nil }
+        let candidates = CantripTabMentions.candidates(
+            sessions: remote.sessions, sections: remote.tabSections, composingID: session.id
+        )
+        return CantripTabMentions.popup(text: input, caret: caret, candidates: candidates,
+                                        dismissedAt: mentionDismissedAt,
+                                        picks: mentionDrafts[remoteDraftKey(session.id)] ?? [])
+    }
+
+    func handleMentionKey(_ key: BackendSlashKey) -> Bool {
+        guard let popup = mentionPopup else { return false }
+        switch CantripTabMentions.handle(key, popup: popup,
+                                         highlighted: CantripMentionHighlight.index(mentionHighlight, popup: popup)) {
+        case .ignore:
+            return false
+        case .highlight(let index):
+            mentionHighlight = CantripMentionHighlight(at: popup.at, query: popup.query, index: index)
+        case .pick(let candidate):
+            pickMention(candidate)
+        case .dismiss:
+            mentionDismissedAt = popup.at
+        }
+        return true
+    }
+
+    /// "@Label " replaces the typed "@query"; the tab is kept with the draft until it's sent.
+    func pickMention(_ candidate: CantripTabMentions.Candidate) {
+        guard let popup = mentionPopup, let sessionID = remote.selectedSessionID else { return }
+        let caret = CantripMentionCaret.position(in: input, selection: composerSelection) ?? input.endIndex
+        let key = remoteDraftKey(sessionID)
+        let picks = mentionDrafts[key] ?? []
+        // A label stands for one tab: a second tab with the same title gets its own label.
+        let picked = CantripTabMentions.insert(candidate, at: String.Index(utf16Offset: popup.at, in: input),
+                                               caret: caret, in: input,
+                                               label: CantripTabMentions.uniqueLabel(for: candidate, among: picks))
+        mentionDrafts[key] = CantripTabMentions.adding(CantripTabMention(id: candidate.id, label: picked.label),
+                                                       to: picks)
+        input = picked.text
+        fieldText = picked.text
+        composerSelection = TextSelection(insertionPoint: picked.caret)
+        mentionHighlight = nil
+        composerFocused = true
+    }
+
+    /// A chip's remove button: the mention and its "@Label" text go.
+    func removeMention(_ mention: CantripTabMention) {
+        guard let sessionID = remote.selectedSessionID else { return }
+        let key = remoteDraftKey(sessionID)
+        let picks = mentionDrafts[key] ?? []
+        mentionDrafts[key] = picks.filter { $0 != mention }
+        input = CantripTabMentions.removing(mention, from: input, among: picks)
+        composerSelection = TextSelection(insertionPoint: input.endIndex)
+    }
+
+    /// Deleting a mention's "@Label" text drops its chip; Escape's dismissal lasts while its "@" does.
+    func refreshMentions() {
+        mentionDismissedAt = CantripTabMentions.keepsDismissal(
+            mentionDismissedAt, text: input, caret: CantripMentionCaret.position(in: input, selection: composerSelection)
+        )
+        guard let sessionID = remote.selectedSessionID else { return }
+        let key = remoteDraftKey(sessionID)
+        guard let mentions = mentionDrafts[key], !mentions.isEmpty else { return }
+        let kept = CantripTabMentions.remaining(mentions, in: input)
+        if kept != mentions { mentionDrafts[key] = kept.isEmpty ? nil : kept }
+    }
+
+    /// Background-run requests waiting on the user, shown on Home's Background button.
+    var homeBackgroundInputCount: Int {
+        guard vm.activeLane == .home, remote.selectedSession?.isCantripHome == true else { return 0 }
+        return remote.selectedSession?.backgroundInputCount
+            ?? (remote.homeBackground?.runs.filter(\.needsInput).count ?? 0)
+    }
+
+    var homeBackgroundCount: Int {
+        guard vm.activeLane == .home, remote.selectedSession?.isCantripHome == true else { return 0 }
+        return CantripHomeBackgroundCount.active(
+            transcript: remote.selectedSession?.transcript ?? [],
+            session: remote.selectedSession
+        )
+    }
+
+    var activeBackgroundTasks: [CantripRemoteSubagent] {
+        guard vm.activeLane.usesCantripRemote,
+              remote.selectedSession?.id == remote.selectedSessionID else { return [] }
+        return CantripPinnedSubagents.liveBackground(
+            in: remote.selectedSession?.transcript ?? []
+        )
+    }
+
+    var messageComposer: some View {
+        ChatComposer {
+            if vm.activeLane.usesCantripRemote, let sessionID = remote.selectedSessionID {
+                ImageAttachmentPicker(
+                    attachments: imageDraft(for: sessionID),
+                    importID: $imageImportID,
+                    imageSupport: remote.selectedSession?.id == sessionID
+                        ? remote.selectedSession?.supportsImageAttachments : nil,
+                    disabled: imagePickerDisabled,
+                    video: videoDraft(for: sessionID),
+                    videoSupport: remote.selectedSession?.id == sessionID
+                        ? remote.selectedSession?.supportsVideoAttachments : nil,
+                    files: fileDraft(for: sessionID),
+                    fileSupport: remote.selectedSession?.id == sessionID
+                        ? remote.selectedSession?.supportsFileAttachments : nil,
+                    mixedSupport: remote.selectedSession?.id == sessionID
+                        ? remote.selectedSession?.supportsMixedAttachments : nil,
+                    paste: $composerPaste
+                )
+                .id(sessionID)
+            } else if !vm.activeLane.usesCantripRemote {
+                Button { showVoiceMode = true } label: {
+                    Image(systemName: "infinity").font(.system(size: 20))
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!destinationReady || hasImageDraft || importingImages)
+                .accessibilityLabel("Voice mode")
+            }
+        } message: {
+            TextField(
+                vm.activeLane.usesCantripRemote
+                    ? CantripInputComposer.placeholder(
+                        for: remote.chatInputRequest, mode: vm.remoteDeliveryMode,
+                        recipient: vm.activeLane == .home ? CantripMascotName.display(mascotName)
+                            : remote.selectedSession?.title ?? "Cantrip"
+                    )
+                    : "Message Hermes…",
+                text: Binding(get: { input }, set: { input = $0; fieldText = $0 }),
+                selection: $composerSelection,
+                axis: .vertical
+            )
+            .id(composerRevision)
+            .focused($composerFocused)
+            .textFieldStyle(.plain).lineLimit(1...5)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .disabled(!destinationReady || !composerAcceptsText || vm.sending || submittingRemote)
+            .onSubmit(sendText)
+            .modifier(BackendSlashKeyPresses(isActive: backendSlashPresentation != nil, onKey: handleBackendSlashKey))
+            .modifier(CantripMentionKeyPresses(isActive: mentionPopup != nil, onKey: handleMentionKey))
+            .composerPaste(isEnabled: vm.activeLane.usesCantripRemote && !imagePickerDisabled && !importingImages) {
+                composerPaste = ComposerPasteRequest(providers: $0)
+            }
+            .accessibilityIdentifier("chat.message")
+        } trailing: {
+            remoteStopButton
+            composerAction
+        } accessory: {
+            if vm.activeLane.usesCantripRemote {
+                CantripInputComposer(
+                    model: remote, deliveryMode: vm.remoteDeliveryMode,
+                    maxHeight: min(320, max(72, chatAvailableHeight * 0.45)),
+                    busy: vm.sending || submittingRemote || importingImages
+                )
+            }
+        }
+    }
+
+    var composerAcceptsText: Bool {
+        !vm.activeLane.usesCantripRemote
+            || CantripInputComposer.acceptsText(for: remote.chatInputRequest, mode: vm.remoteDeliveryMode)
+    }
+
+    func imageDraft(for sessionID: String) -> Binding<[ChatImageAttachment]> {
+        let key = remoteDraftKey(sessionID)
+        return Binding(get: { imageDrafts[key] ?? [] }, set: { imageDrafts[key] = $0 })
+    }
+
+    func videoDraft(for sessionID: String) -> Binding<ChatVideoAttachment?> {
+        let key = remoteDraftKey(sessionID)
+        return Binding(get: { videoDrafts[key] }, set: { videoDrafts[key] = $0 })
+    }
+
+    func fileDraft(for sessionID: String) -> Binding<[ChatFileAttachment]> {
+        let key = remoteDraftKey(sessionID)
+        return Binding(get: { fileDrafts[key] ?? [] }, set: { fileDrafts[key] = $0 })
+    }
+
+    var imagePickerDisabled: Bool {
+        !destinationReady || !composerAcceptsText || vm.sending || submittingRemote || remote.isMutating || voice.isListening
+    }
+
+    @ViewBuilder var remoteStopButton: some View {
+        if vm.activeLane.usesCantripRemote {
+            CantripStopButton(
+                session: remote.selectedSession,
+                isConnected: remote.isConnected,
+                isMutating: remote.isMutating,
+                isStopping: remote.stoppingSessionID != nil
+                    && remote.stoppingSessionID == remote.selectedSessionID,
+                iconOnly: true,
+                onStop: vm.stopRemote
+            )
+            .disabled(vm.sending || importingImages || submittingRemote)
+        }
+    }
+
+    /// The mic stays beside Send once the composer has text, so you can keep dictating.
+    var showsMicrophoneBesideSend: Bool {
+        !(input.isEmpty && !hasImageDraft) && !vm.sending && !submittingRemote && !importingImages
+            && voice.authorized && !hasImageDraft
+    }
+
+    var microphoneButton: some View {
+        ChatMicrophoneButton(
+            isListening: voice.isListening && voice.listeningMode == .dictation,
+            isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+            onStart: startDictation,
+            onFinish: { voice.stopListening(finalize: true) },
+            onContinuousVoice: {
+                voice.stopListening(finalize: false)
+                showVoiceMode = true
+            }
+        )
+    }
+
+    func startDictation() {
+        DictationVocabularyStore.shared.refreshIfNeeded(remote: remote)
+        voice.startDictation()
+    }
+
+    /// Puts a finished dictation in the composer; swaps in the cleanup only if
+    /// you have not edited the text since.
+    func insertDictation(_ outcome: DictationOutcome?) {
+        guard let outcome else { return }
+        if handledDictationID != outcome.id {
+            handledDictationID = outcome.id
+            let separator = input.isEmpty || input.hasSuffix(" ") || input.hasSuffix("\n") ? "" : " "
+            let prefix = input + separator
+            input = prefix + outcome.text
+            dictationInsertion = DictationInsertion(id: outcome.id, prefix: prefix, inserted: outcome.text)
+            #if os(iOS)
+            DictationVocabularyStore.shared.askForContactsOnce(remote: remote)
+            #endif
+        } else if let polished = outcome.polished, var insertion = dictationInsertion,
+                  insertion.id == outcome.id, insertion.beforeCleanup == nil, !insertion.undone,
+                  input == insertion.prefix + insertion.inserted {
+            insertion.beforeCleanup = insertion.inserted
+            insertion.inserted = polished
+            input = insertion.prefix + polished
+            dictationInsertion = insertion
+        }
+    }
+
+    var cleanupUndoAvailable: Bool {
+        guard let insertion = dictationInsertion, insertion.beforeCleanup != nil else { return false }
+        return input == insertion.prefix + insertion.inserted
+    }
+
+    func undoCleanup() {
+        guard var insertion = dictationInsertion, let original = insertion.beforeCleanup else { return }
+        insertion.inserted = original
+        insertion.beforeCleanup = nil
+        insertion.undone = true
+        input = insertion.prefix + original
+        dictationInsertion = insertion
+    }
+
+    var composerAction: some View {
+        HStack(spacing: 0) {
+            if showsMicrophoneBesideSend { microphoneButton }
+            composerPrimaryAction
+        }
+    }
+
+    var composerPrimaryAction: some View {
+        Group {
+            if vm.sending, !vm.activeLane.usesCantripRemote {
+                Button { vm.stop() } label: {
+                    Image(systemName: "stop.circle.fill").font(.system(size: 24))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .accessibilityLabel("Stop current prompt")
+            } else if vm.sending || submittingRemote || importingImages {
+                ProgressView().controlSize(.small)
+            } else if input.isEmpty && !hasImageDraft {
+                microphoneButton
+            } else {
+                Button(action: sendText) {
+                    Image(systemName: "arrow.up.circle.fill").font(.system(size: 24))
+                        .frame(width: 44, height: 44).contentShape(Rectangle())
+                }
+                .disabled(!destinationReady || !composerAcceptsText || remote.isMutating)
+                .accessibilityLabel(vm.activeLane.usesCantripRemote && vm.remoteDeliveryMode == .auto
+                    && remote.chatInputRequest != nil ? "Send reply" : "Send prompt")
+            }
+        }
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }
+
+    /// Shown in place of the composer when paused — a clear "you're sending nothing"
+    /// state with a one-tap resume.
+    var pausedBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "pause.circle.fill").font(.title2).foregroundStyle(.orange)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Agent paused").font(.callout.weight(.semibold))
+                Text("No requests will be sent.").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            remoteStopButton
+            Button("Resume") { paused = false }.buttonStyle(.borderedProminent)
+        }
+        .padding(.vertical, 4)
+    }
+
+    /// "/" autocomplete — the command/skill menu, like Telegram/Discord.
+    var suggestionList: some View {
+        VStack(spacing: 0) {
+            ForEach(suggestions) { cmd in
+                Button { input = cmd.command + " " } label: {
+                    HStack(spacing: 8) {
+                        Text(cmd.command).font(.callout.monospaced().weight(.semibold)).foregroundStyle(.tint)
+                        Text(cmd.description).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                    .padding(.vertical, 7).padding(.horizontal, 10)
+                }
+                .buttonStyle(.plain)
+                if cmd.id != suggestions.last?.id { Divider() }
+            }
+        }
+        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Animated waveform status — "talking back" while listening, replying, or speaking.
+    @ViewBuilder var voiceStatus: some View {
+        if voice.isPreparingRecognition {
+            HStack(spacing: 10) {
+                ProgressView()
+                Text(voice.recognitionStatusText ?? "Preparing speech recognition…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+        } else if voice.isListening {
+            HStack(spacing: 10) {
+                WaveformView(active: true, color: .red)
+                Text(voice.partial.isEmpty
+                     ? (voice.listeningMode == .dictation ? "Dictating… release or tap the mic to finish" : "Listening…")
+                     : voice.partial)
+                    .font(.callout).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: 0)
+            }
+        } else if let error = voice.recognitionError {
+            Label(error, systemImage: "exclamationmark.triangle")
+                .font(.caption)
+                .foregroundStyle(.red)
+        } else if cleanupUndoAvailable {
+            HStack(spacing: 8) {
+                Label("Cleaned up", systemImage: "wand.and.sparkles")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("Undo", action: undoCleanup)
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .controlSize(.mini)
+                    .accessibilityLabel("Undo dictation cleanup")
+                Spacer(minLength: 0)
+            }
+        } else if voice.isSpeaking {
+            HStack(spacing: 10) {
+                WaveformView(active: true, color: .accentColor)
+                Text("Hermes is speaking").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+                Button { voice.stopSpeaking() } label: { Image(systemName: "stop.circle").font(.title3) }
+            }
+        } else if vm.isWorking && !(vm.activeLane.usesCantripRemote && remote.chatInputRequest != nil) {
+            HStack(spacing: 10) {
+                ThinkingView(size: compactActivity ? 18 : 22, color: .accentColor)
+                Text(
+                    vm.runStatusText
+                        ?? (vm.activeLane.usesCantripRemote
+                            ? "Cantrip is working…"
+                            : "Hermes is thinking…")
+                )
+                    .font(compactActivity ? .subheadline : .callout)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(compactActivity ? 1 : nil)
+                Spacer(minLength: 0)
+            }
+        }
+    }
+
+    func sendText() {
+        let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !paused, !importingImages, !submittingRemote, !vm.sending,
+              destinationReady, composerAcceptsText, !remote.isMutating,
+              !text.isEmpty || hasImageDraft else { return }
+        composerFocused = false
+        if let insertion = dictationInsertion {
+            DictationVocabularyStore.shared.learn(dictated: insertion.inserted, sent: text)
+            dictationInsertion = nil
+        }
+        if vm.activeLane.usesCantripRemote, let sessionID = remote.selectedSessionID {
+            let draftKey = remoteDraftKey(sessionID)
+            let images = imageDrafts[draftKey] ?? []
+            let video = videoDrafts[draftKey]
+            let files = fileDrafts[draftKey] ?? []
+            let originalInput = input
+            // Picked tabs go out as tokens with their IDs; the draft keeps the plain text.
+            let mentions = CantripTabMentions.remaining(mentionDrafts[draftKey] ?? [], in: text)
+            let wireText = CantripTabMentions.supportsMentions(remote.selectedSession) && !mentions.isEmpty
+                ? CantripTabMentions.encode(text, mentions: mentions) : text
+            submittingRemote = true
+            Task { @MainActor in
+                defer { submittingRemote = false }
+                let sent = await vm.sendRemote(wireText, images: images, video: video, files: files, sessionID: sessionID)
+                if sent {
+                    let sentIDs = Set(images.map(\.id))
+                    imageDrafts[draftKey]?.removeAll { sentIDs.contains($0.id) }
+                    if videoDrafts[draftKey]?.id == video?.id { videoDrafts.removeValue(forKey: draftKey) }
+                    let sentFiles = Set(files.map(\.id))
+                    fileDrafts[draftKey]?.removeAll { sentFiles.contains($0.id) }
+                    if remoteDraftKey(remote.selectedSessionID ?? "") == draftKey, input == originalInput {
+                        input = ""
+                        mentionDrafts.removeValue(forKey: draftKey)
+                        composerSelection = nil
+                        composerRevision = UUID()
+                    }
+                } else {
+                    imageSendError = (remote.errorMessage ?? "Cantrip did not confirm the message.")
+                        + "\n\nYour draft has been kept. If the connection was lost, check the session before sending again to avoid a duplicate."
+                }
+            }
+            return
+        }
+        input = ""
+        composerRevision = UUID()
+        vm.send(text)
+    }
+
+    var hasImageDraft: Bool {
+        guard vm.activeLane.usesCantripRemote, let sessionID = remote.selectedSessionID else { return false }
+        return !(imageDrafts[remoteDraftKey(sessionID)] ?? []).isEmpty
+            || videoDrafts[remoteDraftKey(sessionID)] != nil
+            || !(fileDrafts[remoteDraftKey(sessionID)] ?? []).isEmpty
+    }
+
+    var importingImages: Bool { imageImportID != nil }
+}

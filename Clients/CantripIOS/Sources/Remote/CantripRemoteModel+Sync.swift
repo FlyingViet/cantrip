@@ -1,0 +1,483 @@
+import CryptoKit
+import Foundation
+import UserNotifications
+import MarkdownUI
+import Network
+import Security
+import SwiftUI
+#if canImport(UIKit)
+import UIKit
+#endif
+
+@MainActor
+extension CantripRemoteModel {
+    func refresh() async {
+        guard appIsActive, isConfigured, !isRefreshing, !isMutating else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
+
+        let requestedID = selectedSessionID
+        let revision = mutationRevision
+        let selection = selectionRevision
+        do {
+            let generation = configurationGeneration
+            let listing = try await performAuthenticated(allowFallback: true) { api in
+                try await api.sessionListing()
+            }
+            let listed = listing.sessions
+            guard generation == configurationGeneration else { throw CancellationError() }
+            guard revision == mutationRevision else { return }
+            // A poll that finds nothing new publishes nothing: every change redraws the open
+            // conversation, and redrawing it every few seconds makes scrolling stutter.
+            if sessions != listed { sessions = listed }
+            confirmSaved(CantripSavedCopy.Part.sessions)
+            if homeSummary != listing.home { homeSummary = listing.home }
+            if familiarSummary != listing.familiar { familiarSummary = listing.familiar }
+            let sections = listing.sections ?? []
+            if tabSections != sections { tabSections = sections }
+            if supportsTabSections != (listing.supportsTabSections == true) {
+                supportsTabSections = listing.supportsTabSections == true
+            }
+            if settingsRevision != listing.settingsRevision { settingsRevision = listing.settingsRevision }
+            privateMascot.update(revision: listing.privateMascotRevision, hostError: listing.privateMascotError) { [weak self] revision in
+                guard let self else { throw CancellationError() }
+                // About 1.3 MB: on a slow link it would share the connection with what the screen
+                // is waiting for, so it starts once those reads are done, and never through the
+                // polling gate: holding it for the whole download froze the tab list and every tab
+                // read queued behind it (a minute or more at 150 kbps).
+                try await self.screenReadsSettled()
+                return try await self.performHistoryRead { api in
+                    try await api.privateMascot(revision: revision)
+                }
+            }
+            hostMascot.observe(profile: listing.mascotProfile, catalogRevision: listing.mascotCatalogRevision)
+            if errorMessage != nil { errorMessage = nil }
+            syncLiveStatusPairing()
+            liveStatus?.refreshIfDue(anyStreaming: listed.contains { $0.isStreaming }
+                                    || selectedSession?.isStreaming == true)
+            var publicIDs = Set(listed.map(\.id))
+            if (isHomeSelected || isFamiliarSelected), let selectedSessionID { publicIDs.insert(selectedSessionID) }
+            // Home and Familiar are never listed, but their last copies show at once when reopened.
+            if let homeID = homeSummary?.id { publicIDs.insert(homeID) }
+            if let familiarID = familiarSummary?.id { publicIDs.insert(familiarID) }
+            if isFamiliarSelected { publicIDs.insert(CantripFamiliarIdentity.sessionID) }
+            if !isHomeSelected && !isFamiliarSelected, let unlistedSessionID, unlistedSessionID == selectedSessionID {
+                publicIDs.insert(unlistedSessionID)
+            }
+            detailCache = detailCache.filter { publicIDs.contains($0.key) }
+            cacheOrder.removeAll { !publicIDs.contains($0) }
+            expandedHistory.formIntersection(publicIDs)
+            if olderHistoryFailures.keys.contains(where: { !publicIDs.contains($0) }) {
+                olderHistoryFailures = olderHistoryFailures.filter { publicIDs.contains($0.key) }
+            }
+            guard selection == selectionRevision else { return }
+            if isFamiliarSelected,
+               requestedID == nil || selectedSession?.isFamiliar != true {
+                if selectingSessionID != CantripFamiliarIdentity.sessionID {
+                    await selectFamiliar()
+                }
+                recoverTailscale()
+                return
+            }
+            if isHomeSelected,
+               requestedID == nil || selectedSession?.isCantripHome != true {
+                if homeLoadsInFlight == 0 {
+                    await selectHome()
+                }
+                recoverTailscale()
+                return
+            }
+            let chosenID = (isHomeSelected || isFamiliarSelected) ? requestedID : requestedID.flatMap { id in
+                listed.contains(where: { $0.id == id }) || id == unlistedSessionID ? id : nil
+            } ?? listed.first?.id
+            if selectedSessionID != chosenID { selectedSessionID = chosenID }
+            if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = chosenID }
+            if selectedSession?.id != chosenID {
+                selectedSession = chosenID.flatMap { detailCache[$0] }
+                transcriptRevision += 1
+            }
+            if let chosenID, selectingSessionID == chosenID {
+                if isHomeSelected { await refreshHomeData() }
+                recoverTailscale()
+                return
+            }
+            if let chosenID {
+                let cachedRevision = selectedSession?.historyRevision
+                let listedRevision: String?
+                if chosenID == homeSummary?.id || chosenID == CantripHomeIdentity.sessionID {
+                    listedRevision = listing.home?.historyRevision
+                } else if chosenID == familiarSummary?.id || chosenID == CantripFamiliarIdentity.sessionID {
+                    listedRevision = listing.familiar?.historyRevision
+                } else {
+                    listedRevision = listed.first { $0.id == chosenID }?.historyRevision
+                }
+                if let cachedRevision, cachedRevision == listedRevision {
+                    if detailError != nil { detailError = nil }
+                    confirmSaved(Self.savedPart(forSession: chosenID))
+                } else {
+                    let key = "\(generation):\(revision):\(selection):\(chosenID)"
+                    if detailRefreshKey != key {
+                        cancelDetailRefresh()
+                        detailRefreshKey = key
+                        let requestID = detailRefreshID
+                        detailRefreshTask = Task { [weak self] in
+                            guard let self else { return }
+                            defer {
+                                if self.detailRefreshID == requestID {
+                                    self.detailRefreshTask = nil
+                                    self.detailRefreshKey = nil
+                                }
+                            }
+                            do {
+                                let detail = try await self.performHistoryRead { api in
+                                    try await api.sessionUpdate(id: chosenID, revision: cachedRevision)
+                                }
+                                guard !Task.isCancelled, generation == self.configurationGeneration,
+                                      revision == self.mutationRevision, selection == self.selectionRevision,
+                                      self.selectedSessionID == chosenID else { return }
+                                if let detail { self.apply(detail) }
+                                self.confirmSaved(Self.savedPart(forSession: chosenID))
+                                if self.detailError != nil { self.detailError = nil }
+                            } catch is CancellationError {
+                                return
+                            } catch {
+                                guard self.detailRefreshID == requestID,
+                                      generation == self.configurationGeneration,
+                                      revision == self.mutationRevision, selection == self.selectionRevision,
+                                      self.selectedSessionID == chosenID else { return }
+                                if case CantripRemoteError.http(404, _) = error, chosenID == self.unlistedSessionID {
+                                    // A finished background run's session is gone; its report is in Home.
+                                    self.unlistedSessionID = nil
+                                    self.detailError = "This background run has finished. Its report is in Home's Background list."
+                                    return
+                                }
+                                self.detailError = "Could not update this conversation. \(error.localizedDescription)"
+                                self.handleReadFailure(error, detailOnly: true)
+                            }
+                        }
+                    }
+                }
+            } else {
+                cancelDetailRefresh()
+                if detailError != nil { detailError = nil }
+            }
+            if isHomeSelected { await refreshHomeData() }
+            recoverTailscale()
+        } catch is CancellationError {
+            return
+        } catch {
+            guard revision == mutationRevision, selection == selectionRevision else { return }
+            errorMessage = error.localizedDescription
+            handleReadFailure(error, detailOnly: false)
+        }
+    }
+
+    func cancelDetailRefresh() {
+        detailRefreshTask?.cancel()
+        detailRefreshTask = nil
+        detailRefreshKey = nil
+        detailRefreshID = UUID()
+    }
+
+    func performAuthenticated<T>(
+        allowFallback: Bool,
+        _ operation: @escaping (CantripRemoteAPI) async throws -> T
+    ) async throws -> T {
+        guard let token else {
+            throw missingTokenError
+        }
+        let generation = configurationGeneration
+        let result = try await requestGate.withLock {
+            try await self.performRouted(
+                generation: generation, token: token,
+                allowFallback: allowFallback, operation: operation
+            )
+        }
+        try Task.checkCancellation()
+        guard generation == configurationGeneration else { throw CancellationError() }
+        activeTransport = router.preferred
+        markAuthenticatedSuccess()
+        return result
+    }
+
+    func performRouted<T>(
+        generation: Int,
+        token: String,
+        allowFallback: Bool,
+        operation: (CantripRemoteAPI) async throws -> T
+    ) async throws -> T {
+        guard generation == configurationGeneration else { throw CancellationError() }
+        updateRoutes()
+        return try await router.perform(readOnly: allowFallback) { transport in
+            let api = CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
+                                       savedCopy: self.savedCopyUse)
+            return try await operation(api)
+        }
+    }
+
+    /// Tailscale URL first, then Bonjour peers on this network, then the saved direct address
+    /// (an explicit choice, so Tailscale-only mode keeps it; it only skips Bonjour discovery).
+    func updateRoutes() {
+        let discovered = tailscaleOnly ? [] : lanEndpoints.filter { $0 != directEndpoint }
+        router.available = (baseURL.map { [.remote($0)] } ?? [])
+            + discovered.map(CantripTransport.lan)
+            + (directEndpoint.map { [.lan($0)] } ?? [])
+    }
+
+    func recoverTailscale() {
+        // Tailscale-only skips Bonjour but keeps a saved direct address, which can become preferred.
+        guard appIsActive, let token, !tailscaleOnly || directEndpoint != nil else { return }
+        router.recoverTailscale { [urlSession] transport in
+            _ = try await CantripRemoteAPI(
+                transport: transport, token: token, urlSession: urlSession
+            ).sessions()
+        }
+    }
+
+    func apply(_ incoming: CantripRemoteSession, mergeHistory: Bool = true) {
+        var session = incoming
+        if detailCache[session.id]?.historyStartID != session.historyStartID {
+            expandedHistory.remove(session.id)
+            olderHistoryFailures.removeValue(forKey: session.id)
+        }
+        var keepsShownMessages = false
+        if mergeHistory, let previous = detailCache[session.id],
+           let start = session.historyStartID, start == previous.historyStartID,
+           let first = session.transcript.first?.id,
+           let overlap = previous.transcript.firstIndex(where: { $0.id == first }) {
+            session.messages = Array(previous.transcript.prefix(overlap)) + session.transcript
+            session.hasOlderMessages = previous.hasOlderMessages
+            // New messages in the open tab don't push its oldest ones out of the recent window:
+            // the transcript would shrink above a reader who has scrolled up, moving what they read.
+            keepsShownMessages = session.id == selectedSessionID
+                && session.transcript.count <= CantripHistoryWindow.maximumShownMessages
+        }
+        // A message deleted on any device leaves every page held here, including older ones.
+        CantripDeleteMessage.dropDeleted(from: &session)
+        if !expandedHistory.contains(session.id), !keepsShownMessages, session.supportsPagedHistory == true {
+            let bounded = Self.historySuffix(session.transcript, groups: CantripHistoryWindow.recentExchanges)
+            if bounded.count < session.transcript.count {
+                session.messages = bounded
+                session.hasOlderMessages = true
+            }
+        }
+        if !expandedHistory.contains(session.id), !keepsShownMessages, session.supportsPagedHistory == true,
+           session.transcript.count > 120, !session.transcript.contains(where: { $0.role == "user" }) {
+            session.messages = Array(session.transcript.suffix(120))
+            session.hasOlderMessages = true
+        }
+        session.settleBackgroundAgents()
+        confirmSaved(Self.savedPart(forSession: session.id))
+        detailCache[session.id] = session
+        cacheOrder.removeAll { $0 == session.id }
+        cacheOrder.append(session.id)
+        while cacheOrder.count > Self.detailCacheLimit {
+            let removed = cacheOrder.removeFirst()
+            detailCache.removeValue(forKey: removed)
+            expandedHistory.remove(removed)
+            olderHistoryFailures.removeValue(forKey: removed)
+        }
+        if selectedSession != session {
+            selectedSession = session
+            transcriptRevision += 1
+        }
+        if let index = sessions.firstIndex(where: { $0.id == session.id }) {
+            sessions[index] = session
+        }
+    }
+
+    static func historySuffix(_ messages: [CantripRemoteMessage], groups: Int) -> [CantripRemoteMessage] {
+        guard groups > 0 else { return [] }
+        let prompts = messages.indices.filter { messages[$0].role == "user" }
+        guard prompts.count > groups else { return messages }
+        return Array(messages[prompts[prompts.count - groups]...])
+    }
+
+    func startPolling() {
+        guard appIsActive, isConfigured, pollingTask == nil else {
+            if !isConfigured { markDisconnected() }
+            return
+        }
+        pollingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self else { return }
+                await self.refresh()
+                // Re-reads the delay while waiting, so selecting a busy tab or bringing the Mac
+                // app forward shortens a slow wait instead of finishing it.
+                let started = ContinuousClock.now
+                do {
+                    while ContinuousClock.now - started < self.pollDelay {
+                        let step: Duration = self.connectionState == .reconnecting ? .milliseconds(100) : .milliseconds(250)
+                        try await Task.sleep(for: step)
+                    }
+                } catch {
+                    return
+                }
+            }
+        }
+    }
+
+    func startLANDiscovery() {
+        guard let token, !tailscaleOnly else {
+            lanBrowser.stop()
+            updateLANEndpoints([])
+            return
+        }
+        updateLANEndpoints([])
+        lanBrowser.onEndpointsChanged = { [weak self] endpoints in
+            guard let self, self.token == token else { return }
+            self.updateLANEndpoints(endpoints)
+        }
+        lanBrowser.start(token: token)
+    }
+
+    func updateLANEndpoints(_ endpoints: [NWEndpoint]) {
+        guard endpoints != lanEndpoints else { return }
+        lanEndpoints = endpoints
+        isLocalNetworkAvailable = !endpoints.isEmpty
+        updateRoutes()
+        if case .lan(let endpoint) = activeTransport,
+           endpoint != directEndpoint, !endpoints.contains(endpoint) {
+            activeTransport = nil
+            markDisconnected()
+        }
+        if appIsActive {
+            startPolling()
+        }
+    }
+
+    func stopPolling() {
+        pollingTask?.cancel()
+        pollingTask = nil
+        appOpenedTask?.cancel()
+        appOpenedTask = nil
+        markSeenTask?.cancel()
+        markSeenTask = nil
+        notificationRegistrationTask?.cancel()
+        notificationRegistrationTask = nil
+        cancelDetailRefresh()
+        staleTask?.cancel()
+        staleTask = nil
+        router.cancelProbe()
+        markDisconnected()
+    }
+
+    func markAuthenticatedSuccess() {
+        guard appIsActive, pollingTask != nil else {
+            markDisconnected()
+            return
+        }
+        let completedAt = Date()
+        lastAuthenticatedAt = completedAt
+        reconnectAttempts = 0
+        if connectionState != .connected { connectionState = .connected }
+        if let selectedServerID { servers.markConnected(selectedServerID, at: completedAt) }
+        refreshCompletionNotificationRegistration()
+        staleTask?.cancel()
+        staleTask = Task { [weak self] in
+            while true {
+                do {
+                    try await Task.sleep(for: .seconds(1))
+                } catch {
+                    return
+                }
+                guard let self, self.lastAuthenticatedAt == completedAt else { return }
+                // Measured against the current poll interval, so switching the Mac app to the
+                // background (15 s polls) never reads as a lost connection between polls.
+                let elapsed = Duration.seconds(Date().timeIntervalSince(completedAt))
+                if elapsed >= max(Self.staleInterval, self.pollDelay + .seconds(5)) {
+                    self.markDisconnected()
+                    return
+                }
+            }
+        }
+    }
+
+    func markDisconnected() {
+        connectionState = .disconnected
+    }
+
+    func resetHistory() {
+        cancelDetailRefresh()
+        detailCache.removeAll()
+        stepDetailsCache.removeAll()
+        reasoningCache.removeAll()
+        cacheOrder.removeAll()
+        expandedHistory.removeAll()
+        olderHistoryFailures.removeAll()
+        unlistedSessionID = nil
+        detailError = nil
+        selectionRevision += 1
+        selectingSessionID = nil
+        historyPrependAnchor = nil
+    }
+
+    func handleReadFailure(_ error: Error, detailOnly: Bool) {
+        if case CantripRemoteError.authentication = error {
+            markDisconnected()
+        } else if !detailOnly, CantripRemoteError.isRouteFailure(error) {
+            reconnectAttempts += 1
+            connectionState = .reconnecting
+        }
+    }
+
+    func shouldDisconnect(for error: Error) -> Bool {
+        if CantripRemoteError.isRouteFailure(error) { return true }
+        switch error {
+        case is CancellationError:
+            return false
+        case CantripRemoteError.http:
+            return false
+        case CantripRemoteError.imagesUnsupported, CantripRemoteError.videosUnsupported, CantripRemoteError.queueRemovalUnsupported,
+             CantripRemoteError.queueSendNowUnsupported, CantripRemoteError.startFreshUnsupported,
+             CantripRemoteError.autoDeliveryUnsupported, CantripRemoteError.tabMetadataUnsupported,
+             CantripRemoteError.tabReorderingUnsupported, CantripRemoteError.skillsUnsupported,
+             CantripRemoteError.rejected,
+             is ImageAttachmentError, is VideoAttachmentError:
+            return false
+        default:
+            return true
+        }
+    }
+
+    static func normalizedBaseURL(_ rawValue: String) throws -> URL? {
+        let trimmed = rawValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        let candidate = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard var components = URLComponents(string: candidate),
+              let scheme = components.scheme?.lowercased(),
+              let host = components.host?.lowercased(),
+              !host.isEmpty
+        else {
+            throw CantripRemoteError.invalidURL("Enter a valid HTTPS URL.")
+        }
+        guard components.user == nil, components.password == nil else {
+            throw CantripRemoteError.invalidURL("The Remote URL cannot contain a username or password.")
+        }
+        guard components.query == nil, components.fragment == nil else {
+            throw CantripRemoteError.invalidURL("The Remote URL cannot contain a query string or fragment.")
+        }
+        guard components.path.isEmpty || components.path == "/" else {
+            throw CantripRemoteError.invalidURL("Use the Cantrip server origin without an extra path.")
+        }
+
+        let loopback = host == "localhost" || host == "127.0.0.1" || host == "::1"
+        guard scheme == "https" || (scheme == "http" && loopback) else {
+            throw CantripRemoteError.invalidURL(
+                "Use HTTPS. HTTP is allowed only for localhost, 127.0.0.1, or ::1 development."
+            )
+        }
+
+        components.scheme = scheme
+        components.host = host
+        if components.port == (scheme == "https" ? 443 : 80) { components.port = nil }
+        components.path = ""
+        components.query = nil
+        components.fragment = nil
+        guard let url = components.url else {
+            throw CantripRemoteError.invalidURL("Enter a valid HTTPS URL.")
+        }
+        return url
+    }
+}

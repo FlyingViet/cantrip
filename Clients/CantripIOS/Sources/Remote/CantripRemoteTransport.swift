@@ -1,0 +1,584 @@
+import CryptoKit
+import Foundation
+import Network
+import Security
+
+enum CantripRemoteError: LocalizedError {
+    case invalidURL(String)
+    case missingToken
+    case keychain(String)
+    case authentication
+    case transport(String)
+    case notSent(String)
+    case http(Int, String)
+    case decoding
+    case invalidResponse
+    case imagesUnsupported
+    case videosUnsupported
+    case autoDeliveryUnsupported
+    case queueRemovalUnsupported
+    case queueSendNowUnsupported
+    case childTabsUnsupported
+    case startFreshUnsupported
+    case tabMetadataUnsupported
+    case tabReorderingUnsupported
+    case tabSectionsUnsupported
+    case githubBuildsUnsupported
+    case memoryUnsupported
+    case maintenanceUnsupported
+    case copilotUsageUnsupported
+    case usageFallbackUnsupported
+    case modelTiersUnsupported
+    case mcpUnsupported
+    case backendsUnsupported
+    case skillsUnsupported
+    case settingsUnsupported
+    /// A `400` whose reason is shown as the Mac wrote it.
+    case rejected(String)
+    case modelSettingsUnsupported
+    case privateLocalUnsupported
+
+    static func isRouteFailure(_ error: Error) -> Bool {
+        switch error {
+        case CantripRemoteError.transport, CantripRemoteError.invalidResponse:
+            return true
+        case CantripRemoteError.http(let status, _):
+            return [502, 503, 504].contains(status)
+        default:
+            return false
+        }
+    }
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidURL(let message):
+            return message
+        case .missingToken:
+            return "Enter the Cantrip pairing token."
+        case .keychain(let message):
+            return message
+        case .authentication:
+            return "Cantrip rejected the pairing token. Open Remote settings and enter the current token."
+        case .transport(let message):
+            return "Could not reach Cantrip. \(message)"
+        case .notSent(let message):
+            return "\(message) The request was not sent. Check the connection and try again."
+        case .http(let status, let message):
+            return "Cantrip returned HTTP \(status): \(message)"
+        case .decoding:
+            return "Cantrip returned data this app could not read. Update both apps and try again."
+        case .invalidResponse:
+            return "Cantrip returned an invalid HTTP response."
+        case .imagesUnsupported:
+            return "Image attachments require an updated Cantrip host using Claude, Copilot, or Codex. Your images have not been sent."
+        case .videosUnsupported:
+            return "Video analysis requires an updated Cantrip host using Claude, Copilot, or Codex. Your video has not been sent."
+        case .autoDeliveryUnsupported:
+            return "Update and reopen Cantrip on your Mac for Auto sending, or choose Queue, Redirect, or Inject. Your message has not been sent."
+        case .queueRemovalUnsupported:
+            return "Update and reopen Cantrip on your Mac to remove queued messages from Cantrip Agent."
+        case .queueSendNowUnsupported:
+            return "Update and reopen Cantrip on your Mac to send queued messages now from Cantrip Agent. The message is still queued."
+        case .childTabsUnsupported:
+            return "Update and reopen Cantrip on your Mac to run queued messages in child tabs. The message is still queued."
+        case .startFreshUnsupported:
+            return "Update and reopen Cantrip on your Mac to start fresh. Nothing in the tab has changed."
+        case .tabMetadataUnsupported:
+            return "Update and reopen Cantrip on your Mac to rename or lock its tabs."
+        case .tabReorderingUnsupported:
+            return "Update and reopen Cantrip on your Mac to reorder its tabs."
+        case .tabSectionsUnsupported:
+            return "Update and reopen Cantrip on your Mac to group its tabs into sections."
+        case .githubBuildsUnsupported:
+            return "Update and reopen Cantrip on your Mac to view GitHub builds."
+        case .memoryUnsupported:
+            return "Update and reopen Cantrip on your Mac to view its saved memory."
+        case .maintenanceUnsupported:
+            return "Update and reopen Cantrip on the Mac once to enable remote updates and rebuilds."
+        case .copilotUsageUnsupported:
+            return "Update and reopen Cantrip on your Mac to view Copilot account usage."
+        case .usageFallbackUnsupported:
+            return "Update and reopen Cantrip on your Mac to choose a usage limit fallback."
+        case .modelTiersUnsupported:
+            return "Update and reopen Cantrip on your Mac to edit its model tiers."
+        case .mcpUnsupported:
+            return "Update and reopen Cantrip on your Mac to manage its shared MCP servers."
+        case .backendsUnsupported:
+            return CantripBackendText.unsupported
+        case .skillsUnsupported:
+            return CantripSkills.unsupported
+        case .settingsUnsupported:
+            return "Update and reopen Cantrip on your Mac to change its settings from here."
+        case .rejected(let message):
+            return message
+        case .modelSettingsUnsupported:
+            return "Update and reopen Cantrip on your Mac to change a tab's model, effort and context window."
+        case .privateLocalUnsupported:
+            return "Update and reopen Cantrip on the Mac to use the saved Private Local tab. No cloud tab will be used instead."
+        }
+    }
+}
+
+enum CantripRemoteCredentials {
+    static let account = "cantrip.remote.pairing-token"
+    static let service = "AgentGateway"
+
+    static func loadToken() -> String? {
+        #if CANTRIP_EMBEDDED
+        return EmbeddedSecrets.get(account)
+        #endif
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account,
+            kSecAttrService as String: service,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data,
+              let token = String(data: data, encoding: .utf8)
+        else { return nil }
+        let trimmed = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
+    static func saveToken(_ token: String) throws {
+        #if CANTRIP_EMBEDDED
+        return EmbeddedSecrets.set(token, for: account)
+        #endif
+        let data = Data(token.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account,
+            kSecAttrService as String: service,
+        ]
+        let update: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        let updateStatus = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if updateStatus == errSecSuccess { return }
+        guard updateStatus == errSecItemNotFound else {
+            throw CantripRemoteError.keychain(
+                "The pairing token could not be updated in Keychain (error \(updateStatus))."
+            )
+        }
+
+        var item = query
+        item.merge(update) { _, new in new }
+        let addStatus = SecItemAdd(item as CFDictionary, nil)
+        guard addStatus == errSecSuccess else {
+            throw CantripRemoteError.keychain(
+                "The pairing token could not be saved in Keychain (error \(addStatus))."
+            )
+        }
+    }
+
+    static func removeToken() throws {
+        #if CANTRIP_EMBEDDED
+        return EmbeddedSecrets.set(nil, for: account)
+        #endif
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: account,
+            kSecAttrService as String: service,
+        ]
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw CantripRemoteError.keychain(
+                "The pairing token could not be removed from Keychain (error \(status))."
+            )
+        }
+    }
+}
+
+actor CantripRequestGate {
+    var locked = false
+    var waiters: [CheckedContinuation<Void, Never>] = []
+
+    func withLock<T>(_ operation: () async throws -> T) async throws -> T {
+        await lock()
+        defer { unlock() }
+        try Task.checkCancellation()
+        return try await operation()
+    }
+
+    func lock() async {
+        if !locked {
+            locked = true
+            return
+        }
+        await withCheckedContinuation { continuation in
+            waiters.append(continuation)
+        }
+    }
+
+    func unlock() {
+        if waiters.isEmpty {
+            locked = false
+        } else {
+            waiters.removeFirst().resume()
+        }
+    }
+}
+
+enum CantripTransport: Hashable {
+    case lan(NWEndpoint)
+    case remote(URL)
+}
+
+/// A Mac's encrypted (TLS-PSK) LAN listener saved as host:port, e.g. "203.0.113.10:8766" for
+/// a Mac without Tailscale that the phone reaches through a Tailscale subnet router. It is
+/// tried like a Bonjour-discovered endpoint, so it works away from home where Bonjour can't.
+enum CantripDirectAddress {
+    static let example = "203.0.113.10:8766"
+
+    /// The address in canonical form, nil when empty.
+    static func normalized(_ raw: String?) throws -> String? {
+        let value = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !value.isEmpty else { return nil }
+        guard let (host, port) = split(value) else {
+            throw ServerConfigurationError(
+                message: "Enter the direct address as host:port, for example \(example). Set the port in Cantrip's Remote control settings on that Mac."
+            )
+        }
+        return host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
+    }
+
+    static func endpoint(_ value: String?) -> NWEndpoint? {
+        guard let value, let (host, port) = split(value),
+              let nwPort = NWEndpoint.Port(rawValue: port) else { return nil }
+        return .hostPort(host: NWEndpoint.Host(host), port: nwPort)
+    }
+
+    static func split(_ value: String) -> (String, UInt16)? {
+        let host: Substring
+        let portText: Substring
+        if value.hasPrefix("[") {
+            guard let close = value.firstIndex(of: "]"),
+                  value[value.index(after: close)...].hasPrefix(":") else { return nil }
+            host = value[value.index(after: value.startIndex)..<close]
+            portText = value[value.index(close, offsetBy: 2)...]
+        } else {
+            let parts = value.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2 else { return nil }
+            host = parts[0]
+            portText = parts[1]
+        }
+        guard !host.isEmpty, host.count <= 253,
+              host.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || ".-:%".contains($0)) }),
+              portText.allSatisfy(\.isNumber), let port = UInt16(portText), port > 0 else { return nil }
+        return (host.lowercased(), port)
+    }
+}
+
+enum CantripLANProtocol {
+    static let serviceType = "_cantrip-remote._tcp"
+
+    static func parameters(token: String) -> NWParameters {
+        let tls = NWProtocolTLS.Options()
+        let derivedKey = Data(SHA256.hash(data: Data(token.utf8)))
+        let key = derivedKey.withUnsafeBytes { DispatchData(bytes: $0) }
+        let identity = Data("cantrip-remote-v1".utf8).withUnsafeBytes {
+            DispatchData(bytes: $0)
+        }
+        sec_protocol_options_add_pre_shared_key(
+            tls.securityProtocolOptions,
+            key as dispatch_data_t,
+            identity as dispatch_data_t
+        )
+        sec_protocol_options_set_min_tls_protocol_version(
+            tls.securityProtocolOptions,
+            .TLSv12
+        )
+        sec_protocol_options_set_max_tls_protocol_version(
+            tls.securityProtocolOptions,
+            .TLSv12
+        )
+        sec_protocol_options_append_tls_ciphersuite(
+            tls.securityProtocolOptions,
+            tls_ciphersuite_t(
+                rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256)
+            )!
+        )
+        return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+    }
+
+    static func tokenFingerprint(_ token: String) -> String {
+        SHA256.hash(data: Data(token.utf8))
+            .prefix(8)
+            .map { String(format: "%02x", $0) }
+            .joined()
+    }
+}
+
+final class CantripLANBrowser {
+    var onEndpointsChanged: (([NWEndpoint]) -> Void)?
+
+    let queue = DispatchQueue(label: "com.cantrip.remote-discovery")
+    var browser: NWBrowser?
+
+    func start(token: String) {
+        stop()
+        let fingerprint = CantripLANProtocol.tokenFingerprint(token)
+        let browser = NWBrowser(
+            for: .bonjourWithTXTRecord(
+                type: CantripLANProtocol.serviceType,
+                domain: nil
+            ),
+            using: NWParameters()
+        )
+        browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
+            guard let self, let browser, self.browser === browser else { return }
+            let endpoints = results.compactMap { result -> NWEndpoint? in
+                guard case .bonjour(let record) = result.metadata,
+                      record["v"] == "1",
+                      record["id"] == fingerprint
+                else { return nil }
+                return result.endpoint
+            }
+            .sorted { $0.debugDescription < $1.debugDescription }
+            DispatchQueue.main.async { [weak self, weak browser] in
+                guard let self, let browser, self.browser === browser else { return }
+                self.onEndpointsChanged?(endpoints)
+            }
+        }
+        browser.stateUpdateHandler = { [weak self, weak browser] state in
+            guard let self, let browser, self.browser === browser else { return }
+            if case .failed = state {
+                DispatchQueue.main.async { [weak self, weak browser] in
+                    guard let self, let browser, self.browser === browser else { return }
+                    self.onEndpointsChanged?([])
+                }
+            }
+        }
+        self.browser = browser
+        browser.start(queue: queue)
+    }
+
+    func stop() {
+        browser?.stateUpdateHandler = nil
+        browser?.browseResultsChangedHandler = nil
+        browser?.cancel()
+        browser = nil
+    }
+}
+
+struct CantripLANResponse {
+    let statusCode: Int
+    let body: Data
+}
+
+final class CantripLANRequest: @unchecked Sendable {
+    let endpoint: NWEndpoint
+    let token: String
+    let requestData: Data
+    let timeout: TimeInterval
+    let isDirect: Bool
+    let queue = DispatchQueue(label: "com.cantrip.remote-request")
+    var connection: NWConnection?
+    var continuation: CheckedContinuation<CantripLANResponse, Error>?
+    var responseBuffer = Data()
+    var isCancelled = false
+    var isComplete = false
+    var isReady = false
+
+    init(endpoint: NWEndpoint, token: String, method: String, path: String, body: Data?) {
+        self.endpoint = endpoint
+        self.token = token
+        let payload = body ?? Data()
+        // Bonjour peers are `.service` endpoints on this Wi-Fi. A saved direct address (`.hostPort`)
+        // may cross a Tailscale subnet route, so it gets the Tailscale HTTPS route's 3s deadlines.
+        if case .hostPort = endpoint { isDirect = true } else { isDirect = false }
+        timeout = method == "GET"
+            ? (CantripRemoteAPI.isContentRead(method: method, path: path) ? 20 : isDirect ? 3 : 2)
+            : (payload.count > 256 * 1024 || CantripRemoteAPI.isUploadRoute(path) ? 60
+                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 95 : 12)
+        let header = """
+        \(method) \(path) HTTP/1.1\r
+        Host: cantrip.local\r
+        Authorization: Bearer \(token)\r
+        Accept: application/json\r
+        Accept-Encoding: gzip\r
+        Content-Type: \(method == "PUT" && CantripRemoteAPI.isUploadRoute(path) ? "application/octet-stream" : "application/json")\r
+        Content-Length: \(payload.count)\r
+        Connection: close\r
+        \r
+
+        """
+        var requestData = Data(header.utf8)
+        requestData.append(payload)
+        self.requestData = requestData
+    }
+
+    func run() async throws -> CantripLANResponse {
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                queue.async {
+                    guard !self.isCancelled else {
+                        continuation.resume(throwing: CancellationError())
+                        return
+                    }
+                    self.continuation = continuation
+                    self.start()
+                }
+            }
+        } onCancel: {
+            self.cancel()
+        }
+    }
+
+    func cancel() {
+        queue.async {
+            self.isCancelled = true
+            self.finish(.failure(CancellationError()))
+        }
+    }
+
+    func start() {
+        let connection = NWConnection(
+            to: endpoint,
+            using: CantripLANProtocol.parameters(token: token)
+        )
+        self.connection = connection
+        connection.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .ready:
+                self.isReady = true
+                self.sendRequest()
+            case .failed(let error):
+                self.finish(.failure(CantripRemoteError.transport(
+                    error.localizedDescription
+                )))
+            case .cancelled where !self.isComplete:
+                self.finish(.failure(
+                    self.isCancelled
+                        ? CancellationError()
+                        : CantripRemoteError.transport("The local connection closed.")
+                ))
+            default:
+                break
+            }
+        }
+        connection.start(queue: queue)
+        queue.asyncAfter(deadline: .now() + (isDirect ? 3 : 2)) { [weak self] in
+            guard let self, !self.isReady, !self.isComplete else { return }
+            self.finish(.failure(CantripRemoteError.transport(
+                "The local connection timed out."
+            )))
+        }
+        queue.asyncAfter(deadline: .now() + timeout) { [weak self] in
+            guard let self, !self.isComplete else { return }
+            self.finish(.failure(CantripRemoteError.transport(
+                "The local connection timed out."
+            )))
+        }
+    }
+
+    func sendRequest() {
+        guard let connection else { return }
+        connection.send(content: requestData, completion: .contentProcessed { [weak self] error in
+            guard let self else { return }
+            if let error {
+                self.finish(.failure(CantripRemoteError.transport(
+                    error.localizedDescription
+                )))
+            } else {
+                self.receiveResponse()
+            }
+        })
+    }
+
+    func receiveResponse() {
+        connection?.receive(
+            minimumIncompleteLength: 1,
+            maximumLength: 64 * 1024
+        ) { [weak self] data, _, complete, error in
+            guard let self, !self.isComplete else { return }
+            if let data {
+                self.responseBuffer.append(data)
+            }
+            do {
+                if let response = try self.parseResponse() {
+                    self.finish(.success(response))
+                } else if let error {
+                    self.finish(.failure(CantripRemoteError.transport(
+                        error.localizedDescription
+                    )))
+                } else if complete {
+                    self.finish(.failure(CantripRemoteError.invalidResponse))
+                } else {
+                    self.receiveResponse()
+                }
+            } catch {
+                self.finish(.failure(error))
+            }
+        }
+    }
+
+    func parseResponse() throws -> CantripLANResponse? {
+        let separator = Data("\r\n\r\n".utf8)
+        guard let headerRange = responseBuffer.range(of: separator) else {
+            guard responseBuffer.count <= 64 * 1024 else {
+                throw CantripRemoteError.invalidResponse
+            }
+            return nil
+        }
+        guard let header = String(
+            data: responseBuffer[..<headerRange.lowerBound],
+            encoding: .utf8
+        ) else {
+            throw CantripRemoteError.invalidResponse
+        }
+        let lines = header.components(separatedBy: "\r\n")
+        let statusParts = lines.first?.split(separator: " ", maxSplits: 2) ?? []
+        guard statusParts.count >= 2, let statusCode = Int(statusParts[1]) else {
+            throw CantripRemoteError.invalidResponse
+        }
+        return try Self.response(statusCode: statusCode, headerLines: lines.dropFirst(),
+                                 buffer: responseBuffer, bodyStart: headerRange.upperBound)
+    }
+
+    /// The body once all of it has arrived (nil before then), decoded when the host gzipped it.
+    static func response(statusCode: Int, headerLines: ArraySlice<String>, buffer: Data,
+                         bodyStart: Int) throws -> CantripLANResponse? {
+        var fields: [String: String] = [:]
+        for line in headerLines {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            fields[parts[0].trimmingCharacters(in: .whitespacesAndNewlines).lowercased()]
+                = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let limit = 32 * 1024 * 1024
+        guard let contentLength = fields["content-length"].flatMap(Int.init),
+              contentLength >= 0, contentLength <= limit else {
+            throw CantripRemoteError.invalidResponse
+        }
+        guard buffer.count - bodyStart >= contentLength else { return nil }
+        guard let body = CantripGzip.body(buffer.subdata(in: bodyStart..<(bodyStart + contentLength)),
+                                          contentEncoding: fields["content-encoding"], limit: limit) else {
+            throw CantripRemoteError.invalidResponse
+        }
+        return CantripLANResponse(statusCode: statusCode, body: body)
+    }
+
+    func finish(_ result: Result<CantripLANResponse, Error>) {
+        guard !isComplete else { return }
+        isComplete = true
+        connection?.stateUpdateHandler = nil
+        connection?.cancel()
+        connection = nil
+        let continuation = continuation
+        self.continuation = nil
+        continuation?.resume(with: result)
+    }
+}
+
+enum CantripHistoryWindow {
+    static let recentExchanges = 3
+    /// The open tab keeps messages it has shown, up to this many, as new ones arrive.
+    static let maximumShownMessages = 150
+}
+
