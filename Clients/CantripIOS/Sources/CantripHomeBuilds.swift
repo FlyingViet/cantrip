@@ -45,6 +45,7 @@ struct CantripHomeBuildsView: View {
         ScrollView {
             content
         }
+        .background(CantripHomeTheme.canvasBackground)
         .navigationTitle("Builds")
         .toolbar {
             if let page = pageURL {

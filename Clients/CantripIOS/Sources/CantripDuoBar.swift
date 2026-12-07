@@ -68,10 +68,43 @@ struct CantripDuoVerticalBar: ViewModifier {
 
 // MARK: - Unified Full-Width iPhone Duo Inline Top Bar (Matches Familiar)
 
+/// Screen-edge display corner radii (from `GeometryProxy.containerCornerInsets` on iOS 26+),
+/// used to keep top-bar and Space header buttons clear of physical curved display corners.
+struct CantripDuoCornerInsets: Equatable, Sendable {
+    var topLeading: CGSize = .zero
+    var topTrailing: CGSize = .zero
+    var bottomLeading: CGSize = .zero
+    var bottomTrailing: CGSize = .zero
+
+    static let zero = CantripDuoCornerInsets()
+
+    #if os(iOS)
+    init(from corners: RectangleCornerInsets) {
+        self.topLeading = corners.topLeading
+        self.topTrailing = corners.topTrailing
+        self.bottomLeading = corners.bottomLeading
+        self.bottomTrailing = corners.bottomTrailing
+    }
+    #endif
+
+    init(
+        topLeading: CGSize = .zero,
+        topTrailing: CGSize = .zero,
+        bottomLeading: CGSize = .zero,
+        bottomTrailing: CGSize = .zero
+    ) {
+        self.topLeading = topLeading
+        self.topTrailing = topTrailing
+        self.bottomLeading = bottomLeading
+        self.bottomTrailing = bottomTrailing
+    }
+}
+
 /// Resolved screen-coordinate frames for Cantrip's single-row inline Duo top bar (and compact Space
-/// status strip when a Space is open), keeping every item clear of hardware camera occlusions.
+/// status strip + Space header insets when a Space is open), keeping every item clear of hardware
+/// camera occlusions and curved screen corners.
 struct CantripDuoTopBarLayout: Equatable {
-    /// Unified single-row top bar frame in screen coordinates (clear of camera occlusions).
+    /// Unified single-row top bar frame in screen coordinates (clear of camera occlusions & corners).
     let barRect: CGRect
     /// Extra vertical height to reserve below `safe.top` for the top bar (0 when inline inside `safe.top`).
     let contentTopPadding: CGFloat
@@ -81,6 +114,10 @@ struct CantripDuoTopBarLayout: Equatable {
     let spaceStatusRect: CGRect
     /// Extra vertical height to reserve below `safe.top` for the Space status strip (0 when inside `safe.top`).
     let spaceStatusTopPadding: CGFloat
+    /// Horizontal leading inset for an open Space's inline header bar (clears left corners & left cameras).
+    let spaceHeaderLeadingInset: CGFloat
+    /// Horizontal trailing inset for an open Space's inline header bar (clears right corners & right cameras).
+    let spaceHeaderTrailingInset: CGFloat
 }
 
 enum CantripDuoLayoutMetrics {
@@ -90,8 +127,21 @@ enum CantripDuoLayoutMetrics {
     /// Fallback right-edge camera clearance on Duo poses when `reservedRegions` omits the corner camera
     /// (e.g. while the system status bar is hidden on the inner display or before first layout).
     static let topRightCameraFallbackInset: CGFloat = 86
-    static let compactTopOffset: CGFloat = 6
+    static let compactTopOffset: CGFloat = 8
     static let compactBottomPadding: CGFloat = 4
+    static let cornerClearanceMargin: CGFloat = 4
+
+    /// Horizontal inset needed at vertical offset `y` from the top edge so controls never clip
+    /// into a physical rounded screen corner of radii `(corner.width, corner.height)`.
+    static func topCornerHorizontalInset(y: CGFloat, corner: CGSize, margin: CGFloat = cornerClearanceMargin) -> CGFloat {
+        let rx = max(0, corner.width)
+        let ry = max(0, corner.height)
+        guard rx > 12, ry > 12, y < ry else { return 0 }
+        let dy = max(0, ry - y)
+        let ratio = min(1, dy / ry)
+        let curveCut = rx * (1 - sqrt(max(0, 1 - ratio * ratio)))
+        return curveCut > 1 ? (curveCut + margin).rounded(.up) : 0
+    }
 
     /// Merges observed `ChatDisplayTraits` with `CantripHingeStatus` and window dimensions so Duo
     /// posture resolves cleanly even when `.toolbarVerticalBehavior(.disabled)` causes `verticalBarEdge`
@@ -164,13 +214,14 @@ enum CantripDuoLayoutMetrics {
         isDuoDevice(traits: traits, hingeStatus: hingeStatus, isPad: isPad)
     }
 
-    /// Resolves the unified single-row top bar and standalone Space status strip in screen coordinates,
-    /// placing them inside `safe.top` whenever a top camera band exists and clamping away from every
-    /// overlapping hardware occlusion (such as the Duo's top-right camera, or top-left in folded landscape).
+    /// Resolves the unified single-row top bar, standalone Space status strip, and Space header insets
+    /// in screen coordinates, placing them inside `safe.top` whenever a top camera band exists and
+    /// clamping away from every overlapping hardware camera occlusion AND curved display corner.
     static func topBarLayout(
         screen: CGSize,
         safe: EdgeInsets,
         occlusions: [CGRect] = [],
+        corners: CantripDuoCornerInsets = .zero,
         isLandscape: Bool = false
     ) -> CantripDuoTopBarLayout {
         let barFitsInSafeTop = safe.top >= topBarHeight + 10
@@ -193,13 +244,21 @@ enum CantripDuoLayoutMetrics {
             contentTopPadding = max(0, headerBackgroundHeight - safe.top)
         }
 
+        // Folded landscape rotated with camera at bottom-right has a flat hinge on top (small top corners,
+        // large bottom-trailing corner + bottom safe inset): don't waste 86pt on the top-right there.
+        let cameraConfirmedAtBottom = corners.topTrailing.width > 0
+            && corners.topTrailing.width <= 16
+            && corners.bottomTrailing.width >= 50
+        let applyTopRightFallback = !cameraConfirmedAtBottom
+
         let barRect = horizontalBandRect(
             y: barY,
             height: topBarHeight,
             screen: screen,
             safe: safe,
             occlusions: occlusions,
-            applyTopRightCameraFallback: true
+            corners: corners,
+            applyTopRightCameraFallback: applyTopRightFallback
         )
 
         let stripFitsInSafeTop = safe.top >= statusStripHeight + 6
@@ -214,7 +273,7 @@ enum CantripDuoLayoutMetrics {
             }
             spaceStatusTopPadding = 0
         } else {
-            stripY = max(safe.top, 4)
+            stripY = max(safe.top, 8)
             spaceStatusTopPadding = max(0, (stripY + statusStripHeight + 2) - safe.top)
         }
         let spaceStatusRect = horizontalBandRect(
@@ -223,16 +282,49 @@ enum CantripDuoLayoutMetrics {
             screen: screen,
             safe: safe,
             occlusions: occlusions,
-            applyTopRightCameraFallback: true
+            corners: corners,
+            applyTopRightCameraFallback: applyTopRightFallback
         )
+
+        // Compute exact leading/trailing clearance for the open Space header bar directly against its
+        // actual vertical band `[spaceHeaderY, spaceHeaderY + topBarHeight]`, so tall camera columns
+        // (e.g. Folded Portrait y=0..174, Unfolded Landscape y=0..124, Unfolded Upright 144pt wide)
+        // and top-left cameras (Folded Landscape) never cover Back or the trailing Space actions.
+        let spaceHeaderY = safe.top + spaceStatusTopPadding
+        let spaceHeaderRect = horizontalBandRect(
+            y: spaceHeaderY,
+            height: topBarHeight,
+            screen: screen,
+            safe: safe,
+            occlusions: occlusions,
+            corners: corners,
+            applyTopRightCameraFallback: applyTopRightFallback && safe.top < 60
+        )
+        let rawSpaceLeading = max(0, spaceHeaderRect.minX - safe.leading)
+        // Align `< Back` cleanly with the top-left status strip & sidebar toggle on large curved corners.
+        let spaceHeaderLeadingInset = corners.topLeading.width >= 30
+            ? max(rawSpaceLeading, max(0, spaceStatusRect.minX - safe.leading))
+            : rawSpaceLeading
+        let spaceHeaderTrailingInset = max(0, (screen.width - safe.trailing) - spaceHeaderRect.maxX)
 
         return CantripDuoTopBarLayout(
             barRect: barRect,
             contentTopPadding: contentTopPadding,
             headerBackgroundHeight: headerBackgroundHeight,
             spaceStatusRect: spaceStatusRect,
-            spaceStatusTopPadding: spaceStatusTopPadding
+            spaceStatusTopPadding: spaceStatusTopPadding,
+            spaceHeaderLeadingInset: spaceHeaderLeadingInset,
+            spaceHeaderTrailingInset: spaceHeaderTrailingInset
         )
+    }
+
+    /// Reads the physical screen corner insets reported by iOS 26+ `GeometryProxy.containerCornerInsets`.
+    static func cornerInsets(in geometry: GeometryProxy) -> CantripDuoCornerInsets {
+        #if os(iOS)
+        return CantripDuoCornerInsets(from: geometry.containerCornerInsets)
+        #else
+        return .zero
+        #endif
     }
 
     /// Returns hardware camera / sensor occlusion rects converted to screen coordinates (matching
@@ -255,10 +347,13 @@ enum CantripDuoLayoutMetrics {
         screen: CGSize,
         safe: EdgeInsets,
         occlusions: [CGRect],
+        corners: CantripDuoCornerInsets,
         applyTopRightCameraFallback: Bool
     ) -> CGRect {
-        var minX = safe.leading
-        var maxX = max(minX, screen.width - safe.trailing)
+        let leadingCorner = topCornerHorizontalInset(y: y, corner: corners.topLeading)
+        let trailingCorner = topCornerHorizontalInset(y: y, corner: corners.topTrailing)
+        var minX = max(safe.leading, leadingCorner)
+        var maxX = max(minX, screen.width - max(safe.trailing, trailingCorner))
         var matchedCutout = false
 
         for cutout in occlusions where cutout.minY < (y + height) && cutout.maxY > y {
@@ -271,7 +366,7 @@ enum CantripDuoLayoutMetrics {
         }
 
         if !matchedCutout && applyTopRightCameraFallback {
-            maxX = min(maxX, screen.width - topRightCameraFallbackInset)
+            maxX = min(maxX, screen.width - max(topRightCameraFallbackInset, trailingCorner))
         }
 
         return CGRect(x: minX, y: y, width: max(0, maxX - minX), height: height)
@@ -281,7 +376,9 @@ enum CantripDuoLayoutMetrics {
 extension EnvironmentValues {
     /// True when Cantrip renders its unified full-width inline horizontal top bar on iPhone Duo.
     @Entry var cantripDuoTopBar = false
-    /// Trailing camera clearance for an open Space's header bar when the Duo top camera sits on the right.
+    /// Leading corner/camera clearance for an open Space's header bar on iPhone Duo.
+    @Entry var cantripDuoSpaceLeadingInset: CGFloat = 0
+    /// Trailing corner/camera clearance for an open Space's header bar on iPhone Duo.
     @Entry var cantripDuoSpaceTrailingInset: CGFloat = 0
 }
 
@@ -393,15 +490,16 @@ private enum CantripRootControllerPatch {
 
 /// Inline time + battery indicator grouped tightly on the left (clear of any top-right camera).
 struct CantripDuoClockAndBattery: View {
+    var compact = false
     @StateObject private var battery = CantripDuoBatteryMonitor()
 
     var body: some View {
         TimelineView(.everyMinute) { context in
-            HStack(spacing: 6) {
+            HStack(spacing: compact ? 4 : 6) {
                 Text(context.date, format: .dateTime.hour(.defaultDigits(amPM: .omitted)).minute())
                     .foregroundStyle(.white.opacity(0.92))
                 if let level = battery.level {
-                    HStack(spacing: 3) {
+                    HStack(spacing: compact ? 2 : 3) {
                         Image(systemName: battery.symbol)
                             .foregroundStyle(level < 0.2 && !battery.charging ? Color.red : Color.white.opacity(0.82))
                         Text(level, format: .percent.precision(.fractionLength(0)))
@@ -409,7 +507,7 @@ struct CantripDuoClockAndBattery: View {
                     }
                 }
             }
-            .font(.system(size: 13, weight: .semibold).monospacedDigit())
+            .font(.system(size: compact ? 11.5 : 13, weight: .semibold).monospacedDigit())
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
             .accessibilityElement(children: .combine)
@@ -420,12 +518,15 @@ struct CantripDuoClockAndBattery: View {
 
 /// Standalone left-aligned time + battery strip shown above open Spaces when the system status bar is hidden.
 struct CantripDuoStatusStrip: View {
+    var hasLeadingCornerInset = false
+
     var body: some View {
         HStack(spacing: 0) {
             CantripDuoClockAndBattery()
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, hasLeadingCornerInset ? 6 : 14)
+        .padding(.trailing, 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
@@ -473,9 +574,9 @@ private final class CantripDuoBatteryMonitor: ObservableObject {
 }
 
 /// Single-row inline horizontal top bar for Cantrip on iPhone Duo: left = menu/sidebar toggle (with
-/// working/input badge) + status dot + left-aligned time & battery (clear of the top-right camera);
-/// middle = compact mascot / tab / section title; right = compact action capsule (optional section
-/// action, View Mac, Settings, Chat/Tab menu), automatically clamped clear of hardware cameras.
+/// working/input badge) + status dot + left-aligned time & battery (clear of corners & cameras);
+/// middle = compact mascot / tab / section title; right = compact action capsule matching desktop
+/// chrome, automatically sized and clipped clear of hardware corners and cameras.
 struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: View>: View {
     let isUnfolded: Bool
     let isSidebarOpen: Bool
@@ -484,23 +585,28 @@ struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: Vie
     let statusColor: Color
     let showsInlineClockAndBattery: Bool
     let isNavigationEnabled: Bool
+    var barWidth: CGFloat = 600
+    var hasLeadingCornerInset: Bool = false
     let onToggleNavigation: () -> Void
     @ViewBuilder var title: () -> TitleContent
     @ViewBuilder var auxiliary: () -> Auxiliary
     @ViewBuilder var capsuleActions: () -> CapsuleActions
 
+    private var isCompactWidth: Bool { barWidth > 0 && barWidth < 430 }
+
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: isCompactWidth ? 5 : 8) {
             Button {
                 guard CantripSwipeTaps.allowsTap() else { return }
                 onToggleNavigation()
             } label: {
                 Image(systemName: isUnfolded ? "sidebar.left" : "line.3.horizontal")
                     .symbolVariant(isUnfolded && isSidebarOpen ? .fill : .none)
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: isCompactWidth ? 13 : 14, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 34, height: 34)
-                    .background(Color.white.opacity(0.08), in: Circle())
+                    .frame(width: isCompactWidth ? 30 : 34, height: isCompactWidth ? 30 : 34)
+                    .background(CantripHomeTheme.toolbarPillFill(for: .dark), in: Circle())
+                    .overlay(Circle().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: .dark), lineWidth: 1))
                     .overlay(alignment: .topTrailing) {
                         if !isSidebarOpen {
                             CantripTabsBadge(workingCount: workingCount, inputCount: inputCount)
@@ -524,11 +630,11 @@ struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: Vie
             .accessibilityIdentifier(isUnfolded ? "duo.rail.sidebar" : "home.tabs")
 
             if showsInlineClockAndBattery {
-                HStack(spacing: 7) {
+                HStack(spacing: isCompactWidth ? 5 : 7) {
                     Circle()
                         .fill(statusColor)
                         .frame(width: 6, height: 6)
-                    CantripDuoClockAndBattery()
+                    CantripDuoClockAndBattery(compact: isCompactWidth)
                 }
             }
 
@@ -538,19 +644,20 @@ struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: Vie
 
             auxiliary()
 
-            HStack(spacing: 2) {
+            HStack(spacing: isCompactWidth ? 1 : 2) {
                 capsuleActions()
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, isCompactWidth ? 3 : 4)
             .padding(.vertical, 2)
-            .background(Color.white.opacity(0.07), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            .background(CantripHomeTheme.toolbarPillFill(for: .dark), in: Capsule())
+            .overlay(Capsule().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: .dark), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
-        .padding(.leading, 12)
+        .padding(.leading, hasLeadingCornerInset ? 4 : (isCompactWidth ? 8 : 12))
         .padding(.trailing, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Cantrip navigation bar")
         .accessibilityIdentifier("cantrip.duo.topBar")

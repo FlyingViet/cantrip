@@ -437,6 +437,9 @@ struct CantripHomeTasksView: View {
                     }
                     if shownViews.isEmpty, !upcomingSupported {
                         taskRows
+                            #if os(iOS)
+                            .listRowBackground(Color.clear)
+                            #endif
                     } else {
                         if !shownViews.isEmpty {
                             Section {
@@ -444,6 +447,9 @@ struct CantripHomeTasksView: View {
                             } header: {
                                 CantripHomeSectionHeader(section: .views, count: shownViews.count, collapsed: $viewsCollapsed)
                             }
+                            #if os(iOS)
+                            .listRowBackground(Color.clear)
+                            #endif
                         }
                         if upcomingSupported {
                             Section {
@@ -456,6 +462,9 @@ struct CantripHomeTasksView: View {
                             } header: {
                                 CantripHomeSectionHeader(section: .upcoming, count: upcoming.count, collapsed: $upcomingCollapsed)
                             }
+                            #if os(iOS)
+                            .listRowBackground(Color.clear)
+                            #endif
                         }
                         Section {
                             if !tasksCollapsed {
@@ -468,9 +477,15 @@ struct CantripHomeTasksView: View {
                         } header: {
                             CantripHomeSectionHeader(section: .tasks, count: tasks.count, collapsed: $tasksCollapsed)
                         }
+                        #if os(iOS)
+                        .listRowBackground(Color.clear)
+                        #endif
                     }
                 }
                 .listStyle(.plain)
+                #if os(iOS)
+                .scrollContentBackground(.hidden)
+                #endif
                 .safeAreaInset(edge: .top, spacing: 0) { CantripSavedCopyNotice(model: remote, scope: .tasks) }
                 .overlay(alignment: .bottom) { upcomingStatusCapsule }
                 // The views grid's one destination, outside the lazy list (see CantripHomeViewGridView).
@@ -484,6 +499,10 @@ struct CantripHomeTasksView: View {
                 }
             }
         }
+        #if os(iOS)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CantripHomeTheme.canvasBackground)
+        #endif
         .navigationTitle("Tasks")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
@@ -1532,6 +1551,10 @@ struct CantripHomeArtifactsView: View {
                 .safeAreaInset(edge: .top, spacing: 0) { CantripSavedCopyNotice(model: remote, scope: .artifacts) }
             }
         }
+        #if os(iOS)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(CantripHomeTheme.canvasBackground)
+        #endif
         .navigationTitle("Artifacts")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {

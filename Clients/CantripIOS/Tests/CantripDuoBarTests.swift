@@ -112,16 +112,187 @@ final class CantripDuoBarTests: XCTestCase {
         XCTAssertEqual(landscapeBar.barRect.height, CantripDuoLayoutMetrics.topBarHeight)
         XCTAssertLessThan(landscapeBar.barRect.maxX, landscapeCamera.minX)
 
-        // 4. Folded landscape (top-left camera): shifts bar minX right of the left camera cutout.
+        // 4. Folded landscape (top-left camera + 59pt top-right corner): shifts minX right of camera AND maxX left of rounded corner.
         let leftCamera = CGRect(x: 0, y: 0, width: 82, height: 84)
         let foldedLandscapeBar = CantripDuoLayoutMetrics.topBarLayout(
             screen: CGSize(width: 678, height: 466),
             safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
             occlusions: [leftCamera],
+            corners: CantripDuoCornerInsets(
+                topLeading: CGSize(width: 84, height: 82),
+                topTrailing: CGSize(width: 59, height: 59)
+            ),
             isLandscape: true
         )
         XCTAssertGreaterThan(foldedLandscapeBar.barRect.minX, leftCamera.maxX)
-        XCTAssertEqual(foldedLandscapeBar.barRect.maxX, 678)
+        XCTAssertLessThan(foldedLandscapeBar.barRect.maxX, 678 - 10,
+                          "Top-right buttons must clear the 59pt curved corner in folded landscape")
+        XCTAssertGreaterThan(foldedLandscapeBar.spaceHeaderLeadingInset, leftCamera.maxX,
+                             "Open Space Back button must clear the top-left camera in folded landscape")
+
+        // 5. Real iOS 27.2 Duo Unfolded Landscape (951x669, TL/TT 55pt corners, right camera 84x124):
+        // top-left sidebar button & status strip must clear the 55pt corner, and Space header must clear camera.
+        let realLandscape = CantripDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 951, height: 669),
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0),
+            occlusions: [CGRect(x: 867, y: 0, width: 84, height: 124)],
+            corners: CantripDuoCornerInsets(
+                topLeading: CGSize(width: 55, height: 55),
+                topTrailing: CGSize(width: 55, height: 55),
+                bottomLeading: CGSize(width: 21, height: 21),
+                bottomTrailing: CGSize(width: 21, height: 21)
+            ),
+            isLandscape: true
+        )
+        XCTAssertGreaterThanOrEqual(realLandscape.barRect.minX, 24,
+                                    "Unfolded landscape top-left sidebar button must clear the 55pt rounded corner")
+        XCTAssertLessThanOrEqual(realLandscape.barRect.maxX, 857,
+                                 "Unfolded landscape trailing buttons must clear the 84x124 top-right camera")
+        XCTAssertGreaterThanOrEqual(realLandscape.spaceStatusRect.minX, 28,
+                                    "Unfolded landscape Space status strip must clear the 55pt top-left corner")
+        XCTAssertGreaterThanOrEqual(realLandscape.spaceHeaderTrailingInset, 94,
+                                    "Unfolded landscape Space header actions must clear the 84x124 camera extending to y=124")
+
+        // 6. Real iOS 27.2 Duo Unfolded Upright (669x951, TL/TT 55pt corners, 144pt-wide camera at x=525..669, y=0..82):
+        let realUpright = CantripDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 669, height: 951),
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 34, trailing: 0),
+            occlusions: [CGRect(x: 525, y: 0, width: 144, height: 82)],
+            corners: CantripDuoCornerInsets(
+                topLeading: CGSize(width: 55, height: 55),
+                topTrailing: CGSize(width: 55, height: 55),
+                bottomLeading: CGSize(width: 21, height: 21),
+                bottomTrailing: CGSize(width: 21, height: 21)
+            ),
+            isLandscape: false
+        )
+        XCTAssertGreaterThanOrEqual(realUpright.barRect.minX, 24)
+        XCTAssertLessThanOrEqual(realUpright.barRect.maxX, 515)
+        XCTAssertGreaterThanOrEqual(realUpright.spaceHeaderTrailingInset, 154,
+                                    "Unfolded upright Space header actions must clear the 144pt-wide camera")
+
+        // 7. Real iOS 27.2 Duo Folded Portrait (466x678, safe.top=82, camera occlusion 84x174 extending past safe.top!):
+        let realFoldedPortrait = CantripDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 466, height: 678),
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            occlusions: [CGRect(x: 382, y: 0, width: 84, height: 174)],
+            corners: CantripDuoCornerInsets(
+                topLeading: .zero,
+                topTrailing: CGSize(width: 84, height: 82),
+                bottomLeading: .zero,
+                bottomTrailing: CGSize(width: 25, height: 25)
+            ),
+            isLandscape: false
+        )
+        XCTAssertEqual(realFoldedPortrait.barRect.minX, 0, "Flat left hinge needs no corner inset")
+        XCTAssertLessThanOrEqual(realFoldedPortrait.barRect.maxX, 372)
+        XCTAssertGreaterThanOrEqual(realFoldedPortrait.spaceHeaderTrailingInset, 94,
+                                    "Folded portrait Space header at y=82..126 must clear the tall y=0..174 camera occlusion")
+
+        // 8. Real iOS 27.2 Duo Folded Landscape rotated with camera at bottom-right (flat hinge on top, safe.bottom=82):
+        let realFoldedLandscapeBottomCam = CantripDuoLayoutMetrics.topBarLayout(
+            screen: CGSize(width: 678, height: 466),
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 82, trailing: 0),
+            occlusions: [],
+            corners: CantripDuoCornerInsets(
+                topLeading: CGSize(width: 8, height: 8),
+                topTrailing: CGSize(width: 8, height: 8),
+                bottomLeading: .zero,
+                bottomTrailing: CGSize(width: 84, height: 82)
+            ),
+            isLandscape: true
+        )
+        XCTAssertEqual(realFoldedLandscapeBottomCam.barRect.maxX, 678,
+                       "When camera is confirmed at bottom-right and top is the flat hinge, top bar uses full width")
+    }
+
+    /// Verifies that presenting a full-screen Duo Space overlay inside `ChatNavigationView.duoShell`
+    /// keeps the underlying persistent sidebar and Spaces grid widths completely frozen (zero reflow,
+    /// zero 4-column -> 3-column jump, zero black right-edge gap).
+    func testDuoSpaceOverlayPreservesUnderlyingGridWidthWithoutReflow() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        var measuredContentWidths: [CGFloat] = []
+
+        struct Harness: View {
+            @Binding var spaceOpen: Bool
+            let onWidth: (CGFloat) -> Void
+
+            var body: some View {
+                ChatNavigationView(
+                    isTabListPresented: .constant(false),
+                    hasTabs: true,
+                    canSelectTabs: true,
+                    allowsSidebar: false,
+                    showsPersistentSidebar: true,
+                    usesDuoTopBar: true,
+                    showsDuoTopBar: !spaceOpen,
+                    isSpaceOverlayPresented: spaceOpen,
+                    sidebar: { _, _ in EmptyView() },
+                    content: {
+                        Color.clear
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { w in
+                                if w > 0 { onWidth(w) }
+                            }
+                    },
+                    persistentSidebar: {
+                        Color.gray.frame(width: CantripDuoSidebar.width)
+                    },
+                    persistentRail: { EmptyView() },
+                    duoTopBar: { _ in Color.clear },
+                    inspector: { EmptyView() },
+                    duoSpaceOverlay: { _ in
+                        Color.blue.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                )
+                .frame(width: 951, height: 669)
+            }
+        }
+
+        let state = Box(false)
+        let controller = UIHostingController(rootView: Harness(
+            spaceOpen: Binding(get: { state.value }, set: { state.value = $0 }),
+            onWidth: { measuredContentWidths.append($0) }
+        ))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(origin: .zero, size: CGSize(width: 951, height: 669))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        try await Task.sleep(for: .milliseconds(350))
+        let initialWidth = try XCTUnwrap(measuredContentWidths.last)
+        XCTAssertGreaterThan(initialWidth, 400, "Content column must keep at least 400pt beside the sidebar")
+        XCTAssertLessThanOrEqual(initialWidth, 951 - CantripDuoSidebar.width + 2,
+                                 "Content column should sit beside the 288pt Duo sidebar")
+        measuredContentWidths = [initialWidth]
+
+        state.value = true
+        controller.rootView = Harness(
+            spaceOpen: Binding(get: { state.value }, set: { state.value = $0 }),
+            onWidth: { measuredContentWidths.append($0) }
+        )
+        try await Task.sleep(for: .milliseconds(450))
+
+        state.value = false
+        controller.rootView = Harness(
+            spaceOpen: Binding(get: { state.value }, set: { state.value = $0 }),
+            onWidth: { measuredContentWidths.append($0) }
+        )
+        try await Task.sleep(for: .milliseconds(450))
+
+        let minWidth = try XCTUnwrap(measuredContentWidths.min())
+        let maxWidth = try XCTUnwrap(measuredContentWidths.max())
+        XCTAssertEqual(minWidth, maxWidth, accuracy: 1.0,
+                       "Opening and closing a Duo Space must NEVER resize the underlying content column (saw \(measuredContentWidths))")
+    }
+
+    private final class Box<T> {
+        var value: T
+        init(_ value: T) { self.value = value }
     }
 
     /// The iPhone Duo open upright (669 x 951 pt, an 81 pt status band): the app-drawn rail, always open

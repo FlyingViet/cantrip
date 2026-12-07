@@ -132,9 +132,14 @@ extension ChatView {
         .task {
             let openInspector = UserDefaults.standard.bool(forKey: "CantripUITestInspector")
             let openDrawer = UserDefaults.standard.bool(forKey: "CantripUITestOpenDrawer")
-            guard openInspector || openDrawer else { return }
+            let sectionRaw = UserDefaults.standard.string(forKey: "CantripUITestHomeSection")
+            let openSpaceID = UserDefaults.standard.string(forKey: "CantripUITestOpenSpace")
+            guard openInspector || openDrawer || sectionRaw != nil || openSpaceID != nil else { return }
             _ = await CantripUITestFixtures.waitUntil { destinationReady && remote.isConnected }
             await CantripUITestFixtures.settle(seconds: 0.8)
+            if let sectionRaw, let section = CantripHomeSection(rawValue: sectionRaw) {
+                homeSection = section
+            }
             if openInspector {
                 if let raw = UserDefaults.standard.string(forKey: "CantripUITestInspectorSegment"),
                    let seg = CantripInspectorSegment(rawValue: raw) {
@@ -148,6 +153,10 @@ extension ChatView {
                 } else {
                     showRemoteTabs = true
                 }
+            }
+            if let openSpaceID, !openSpaceID.isEmpty {
+                await CantripUITestFixtures.settle(seconds: 0.6)
+                openHomeSpace(openSpaceID)
             }
         }
         .task {
@@ -242,15 +251,17 @@ extension ChatView {
         vm.activeLane == .cantrip && isDuoDevice
     }
 
-    /// True while an interactive Space is open in Home so it gets full screen width (matching Familiar).
+    /// True while an interactive Space is open full width on iPhone Duo (or iOS Home).
     var isSpaceFullWidth: Bool {
-        vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen
+        if usesDuoTopBar { return openDuoSpaceID != nil }
+        return vm.activeLane == .home && homeSection == .spaces && isHomeSpaceOpen
     }
 
     /// iPhone Duo unfolded, in Cantrip, with its sidebar open: Gateway Mac's sidebar beside the chat.
-    /// Automatically hidden while an interactive Space is open so the Space uses the full Duo canvas.
+    /// Kept stable while a Duo Space overlay covers the shell so opening/closing a Space never resizes
+    /// the Spaces grid or triggers a 4-column -> 3-column reflow.
     var showsDuoSidebar: Bool {
-        effectiveTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote && !isSpaceFullWidth
+        effectiveTraits.isUnfoldedDuo && isDuoSidebarOpen && vm.activeLane.usesCantripRemote
     }
 
     /// Whichever open state applies: over the chat (narrow) or beside it (saved).
@@ -290,14 +301,19 @@ extension ChatView {
         }
     }
 
-    /// Single-row inline Duo top bar (matching Familiar): menu/sidebar button + status dot + left-aligned
-    /// time & battery + compact context title + right action capsule clear of the top-right camera.
-    func duoInlineTopBar(barWidth: CGFloat) -> some View {
+    /// Single-row inline Duo top bar (matching desktop & Familiar): menu/sidebar button + status dot +
+    /// left-aligned time & battery + compact context title + right action capsule clear of corners & cameras.
+    func duoInlineTopBar(layout: CantripDuoTopBarLayout) -> some View {
+        let barWidth = layout.barRect.width
+        let isCompactWidth = barWidth > 0 && barWidth < 430
+        let buttonSize: CGFloat = isCompactWidth ? 28 : 32
+        let iconSize: CGFloat = isCompactWidth ? 13 : 14
         let busy = vm.sending || importingImages || submittingRemote
         let working = CantripHomeTabCounts.working(in: remote.sessions)
         let needingInput = CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount
         let navOpen = effectiveTraits.isUnfoldedDuo ? isDuoSidebarOpen : showRemoteTabs
         let showsWideAux = barWidth >= 560
+        let showsDesktopBackgroundPill = barWidth >= 680 && vm.activeLane.usesCantripRemote
 
         return CantripDuoTopBar(
             isUnfolded: effectiveTraits.isUnfoldedDuo,
@@ -307,6 +323,8 @@ extension ChatView {
             statusColor: duoTopBarStatusColor,
             showsInlineClockAndBattery: hidesSystemSideColumn,
             isNavigationEnabled: effectiveTraits.isUnfoldedDuo ? vm.activeLane.usesCantripRemote : remoteTabsEnabled,
+            barWidth: barWidth,
+            hasLeadingCornerInset: layout.barRect.minX > 0,
             onToggleNavigation: toggleDuoNavigation
         ) {
             duoTopBarTitle(barWidth: barWidth)
@@ -319,8 +337,11 @@ extension ChatView {
                 CantripDeliveryPicker(deliveryMode: $vm.remoteDeliveryMode, compact: true)
                     .disabled(remote.isMutating || busy)
             }
+            if showsDesktopBackgroundPill {
+                duoTopBarBackgroundPill(busy: busy)
+            }
         } capsuleActions: {
-            duoTopBarSectionAction(busy: busy)
+            duoTopBarSectionAction(busy: busy, buttonSize: buttonSize, iconSize: iconSize)
 
             if vm.activeLane.usesCantripRemote {
                 let attention = CantripInspectorState.attentionCount(
@@ -334,7 +355,7 @@ extension ChatView {
                     withAnimation(.snappy) { showInspector.toggle() }
                 } label: {
                     Image(systemName: "sidebar.right")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(showInspector ? CantripHomeTheme.accentSky : .white)
                         .overlay(alignment: .topTrailing) {
                             if attention > 0, !showInspector {
@@ -344,7 +365,11 @@ extension ChatView {
                                     .offset(x: 2, y: -2)
                             }
                         }
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
+                        .background(
+                            showInspector ? CantripHomeTheme.toolbarPillFill(for: .dark, active: true) : Color.clear,
+                            in: Circle()
+                        )
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -362,9 +387,9 @@ extension ChatView {
                     #endif
                 } label: {
                     Image(systemName: "display")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(remote.isConfigured ? .white : .white.opacity(0.35))
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -379,9 +404,9 @@ extension ChatView {
                 showSettings = true
             } label: {
                 Image(systemName: "gearshape")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: iconSize, weight: .semibold))
                     .foregroundStyle(.white)
-                    .frame(width: 32, height: 32)
+                    .frame(width: buttonSize, height: buttonSize)
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
@@ -389,8 +414,60 @@ extension ChatView {
             .accessibilityLabel("Settings")
             .accessibilityIdentifier("chat.settings")
 
-            chatMenuButton(compactInDuoTopBar: true)
+            chatMenuButton(compactInDuoTopBar: true, buttonSize: buttonSize)
         }
+    }
+
+    /// Compact Background runs pill matching the desktop Home window header on wide Duo poses.
+    private func duoTopBarBackgroundPill(busy: Bool) -> some View {
+        let activeCount = homeBackgroundCount
+        let inputCount = homeBackgroundInputCount
+        let highlighted = inputCount > 0 || activeCount > 0
+        return Button {
+            guard CantripSwipeTaps.allowsTap() else { return }
+            composerFocused = false
+            showHomeBackground = true
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "clock")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(highlighted ? CantripHomeTheme.workingAmber : Color.white.opacity(0.80))
+                Text("Background")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(highlighted ? Color.white : Color.white.opacity(0.84))
+                if inputCount > 0 {
+                    Text("?")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(CantripHomeTheme.workingAmber, in: Capsule())
+                } else if activeCount > 0 {
+                    Text(activeCount > 9 ? "9+" : "\(activeCount)")
+                        .font(.system(size: 10.5, weight: .bold))
+                        .monospacedDigit()
+                        .foregroundStyle(Color.black)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 16, minHeight: 16)
+                        .background(CantripHomeTheme.workingAmber, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 30)
+            .background(CantripHomeTheme.toolbarPillFill(for: .dark), in: Capsule())
+            .overlay(
+                Capsule().strokeBorder(
+                    highlighted ? CantripHomeTheme.workingAmber.opacity(0.35)
+                        : CantripHomeTheme.toolbarPillBorder(for: .dark),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .disabled(busy)
+        .accessibilityLabel("Background")
+        .accessibilityIdentifier("home.background")
     }
 
     @ViewBuilder
@@ -486,7 +563,7 @@ extension ChatView {
     }
 
     @ViewBuilder
-    func duoTopBarSectionAction(busy: Bool) -> some View {
+    func duoTopBarSectionAction(busy: Bool, buttonSize: CGFloat = 32, iconSize: CGFloat = 14) -> some View {
         if vm.activeLane == .home {
             switch homeSection {
             case .chat:
@@ -497,9 +574,9 @@ extension ChatView {
                     openHomeChat(prefill: "Create a task to ")
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -514,9 +591,9 @@ extension ChatView {
                     showNewSpaceSheet = true
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(canCreate ? .white : .white.opacity(0.35))
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -529,9 +606,9 @@ extension ChatView {
                     openHomeChat(prefill: "Create a ")
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -546,9 +623,9 @@ extension ChatView {
                         openURL(page)
                     } label: {
                         Image(systemName: "safari")
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: iconSize, weight: .semibold))
                             .foregroundStyle(.white)
-                            .frame(width: 32, height: 32)
+                            .frame(width: buttonSize, height: buttonSize)
                             .contentShape(Circle())
                     }
                     .buttonStyle(.plain)

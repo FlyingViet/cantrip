@@ -16,6 +16,9 @@ struct CantripHomeSpacesView: View {
     let sendToChat: (String) -> Void
     @Binding var launchedSpaceID: String?
     @Binding var isSpaceOpen: Bool
+    /// Optional external full-screen presenter (used on iPhone Duo so opening/closing a Space
+    /// glides over the stable shell without resizing the sidebar or Spaces grid underneath).
+    var onOpenSpace: ((String) -> Void)? = nil
 
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Environment(\.cantripDuoTopBar) private var usesDuoTopBar
@@ -52,13 +55,15 @@ struct CantripHomeSpacesView: View {
         openChat: @escaping (String?) -> Void,
         sendToChat: @escaping (String) -> Void,
         launchedSpaceID: Binding<String?> = .constant(nil),
-        isSpaceOpen: Binding<Bool> = .constant(false)
+        isSpaceOpen: Binding<Bool> = .constant(false),
+        onOpenSpace: ((String) -> Void)? = nil
     ) {
         self.remote = remote
         self.openChat = openChat
         self.sendToChat = sendToChat
         _launchedSpaceID = launchedSpaceID
         _isSpaceOpen = isSpaceOpen
+        self.onOpenSpace = onOpenSpace
         _spaces = State(initialValue: remote.homeSpaces)
         _spacesSupported = State(initialValue: remote.homeSpacesSupported)
         _spacesError = State(initialValue: remote.homeSpacesError)
@@ -158,6 +163,7 @@ struct CantripHomeSpacesView: View {
         }
         #else
         spacesRootContent
+            .background(CantripHomeTheme.canvasBackground)
             .navigationTitle("Spaces")
             .toolbar {
                 if !displayTraits.hasDuoBar {
@@ -220,7 +226,11 @@ struct CantripHomeSpacesView: View {
     private func consumeLaunchedSpace() {
         guard let target = launchedSpaceID, !target.isEmpty else { return }
         launchedSpaceID = nil
-        openedSpaceID = target
+        if let onOpenSpace {
+            onOpenSpace(target)
+        } else {
+            openedSpaceID = target
+        }
     }
 
     private var spacesGrid: some View {
@@ -314,7 +324,11 @@ struct CantripHomeSpacesView: View {
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 9)
-                    .background(Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(CantripHomeTheme.composerSurface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1)
+                    )
                 }
                 #endif
 
@@ -415,7 +429,11 @@ struct CantripHomeSpacesView: View {
             #if os(iOS)
             guard CantripSwipeTaps.allowsTap() else { return }
             #endif
-            openedSpaceID = space.id
+            if let onOpenSpace {
+                onOpenSpace(space.id)
+            } else {
+                openedSpaceID = space.id
+            }
         } label: {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 8) {
@@ -474,12 +492,12 @@ struct CantripHomeSpacesView: View {
             }
             .padding(13)
             .frame(maxWidth: .infinity, minHeight: 132, alignment: .topLeading)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .strokeBorder(accent.opacity(0.24), lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .buttonStyle(.plain)
         .accessibilityLabel(space.spokenLabel)
@@ -650,6 +668,7 @@ struct CantripSpaceRunnerScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Environment(\.cantripDuoTopBar) private var usesDuoTopBar
+    @Environment(\.cantripDuoSpaceLeadingInset) private var duoLeadingInset
     @Environment(\.cantripDuoSpaceTrailingInset) private var duoTrailingInset
 
     @State private var detail: CantripSpaceDetail?
@@ -692,7 +711,7 @@ struct CantripSpaceRunnerScreen: View {
             #else
             if usesDuoTopBar && !embeddedInInspector {
                 duoInlineHeaderBar
-                Divider().overlay(Color.white.opacity(0.08))
+                Divider().overlay(CantripHomeTheme.hairline)
             }
             #endif
             ZStack(alignment: .bottom) {
@@ -1001,23 +1020,29 @@ struct CantripSpaceRunnerScreen: View {
     }
     #endif
 
-    /// Inline top header bar used when a Space runs on iPhone Duo (matching FamiliarSpaceRunnerView):
+    /// Inline top header bar used when a Space runs on iPhone Duo (matching desktop & Familiar):
     /// top-left `< Back`, centered Space title/icon, and right-aligned Edit / Refresh / More actions
-    /// clear of any top-right camera cutout.
+    /// seamlessly blended with `#1B1C1F` and clamped clear of every hardware corner and camera cutout.
     private var duoInlineHeaderBar: some View {
-        HStack(spacing: 10) {
+        let compact = displayTraits.isFolded
+        let buttonSize: CGFloat = compact ? 28 : 32
+        let iconSize: CGFloat = compact ? 13 : 14
+        return HStack(spacing: compact ? 6 : 10) {
             Button {
-                dismiss()
+                closeSpace()
             } label: {
                 HStack(spacing: 4) {
                     Image(systemName: "chevron.left")
-                        .font(.system(size: 15, weight: .semibold))
+                        .font(.system(size: compact ? 13 : 14, weight: .semibold))
                     Text("Back")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: compact ? 13.5 : 14.5, weight: .medium))
                 }
                 .foregroundStyle(.white)
-                .padding(.vertical, 6)
-                .padding(.trailing, 8)
+                .padding(.horizontal, compact ? 8 : 10)
+                .frame(height: compact ? 30 : 32)
+                .background(CantripHomeTheme.toolbarPillFill(for: .dark), in: Capsule())
+                .overlay(Capsule().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: .dark), lineWidth: 1))
+                .contentShape(Capsule())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("home.space.back")
@@ -1031,7 +1056,7 @@ struct CantripSpaceRunnerScreen: View {
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color(cantripSpaceHex: summary.accent) ?? .accentColor)
                         Text(summary.name)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: compact ? 13.5 : 15, weight: .semibold))
                             .foregroundStyle(.white)
                             .lineLimit(1)
                         if summary.isPrivate {
@@ -1041,7 +1066,7 @@ struct CantripSpaceRunnerScreen: View {
                         }
                     } else {
                         Text("Space")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: compact ? 13.5 : 15, weight: .semibold))
                             .foregroundStyle(.white)
                     }
                 }
@@ -1052,18 +1077,19 @@ struct CantripSpaceRunnerScreen: View {
                         .lineLimit(1)
                 }
             }
+            .layoutPriority(-1)
 
             Spacer(minLength: 4)
 
-            HStack(spacing: 2) {
+            HStack(spacing: compact ? 1 : 2) {
                 Button {
                     editRequestText = ""
                     showingEditSheet = true
                 } label: {
                     Image(systemName: "wand.and.stars")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1074,9 +1100,9 @@ struct CantripSpaceRunnerScreen: View {
                     Task { await handleDataRefresh(reqID: nil) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(isRefreshingData ? Color.secondary : Color.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -1088,23 +1114,23 @@ struct CantripSpaceRunnerScreen: View {
                     spaceOptionsMenuContent
                 } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: iconSize, weight: .semibold))
                         .foregroundStyle(.white)
-                        .frame(width: 32, height: 32)
+                        .frame(width: buttonSize, height: buttonSize)
                         .contentShape(Circle())
                 }
                 .accessibilityLabel("Space options")
                 .accessibilityIdentifier("home.space.options")
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, compact ? 3 : 4)
             .padding(.vertical, 2)
-            .background(Color.white.opacity(0.07), in: Capsule())
-            .overlay(Capsule().strokeBorder(Color.white.opacity(0.10), lineWidth: 1))
+            .background(CantripHomeTheme.toolbarPillFill(for: .dark), in: Capsule())
+            .overlay(Capsule().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: .dark), lineWidth: 1))
         }
-        .padding(.leading, 12)
+        .padding(.leading, max(12, duoLeadingInset))
         .padding(.trailing, max(12, duoTrailingInset))
         .padding(.vertical, 6)
-        .background(Color(.secondarySystemBackground))
+        .background(CantripHomeTheme.canvasBackground)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.space.duoHeader")
     }
