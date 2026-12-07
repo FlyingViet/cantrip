@@ -620,7 +620,11 @@ final class WatchDuplexAudioEngine {
     /// networking is unlocked per TN3135 and real Watch hardware streams mic frames cleanly.
     func start() async throws {
         stateLock.lock()
-        guard !_isRunning else { stateLock.unlock(); return }
+        guard !_isRunning else {
+            _isMuted = false
+            stateLock.unlock()
+            return
+        }
         _isRunning = true
         _isMuted = false
         _isInterrupted = false

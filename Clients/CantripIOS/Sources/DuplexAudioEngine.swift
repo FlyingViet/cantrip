@@ -139,7 +139,11 @@ final class DuplexAudioEngine {
 
     func start() throws {
         stateLock.lock()
-        guard !_isRunning else { stateLock.unlock(); return }
+        guard !_isRunning else {
+            _isMuted = false
+            stateLock.unlock()
+            return
+        }
         _isRunning = true
         _isMuted = false
         _isInterrupted = false
@@ -515,27 +519,8 @@ final class DuplexAudioEngine {
             object: session,
             queue: nil
         ) { [weak self] notification in
-            guard let self, self.isRunning else { return }
             let reasonRaw = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt) ?? 0
-            let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
-            let needsRebuild = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override
-            if needsRebuild {
-                self.audioQueue.async { [weak self] in
-                    guard let self, self.isRunning, !self._isInterrupted,
-                          !self.isReconfiguring, self.engineGeneration == observedGeneration else { return }
-                    self.scheduleRecovery(reason: "route_\(reason.rawValue)", attempt: 0, resetSession: false)
-                }
-            } else if reason == .categoryChange || reason == .routeConfigurationChange {
-                // Allow brief route transitions (e.g., CarPlay/HFP negotiation) to settle before
-                // deciding whether the engine actually stopped.
-                self.audioQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-                    guard let self, self.isRunning, !self._isInterrupted,
-                          !self.isReconfiguring, self.engineGeneration == observedGeneration else { return }
-                    if self.engine?.isRunning != true {
-                        self.scheduleRecovery(reason: "route_stopped_\(reason.rawValue)", attempt: 0, resetSession: false)
-                    }
-                }
-            }
+            self?.handleRouteChangeEvent(reasonRaw: reasonRaw, observedGeneration: observedGeneration)
         }
         interruptionObserver = nc.addObserver(
             forName: AVAudioSession.interruptionNotification,
@@ -552,6 +537,35 @@ final class DuplexAudioEngine {
             self?.scheduleRecovery(reason: "media_reset", attempt: 0, resetSession: true)
         }
         #endif
+    }
+
+    /// Exposed internally for deterministic route-change recovery testing (CarAudio/Bluetooth).
+    func handleRouteChangeEvent(reasonRaw: UInt, observedGeneration: Int? = nil) {
+        guard isRunning else { return }
+        #if os(iOS)
+        let reason = AVAudioSession.RouteChangeReason(rawValue: reasonRaw) ?? .unknown
+        let needsRebuild = reason == .newDeviceAvailable || reason == .oldDeviceUnavailable || reason == .override
+        let isCategoryOrConfig = reason == .categoryChange || reason == .routeConfigurationChange
+        #else
+        let needsRebuild = reasonRaw == 1 || reasonRaw == 2 || reasonRaw == 4
+        let isCategoryOrConfig = reasonRaw == 3 || reasonRaw == 8
+        #endif
+        let gen = observedGeneration ?? engineGeneration
+        if needsRebuild {
+            audioQueue.async { [weak self] in
+                guard let self, self.isRunning, !self._isInterrupted,
+                      !self.isReconfiguring, self.engineGeneration == gen else { return }
+                self.scheduleRecovery(reason: "route_\(reasonRaw)", attempt: 0, resetSession: false, immediate: true)
+            }
+        } else if isCategoryOrConfig {
+            audioQueue.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.isRunning, !self._isInterrupted,
+                      !self.isReconfiguring, self.engineGeneration == gen else { return }
+                if self.engine?.isRunning != true {
+                    self.scheduleRecovery(reason: "route_stopped_\(reasonRaw)", attempt: 0, resetSession: false)
+                }
+            }
+        }
     }
 
     private func removeObservers() {

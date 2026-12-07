@@ -371,6 +371,8 @@ final class WatchDuplexController: ObservableObject {
     private var activeModelLabel: String = "Familiar Duplex"
     private var lastClientLocation: CantripWatchLocation?
     private var epoch: Int = 0
+    /// Exposed internally for deterministic state-machine fuzz assertions.
+    var currentEpochForTests: Int { epoch }
     private var workerControlsAssistantState = false
     private var bargeInSuppressUntil: Date?
     private var needsRuntimeSessionRearm = false
@@ -927,7 +929,7 @@ final class WatchDuplexController: ObservableObject {
     }
 
     private func sendControl(_ json: String) {
-        webSocket?.send(.string(json)) { _ in }
+        audioTransport.sendControlText(json)
     }
 
     /// Receives WebSocket frames off `@MainActor` so binary TTS audio chunks enqueue straight
@@ -1101,6 +1103,7 @@ final class WatchDuplexController: ObservableObject {
     func handleControlEvent(_ event: DuplexVoiceControlEvent) {
         switch event {
         case .sessionReady(_, let model, _, let readyEpoch):
+            if case .fallback = mode { return }
             mode = .live(model: model)
             epoch = max(epoch, readyEpoch)
         case .transcriptDelta(let role, let text, _, _):

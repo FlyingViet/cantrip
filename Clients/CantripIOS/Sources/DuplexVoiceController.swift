@@ -140,6 +140,8 @@ final class DuplexVoiceController: ObservableObject {
     private var locationCancellable: AnyCancellable?
     private var lastSentLocation: CantripClientLocation?
     private var epoch: Int = 0
+    /// Exposed internally for deterministic state-machine fuzz assertions.
+    var currentEpochForTests: Int { epoch }
     private var workerControlsAssistantState = false
     private var bargeInSuppressUntil: Date?
     private var onFallbackCallback: (() -> Void)?
@@ -587,6 +589,7 @@ final class DuplexVoiceController: ObservableObject {
     func handleControlEvent(_ event: DuplexVoiceControlEvent) {
         switch event {
         case .sessionReady(_, let model, _, let readyEpoch):
+            guard !mode.isFallback else { return }
             mode = .liveDuplex(model: model)
             epoch = max(epoch, readyEpoch)
         case .transcriptDelta(let role, let text, let isFinal, _):
