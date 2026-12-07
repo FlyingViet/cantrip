@@ -547,6 +547,88 @@ class ModuleBoundaryAndSizeRuleTests(unittest.TestCase):
             self.assertTrue(all(f.rule == "file-size-guard" for f in findings))
 
 
+class SwiftUIStackAndMacWindowRuleTests(unittest.TestCase):
+    def test_swiftui_stack_safety_catches_deep_modal_and_modifier_chains(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            good_modals = "\n".join(f'            .sheet(isPresented: $s{i}) {{ Text("{i}") }}' for i in range(6))
+            _write(
+                root,
+                "Clients/CantripIOS/Sources/GoodView.swift",
+                f"import SwiftUI\nstruct GoodView: View {{\n    var body: some View {{\n        Text(\"ok\")\n{good_modals}\n    }}\n}}\n",
+            )
+            self.assertEqual(chk.check_swiftui_stack_safety(root), [])
+
+            bad_modals = "\n".join(f'            .sheet(isPresented: $s{i}) {{ Text("{i}") }}' for i in range(16))
+            _write(
+                root,
+                "Clients/CantripIOS/Sources/BloatedModals.swift",
+                f"import SwiftUI\nstruct BloatedModals: View {{\n    var body: some View {{\n        Text(\"boom\")\n{bad_modals}\n    }}\n}}\n",
+            )
+            bad_changes = "\n".join(f"            .onChange(of: v{i}) {{ _, _ in }}" for i in range(26))
+            _write(
+                root,
+                "Clients/CantripIOS/Sources/BloatedChanges.swift",
+                f"import SwiftUI\nstruct BloatedChanges: View {{\n    var body: some View {{\n        Text(\"boom\")\n{bad_changes}\n    }}\n}}\n",
+            )
+            findings = chk.check_swiftui_stack_safety(root)
+            self.assertEqual(len(findings), 2)
+            self.assertTrue(all(f.rule == "swiftui-stack-safety" for f in findings))
+
+    def test_macos_fullsize_window_init_catches_late_stylemask_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(
+                root,
+                "Clients/CantripGatewayMac/Embedded/GoodWindow.swift",
+                """
+                import AppKit
+                func makeWin(_ vc: NSViewController) -> NSWindow {
+                    let w = NSWindow(contentRect: .zero, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+                    w.contentViewController = vc
+                    return w
+                }
+                """,
+            )
+            self.assertEqual(chk.check_macos_fullsize_window_init(root), [])
+
+            _write(
+                root,
+                "Clients/CantripGatewayMac/Embedded/BadWindow.swift",
+                """
+                import AppKit
+                func makeWin(_ vc: NSViewController) -> NSWindow {
+                    let window = NSWindow(contentViewController: vc)
+                    window.styleMask = [.titled, .closable, .fullSizeContentView]
+                    return window
+                }
+                """,
+            )
+            findings = chk.check_macos_fullsize_window_init(root)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].rule, "macos-fullsize-window-init")
+
+    def test_release_arm64_disassembly_stack_analyzer_flags_bloat(self) -> None:
+        import importlib.machinery
+        import importlib.util
+
+        script = REPO_ROOT / "Scripts/ios-release-launch-check.py"
+        loader = importlib.machinery.SourceFileLoader("ios_release_launch_check_test", str(script))
+        spec = importlib.util.spec_from_loader("ios_release_launch_check_test", loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        clean_dis = "sub sp, sp, #0x400\nldr x9, [x8, #0x40]\nldr x9, [x8, #0x40]\n"
+        self.assertEqual(mod.analyze_arm64_disassembly_stack(clean_dis), (2, 1024, 0))
+
+        bloated_dis = "sub sp, sp, #0x5000\nbl ___chkstk_darwin\n" + ("ldr x9, [x8, #0x40]\n" * 30)
+        allocas, max_sub, chkstks = mod.analyze_arm64_disassembly_stack(bloated_dis)
+        self.assertEqual(allocas, 30)
+        self.assertEqual(max_sub, 20480)
+        self.assertEqual(chkstks, 1)
+
+
 class RepoAndWorkflowIntegrationTests(unittest.TestCase):
     def test_live_repo_passes_make_check(self) -> None:
         proc = subprocess.run(
@@ -562,6 +644,8 @@ class RepoAndWorkflowIntegrationTests(unittest.TestCase):
         self.assertIn("xcode-27.1", wf, "Must pin TestFlight job to runners with the xcode-27.1 label")
         self.assertIn("xcrun --sdk iphoneos --show-sdk-version", wf)
         self.assertIn("REQUIRED_SDK=\"27.1\"", wf)
+        self.assertIn('--device "iPhone Duo"', wf, "Release smoke check must exercise Duo shell when available")
+        self.assertIn("--audit-archive", wf, "TestFlight CI must audit Release arm64 SwiftUI stack frames before upload")
 
     def test_ci_workflow_covers_make_check_and_swift_host_verification(self) -> None:
         ci = (REPO_ROOT / ".github/workflows/ci.yml").read_text(encoding="utf-8")

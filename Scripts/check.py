@@ -14,9 +14,13 @@ Rules:
   5. timer-guard      Prevents unannotated new `DispatchQueue.asyncAfter` / `Task.sleep`
                       workarounds in non-test Swift files beyond `Scripts/check-timer-baseline.json`
                       (or annotated with `// check:allow-timer: <reason>`).
-  6. privacy-scan     Catches leaked secrets/tailnet names in uncommitted diffs and invokes an
-                      optional local privacy scanner (`CANTRIP_PRIVACY_SCAN` or
-                      `~/.cache/Cantrip/scrub/privacy_scan.py`) on unpushed commits.
+  8. module-boundaries Keeps non-UI host/client domain layers free of SwiftUI/AppKit/MarkdownUI.
+  9. file-size-guard  Enforces the 2,200-line ceiling on non-test Swift files via baseline.
+  10. swiftui-stack-safety Prevents deep SwiftUI modifier/modal chains in iOS/Familiar views
+                      that blow past iOS's 1 MB main-thread stack in Release builds (`___chkstk_darwin`).
+  11. macos-fullsize-window-init Prevents mutating `NSWindow(contentViewController:)` to add
+                      `.fullSizeContentView` later (which leaves `NSTitlebarContainerView`
+                      behind `contentView` and hides top-bar buttons).
 """
 
 from __future__ import annotations
@@ -1261,6 +1265,152 @@ def check_file_sizes(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# Rule 10: SwiftUI Release stack-safety guard (`swiftui-stack-safety`)
+# ---------------------------------------------------------------------------
+
+IOS_SWIFTUI_SCAN_ROOTS = (
+    "Clients/CantripIOS/Sources",
+    "Clients/CantripFamiliar/Sources",
+)
+
+ALL_SWIFTUI_SCAN_ROOTS = (
+    "Sources/Cantrip",
+    "Clients/CantripIOS/Sources",
+    "Clients/CantripFamiliar/Sources",
+    "Clients/CantripGatewayMac/Sources",
+    "Clients/CantripGatewayMac/Embedded",
+)
+
+SWIFTUI_VIEW_BODY_DECL_RX = re.compile(
+    r"(?:\bvar\s+\w+\s*:\s*some\s+View|\bfunc\s+\w+[^{]*->\s*some\s+View)\s*\{",
+)
+
+SWIFTUI_STACK_MODIFIER_RX = re.compile(
+    r"^\s*\.(sheet|fullScreenCover|alert|confirmationDialog|onChange|onReceive|"
+    r"onAppear|task|overlay|background|toolbar|safeAreaInset|modifier|"
+    r"environment|animation|transition|popover)\b",
+)
+
+SWIFTUI_MODAL_MODIFIER_RX = re.compile(
+    r"^\s*\.(sheet|fullScreenCover|alert|confirmationDialog)\b",
+)
+
+SWIFTUI_ALLOW_STACK_RX = re.compile(r"//\s*check:allow-swiftui-chain\s*:\s*\S+")
+MAX_IOS_MODIFIER_CHAIN = 24
+MAX_MODAL_MODIFIER_CHAIN = 14
+
+
+def check_swiftui_stack_safety(root: Path) -> list[Finding]:
+    """Prevents monolithic SwiftUI modifier/modal chains that overflow iOS's 1 MB Release stack."""
+    findings: list[Finding] = []
+    for rel_dir in ALL_SWIFTUI_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        is_ios_target = rel_dir in IOS_SWIFTUI_SCAN_ROOTS
+        for swift_file in sorted(base.rglob("*.swift")):
+            raw = swift_file.read_text(encoding="utf-8")
+            if "SwiftUI" not in raw:
+                continue
+            code = strip_swift_comments_and_strings(raw)
+            raw_lines = raw.splitlines()
+            rel = str(swift_file.relative_to(root))
+
+            for decl in SWIFTUI_VIEW_BODY_DECL_RX.finditer(code):
+                decl_line = line_number_at(code, decl.start())
+                prev_raw = raw_lines[decl_line - 2] if decl_line >= 2 else ""
+                cur_raw = raw_lines[decl_line - 1] if decl_line >= 1 else ""
+                if SWIFTUI_ALLOW_STACK_RX.search(prev_raw) or SWIFTUI_ALLOW_STACK_RX.search(cur_raw):
+                    continue
+                body = extract_brace_block(code, decl.end() - 1)
+                if not body:
+                    continue
+
+                by_indent: dict[int, int] = {}
+                modals_by_indent: dict[int, int] = {}
+                for ln in body.splitlines():
+                    if SWIFTUI_STACK_MODIFIER_RX.match(ln):
+                        ind = len(ln) - len(ln.lstrip(" "))
+                        by_indent[ind] = by_indent.get(ind, 0) + 1
+                        if SWIFTUI_MODAL_MODIFIER_RX.match(ln):
+                            modals_by_indent[ind] = modals_by_indent.get(ind, 0) + 1
+
+                max_modals = max(modals_by_indent.values(), default=0)
+                if max_modals > MAX_MODAL_MODIFIER_CHAIN:
+                    findings.append(Finding(
+                        "swiftui-stack-safety",
+                        rel,
+                        decl_line,
+                        f"SwiftUI view body chains {max_modals} modal modifiers (limit {MAX_MODAL_MODIFIER_CHAIN}) on a single expression.",
+                        "Extract groups of `.sheet`/`.fullScreenCover`/`.alert` modifiers into shallow `ViewModifier` structs so Release arm64 builds stay well under iOS's 1 MB main-thread stack.",
+                    ))
+                    continue
+
+                max_chain = max(by_indent.values(), default=0)
+                if is_ios_target and max_chain > MAX_IOS_MODIFIER_CHAIN:
+                    findings.append(Finding(
+                        "swiftui-stack-safety",
+                        rel,
+                        decl_line,
+                        f"iOS SwiftUI view body chains {max_chain} state/layout modifiers (limit {MAX_IOS_MODIFIER_CHAIN}) on a single expression.",
+                        "Extract modifier/observer groups into separate `ViewModifier` structs or child views to prevent Release `___chkstk_darwin` stack overflow on physical iOS devices.",
+                    ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Rule 11: macOS `.fullSizeContentView` window construction z-order guard
+# ---------------------------------------------------------------------------
+
+MACOS_WINDOW_SCAN_ROOTS = (
+    "Sources/Cantrip",
+    "Clients/CantripGatewayMac/Sources",
+    "Clients/CantripGatewayMac/Embedded",
+)
+
+NSWINDOW_CVC_RX = re.compile(r"\b(\w+)\s*=\s*NSWindow\s*\(\s*contentViewController\s*:")
+
+
+def check_macos_fullsize_window_init(root: Path) -> list[Finding]:
+    """Flags `NSWindow(contentViewController:)` followed by adding `.fullSizeContentView`.
+
+    AppKit can order `contentView` above `NSTitlebarContainerView` when `.fullSizeContentView`
+    is added after `NSWindow(contentViewController:)`, covering traffic lights and toolbar controls.
+    """
+    findings: list[Finding] = []
+    for rel_dir in MACOS_WINDOW_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            raw = swift_file.read_text(encoding="utf-8")
+            if "NSWindow(contentViewController:" not in raw or "fullSizeContentView" not in raw:
+                continue
+            code = strip_swift_comments_preserve_lines(raw)
+            lines = code.splitlines()
+            rel = str(swift_file.relative_to(root))
+            for idx, ln in enumerate(lines):
+                m = NSWINDOW_CVC_RX.search(ln)
+                if not m:
+                    continue
+                var_name = m.group(1)
+                window_slice = "\n".join(lines[idx : min(len(lines), idx + 20)])
+                mutates_fullsize = re.search(
+                    rf"\b{re.escape(var_name)}\.styleMask\b[^\n]*\.fullSizeContentView\b",
+                    window_slice,
+                )
+                if mutates_fullsize and "ensureTitlebarAboveContentView" not in window_slice:
+                    findings.append(Finding(
+                        "macos-fullsize-window-init",
+                        rel,
+                        idx + 1,
+                        f"`{var_name}` uses `NSWindow(contentViewController:)` and then mutates `styleMask` to include `.fullSizeContentView`.",
+                        "Construct `NSWindow(contentRect:styleMask:backing:defer:)` with `.fullSizeContentView` BEFORE attaching `contentViewController` (or call `ensureTitlebarAboveContentView`) so `NSTitlebarContainerView` stays above `contentView`.",
+                    ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # Runner / CLI
 # ---------------------------------------------------------------------------
 
@@ -1284,6 +1434,8 @@ def run_all_checks(
     findings.extend(check_feature_map(root))
     findings.extend(check_module_boundaries(root))
     findings.extend(check_file_sizes(root))
+    findings.extend(check_swiftui_stack_safety(root))
+    findings.extend(check_macos_fullsize_window_init(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()

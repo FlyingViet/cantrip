@@ -126,7 +126,7 @@ def summarize_ips(path: Path) -> str:
         return f"crash report: {path.name} (unparsed: {exc})"
 
 
-def pick_available_iphone(simctl_json: str) -> tuple[str, str, bool]:
+def pick_available_iphone(simctl_json: str, prefer_duo: bool = False) -> tuple[str, str, bool]:
     data = json.loads(simctl_json)
     candidates = []
     for runtime_id, devs in (data.get("devices") or {}).items():
@@ -137,10 +137,17 @@ def pick_available_iphone(simctl_json: str) -> tuple[str, str, bool]:
             if not dev.get("isAvailable", True):
                 continue
             name = dev.get("name", "")
-            if "iPhone" not in name or "Duo" in name:
+            if "iPhone" not in name:
+                continue
+            is_duo = "Duo" in name
+            if prefer_duo and not is_duo:
+                continue
+            if not prefer_duo and is_duo:
                 continue
             booted = dev.get("state") == "Booted"
             candidates.append((ver, 0 if not booted else -1, name, dev["udid"], booted))
+    if not candidates and prefer_duo:
+        return pick_available_iphone(simctl_json, prefer_duo=False)
     if not candidates:
         raise LaunchCheckError("No available iPhone simulator found")
     candidates.sort(key=lambda c: (c[0], c[1], c[2]), reverse=True)
@@ -148,9 +155,100 @@ def pick_available_iphone(simctl_json: str) -> tuple[str, str, bool]:
     return udid, name, booted
 
 
+# SwiftUI view symbols audited in Release arm64 binaries to prevent 1 MB physical-device
+# stack overflows (`EXC_BAD_ACCESS` in `___chkstk_darwin`, which macOS Simulator's 8 MB stack hides).
+STACK_AUDIT_SYMBOL_MARKERS = (
+    "8ChatViewV",
+    "18ChatNavigationViewV",
+    "15DuoShellColumns",
+    "20DuoSpaceOverlayLayer",
+    "16FamiliarRootViewV",
+    "15CantripHomeTabsV",
+    "21CantripHomeSpacesViewV",
+    "20CantripHomeTasksViewV",
+)
+MAX_RELEASE_DYNAMIC_ALLOCAS = 24
+MAX_RELEASE_STATIC_STACK_BYTES = 16384
+
+
+def analyze_arm64_disassembly_stack(disassembly: str) -> tuple[int, int, int]:
+    """Returns (dynamic_allocas, max_static_sub_sp_bytes, chkstk_calls) from arm64 objdump output."""
+    chkstks = disassembly.count("___chkstk_darwin")
+    subs = [int(m.group(1), 16) for m in re.finditer(r"sub\s+sp,\s+sp,\s+#0x([0-9a-f]+)", disassembly)]
+    max_sub = max(subs) if subs else 0
+    allocas = len(re.findall(r"ldr\s+x9,\s+\[x\d+,\s+#0x40\]", disassembly))
+    return allocas, max_sub, chkstks
+
+
+def audit_archive_stack_frames(
+    archive_path: Path,
+    env: dict[str, str],
+    max_allocas: int = MAX_RELEASE_DYNAMIC_ALLOCAS,
+    max_static_bytes: int = MAX_RELEASE_STATIC_STACK_BYTES,
+) -> None:
+    """Audits Release arm64 SwiftUI view functions in an `.xcarchive` for 1 MB iOS stack safety."""
+    apps = sorted((archive_path / "Products" / "Applications").glob("*.app"))
+    if not apps:
+        raise LaunchCheckError(f"No .app found inside archive {archive_path}")
+    app = apps[0]
+    exec_name = plistlib.loads((app / "Info.plist").read_bytes()).get("CFBundleExecutable", app.stem)
+    binary = app / exec_name
+    dsym = archive_path / "dSYMs" / f"{app.name}.dSYM" / "Contents" / "Resources" / "DWARF" / exec_name
+    if not binary.is_file() or not dsym.is_file():
+        raise LaunchCheckError(f"Missing binary or dSYM for stack audit: {binary} / {dsym}")
+
+    nm = subprocess.run(["nm", "-n", str(dsym)], env=env, capture_output=True, text=True, timeout=60)
+    if nm.returncode != 0:
+        raise LaunchCheckError(f"nm failed on {dsym}: {nm.stderr.strip()}")
+
+    syms: list[tuple[int, str]] = []
+    for line in nm.stdout.splitlines():
+        parts = line.split()
+        if len(parts) >= 3 and len(parts[0]) >= 8:
+            try:
+                syms.append((int(parts[0], 16), parts[2]))
+            except ValueError:
+                continue
+
+    violations: list[str] = []
+    checked = 0
+    for i, (addr, name) in enumerate(syms):
+        if not any(marker in name for marker in STACK_AUDIT_SYMBOL_MARKERS):
+            continue
+        end = syms[i + 1][0] if i + 1 < len(syms) else addr + 256
+        if not (0 < end - addr < 200_000):
+            continue
+        checked += 1
+        dis = subprocess.run(
+            ["xcrun", "objdump", "-d", f"--start-address={hex(addr)}", f"--stop-address={hex(end)}", str(binary)],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        if dis.returncode != 0:
+            continue
+        allocas, max_sub, chkstks = analyze_arm64_disassembly_stack(dis.stdout)
+        if allocas > max_allocas or max_sub > max_static_bytes or chkstks > 0:
+            dem = subprocess.run(["xcrun", "swift-demangle", name], env=env, capture_output=True, text=True)
+            label = (dem.stdout.strip() or name)[:140]
+            violations.append(
+                f"  allocas={allocas} (max {max_allocas}), static_sub={max_sub}B (max {max_static_bytes}B), chkstk={chkstks}: {label}"
+            )
+
+    if violations:
+        raise LaunchCheckError(
+            "Release arm64 SwiftUI stack safety audit failed (risk of 1 MB main-thread stack overflow on physical iOS devices):\n"
+            + "\n".join(violations[:12])
+            + "\nExtract chained modal/observer modifiers into shallow ViewModifier structs or child views."
+        )
+    print(f"[launch-check] PASS: Release arm64 stack audit ({checked} SwiftUI view functions clean)", flush=True)
+
+
 class SimulatorLease:
-    def __init__(self, env: dict[str, str]):
+    def __init__(self, env: dict[str, str], device: str = "iPhone"):
         self.env = env
+        self.device = device
         self.cantrip = find_cantrip_binary()
         self.udid: str | None = None
         self.lease_id: str | None = None
@@ -159,9 +257,15 @@ class SimulatorLease:
     def __enter__(self) -> str:
         if self.cantrip:
             proc = subprocess.run(
-                [str(self.cantrip), "sim", "acquire", "--device", "iPhone"],
+                [str(self.cantrip), "sim", "acquire", "--device", self.device],
                 capture_output=True, text=True, env=self.env, timeout=180,
             )
+            if proc.returncode != 0 and self.device != "iPhone":
+                print(f"[launch-check] {self.device} unavailable, falling back to iPhone", flush=True)
+                proc = subprocess.run(
+                    [str(self.cantrip), "sim", "acquire", "--device", "iPhone"],
+                    capture_output=True, text=True, env=self.env, timeout=180,
+                )
             if proc.returncode != 0:
                 raise LaunchCheckError(
                     f"Cantrip sim acquire failed ({proc.returncode}): {(proc.stderr or proc.stdout).strip()}"
@@ -172,7 +276,7 @@ class SimulatorLease:
             self.udid = lines[-1]
             m = re.search(r"sim release\s+([A-Za-z0-9_-]+)", (proc.stderr or "") + "\n" + (proc.stdout or ""))
             self.lease_id = m.group(1) if m else None
-            print(f"[launch-check] leased simulator {self.udid}", flush=True)
+            print(f"[launch-check] leased simulator {self.udid} ({self.device})", flush=True)
         else:
             proc = subprocess.run(
                 ["xcrun", "simctl", "list", "devices", "available", "-j"],
@@ -180,7 +284,7 @@ class SimulatorLease:
             )
             if proc.returncode != 0:
                 raise LaunchCheckError(f"simctl list failed: {proc.stderr.strip()}")
-            self.udid, name, self.was_booted = pick_available_iphone(proc.stdout)
+            self.udid, name, self.was_booted = pick_available_iphone(proc.stdout, prefer_duo=("Duo" in self.device))
             print(f"[launch-check] using simulator {name} ({self.udid})", flush=True)
 
         subprocess.run(["xcrun", "simctl", "boot", self.udid], capture_output=True, text=True, env=self.env, timeout=60)
@@ -208,13 +312,17 @@ def main() -> None:
     ap.add_argument("--bundle-id", required=True)
     ap.add_argument("--configuration", default="Release")
     ap.add_argument("--stay-alive", type=float, default=6.0)
+    ap.add_argument("--device", default="iPhone", help="Simulator pool device kind (e.g. 'iPhone' or 'iPhone Duo').")
+    ap.add_argument("--audit-archive", default="", help="Optional .xcarchive path to audit Release arm64 SwiftUI stack frames.")
     args = ap.parse_args()
 
     cwd = Path(args.cwd).resolve()
     env = os.environ.copy()
     dd = Path(tempfile.mkdtemp(prefix="cantrip-launch-check-"))
     try:
-        with SimulatorLease(env) as udid:
+        if args.audit_archive:
+            audit_archive_stack_frames(Path(args.audit_archive).resolve(), env)
+        with SimulatorLease(env, device=args.device) as udid:
             cmd = [
                 "xcodebuild",
                 "-project", args.project,
