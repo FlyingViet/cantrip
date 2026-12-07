@@ -122,6 +122,7 @@ struct MacHomeWindow: View {
             }
         }
         .onAppear {
+            remote.defaultDestinationOnServerSwitch = .home
             navigation.chat = vm
             setActive(scenePhase)
             remote.setFrontmost(NSApplication.shared.isActive)
@@ -159,10 +160,18 @@ struct MacHomeWindow: View {
             vm.leaveVoiceMode()
             vm.remoteDeliveryMode = .auto
             navigation.closeAll()
-            navigation.showHome()
-            Task {
-                await remote.selectHome()
+            guard !remote.suppressAutoHomeForNotification else {
                 vm.syncRemoteTranscript()
+                return
+            }
+            navigation.showHome(.chat)
+            let load = remote.showHome()
+            vm.syncRemoteTranscript()
+            if let load {
+                Task {
+                    await remote.loadHome(load)
+                    vm.syncRemoteTranscript()
+                }
             }
         }
         .onChange(of: remote.notificationNavigationID) { _, _ in

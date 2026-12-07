@@ -605,6 +605,135 @@ final class ServerProfilesTests: XCTestCase {
         XCTAssertEqual(store.servers.count, 3)
     }
 
+    func testSwitchingMacsDefaultsToHomeChatEvenWhenLeavingAProjectTab() async throws {
+        try preserveLegacyConfiguration()
+        let (store, _, _) = try fixture(.cantrip)
+        try store.select(nil)
+        let homeMac = try store.add(draft("Home Mac", url: "https://home-mac.example.com"))
+        let workMac = try store.add(draft("Work Mac", url: "https://work-mac.example.com"))
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileRequestProtocol.self]
+        let model = CantripRemoteModel(urlSession: URLSession(configuration: config), servers: store)
+        model.defaultDestinationOnServerSwitch = .home
+        model.setAppActive(true)
+        defer { model.setAppActive(false) }
+
+        let homeID = CantripHomeIdentity.sessionID
+        let homeTabID = "11111111-1111-1111-1111-111111111111"
+        let workTabID = "22222222-2222-2222-2222-222222222222"
+
+        ProfileRequestProtocol.handler = { req in
+            let host = req.request.url?.host ?? ""
+            let path = req.request.url?.path ?? ""
+            let isWork = host.contains("work-mac")
+            let tabID = isWork ? workTabID : homeTabID
+            let tabTitle = isWork ? "Work Project" : "Home Project"
+            let homeTitle = isWork ? "Work Home" : "Main Home"
+            let tabObj: [String: Any] = [
+                "id": tabID, "title": tabTitle, "workdir": "/tmp",
+                "isStreaming": false, "canResume": false, "councilMode": false,
+                "queuedCount": 0, "messages": [],
+            ]
+            let homeObj: [String: Any] = [
+                "id": homeID, "title": homeTitle, "workdir": "/tmp",
+                "isStreaming": false, "canResume": false, "councilMode": false,
+                "queuedCount": 0, "isCantripHome": true, "messages": [],
+            ]
+            let body: [String: Any]
+            if path == "/api/v1/sessions" {
+                body = ["sessions": [tabObj], "home": homeObj]
+            } else if path == "/api/v1/home" {
+                body = ["session": homeObj]
+            } else {
+                body = ["session": tabObj]
+            }
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let response = HTTPURLResponse(url: req.request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            req.client?.urlProtocol(req, didReceive: response, cacheStoragePolicy: .notAllowed)
+            req.client?.urlProtocol(req, didLoad: data)
+            req.client?.urlProtocolDidFinishLoading(req)
+        }
+
+        // Start on Home Mac, then navigate into a project tab (leaving Home).
+        try await model.selectServer(homeMac)
+        await model.refresh()
+        XCTAssertTrue(model.isHomeSelected, "Initial server select with .home default must select Home chat")
+        await model.selectSession(homeTabID)
+        XCTAssertFalse(model.isHomeSelected)
+        XCTAssertEqual(model.selectedSessionID, homeTabID)
+
+        // Switch to Work Mac while on a project tab -> must default to Work Mac's Home chat, NOT Work Project.
+        try await model.selectServer(workMac)
+        XCTAssertTrue(model.isHomeSelected, "Switching Macs must select Home synchronously before polling runs")
+        await model.refresh()
+        XCTAssertTrue(model.isHomeSelected)
+        XCTAssertEqual(model.selectedSession?.title, "Work Home")
+        XCTAssertEqual(model.selectedSession?.isCantripHome, true)
+
+        // Open a project tab on Work Mac, then switch back to Home Mac -> must default back to Home chat.
+        await model.selectSession(workTabID)
+        XCTAssertFalse(model.isHomeSelected)
+        try await model.selectServer(homeMac)
+        XCTAssertTrue(model.isHomeSelected, "Switching back to Home Mac must default to Home chat")
+        await model.refresh()
+        XCTAssertTrue(model.isHomeSelected)
+        XCTAssertEqual(model.selectedSession?.title, "Main Home")
+        XCTAssertEqual(model.selectedSession?.isCantripHome, true)
+    }
+
+    func testSwitchingMacsInFamiliarModeDefaultsToFamiliarChat() async throws {
+        try preserveLegacyConfiguration()
+        let (store, _, _) = try fixture(.cantrip)
+        try store.select(nil)
+        let homeMac = try store.add(draft("Home Mac", url: "https://home-mac.example.com"))
+        let workMac = try store.add(draft("Work Mac", url: "https://work-mac.example.com"))
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [ProfileRequestProtocol.self]
+        let model = CantripRemoteModel(urlSession: URLSession(configuration: config), servers: store)
+        model.defaultDestinationOnServerSwitch = .familiar
+        model.setAppActive(true)
+        defer { model.setAppActive(false) }
+
+        let familiarID = CantripFamiliarIdentity.sessionID
+        let tabID = "33333333-3333-3333-3333-333333333333"
+
+        ProfileRequestProtocol.handler = { req in
+            let path = req.request.url?.path ?? ""
+            let tabObj: [String: Any] = [
+                "id": tabID, "title": "Project Tab", "workdir": "/tmp",
+                "isStreaming": false, "canResume": false, "councilMode": false,
+                "queuedCount": 0, "messages": [],
+            ]
+            let familiarObj: [String: Any] = [
+                "id": familiarID, "title": "Familiar", "workdir": "/tmp",
+                "isStreaming": false, "canResume": false, "councilMode": false,
+                "queuedCount": 0, "isFamiliar": true, "messages": [],
+            ]
+            let body: [String: Any]
+            if path == "/api/v1/sessions" {
+                body = ["sessions": [tabObj], "familiar": familiarObj]
+            } else if path == "/api/v1/home/familiar" {
+                body = ["session": familiarObj]
+            } else {
+                body = ["session": tabObj]
+            }
+            let data = try JSONSerialization.data(withJSONObject: body)
+            let response = HTTPURLResponse(url: req.request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!
+            req.client?.urlProtocol(req, didReceive: response, cacheStoragePolicy: .notAllowed)
+            req.client?.urlProtocol(req, didLoad: data)
+            req.client?.urlProtocolDidFinishLoading(req)
+        }
+
+        try await model.selectServer(homeMac)
+        try await model.selectServer(workMac)
+        XCTAssertTrue(model.isFamiliarSelected, "Switching Macs in Familiar mode must stay on Familiar chat")
+        await model.refresh()
+        XCTAssertTrue(model.isFamiliarSelected)
+        XCTAssertEqual(model.selectedSession?.isFamiliar, true)
+    }
+
 #if os(iOS)
     func testSavedRowsFitNarrowAndLargeTextLayouts() throws {
         let server = SavedServer(

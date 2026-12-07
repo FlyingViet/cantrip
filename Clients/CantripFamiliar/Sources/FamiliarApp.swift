@@ -30,6 +30,7 @@ struct FamiliarApp: App {
                         notifications.clearBadge()
                         CantripLocationSharing.shared.warmIfEnabled()
                     }
+                    remoteModel.defaultDestinationOnServerSwitch = .familiar
                     remoteModel.setAppActive(scenePhase == .active)
                     env.select(.home)
                     store.attach(to: remoteModel)
@@ -91,6 +92,15 @@ struct FamiliarApp: App {
                 }
                 .onChange(of: notifications.deviceToken) { _, _ in
                     remoteModel.refreshCompletionNotificationRegistration(force: true)
+                }
+                .onChange(of: remoteModel.selectedServerID) { _, newID in
+                    guard newID != nil, remoteModel.isConfigured else { return }
+                    store.closeSpace()
+                    store.selectedTab = .chat
+                    Task {
+                        await remoteModel.selectFamiliar()
+                        await store.refreshAll(silent: false)
+                    }
                 }
                 .onOpenURL { url in
                     handleOpenURL(url)

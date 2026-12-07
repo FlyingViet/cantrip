@@ -23,10 +23,26 @@ struct CantripSelectionLoad: Equatable {
     let revision: Int
 }
 
+/// Where a client lands right after switching to a different paired Mac.
+enum CantripServerSwitchDestination {
+    /// Legacy standalone Remote view: falls back to the Mac's first listed tab.
+    case firstTab
+    /// Cantrip Agent & Cantrip Home Window: defaults directly to Cantrip Home chat.
+    case home
+    /// Familiar: defaults directly to Familiar chat.
+    case familiar
+}
+
 @MainActor
 final class CantripRemoteModel: ObservableObject {
     let privateMascot = CantripPrivateMascotStore()
     let hostMascot = CantripHostMascotStore()
+    /// Clients with Home or Familiar set this once on appear so switching Macs lands directly on
+    /// Home/Familiar chat without racing against `refresh()` picking `sessions.first`.
+    var defaultDestinationOnServerSwitch: CantripServerSwitchDestination = .firstTab
+    /// True while a push notification is switching Macs to open a specific project tab so UI
+    /// observers don't override that navigation back to Home chat.
+    private(set) var suppressAutoHomeForNotification = false
     @Published var modelSettingsSession: CantripRemoteSession?
     @Published var inputRequestsSession: CantripRemoteSession?
     @Published var inputContext: CantripInputContext?
@@ -464,7 +480,8 @@ final class CantripRemoteModel: ObservableObject {
         let previousRoute = isConnected ? routeLabel : nil
         guard await configure(
             url: server.url, pairingToken: credential, tailscaleOnly: server.tailscaleOnly,
-            directAddress: server.directAddress
+            directAddress: server.directAddress,
+            startPollingImmediately: false
         ) else {
             throw ServerConfigurationError(message: errorMessage ?? "Could not select the server.")
         }
@@ -479,8 +496,41 @@ final class CantripRemoteModel: ObservableObject {
         syncLiveStatusPairing()
         notificationStatus = nil
         refreshCompletionNotificationRegistration(force: true)
+
+        var pendingHomeLoad: CantripSelectionLoad?
+        var shouldSelectFamiliar = false
+        if !suppressAutoHomeForNotification {
+            switch defaultDestinationOnServerSwitch {
+            case .home:
+                // Select Home synchronously before polling starts so `refresh()` never races and
+                // selects `sessions.first` (a project tab) instead of Home chat.
+                pendingHomeLoad = showHome()
+            case .familiar:
+                isFamiliarSelected = true
+                isHomeSelected = false
+                let familiarID = CantripFamiliarIdentity.sessionID
+                let cached = detailCache[familiarID].flatMap { $0.isFamiliar == true ? $0 : nil }
+                selectedSessionID = cached?.id ?? familiarID
+                selectedSession = cached
+                transcriptRevision += 1
+                shouldSelectFamiliar = true
+            case .firstTab:
+                break
+            }
+        }
+
         if appIsActive {
             startLANDiscovery()
+            startPolling()
+        }
+        if let pendingHomeLoad {
+            Task { [weak self] in
+                await self?.loadHome(pendingHomeLoad)
+            }
+        } else if shouldSelectFamiliar {
+            Task { [weak self] in
+                await self?.selectFamiliar()
+            }
         }
     }
 
@@ -729,6 +779,8 @@ final class CantripRemoteModel: ObservableObject {
     }
 
     func openCompletionNotification(_ target: CantripNotificationTarget) async {
+        suppressAutoHomeForNotification = true
+        defer { suppressAutoHomeForNotification = false }
         do {
             try await selectNotificationServer(target)
             await selectSession(target.sessionID.uuidString)
@@ -759,7 +811,8 @@ final class CantripRemoteModel: ObservableObject {
         url rawURL: String,
         pairingToken rawToken: String,
         tailscaleOnly: Bool = false,
-        directAddress rawDirectAddress: String? = nil
+        directAddress rawDirectAddress: String? = nil,
+        startPollingImmediately: Bool = true
     ) async -> Bool {
         guard !isMutating, !isUploadingVideo, !isUpdatingNotifications else {
             errorMessage = "Wait for the current request to finish before switching servers."
@@ -842,7 +895,7 @@ final class CantripRemoteModel: ObservableObject {
             errorMessage = nil
             savedCopyPairing = nil
             openSavedCopy()
-            if appIsActive {
+            if startPollingImmediately, appIsActive {
                 startLANDiscovery()
                 startPolling()
             }

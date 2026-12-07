@@ -335,13 +335,25 @@ struct ChatView: View {
                 showBackgroundTasks = false
                 showHomeBackground = false
                 openDuoSpaceID = nil
-                if vm.activeLane == .home {
+                guard !remote.suppressAutoHomeForNotification else {
+                    vm.syncRemoteTranscript()
+                    return
+                }
+                homeSection = .chat
+                if env.executionLane != .home {
+                    env.select(.home)
+                }
+                if vm.activeLane != .home {
+                    vm.switchLane(to: .home)
+                    reloadCommands()
+                }
+                let load = remote.showHome()
+                vm.syncRemoteTranscript()
+                if let load {
                     Task {
-                        await remote.selectHome()
+                        await remote.loadHome(load)
                         vm.syncRemoteTranscript()
                     }
-                } else {
-                    vm.syncRemoteTranscript()
                 }
             }
         ))
@@ -358,6 +370,7 @@ struct ChatView: View {
             isDuoDevice: isDuoDevice,
             hidesSystemSideColumn: hidesSystemSideColumn,
             onAppearAction: {
+                remote.defaultDestinationOnServerSwitch = .home
                 homeSnapshotsAllowedFrom = Date().addingTimeInterval(2.5)
                 voice.requestAuth()
                 vm.setAppActive(scenePhase == .active)
