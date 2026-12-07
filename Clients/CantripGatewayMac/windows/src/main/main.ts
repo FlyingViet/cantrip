@@ -10,6 +10,7 @@ import { artifactSaveRequest, DownloadResult, downloadError, downloadOverHTTPS, 
 import { mcpBridgeRequest } from "./mcpBridge";
 import { PairingError, ServerConfig, displayName, parsePairingLink, validateServer, validateToken } from "./pairing";
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
+import { probeAllServers } from "./reachability";
 import { keepNewToken, settingsBridgeRequest, settingsRevisionInfo, takePairingToken } from "./settingsBridge";
 import { Pairing, SettingsStore } from "./store";
 import { HostRequest, HostResponse, LocalFileError, forwardedHeaders, sendOverHTTPS, sendOverPSK } from "./transport";
@@ -501,6 +502,22 @@ function registerIPC(): void {
     } catch (error) {
       return userError(error);
     }
+  });
+  ipcMain.handle("gateway:probe-servers", async (event) => {
+    fromSettings(event);
+    const list = store.list();
+    const targets = list.servers
+      .filter((saved) => saved.id !== list.selectedID)
+      .map((saved) => ({ id: saved.id, routes: routesFor(saved.server), token: saved.token }));
+    return probeAllServers(
+      targets,
+      (route, request, token) => route.kind === "direct"
+        ? sendOverPSK(route, token, request, { connectTimeoutMs: 3000, idleTimeoutMs: 3000 })
+        : sendOverHTTPS(route.origin, request, net.fetch.bind(net), 3000),
+      (id, result) => {
+        settingsWindow?.webContents.send("gateway:server-reachability", { id, ...result });
+      },
+    );
   });
   ipcMain.handle("gateway:add", async (event, form: unknown) => {
     fromSettings(event);

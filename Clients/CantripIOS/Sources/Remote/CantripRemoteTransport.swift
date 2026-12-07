@@ -315,13 +315,15 @@ enum CantripLANProtocol {
 
 final class CantripLANBrowser {
     var onEndpointsChanged: (([NWEndpoint]) -> Void)?
+    /// All discovered Cantrip services grouped by TXT `id` (8-byte token fingerprint hex).
+    var onAllEndpointsChanged: (([String: [NWEndpoint]]) -> Void)?
 
     let queue = DispatchQueue(label: "com.cantrip.remote-discovery")
     var browser: NWBrowser?
 
-    func start(token: String) {
+    func start(token: String?) {
         stop()
-        let fingerprint = CantripLANProtocol.tokenFingerprint(token)
+        let fingerprint = token.map(CantripLANProtocol.tokenFingerprint)
         let browser = NWBrowser(
             for: .bonjourWithTXTRecord(
                 type: CantripLANProtocol.serviceType,
@@ -331,16 +333,21 @@ final class CantripLANBrowser {
         )
         browser.browseResultsChangedHandler = { [weak self, weak browser] results, _ in
             guard let self, let browser, self.browser === browser else { return }
-            let endpoints = results.compactMap { result -> NWEndpoint? in
+            var byFingerprint: [String: [NWEndpoint]] = [:]
+            for result in results {
                 guard case .bonjour(let record) = result.metadata,
                       record["v"] == "1",
-                      record["id"] == fingerprint
-                else { return nil }
-                return result.endpoint
+                      let id = record["id"], !id.isEmpty
+                else { continue }
+                byFingerprint[id, default: []].append(result.endpoint)
             }
-            .sorted { $0.debugDescription < $1.debugDescription }
+            for key in byFingerprint.keys {
+                byFingerprint[key]?.sort { $0.debugDescription < $1.debugDescription }
+            }
+            let endpoints = fingerprint.flatMap { byFingerprint[$0] } ?? []
             DispatchQueue.main.async { [weak self, weak browser] in
                 guard let self, let browser, self.browser === browser else { return }
+                self.onAllEndpointsChanged?(byFingerprint)
                 self.onEndpointsChanged?(endpoints)
             }
         }
@@ -349,6 +356,7 @@ final class CantripLANBrowser {
             if case .failed = state {
                 DispatchQueue.main.async { [weak self, weak browser] in
                     guard let self, let browser, self.browser === browser else { return }
+                    self.onAllEndpointsChanged?([:])
                     self.onEndpointsChanged?([])
                 }
             }

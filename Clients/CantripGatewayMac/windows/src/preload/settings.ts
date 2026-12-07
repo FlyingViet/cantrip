@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("gatewaySettings", {
   state: () => ipcRenderer.invoke("gateway:state"),
   parseLink: (link: string) => ipcRenderer.invoke("gateway:parse-link", link),
   test: (form: unknown) => ipcRenderer.invoke("gateway:test", form),
+  probeServers: () => ipcRenderer.invoke("gateway:probe-servers"),
   add: (form: unknown) => ipcRenderer.invoke("gateway:add", form),
   select: (id: string) => ipcRenderer.invoke("gateway:select", id),
   remove: (id: string) => ipcRenderer.invoke("gateway:remove", id),
@@ -20,6 +21,11 @@ contextBridge.exposeInMainWorld("gatewaySettings", {
   },
   onServers: (callback: (state: unknown) => void) => {
     ipcRenderer.on("gateway:servers", (_event, state) => callback(state));
+  },
+  onServerReachability: (callback: (update: unknown) => void) => {
+    const listener = (_event: Electron.IpcRendererEvent, update: unknown) => callback(update);
+    ipcRenderer.on("gateway:server-reachability", listener);
+    return () => ipcRenderer.removeListener("gateway:server-reachability", listener);
   },
   onLink: (callback: (link: string) => void) => {
     ipcRenderer.on("gateway:link", (_event, link) => callback(link));

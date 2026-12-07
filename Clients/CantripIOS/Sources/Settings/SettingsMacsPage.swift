@@ -80,7 +80,10 @@ struct SettingsMacsPage: View {
         .formStyle(.grouped)
         .navigationTitle("Macs")
         .navigationBarTitleDisplayMode(.inline)
-        .task { servers.refreshCredentialStatus() }
+        .task {
+            servers.refreshCredentialStatus()
+            await remote.refreshServerReachability(force: true)
+        }
         .sheet(isPresented: $pairing) {
             SettingsPairMacSheet(remote: remote)
         }
@@ -89,6 +92,7 @@ struct SettingsMacsPage: View {
     private func status(of mac: SavedServer) -> SettingsMacRow.Status {
         if servers.missingCredentialIDs.contains(mac.id) { return .missingToken }
         if servers.selectedID == mac.id { return remote.isConnected ? .connected(remote.routeLabel) : .connecting(remote.connectionLabel) }
+        if case .online(let route) = remote.serverReachability[mac.id] { return .online(route) }
         return mac.lastConnectedAt.map(SettingsMacRow.Status.lastSeen) ?? .neverConnected
     }
 }
@@ -97,6 +101,7 @@ struct SettingsMacsPage: View {
 struct SettingsMacRow: View {
     enum Status: Equatable {
         case connected(String)
+        case online(String?)
         case connecting(String)
         case lastSeen(Date)
         case neverConnected
@@ -105,6 +110,9 @@ struct SettingsMacRow: View {
         var text: String {
             switch self {
             case .connected(let route): return "Connected · \(route)"
+            case .online(let route):
+                if let route, !route.isEmpty { return "Online · \(route)" }
+                return "Online"
             case .connecting(let label): return label
             case .lastSeen(let date): return "Last seen \(date.formatted(.relative(presentation: .named)))"
             case .neverConnected: return "Not connected yet"
@@ -114,9 +122,19 @@ struct SettingsMacRow: View {
 
         var color: Color {
             switch self {
-            case .connected: return .green
+            case .connected, .online: return .green
             case .missingToken: return .orange
             default: return .secondary
+            }
+        }
+
+        var dotColor: Color {
+            switch self {
+            case .connected, .online: return CantripHomeTheme.connectedGreen
+            case .connecting(let label) where label.lowercased().contains("reconnect"):
+                return CantripHomeTheme.workingAmber
+            case .missingToken: return .orange
+            default: return CantripHomeTheme.idleDot
             }
         }
     }
@@ -146,9 +164,15 @@ struct SettingsMacRow: View {
                             .foregroundStyle(.tint)
                     }
                 }
-                Text(isLocal ? "Cantrip on this Mac · \(status.text)" : status.text)
-                    .font(.caption)
-                    .foregroundStyle(status.color)
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(status.dotColor)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(isLocal ? "Cantrip on this Mac · \(status.text)" : status.text)
+                        .font(.caption)
+                        .foregroundStyle(status.color)
+                }
             }
         }
         .frame(minHeight: 44)
@@ -239,6 +263,11 @@ struct SettingsMacDetail: View {
         .formStyle(.grouped)
         .navigationTitle(mac?.name ?? "Mac")
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            if !isActive {
+                await remote.refreshServerReachability(serverIDs: [macID], force: true)
+            }
+        }
         .alert("Re-enter Pairing Token", isPresented: $reentering) {
             SecureField("Pairing token", text: $token)
                 .textInputAutocapitalization(.never)
@@ -259,6 +288,9 @@ struct SettingsMacDetail: View {
     private func statusText(_ mac: SavedServer) -> String {
         if missingToken { return "Pairing token missing" }
         if isActive { return remote.isConnected ? "Connected · \(remote.routeLabel)" : remote.connectionLabel }
+        if case .online(let route) = remote.serverReachability[mac.id] {
+            return route.isEmpty ? "Online" : "Online · \(route)"
+        }
         return mac.lastConnectedAt.map { "Last seen \($0.formatted(.relative(presentation: .named)))" } ?? "Not connected yet"
     }
 

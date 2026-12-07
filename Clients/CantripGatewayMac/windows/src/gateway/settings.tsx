@@ -51,10 +51,13 @@ interface Form { name: string; url: string; directAddress: string; tailscaleOnly
 
 interface HostReply { status: number; body?: unknown; error?: string }
 
+interface ServerReachabilityUpdate { id: string; online: boolean; route?: string }
+
 interface SettingsBridge {
   state(): Promise<State>;
   parseLink(link: string): Promise<{ server: Omit<Form, "token">; token: string } | { error: string }>;
   test(form: Form & { id?: string }): Promise<{ checks: Check[] } | { error: string }>;
+  probeServers(): Promise<Record<string, { online: boolean; route?: string }>>;
   add(form: Form): Promise<{ checks?: Check[]; saved?: boolean; selected?: boolean; error?: string }>;
   select(id: string): Promise<State | { error: string }>;
   remove(id: string): Promise<State | { error: string }>;
@@ -70,6 +73,7 @@ interface SettingsBridge {
   openExternal(url: string): void;
   onStatus(callback: (status: Status) => void): void;
   onServers(callback: (state: State) => void): void;
+  onServerReachability(callback: (update: ServerReachabilityUpdate) => void): () => void;
   onLink(callback: (link: string) => void): void;
   /** The Mac's settings revision moved (or the selected Mac changed: null). */
   onSettingsRevision(callback: (info: SettingsRevisionInfo | null) => void): void;
@@ -369,6 +373,20 @@ function Connection(props: { state: State; setState: (state: State) => void; not
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selecting, setSelecting] = useState<string | null>(null);
+  const [reachability, setReachability] = useState<Record<string, { online: boolean; route?: string }>>({});
+  const serverKey = `${state.selectedID ?? ""}:${state.servers.map((s) => s.id).join(",")}`;
+
+  useEffect(() => settings.onServerReachability((update) => {
+    setReachability((prev) => ({ ...prev, [update.id]: { online: update.online, route: update.route } }));
+  }), []);
+
+  useEffect(() => {
+    let active = true;
+    void settings.probeServers().then((results) => {
+      if (active) setReachability((prev) => ({ ...prev, ...results }));
+    }).catch(() => { /* best effort */ });
+    return () => { active = false; };
+  }, [serverKey]);
   return (
     <>
       <FormSection>
@@ -395,6 +413,10 @@ function Connection(props: { state: State; setState: (state: State) => void; not
           {!state.servers.length ? <FormRow><span class="muted">No saved Macs</span></FormRow> : null}
           {state.servers.map((server) => {
             const isSelected = server.id === state.selectedID;
+            const isOnline = isSelected ? status.connected : reachability[server.id]?.online === true;
+            const statusText = isSelected
+              ? (status.connected ? "Connected" : "Selected")
+              : isOnline ? "Online" : null;
             const remove = async () => {
               const ok = await confirmDialog({
                 title: "Remove server?", confirm: `Remove ${server.name}`, destructive: true,
@@ -417,11 +439,12 @@ function Connection(props: { state: State; setState: (state: State) => void; not
                     setSelecting(null);
                     if ("error" in result) setError(result.error); else props.setState({ ...state, ...result });
                   }}>
+                  <span class={`dot ${isOnline ? "green" : "gray"}`} aria-label={isOnline ? "Online" : "Offline"} />
                   <Icon name="server" class="accent" size={20} />
                   <span class="grow col" style={{ gap: "2px" }}>
                     <span>{server.name}</span>
                     <span class="caption muted">{server.routes.join(" · ") || "No route"}</span>
-                    {isSelected ? <span class="caption accent">Selected</span> : null}
+                    {statusText ? <span class={`caption ${isOnline ? "accent" : "muted"}`}>{statusText}</span> : null}
                   </span>
                   {selecting === server.id ? <Spinner size="small" /> : isSelected ? <Icon name="checkmark.circle" class="accent" size={18} /> : null}
                 </button>

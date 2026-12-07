@@ -325,17 +325,28 @@ extension CantripRemoteModel {
     }
 
     func startLANDiscovery() {
-        guard let token, !tailscaleOnly else {
+        let selectedNeedsLAN = token != nil && !tailscaleOnly
+        let anySavedNeedsLAN = servers.servers.contains { server in
+            !server.tailscaleOnly && !servers.missingCredentialIDs.contains(server.id)
+        }
+        guard selectedNeedsLAN || anySavedNeedsLAN else {
             lanBrowser.stop()
+            lanEndpointsByFingerprint = [:]
             updateLANEndpoints([])
             return
         }
+        lanEndpointsByFingerprint = [:]
         updateLANEndpoints([])
-        lanBrowser.onEndpointsChanged = { [weak self] endpoints in
-            guard let self, self.token == token else { return }
-            self.updateLANEndpoints(endpoints)
+        let primaryToken = selectedNeedsLAN ? token : nil
+        lanBrowser.onAllEndpointsChanged = { [weak self] discovered in
+            guard let self else { return }
+            self.updateDiscoveredLANEndpoints(discovered)
         }
-        lanBrowser.start(token: token)
+        lanBrowser.onEndpointsChanged = { [weak self] endpoints in
+            guard let self, (primaryToken == nil || self.token == primaryToken) else { return }
+            self.updateLANEndpoints(selectedNeedsLAN ? endpoints : [])
+        }
+        lanBrowser.start(token: primaryToken)
     }
 
     func updateLANEndpoints(_ endpoints: [NWEndpoint]) {
@@ -362,6 +373,7 @@ extension CantripRemoteModel {
         markSeenTask = nil
         notificationRegistrationTask?.cancel()
         notificationRegistrationTask = nil
+        cancelServerReachabilityProbes()
         cancelDetailRefresh()
         staleTask?.cancel()
         staleTask = nil
