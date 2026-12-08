@@ -187,7 +187,7 @@ struct CantripAgentResultCard: View {
         switch result.state {
         case .working: return "Working…"
         case .needsInput: return "Needs Input"
-        case .completed: return "Done"
+        case .completed: return "Summary"
         case .failed: return "Failed"
         case .cancelled: return "Stopped"
         case .other: return "Updated"
@@ -204,6 +204,18 @@ struct CantripAgentResultCard: View {
         }
     }
 
+    private var timeLabel: String {
+        if let finished = result.finishedAt {
+            let clock = Date(timeIntervalSince1970: finished).formatted(date: .omitted, time: .shortened)
+            guard let started = result.startedAt else { return "Finished \(clock)" }
+            let took = CantripSubagentFormat.elapsedLabel(startedAt: started, finishedAt: finished, now: Date())
+            return "Finished \(clock) · took \(took)"
+        }
+        return result.updatedAt.map {
+            "Updated \(Date(timeIntervalSince1970: $0).formatted(date: .omitted, time: .shortened))"
+        } ?? ""
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
@@ -218,9 +230,9 @@ struct CantripAgentResultCard: View {
                         size: 24,
                         cornerRadius: 6
                     )
-                    Text(result.tabTitle)
+                    Text(result.tabTitle.isEmpty ? "Specialist Agent" : result.tabTitle)
                         .font(.system(size: 13.5, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(.primary)
                 }
                 Spacer()
                 Text(badgeTitle)
@@ -245,31 +257,49 @@ struct CantripAgentResultCard: View {
                 .background(CantripHomeTheme.connectedGreen.opacity(0.12), in: Capsule())
             }
 
-            if !result.summary.isEmpty && result.isAsk {
-                Text("“\(result.summary)”")
-                    .font(.system(size: 12))
-                    .italic()
-                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+            if !result.summary.isEmpty {
+                if result.isAsk {
+                    Text("“\(result.summary)”")
+                        .font(.system(size: 12))
+                        .italic()
+                        .foregroundStyle(.secondary)
+                } else {
+                    Text(result.summary)
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                }
             }
 
             if !result.detail.isEmpty {
-                Text(result.detail)
+                Text(verbatim: result.detail)
                     .font(.system(size: 13))
-                    .foregroundStyle(Color.white.opacity(0.90))
+                    .foregroundStyle(.primary)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            if !result.isAsk, let onOpenAgent, !result.tabID.isEmpty {
-                HStack {
-                    Spacer()
-                    Button {
-                        onOpenAgent(result.tabID)
-                    } label: {
-                        Text("Open chat →")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(tint)
+            if !result.isAsk && (!timeLabel.isEmpty || (onOpenAgent != nil && !result.tabID.isEmpty)) {
+                HStack(spacing: 8) {
+                    if !timeLabel.isEmpty {
+                        Text(timeLabel)
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
                     }
-                    .buttonStyle(.plain)
+                    Spacer()
+                    if let onOpenAgent, !result.tabID.isEmpty {
+                        Button {
+                            onOpenAgent(result.tabID)
+                        } label: {
+                            Text("Open chat →")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(tint)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Open \(result.tabTitle) chat")
+                    }
                 }
             }
         }

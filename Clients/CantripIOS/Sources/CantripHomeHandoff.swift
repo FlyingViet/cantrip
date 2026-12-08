@@ -54,9 +54,11 @@ struct CantripHandoffCard: View {
         }
     }
 
+    private var isAgent: Bool { handoff.isAgent == true }
+
     private var tabTitle: String {
         let title = CantripSubagentFormat.trimmed(handoff.tabTitle)
-        return title.isEmpty ? "Project tab" : title
+        return title.isEmpty ? (isAgent ? "Specialist Agent" : "Project tab") : title
     }
 
     private var summary: String {
@@ -77,6 +79,15 @@ struct CantripHandoffCard: View {
 
     var statusText: String {
         if needsAnswer { return "Needs your answer" }
+        if isAgent {
+            switch handoff.status {
+            case .queued: return "Queued for agent"
+            case .running: return "Working with agent"
+            case .completed: return "Summary ready"
+            case .failed: return "Agent couldn't finish"
+            case .cancelled: return "Stopped"
+            }
+        }
         switch handoff.status {
         case .queued: return "Queued in tab"
         case .running: return "Working in tab"
@@ -108,12 +119,12 @@ struct CantripHandoffCard: View {
                     Button {
                         onOpenTab?(handoff.tabID)
                     } label: {
-                        Label("Open tab", systemImage: "arrow.up.right.square")
+                        Label(isAgent ? "Open chat" : "Open tab", systemImage: "arrow.up.right.square")
                             .font(.caption.weight(.semibold))
                             .frame(minHeight: 44)
                     }
                     .buttonStyle(.borderless)
-                    .accessibilityLabel("Open \(tabTitle) tab")
+                    .accessibilityLabel(isAgent ? "Open \(tabTitle) chat" : "Open \(tabTitle) tab")
                 }
             }
             .padding(.leading, stacksRows ? 0 : iconSize + 8)
@@ -143,7 +154,7 @@ struct CantripHandoffCard: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(needsAnswer ? Color.primary : Color.secondary)
                         .lineLimit(stacksRows ? nil : 1)
-                    Label(tabTitle, systemImage: "rectangle.stack")
+                    Label(tabTitle, systemImage: isAgent ? (handoff.agentIcon ?? "sparkles") : "rectangle.stack")
                         .labelStyle(.titleAndIcon)
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(.secondary)

@@ -231,14 +231,18 @@ final class RemoteControlServer {
 
     /// Pushes a notice that isn't a session's own completion, such as a Home handoff.
     @MainActor
-    func notify(_ completion: RemoteCompletion) {
+    func notify(_ completion: RemoteCompletion, topics: [String]? = nil, seen: Bool = false) {
         guard !token.isEmpty else { return }
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()
         Task {
             await activation?.value
-            await notifications.enqueue(completion)
+            if let topics {
+                await notifications.enqueue(completion, topics: topics, seen: seen)
+            } else {
+                await notifications.enqueue(completion, seen: seen)
+            }
         }
     }
 

@@ -1148,7 +1148,9 @@ final class CantripRemoteModel: ObservableObject {
         guard id != selectedSessionID || (selectedSession?.id != id && selectingSessionID != id) else { return nil }
         isHomeSelected = false
         isFamiliarSelected = false
-        if !agents.contains(where: { $0.id == id }) && selectedAgentID != id {
+        if agents.contains(where: { $0.id == id }) || agentSessions[id] != nil {
+            selectedAgentID = id
+        } else if selectedAgentID != id {
             selectedAgentID = nil
         }
         regularSelectedSessionID = id

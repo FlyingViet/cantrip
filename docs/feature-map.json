@@ -599,12 +599,13 @@
     {
       "id": "macos-specialist-agents",
       "platform": "macos",
-      "title": "Host Specialist Agents, Shared Rule Library & AI Draft/Polish API",
+      "title": "Host Specialist Agents, Shared Rule Library, Delegation Report-Back & AI Draft/Polish API",
       "ownerPaths": [
         "Sources/Cantrip/SpecialistAgents.swift",
         "Sources/Cantrip/SharedRuleLibrary.swift",
         "Sources/Cantrip/SpecialistAgentComms.swift",
         "Sources/Cantrip/SpecialistAgentHomeBlocks.swift",
+        "Sources/Cantrip/SpecialistAgentReportBack.swift",
         "Sources/Cantrip/CantripHomeDelegation.swift",
         "Sources/Cantrip/CantripHomeProtocol.swift",
         "Sources/Cantrip/Session/ChatSessionPrivacyAndContext.swift",
@@ -612,14 +613,14 @@
         "Sources/Cantrip/TabMentions.swift",
         "Sources/Cantrip/RemoteControl/RemoteAgentRoutes.swift"
       ],
-      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, emit cantrip-rule/cantrip-agent blocks from Home or Familiar chat, auto-route domain/review requests from Home and Familiar Main Feed, dynamically consult active coding Specialist Agents at pipeline gates from coding project tabs and child tabs via `cantrip tab ask` (hop depth 1), or manage Shared Rule Library.",
+      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, emit cantrip-rule/cantrip-agent blocks from Home or Familiar chat, auto-route domain/review requests from Home and Familiar Main Feed, dynamically consult active coding Specialist Agents at pipeline gates from coding project tabs and child tabs via `cantrip tab ask` (hop depth 1), receive concise attributed delegation summaries back in the originating chat, or manage Shared Rule Library.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "test-specialist-agents"]
       },
       "proof": {
         "assertions": [
-          "SpecialistAgentsXCTests passes (agents.json & rules.json CRUD/sync/unlink/promote, cantrip-rule & cantrip-agent Home/Familiar chat blocks with multi-block ordering & strict validation, agentSessions isolation, soft+hard rule compilation, AgentPolicyGate enforcement, Familiar personal-only filtering & strong domain routing, Cantrip Home specialist vs Project Tab routing, dynamic coding-specialist injection into coding project tabs & child tabs with pipeline-gate consult rules, project-tab -> coding-agent hop-depth-1 read-only consults with noFileWrites/MCP scope & comms status logging, owned task rule inheritance, APNs routing, and REST draft/polish endpoints)"
+          "SpecialistAgentsXCTests and SpecialistAgentReportBackTests pass (agents.json & rules.json CRUD/sync/unlink/promote, cantrip-rule & cantrip-agent Home/Familiar chat blocks with multi-block ordering & strict validation, agentSessions isolation, soft+hard rule compilation, AgentPolicyGate enforcement, Familiar personal-only filtering & strong domain routing, Cantrip Home specialist vs Project Tab routing, dynamic coding-specialist injection into coding project tabs & child tabs with pipeline-gate consult rules, project-tab -> coding-agent hop-depth-1 read-only consults with noFileWrites/MCP scope & comms status logging, owned task rule inheritance, APNs routing, REST draft/polish endpoints, and Specialist Agent completion/failure report-backs to exact originating Familiar/Home chats with idempotency, parallel multi-agent handling, loop prevention, direct 1:1 isolation, and single-notification delivery)"
         ]
       }
     },

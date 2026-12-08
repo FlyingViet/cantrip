@@ -410,9 +410,10 @@ struct FamiliarChatView: View {
                 chatEmptyState
             } else {
                 let canReply = remote.selectedSession?.supportsMessageReplies == true
+                let reportedHandoffs = CantripHandoffCards.reportedIDs(in: messages)
                 ForEach(messages) { message in
                     FamiliarMessageRow(
-                        message: message,
+                        message: CantripHandoffCards.visible(message, reported: reportedHandoffs),
                         sessionID: remote.selectedSessionID,
                         isLive: FamiliarChatPresentation.isLiveMessage(
                             message, in: messages, isStreaming: isStreaming
@@ -420,6 +421,9 @@ struct FamiliarChatView: View {
                         spaces: combinedSpaces,
                         remote: remote,
                         onOpenSpace: { id in store.openSpace(id: id) },
+                        onSelectAgent: { id in
+                            if !id.isEmpty { store.selectAgent(id) }
+                        },
                         onReply: canReply ? { draft in
                             replyDraft = draft
                             composerFocused = true
@@ -668,6 +672,7 @@ private struct FamiliarMessageRow: View {
     let spaces: [CantripSpaceSummary]
     @ObservedObject var remote: CantripRemoteModel
     let onOpenSpace: (String) -> Void
+    var onSelectAgent: ((String) -> Void)? = nil
     var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
     var onJumpToMessage: ((String) -> Void)? = nil
 
@@ -717,7 +722,10 @@ private struct FamiliarMessageRow: View {
             CantripFreshStartDivider(text: message.text)
         } else if let result = message.handoffResult, message.isHandoffResult {
             CantripAgentResultCard(result: result) { agentID in
-                if !agentID.isEmpty {
+                guard !agentID.isEmpty else { return }
+                if let onSelectAgent {
+                    onSelectAgent(agentID)
+                } else {
                     Task { await remote.selectAgent(id: agentID) }
                 }
             }
@@ -801,6 +809,17 @@ private struct FamiliarMessageRow: View {
 
             if !resolvedCards.isEmpty {
                 CantripCardStack(cards: resolvedCards, remote: remote)
+            }
+
+            if let handoffs = message.delegations, !handoffs.isEmpty {
+                CantripHandoffStack(handoffs: handoffs) { agentID in
+                    guard !agentID.isEmpty else { return }
+                    if let onSelectAgent {
+                        onSelectAgent(agentID)
+                    } else {
+                        Task { await remote.selectAgent(id: agentID) }
+                    }
+                }
             }
 
             if FamiliarChatPresentation.showsThinkingIndicator(for: message, isLive: isLive) {

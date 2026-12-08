@@ -60,6 +60,10 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var agentIcon: String? = nil
     var agentAccent: String? = nil
     var consultedAgents: [String]? = nil
+    /// Originating chat session (`familiarID` or `cantripHomeID`) for strict report-back isolation.
+    var originSessionID: UUID? = nil
+    /// Set once a terminal report-back card has been posted into the originating chat (idempotent across restarts).
+    var reportBackPostedAt: Date? = nil
 
     var isActive: Bool { status == .queued || status == .running }
     var isInChildTab: Bool { parentTabID != nil }
@@ -201,7 +205,11 @@ struct CantripHomeHandoffResult: Codable, Equatable {
         case .needsInput: detail = delegation.question ?? ""
         case .completed:
             let outcome = delegation.outcome
-                ?? delegation.result.map { CantripHomeDelegations.briefOutcome($0) } ?? ""
+                ?? delegation.result.map {
+                    delegation.isAgent == true
+                        ? SpecialistAgentReportBack.extractSummary(from: $0)
+                        : CantripHomeDelegations.briefOutcome($0)
+                } ?? ""
             doneWhenState = delegation.doneWhenState
             doneWhenNote = delegation.doneWhenNote
             doneWhenWaiting = delegation.doneWhenWaiting
@@ -237,6 +245,9 @@ struct CantripHomeHandoffResult: Codable, Equatable {
             case .failed: return "\(tab) couldn't answer"
             case .cancelled: return "Question stopped in \(tab)"
             }
+        }
+        if isAgent == true {
+            return SpecialistAgentReportBack.headline(tabTitle: tabTitle, state: state)
         }
         switch state {
         case .working: return "Working in \(tab)"
@@ -376,6 +387,9 @@ final class CantripHomeDelegations {
     /// Child tabs change state after they leave the tab list (merging, merged), so handoffs in
     /// them follow the store too.
     private var childTabsObserver: AnyCancellable?
+    /// Fires at most once when a delegated Specialist Agent finishes or fails and posts its
+    /// summary card back to its originating chat (Familiar Main Feed or Cantrip Home).
+    var onAgentReportBack: ((CantripHomeDelegation, ChatSession, CantripHomeHandoffResult, ChatSession?) -> Void)?
 
     func agentSession(id: UUID) -> ChatSession? {
         manager?.agentSessions[id]
@@ -525,10 +539,15 @@ final class CantripHomeDelegations {
                 anchorMessageID: agentSession.messages.last?.id,
                 isAgent: true,
                 agentIcon: agent.icon,
-                agentAccent: agent.accent
+                agentAccent: agent.accent,
+                originSessionID: fromFamiliar ? ChatSession.familiarID : ChatSession.cantripHomeID
             )
             agentSession.submitRemote(prompt, mode: .queue)
-            delegation = Self.evaluate(delegation, target: agentSession, now: now)
+            delegation = SpecialistAgentReportBack.enrichEvaluation(
+                Self.evaluate(delegation, target: agentSession, now: now, waitsForAnswer: true, waitsForTrailingQuestion: false),
+                target: agentSession,
+                now: now
+            )
             if delegation.isActive { observe(agentSession) }
             SpecialistAgentStore.shared.recordComms(AgentCommsEvent(
                 kind: .delegate,
@@ -569,7 +588,8 @@ final class CantripHomeDelegations {
             summary: String((label.isEmpty ? firstLine : label).prefix(120)),
             prompt: prompt,
             createdAt: now,
-            anchorMessageID: target.messages.last?.id
+            anchorMessageID: target.messages.last?.id,
+            originSessionID: ChatSession.cantripHomeID
         )
         // Queue, not Auto: a busy tab finishes its current work before taking the handoff.
         target.submitRemote(prompt, mode: .queue)
@@ -591,23 +611,47 @@ final class CantripHomeDelegations {
         var claimed = claimedChildren
 
         func refreshHostSession(_ host: ChatSession, changedFlag: inout Bool) {
-            var updated: [CantripHomeDelegation] = []
+            var updatedProjectHandoffs: [CantripHomeDelegation] = []
+            var pendingAgentDeliveries: [CantripHomeDelegation] = []
             for messageIndex in host.messages.indices
-            where host.messages[messageIndex].delegations.contains(where: { $0.isActive || $0.followsChild }) {
+            where host.messages[messageIndex].delegations.contains(where: {
+                $0.isActive || $0.followsChild || ($0.isAgent == true && $0.reportBackPostedAt == nil)
+            }) {
                 for index in host.messages[messageIndex].delegations.indices {
                     let current = host.messages[messageIndex].delegations[index]
-                    guard current.isActive || current.followsChild else { continue }
-                    let next = advanced(current, claimed: &claimed, now: now, waitsForAnswer: true)
+                    let needsAgentDelivery = current.isAgent == true && !current.isActive && current.reportBackPostedAt == nil
+                    guard current.isActive || current.followsChild || needsAgentDelivery else { continue }
+                    let next = (current.isActive || current.followsChild)
+                        ? advanced(current, claimed: &claimed, now: now, waitsForAnswer: true)
+                        : current
                     if next != current {
                         host.messages[messageIndex].delegations[index] = next
                         changedFlag = changedFlag || next.status != current.status
                             || next.needsInput != current.needsInput || next.tabID != current.tabID
-                        updated.append(next)
+                        if next.isAgent != true {
+                            updatedProjectHandoffs.append(next)
+                        }
+                    }
+                    if next.isAgent == true, (next != current || needsAgentDelivery) {
+                        pendingAgentDeliveries.append(next)
                     }
                     if next.isActive { activeTabs.insert(next.tabID) }
                 }
             }
-            for delegation in updated where Self.noteResult(delegation, in: host, now: now) {
+            for item in pendingAgentDeliveries {
+                var delegation = item
+                if SpecialistAgentReportBack.deliver(
+                    delegation: &delegation,
+                    in: host,
+                    agentSession: manager.agentSessions[delegation.tabID],
+                    notify: true,
+                    now: now,
+                    onNotify: onAgentReportBack
+                ) {
+                    changedFlag = true
+                }
+            }
+            for delegation in updatedProjectHandoffs where Self.noteResult(delegation, in: host, now: now) {
                 changedFlag = true
             }
         }
@@ -693,15 +737,33 @@ final class CantripHomeDelegations {
 
     /// Handoffs that finished while Cantrip was being updated get their card once.
     func postMissedResults(now: Date = Date(), within window: TimeInterval = 6 * 3600) {
-        guard let home = manager?.homeSession else { return }
-        let posted = Set(home.messages.compactMap { $0.handoffResult?.delegationID })
-        let missed = home.messages.flatMap(\.delegations).filter {
-            !$0.isActive && !posted.contains($0.id)
-                && ($0.finishedAt.map { now.timeIntervalSince($0) <= window } ?? false)
-        }.sorted { ($0.finishedAt ?? $0.createdAt) < ($1.finishedAt ?? $1.createdAt) }
-        guard !missed.isEmpty else { return }
-        for delegation in missed { Self.noteResult(delegation, in: home, now: now) }
-        home.persistTranscript()
+        if let home = manager?.homeSession {
+            _ = SpecialistAgentReportBack.postMissedResults(in: home, now: now, within: window)
+        }
+        if let familiar = manager?.familiarSession {
+            _ = SpecialistAgentReportBack.postMissedResults(in: familiar, now: now, within: window)
+        }
+    }
+
+    /// Delivers a Specialist Agent handoff that already settled during `dispatch` (for example a
+    /// synchronous backend reply or immediate error) so its summary is never missed.
+    func deliverImmediateTerminal(
+        messageIndex: Int, delegationIndex: Int, in host: ChatSession, now: Date = Date()
+    ) {
+        guard host.messages.indices.contains(messageIndex),
+              host.messages[messageIndex].delegations.indices.contains(delegationIndex) else { return }
+        var delegation = host.messages[messageIndex].delegations[delegationIndex]
+        guard delegation.isAgent == true, !delegation.isActive else { return }
+        if SpecialistAgentReportBack.deliver(
+            delegation: &delegation,
+            in: host,
+            agentSession: manager?.agentSessions[delegation.tabID],
+            notify: true,
+            now: now,
+            onNotify: onAgentReportBack
+        ) {
+            host.persistTranscript()
+        }
     }
 
     /// Every handoff Home, Familiar, or a background run made, oldest first.
@@ -765,14 +827,16 @@ final class CantripHomeDelegations {
         }
     }
 
-    /// Changes handoff `id` where it's kept: in Home's chat, or on its background run's entry.
+    /// Changes handoff `id` where it's kept: in Home's chat, Familiar's chat, or on its background run's entry.
     private func update(_ id: UUID, _ change: (inout CantripHomeDelegation) -> Void) {
-        guard let home = manager?.homeSession else { return }
-        for messageIndex in home.messages.indices {
-            guard let index = home.messages[messageIndex].delegations.firstIndex(where: { $0.id == id }) else { continue }
-            change(&home.messages[messageIndex].delegations[index])
-            home.persistTranscript()
-            return
+        guard let manager else { return }
+        for host in [manager.homeSession, manager.familiarSession] {
+            for messageIndex in host.messages.indices {
+                guard let index = host.messages[messageIndex].delegations.firstIndex(where: { $0.id == id }) else { continue }
+                change(&host.messages[messageIndex].delegations[index])
+                host.persistTranscript()
+                return
+            }
         }
         let store = CantripHomeStore.shared
         for run in store.backgroundRuns {
@@ -783,13 +847,16 @@ final class CantripHomeDelegations {
         }
     }
 
-    /// Stops a handoff: removes it from the tab's queue, or stops the tab's run of it.
+    /// Stops a handoff: removes it from the tab's or agent's queue, or stops its current run.
     func stop(_ handoff: CantripHomeDelegation) throws {
         guard handoff.isActive else {
             throw CantripHomeError(409, "This handoff has already finished.")
         }
-        guard let target = manager?.sessions.first(where: { $0.id == handoff.tabID }) else {
-            throw CantripHomeError(404, "That project tab is no longer open.")
+        guard let target = manager?.agentSessions[handoff.tabID]
+            ?? manager?.sessions.first(where: { $0.id == handoff.tabID }) else {
+            throw CantripHomeError(404, handoff.isAgent == true
+                ? "That Specialist Agent is no longer available."
+                : "That project tab is no longer open.")
         }
         if handoff.tabMessageID == nil,
            let index = target.queued.firstIndex(where: { $0.text == handoff.prompt }) {
@@ -827,7 +894,11 @@ final class CantripHomeDelegations {
         guard let manager else { return current }
         if current.isAgent == true {
             let target = manager.agentSessions[current.tabID]
-            return Self.evaluate(current, target: target, now: now, waitsForAnswer: waitsForAnswer)
+            let evaluated = Self.evaluate(
+                current, target: target, now: now,
+                waitsForAnswer: waitsForAnswer, waitsForTrailingQuestion: false
+            )
+            return SpecialistAgentReportBack.enrichEvaluation(evaluated, target: target, now: now)
         }
         let children = childStore.records
         guard current.isActive else {
@@ -1243,8 +1314,11 @@ final class CantripHomeDelegations {
     /// pass false so their unattended runs always finish and release what they hold.
     static func evaluate(
         _ delegation: CantripHomeDelegation, target: ChatSession?, now: Date = Date(),
-        waitsForAnswer: Bool = true, resultLimit: Int = CantripHomeDelegations.resultLimit
+        waitsForAnswer: Bool = true,
+        waitsForTrailingQuestion: Bool? = nil,
+        resultLimit: Int = CantripHomeDelegations.resultLimit
     ) -> CantripHomeDelegation {
+        let waitsTrailing = waitsForTrailingQuestion ?? waitsForAnswer
         guard delegation.isActive else { return delegation }
         var next = delegation
         func finish(_ status: CantripHomeDelegation.Status, error: String? = nil) {
@@ -1264,7 +1338,7 @@ final class CantripHomeDelegations {
         if delegation.doneWhenState == .checking { return delegation }
         next.tabTitle = target.title
         let messages = target.messages
-        guard let span = span(of: next, in: messages, waitsForAnswer: waitsForAnswer) else {
+        guard let span = span(of: next, in: messages, waitsForAnswer: waitsTrailing) else {
             if next.tabMessageID == nil,
                let item = target.queued.first(where: { $0.text == next.prompt }) {
                 next.status = .queued
@@ -1326,7 +1400,7 @@ final class CantripHomeDelegations {
             finish(.failed, error: excerpt(failure ?? "The tab's run failed.", limit: 300))
         } else if reply == nil {
             finish(.cancelled, error: "The tab stopped before replying.")
-        } else if waitsForAnswer, end == messages.endIndex, let asked = trailingQuestion(reply ?? "") {
+        } else if waitsTrailing, end == messages.endIndex, let asked = trailingQuestion(reply ?? "") {
             // The tab ended by asking the user something; their reply continues this handoff.
             next.status = .running
             next.needsInput = true
@@ -1972,6 +2046,11 @@ extension ChatSession {
                             : "Scheduled and automated runs can't hand work to tabs."
                     )
                 }
+                guard !isSpecialistAgent else {
+                    throw CantripHomeError(
+                        403, "Specialist Agents can't emit `cantrip-delegate` blocks; use read-only collaborator consults (`tab ask`) instead."
+                    )
+                }
                 guard handed < 3, block.payload.utf8.count <= CantripHomeProtocol.payloadLimit else {
                     throw CantripHomeError(413, "Too many handoffs in one reply.")
                 }
@@ -2001,11 +2080,17 @@ extension ChatSession {
                             + "`context`, `constraints` and `doneWhen`."
                     )
                 }
+                let isAgentTarget = proposal.tabID.map { targetID in
+                    CantripHomeDelegations.shared.agentSession(id: targetID) != nil
+                        || SpecialistAgentStore.shared.agent(id: targetID) != nil
+                } ?? false
                 let origin: CantripHomeHandoffBrief.Origin = isCantripHomeRun
                     ? .backgroundRun(label: cantripHomeRunLabel,
                                      incident: trigger.lowercased().contains("[incident:"))
+                    : isFamiliar
+                    ? .familiar(request: trigger)
                     : .home(request: trigger)
-                let prompt = try brief.composed(origin: origin)
+                let prompt = try brief.composed(origin: origin, isSpecialistAgent: isAgentTarget)
                 let marker = prompt.range(
                     of: #"\[incident:[0-9a-fA-F-]{36}\]"#, options: .regularExpression
                 ).map { String(prompt[$0]) } ?? brief.marker
@@ -2050,7 +2135,13 @@ extension ChatSession {
                     CantripHomeStore.shared.recordRunHandoff(sessionID: id, delegation)
                     notices.append("Handed to **\(delegation.tabTitle)**: \(delegation.summary)")
                 } else {
+                    let delegationIndex = messages[index].delegations.count
                     messages[index].delegations.append(delegation)
+                    if delegation.isAgent == true, !delegation.isActive {
+                        CantripHomeDelegations.shared.deliverImmediateTerminal(
+                            messageIndex: index, delegationIndex: delegationIndex, in: self
+                        )
+                    }
                 }
                 if proposal.childTab == true, delegation.isAgent != true {
                     // Home's confirmation says where it went: a child tab, the free tab itself, or why it waits.

@@ -311,12 +311,20 @@ struct MessageRow: View {
             }
         case .handoff:
             VStack(alignment: .leading, spacing: 3) {
-                Label(message.handoffResult?.headline ?? "Handoff",
-                      systemImage: message.handoffResult?.isAsk == true ? "questionmark.bubble" : "rectangle.stack")
+                Label(
+                    message.handoffResult?.headline ?? "Handoff",
+                    systemImage: message.handoffResult?.isAsk == true
+                        ? "questionmark.bubble"
+                        : message.handoffResult?.isAgent == true
+                        ? (message.handoffResult?.agentIcon ?? "sparkles")
+                        : "rectangle.stack"
+                )
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-                if let ask = message.handoffResult, ask.isAsk, !ask.summary.isEmpty {
-                    Text(verbatim: "“\(ask.summary)”").font(.caption).foregroundStyle(.secondary)
+                if let result = message.handoffResult, !result.summary.isEmpty {
+                    Text(verbatim: result.isAsk ? "“\(result.summary)”" : result.summary)
+                        .font(.caption.weight(result.isAsk ? .regular : .medium))
+                        .foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
                 if let detail = message.handoffResult?.detail, !detail.isEmpty {

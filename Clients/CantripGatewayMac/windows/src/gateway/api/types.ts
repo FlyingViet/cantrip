@@ -314,6 +314,11 @@ export interface RemoteDelegation {
   /** One- or two-sentence outcome (untrusted tab text). */
   outcome?: string;
   error?: string;
+  /** True when this delegation targets a Specialist Agent rather than a coding project tab. */
+  isAgent?: boolean;
+  agentIcon?: string;
+  agentAccent?: string;
+  consultedAgents?: string[];
 }
 
 /** A Muse request Home wrote (`MuseRequestCard.snapshot`), sent only when the user taps Send. */
@@ -353,6 +358,11 @@ export interface RemoteHandoffResult {
   updatedAt: UnixSeconds;
   /** "ask": a `tab ask` question another tab answers (`summary` is the question, `detail` the reply). */
   kind?: string;
+  /** True when the handoff or ask targeted a Specialist Agent. */
+  isAgent?: boolean;
+  agentIcon?: string;
+  agentAccent?: string;
+  consultedAgents?: string[];
 }
 
 // MARK: - Child tabs
