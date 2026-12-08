@@ -509,14 +509,19 @@ extension ChatView {
             .accessibilityHint("Customizes the mascot")
             .accessibilityIdentifier("chat.header.title")
         } else if vm.activeLane == .cantrip {
-            let titleText = remote.selectedSession?.title ?? "Tab"
+            let activeAgent = remote.selectedAgent
+            let titleText = activeAgent?.name ?? remote.selectedSession?.title ?? "Tab"
             let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState)
             let meta = remote.selectedSession?.compactContextMetadata
-            let subtitleText = state.isActive ? state.text : (meta ?? state.text)
+            let subtitleText = activeAgent.map {
+                state.isActive ? state.text : "\($0.modelTier.capitalized) · \($0.effectiveActiveRuleCount) rules"
+            } ?? (state.isActive ? state.text : (meta ?? state.text))
             let showsSubtitle = !subtitleText.isEmpty
                 && subtitleText.caseInsensitiveCompare(titleText) != .orderedSame
-            HStack(spacing: 5) {
-                if remote.selectedSession?.isLocalPrivate == true {
+            HStack(spacing: 6) {
+                if let activeAgent {
+                    CantripAgentBadgeIcon(icon: activeAgent.icon, accentHex: activeAgent.accent, size: 22, cornerRadius: 6)
+                } else if remote.selectedSession?.isLocalPrivate == true {
                     Image(systemName: "lock.shield.fill")
                         .font(.caption)
                         .foregroundStyle(CantripHomeTheme.connectedGreen)
@@ -571,7 +576,23 @@ extension ChatView {
 
     @ViewBuilder
     func duoTopBarSectionAction(busy: Bool, buttonSize: CGFloat = 32, iconSize: CGFloat = 14) -> some View {
-        if vm.activeLane == .home {
+        if vm.activeLane == .cantrip, let agent = remote.selectedAgent {
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                composerFocused = false
+                editingAgent = agent
+            } label: {
+                Image(systemName: "slider.horizontal.3")
+                    .font(.system(size: iconSize, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(width: buttonSize, height: buttonSize)
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .disabled(busy)
+            .accessibilityLabel("Edit \(agent.name) Profile")
+            .accessibilityIdentifier("toolbar.agent.editProfile")
+        } else if vm.activeLane == .home {
             switch homeSection {
             case .chat:
                 EmptyView()
@@ -749,6 +770,25 @@ extension ChatView {
                 afterPick()
                 // The drawer is still on screen: keep the picture of Home taken as it opened.
                 openTab(id, picturesHome: false)
+            },
+            onSelectAgent: { id in
+                afterPick()
+                openAgent(id, picturesHome: false)
+            },
+            onEditAgent: { agent in
+                beforeOpening()
+                composerFocused = false
+                editingAgent = agent
+            },
+            onOpenRuleLibrary: {
+                beforeOpening()
+                composerFocused = false
+                showingRuleLibrary = true
+            },
+            onNewAgent: {
+                beforeOpening()
+                composerFocused = false
+                showingAgentCreator = true
             },
             onCreateTab: {
                 beforeOpening()

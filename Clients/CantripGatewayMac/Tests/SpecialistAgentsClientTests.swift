@@ -107,11 +107,22 @@ final class SpecialistAgentsClientTests: XCTestCase {
             selectedAgentID: remote.agents.first?.id,
             defaultExpanded: false,
             storageKey: "test.mac.agents.expanded.\(UUID().uuidString)",
+            maxListHeight: 200,
             onSelectAgent: { _ in },
+            onEditAgent: { _ in },
             onOpenRuleLibrary: {},
             onNewAgent: {}
         )
         _ = section.body
+
+        let editor = CantripAgentProfileEditorView(
+            remote: remote,
+            agent: remote.agents[0],
+            onOpenRuleLibrary: {},
+            onDeleted: {},
+            onDismiss: {}
+        )
+        _ = editor.body
 
         let creator = CantripAgentCreatorView(remote: remote, onDismiss: {})
         _ = creator.body
@@ -127,8 +138,157 @@ final class SpecialistAgentsClientTests: XCTestCase {
             onOpenRuleLibrary: {},
             onOpenSpace: { _ in },
             onSelectAgent: { _ in },
-            onClose: {}
+            onClose: {},
+            showsCloseButton: true
         )
         _ = inspector.body
+    }
+
+    func testShowAgentSelectsUnlistedAgentSessionAndResolvesSelectedAgent() {
+        let remote = CantripRemoteModel()
+        let agents = CantripAgentsDemoFixtures.sampleAgents()
+        remote.agents = agents
+        let target = agents[1]
+
+        let load = remote.showAgent(target.id)
+        XCTAssertNotNil(load)
+        XCTAssertEqual(remote.selectedAgentID, target.id)
+        XCTAssertEqual(remote.selectedSessionID, target.id)
+        XCTAssertEqual(remote.selectedAgent?.id, target.id)
+        XCTAssertFalse(remote.isHomeSelected)
+        XCTAssertFalse(remote.isFamiliarSelected)
+        XCTAssertTrue(remote.isSpecialistAgentSelected)
+    }
+
+    func testExpandedAgentsSectionRespectsMaxListHeightConstraintOnMacOS() {
+        let remote = CantripRemoteModel()
+        remote.supportsSpecialistAgents = true
+        remote.sharedRules = CantripAgentsDemoFixtures.sampleRules()
+        remote.agents = CantripAgentsDemoFixtures.sampleAgents()
+
+        let key = "test.mac.agents.height.\(UUID().uuidString)"
+        UserDefaults.standard.set(true, forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+
+        let view = CantripAgentsSectionView(
+            agents: remote.agents,
+            agentSessions: [:],
+            selectedAgentID: nil,
+            defaultExpanded: true,
+            storageKey: key,
+            maxListHeight: 200,
+            onSelectAgent: { _ in },
+            onEditAgent: { _ in },
+            onOpenRuleLibrary: {},
+            onNewAgent: {}
+        )
+        .frame(width: 244)
+
+        let host = NSHostingView(rootView: view)
+        host.layoutSubtreeIfNeeded()
+        XCTAssertLessThanOrEqual(host.fittingSize.width, 254, "Expanded Agents section must not widen the macOS sidebar")
+        XCTAssertLessThanOrEqual(host.fittingSize.height, 310, "Expanded Agents section must stay bounded vertically")
+    }
+
+    func testAgentsSectionToggleExpandsAndEditButtonOpensEditorWithoutResizingWindow() async throws {
+        let remote = CantripRemoteModel()
+        remote.supportsSpecialistAgents = true
+        remote.sharedRules = CantripAgentsDemoFixtures.sampleRules()
+        remote.agents = CantripAgentsDemoFixtures.sampleAgents()
+
+        let key = "test.mac.agents.click.\(UUID().uuidString)"
+        UserDefaults.standard.set(false, forKey: key)
+        defer { UserDefaults.standard.removeObject(forKey: key) }
+
+        var editedAgentID: String?
+        let root = VStack(spacing: 0) {
+            CantripAgentsSectionView(
+                agents: remote.agents,
+                agentSessions: [:],
+                selectedAgentID: nil,
+                defaultExpanded: false,
+                storageKey: key,
+                maxListHeight: 200,
+                onSelectAgent: { _ in },
+                onEditAgent: { editedAgentID = $0.id },
+                onOpenRuleLibrary: {},
+                onNewAgent: {}
+            )
+            .padding(12)
+            Spacer(minLength: 0)
+        }
+        .frame(width: 268, height: 540)
+        .preferredColorScheme(.dark)
+
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 268, height: 540),
+            styleMask: [.titled, .closable, .resizable],
+            backing: .buffered,
+            defer: false
+        )
+        window.contentViewController = NSHostingController(rootView: root)
+        window.setContentSize(NSSize(width: 268, height: 540))
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(30)) // check:allow-timer: pump SwiftUI display cycle
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+        }
+        let initialSize = window.frame.size
+        let contentHeight = window.contentView?.bounds.height ?? 540
+
+        func click(_ pt: NSPoint, eventNumber: inout Int) throws {
+            let down = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseDown, location: pt, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber,
+                context: nil, eventNumber: eventNumber, clickCount: 1, pressure: 1.0
+            ))
+            let up = try XCTUnwrap(NSEvent.mouseEvent(
+                with: .leftMouseUp, location: pt, modifierFlags: [],
+                timestamp: ProcessInfo.processInfo.systemUptime + 0.02, windowNumber: window.windowNumber,
+                context: nil, eventNumber: eventNumber + 1, clickCount: 1, pressure: 0.0
+            ))
+            eventNumber += 2
+            window.sendEvent(down)
+            window.sendEvent(up)
+        }
+
+        var ev = 100
+        // Click 6pt inside the top edge of the 40pt-tall collapsed Agents bar (formerly a 12pt dead zone).
+        try click(NSPoint(x: 70, y: contentHeight - 12 - 6), eventNumber: &ev)
+        for _ in 0..<8 {
+            try await Task.sleep(for: .milliseconds(35)) // check:allow-timer: settle SwiftUI expand animation
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            window.layoutIfNeeded()
+            window.displayIfNeeded()
+        }
+
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: key), "Clicking near the top edge of the Agents bar must expand the section")
+        XCTAssertEqual(window.frame.size.height, initialSize.height, accuracy: 1.0, "Expanding Agents must not grow window height")
+        XCTAssertEqual(window.frame.size.width, initialSize.width, accuracy: 1.0, "Expanding Agents must not widen window")
+
+        // Click the trailing edit button on the first agent row inside the expanded card.
+        let firstID = try XCTUnwrap(remote.agents.first?.id)
+        for dy in stride(from: 95.0, through: 135.0, by: 10.0) {
+            if editedAgentID != nil { break }
+            try click(NSPoint(x: 268 - 12 - 8 - 16, y: contentHeight - dy), eventNumber: &ev)
+            for _ in 0..<3 {
+                try await Task.sleep(for: .milliseconds(20)) // check:allow-timer: settle action dispatch
+                RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+            }
+        }
+        XCTAssertEqual(editedAgentID, firstID, "Clicking the per-row edit button must open that agent's profile editor")
+
+        // Collapse again by clicking the expanded header bar.
+        try click(NSPoint(x: 70, y: contentHeight - 12 - 8 - 14), eventNumber: &ev)
+        for _ in 0..<6 {
+            try await Task.sleep(for: .milliseconds(30)) // check:allow-timer: settle collapse animation
+            RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+        }
+        XCTAssertFalse(UserDefaults.standard.bool(forKey: key), "Clicking expanded Agents header must collapse it")
     }
 }

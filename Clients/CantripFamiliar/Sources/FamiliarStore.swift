@@ -125,7 +125,12 @@ final class FamiliarStore: ObservableObject {
         async let spacesFetch: Void = refreshSpaces(remote: remote, force: !silent)
         async let suggestionsFetch: Void = refreshSuggestions(remote: remote, force: !silent)
         async let viewsFetch: Void = remote.refreshHomeViews()
-        async let agentsFetch: Void = remote.refreshAgentsAndRules(silent: silent)
+        let needsAgentsRefresh = !silent || remote.agents.isEmpty || remote.agentsRevision == nil
+        async let agentsFetch: Void = {
+            if needsAgentsRefresh {
+                await remote.refreshAgentsAndRules(silent: silent)
+            }
+        }()
         _ = await (spacesFetch, suggestionsFetch, viewsFetch, agentsFetch)
 
         if let openID = activeSpaceID,

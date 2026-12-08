@@ -60,7 +60,7 @@ struct CantripSharedRuleLibraryView: View {
             #endif
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Agents", action: onDismiss)
+                    Button("Done", action: onDismiss)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {

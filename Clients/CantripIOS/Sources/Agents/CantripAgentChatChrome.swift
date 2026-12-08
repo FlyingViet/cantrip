@@ -10,6 +10,7 @@ struct CantripAgentSwitcherStrip: View {
     let selectedAgentID: String?
     let onSelectMain: () -> Void
     let onSelectAgent: (String) -> Void
+    var onEditAgent: ((CantripSpecialistAgent) -> Void)? = nil
     let onNewAgent: () -> Void
 
     var body: some View {
@@ -38,6 +39,20 @@ struct CantripAgentSwitcherStrip: View {
                         isBusy: busy
                     ) {
                         onSelectAgent(agent.id)
+                    }
+                    .contextMenu {
+                        Button {
+                            onSelectAgent(agent.id)
+                        } label: {
+                            Label("Open \(agent.name)", systemImage: "bubble.left.and.bubble.right")
+                        }
+                        if let onEditAgent {
+                            Button {
+                                onEditAgent(agent)
+                            } label: {
+                                Label("View & Edit Definition…", systemImage: "slider.horizontal.3")
+                            }
+                        }
                     }
                     .accessibilityIdentifier("familiar.switcher.agent.\(agent.id)")
                 }
@@ -132,12 +147,22 @@ struct CantripAgentScopeBanner: View {
             }
             if let onEditProfile {
                 Button(action: onEditProfile) {
-                    Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.84))
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .semibold))
+                        Text("Edit")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 5)
+                    .background(tint.opacity(0.24), in: Capsule())
+                    .overlay(Capsule().strokeBorder(tint.opacity(0.45), lineWidth: 0.9))
+                    .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Edit \(agent.name) Profile")
+                .accessibilityIdentifier("agent.banner.edit")
             }
         }
         .padding(.horizontal, 12)

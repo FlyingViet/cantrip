@@ -112,13 +112,18 @@ struct CantripAgentsSectionView: View {
     var compactCardChrome: Bool = true
     var showsRuleCountInSubtitle: Bool = true
     var showsSyncBadge: String? = nil
+    /// Caps the expanded agent list height in a nested ScrollView so fixed sidebars (macOS) never
+    /// inflate window minimum height or crush the Tabs list underneath.
+    var maxListHeight: CGFloat? = nil
     let onSelectAgent: (String) -> Void
+    var onEditAgent: ((CantripSpecialistAgent) -> Void)? = nil
     let onOpenRuleLibrary: () -> Void
     let onNewAgent: () -> Void
 
     @State private var isExpanded: Bool
     @State private var filterQuery = ""
     @State private var showingAll = false
+    @State private var measuredRowsHeight: CGFloat = 0
 
     init(
         agents: [CantripSpecialistAgent],
@@ -129,7 +134,9 @@ struct CantripAgentsSectionView: View {
         compactCardChrome: Bool = true,
         showsRuleCountInSubtitle: Bool = true,
         showsSyncBadge: String? = nil,
+        maxListHeight: CGFloat? = nil,
         onSelectAgent: @escaping (String) -> Void,
+        onEditAgent: ((CantripSpecialistAgent) -> Void)? = nil,
         onOpenRuleLibrary: @escaping () -> Void,
         onNewAgent: @escaping () -> Void
     ) {
@@ -141,7 +148,9 @@ struct CantripAgentsSectionView: View {
         self.compactCardChrome = compactCardChrome
         self.showsRuleCountInSubtitle = showsRuleCountInSubtitle
         self.showsSyncBadge = showsSyncBadge
+        self.maxListHeight = maxListHeight
         self.onSelectAgent = onSelectAgent
+        self.onEditAgent = onEditAgent
         self.onOpenRuleLibrary = onOpenRuleLibrary
         self.onNewAgent = onNewAgent
 
@@ -169,14 +178,15 @@ struct CantripAgentsSectionView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: isExpanded ? 6 : 0) {
             if isExpanded {
                 expandedContent
             } else {
                 collapsedBar
             }
         }
-        .padding(compactCardChrome ? 8 : 0)
+        .padding(compactCardChrome ? (isExpanded ? 8 : 0) : 0)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             if compactCardChrome {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -194,7 +204,7 @@ struct CantripAgentsSectionView: View {
     // MARK: - Collapsed Single-Row Bar
 
     private var collapsedBar: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 6) {
             Button {
                 setExpanded(true)
             } label: {
@@ -205,10 +215,12 @@ struct CantripAgentsSectionView: View {
                     Text("AGENTS · \(agents.count)")
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(Color.white.opacity(0.88))
+                        .lineLimit(1)
                     if !activeAgents.isEmpty {
                         Text("\(activeAgents.count) active")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(CantripHomeTheme.workingAmber)
+                            .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
@@ -223,25 +235,46 @@ struct CantripAgentsSectionView: View {
                     }
                     Spacer(minLength: 4)
                 }
+                .padding(.leading, compactCardChrome ? 12 : 4)
+                .padding(.trailing, 4)
+                .frame(maxWidth: .infinity, minHeight: compactCardChrome ? 40 : 34, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("Show specialist agents")
+            .accessibilityLabel("Agents, \(agents.count), collapsed")
+            .accessibilityHint("Expands the specialist agents list")
             .accessibilityIdentifier("agents.section.toggle")
+
+            Button(action: onOpenRuleLibrary) {
+                Image(systemName: "book.closed")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(CantripHomeTheme.accentSky)
+                    .frame(width: 26, height: 26)
+                    .background(CantripHomeTheme.accentSky.opacity(0.10), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(CantripHomeTheme.accentSky.opacity(0.24), lineWidth: 0.8))
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Shared Rule Library")
+            .accessibilityLabel("Shared Rule Library")
+            .accessibilityIdentifier("agents.section.rules")
 
             Button(action: onNewAgent) {
                 Image(systemName: "plus")
                     .font(.system(size: 11.5, weight: .semibold))
-                    .foregroundStyle(Color.white.opacity(0.82))
-                    .frame(width: 24, height: 24)
+                    .foregroundStyle(Color.white.opacity(0.84))
+                    .frame(width: 26, height: 26)
                     .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 0.8))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("Create New Agent")
             .accessibilityLabel("New Agent")
             .accessibilityIdentifier("agents.section.new")
         }
-        .padding(.horizontal, 4)
-        .padding(.vertical, 2)
+        .padding(.trailing, compactCardChrome ? 8 : 4)
     }
 
     // MARK: - Expanded Section
@@ -259,10 +292,12 @@ struct CantripAgentsSectionView: View {
                     Text("AGENTS · \(agents.count)")
                         .font(.system(size: 11.5, weight: .bold))
                         .foregroundStyle(Color.white.opacity(0.88))
+                        .lineLimit(1)
                     if !activeAgents.isEmpty {
                         Text("\(activeAgents.count) active")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(CantripHomeTheme.workingAmber)
+                            .lineLimit(1)
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
                             .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
@@ -271,15 +306,21 @@ struct CantripAgentsSectionView: View {
                         Text(showsSyncBadge)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(CantripHomeTheme.accentSky)
-                            .padding(.horizontal, 6)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                            .padding(.horizontal, 5)
                             .padding(.vertical, 2)
                             .background(CantripHomeTheme.accentSky.opacity(0.14), in: Capsule())
                     }
                     Spacer(minLength: 4)
                 }
+                .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .help("Collapse specialist agents")
+            .accessibilityLabel("Agents, \(agents.count), expanded")
+            .accessibilityHint("Collapses the specialist agents list")
             .accessibilityIdentifier("agents.section.toggle")
 
             Button(action: onOpenRuleLibrary) {
@@ -289,6 +330,7 @@ struct CantripAgentsSectionView: View {
                     .frame(width: 26, height: 26)
                     .background(CantripHomeTheme.accentSky.opacity(0.12), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(CantripHomeTheme.accentSky.opacity(0.28), lineWidth: 0.8))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Shared Rule Library")
@@ -302,6 +344,7 @@ struct CantripAgentsSectionView: View {
                     .frame(width: 26, height: 26)
                     .background(CantripHomeTheme.accentBlue.opacity(0.22), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).strokeBorder(CantripHomeTheme.accentSky.opacity(0.32), lineWidth: 0.8))
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help("Create New Agent")
@@ -319,6 +362,7 @@ struct CantripAgentsSectionView: View {
                     .textFieldStyle(.plain)
                     .font(.system(size: 12))
                     .foregroundStyle(.white)
+                    .frame(minWidth: 0, maxWidth: .infinity)
                     .accessibilityIdentifier("agents.section.filter")
                 if !filterQuery.isEmpty {
                     Button { filterQuery = "" } label: {
@@ -350,46 +394,72 @@ struct CantripAgentsSectionView: View {
             .padding(.vertical, 6)
         } else {
             let split = visibleSplit
-            VStack(spacing: 3) {
-                ForEach(split.shown) { agent in
-                    agentRow(agent)
-                }
-            }
-            if split.hiddenCount > 0 {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) { showingAll = true }
-                } label: {
-                    HStack(spacing: 4) {
-                        Spacer()
-                        Text("Show \(split.hiddenCount) more agent\(split.hiddenCount == 1 ? "" : "s")")
-                            .font(.system(size: 11.5, weight: .semibold))
-                        Image(systemName: "chevron.down")
-                            .font(.system(size: 9.5, weight: .bold))
-                        Spacer()
+            if let maxListHeight {
+                let estimatedHeight = CGFloat(split.shown.count) * 46
+                let targetHeight = min(measuredRowsHeight > 0 ? measuredRowsHeight : estimatedHeight, maxListHeight)
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 3) {
+                        ForEach(split.shown) { agent in
+                            agentRow(agent)
+                        }
                     }
-                    .foregroundStyle(CantripHomeTheme.accentSky)
-                    .padding(.vertical, 6)
-                    .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("agents.section.showMore")
-            } else if showingAll && agents.count > CantripAgentsSectionLogic.defaultVisibleCap && filterQuery.isEmpty {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) { showingAll = false }
-                } label: {
-                    HStack(spacing: 4) {
-                        Spacer()
-                        Text("Show fewer")
-                            .font(.system(size: 11, weight: .medium))
-                        Image(systemName: "chevron.up")
-                            .font(.system(size: 9, weight: .bold))
-                        Spacer()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { height in
+                        if height > 0, abs(height - measuredRowsHeight) > 0.5 {
+                            measuredRowsHeight = height
+                        }
                     }
-                    .foregroundStyle(CantripHomeTheme.timestampText)
-                    .padding(.vertical, 4)
                 }
-                .buttonStyle(.plain)
+                .frame(height: targetHeight)
+                showMoreToggle(hiddenCount: split.hiddenCount)
+            } else {
+                VStack(spacing: 3) {
+                    ForEach(split.shown) { agent in
+                        agentRow(agent)
+                    }
+                }
+                showMoreToggle(hiddenCount: split.hiddenCount)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func showMoreToggle(hiddenCount: Int) -> some View {
+        if hiddenCount > 0 {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { showingAll = true }
+            } label: {
+                HStack(spacing: 4) {
+                    Spacer()
+                    Text("Show \(hiddenCount) more agent\(hiddenCount == 1 ? "" : "s")")
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 9.5, weight: .bold))
+                    Spacer()
+                }
+                .foregroundStyle(CantripHomeTheme.accentSky)
+                .padding(.vertical, 6)
+                .background(Color.white.opacity(0.03), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("agents.section.showMore")
+        } else if showingAll && agents.count > CantripAgentsSectionLogic.defaultVisibleCap && filterQuery.isEmpty {
+            Button {
+                withAnimation(.easeInOut(duration: 0.16)) { showingAll = false }
+            } label: {
+                HStack(spacing: 4) {
+                    Spacer()
+                    Text("Show fewer")
+                        .font(.system(size: 11, weight: .medium))
+                    Image(systemName: "chevron.up")
+                        .font(.system(size: 9, weight: .bold))
+                    Spacer()
+                }
+                .foregroundStyle(CantripHomeTheme.timestampText)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         }
     }
 
@@ -403,39 +473,77 @@ struct CantripAgentsSectionView: View {
             ? "\(agent.subtitle.isEmpty ? "Specialist" : agent.subtitle) · \(agent.effectiveTotalRuleCount) rules"
             : (agent.subtitle.isEmpty ? "Specialist agent" : agent.subtitle)
 
-        return Button {
-            onSelectAgent(agent.id)
-        } label: {
-            HStack(spacing: 9) {
-                CantripAgentBadgeIcon(icon: agent.icon, accentHex: agent.accent, size: 28, cornerRadius: 8)
-                VStack(alignment: .leading, spacing: 1.5) {
-                    Text(agent.name)
-                        .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? .white : Color.white.opacity(0.92))
-                        .lineLimit(1)
-                    Text(ruleText)
-                        .font(.system(size: 11))
-                        .foregroundStyle(CantripHomeTheme.timestampText)
-                        .lineLimit(1)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+        return HStack(spacing: 4) {
+            Button {
+                onSelectAgent(agent.id)
+            } label: {
+                HStack(spacing: 9) {
+                    CantripAgentBadgeIcon(icon: agent.icon, accentHex: agent.accent, size: 28, cornerRadius: 8)
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text(agent.name)
+                            .font(.system(size: 13, weight: isSelected ? .semibold : .medium))
+                            .foregroundStyle(isSelected ? .white : Color.white.opacity(0.92))
+                            .lineLimit(1)
+                        Text(ruleText)
+                            .font(.system(size: 11))
+                            .foregroundStyle(CantripHomeTheme.timestampText)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                trailingIndicator(isStreaming: isStreaming, pendingInputs: pendingInputs, isSelected: isSelected, agent: agent)
+                    trailingIndicator(isStreaming: isStreaming, pendingInputs: pendingInputs, isSelected: isSelected, agent: agent)
+                }
+                .padding(.leading, 8)
+                .padding(.trailing, onEditAgent == nil ? 8 : 4)
+                .padding(.vertical, 6)
+                .contentShape(Rectangle())
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 6)
-            .background(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(isSelected ? tint.opacity(0.16) : Color.clear)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(isSelected ? tint.opacity(0.45) : Color.clear, lineWidth: 1)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("agents.row.\(agent.id)")
+
+            if let onEditAgent {
+                Button {
+                    onEditAgent(agent)
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(isSelected ? tint : CantripHomeTheme.sectionHeaderText)
+                        .frame(width: 24, height: 26)
+                        .background(Color.white.opacity(isSelected ? 0.08 : 0.04), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 4)
+                .help("View & edit \(agent.name) definition")
+                .accessibilityLabel("Edit \(agent.name)")
+                .accessibilityIdentifier("agents.row.edit.\(agent.id)")
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityIdentifier("agents.row.\(agent.id)")
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(isSelected ? tint.opacity(0.16) : Color.clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(isSelected ? tint.opacity(0.45) : Color.clear, lineWidth: 1)
+        )
+        .contextMenu {
+            Button {
+                onSelectAgent(agent.id)
+            } label: {
+                Label("Open Agent Chat", systemImage: "bubble.left.and.bubble.right")
+            }
+            if let onEditAgent {
+                Button {
+                    onEditAgent(agent)
+                } label: {
+                    Label("View & Edit Definition…", systemImage: "slider.horizontal.3")
+                }
+            }
+            Button(action: onOpenRuleLibrary) {
+                Label("Shared Rule Library", systemImage: "book.closed")
+            }
+        }
     }
 
     @ViewBuilder

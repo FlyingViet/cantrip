@@ -30,6 +30,7 @@ struct CantripAgentProfileEditorView: View {
     @State private var editingCustomRuleID: String?
     @State private var editingCustomText = ""
     @State private var editingCustomKind: CantripAgentRuleKind = .guidance
+    @State private var editingCustomPreset: CantripAgentGuardrailSpec.Preset = .approvalBeforeSpending
     @State private var showingAttachLibrary = false
     @State private var confirmingDelete = false
     @State private var isSaving = false
@@ -113,10 +114,28 @@ struct CantripAgentProfileEditorView: View {
             }
         }
         .preferredColorScheme(.dark)
+        .task(id: agent.id) {
+            await loadEditorMetadata()
+        }
         #if os(macOS)
-        .frame(minWidth: 500, minHeight: 600)
+        .frame(minWidth: 520, minHeight: 620)
         #endif
         .accessibilityIdentifier("agent.profile.editor")
+    }
+
+    private func loadEditorMetadata() async {
+        async let detailLoad: Void = { _ = await remote.loadAgentDetail(id: agent.id) }()
+        async let rulesLoad: Void = {
+            if remote.sharedRules.isEmpty || remote.availableAgentMCPServers.isEmpty {
+                await remote.refreshAgentsAndRules(silent: true)
+            }
+        }()
+        async let spacesLoad: Void = {
+            if remote.homeSpaces.isEmpty {
+                await remote.refreshHomeSpaces()
+            }
+        }()
+        _ = await (detailLoad, rulesLoad, spacesLoad)
     }
 
     // MARK: - Identity
@@ -176,7 +195,7 @@ struct CantripAgentProfileEditorView: View {
             TextEditor(text: $expertise)
                 .font(.system(size: 13.5))
                 .foregroundStyle(.white)
-                .frame(minHeight: 74)
+                .frame(minHeight: 104)
                 .scrollContentBackground(.hidden)
                 .padding(10)
                 .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -188,12 +207,18 @@ struct CantripAgentProfileEditorView: View {
 
     private var standingRulesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
+            HStack(spacing: 10) {
                 Text("STANDING RULES (INJECTED EVERY TURN)")
                     .font(.system(size: 11, weight: .bold))
                     .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                 Spacer()
-                Button("+ Library") { showingAttachLibrary = true }
+                if let onOpenRuleLibrary {
+                    Button("Library", action: onOpenRuleLibrary)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                        .buttonStyle(.plain)
+                }
+                Button("+ Attach") { showingAttachLibrary = true }
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(CantripHomeTheme.accentSky)
                     .buttonStyle(.plain)
@@ -203,6 +228,7 @@ struct CantripAgentProfileEditorView: View {
                     editingCustomRuleID = rule.id
                     editingCustomText = rule.instruction
                     editingCustomKind = rule.kind
+                    editingCustomPreset = rule.guardrailSpec?.preset ?? .approvalBeforeSpending
                 }
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.white)
@@ -212,7 +238,25 @@ struct CantripAgentProfileEditorView: View {
             VStack(spacing: 0) {
                 ForEach(sharedRuleLinks, id: \.ruleID) { link in
                     if let shared = remote.sharedRules.first(where: { $0.id == link.ruleID }) {
-                        sharedLinkRow(shared: shared, link: link)
+                        sharedLinkRow(
+                            title: shared.title,
+                            instruction: shared.instruction,
+                            kind: shared.kind,
+                            globallyEnabled: shared.enabled,
+                            guardrailPreset: shared.guardrailSpec?.preset,
+                            link: link
+                        )
+                        Divider().overlay(CantripHomeTheme.hairline)
+                    } else if let resolved = (remote.agentDetails[agent.id]?.resolvedRules ?? agent.resolvedRules)?
+                        .first(where: { $0.sharedRuleID == link.ruleID }) {
+                        sharedLinkRow(
+                            title: resolved.title,
+                            instruction: resolved.instruction,
+                            kind: resolved.kind,
+                            globallyEnabled: resolved.globallyEnabled,
+                            guardrailPreset: resolved.guardrailSpec?.preset,
+                            link: link
+                        )
                         Divider().overlay(CantripHomeTheme.hairline)
                     }
                 }
@@ -233,8 +277,15 @@ struct CantripAgentProfileEditorView: View {
         }
     }
 
-    private func sharedLinkRow(shared: CantripSharedRule, link: CantripAgentRuleLink) -> some View {
-        let active = shared.enabled && !link.paused
+    private func sharedLinkRow(
+        title: String,
+        instruction: String,
+        kind: CantripAgentRuleKind,
+        globallyEnabled: Bool,
+        guardrailPreset: CantripAgentGuardrailSpec.Preset?,
+        link: CantripAgentRuleLink
+    ) -> some View {
+        let active = globallyEnabled && !link.paused
         return HStack(alignment: .top, spacing: 10) {
             Toggle("", isOn: Binding(
                 get: { !link.paused },
@@ -248,15 +299,28 @@ struct CantripAgentProfileEditorView: View {
             .toggleStyle(.switch)
 
             VStack(alignment: .leading, spacing: 4) {
-                Text(shared.instruction)
-                    .font(.system(size: 13))
-                    .foregroundStyle(active ? .white : CantripHomeTheme.timestampText)
+                if !title.isEmpty && title != instruction {
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(active ? .white : CantripHomeTheme.timestampText)
+                        .strikethrough(!active)
+                }
+                Text(instruction)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(active ? Color.white.opacity(0.86) : CantripHomeTheme.timestampText)
                     .strikethrough(!active)
-                HStack(spacing: 6) {
-                    CantripRuleKindPill(kind: shared.kind)
-                    Text(shared.enabled ? (link.paused ? "Paused on this agent" : "Shared Library") : "Paused globally")
+                CantripAgentChipFlow(spacing: 6) {
+                    CantripRuleKindPill(kind: kind)
+                    if let guardrailPreset {
+                        Text(guardrailPreset.title)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(CantripHomeTheme.workingAmber)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    Text(globallyEnabled ? (link.paused ? "Paused on this agent" : "Shared Library") : "Paused globally")
                         .font(.caption2)
                         .foregroundStyle(CantripHomeTheme.timestampText)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -268,6 +332,7 @@ struct CantripAgentProfileEditorView: View {
                     .foregroundStyle(CantripHomeTheme.timestampText)
             }
             .buttonStyle(.plain)
+            .help("Unlink shared rule from this agent")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -301,6 +366,13 @@ struct CantripAgentProfileEditorView: View {
                                 let trimmed = editingCustomText.trimmingCharacters(in: .whitespacesAndNewlines)
                                 if !trimmed.isEmpty { customRules[idx].instruction = trimmed }
                                 customRules[idx].kind = editingCustomKind
+                                if editingCustomKind == .guardrail {
+                                    var spec = customRules[idx].guardrailSpec ?? CantripAgentGuardrailSpec(preset: editingCustomPreset)
+                                    spec.preset = editingCustomPreset
+                                    customRules[idx].guardrailSpec = spec
+                                } else {
+                                    customRules[idx].guardrailSpec = nil
+                                }
                             }
                             editingCustomRuleID = nil
                         }
@@ -313,17 +385,31 @@ struct CantripAgentProfileEditorView: View {
                         Text("Guardrail").tag(CantripAgentRuleKind.guardrail)
                     }
                     .pickerStyle(.segmented)
+                    if editingCustomKind == .guardrail {
+                        Picker("Guardrail Gate", selection: $editingCustomPreset) {
+                            ForEach(CantripAgentGuardrailSpec.Preset.allCases.filter { $0 != .custom }) { preset in
+                                Text(preset.title).tag(preset)
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .font(.caption)
+                    }
                 } else {
                     Text(custom.instruction)
                         .font(.system(size: 13))
                         .foregroundStyle(custom.enabled ? .white : CantripHomeTheme.timestampText)
                         .strikethrough(!custom.enabled)
                 }
-                HStack(spacing: 6) {
+                CantripAgentChipFlow(spacing: 6) {
                     CantripRuleKindPill(kind: custom.kind)
+                    if let preset = custom.guardrailSpec?.preset {
+                        Text(preset.title)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(CantripHomeTheme.workingAmber)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
                     Text("Agent-only")
                         .font(.caption2)
-                        .lineLimit(1)
                         .foregroundStyle(CantripHomeTheme.timestampText)
                         .fixedSize(horizontal: true, vertical: false)
                     Button {
@@ -331,7 +417,6 @@ struct CantripAgentProfileEditorView: View {
                     } label: {
                         Text("↑ Promote")
                             .font(.caption2.weight(.semibold))
-                            .lineLimit(1)
                             .foregroundStyle(CantripHomeTheme.accentSky)
                             .fixedSize(horizontal: true, vertical: false)
                     }
@@ -345,6 +430,7 @@ struct CantripAgentProfileEditorView: View {
                     editingCustomRuleID = custom.id
                     editingCustomText = custom.instruction
                     editingCustomKind = custom.kind
+                    editingCustomPreset = custom.guardrailSpec?.preset ?? .approvalBeforeSpending
                 } label: {
                     Image(systemName: "pencil")
                         .font(.caption)
@@ -369,12 +455,15 @@ struct CantripAgentProfileEditorView: View {
 
     private var scopesSection: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("SCOPED TOOLS & SPACES")
+            Text("SCOPED TOOLS, SPACES & TASKS")
                 .font(.system(size: 11, weight: .bold))
                 .foregroundStyle(CantripHomeTheme.sectionHeaderText)
 
             let servers = Array(Set(remote.availableAgentMCPServers + Array(allowedMCPServers))).sorted()
             if !servers.isEmpty {
+                Text("ALLOWED MCP SERVERS")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(CantripHomeTheme.timestampText)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(servers, id: \.self) { server in
@@ -388,6 +477,10 @@ struct CantripAgentProfileEditorView: View {
             }
 
             if !remote.homeSpaces.isEmpty {
+                Text("OWNED SPACES")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(CantripHomeTheme.timestampText)
+                    .padding(.top, 2)
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(remote.homeSpaces) { space in
@@ -400,10 +493,28 @@ struct CantripAgentProfileEditorView: View {
                 }
             }
 
+            let availableTasks = selectableTasks
+            if !availableTasks.isEmpty {
+                Text("OWNED SCHEDULED TASKS")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(CantripHomeTheme.timestampText)
+                    .padding(.top, 2)
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(availableTasks, id: \.id) { task in
+                            let on = ownedTaskIDs.contains(task.id)
+                            toggleChip(title: task.title, active: on, tint: CantripHomeTheme.workingAmber) {
+                                if on { ownedTaskIDs.remove(task.id) } else { ownedTaskIDs.insert(task.id) }
+                            }
+                        }
+                    }
+                }
+            }
+
             let otherAgents = remote.agents.filter { $0.id != agent.id }
             if collaborateWithAgents && !otherAgents.isEmpty {
                 Text("ALLOWED COLLABORATORS (HOP DEPTH 1 · READ-ONLY MCP)")
-                    .font(.system(size: 10.5, weight: .bold))
+                    .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(CantripHomeTheme.timestampText)
                     .padding(.top, 4)
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -418,6 +529,22 @@ struct CantripAgentProfileEditorView: View {
                 }
             }
         }
+    }
+
+    private var selectableTasks: [(id: String, title: String)] {
+        var seen = Set<String>()
+        var result: [(id: String, title: String)] = []
+        for task in remote.homeTasks {
+            if seen.insert(task.id.uuidString).inserted {
+                result.append((task.id.uuidString, task.title))
+            }
+        }
+        for task in remote.agentDetails[agent.id]?.tasks ?? [] {
+            if seen.insert(task.id).inserted {
+                result.append((task.id, task.title))
+            }
+        }
+        return result
     }
 
     private func toggleChip(title: String, active: Bool, tint: Color, action: @escaping () -> Void) -> some View {

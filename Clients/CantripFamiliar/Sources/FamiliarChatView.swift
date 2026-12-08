@@ -172,6 +172,7 @@ struct FamiliarChatView: View {
                     selectedAgentID: store.activeAgentID,
                     onSelectMain: { store.selectAgent(nil) },
                     onSelectAgent: { store.selectAgent($0) },
+                    onEditAgent: { store.editingAgent = $0 },
                     onNewAgent: { store.showingAgentCreator = true }
                 )
                 Divider().overlay(Color.white.opacity(0.08))

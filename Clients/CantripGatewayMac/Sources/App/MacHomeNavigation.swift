@@ -68,27 +68,25 @@ final class MacHomeNavigation: ObservableObject {
         closeAll()
         showingDirectLocal = false
         if isTabOpen {
-            if let load = remote.showAgent(id) {
-                chat?.syncRemoteTranscript()
-                Task {
-                    await remote.loadSession(load)
-                    _ = await remote.loadAgentDetail(id: id)
-                }
+            let load = remote.showAgent(id)
+            chat?.syncRemoteTranscript()
+            Task {
+                if let load { await remote.loadSession(load) }
+                _ = await remote.loadAgentDetail(id: id)
             }
         } else if let chat, !chat.sending, chat.activeLane == env.executionLane {
             let load = remote.showAgent(id)
             env.select(.cantrip)
             chat.switchLane(to: .cantrip)
-            if let load {
-                Task {
-                    await remote.loadSession(load)
-                    _ = await remote.loadAgentDetail(id: id)
-                }
+            Task {
+                if let load { await remote.loadSession(load) }
+                _ = await remote.loadAgentDetail(id: id)
             }
         } else {
             remote.selectedAgentID = id
             remote.prepareToOpenTab(id)
             env.select(.cantrip)
+            Task { _ = await remote.loadAgentDetail(id: id) }
         }
     }
 

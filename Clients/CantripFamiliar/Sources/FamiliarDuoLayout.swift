@@ -589,6 +589,38 @@ struct FamiliarTopBar: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 2) {
+                if store.selectedTab == .chat,
+                   let activeID = store.activeAgentID,
+                   let activeAgent = remote.agents.first(where: { $0.id == activeID }) {
+                    Button {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        store.editingAgent = activeAgent
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 14, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Edit \(activeAgent.name) profile")
+                    .accessibilityIdentifier("familiar.duo.editAgent")
+                } else if store.selectedTab == .chat, remote.supportsSpecialistAgents || !remote.agents.isEmpty {
+                    Button {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        store.showingRuleLibrary = true
+                    } label: {
+                        Image(systemName: "book.closed")
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .frame(width: 32, height: 32)
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Shared Rule Library")
+                    .accessibilityIdentifier("familiar.duo.ruleLibrary")
+                }
+
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }
                     store.showingVoiceMode = true
@@ -789,6 +821,10 @@ struct FamiliarSidebarView: View {
                     onSelectAgent: { id in
                         store.selectAgent(id)
                         if placement == .drawer { onDismiss() }
+                    },
+                    onEditAgent: { agent in
+                        if placement == .drawer { onDismiss() }
+                        store.editingAgent = agent
                     },
                     onOpenRuleLibrary: {
                         if placement == .drawer { onDismiss() }

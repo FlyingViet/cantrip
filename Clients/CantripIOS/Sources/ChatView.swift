@@ -82,7 +82,11 @@ struct ChatView: View {
     /// Collapsible right Inspector (Concept 2): side-by-side/overlay on iPad & unfolded Duo, sheet on iPhone/folded Duo.
     @State var showInspector = false
     @State var inspectorSegment: CantripInspectorSegment = .live
+    @State var agentInspectorSegment: CantripAgentInspectorSegment = .profile
     @State var inspectorSpaceID: String? = nil
+    @State var editingAgent: CantripSpecialistAgent? = nil
+    @State var showingAgentCreator = false
+    @State var showingRuleLibrary = false
     @State var conversationLayout = ConversationReadingLayout.compact
     /// The unfolded iPhone Duo's sidebar, closed by default for maximum width (matching Familiar).
     /// Saved, so folding, unfolding, rotating and the keyboard preserve the user's choice.
@@ -230,6 +234,14 @@ struct ChatView: View {
             renamingRemoteSession: $renamingRemoteSession,
             showCantripMaintenance: $showCantripMaintenance,
             showCopilotUsage: $showCopilotUsage
+        ))
+        .modifier(ChatViewAgentSheetsModifier(
+            remote: remote,
+            editingAgent: $editingAgent,
+            showingAgentCreator: $showingAgentCreator,
+            showingRuleLibrary: $showingRuleLibrary,
+            openAgent: { openAgent($0, picturesHome: false) },
+            onDeletedActiveAgent: { returnHome() }
         ))
         .modifier(ChatViewAlertsAndVoiceModifier(
             remote: remote,
@@ -527,6 +539,15 @@ struct ChatView: View {
 
     var conversationContent: some View {
         VStack(spacing: 0) {
+            if vm.activeLane == .cantrip, let agent = remote.selectedAgent {
+                CantripAgentScopeBanner(agent: agent) {
+                    composerFocused = false
+                    editingAgent = agent
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 8)
+                .padding(.bottom, 4)
+            }
             if vm.activeLane.usesCantripRemote {
                 remoteNotices
                     .simultaneousGesture(TapGesture().onEnded { composerFocused = false })
@@ -749,47 +770,76 @@ struct ChatView: View {
         )
     }
 
+    @ViewBuilder
     func inspectorPanel(showsCloseButton: Bool) -> some View {
-        CantripHomeInspectorView(
-            remote: remote,
-            segment: $inspectorSegment,
-            selectedSpaceID: $inspectorSpaceID,
-            onOpenTab: { id in
-                if !usesInlineInspector { showInspector = false }
-                openTab(id)
-            },
-            onOpenHomeChat: { prefill in
-                if !usesInlineInspector { showInspector = false }
-                openHomeChat(prefill: prefill)
-                if vm.activeLane != .home { returnHome() }
-            },
-            onSendToHomeChat: { prompt in
-                if !usesInlineInspector { showInspector = false }
-                if vm.activeLane != .home { returnHome() }
-                sendToHomeChat(prompt)
-            },
-            onOpenBackground: { sessionID in
-                if !usesInlineInspector { showInspector = false }
-                if let sessionID {
-                    openHomeRun(sessionID)
-                } else {
-                    showHomeBackground = true
-                }
-            },
-            onOpenTasks: {
-                if !usesInlineInspector { showInspector = false }
-                homeSection = .tasks
-                if vm.activeLane != .home { returnHome() }
-            },
-            onOpenSpaceFullScreen: { id in
-                showInspector = false
-                openHomeSpace(id)
-            },
-            onClose: {
-                withAnimation(.snappy) { showInspector = false }
-            },
-            showsCloseButton: showsCloseButton
-        )
+        if vm.activeLane == .cantrip, let agent = remote.selectedAgent {
+            CantripAgentInspectorView(
+                remote: remote,
+                agent: agent,
+                segment: $agentInspectorSegment,
+                onEditProfile: {
+                    if !usesInlineInspector { showInspector = false }
+                    editingAgent = agent
+                },
+                onOpenRuleLibrary: {
+                    if !usesInlineInspector { showInspector = false }
+                    showingRuleLibrary = true
+                },
+                onOpenSpace: { id in
+                    showInspector = false
+                    openHomeSpace(id)
+                },
+                onSelectAgent: { id in
+                    if !usesInlineInspector { showInspector = false }
+                    openAgent(id, picturesHome: false)
+                },
+                onClose: {
+                    withAnimation(.snappy) { showInspector = false }
+                },
+                showsCloseButton: showsCloseButton
+            )
+        } else {
+            CantripHomeInspectorView(
+                remote: remote,
+                segment: $inspectorSegment,
+                selectedSpaceID: $inspectorSpaceID,
+                onOpenTab: { id in
+                    if !usesInlineInspector { showInspector = false }
+                    openTab(id)
+                },
+                onOpenHomeChat: { prefill in
+                    if !usesInlineInspector { showInspector = false }
+                    openHomeChat(prefill: prefill)
+                    if vm.activeLane != .home { returnHome() }
+                },
+                onSendToHomeChat: { prompt in
+                    if !usesInlineInspector { showInspector = false }
+                    if vm.activeLane != .home { returnHome() }
+                    sendToHomeChat(prompt)
+                },
+                onOpenBackground: { sessionID in
+                    if !usesInlineInspector { showInspector = false }
+                    if let sessionID {
+                        openHomeRun(sessionID)
+                    } else {
+                        showHomeBackground = true
+                    }
+                },
+                onOpenTasks: {
+                    if !usesInlineInspector { showInspector = false }
+                    homeSection = .tasks
+                    if vm.activeLane != .home { returnHome() }
+                },
+                onOpenSpaceFullScreen: { id in
+                    showInspector = false
+                    openHomeSpace(id)
+                },
+                onClose: {
+                    withAnimation(.snappy) { showInspector = false }
+                },
+                showsCloseButton: showsCloseButton
+            )
+        }
     }
 
     /// Everything `chatMenu` renders. The menu only rebuilds when this changes.
@@ -800,6 +850,7 @@ struct ChatView: View {
         let isCantrip: Bool
         let isHome: Bool
         let selectedSessionID: String?
+        let selectedAgentID: String?
         let isLocalPrivate: Bool
         /// Nil from Macs before Start Fresh; false where it doesn't apply (`CantripStartFresh.support`).
         let supportsStartFresh: Bool?
@@ -825,6 +876,7 @@ struct ChatView: View {
             isCantrip: vm.activeLane == .cantrip,
             isHome: vm.activeLane == .home,
             selectedSessionID: remote.selectedSession?.id,
+            selectedAgentID: vm.activeLane == .cantrip ? remote.selectedAgent?.id : nil,
             isLocalPrivate: remote.selectedSession?.isLocalPrivate == true,
             supportsStartFresh: remote.selectedSession.flatMap(CantripStartFresh.support(for:)),
             isSessionBusy: remote.selectedSession.map(CantripStartFresh.isBusy) ?? false,
@@ -865,6 +917,23 @@ struct ChatView: View {
                     onClose: { closeRemoteSession(tab.id) },
                     onOpenTab: { openTab($0) }
                 )
+            }
+            if let agentID = state.selectedAgentID,
+               let agent = remote.agents.first(where: { $0.id == agentID }) {
+                Section("Specialist Agent") {
+                    Button {
+                        composerFocused = false
+                        editingAgent = agent
+                    } label: {
+                        Label("View & Edit Agent Definition…", systemImage: "slider.horizontal.3")
+                    }
+                    Button {
+                        composerFocused = false
+                        showingRuleLibrary = true
+                    } label: {
+                        Label("Shared Rule Library", systemImage: "book.closed")
+                    }
+                }
             }
             if state.isCantrip || state.isHome, state.selectedSessionID != nil {
                 Section(state.tab == nil ? "Model & conversation" : "Messages") {
@@ -1070,8 +1139,42 @@ struct ChatView: View {
             && !vm.sending && !importingImages && !submittingRemote && !remote.isMutating
     }
 
+    /// Opens a Specialist Agent thread full screen and loads its profile, resolved rules, Spaces, Tasks, and Comms.
+    func openAgent(_ id: String, picturesHome: Bool = true) {
+        if picturesHome, vm.activeLane == .home {
+            captureHomeSnapshot(keyboardShown: composerFocused, drawerShown: showRemoteTabs)
+        }
+        composerFocused = false
+        showRemoteTabs = false
+        let load = remote.showAgent(id)
+        if vm.activeLane == .cantrip {
+            vm.syncRemoteTranscript()
+            Task {
+                if let load {
+                    await remote.loadSession(load)
+                    vm.syncRemoteTranscript()
+                }
+                _ = await remote.loadAgentDetail(id: id)
+            }
+        } else {
+            remote.prepareToOpenTab(id)
+            env.select(.cantrip)
+            Task {
+                if let load {
+                    await remote.loadSession(load)
+                    vm.syncRemoteTranscript()
+                }
+                _ = await remote.loadAgentDetail(id: id)
+            }
+        }
+    }
+
     /// Opens a project tab full screen inside Cantrip Home (drawer rows, handoff cards, Background).
     func openTab(_ id: String, picturesHome: Bool = true) {
+        if remote.agents.contains(where: { $0.id == id }) {
+            openAgent(id, picturesHome: picturesHome)
+            return
+        }
         if picturesHome, vm.activeLane == .home {
             captureHomeSnapshot(keyboardShown: composerFocused, drawerShown: showRemoteTabs)
         }

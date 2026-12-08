@@ -51,8 +51,9 @@ struct MacHomeSidebar: View {
                     selectedAgentID: remote.selectedAgentID,
                     defaultExpanded: false,
                     storageKey: "cantrip.mac.agents.expanded",
-                    showsSyncBadge: "Familiar + Mac",
+                    maxListHeight: 200,
                     onSelectAgent: { id in navigation.openAgent(id) },
+                    onEditAgent: { agent in navigation.editingAgent = agent },
                     onOpenRuleLibrary: { navigation.sheet = .ruleLibrary },
                     onNewAgent: { navigation.sheet = .agentCreator }
                 )

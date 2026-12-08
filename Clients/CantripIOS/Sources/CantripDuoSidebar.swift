@@ -25,6 +25,10 @@ struct CantripDuoSidebar: View {
     let isSpeaking: Bool
     let onSelectSection: (CantripHomeSection) -> Void
     let onSelectTab: (String) -> Void
+    var onSelectAgent: ((String) -> Void)? = nil
+    var onEditAgent: ((CantripSpecialistAgent) -> Void)? = nil
+    var onOpenRuleLibrary: (() -> Void)? = nil
+    var onNewAgent: (() -> Void)? = nil
     let onCreateTab: () -> Void
     let onRename: (CantripRemoteSession) -> Void
     let onClose: (String) -> Void
@@ -84,11 +88,28 @@ struct CantripDuoSidebar: View {
                                     defaultExpanded: false,
                                     storageKey: "cantrip.ios.agents.expanded",
                                     onSelectAgent: { id in
-                                        model.selectedAgentID = id
-                                        onSelectTab(id)
+                                        if let onSelectAgent {
+                                            onSelectAgent(id)
+                                        } else {
+                                            model.selectedAgentID = id
+                                            onSelectTab(id)
+                                        }
                                     },
-                                    onOpenRuleLibrary: { showingRuleLibrary = true },
-                                    onNewAgent: { showingAgentCreator = true }
+                                    onEditAgent: onEditAgent,
+                                    onOpenRuleLibrary: {
+                                        if let onOpenRuleLibrary {
+                                            onOpenRuleLibrary()
+                                        } else {
+                                            showingRuleLibrary = true
+                                        }
+                                    },
+                                    onNewAgent: {
+                                        if let onNewAgent {
+                                            onNewAgent()
+                                        } else {
+                                            showingAgentCreator = true
+                                        }
+                                    }
                                 )
                                 .padding(.horizontal, 4)
                                 .padding(.vertical, 6)

@@ -156,6 +156,53 @@ struct ChatViewRemoteSheetsModifier: ViewModifier {
     }
 }
 
+struct ChatViewAgentSheetsModifier: ViewModifier {
+    @ObservedObject var remote: CantripRemoteModel
+    @Binding var editingAgent: CantripSpecialistAgent?
+    @Binding var showingAgentCreator: Bool
+    @Binding var showingRuleLibrary: Bool
+    let openAgent: (String) -> Void
+    let onDeletedActiveAgent: () -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $editingAgent) { agent in
+                CantripAgentProfileEditorView(
+                    remote: remote,
+                    agent: agent,
+                    onOpenRuleLibrary: {
+                        editingAgent = nil
+                        showingRuleLibrary = true
+                    },
+                    onDeleted: {
+                        if remote.selectedAgentID == agent.id {
+                            onDeletedActiveAgent()
+                        }
+                    },
+                    onDismiss: { editingAgent = nil }
+                )
+            }
+            .sheet(isPresented: $showingAgentCreator) {
+                CantripAgentCreatorView(
+                    remote: remote,
+                    onOpenRuleLibrary: {
+                        showingAgentCreator = false
+                        showingRuleLibrary = true
+                    },
+                    onCreated: { created in
+                        openAgent(created.id)
+                    },
+                    onDismiss: { showingAgentCreator = false }
+                )
+            }
+            .sheet(isPresented: $showingRuleLibrary) {
+                CantripSharedRuleLibraryView(remote: remote) {
+                    showingRuleLibrary = false
+                }
+            }
+    }
+}
+
 struct ChatViewAlertsAndVoiceModifier: ViewModifier {
     @ObservedObject var remote: CantripRemoteModel
     @ObservedObject var voice: VoiceController

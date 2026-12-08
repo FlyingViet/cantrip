@@ -26,6 +26,8 @@ struct CantripAgentInspectorView: View {
     let onOpenSpace: (String) -> Void
     let onSelectAgent: (String) -> Void
     let onClose: () -> Void
+    /// True when presented in a sheet on compact iPhone/folded Duo (adds a Done button).
+    var showsCloseButton: Bool = false
 
     private var detail: CantripAgentDetailResponse? {
         remote.agentDetails[agent.id]
@@ -126,9 +128,18 @@ struct CantripAgentInspectorView: View {
                             selected ? Color.white.opacity(0.10) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 8, style: .continuous)
                         )
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("agent.inspector.tab.\(item.rawValue)")
+            }
+            if showsCloseButton {
+                Button("Done", action: onClose)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(CantripHomeTheme.accentSky)
+                    .buttonStyle(.plain)
+                    .padding(.leading, 4)
+                    .accessibilityIdentifier("agent.inspector.close")
             }
         }
         .padding(.horizontal, 12)
@@ -139,10 +150,64 @@ struct CantripAgentInspectorView: View {
 
     @ViewBuilder
     private var profileContent: some View {
+        let tint = CantripAgentStyle.accentColor(agent.accent)
+        // Identity & Expertise Definition card
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                CantripAgentBadgeIcon(icon: agent.icon, accentHex: agent.accent, size: 36, cornerRadius: 10)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(agent.name)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    if !agent.subtitle.isEmpty {
+                        Text(agent.subtitle)
+                            .font(.system(size: 11.5))
+                            .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                            .lineLimit(2)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                Button(action: onEditProfile) {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 10.5, weight: .semibold))
+                        Text("Edit")
+                            .font(.system(size: 11.5, weight: .semibold))
+                    }
+                    .foregroundStyle(tint)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(tint.opacity(0.16), in: Capsule())
+                    .overlay(Capsule().strokeBorder(tint.opacity(0.36), lineWidth: 0.9))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("agent.inspector.edit")
+            }
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text("EXPERTISE & DELEGATION TRIGGER")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                Text(agent.expertise.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                     ? "No expertise prompt configured yet."
+                     : agent.expertise)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1))
+
         // Standing Rules card
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("STANDING RULES")
+                Text("STANDING RULES (\(resolvedRules.filter(\.effectivelyActive).count)/\(resolvedRules.count))")
                     .font(.system(size: 10.5, weight: .bold))
                     .foregroundStyle(CantripHomeTheme.sectionHeaderText)
                 Spacer()
@@ -152,21 +217,22 @@ struct CantripAgentInspectorView: View {
                     .buttonStyle(.plain)
             }
             let activeRules = resolvedRules.filter(\.effectivelyActive)
-            if activeRules.isEmpty {
-                Text("No active standing rules.")
+            let inactiveRules = resolvedRules.filter { !$0.effectivelyActive }
+            if resolvedRules.isEmpty {
+                Text("No standing rules attached yet.")
                     .font(.caption)
                     .foregroundStyle(CantripHomeTheme.timestampText)
             } else {
                 ForEach(activeRules) { rule in
-                    HStack(alignment: .top, spacing: 7) {
-                        Image(systemName: rule.kind == .guardrail ? "shield.lefthalf.filled" : "circle.fill")
-                            .font(.system(size: rule.kind == .guardrail ? 10 : 5))
-                            .foregroundStyle(CantripAgentStyle.kindColor(rule.kind))
-                            .padding(.top, rule.kind == .guardrail ? 2 : 5)
-                        Text(rule.instruction)
-                            .font(.system(size: 12.5))
-                            .foregroundStyle(Color.white.opacity(0.90))
-                            .fixedSize(horizontal: false, vertical: true)
+                    inspectorRuleRow(rule, active: true)
+                }
+                if !inactiveRules.isEmpty {
+                    Divider().overlay(CantripHomeTheme.hairline).padding(.vertical, 2)
+                    Text("PAUSED OR DISABLED (\(inactiveRules.count))")
+                        .font(.system(size: 9.5, weight: .bold))
+                        .foregroundStyle(CantripHomeTheme.timestampText)
+                    ForEach(inactiveRules) { rule in
+                        inspectorRuleRow(rule, active: false)
                     }
                 }
             }
@@ -176,28 +242,33 @@ struct CantripAgentInspectorView: View {
         .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1))
 
-        // Allowed Tools & Data card
+        // Allowed Tools, Model & Runtime card
         VStack(alignment: .leading, spacing: 8) {
-            Text("ALLOWED TOOLS & DATA")
+            Text("TOOLS, MODEL & PRIVACY")
                 .font(.system(size: 10.5, weight: .bold))
                 .foregroundStyle(CantripHomeTheme.sectionHeaderText)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    if agent.allowedMCPServers.isEmpty {
-                        dataPill("Personal Tools", tint: CantripHomeTheme.connectedGreen)
-                    } else {
-                        ForEach(agent.allowedMCPServers.prefix(3), id: \.self) { server in
-                            dataPill(server, tint: CantripHomeTheme.connectedGreen)
-                        }
+            CantripAgentChipFlow(spacing: 6) {
+                if agent.allowedMCPServers.isEmpty {
+                    dataPill("Personal Tools", tint: CantripHomeTheme.connectedGreen)
+                } else {
+                    ForEach(agent.allowedMCPServers, id: \.self) { server in
+                        dataPill(server, tint: CantripHomeTheme.connectedGreen)
                     }
                 }
-                HStack(spacing: 6) {
-                    dataPill(
-                        agent.canAccessCodingProjects ? "Coding Repos: On" : "Coding Repos: Off",
-                        tint: agent.canAccessCodingProjects ? CantripHomeTheme.workingAmber : CantripHomeTheme.sectionHeaderText
-                    )
-                    dataPill("Notify: \(agent.notificationTarget.title)", tint: CantripHomeTheme.accentSky)
-                }
+                dataPill("Tier: \(agent.modelTier.capitalized)", tint: CantripHomeTheme.accentSky)
+                dataPill(
+                    agent.privacyMode == "localOnly" ? "Local Only" : "Cloud Allowed",
+                    tint: agent.privacyMode == "localOnly" ? Color(red: 0.88, green: 0.38, blue: 0.62) : CantripHomeTheme.sectionHeaderText
+                )
+                dataPill(
+                    agent.canAccessCodingProjects ? "Coding Repos: On" : "Coding Repos: Off",
+                    tint: agent.canAccessCodingProjects ? CantripHomeTheme.workingAmber : CantripHomeTheme.sectionHeaderText
+                )
+                dataPill("Notify: \(agent.notificationTarget.title)", tint: CantripHomeTheme.accentSky)
+                dataPill(
+                    agent.showInCantrip ? "Cantrip + Familiar" : "Familiar Only",
+                    tint: CantripHomeTheme.sectionHeaderText
+                )
             }
         }
         .padding(12)
@@ -347,6 +418,47 @@ struct CantripAgentInspectorView: View {
 
     // MARK: - Subviews
 
+    private func inspectorRuleRow(_ rule: CantripResolvedAgentRule, active: Bool) -> some View {
+        HStack(alignment: .top, spacing: 7) {
+            Image(systemName: rule.kind == .guardrail ? "shield.lefthalf.filled" : "circle.fill")
+                .font(.system(size: rule.kind == .guardrail ? 10 : 5))
+                .foregroundStyle(active ? CantripAgentStyle.kindColor(rule.kind) : CantripHomeTheme.timestampText)
+                .padding(.top, rule.kind == .guardrail ? 2 : 5)
+            VStack(alignment: .leading, spacing: 3) {
+                if !rule.title.isEmpty && rule.title != rule.instruction {
+                    Text(rule.title)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(active ? .white : CantripHomeTheme.timestampText)
+                        .strikethrough(!active)
+                }
+                Text(rule.instruction)
+                    .font(.system(size: 12))
+                    .foregroundStyle(active ? Color.white.opacity(0.86) : CantripHomeTheme.timestampText)
+                    .strikethrough(!active)
+                    .fixedSize(horizontal: false, vertical: true)
+                CantripAgentChipFlow(spacing: 6) {
+                    CantripRuleKindPill(kind: rule.kind)
+                    Text(rule.isShared ? "Shared" : "Agent-only")
+                        .font(.caption2)
+                        .foregroundStyle(CantripHomeTheme.timestampText)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let preset = rule.guardrailSpec?.preset {
+                        Text(preset.title)
+                            .font(.caption2.weight(.medium))
+                            .foregroundStyle(CantripHomeTheme.workingAmber)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                    if !active {
+                        Text(rule.globallyEnabled ? "Paused here" : "Paused globally")
+                            .font(.caption2)
+                            .foregroundStyle(CantripHomeTheme.timestampText)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+            }
+        }
+    }
+
     private func dataPill(_ title: String, tint: Color) -> some View {
         Text(title)
             .font(.system(size: 11, weight: .semibold))
@@ -407,5 +519,48 @@ struct CantripAgentInspectorView: View {
         .padding(12)
         .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(tint.opacity(0.32), lineWidth: 1))
+    }
+}
+
+/// Simple wrapping horizontal chip flow layout so MCP servers and runtime badges wrap cleanly
+/// without clipping in narrow inspector panes or profile editors.
+struct CantripAgentChipFlow: Layout {
+    var spacing: CGFloat = 6
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let maxWidth = proposal.width ?? .infinity
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var lineHeight: CGFloat = 0
+        var usedWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            usedWidth = max(usedWidth, x + size.width)
+            lineHeight = max(lineHeight, size.height)
+            x += size.width + spacing
+        }
+        return CGSize(width: min(usedWidth, maxWidth), height: y + lineHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        var y = bounds.minY
+        var lineHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > bounds.minX && x + size.width > bounds.maxX {
+                x = bounds.minX
+                y += lineHeight + spacing
+                lineHeight = 0
+            }
+            subview.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+            lineHeight = max(lineHeight, size.height)
+            x += size.width + spacing
+        }
     }
 }
