@@ -291,7 +291,7 @@ extension SessionTabTests {
         settings.agyAvailableModels = AppSettings.agyDefaultModels
         settings.applySettings(["backend": "Copilot", "openAIEndpointModel": "", "openAIEndpointEffort": "",
                                 "limitFallbackEntries": [["backend": "Claude Code", "model": "", "effort": ""],
-                                                         ["backend": "Antigravity", "model": "gemini-3.8-flash-medium", "effort": ""]]])
+                                                         ["backend": "Antigravity", "model": "gemini-4-carbon-low", "effort": ""]]])
         settings.modelTiers = ModelTierMap()
         let tracker = BackendLimitTracker()
         let clock = Date(timeIntervalSince1970: 1_800_000_000)
@@ -301,15 +301,15 @@ extension SessionTabTests {
         let deep = OpenAIEndpointPlanner.plan(try request("deep"), settings: settings, tracker: tracker, now: clock)
         precondition(deep.targets.prefix(4).map { "\($0.backend.rawValue)/\($0.model)/\($0.effort)" } == [
             "Copilot/claude-opus-5.5/xhigh", "Copilot/gpt-6.1-sol/xhigh", "Copilot/gpt-6-astra/xhigh", "Claude Code/opus/xhigh",
-        ] && deep.targets.count == 5 && deep.targets[4].model == "gemini-3.8-flash-medium",
+        ] && deep.targets.count == 5 && deep.targets[4].model == "gemini-4-carbon-low",
                      "the chain at deep keeps a backup's exact model: \(deep.targets)")
         precondition(deep.targets.prefix(4).allSatisfy { $0.tier == .deep } && deep.targets[4].tier == nil)
         let fast = OpenAIEndpointPlanner.plan(try request("antigravity:fast"), settings: settings, tracker: tracker, now: clock)
-        precondition(fast.targets.map(\.model) == ["gemini-3.8-flash-medium", "gemini-3.8-flash-low"])
+        precondition(fast.targets.map(\.model) == ["gemini-4-carbon-low", "gemini-4-carbon-medium"])
 
-        // Argon's group used up: Antigravity's deep starts on Opus.
-        tracker.markLimited(.antigravity, model: "gemini-4-argon-high", message: "Argon",
-                            report: UsageLimitReport(code: "usage/argon", resetsAt: clock.addingTimeInterval(600), scope: "argon"), now: clock)
+        // Gemini's group used up: Antigravity's deep starts on Opus.
+        tracker.markLimited(.antigravity, model: "gemini-4-neon-xhigh", message: "Gemini",
+                            report: UsageLimitReport(code: "usage/gemini", resetsAt: clock.addingTimeInterval(600), scope: "gemini"), now: clock)
         let agyDeep = OpenAIEndpointPlanner.plan(try request("antigravity:deep"), settings: settings, tracker: tracker, now: clock)
         precondition(agyDeep.targets.map(\.model) == ["claude-opus-5-5-high"] && agyDeep.skipped.count == 1)
 

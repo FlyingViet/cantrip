@@ -59,6 +59,9 @@ struct SettingsModelsPage: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+        .onChange(of: remote.settingsRevision) { _, _ in
+            Task { await load() }
+        }
     }
 
     @ViewBuilder

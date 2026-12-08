@@ -900,7 +900,7 @@ extension RemoteControlServer {
           data=await api(path(false));if(!current())return}
         if(data.revision!==revision)throw Error("Model settings changed on another device. Reload before saving.");
         if(data.isRefreshing)throw Error("Model lookup is still running. Reload in a moment.");
-        state.data=data;if(replaceDraft){state.draft={...data.selection};state.usesDefaults=data.usesDefaults;if(!backend)state.backend=state.savedBackend=data.ownBackend??"mac"}state.error="";state.needsReload=false}
+        state.data=data;if(replaceDraft){state.draft={...data.selection};state.usesDefaults=data.usesDefaults;if(!backend)state.backend=state.savedBackend=data.ownBackend??"mac"}state.error="";state.needsReload=false;if(refreshModels)loadTiers()}
       catch(error){if(current()){state.error=`${error.message} Reload settings before saving.`;state.needsReload=true}}
       finally{if(current()){state.loading=false;renderModelSettings()}}}
     // The Mac-wide fallbacks save as soon as they change, apart from this tab's Save.

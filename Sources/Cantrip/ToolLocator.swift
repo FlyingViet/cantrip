@@ -39,8 +39,8 @@ final class ToolLocator: @unchecked Sendable {
     }
 
     var claude: String? { claude(configured: "") }
-    func claude(configured: String) -> String? {
-        path(for: "claude", configured: configured, extraFolders: Self.claudeFolders)
+    func claude(configured: String, askLoginShell: Bool = true) -> String? {
+        path(for: "claude", configured: configured, extraFolders: Self.claudeFolders, askLoginShell: askLoginShell)
     }
 
     static let codexFolders = ["~/.local/bin", "~/.npm-global/bin"]

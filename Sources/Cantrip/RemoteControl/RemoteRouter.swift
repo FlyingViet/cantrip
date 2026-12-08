@@ -451,7 +451,9 @@ extension RemoteControlServer {
             do {
                 let snapshot: ModelTierSnapshot
                 switch request.method {
-                case "GET": snapshot = ModelTierRemote.snapshot()
+                case "GET":
+                    AppSettings.shared.refreshInstalledTierModelCatalogsIfNeeded()
+                    snapshot = ModelTierRemote.snapshot()
                 case "POST":
                     guard request.body.count <= ModelTierRemote.maximumBody, let json else {
                         throw ModelTierError(status: 400, message: "Send a JSON object.")

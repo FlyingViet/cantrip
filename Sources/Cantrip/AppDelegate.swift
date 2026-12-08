@@ -30,14 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // Antigravity's model list (Gemini, Claude Opus/Sonnet, …) comes from `agy models`.
-        if AntigravityBackend.isInstalled(customPath: AppSettings.shared.agyPath) {
-            AppSettings.shared.refreshAntigravityModelsIfNeeded()
-        }
-        // Codex's, from its app server's `model/list`.
-        if ToolLocator.shared.codex(configured: AppSettings.shared.codexPath, askLoginShell: false) != nil {
-            AppSettings.shared.refreshCodexModelsIfNeeded()
-        }
+        // Refresh discovered model catalogs for installed tier backends so pickers and unedited
+        // model tiers adapt to each CLI's live offered models.
+        AppSettings.shared.refreshInstalledTierModelCatalogsIfNeeded()
         // Main menu: invisible for accessory apps, but REQUIRED for standard
         // keyboard shortcuts (⌘C/⌘V/⌘X/⌘A/⌘Z) to route to the text field.
         NSApp.mainMenu = Self.mainMenu(settingsTarget: self)
