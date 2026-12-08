@@ -1166,4 +1166,645 @@ final class SpecialistAgentsXCTests: XCTestCase {
         let bgSession = ChatSession(id: UUID(), cantripHomeRun: true)
         XCTAssertFalse(bgSession.cantripHomeInstructions.contains("cantrip-agent"))
     }
+
+    // MARK: - 9. Automatic Specialist Agent Orchestration & Firewall (Home, Familiar, Coding Project Tabs)
+
+    func testFamiliarFiltersOutCodingAgentsAndStronglyRoutesPersonalDomains() throws {
+        let sharedStore = SpecialistAgentStore.shared
+        let sharedLib = SharedRuleLibrary.shared
+        let prevAgentIDs = Set(sharedStore.agents.map(\.id))
+        let prevRuleIDs = Set(sharedLib.rules.map(\.id))
+        defer {
+            for a in sharedStore.agents where !prevAgentIDs.contains(a.id) {
+                try? sharedStore.delete(id: a.id)
+            }
+            for r in sharedLib.rules where !prevRuleIDs.contains(r.id) {
+                _ = try? sharedLib.delete(id: r.id, agentStore: sharedStore)
+            }
+        }
+
+        let sharedRule = try sharedLib.create(
+            title: "Audit Checklist Rule",
+            instruction: "Report concrete findings with file paths.",
+            kind: .guidance,
+            category: "general",
+            enabled: true,
+            autoAttachToNewAgents: false
+        )
+        let personalAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Budget Planner",
+            subtitle: "Personal budgets and bills",
+            icon: "creditcard",
+            accent: "#26C281",
+            expertise: "Tracks recurring bills and monthly category budgets.",
+            allowedMCPServers: ["homelab", "personal"],
+            collaborateWithAgents: true,
+            showInCantrip: true,
+            canAccessCodingProjects: false
+        ))
+        let codingAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Design Critic",
+            subtitle: "UI and multi-screen layout reviews",
+            icon: "paintbrush",
+            accent: "#FF8A3D",
+            expertise: "Reviews SwiftUI and multi-screen layouts for hierarchy and polish.",
+            sharedRuleLinks: [AgentRuleLink(ruleID: sharedRule.id, paused: false)],
+            allowedMCPServers: ["mobbin"],
+            collaborateWithAgents: true,
+            showInCantrip: true,
+            canAccessCodingProjects: true
+        ))
+
+        let manager = SessionManager()
+        let projectTab = ChatSession(copilotBackend: StubBackend())
+        try projectTab.updateTab(name: "Sample Repo")
+        try manager.addTab(projectTab, inSection: nil)
+        let personalSession = manager.ensureAgentSession(for: personalAgent) { id in
+            ChatSession(id: id, copilotBackend: StubBackend(), specialistAgentID: id)
+        }
+        let codingSession = manager.ensureAgentSession(for: codingAgent) { id in
+            ChatSession(id: id, copilotBackend: StubBackend(), specialistAgentID: id)
+        }
+        CantripHomeDelegations.shared.attach(manager: manager)
+
+        // 1. Familiar index & prompts strictly filter out canAccessCodingProjects == true agents
+        //    and include strong automatic routing instructions for personal agents.
+        let familiarIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: true)
+        XCTAssertTrue(familiarIndex.contains(personalAgent.id.uuidString))
+        XCTAssertTrue(familiarIndex.contains("@Budget Planner"))
+        XCTAssertFalse(familiarIndex.contains(codingAgent.id.uuidString))
+        XCTAssertFalse(familiarIndex.contains("Design Critic"))
+        XCTAssertTrue(familiarIndex.contains("automatically route"))
+
+        let familiarSystem = manager.familiarSession.familiarProtocolText(compact: true)
+        let familiarFull = manager.familiarSession.familiarProtocolText(compact: false)
+        let familiarTurn = manager.familiarSession.familiarChatTurnContext(query: "review my monthly budget")
+        XCTAssertTrue(familiarSystem.contains("automatically delegate"))
+        XCTAssertTrue(familiarSystem.contains("coding Specialist Agents"))
+        XCTAssertTrue(familiarSystem.contains("doneWhen"))
+        XCTAssertTrue(familiarFull.contains(personalAgent.id.uuidString))
+        XCTAssertFalse(familiarFull.contains(codingAgent.id.uuidString))
+        XCTAssertFalse(familiarFull.contains("Design Critic"))
+        XCTAssertTrue(familiarTurn.contains(personalAgent.id.uuidString))
+        XCTAssertFalse(familiarTurn.contains(codingAgent.id.uuidString))
+        XCTAssertFalse(familiarTurn.contains("Design Critic"))
+        // Shared rule index in Familiar must not count coding agents as linked agents.
+        XCTAssertFalse(familiarTurn.contains("Audit Checklist Rule [guidance · general · 1 agent]"))
+
+        // 2. Familiar mentions exclude coding Specialist Agents and mark forced mentions unavailable.
+        let familiarCandidates = TabMentions.candidates(for: manager.familiarSession, in: manager)
+        XCTAssertTrue(familiarCandidates.contains(where: { $0.id == personalAgent.id }))
+        XCTAssertFalse(familiarCandidates.contains(where: { $0.id == codingAgent.id }))
+        XCTAssertFalse(familiarCandidates.contains(where: { $0.id == projectTab.id }))
+
+        let codingMentionNote = TabMentions.notes(
+            for: manager.familiarSession,
+            prompt: "Ask \(TabMentions.token(label: "Design Critic", id: codingAgent.id)) to review",
+            manager: manager
+        )
+        XCTAssertEqual(codingMentionNote?.contains("unavailable (coding Specialist Agents are isolated from Familiar)"), true)
+
+        // 3. Familiar delegation firewall rejects coding Specialist Agents with 403, allows personal agents.
+        XCTAssertThrowsError(try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: codingSession.id, summary: "Review UI", prompt: "Audit layout"),
+            fromFamiliar: true
+        )) { error in
+            XCTAssertEqual((error as? CantripHomeError)?.status, 403)
+        }
+        let personalDelegation = try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: personalSession.id, summary: "Check bills", prompt: "Summarize bills"),
+            fromFamiliar: true
+        )
+        XCTAssertEqual(personalDelegation.isAgent, true)
+        XCTAssertEqual(personalDelegation.tabID, personalAgent.id)
+
+        // 4. Familiar tab ask & tab read reject coding Specialist Agents and coding project tabs.
+        let askURL = try makeTempDir().appendingPathComponent("familiar-asks.json")
+        let coordinator = TabAskCoordinator(manager: manager, url: askURL)
+        TabAskChild.makeBackend = { _ in StubBackend() }
+        XCTAssertThrowsError(try coordinator.ask(
+            codingAgent.id.uuidString,
+            question: "Audit this screen",
+            from: ChatSession.familiarID,
+            steer: false
+        ))
+        XCTAssertThrowsError(try TabInsight.read(
+            codingAgent.id.uuidString, turns: 2, full: false, manager: manager, from: ChatSession.familiarID
+        ))
+        XCTAssertThrowsError(try TabInsight.read(
+            projectTab.id.uuidString, turns: 2, full: false, manager: manager, from: ChatSession.familiarID
+        ))
+        let familiarPersonalAsk = try coordinator.ask(
+            personalAgent.id.uuidString,
+            question: "What bills renew this week?",
+            from: ChatSession.familiarID,
+            steer: false
+        )
+        XCTAssertEqual(familiarPersonalAsk.hopDepth, 1)
+        XCTAssertEqual(familiarPersonalAsk.targetID, personalAgent.id)
+    }
+
+    func testCantripHomeProtocolRoutesSpecialistsWhilePreservingProjectTabOwnership() throws {
+        let sharedStore = SpecialistAgentStore.shared
+        let prevAgentIDs = Set(sharedStore.agents.map(\.id))
+        defer {
+            for a in sharedStore.agents where !prevAgentIDs.contains(a.id) {
+                try? sharedStore.delete(id: a.id)
+            }
+        }
+
+        let personalAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Trip Planner",
+            subtitle: "Flights and itineraries",
+            expertise: "Plans itineraries and award flights.",
+            showInCantrip: true,
+            canAccessCodingProjects: false
+        ))
+        let codingAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Release Gatekeeper",
+            subtitle: "QA and release checks",
+            expertise: "Verifies pre-release simulator checks and regressions.",
+            allowedMCPServers: ["xcode", "sentry"],
+            showInCantrip: true,
+            canAccessCodingProjects: true
+        ))
+        let hiddenAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Familiar Only Helper",
+            subtitle: "Private daily helper",
+            showInCantrip: false,
+            canAccessCodingProjects: false
+        ))
+
+        let manager = SessionManager()
+        let projectTab = ChatSession(copilotBackend: StubBackend())
+        try projectTab.updateTab(name: "Core App")
+        try manager.addTab(projectTab, inSection: nil)
+        _ = manager.ensureAgentSession(for: codingAgent) { id in
+            ChatSession(id: id, copilotBackend: StubBackend(), specialistAgentID: id)
+        }
+        CantripHomeDelegations.shared.attach(manager: manager)
+
+        let rules = CantripHomeDelegations.shared.homeHandoffRules
+        XCTAssertTrue(rules.contains("Specialist Agents —"))
+        XCTAssertTrue(rules.contains("agentID"))
+        XCTAssertTrue(rules.contains("cross-repo"))
+        XCTAssertTrue(rules.contains("Keep per-repo code edits"))
+        XCTAssertTrue(rules.contains("tabID"))
+
+        let delegateSchema = CantripHomeProtocol.schema(for: .delegate)
+        XCTAssertTrue(delegateSchema.contains("agentID"))
+        XCTAssertTrue(delegateSchema.contains("tabID"))
+
+        let homeIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false)
+        XCTAssertTrue(homeIndex.contains("@Trip Planner [personal]"))
+        XCTAssertTrue(homeIndex.contains("@Release Gatekeeper [coding]"))
+        XCTAssertFalse(homeIndex.contains("Familiar Only Helper"))
+        XCTAssertTrue(homeIndex.contains("automatically route"))
+
+        let homeTurn = manager.homeSession.cantripHomeChatTurnContext(query: "audit release readiness")
+        XCTAssertTrue(homeTurn.contains(personalAgent.id.uuidString))
+        XCTAssertTrue(homeTurn.contains(codingAgent.id.uuidString))
+        XCTAssertFalse(homeTurn.contains(hiddenAgent.id.uuidString))
+
+        // Cantrip Home can delegate to both coding Specialist Agents and owning Project Tabs.
+        let specialistDelegation = try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: codingAgent.id, summary: "Pre-release audit", prompt: "Run QA gate checklist"),
+            fromFamiliar: false
+        )
+        XCTAssertEqual(specialistDelegation.isAgent, true)
+        XCTAssertEqual(specialistDelegation.tabID, codingAgent.id)
+
+        let projectDelegation = try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: projectTab.id, summary: "Fix layout bug", prompt: "Patch header alignment"),
+            fromFamiliar: false
+        )
+        XCTAssertNil(projectDelegation.isAgent)
+        XCTAssertEqual(projectDelegation.tabID, projectTab.id)
+
+        // Removing an agent dynamically updates Home's index immediately.
+        try sharedStore.delete(id: codingAgent.id)
+        let afterDeleteIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false)
+        XCTAssertFalse(afterDeleteIndex.contains(codingAgent.id.uuidString))
+    }
+
+    func testCodingProjectAndChildTabsDynamicallyReceiveActiveCodingSpecialists() throws {
+        let sharedStore = SpecialistAgentStore.shared
+        let prevAgentIDs = Set(sharedStore.agents.map(\.id))
+        defer {
+            for a in sharedStore.agents where !prevAgentIDs.contains(a.id) {
+                try? sharedStore.delete(id: a.id)
+            }
+        }
+
+        let personalAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Personal Finance",
+            subtitle: "Spending & budgets",
+            collaborateWithAgents: true,
+            canAccessCodingProjects: false
+        ))
+        let activeCodingAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Security Auditor",
+            subtitle: "Privacy, auth & public-repo audits",
+            expertise: "Audits auth boundaries, secrets, and public-repo privacy.",
+            allowedMCPServers: ["sentry"],
+            collaborateWithAgents: true,
+            canAccessCodingProjects: true
+        ))
+        let nonCollabCodingAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Silent Reviewer",
+            subtitle: "Direct chat only",
+            collaborateWithAgents: false,
+            canAccessCodingProjects: true
+        ))
+
+        let manager = SessionManager()
+        let projectTab = ChatSession(copilotBackend: StubBackend())
+        try projectTab.updateTab(name: "Mobile Client")
+        try manager.addTab(projectTab, inSection: nil)
+
+        let childTab = ChatSession(copilotBackend: StubBackend())
+        try childTab.updateTab(name: "Auth Refactor Child")
+        try manager.addTab(childTab, inSection: nil)
+        var childRecord = ChildTab(
+            id: childTab.id, parentID: projectTab.id, queueItemID: UUID(),
+            title: "Auth Refactor Child", prompt: "Refactor token refresh",
+            parentTitle: projectTab.title, createdAt: Date(), updatedAt: Date()
+        )
+        childRecord.state = .working
+        ChildTabStore.shared.upsert(childRecord)
+        defer { ChildTabStore.shared.remove(childTab.id) }
+
+        // 1. Coding project tab receives active coding Specialist Agents with targeted gate guidance.
+        let projectPrompt = projectTab.composeContext(
+            onto: "Update the login screen layout and token storage.",
+            query: "Update the login screen layout and token storage.",
+            isFirstOfConversation: true,
+            backendKind: .copilot,
+            includesAmbientContext: false,
+            consumesStagedContext: false
+        )
+        XCTAssertTrue(projectPrompt.contains(activeCodingAgent.id.uuidString))
+        XCTAssertTrue(projectPrompt.contains("@Security Auditor"))
+        XCTAssertTrue(projectPrompt.contains("tab ask <agentID>"))
+        XCTAssertTrue(projectPrompt.contains("skip check"))
+        XCTAssertFalse(projectPrompt.contains(personalAgent.id.uuidString))
+        XCTAssertFalse(projectPrompt.contains("Personal Finance"))
+        XCTAssertFalse(projectPrompt.contains(nonCollabCodingAgent.id.uuidString))
+
+        // 2. Child tab (with includesAmbientContext: false as in startChildTask) also receives it.
+        let childPrompt = childTab.composeContext(
+            onto: "Refactor token refresh",
+            query: "Refactor token refresh",
+            isFirstOfConversation: true,
+            backendKind: .copilot,
+            includesAmbientContext: false,
+            consumesStagedContext: false
+        )
+        XCTAssertTrue(childPrompt.contains(activeCodingAgent.id.uuidString))
+        XCTAssertTrue(childPrompt.contains("@Security Auditor"))
+        XCTAssertFalse(childPrompt.contains(personalAgent.id.uuidString))
+
+        // 3. Private, Private Local, Muse, and Watch Voice tabs NEVER receive coding specialists.
+        let privateTab = ChatSession(copilotBackend: StubBackend())
+        privateTab.isPrivate = true
+        let privatePrompt = privateTab.composeContext(
+            onto: "Private notes", query: "Private notes",
+            isFirstOfConversation: true, backendKind: .copilot,
+            includesAmbientContext: false, consumesStagedContext: false
+        )
+        XCTAssertFalse(privatePrompt.contains(activeCodingAgent.id.uuidString))
+
+        let localPrivateTab = ChatSession(id: ChatSession.privateLocalID)
+        XCTAssertFalse(localPrivateTab.isCodingProjectTab)
+        let museTab = ChatSession(id: ChatSession.museID)
+        XCTAssertFalse(museTab.isCodingProjectTab)
+        let watchVoiceTab = ChatSession(id: ChatSession.watchVoiceID)
+        XCTAssertFalse(watchVoiceTab.isCodingProjectTab)
+        XCTAssertFalse(watchVoiceTab.composeContext(
+            onto: "Voice prompt", query: "Voice prompt",
+            isFirstOfConversation: true, backendKind: .copilot,
+            includesAmbientContext: false, consumesStagedContext: false
+        ).contains(activeCodingAgent.id.uuidString))
+
+        // 4. Coding project tab mentions surface active coding agents and block personal-only agents.
+        let projectMentionCandidates = TabMentions.candidates(for: projectTab, in: manager)
+        XCTAssertTrue(projectMentionCandidates.contains(where: { $0.id == activeCodingAgent.id && $0.isAgent }))
+        XCTAssertFalse(projectMentionCandidates.contains(where: { $0.id == personalAgent.id }))
+        XCTAssertFalse(projectMentionCandidates.contains(where: { $0.id == nonCollabCodingAgent.id }))
+
+        let forcedPersonalMention = TabMentions.notes(
+            for: projectTab,
+            prompt: "Ask \(TabMentions.token(label: "Personal Finance", id: personalAgent.id))",
+            manager: manager
+        )
+        XCTAssertEqual(
+            forcedPersonalMention?.contains("unavailable (personal Specialist Agents are isolated from coding project tabs)"),
+            true
+        )
+
+        // 5. Deleting active coding agents leaves zero specialist boilerplate in project tab context.
+        try sharedStore.delete(id: activeCodingAgent.id)
+        let emptyPrompt = projectTab.composeContext(
+            onto: "Fix typo in README",
+            query: "Fix typo in README",
+            isFirstOfConversation: false,
+            backendKind: .copilot,
+            includesAmbientContext: false,
+            consumesStagedContext: false
+        )
+        XCTAssertEqual(emptyPrompt, "Fix typo in README")
+    }
+
+    func testProjectTabToCodingAgentConsultEndToEndHopDepth1GuardrailsAndComms() async throws {
+        let sharedStore = SpecialistAgentStore.shared
+        let sharedLib = SharedRuleLibrary.shared
+        let prevAgentIDs = Set(sharedStore.agents.map(\.id))
+        let prevRuleIDs = Set(sharedLib.rules.map(\.id))
+        defer {
+            for a in sharedStore.agents where !prevAgentIDs.contains(a.id) {
+                try? sharedStore.delete(id: a.id)
+            }
+            for r in sharedLib.rules where !prevRuleIDs.contains(r.id) {
+                _ = try? sharedLib.delete(id: r.id, agentStore: sharedStore)
+            }
+        }
+
+        let noWriteRule = try sharedLib.create(
+            title: "Never modify repository files",
+            instruction: "Review and report findings only; never edit repository files.",
+            kind: .guardrail,
+            category: "safety",
+            enabled: true,
+            autoAttachToNewAgents: false,
+            guardrailSpec: AgentGuardrailSpec(preset: .noFileWrites)
+        )
+        let noShellRule = try sharedLib.create(
+            title: "No shell execution",
+            instruction: "Do not execute shell commands.",
+            kind: .guardrail,
+            category: "safety",
+            enabled: true,
+            autoAttachToNewAgents: false,
+            guardrailSpec: AgentGuardrailSpec(preset: .noShell)
+        )
+
+        let codingReviewer = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "QA & Design Reviewer",
+            subtitle: "Pre-ship layout & release gatekeeper",
+            icon: "checkmark.shield",
+            accent: "#4C9DFF",
+            expertise: "Checks multi-screen UI layout, test coverage, and release readiness.",
+            sharedRuleLinks: [AgentRuleLink(ruleID: noWriteRule.id, paused: false)],
+            allowedMCPServers: ["mobbin", "xcode", "sentry"],
+            collaborateWithAgents: true,
+            showInCantrip: true,
+            canAccessCodingProjects: true
+        ))
+        let noShellCodingAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Static Policy Auditor",
+            subtitle: "Read-only static checks",
+            sharedRuleLinks: [
+                AgentRuleLink(ruleID: noWriteRule.id, paused: false),
+                AgentRuleLink(ruleID: noShellRule.id, paused: false),
+            ],
+            allowedMCPServers: ["sentry"],
+            collaborateWithAgents: true,
+            canAccessCodingProjects: true
+        ))
+        let nonCollabCodingAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Opt-Out Reviewer",
+            subtitle: "No consults",
+            collaborateWithAgents: false,
+            canAccessCodingProjects: true
+        ))
+        let personalAgent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Home Ops",
+            subtitle: "Smart home & bills",
+            allowedMCPServers: ["homelab"],
+            collaborateWithAgents: true,
+            canAccessCodingProjects: false
+        ))
+
+        let repoDir = try makeTempDir().appendingPathComponent("sample-repo", isDirectory: true)
+        let worktreeDir = try makeTempDir().appendingPathComponent("child-worktree", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: worktreeDir, withIntermediateDirectories: true)
+
+        let manager = SessionManager()
+        let projectTab = ChatSession(copilotBackend: StubBackend())
+        projectTab.workdir = repoDir.path
+        try projectTab.updateTab(name: "Sample App")
+        try manager.addTab(projectTab, inSection: nil)
+
+        let childTab = ChatSession(copilotBackend: StubBackend())
+        childTab.workdir = worktreeDir.path
+        try childTab.updateTab(name: "Layout Fix Child")
+        try manager.addTab(childTab, inSection: nil)
+
+        _ = manager.ensureAgentSession(for: codingReviewer)
+        _ = manager.ensureAgentSession(for: noShellCodingAgent)
+        _ = manager.ensureAgentSession(for: nonCollabCodingAgent)
+        _ = manager.ensureAgentSession(for: personalAgent)
+
+        let askURL = try makeTempDir().appendingPathComponent("coding-asks.json")
+        let coordinator = TabAskCoordinator(manager: manager, url: askURL)
+        TabAskChild.cleanupDelays = (0, 0)
+        defer { TabAskChild.cleanupDelays = (1.5, 3) }
+
+        var capturedSpecs: [TabAskChild.Spec] = []
+        var capturedBackends: [StubBackend] = []
+        TabAskChild.makeBackend = { spec in
+            capturedSpecs.append(spec)
+            let stub = StubBackend()
+            stub.eventsToEmit = [.textDelta("Layout and release gates look clean; no blockers."), .done]
+            capturedBackends.append(stub)
+            return stub
+        }
+
+        // 1. Coding project tab -> coding Specialist Agent consult succeeds end-to-end.
+        let ask = try coordinator.ask(
+            codingReviewer.id.uuidString,
+            question: "Review the new header spacing and release readiness for Sample App.",
+            from: projectTab.id,
+            steer: false
+        )
+        XCTAssertEqual(ask.hopDepth, 1)
+        XCTAssertEqual(ask.targetID, codingReviewer.id)
+
+        let runningEvent = try XCTUnwrap(sharedStore.comms.first {
+            $0.kind == .consult && $0.fromID == projectTab.id && $0.toID == codingReviewer.id
+        })
+        XCTAssertEqual(runningEvent.hopDepth, 1)
+        XCTAssertEqual(runningEvent.fromLabel, "Sample App")
+        XCTAssertEqual(runningEvent.toLabel, "QA & Design Reviewer")
+
+        // Wait for async memory/stub backend completion.
+        let deadline = Date().addingTimeInterval(3)
+        while coordinator.asks[ask.id]?.isActive == true && Date() < deadline {
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        XCTAssertEqual(coordinator.asks[ask.id]?.status, "answered")
+        XCTAssertEqual(coordinator.asks[ask.id]?.reply, "Layout and release gates look clean; no blockers.")
+
+        let spec = try XCTUnwrap(capturedSpecs.first)
+        XCTAssertEqual(spec.guardrail, .agentConsult)
+        XCTAssertEqual(spec.workdir, repoDir.path)
+        XCTAssertEqual(spec.allowedMCPServers, Set(["mobbin", "xcode", "sentry"]))
+
+        let sentPrompt = try XCTUnwrap(capturedBackends.first?.lastRequest?.prompt)
+        XCTAssertTrue(sentPrompt.contains("hop 1/1"))
+        XCTAssertTrue(sentPrompt.contains("Review and report findings only; never edit repository files."))
+        XCTAssertTrue(sentPrompt.contains(repoDir.path))
+
+        // Comms event transitions from "running" to "completed" once the consult finishes.
+        let finishedEvent = try XCTUnwrap(sharedStore.comms.first { $0.id == runningEvent.id })
+        XCTAssertEqual(finishedEvent.status, "completed")
+
+        // 2. Child tab consulting coding agent inherits the child worktree workdir.
+        let childAsk = try coordinator.ask(
+            codingReviewer.id.uuidString,
+            question: "Check diff in child worktree.",
+            from: childTab.id,
+            steer: false
+        )
+        let childDeadline = Date().addingTimeInterval(3)
+        while coordinator.asks[childAsk.id]?.isActive == true && Date() < childDeadline {
+            try await Task.sleep(nanoseconds: 30_000_000)
+        }
+        XCTAssertEqual(capturedSpecs.last?.workdir, worktreeDir.path)
+
+        // 3. Personal/coding firewall & collaboration & hop-depth-1 enforcement.
+        XCTAssertThrowsError(try coordinator.ask(
+            personalAgent.id.uuidString,
+            question: "Check home lights",
+            from: projectTab.id,
+            steer: false
+        ))
+        XCTAssertThrowsError(try TabInsight.read(
+            personalAgent.id.uuidString, turns: 2, full: false, manager: manager, from: projectTab.id
+        ))
+        XCTAssertThrowsError(try coordinator.ask(
+            nonCollabCodingAgent.id.uuidString,
+            question: "Review?",
+            from: projectTab.id,
+            steer: false
+        ))
+        XCTAssertThrowsError(try coordinator.ask(
+            codingReviewer.id.uuidString,
+            question: "Chained hop",
+            from: projectTab.id,
+            steer: false,
+            hopDepth: 1
+        ))
+
+        // 4. AgentPolicyGate / AgentConsultPolicy enforcement for coding agent consults.
+        let compiledReviewer = try XCTUnwrap(sharedStore.compiledPolicy(for: codingReviewer.id))
+        XCTAssertTrue(compiledReviewer.noFileWrites)
+        XCTAssertTrue(compiledReviewer.canAccessCodingProjects)
+        let reviewerScope = AgentConsultScope(
+            targetAgentID: codingReviewer.id,
+            targetAgentName: codingReviewer.name,
+            allowedMCPServers: compiledReviewer.allowedMCPServers,
+            compiledPolicy: compiledReviewer
+        )
+        let emptyDoc = AgentPolicyDocument(rules: [])
+
+        // File reads and read-only git inspection are allowed for coding agents.
+        if case .allow = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .read, paths: ["\(repoDir.path)/Sources/View.swift"]),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+        ) {} else {
+            XCTFail("Expected coding specialist consult to allow file reads")
+        }
+        if case .allow = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .shell, command: "git diff --stat"),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+        ) {} else {
+            XCTFail("Expected coding specialist consult to allow read-only git diff")
+        }
+
+        // File writes are blocked by compiled noFileWrites guardrail.
+        let writeOutcome = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .write, paths: ["\(repoDir.path)/Sources/View.swift"]),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+        )
+        if case .deny(let reason, _) = writeOutcome {
+            XCTAssertTrue(reason.contains("no-file-writes"))
+        } else {
+            XCTFail("Expected noFileWrites to deny file writes, got \(writeOutcome)")
+        }
+
+        // Mutating shell commands and nested `cantrip tab ask` are denied.
+        if case .deny = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .shell, command: "git commit -m 'bad'"),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+        ) {} else {
+            XCTFail("Expected mutating shell command to be denied in coding consult")
+        }
+        if case .deny = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .shell, command: "cantrip tab ask \(noShellCodingAgent.id.uuidString) 'nested'"),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+        ) {} else {
+            XCTFail("Expected nested cantrip tab ask shell command to be denied in coding consult")
+        }
+
+        // Compiled noShell guardrail still blocks even read-only shell commands on that coding agent.
+        let compiledNoShell = try XCTUnwrap(sharedStore.compiledPolicy(for: noShellCodingAgent.id))
+        let noShellScope = AgentConsultScope(
+            targetAgentID: noShellCodingAgent.id,
+            targetAgentName: noShellCodingAgent.name,
+            allowedMCPServers: compiledNoShell.allowedMCPServers,
+            compiledPolicy: compiledNoShell
+        )
+        if case .deny(let reason, _) = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .shell, command: "git status"),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: noShellScope
+        ) {
+            XCTAssertTrue(reason.contains("no-shell"))
+        } else {
+            XCTFail("Expected compiled noShell guardrail to deny shell in coding consult")
+        }
+
+        // In-scope read-only MCP (including camelCase Xcode tools) allowed; mutating & out-of-scope denied.
+        for (server, tool) in [("mobbin", "search_screens"), ("xcode", "GetBuildLog"), ("xcode", "XcodeListRunDestinations"), ("sentry", "find_issues")] {
+            if case .allow = AgentPolicyGate.decide(
+                CantripHomeActionRequest(kind: .mcp, server: server, tool: tool),
+                guardrail: .agentConsult, approval: .automatic,
+                label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+            ) {} else {
+                XCTFail("Expected read-only in-scope MCP \(server)/\(tool) to be allowed")
+            }
+        }
+        for (server, tool) in [("xcode", "BuildProject"), ("xcode", "RunAllTests"), ("xcode", "XcodeSwitchScheme"), ("mobbin", "add_comment"), ("homelab", "firefly_spending")] {
+            if case .deny = AgentPolicyGate.decide(
+                CantripHomeActionRequest(kind: .mcp, server: server, tool: tool),
+                guardrail: .agentConsult, approval: .automatic,
+                label: "Consult", workdir: repoDir.path, policy: emptyDoc, consultScope: reviewerScope
+            ) {} else {
+                XCTFail("Expected mutating or out-of-scope MCP \(server)/\(tool) to be denied")
+            }
+        }
+
+        // Personal agent consult still denies file reads and shell commands strictly.
+        let compiledPersonal = try XCTUnwrap(sharedStore.compiledPolicy(for: personalAgent.id))
+        let personalScope = AgentConsultScope(
+            targetAgentID: personalAgent.id,
+            targetAgentName: personalAgent.name,
+            allowedMCPServers: compiledPersonal.allowedMCPServers,
+            compiledPolicy: compiledPersonal
+        )
+        if case .deny = AgentPolicyGate.decide(
+            CantripHomeActionRequest(kind: .read, paths: ["\(repoDir.path)/Sources/View.swift"]),
+            guardrail: .agentConsult, approval: .automatic,
+            label: "Consult", workdir: "/tmp", policy: emptyDoc, consultScope: personalScope
+        ) {} else {
+            XCTFail("Expected personal agent consult to deny file reads")
+        }
+    }
 }

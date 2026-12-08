@@ -274,8 +274,48 @@ enum AgentConsultPolicy {
         "upload", "type", "click", "press", "submit", "unlock", "lock", "login", "execute",
         "run", "start", "stop", "restart", "toggle", "call", "trigger", "approve", "decline",
         "revoke", "reset", "drop", "insert", "dedupe", "save", "close", "unlink", "link",
-        "revert", "migrate", "import", "rename", "assign",
+        "revert", "migrate", "import", "rename", "assign", "switch", "invoke", "open",
     ]
+
+    /// Fail-closed allowlist for read-only Xcode MCP diagnostic/listing tools.
+    private static let allowedXcodeReadOnlyTools: Set<String> = [
+        "getbuildlog", "getconsoleoutput", "getcrashissuelogs",
+        "getfieldperformanceissuelogs", "getfilecompilerflags",
+        "gettargetbuildsettings", "gettestlist", "gettopcrashissues",
+        "gettopfieldperformanceissues", "xcodelistrundestinations",
+        "xcodelistschemes", "xcodelisttargets", "xcodelisttestplans",
+        "xcodelistworkspaces", "xcoderefreshcodeissuesinfile",
+    ]
+
+    /// Splits snake_case, kebab-case, and camelCase tool names into lowercase word tokens.
+    private nonisolated static func toolNameWords(_ raw: String) -> [String] {
+        var words: [String] = []
+        var current = ""
+        let chars = Array(raw)
+        for index in chars.indices {
+            let ch = chars[index]
+            if !ch.isLetter && !ch.isNumber {
+                if !current.isEmpty {
+                    words.append(current.lowercased())
+                    current = ""
+                }
+                continue
+            }
+            if ch.isUppercase && !current.isEmpty {
+                let prev = chars[index - 1]
+                let nextIsLower = (index + 1 < chars.count) && chars[index + 1].isLowercase
+                if prev.isLowercase || prev.isNumber || (prev.isUppercase && nextIsLower) {
+                    words.append(current.lowercased())
+                    current = ""
+                }
+            }
+            current.append(ch)
+        }
+        if !current.isEmpty {
+            words.append(current.lowercased())
+        }
+        return words
+    }
 
     /// Strict fail-closed check: returns true only for read-only MCP tools.
     nonisolated static func isReadOnlyMCPTool(server: String?, tool: String?) -> Bool {
@@ -284,17 +324,27 @@ enum AgentConsultPolicy {
         if DuplexVoiceToolPolicy.isKnownReadOnlyMCPTool(server: server, tool: tool) {
             return true
         }
-        var name = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        guard !name.isEmpty else { return false }
+        var rawName = (tool ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawName.isEmpty else { return false }
+        let lowered = rawName.lowercased()
         let mcpPrefix = "mcp__\(normalizedServer)__"
         let dashPrefix = "\(normalizedServer)-"
-        if name.hasPrefix(mcpPrefix) {
-            name = String(name.dropFirst(mcpPrefix.count))
-        } else if name.hasPrefix(dashPrefix) {
-            name = String(name.dropFirst(dashPrefix.count))
+        if lowered.hasPrefix(mcpPrefix) {
+            rawName = String(rawName.dropFirst(mcpPrefix.count))
+        } else if lowered.hasPrefix(dashPrefix) {
+            rawName = String(rawName.dropFirst(dashPrefix.count))
         }
-        let tokens = Set(name.split { !$0.isLetter && !$0.isNumber }.map(String.init))
-        guard !tokens.isEmpty else { return false }
+        let name = rawName.lowercased()
+        if normalizedServer == "xcode" {
+            let compact = name.filter { $0.isLetter || $0.isNumber }
+            return allowedXcodeReadOnlyTools.contains(compact)
+        }
+        let words = toolNameWords(rawName)
+        guard !words.isEmpty else { return false }
+        if words.first == "build" || words.first == "render" {
+            return false
+        }
+        let tokens = Set(words)
         if !tokens.isDisjoint(with: mutatingToolVerbs) {
             return false
         }
@@ -308,11 +358,27 @@ enum AgentConsultPolicy {
     }
 
     /// Evaluates a tool call inside an `.agentConsult` session. Returns nil when allowed, or a denial reason.
+    /// Personal agents (`canAccessCodingProjects == false`) may only use read-only MCP tools in their
+    /// allowed scope. Coding agents (`canAccessCodingProjects == true`) may also perform read-only file
+    /// reads and read-only inspection shell commands while still enforcing all compiled guardrails
+    /// (including `noFileWrites`, `noShell`, and MCP scope) and never modifying files or chaining consults.
     nonisolated static func denial(
         for request: CantripHomeActionRequest,
         scope: AgentConsultScope?,
         context: AgentPolicyContext
     ) -> String? {
+        let isCodingAgent = scope?.compiledPolicy.canAccessCodingProjects == true
+        if let scope,
+           let outcome = scope.compiledPolicy.evaluate(request, context: context, label: scope.targetAgentName) {
+            switch outcome {
+            case .deny(let reason, _):
+                return reason
+            case .ask(_, _, _, _, let action):
+                return "Agent consult cannot pause for interactive approval to \(action)."
+            case .allow, .prompt:
+                break
+            }
+        }
         switch request.kind {
         case .mcp:
             let normalizedServer = DuplexVoiceToolPolicy.normalizeServerName(request.server ?? "")
@@ -333,19 +399,21 @@ enum AgentConsultPolicy {
             guard isReadOnlyMCPTool(server: request.server, tool: request.tool) else {
                 return "Agent consult is read-only: mutating MCP tool '\(request.server ?? "mcp")/\(request.tool ?? "tool")' is denied."
             }
-            if let scope,
-               let outcome = scope.compiledPolicy.evaluate(request, context: context, label: scope.targetAgentName) {
-                switch outcome {
-                case .deny(let reason, _):
-                    return reason
-                case .ask(_, _, _, _, let action):
-                    return "Agent consult cannot pause for interactive approval to \(action)."
-                case .allow, .prompt:
-                    break
-                }
-            }
             return nil
-        case .shell, .write, .read, .url, .other:
+        case .read:
+            if isCodingAgent { return nil }
+            return "Agent-to-agent consults are read-only and may only use read-only MCP tools in the target agent's scope plus the provided Space/Task context."
+        case .shell:
+            if isCodingAgent {
+                if !request.taskInput && !request.writesFiles && TabAskPolicy.isReadOnlyCommand(request.command) {
+                    return nil
+                }
+                return "Coding agent consult is read-only: only read-only inspection shell commands are permitted (no writes, builds, or nested tab asks)."
+            }
+            return "Agent-to-agent consults are read-only and may only use read-only MCP tools in the target agent's scope plus the provided Space/Task context."
+        case .write:
+            return "Agent consult is read-only: file modifications are not permitted."
+        case .url, .other:
             return "Agent-to-agent consults are read-only and may only use read-only MCP tools in the target agent's scope plus the provided Space/Task context."
         }
     }
@@ -729,6 +797,12 @@ final class SpecialistAgentStore: ObservableObject {
         if let index = agents.firstIndex(where: { $0.id == event.toID }) {
             agents[index].lastActivityAt = event.createdAt
         }
+        try? persist()
+    }
+
+    func updateCommsStatus(id: UUID, status: String) {
+        guard let index = comms.firstIndex(where: { $0.id == id }) else { return }
+        comms[index].status = status
         try? persist()
     }
 

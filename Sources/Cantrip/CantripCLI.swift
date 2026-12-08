@@ -378,6 +378,7 @@ enum CantripCLI {
         case .read(let id, let turns, let all, let full):
             var payload: [String: Any] = ["command": "tab", "action": "read", "id": id, "all": all, "full": full]
             payload["turns"] = turns
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
             print(try request(payload)["text"] as? String ?? "")
         case .ask(let id, let question, let steer, let wait):
             var payload: [String: Any] = ["command": "tab", "action": "ask", "id": id, "question": question, "steer": steer]

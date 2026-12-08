@@ -140,9 +140,27 @@ enum TabInsight {
 
     /// A tab's recent turns as plain text. `turns` nil: all of them.
     static func read(_ reference: String, turns: Int?, full: Bool, manager: SessionManager,
-                     store: ChildTabStore? = nil) throws -> String {
+                     store: ChildTabStore? = nil, from askerID: UUID? = nil) throws -> String {
         let store = store ?? .shared
         let target = try resolve(reference, in: manager, store: store)
+        if let askerID {
+            let askerSession = manager.managedSession(id: askerID)
+            let targetAgent = target.session?.specialistAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }
+                ?? SpecialistAgentStore.shared.agent(id: target.id)
+            if askerID == ChatSession.familiarID {
+                guard let targetAgent, !targetAgent.canAccessCodingProjects else {
+                    throw Failure("Familiar cannot read coding project tabs or coding Specialist Agents (Personal Agents firewall).")
+                }
+            } else if let askerAgentID = askerSession?.specialistAgentID,
+                      let askerAgent = SpecialistAgentStore.shared.agent(id: askerAgentID),
+                      !askerAgent.canAccessCodingProjects, targetAgent == nil {
+                throw Failure("\(askerAgent.name) cannot read coding project tabs (Personal Agents firewall).")
+            } else if askerID != ChatSession.cantripHomeID,
+                      askerSession?.specialistAgentID == nil,
+                      let targetAgent, !targetAgent.canAccessCodingProjects {
+                throw Failure("\(targetAgent.name) is a personal-only Specialist Agent and cannot be read from coding project tabs (Personal Agents firewall).")
+            }
+        }
         var header = ["Tab “\(oneLine(target.title, 80))” · \(target.id.uuidString)"]
         if let child = target.child {
             var line = "Child tab · \(child.statusLine)"
@@ -282,8 +300,9 @@ enum TabInsight {
                 guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
                 let all = request["all"] as? Bool == true
                 let turns = min(max((request["turns"] as? Int) ?? defaultTurns, 1), maximumTurns)
+                let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
                 return ["text": try read(id, turns: all ? nil : turns, full: request["full"] as? Bool == true,
-                                         manager: manager)]
+                                         manager: manager, from: from)]
             case "ask":
                 guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
                 let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
@@ -506,11 +525,19 @@ final class TabAskCoordinator {
             guard let targetAgent else {
                 throw TabInsight.Failure("Familiar can only consult Specialist Agents, not coding project tabs.")
             }
+            guard !targetAgent.canAccessCodingProjects else {
+                throw TabInsight.Failure("Familiar cannot consult coding Specialist Agents (Personal Agents firewall).")
+            }
             guard targetAgent.collaborateWithAgents else {
                 throw TabInsight.Failure("\(targetAgent.name) does not accept agent-to-agent consults.")
             }
-        } else if let targetAgent, !targetAgent.collaborateWithAgents {
-            throw TabInsight.Failure("\(targetAgent.name) does not accept consults.")
+        } else if let targetAgent {
+            if askerID != nil, askerID != ChatSession.cantripHomeID, !targetAgent.canAccessCodingProjects {
+                throw TabInsight.Failure("\(targetAgent.name) is a personal-only Specialist Agent and cannot be consulted from coding project tabs (Personal Agents firewall).")
+            }
+            guard targetAgent.collaborateWithAgents else {
+                throw TabInsight.Failure("\(targetAgent.name) does not accept consults.")
+            }
         }
 
         let asker = askerSession
@@ -527,6 +554,7 @@ final class TabAskCoordinator {
         guard steer else {
             return try askTemporaryChild(session, question: text, askerID: asker == nil ? nil : askerID,
                                          askerTitle: askerID == ChatSession.cantripHomeID ? "Cantrip Home" : askerTitle,
+                                         askerSession: asker,
                                          child: child, targetAgent: targetAgent, now: now)
         }
         if let askerID, asks.values.contains(where: { $0.isActive && $0.temporary != true && $0.askerID == session.id && $0.targetID == askerID }) {
@@ -561,6 +589,7 @@ final class TabAskCoordinator {
     /// A temporary read-only child of `session` answers at once, whether the tab is busy or not;
     /// the tab's history, queue, running turn and child tabs stay as they are.
     private func askTemporaryChild(_ session: ChatSession, question: String, askerID: UUID?, askerTitle: String,
+                                   askerSession: ChatSession? = nil,
                                    child: ChildTab?, targetAgent: SpecialistAgent? = nil, now: Date) throws -> TabAsk {
         var tracking = CantripHomeDelegation(
             tabID: session.id, tabTitle: session.title, summary: TabInsight.oneLine(question, 120),
@@ -587,9 +616,17 @@ final class TabAskCoordinator {
         } else {
             consultScope = nil
         }
+        let codingAskerWorkdir: String? = {
+            guard targetAgent?.canAccessCodingProjects == true,
+                  let askerSession, askerSession.isCodingProjectTab,
+                  !askerSession.workdir.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return nil
+            }
+            return askerSession.workdir
+        }()
         let spec = TabAskChild.Spec(id: childID, kind: kind,
                                     selection: session.runSelection(for: kind == .copilotRemote ? .copilot : kind),
-                                    workdir: session.workdir,
+                                    workdir: codingAskerWorkdir ?? session.workdir,
                                     label: targetAgent != nil
                                         ? "Consult @\(TabInsight.oneLine(targetAgent!.name, 40))"
                                         : "Question for “\(TabInsight.oneLine(session.title, 40))”",
@@ -601,8 +638,9 @@ final class TabAskCoordinator {
                          child: runner.footprint, hopDepth: 1)
         asks[ask.id] = ask
         children[ask.id] = runner
+        var commsEventID: UUID?
         if let targetAgent {
-            SpecialistAgentStore.shared.recordComms(AgentCommsEvent(
+            let event = AgentCommsEvent(
                 kind: .consult,
                 fromID: askerID,
                 fromLabel: askerTitle,
@@ -612,7 +650,9 @@ final class TabAskCoordinator {
                 hopDepth: 1,
                 status: "running",
                 createdAt: now
-            ))
+            )
+            commsEventID = event.id
+            SpecialistAgentStore.shared.recordComms(event)
         }
         Log.write("tab-ask: \(askerID.map { String($0.uuidString.prefix(8)) } ?? "terminal") asked \(session.id.uuidString.prefix(8))"
                   + " in a temporary child (\(kind.rawValue), \(spec.model))")
@@ -623,7 +663,8 @@ final class TabAskCoordinator {
             if let targetAgent {
                 return TabAskChild.agentConsultPrompt(
                     question: question, askerTitle: askerTitle, agent: targetAgent,
-                    session: session, context: context, memory: memory
+                    session: session, context: context, memory: memory,
+                    askerWorkdir: codingAskerWorkdir
                 )
             }
             return TabAskChild.prompt(question: question, askerTitle: askerTitle, tab: session, context: context,
@@ -638,6 +679,10 @@ final class TabAskCoordinator {
         }
         runner.onFinish = { [weak self] result in
             SpecialistAgentRuntimeRegistry.unregisterConsultScope(childID: childID)
+            if let commsEventID {
+                let status = (try? result.get()) != nil ? "completed" : "failed"
+                SpecialistAgentStore.shared.updateCommsStatus(id: commsEventID, status: status)
+            }
             self?.childFinished(ask.id, result)
         }
         runner.onCleaned = { [weak self] _ in
