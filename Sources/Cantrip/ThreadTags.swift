@@ -161,7 +161,7 @@ enum ThreadTags {
         var pending: [(handoff: UUID, items: [[String: Any]])] = delegations.compactMap { handoff -> (handoff: UUID, items: [[String: Any]])? in
             guard let tab = tabConversation(handoff) else { return nil }
             let items = tab.messages.compactMap { message in
-                item(message, text: message.role == .user ? promptText(message.text, sessionID: tab.tabID)
+                item(message, text: message.role == .user ? Self.promptText(message.text, sessionID: tab.tabID)
                      : withoutQuestionTitle(message.text), tab: tab)
             }
             return items.isEmpty ? nil : (handoff: handoff.id, items: items)
@@ -172,7 +172,7 @@ enum ThreadTags {
             if let card = message.handoffResult?.delegationID, let index = pending.firstIndex(where: { $0.handoff == card }) {
                 items += pending.remove(at: index).items
             }
-            var text = message.role == .user ? promptText(message.text, sessionID: sessionID)
+            var text = message.role == .user ? Self.promptText(message.text, sessionID: sessionID)
                 : withoutQuestionTitle(visibleText(message))
             // Home's handoff shows even when its reply was only the handoff block.
             if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !message.delegations.isEmpty {
@@ -190,12 +190,12 @@ enum ThreadTags {
         }
         // Still running (no card yet): its tab's latest work is the thread's newest.
         if before == nil { items += pending.flatMap(\.items) }
-        let promptText = promptText(prompt.text, sessionID: sessionID)
+        let rootPromptText = Self.promptText(prompt.text, sessionID: sessionID)
         return [
             "id": thread.uuidString,
             "prompt": [
                 "id": prompt.id.uuidString,
-                "text": promptText.count > promptLimit ? String(promptText.prefix(promptLimit)) + "…" : promptText,
+                "text": rootPromptText.count > promptLimit ? String(rootPromptText.prefix(promptLimit)) + "…" : rootPromptText,
             ],
             "messages": Array(items.suffix(messageLimit)),
             "hasEarlier": items.count > messageLimit,
