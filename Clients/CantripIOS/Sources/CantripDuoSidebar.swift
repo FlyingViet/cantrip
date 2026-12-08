@@ -51,6 +51,8 @@ struct CantripDuoSidebar: View {
     @State private var expandedGroups: Set<BackendSkillsSidebar.Group> = Self.initialExpandedGroups
     @State private var query = ""
     @State private var isSearching = false
+    @State private var showingAgentCreator = false
+    @State private var showingRuleLibrary = false
     @FocusState private var searchFocused: Bool
     @AccessibilityFocusState private var headerFocused: Bool
 
@@ -74,6 +76,23 @@ struct CantripDuoSidebar: View {
                     VStack(alignment: .leading, spacing: 2) {
                         if query.isEmpty {
                             sections
+                            if model.supportsSpecialistAgents || !model.agents.isEmpty {
+                                CantripAgentsSectionView(
+                                    agents: model.agents.filter(\.showInCantrip),
+                                    agentSessions: model.agentSessions,
+                                    selectedAgentID: model.selectedAgentID,
+                                    defaultExpanded: false,
+                                    storageKey: "cantrip.ios.agents.expanded",
+                                    onSelectAgent: { id in
+                                        model.selectedAgentID = id
+                                        onSelectTab(id)
+                                    },
+                                    onOpenRuleLibrary: { showingRuleLibrary = true },
+                                    onNewAgent: { showingAgentCreator = true }
+                                )
+                                .padding(.horizontal, 4)
+                                .padding(.vertical, 6)
+                            }
                             tabs
                             if showsSkills { skills }
                         } else {
@@ -116,6 +135,25 @@ struct CantripDuoSidebar: View {
         .onChange(of: model.slashCommandContext) { _, _ in model.refreshSlashCommandsIfNeeded() }
         .onChange(of: filteredCountAnnouncement) { _, text in
             if let text { BackendSlashAnnouncer.announce(text, polite: true) }
+        }
+        .sheet(isPresented: $showingAgentCreator) {
+            CantripAgentCreatorView(
+                remote: model,
+                onOpenRuleLibrary: {
+                    showingAgentCreator = false
+                    showingRuleLibrary = true
+                },
+                onCreated: { created in
+                    model.selectedAgentID = created.id
+                    onSelectTab(created.id)
+                },
+                onDismiss: { showingAgentCreator = false }
+            )
+        }
+        .sheet(isPresented: $showingRuleLibrary) {
+            CantripSharedRuleLibraryView(remote: model) {
+                showingRuleLibrary = false
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Sidebar")

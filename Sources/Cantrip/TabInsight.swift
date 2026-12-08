@@ -69,19 +69,26 @@ enum TabInsight {
             throw Failure("Give a tab ID (or its first 8 characters) from `\(command) tab list`.")
         }
         let open = manager.sessions.filter(isReadable)
-        var candidates = Set(open.map(\.id)).union(store.records.keys)
+        let agents = Array(manager.agentSessions.values)
+        var candidates = Set(open.map(\.id)).union(agents.map(\.id)).union(store.records.keys)
         let files = (try? FileManager.default.contentsOfDirectory(atPath: SessionManager.chatsDir.path)) ?? []
         for name in files where name.hasSuffix(".json") {
             if let id = UUID(uuidString: String(name.dropLast(5))) { candidates.insert(id) }
         }
         // An open tab that isn't readable never matches, even through an old file, and a closed
         // child tab without a saved conversation (a private one) isn't named.
-        let matches = candidates.filter { $0.uuidString.hasPrefix(key) && isVisible($0, in: manager) }
+        let matches = candidates.filter {
+            $0.uuidString.hasPrefix(key)
+                && (manager.agentSessions[$0] != nil || isVisible($0, in: manager))
+        }
         guard matches.count <= 1 else {
             throw Failure("\(key) matches \(matches.count) tabs; give more of the ID.")
         }
         guard let id = matches.first else {
-            throw Failure("No readable tab has the ID \(key). Private tabs can't be read; `\(command) tab list` shows the IDs.")
+            throw Failure("No readable tab or agent has the ID \(key). Private tabs can't be read; `\(command) tab list` shows the IDs.")
+        }
+        if let agentSession = manager.agentSessions[id] {
+            return Target(id: id, title: agentSession.title, session: agentSession, messages: agentSession.messages, child: nil)
         }
         let child = store.record(id)
         if let session = open.first(where: { $0.id == id }) {
@@ -322,6 +329,8 @@ struct TabAsk: Codable, Equatable, Identifiable {
     var temporary: Bool?
     /// That child's backend session, until it's deleted.
     var child: TabAskChild.Footprint?
+    /// Consult hop depth (1 for top-level consult; max hop depth is 1).
+    var hopDepth: Int? = nil
 
     var targetID: UUID { tracking.tabID }
     var isActive: Bool { tracking.isActive }
@@ -375,6 +384,9 @@ extension CantripHomeHandoffResult {
         finishedAt = ask.tracking.finishedAt
         updatedAt = now
         kind = Self.askKind
+        isAgent = ask.tracking.isAgent
+        agentIcon = ask.tracking.agentIcon
+        agentAccent = ask.tracking.agentAccent
     }
 }
 
@@ -441,25 +453,32 @@ final class TabAskCoordinator {
         refresh()
     }
 
-    /// Puts `question` in the tab `reference` names, for `askerID` (nil: the terminal).
+    /// Puts `question` in the tab or Specialist Agent `reference` names, for `askerID` (nil: the terminal).
     @discardableResult
     func ask(_ reference: String, question: String, from askerID: UUID?, steer: Bool,
-             now: Date = Date()) throws -> TabAsk {
+             hopDepth: Int = 0, now: Date = Date()) throws -> TabAsk {
         guard let manager else { throw TabInsight.Failure("Cantrip isn't ready yet. Try again in a moment.") }
         let text = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw TabInsight.Failure("Write the question after the tab ID.") }
         guard text.count <= Self.questionLimit else {
             throw TabInsight.Failure("Keep the question under 4,000 characters; name files the tab can read instead.")
         }
+        if hopDepth >= AgentConsultPolicy.maxHopDepth {
+            throw TabInsight.Failure("Agent consults are limited to hop depth \(AgentConsultPolicy.maxHopDepth) and cannot chain another consult.")
+        }
+        let askerSession = askerID.flatMap { manager.managedSession(id: $0) }
         if let askerID {
-            if askerID == ChatSession.privateLocalID || (manager.managedSession(id: askerID)?.isPrivate ?? false) {
+            if askerID == ChatSession.privateLocalID || (askerSession?.isPrivate ?? false) {
                 throw TabInsight.Failure("Private tabs can't ask other tabs: the question would be saved in that tab's conversation.")
             }
-            if askerID != ChatSession.cantripHomeID, SessionManager.isCantripHomeReserved(askerID) {
+            let isAllowedReservedAsker = askerID == ChatSession.cantripHomeID
+                || askerID == ChatSession.familiarID
+                || askerSession?.isSpecialistAgent == true
+            if !isAllowedReservedAsker, SessionManager.isCantripHomeReserved(askerID) {
                 throw TabInsight.Failure("Cantrip Home background runs don't ask tabs. Read one with `tab read`, or hand a fix off with a cantrip-delegate block.")
             }
             if TabAskChild.running.contains(askerID) {
-                throw TabInsight.Failure("A question's temporary copy can't ask other tabs. Read them with `tab read`, and answer from what you can see.")
+                throw TabInsight.Failure("Agent consults are limited to hop depth \(AgentConsultPolicy.maxHopDepth): a temporary consult copy cannot ask another agent or tab.")
             }
         }
         let target = try TabInsight.resolve(reference, in: manager)
@@ -467,7 +486,31 @@ final class TabAskCoordinator {
             throw TabInsight.Failure("“\(target.title)” is closed: only open tabs can be asked. Read it with `\(TabInsight.command) tab read \(target.id.uuidString)`.")
         }
         guard session.id != askerID else { throw TabInsight.Failure("A tab can't ask itself.") }
-        let asker = askerID.flatMap { manager.managedSession(id: $0) }
+
+        // Enforce Personal Agents firewall & collaborator allowlist.
+        let targetAgent = session.specialistAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }
+        if let askerAgentID = askerSession?.specialistAgentID,
+           let askerAgent = SpecialistAgentStore.shared.agent(id: askerAgentID) {
+            if let targetAgent {
+                let permission = SpecialistAgentStore.shared.canConsult(from: askerAgent.id, to: targetAgent.id)
+                guard permission.allowed else {
+                    throw TabInsight.Failure(permission.reason ?? "That agent is not an allowed collaborator.")
+                }
+            } else if !askerAgent.canAccessCodingProjects {
+                throw TabInsight.Failure("\(askerAgent.name) cannot access coding project tabs (Personal Agents firewall).")
+            }
+        } else if askerID == ChatSession.familiarID {
+            guard let targetAgent else {
+                throw TabInsight.Failure("Familiar can only consult Specialist Agents, not coding project tabs.")
+            }
+            guard targetAgent.collaborateWithAgents else {
+                throw TabInsight.Failure("\(targetAgent.name) does not accept agent-to-agent consults.")
+            }
+        } else if let targetAgent, !targetAgent.collaborateWithAgents {
+            throw TabInsight.Failure("\(targetAgent.name) does not accept consults.")
+        }
+
+        let asker = askerSession
         if let askerID, asks.values.filter({ $0.isActive && $0.askerID == askerID }).count >= Self.activeLimit {
             throw TabInsight.Failure("This tab already has \(Self.activeLimit) questions waiting for answers. Wait for one, or read tabs with `tab read`.")
         }
@@ -481,7 +524,7 @@ final class TabAskCoordinator {
         guard steer else {
             return try askTemporaryChild(session, question: text, askerID: asker == nil ? nil : askerID,
                                          askerTitle: askerID == ChatSession.cantripHomeID ? "Cantrip Home" : askerTitle,
-                                         child: child, now: now)
+                                         child: child, targetAgent: targetAgent, now: now)
         }
         if let askerID, asks.values.contains(where: { $0.isActive && $0.temporary != true && $0.askerID == session.id && $0.targetID == askerID }) {
             throw TabInsight.Failure("“\(session.title)” is already waiting on a question it asked this tab, so steering it now would leave both waiting. Finish your turn first, or read it with `tab read`.")
@@ -515,31 +558,73 @@ final class TabAskCoordinator {
     /// A temporary read-only child of `session` answers at once, whether the tab is busy or not;
     /// the tab's history, queue, running turn and child tabs stay as they are.
     private func askTemporaryChild(_ session: ChatSession, question: String, askerID: UUID?, askerTitle: String,
-                                   child: ChildTab?, now: Date) throws -> TabAsk {
+                                   child: ChildTab?, targetAgent: SpecialistAgent? = nil, now: Date) throws -> TabAsk {
         var tracking = CantripHomeDelegation(
             tabID: session.id, tabTitle: session.title, summary: TabInsight.oneLine(question, 120),
-            prompt: question, createdAt: now, anchorMessageID: nil
+            prompt: question, createdAt: now, anchorMessageID: nil,
+            isAgent: targetAgent != nil ? true : nil,
+            agentIcon: targetAgent?.icon,
+            agentAccent: targetAgent?.accent
         )
         tracking.status = .running
-        tracking.latestStatus = "Reading the tab's work"
+        tracking.latestStatus = targetAgent != nil ? "Consulting \(targetAgent!.name) (read-only)" : "Reading the tab's work"
         let kind = session.runningBackendKind ?? session.effectiveBackendKind
-        let spec = TabAskChild.Spec(id: UUID(), kind: kind,
+        let childID = UUID()
+        let consultScope: AgentConsultScope?
+        if let targetAgent,
+           let compiled = SpecialistAgentStore.shared.compiledPolicy(for: targetAgent.id) {
+            let scope = AgentConsultScope(
+                targetAgentID: targetAgent.id,
+                targetAgentName: targetAgent.name,
+                allowedMCPServers: compiled.allowedMCPServers,
+                compiledPolicy: compiled
+            )
+            SpecialistAgentRuntimeRegistry.registerConsultScope(childID: childID, scope: scope)
+            consultScope = scope
+        } else {
+            consultScope = nil
+        }
+        let spec = TabAskChild.Spec(id: childID, kind: kind,
                                     selection: session.runSelection(for: kind == .copilotRemote ? .copilot : kind),
-                                    workdir: session.workdir, label: "Question for “\(TabInsight.oneLine(session.title, 40))”")
+                                    workdir: session.workdir,
+                                    label: targetAgent != nil
+                                        ? "Consult @\(TabInsight.oneLine(targetAgent!.name, 40))"
+                                        : "Question for “\(TabInsight.oneLine(session.title, 40))”",
+                                    guardrail: targetAgent != nil ? .agentConsult : .answerOnly,
+                                    allowedMCPServers: consultScope?.allowedMCPServers)
         let runner = TabAskChild(spec: spec)
         let ask = TabAsk(id: UUID(), askerID: askerID, askerTitle: askerTitle, question: question, steer: false,
                          tracking: tracking, reply: nil, delivered: false, updatedAt: now, temporary: true,
-                         child: runner.footprint)
+                         child: runner.footprint, hopDepth: 1)
         asks[ask.id] = ask
         children[ask.id] = runner
+        if let targetAgent {
+            SpecialistAgentStore.shared.recordComms(AgentCommsEvent(
+                kind: .consult,
+                fromID: askerID,
+                fromLabel: askerTitle,
+                toID: targetAgent.id,
+                toLabel: targetAgent.name,
+                summary: TabInsight.oneLine(question, 160),
+                hopDepth: 1,
+                status: "running",
+                createdAt: now
+            ))
+        }
         Log.write("tab-ask: \(askerID.map { String($0.uuidString.prefix(8)) } ?? "terminal") asked \(session.id.uuidString.prefix(8))"
                   + " in a temporary child (\(kind.rawValue), \(spec.model))")
         postCard(ask, now: now)
         save()
         let context = session.questionContext()
         let prompt = { (memory: String) in
-            TabAskChild.prompt(question: question, askerTitle: askerTitle, tab: session, context: context,
-                               child: child, memory: memory)
+            if let targetAgent {
+                return TabAskChild.agentConsultPrompt(
+                    question: question, askerTitle: askerTitle, agent: targetAgent,
+                    session: session, context: context, memory: memory
+                )
+            }
+            return TabAskChild.prompt(question: question, askerTitle: askerTitle, tab: session, context: context,
+                                      child: child, memory: memory)
         }
         runner.onStatus = { [weak self] status in self?.childStatus(ask.id, status) }
         runner.onFootprint = { [weak self] footprint in
@@ -548,8 +633,12 @@ final class TabAskCoordinator {
             self.asks[ask.id] = current
             self.save()
         }
-        runner.onFinish = { [weak self] result in self?.childFinished(ask.id, result) }
+        runner.onFinish = { [weak self] result in
+            SpecialistAgentRuntimeRegistry.unregisterConsultScope(childID: childID)
+            self?.childFinished(ask.id, result)
+        }
         runner.onCleaned = { [weak self] _ in
+            SpecialistAgentRuntimeRegistry.unregisterConsultScope(childID: childID)
             guard let self, var current = self.asks[ask.id] else { return }
             current.child = nil
             self.asks[ask.id] = current
@@ -754,7 +843,7 @@ final class TabAskCoordinator {
             // The card belongs to the thread that asked: a reply to the request Home is answering,
             // under it and before Home's reply that's still being written (thread tags).
             message.threadID = asker.currentThreadID
-            if asker.isCantripHome, asker.isStreaming, asker.messages.last?.role == .assistant {
+            if (asker.isAttendedHomeOrFamiliar || asker.isSpecialistAgent), asker.isStreaming, asker.messages.last?.role == .assistant {
                 asker.messages.insert(message, at: asker.messages.count - 1)
             } else {
                 asker.messages.append(message)

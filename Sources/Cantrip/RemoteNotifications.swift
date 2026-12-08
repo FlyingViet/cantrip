@@ -259,23 +259,35 @@ actor RemoteNotifications {
 
     /// `seen`: the tab was on screen at the Mac when it finished, so it doesn't count toward the badge.
     func enqueue(_ completion: RemoteCompletion, seen: Bool = false) {
+        enqueue(completion, topics: [completion.effectiveTopic], seen: seen)
+    }
+
+    /// Enqueues one completion across one or more target APNs topics under a single deduplication ID.
+    func enqueue(_ completion: RemoteCompletion, topics: [String], seen: Bool = false) {
         guard let fingerprint else { return }
+        let uniqueTopics = Array(NSOrderedSet(array: topics.filter { RemotePushTopic.allowed.contains($0) }))
+            .compactMap { $0 as? String }
+        guard !uniqueTopics.isEmpty else { return }
         do {
             var next = try load()
             guard !next.completedIDs.contains(completion.id) else { return }
             next.completedIDs = Array((next.completedIDs + [completion.id]).suffix(512))
             next.subscribers.removeAll { $0.updatedAt < Date().addingTimeInterval(-90 * 86400) || $0.fingerprint != fingerprint }
-            let targetTopic = completion.effectiveTopic
-            let matchingSubscribers = next.subscribers.filter { $0.registration.effectiveTopic == targetTopic }
-            if !completion.isAttention, !seen, !matchingSubscribers.isEmpty {
-                var unseen = next.unseenTabs ?? []
-                unseen.removeAll { $0.sessionID == completion.sessionID && $0.effectiveTopic == targetTopic }
-                next.unseenTabs = Array((unseen + [UnseenTab(sessionID: completion.sessionID, alertedAt: Date(), topic: targetTopic)]).suffix(99))
-            }
-            for subscriber in matchingSubscribers {
-                if completion.isAttention && subscriber.registration.inputNeeded != true { continue }
-                next.deliveries.append(Delivery(id: UUID(), subscriberRevision: subscriber.revision,
-                                               completion: completion))
+            for targetTopic in uniqueTopics {
+                var scopedCompletion = completion
+                scopedCompletion.topic = targetTopic
+                let matchingSubscribers = next.subscribers.filter { $0.registration.effectiveTopic == targetTopic }
+                let topicSeen = targetTopic == RemotePushTopic.familiar ? false : seen
+                if !scopedCompletion.isAttention, !topicSeen, !matchingSubscribers.isEmpty {
+                    var unseen = next.unseenTabs ?? []
+                    unseen.removeAll { $0.sessionID == scopedCompletion.sessionID && $0.effectiveTopic == targetTopic }
+                    next.unseenTabs = Array((unseen + [UnseenTab(sessionID: scopedCompletion.sessionID, alertedAt: Date(), topic: targetTopic)]).suffix(99))
+                }
+                for subscriber in matchingSubscribers {
+                    if scopedCompletion.isAttention && subscriber.registration.inputNeeded != true { continue }
+                    next.deliveries.append(Delivery(id: UUID(), subscriberRevision: subscriber.revision,
+                                                   completion: scopedCompletion))
+                }
             }
 
             // Bound stale work without replaying historical tabs to new subscribers.
@@ -291,12 +303,22 @@ actor RemoteNotifications {
 
     func enqueueInput(id: UUID, sessionID: UUID, expiresAt: Date, kind: String = "input",
                       homeRun: Bool = false, topic: String = RemotePushTopic.cantripAgent) {
+        enqueueInput(id: id, sessionID: sessionID, expiresAt: expiresAt, kind: kind,
+                     homeRun: homeRun, topics: [topic])
+    }
+
+    func enqueueInput(id: UUID, sessionID: UUID, expiresAt: Date, kind: String = "input",
+                      homeRun: Bool = false, topics: [String]) {
         guard expiresAt > Date() else { return }
+        let uniqueTopics = Array(NSOrderedSet(array: topics.filter { RemotePushTopic.allowed.contains($0) }))
+            .compactMap { $0 as? String }
+        guard !uniqueTopics.isEmpty else { return }
         pendingInputs.insert(id)
-        if kind == "input" { badgeInputs[id] = (sessionID, Date(), topic) }
+        if kind == "input" { badgeInputs[id] = (sessionID, Date(), uniqueTopics.first!) }
         enqueue(RemoteCompletion(id: id, sessionID: sessionID, title: "", summary: "",
                                  completedAt: Date(), kind: kind, expiresAt: expiresAt,
-                                 homeRun: homeRun ? true : nil, topic: topic))
+                                 homeRun: homeRun ? true : nil, topic: uniqueTopics.first),
+                topics: uniqueTopics)
     }
 
     /// A one-off alert that isn't about a tab (a backend signed out or back, the disk running low,

@@ -61,6 +61,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         get { overrideLock.withLock { storedIsIncidentTurn } }
         set { overrideLock.withLock { storedIsIncidentTurn = newValue } }
     }
+    var tabID: UUID?
     var guardrail: CantripHomeGuardrail?
     var guardrailLabel = "Cantrip Home"
     /// Set false for ephemeral voice sessions so UserDefaults isn't polluted.
@@ -431,6 +432,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
     /// `prompt`, preceded by the rules Cantrip keeps for `workdir` when this is the conversation's
     /// first message or the rules changed since it last got them.
     private func folderRulesPrompt(_ prompt: String, workdir: String) -> String {
+        if SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID) { return prompt }
         let fresh = stateLock.withLock { () -> Bool in
             defer { conversationNeedsRules = false }
             return conversationNeedsRules
@@ -1425,7 +1427,9 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         let approval = CantripHomeApproval.chosen(for: .antigravity, settings: settings)
         let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: approval,
                                              label: guardrailLabel, workdir: workdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self))
+                                             privacy: PrivacyRunRestrictions.restriction(for: self),
+                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
         switch outcome {
         case .deny(let reason, let by):
             Log.write("antigravity: \(by) blocked \(toolName): \(reason)")
@@ -1841,6 +1845,8 @@ enum AntigravitySubagentTranscript {
 extension AntigravityBackend: CodeModePolicySource {
     var codeModePolicy: CodeModePolicy {
         CodeModePolicy(guardrail: guardrail, approval: .chosen(for: .antigravity, settings: settings), label: guardrailLabel,
-                       workdir: stateLock.withLock { activeWorkdir }, privacy: PrivacyRunRestrictions.restriction(for: self))
+                       workdir: stateLock.withLock { activeWorkdir }, privacy: PrivacyRunRestrictions.restriction(for: self),
+                       agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                       consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
     }
 }

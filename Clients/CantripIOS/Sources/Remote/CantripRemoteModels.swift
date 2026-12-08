@@ -286,10 +286,15 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
     let needsInput: Bool
     let result: String?
     let error: String?
+    var isAgent: Bool? = nil
+    var agentIcon: String? = nil
+    var agentAccent: String? = nil
+    var consultedAgents: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, tabID, tabTitle, summary, prompt, status, startedAt, finishedAt
         case latestStatus, needsInput, result, error
+        case isAgent, agentIcon, agentAccent, consultedAgents
     }
 
     init(
@@ -304,7 +309,11 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
         latestStatus: String? = nil,
         needsInput: Bool = false,
         result: String? = nil,
-        error: String? = nil
+        error: String? = nil,
+        isAgent: Bool? = nil,
+        agentIcon: String? = nil,
+        agentAccent: String? = nil,
+        consultedAgents: [String]? = nil
     ) {
         self.id = id
         self.tabID = tabID
@@ -318,6 +327,10 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
         self.needsInput = needsInput
         self.result = result
         self.error = error
+        self.isAgent = isAgent
+        self.agentIcon = agentIcon
+        self.agentAccent = agentAccent
+        self.consultedAgents = consultedAgents
     }
 
     init(from decoder: Decoder) throws {
@@ -334,7 +347,11 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
             latestStatus: container.decodeLenient(String.self, forKey: .latestStatus),
             needsInput: container.decodeLenient(Bool.self, forKey: .needsInput, default: false),
             result: container.decodeLenient(String.self, forKey: .result),
-            error: container.decodeLenient(String.self, forKey: .error)
+            error: container.decodeLenient(String.self, forKey: .error),
+            isAgent: container.decodeLenient(Bool.self, forKey: .isAgent),
+            agentIcon: container.decodeLenient(String.self, forKey: .agentIcon),
+            agentAccent: container.decodeLenient(String.self, forKey: .agentAccent),
+            consultedAgents: try? container.decodeIfPresent([String].self, forKey: .consultedAgents)
         )
     }
 }
@@ -361,11 +378,16 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
     let updatedAt: TimeInterval?
     /// "ask": the card for a `tab ask` question another tab answers (`summary` is the question).
     var kind: String? = nil
+    var isAgent: Bool? = nil
+    var agentIcon: String? = nil
+    var agentAccent: String? = nil
+    var consultedAgents: [String]? = nil
 
     var isAsk: Bool { kind == "ask" }
 
     enum CodingKeys: String, CodingKey {
         case delegationID, tabID, tabTitle, summary, state, detail, startedAt, finishedAt, updatedAt, kind
+        case isAgent, agentIcon, agentAccent, consultedAgents
     }
 
     init(
@@ -405,6 +427,10 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
             updatedAt: container.decodeLenient(TimeInterval.self, forKey: .updatedAt)
         )
         kind = container.decodeLenient(String.self, forKey: .kind)
+        isAgent = container.decodeLenient(Bool.self, forKey: .isAgent)
+        agentIcon = container.decodeLenient(String.self, forKey: .agentIcon)
+        agentAccent = container.decodeLenient(String.self, forKey: .agentAccent)
+        consultedAgents = try? container.decodeIfPresent([String].self, forKey: .consultedAgents)
     }
 }
 
@@ -784,6 +810,9 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var isCantripHome: Bool? = nil
     /// Dedicated Familiar companion session, separate from Cantrip Home. Nil from older Macs.
     var isFamiliar: Bool? = nil
+    /// Dedicated Specialist Agent session, isolated from coding project tabs. Nil from older Macs.
+    var isSpecialistAgent: Bool? = nil
+    var specialistAgentID: String? = nil
     var supportsPrivateLocalSettings: Bool? = nil
     var supportsInputRequests: Bool? = nil
     var pendingInputCount: Int? = nil
@@ -1371,6 +1400,10 @@ struct CantripSessionsResponse: Decodable {
     var privateMascotError: String?
     var mascotProfile: CantripHostMascotProfile?
     var mascotCatalogRevision: String?
+    var supportsSpecialistAgents: Bool?
+    var agentsRevision: String?
+    var rulesRevision: String?
+    var agentSessions: [String: CantripRemoteSession]?
 }
 
 struct CantripTabSectionsResponse: Decodable {

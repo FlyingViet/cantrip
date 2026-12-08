@@ -44,6 +44,19 @@ struct MacHomeSidebar: View {
                 searchField
             }
             quickNavGrid
+            if remote.supportsSpecialistAgents || !remote.agents.isEmpty {
+                CantripAgentsSectionView(
+                    agents: remote.agents.filter(\.showInCantrip),
+                    agentSessions: remote.agentSessions,
+                    selectedAgentID: remote.selectedAgentID,
+                    defaultExpanded: false,
+                    storageKey: "cantrip.mac.agents.expanded",
+                    showsSyncBadge: "Familiar + Mac",
+                    onSelectAgent: { id in navigation.openAgent(id) },
+                    onOpenRuleLibrary: { navigation.sheet = .ruleLibrary },
+                    onNewAgent: { navigation.sheet = .agentCreator }
+                )
+            }
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)

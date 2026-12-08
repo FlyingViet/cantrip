@@ -707,14 +707,17 @@ extension ChatSession {
             }
         }
         // A background run's report moves to Home's background log when it finishes.
-        // Familiar completions target Familiar's own APNs topic with privacy-safe previews.
+        // Familiar and Specialist Agent completions route to their configured APNs topic(s).
+        let primaryTopic = pushTopics.first ?? RemotePushTopic.cantripAgent
+        let usesPrivatePreview = isFamiliar || primaryTopic == RemotePushTopic.familiar
+            || specialistAgent?.privacyMode == "localOnly"
         remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate
             ? RemoteCompletion(id: runID,
                                sessionID: isCantripHomeRun ? Self.cantripHomeBackgroundID : id,
                                title: notificationTitle,
-                               summary: isFamiliar ? familiarCompletionPreview(summary) : RemoteCompletion.preview(summary),
+                               summary: usesPrivatePreview ? familiarCompletionPreview(summary) : RemoteCompletion.preview(summary),
                                completedAt: finishedAt,
-                               topic: isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent)
+                               topic: primaryTopic)
             : nil
         var event = RunJournal.Event(
             sessionID: id,

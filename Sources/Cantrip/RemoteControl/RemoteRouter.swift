@@ -83,6 +83,10 @@ extension RemoteControlServer {
                 || request.path.hasPrefix("/api/v1/sections/")
                 || request.path == "/api/v1/home"
                 || request.path.hasPrefix("/api/v1/home/")
+                || request.path == "/api/v1/agents"
+                || request.path.hasPrefix("/api/v1/agents/")
+                || request.path == "/api/v1/rules"
+                || request.path.hasPrefix("/api/v1/rules/")
                 || request.path == "/api/v1/github/builds"
                 || request.path == "/api/v1/memory"
                 || request.path == "/api/v1/memory/document"
@@ -565,6 +569,14 @@ extension RemoteControlServer {
             handleTabSections(request, on: connection)
             return
         }
+        if request.path == "/api/v1/agents" || request.path.hasPrefix("/api/v1/agents/") {
+            handleAgents(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/rules" || request.path.hasPrefix("/api/v1/rules/") {
+            handleRules(request, on: connection)
+            return
+        }
 
         if request.path == "/api/v1/sessions" {
             switch request.method {
@@ -575,7 +587,17 @@ extension RemoteControlServer {
                 var listing: [String: Any] = ["sessions": sessions, "uiRevision": Self.webAppRevision,
                                               "sections": manager.tabSections.map(\.json), "supportsTabSections": true,
                                               "supportsUsageFallback": true, "supportsModelTiers": true,
-                                              "supportsSettings": true, "settingsRevision": SettingsManifest.revision()]
+                                              "supportsSettings": true, "settingsRevision": SettingsManifest.revision(),
+                                              "supportsSpecialistAgents": true,
+                                              "agentsRevision": SpecialistAgentStore.shared.revision.uuidString,
+                                              "rulesRevision": SharedRuleLibrary.shared.revision.uuidString]
+                if !manager.agentSessions.isEmpty {
+                    var agentSnapshots: [String: Any] = [:]
+                    for (agentID, agentSession) in manager.agentSessions {
+                        agentSnapshots[agentID.uuidString] = snapshot(agentSession, includeMessages: false, on: connection)
+                    }
+                    listing["agentSessions"] = agentSnapshots
+                }
                 do {
                     listing["privateMascotRevision"] = try privateMascot.snapshot()?.revision ?? NSNull()
                     privateMascotError = nil
@@ -1326,10 +1348,13 @@ extension RemoteControlServer {
 
         switch parts[1] {
         case "seen":
-            // A client opened the tab: its alerts stop counting toward that app icon's badge.
-            let topic = session.isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
+            // A client opened the tab or agent: its alerts stop counting toward that app icon's badge.
+            let topics = session.pushTopics
             Task {
-                let badge = await notifications.markSeen(session.id, topic: topic)
+                var badge = 0
+                for topic in topics {
+                    badge = await notifications.markSeen(session.id, topic: topic)
+                }
                 sendJSON(["badge": badge], on: connection)
             }
         case "metadata":

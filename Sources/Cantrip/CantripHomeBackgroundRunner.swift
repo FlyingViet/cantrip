@@ -430,6 +430,13 @@ final class CantripHomeBackgroundRunner {
         }
         let model = CantripHomeTaskModels.resolve(task: modelTask, settings: AppSettings.shared)
         session.cantripHomeModelOverride = model.selection
+        // Inherit owning Specialist Agent soft+hard rules and notification routing for agent-owned tasks.
+        if let ownerAgentID = task?.ownerAgentID {
+            session.ownerAgentID = ownerAgentID
+            if let compiled = SpecialistAgentStore.shared.compiledPolicy(for: ownerAgentID) {
+                SpecialistAgentRuntimeRegistry.registerTaskRunSession(sessionID, policy: compiled)
+            }
+        }
         manager.adoptCantripHomeRun(session)
         let jobID = job.id
         session.onTurnCompleted = { [weak self] _, status, summary in
@@ -548,6 +555,7 @@ final class CantripHomeBackgroundRunner {
         let wasScout = finishedJob?.isScout == true
         // Content-aware routing (observe only): the run's judged tool results become one log line.
         let sessionID = session.id
+        SpecialistAgentRuntimeRegistry.unregisterTaskRunSession(sessionID)
         Task.detached(priority: .background) { await PrivacyContentRouting.shared.finish(run: sessionID) }
         jobs.removeAll { $0.id == jobID }
         persist()

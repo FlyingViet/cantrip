@@ -80,6 +80,18 @@ final class CantripRemoteModel: ObservableObject {
     @Published var selectedSession: CantripRemoteSession?
     @Published var isHomeSelected = false
     @Published var isFamiliarSelected = false
+    /// Specialist Agents & Shared Rule Library synced from `/api/v1/agents` and `/api/v1/rules`.
+    @Published var supportsSpecialistAgents = false
+    @Published var agents: [CantripSpecialistAgent] = []
+    @Published var sharedRules: [CantripSharedRule] = []
+    @Published var agentSessions: [String: CantripRemoteSession] = [:]
+    @Published var agentDetails: [String: CantripAgentDetailResponse] = [:]
+    @Published var availableAgentMCPServers: [String] = []
+    @Published var selectedAgentID: String?
+    @Published var isLoadingAgents = false
+    @Published var agentsError: String?
+    var agentsRevision: String?
+    var rulesRevision: String?
     /// Cantrip Home's latest listed summary, kept current while a project tab is open.
     @Published var homeSummary: CantripRemoteSession?
     /// Familiar's latest listed summary, kept current alongside the tab list.
@@ -1136,6 +1148,9 @@ final class CantripRemoteModel: ObservableObject {
         guard id != selectedSessionID || (selectedSession?.id != id && selectingSessionID != id) else { return nil }
         isHomeSelected = false
         isFamiliarSelected = false
+        if !agents.contains(where: { $0.id == id }) && selectedAgentID != id {
+            selectedAgentID = nil
+        }
         regularSelectedSessionID = id
         unlistedSessionID = sessions.contains(where: { $0.id == id }) ? nil : id
         cancelDetailRefresh()
@@ -1345,6 +1360,7 @@ final class CantripRemoteModel: ObservableObject {
     /// Selects Cantrip Home in the caller's update, showing its last copy (if one is cached) while
     /// `loadHome` fetches it. Nil when Home is already showing.
     func showHome() -> CantripSelectionLoad? {
+        selectedAgentID = nil
         if isHomeSelected, !isFamiliarSelected,
            selectedSession?.isCantripHome == true || homeLoadsInFlight > 0 {
             return nil
@@ -1366,6 +1382,7 @@ final class CantripRemoteModel: ObservableObject {
     /// Selects Familiar's dedicated personal conversation (separate from Cantrip Home).
     /// Falls back to Cantrip Home only when paired with an older Mac host that lacks `/api/v1/home/familiar`.
     func selectFamiliar() async {
+        selectedAgentID = nil
         let familiarID = CantripFamiliarIdentity.sessionID
         if isFamiliarSelected, selectedSession?.isFamiliar == true || selectingSessionID == familiarID { return }
         if !isHomeSelected && !isFamiliarSelected { regularSelectedSessionID = selectedSessionID }

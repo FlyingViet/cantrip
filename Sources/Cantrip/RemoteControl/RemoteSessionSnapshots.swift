@@ -170,6 +170,7 @@ extension RemoteControlServer {
             "isLocalPrivate": session.isLocalPrivate,
             "isCantripHome": session.isCantripHome,
             "isFamiliar": session.isFamiliar,
+            "isSpecialistAgent": session.isSpecialistAgent,
             "isCantripHomeBackground": session.isCantripHomeBackground,
             "supportsPrivateLocalSettings": session.isLocalPrivate,
             "supportsInputRequests": true,
@@ -224,6 +225,7 @@ extension RemoteControlServer {
             "mentionable": TabInsight.isReadable(session),
         ]
         if let status = session.statusText { result["status"] = status }
+        if let agentID = session.specialistAgentID { result["specialistAgentID"] = agentID.uuidString }
         // The project's environment profile (Xcode, Node, PATH): names and versions, never values.
         if let environment = EnvironmentProfiles.resolved(for: session.workdir) { result["environment"] = environment.payload }
         if let section = manager?.sectionID(of: session) { result["sectionID"] = section.uuidString }

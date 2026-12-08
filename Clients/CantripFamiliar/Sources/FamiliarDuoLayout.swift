@@ -689,21 +689,49 @@ struct FamiliarSidebarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 9) {
-                Image(systemName: "sparkles")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                Text("Familiar")
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Spacer()
-                Circle()
-                    .fill(remote.isConnected ? Color.green : Color.orange)
-                    .frame(width: 7, height: 7)
-                    .accessibilityLabel(remote.isConnected ? "Connected" : "Reconnecting")
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                store.selectAgent(nil)
+                if placement == .drawer { onDismiss() }
+            } label: {
+                HStack(spacing: 10) {
+                    Image(systemName: "sparkles")
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                        .frame(width: 34, height: 34)
+                        .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
+                    VStack(alignment: .leading, spacing: 1.5) {
+                        Text("Main Feed")
+                            .font(.system(size: 15, weight: .bold, design: .rounded))
+                            .foregroundStyle(.white)
+                        Text(remote.agents.isEmpty
+                             ? "Personal companion"
+                             : "Personal orchestrator · \(remote.agents.count) agent\(remote.agents.count == 1 ? "" : "s")")
+                            .font(.caption2)
+                            .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                            .lineLimit(1)
+                    }
+                    Spacer()
+                    Circle()
+                        .fill(remote.isConnected ? Color.green : Color.orange)
+                        .frame(width: 7, height: 7)
+                        .accessibilityLabel(remote.isConnected ? "Connected" : "Reconnecting")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .fill(store.activeAgentID == nil && store.selectedTab == .chat ? Color.white.opacity(0.09) : Color.white.opacity(0.03))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .strokeBorder(store.activeAgentID == nil && store.selectedTab == .chat ? CantripHomeTheme.accentSky.opacity(0.40) : CantripHomeTheme.cardBorder, lineWidth: 1)
+                )
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 14)
+            .buttonStyle(.plain)
+            .padding(.horizontal, 10)
+            .padding(.top, 10)
+            .accessibilityIdentifier("familiar.menu.mainFeed")
 
             VStack(spacing: 4) {
                 ForEach(FamiliarTab.allCases) { tab in
@@ -734,8 +762,8 @@ struct FamiliarSidebarView: View {
                         }
                         .foregroundStyle(store.selectedTab == tab ? Color.white : CantripHomeTheme.sectionHeaderText)
                         .padding(.horizontal, 12)
-                        .padding(.vertical, 10)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
                         .background(
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
                                 .fill(store.selectedTab == tab ? Color.white.opacity(0.11) : Color.clear)
@@ -747,6 +775,32 @@ struct FamiliarSidebarView: View {
                 }
             }
             .padding(.horizontal, 8)
+
+            if remote.supportsSpecialistAgents || !remote.agents.isEmpty {
+                Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 4)
+                CantripAgentsSectionView(
+                    agents: remote.agents,
+                    agentSessions: remote.agentSessions,
+                    selectedAgentID: store.activeAgentID,
+                    defaultExpanded: true,
+                    storageKey: "familiar.agents.expanded",
+                    compactCardChrome: false,
+                    showsRuleCountInSubtitle: false,
+                    onSelectAgent: { id in
+                        store.selectAgent(id)
+                        if placement == .drawer { onDismiss() }
+                    },
+                    onOpenRuleLibrary: {
+                        if placement == .drawer { onDismiss() }
+                        store.showingRuleLibrary = true
+                    },
+                    onNewAgent: {
+                        if placement == .drawer { onDismiss() }
+                        store.showingAgentCreator = true
+                    }
+                )
+                .padding(.horizontal, 8)
+            }
 
             if !store.pinnedSpaces.isEmpty {
                 Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 8)

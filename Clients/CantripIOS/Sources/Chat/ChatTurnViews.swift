@@ -56,7 +56,11 @@ struct TurnView: View, Equatable {
                 } else if threadLine == .end {
                     CantripThreadLaneRow()
                 }
-                CantripHandoffResultCard(result: result, onOpenTab: onOpenTab)
+                if result.isAgent == true {
+                    CantripAgentResultCard(result: result, onOpenAgent: onOpenTab)
+                } else {
+                    CantripHandoffResultCard(result: result, onOpenTab: onOpenTab)
+                }
             }
         } else if turn.role == .freshStart {
             CantripFreshStartDivider(text: turn.text)

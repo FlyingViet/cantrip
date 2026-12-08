@@ -9,11 +9,18 @@ import os
 final class SessionManager: ObservableObject {
     @Published var sessions: [ChatSession] = [] {
         // Auto-fork follows every tab, however it joined the list.
-        didSet { for session in sessions where session.onQueuePlansChanged == nil { wireAutoFork(session) } }
+        didSet {
+            for session in sessions where session.onQueuePlansChanged == nil { wireAutoFork(session) }
+            syncProjectWorkdirsToRegistry()
+        }
     }
     let homeSession: ChatSession
     /// Dedicated personal companion conversation for Familiar, separate from Cantrip Home.
     let familiarSession: ChatSession
+    /// Dedicated isolated sessions for host-backed Specialist Agents, keyed by agent UUID.
+    /// Excluded from `sessions` so git worktrees, ChildTabCoordinator, and FolderInstructions never touch Agents.
+    @Published private(set) var agentSessions: [UUID: ChatSession] = [:]
+    private var agentSessionSubscriptions: [UUID: [AnyCancellable]] = [:]
     /// Runs Home's scheduled tasks and incidents out of sight of the Home chat.
     let homeBackgroundSession: ChatSession
     /// Live hidden sessions, one per running Home background job; never tabs.
@@ -36,29 +43,90 @@ final class SessionManager: ObservableObject {
     private var cancellables: Set<AnyCancellable> = []
 
     var managedSessions: [ChatSession] {
-        sessions + [homeSession, familiarSession, homeBackgroundSession] + homeRuns
+        sessions + [homeSession, familiarSession, homeBackgroundSession] + homeRuns + Array(agentSessions.values)
     }
 
     func managedSession(id: UUID) -> ChatSession? {
         if id == homeSession.id { return homeSession }
         if id == familiarSession.id { return familiarSession }
         if id == homeBackgroundSession.id { return homeBackgroundSession }
+        if let agent = agentSessions[id] { return agent }
         if let run = homeRuns.first(where: { $0.id == id }) { return run }
         return sessions.first(where: { $0.id == id })
     }
 
     /// Live hidden-run IDs, readable off the main actor (history encoding runs on a queue).
     private nonisolated static let liveHomeRunIDs = OSAllocatedUnfairLock(initialState: Set<UUID>())
+    /// Specialist Agent session IDs, readable off the main actor so agents never enter `sessions`.
+    private nonisolated static let liveAgentSessionIDs = OSAllocatedUnfairLock(initialState: Set<UUID>())
 
-    /// Home's conversations, Familiar's personal chat, and Home's live background runs are never regular tabs.
+    /// Home's conversations, Familiar's personal chat, Specialist Agent sessions, and Home's live
+    /// background runs are never regular tabs.
     nonisolated static func isCantripHomeReserved(_ id: UUID) -> Bool {
         id == ChatSession.cantripHomeID || id == ChatSession.familiarID
             || id == ChatSession.cantripHomeBackgroundID
             || liveHomeRunIDs.withLock { $0.contains(id) }
+            || liveAgentSessionIDs.withLock { $0.contains(id) }
+            || SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(id)
     }
 
     static func isCantripHomeReserved(_ session: ChatSession) -> Bool {
-        isCantripHomeReserved(session.id) || session.isCantripHomeRun
+        isCantripHomeReserved(session.id) || session.isCantripHomeRun || session.isSpecialistAgent
+    }
+
+    /// Ensures a dedicated isolated `ChatSession` exists in `agentSessions` for `agent`.
+    /// Never added to `sessions`.
+    @discardableResult
+    func ensureAgentSession(
+        for agent: SpecialistAgent,
+        makeSession: ((UUID) -> ChatSession)? = nil
+    ) -> ChatSession {
+        Self.liveAgentSessionIDs.withLock { _ = $0.insert(agent.id) }
+        if let existing = agentSessions[agent.id] {
+            existing.specialistAgentNameOverride = agent.name
+            return existing
+        }
+        let session = makeSession?(agent.id) ?? ChatSession(id: agent.id, specialistAgentID: agent.id)
+        session.specialistAgentNameOverride = agent.name
+        session.workdir = CantripHomeStore.rootDirectory.path
+        agentSessionSubscriptions[agent.id] = configure(session)
+        agentSessions[agent.id] = session
+        anyStreaming = managedSessions.contains { $0.isStreaming }
+        return session
+    }
+
+    /// Removes an agent's dedicated session when the agent is deleted.
+    func removeAgentSession(id: UUID) {
+        if let session = agentSessions.removeValue(forKey: id) {
+            session.cancel(keepQueue: false)
+        }
+        agentSessionSubscriptions[id] = nil
+        Self.liveAgentSessionIDs.withLock { _ = $0.remove(id) }
+        SpecialistAgentRuntimeRegistry.unregisterAgentSession(id)
+        anyStreaming = managedSessions.contains { $0.isStreaming }
+    }
+
+    /// Reconciles `agentSessions` with the current list of persisted `SpecialistAgent` records.
+    func syncAgentSessions(with agents: [SpecialistAgent], makeSession: ((UUID) -> ChatSession)? = nil) {
+        let activeIDs = Set(agents.map(\.id))
+        for existingID in Array(agentSessions.keys) where !activeIDs.contains(existingID) {
+            removeAgentSession(id: existingID)
+        }
+        for agent in agents {
+            _ = ensureAgentSession(for: agent, makeSession: makeSession)
+        }
+    }
+
+    /// Keeps open coding project workdirs mirrored into `SpecialistAgentRuntimeRegistry` for the firewall.
+    func syncProjectWorkdirsToRegistry() {
+        let home = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        let paths = sessions.compactMap { session -> String? in
+            guard !session.isPrivate, !session.isLocalPrivate, !session.isMuseTab else { return nil }
+            let path = URL(fileURLWithPath: session.workdir).standardizedFileURL.path
+            guard !path.isEmpty, path != "/", path != home else { return nil }
+            return path
+        }
+        SpecialistAgentRuntimeRegistry.setProjectWorkdirs(paths)
     }
 
     /// Starts tracking a hidden background run so pushes, input replies and Stop reach it.
@@ -92,6 +160,13 @@ final class SessionManager: ObservableObject {
         self.familiarSession = familiarSession ?? ChatSession(id: ChatSession.familiarID)
         self.homeBackgroundSession = homeBackgroundSession
             ?? ChatSession(id: ChatSession.cantripHomeBackgroundID)
+        // Register persisted specialist agent IDs BEFORE scanning chatsDir so agent transcripts
+        // are never restored into `sessions`.
+        let persistedAgents = SpecialistAgentStore.shared.agents
+        Self.liveAgentSessionIDs.withLock { set in
+            for agent in persistedAgents { set.insert(agent.id) }
+        }
+        SpecialistAgentStore.shared.refreshRuntimeRegistry()
         let files = ((try? FileManager.default.contentsOfDirectory(
             at: Self.chatsDir, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
             .filter { $0.pathExtension == "json" }
@@ -139,6 +214,11 @@ final class SessionManager: ObservableObject {
         configure(self.homeSession)
         configure(self.familiarSession)
         configure(self.homeBackgroundSession)
+        syncAgentSessions(with: persistedAgents)
+        syncProjectWorkdirsToRegistry()
+        SpecialistAgentStore.shared.onAgentsChanged = { [weak self] updated in
+            self?.syncAgentSessions(with: updated)
+        }
         self.homeSession.moveAutomatedCantripHomeTurns(to: self.homeBackgroundSession)
         sessions = Self.keepingChildrenWithParents(sessions)
         persistOpenSessions()
@@ -187,7 +267,7 @@ final class SessionManager: ObservableObject {
             : nil
         let parts = [
             watchNote,
-            session.isCantripHome ? nil : childTabs.contextNotes(for: session),
+            (session.isCantripHome || session.isFamiliar || session.isSpecialistAgent) ? nil : childTabs.contextNotes(for: session),
             tabAsks.notes(for: session.id),
             session.isCantripHome ? MuseRequests.shared.notes() : nil,
             TabMentions.notes(for: session, prompt: prompt, manager: self),
@@ -278,7 +358,7 @@ final class SessionManager: ObservableObject {
             if let session { self?.onAnyInputNeeded?(session, input) }
         }
         session.onInputResolved = { [weak self] id in self?.onAnyInputResolved?(id) }
-        wireAutoFork(session)
+        if !Self.isCantripHomeReserved(session) { wireAutoFork(session) }
         // Forward child changes so views observing the manager re-render.
         let subscriptions = [
             session.objectWillChange

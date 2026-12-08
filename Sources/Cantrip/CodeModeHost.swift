@@ -7,9 +7,12 @@ struct CodeModePolicy {
     var label = ""
     var workdir = ""
     var privacy: PrivacyCloudRestriction?
+    var agentPolicy: AgentCompiledPolicy? = nil
+    var consultScope: AgentConsultScope? = nil
 
     func decide(_ request: CantripHomeActionRequest) -> AgentPolicyOutcome {
-        AgentPolicyGate.decide(request, guardrail: guardrail, approval: approval, label: label, workdir: workdir, privacy: privacy)
+        AgentPolicyGate.decide(request, guardrail: guardrail, approval: approval, label: label, workdir: workdir,
+                               privacy: privacy, agentPolicy: agentPolicy, consultScope: consultScope)
     }
 }
 

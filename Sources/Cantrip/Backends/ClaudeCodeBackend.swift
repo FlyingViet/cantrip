@@ -191,13 +191,15 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
 
     private func launchSignature(workdir: String) -> String {
         // Folder rules are part of it, so an edit reaches the tab at its next message (resumed).
+        let skipFolderRules = SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID)
         let rules = FolderInstructions()
         return [workdir, String(settings.allowActions), settings.claudePermissionMode, model, effort, guardrail?.rawValue ?? "",
                 String(checksToolCalls),
                 String(readOnly), homeProtocol ?? "", systemPromptOverride ?? "", disallowedTools.joined(separator: ","),
                 String(strictMCPConfig), excludedMcpServers.sorted().joined(separator: ","),
-                rules.guidance(for: workdir) ?? "", rules.claudeSettings(for: workdir) ?? "",
-                EnvironmentProfiles.resolved(for: workdir)?.fingerprint ?? ""]
+                skipFolderRules ? "" : (rules.guidance(for: workdir) ?? ""),
+                skipFolderRules ? "" : (rules.claudeSettings(for: workdir) ?? ""),
+                skipFolderRules ? "" : (EnvironmentProfiles.resolved(for: workdir)?.fingerprint ?? "")]
             .map { "\($0.utf8.count):\($0)" }.joined()
     }
 
@@ -620,7 +622,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private func decideWithPolicy(id: String, action: CantripHomeActionRequest) {
         let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: homeApproval,
                                              label: guardrailLabel, workdir: processWorkdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self))
+                                             privacy: PrivacyRunRestrictions.restriction(for: self),
+                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
         switch outcome {
         case .deny(let reason, let by):
             currentOnEvent?(.activity(AgentPolicyGate.denialActivity(action, reason: reason, by: by)))
@@ -666,7 +670,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         let request = CantripHomeActionRequest(claudeTool: tool, input: input)
         let outcome = AgentPolicyGate.decide(request, guardrail: guardrail, approval: homeApproval,
                                              label: guardrailLabel, workdir: processWorkdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self))
+                                             privacy: PrivacyRunRestrictions.restriction(for: self),
+                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
         switch outcome {
         case .deny(let reason, let by):
             currentOnEvent?(.activity(AgentPolicyGate.denialActivity(request, reason: reason, by: by)))
@@ -776,9 +782,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             }
             if let homeProtocol { guidance += "\n\n" + homeProtocol }
             // Rules for this folder kept in Cantrip; their CLAUDE.md mirrors (for Claude in a terminal) are skipped.
-            let folderRules = FolderInstructions()
-            if let rules = folderRules.guidance(for: workdir) { guidance += "\n\n" + rules }
-            if let settings = folderRules.claudeSettings(for: workdir) { args += ["--settings", settings] }
+            if !SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID) {
+                let folderRules = FolderInstructions()
+                if let rules = folderRules.guidance(for: workdir) { guidance += "\n\n" + rules }
+                if let settings = folderRules.claudeSettings(for: workdir) { args += ["--settings", settings] }
+            }
             args += ["--append-system-prompt", guidance]
         }
         // MCP servers from enabled+approved plugins (see Plugins.swift), and Cantrip's shared list
@@ -1191,6 +1199,8 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
 extension ClaudeCodeBackend: CodeModePolicySource {
     var codeModePolicy: CodeModePolicy {
         CodeModePolicy(guardrail: guardrail, approval: homeApproval, label: guardrailLabel, workdir: processWorkdir,
-                       privacy: PrivacyRunRestrictions.restriction(for: self))
+                       privacy: PrivacyRunRestrictions.restriction(for: self),
+                       agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                       consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
     }
 }

@@ -23,7 +23,20 @@ struct FamiliarApp: App {
 
     var body: some Scene {
         WindowGroup {
-            FamiliarRootView(env: env, remote: remoteModel, store: store)
+            #if DEBUG
+            if let agentsMode = CantripAgentsFixtureMode.current {
+                CantripAgentsFixtureScreen(mode: agentsMode, remote: remoteModel)
+            } else {
+                mainScene
+            }
+            #else
+            mainScene
+            #endif
+        }
+    }
+
+    private var mainScene: some View {
+        FamiliarRootView(env: env, remote: remoteModel, store: store)
                 .preferredColorScheme(.dark)
                 .onAppear {
                     if scenePhase == .active {
@@ -105,7 +118,6 @@ struct FamiliarApp: App {
                 .onOpenURL { url in
                     handleOpenURL(url)
                 }
-        }
     }
 
     private func openNotification() {

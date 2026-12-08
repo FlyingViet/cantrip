@@ -278,9 +278,11 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             toolSearchDisabled: toolSearchDisabled,
             homeProtocol: homeProtocol,
             systemPromptOverride: systemPromptOverride,
-            folderRules: systemPromptOverride == nil ? FolderInstructions().guidance(for: workdir, readsClaudeMdHere: true) : nil,
-            environmentFingerprint: EnvironmentProfiles.resolved(for: workdir)?.fingerprint,
-            compactionThreshold: (tabID == ChatSession.cantripHomeID || tabID == ChatSession.familiarID) ? Self.homeCompactionThreshold : nil
+            folderRules: (systemPromptOverride == nil && !SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID))
+                ? FolderInstructions().guidance(for: workdir, readsClaudeMdHere: true) : nil,
+            environmentFingerprint: SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID)
+                ? nil : EnvironmentProfiles.resolved(for: workdir)?.fingerprint,
+            compactionThreshold: (tabID == ChatSession.cantripHomeID || tabID == ChatSession.familiarID || SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID)) ? Self.homeCompactionThreshold : nil
         )
     }
 
@@ -731,7 +733,9 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         let approval: CantripHomeApproval = configuration?.autoApprove == true ? .automatic : .ask
         let outcome = AgentPolicyGate.decide(request, guardrail: guardrail, approval: approval,
                                              label: guardrailLabel, workdir: configuration?.workdir ?? "",
-                                             privacy: PrivacyRunRestrictions.restriction(for: self))
+                                             privacy: PrivacyRunRestrictions.restriction(for: self),
+                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
         let title: String, detailText: String, scope: String, source: String, what: String
         switch outcome {
         case .deny(let reason, let by):
@@ -1161,6 +1165,8 @@ extension CopilotBackend: CodeModePolicySource {
     var codeModePolicy: CodeModePolicy {
         CodeModePolicy(guardrail: guardrail, approval: configuration?.autoApprove == true ? .automatic : .ask,
                        label: guardrailLabel, workdir: configuration?.workdir ?? "",
-                       privacy: PrivacyRunRestrictions.restriction(for: self))
+                       privacy: PrivacyRunRestrictions.restriction(for: self),
+                       agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                       consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
     }
 }

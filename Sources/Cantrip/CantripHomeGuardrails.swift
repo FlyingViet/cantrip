@@ -7,6 +7,9 @@ enum CantripHomeGuardrail: String {
     /// A `tab ask` question's temporary child: it may look (read files, run read-only commands)
     /// and nothing else, and never waits for the user (`TabAskPolicy`).
     case answerOnly
+    /// An agent-to-agent consult temporary child: read-only MCP tools in target scope + Space/Task
+    /// context only; no shell, writes, approvals, or chained consults (max hop depth 1).
+    case agentConsult
     /// Local Full-Duplex Voice front-end: fast read-only & safe everyday tools only; never runs
     /// arbitrary shell/write/spend tools or waits on interactive approvals, handing off gated actions.
     case voiceFrontEnd

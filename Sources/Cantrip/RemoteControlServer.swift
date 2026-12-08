@@ -211,19 +211,16 @@ final class RemoteControlServer {
     func notifyCompletion(for session: ChatSession) {
         guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate, !session.isStreaming, session.queued.isEmpty,
               !(session.isCantripHomeBackground && !AppSettings.shared.cantripHomeBackgroundNotifications),
-              var completion = session.remoteCompletion else { return }
-        if session.isFamiliar {
-            completion.topic = RemotePushTopic.familiar
-        } else if completion.topic == nil {
-            completion.topic = RemotePushTopic.cantripAgent
-        }
-        let seen = session.isFamiliar ? false : (isOnScreen?(session.id) ?? false)
+              let baseCompletion = session.remoteCompletion else { return }
+        let topics = session.pushTopics
+        let isPersonalOnly = session.isFamiliar || topics == [RemotePushTopic.familiar]
+        let seen = isPersonalOnly ? false : (isOnScreen?(session.id) ?? false)
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()
         Task {
             await activation?.value
-            await notifications.enqueue(completion, seen: seen)
+            await notifications.enqueue(baseCompletion, topics: topics, seen: seen)
         }
     }
 
@@ -248,7 +245,7 @@ final class RemoteControlServer {
     @MainActor
     func notifyInput(for session: ChatSession, request: InputRequestSnapshot) {
         guard !token.isEmpty, !session.isPrivate, !session.isLocalPrivate else { return }
-        let topic = session.isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
+        let topics = session.pushTopics
         notificationLifecycleLock.lock()
         let activation = notificationLifecycleTask
         notificationLifecycleLock.unlock()
@@ -258,7 +255,7 @@ final class RemoteControlServer {
             await notifications.enqueueInput(id: request.id, sessionID: session.id,
                                             expiresAt: Date(timeIntervalSince1970: request.expiresAt),
                                             homeRun: session.isCantripHomeRun,
-                                            topic: topic)
+                                            topics: topics)
             if !session.pendingInputs.contains(where: { $0.id == request.id }) {
                 await notifications.resolveInput(request.id)
             }

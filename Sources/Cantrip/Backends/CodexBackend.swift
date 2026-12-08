@@ -138,7 +138,8 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             parts.append(HomeUpcoming.agentGuidance(command: TabInsight.command))
         }
         if let homeProtocol { parts.append(homeProtocol) }
-        if let rules = FolderInstructions().guidance(for: workdir) { parts.append(rules) }
+        if !SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID),
+           let rules = FolderInstructions().guidance(for: workdir) { parts.append(rules) }
         return parts.joined(separator: "\n\n")
     }
 
@@ -680,7 +681,9 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             let approval = CantripHomeApproval.chosen(for: .codex, settings: settings)
             let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: approval,
                                                  label: guardrailLabel, workdir: lock.withLock { workdir },
-                                                 privacy: PrivacyRunRestrictions.restriction(for: self))
+                                                 privacy: PrivacyRunRestrictions.restriction(for: self),
+                                                 agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                                 consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
             switch outcome {
             case .deny(let reason, let by):
                 Log.write("codex: \(by) blocked \(action.kind.rawValue): \(reason)")
@@ -771,6 +774,8 @@ extension CodexBackend: CantripHomeProtocolCarrier {}
 extension CodexBackend: CodeModePolicySource {
     var codeModePolicy: CodeModePolicy {
         CodeModePolicy(guardrail: guardrail, approval: .chosen(for: .codex, settings: settings), label: guardrailLabel,
-                       workdir: lock.withLock { workdir }, privacy: PrivacyRunRestrictions.restriction(for: self))
+                       workdir: lock.withLock { workdir }, privacy: PrivacyRunRestrictions.restriction(for: self),
+                       agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                       consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
     }
 }
