@@ -24,9 +24,8 @@ env:
   CONFIGURATION: Release
   TEAM_ID: "9M3XNFG4J7"
   # CFBundleVersion = base + run number → strictly increasing (all ASC needs). Builds 100001-100187
-  # came from FlyingViet/CantripIOS, whose run numbers this repo's don't continue: the base starts
-  # above its last build.
-  BUILD_NUMBER_BASE: "100200"
+  # came from FlyingViet/CantripIOS, and manual uploads reached 100281, so keep base safely ahead.
+  BUILD_NUMBER_BASE: "100220"
   # SwiftPM uses bare repositories for its cache. Keep this scoped to CI
   # instead of relaxing the runner's global Git security setting.
   GIT_CONFIG_COUNT: "1"
