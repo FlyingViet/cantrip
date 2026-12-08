@@ -1387,9 +1387,15 @@ enum ChildTabMerge {
             record.state = .noChanges
             return record
         }
-        if let worktree = record.worktree,
-           let failure = unsaved(record, ChildTabGit.commitLeftovers(worktree: worktree, title: record.title)) {
-            return failure
+        if let worktree = record.worktree {
+            if ChildTabGit.indexLocked(worktree) {
+                record.state = .finished
+                if record.note == nil { record.note = "Waiting: a git command is running in the child tab's checkout. \(retryNote)" }
+                return record
+            }
+            if let failure = unsaved(record, ChildTabGit.commitLeftovers(worktree: worktree, title: record.title)) {
+                return failure
+            }
         }
         guard ChildTabGit.branchExists(repo, branch) else {
             record.state = .unmerged
@@ -1501,9 +1507,13 @@ enum ChildTabMerge {
         }
         // The steps `perform` takes first (leftovers, a gone or empty branch, the parent's branch)
         // don't touch the parent's checkout.
-        if let worktree = record.worktree,
-           let failure = unsaved(record, ChildTabGit.commitLeftovers(worktree: worktree, title: record.title)) {
-            return failure
+        if let worktree = record.worktree {
+            if ChildTabGit.indexLocked(worktree) {
+                return hold("a git command is running in the child tab's checkout. \(busyRetryNote)")
+            }
+            if let failure = unsaved(record, ChildTabGit.commitLeftovers(worktree: worktree, title: record.title)) {
+                return failure
+            }
         }
         guard ChildTabGit.branchExists(repo, branch), ChildTabGit.commitsAhead(repo: repo, base: base, branch: branch) > 0,
               !ChildTabGit.isMerged(repo: repo, branch: branch),

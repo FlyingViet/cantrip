@@ -357,7 +357,7 @@ enum TabMentions {
         for mention in mentions.prefix(limit) {
             let label = TabInsight.oneLine(mention.label, 80)
             if mention.id == session.id {
-                lines.append("- @\(label) · \(mention.id.uuidString): this conversation itself")
+                lines.append("- @\(label) · \(mention.id.uuidString): \(session.isSpecialistAgent ? "this agent conversation itself" : "this tab itself")")
                 continue
             }
             // Specialist Agent mention resolution (respecting collaborator allowlist).

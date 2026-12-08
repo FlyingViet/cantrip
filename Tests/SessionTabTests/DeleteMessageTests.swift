@@ -175,7 +175,7 @@ extension SessionTabTests {
 
         let (pageData, _) = try await URLSession.shared.data(from: URL(string: "http://127.0.0.1:\(port)/")!)
         let page = String(decoding: pageData, as: UTF8.self)
-        precondition(page.contains("function appendDeleteMessage") && page.contains("/delete-message")
+        precondition(page.contains("function appendMessageTools") && page.contains("/delete-message")
                      && page.contains("Delete this message?") && page.contains("deletedMessageIDs"),
                      "The browser and Mac Remote offer Delete and drop deleted messages from cached pages")
     }

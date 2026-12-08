@@ -44,12 +44,18 @@ final class CodexAppServer: @unchecked Sendable {
     func start() throws {
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard let self, !data.isEmpty else { return }
+            guard let self, !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             self.receive(data)
         }
         errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData
-            guard let self, !data.isEmpty else { return }
+            guard let self, !data.isEmpty else {
+                handle.readabilityHandler = nil
+                return
+            }
             self.lock.withLock {
                 self.errorTail.append(data)
                 if self.errorTail.count > 8_000 { self.errorTail = self.errorTail.suffix(4_000) }
@@ -74,6 +80,8 @@ final class CodexAppServer: @unchecked Sendable {
     }
 
     func terminate() {
+        output.fileHandleForReading.readabilityHandler = nil
+        errors.fileHandleForReading.readabilityHandler = nil
         let process = process
         guard process.isRunning else { return }
         try? input.fileHandleForWriting.close()

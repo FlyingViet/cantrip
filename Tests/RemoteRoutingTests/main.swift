@@ -552,9 +552,12 @@ private func runTests() async throws {
         let token="test",selected="a",pending=[],rendered=[],connections=[],timer=null,renderedSession="a";
         // The rest of the page's globals the sliced code touches (sidebar layout off, no navigation).
         let sidebarLayout=false,uiNavigating=false,uiActiveWrites=0,uiMutationWarning=null,tabLink=null;
+        let personalConnectionEpoch=0,tokenHandoff=false;
         const history={replaceState(){}},location={pathname:"/",search:""};
         function setText(node,text){node.textContent=text}
         function observeUIRevision(){}
+        function observePersonalMascot(){}
+        function renderHomeStartFresh(){}
         function scheduleUIReload(){}
         const elements=new Map(),document={hidden:true,addEventListener(){},querySelector(){return null},documentElement:{dataset:{}}};
         const $=id=>{if(!elements.has(id))elements.set(id,{textContent:"",value:"",dataset:{},children:[],append(){},setAttribute(){},
@@ -629,6 +632,8 @@ private func runTests() async throws {
         let apiEnd = source.range(of: "    function pair(", range: apiStart.upperBound..<source.endIndex)!
         context.evaluateScript("""
         let deadlines=[],cleared=[],aborted=false,fetches=[];
+        const revalidatedReads=new Map();
+        function keepRead(){}
         class AbortController {
           constructor(){this.signal={}}
           abort(){aborted=true;this.signal.onabort?.()}
@@ -647,11 +652,11 @@ private func runTests() async throws {
                "web read timeout aborts the fetch and cleans up its timer")
         context.evaluateScript(#"api("/api/v1/sessions",{method:"POST"}).catch(()=>{})"#)
         expect(context.evaluateScript("deadlines.length")!.toInt32() == 1, "web mutations retain their longer response lifetime")
-        context.evaluateScript(#"fetches.at(-1).resolve({ok:true,json:async()=>({})})"#)
+        context.evaluateScript(#"fetches.at(-1).resolve({ok:true,status:200,text:async()=>"{}",json:async()=>({})})"#)
         context.evaluateScript(#"api("/api/v1/sessions/tab?before=message").catch(()=>{})"#)
         expect(context.evaluateScript("deadlines.at(-1).ms")!.toInt32() == 20000,
                "web recent and older pages allow complete messages to finish downloading")
-        context.evaluateScript(#"fetches.at(-1).resolve({ok:true,json:async()=>({})})"#)
+        context.evaluateScript(#"fetches.at(-1).resolve({ok:true,status:200,text:async()=>"{}",json:async()=>({})})"#)
     }
 }
 
@@ -664,6 +669,8 @@ private func negotiatedSuite(at endpoint: NWEndpoint, suites: [UInt16], token: S
                                             identity as dispatch_data_t)
     sec_protocol_options_set_min_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
     sec_protocol_options_set_max_tls_protocol_version(tls.securityProtocolOptions, .TLSv12)
+    sec_protocol_options_set_tls_resumption_enabled(tls.securityProtocolOptions, false)
+    sec_protocol_options_set_tls_tickets_enabled(tls.securityProtocolOptions, false)
     for suite in suites {
         sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions, tls_ciphersuite_t(rawValue: suite)!)
     }

@@ -51,7 +51,7 @@ jobs:
   host-swift:
     name: macOS Host Verification
     runs-on: macos-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
       - name: Swift toolchain version
@@ -63,5 +63,14 @@ jobs:
           make test-iso-date test-cantrip-paths test-process-runner test-context \
                test-copilot-parser test-agent-policy test-message-routing \
                test-rich-cards test-mcp-on-demand test-web-slash
+
+  host-child-merge:
+    name: macOS Child-Tab Merge Verification
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+      - name: Swift toolchain version
+        run: swift --version
       - name: Run child-tab busy-merge & pre-merge check gate tests
         run: CANTRIP_TAB_TEST_ONLY=child-busy-merge make test-session-tabs

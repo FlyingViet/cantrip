@@ -572,7 +572,7 @@ final class RecordCards {
             card.refresh = refresh
             return card
         }
-        guard var weather = await WeatherCardResolver.resolve(proposal, context: context) else { return nil }
+        guard var weather = await WeatherCardResolver.resolve(proposal, context: context, now: now) else { return nil }
         let days = weather.days.filter { $0.date >= start && $0.date <= end }
         if weather.isAvailable, !days.isEmpty { weather.days = days }
         let isOn = start <= today

@@ -108,6 +108,11 @@ struct SessionTabTests {
         precondition(SessionManager.chatsDir.path.hasPrefix(home + "/"))
         // Queue planning and routing never reach the real Copilot CLI here.
         AppSettings.shared.copilotPath = "/usr/bin/false"
+        // Keep Proactive Scout from spawning uninvited background runs during daytime tests.
+        _ = try? HomeSuggestions.shared.updateConfig(.init(
+            enabled: false, intervalMinutes: nil, quietHoursStart: nil, quietHoursEnd: nil,
+            dailyPushLimit: nil, focusGoals: nil, model: nil, clearModel: nil
+        ))
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "copilot-sdk" {
             try await testCopilotSteering()
             try await testCopilotModels()
@@ -773,9 +778,9 @@ struct SessionTabTests {
 
     @MainActor
     static func testWebTabControls() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
-        let start = source.range(of: "    let editingTab")!
-        let end = source.range(of: "    let privateEditorState", range: start.upperBound..<source.endIndex)!
+        let source = RemoteControlServer.webAppTemplate
+        let start = source.range(of: "let editingTab")!
+        let end = source.range(of: "let privateEditorState", range: start.upperBound..<source.endIndex)!
         let context = JSContext()!
         context.exceptionHandler = { _, error in
             fatalError("Tab JavaScript failed: \(error?.toString() ?? "")")

@@ -188,6 +188,10 @@ extension SessionTabTests {
         defer {
             (store.tasks, store.spaces, store.onHighUrgencyPush) = saved
             store.reset()
+            _ = try? store.updateConfig(.init(
+                enabled: false, intervalMinutes: nil, quietHoursStart: nil, quietHoursEnd: nil,
+                dailyPushLimit: nil, focusGoals: nil, model: nil, clearModel: nil
+            ))
         }
         let tasks = viewTestTasks()
         store.reset(loading: true)

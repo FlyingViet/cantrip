@@ -598,6 +598,8 @@ enum MachineJobs {
 
         /// The jobs from the latest look; starts another look when that one is older than `maxAge`.
         func current(queued: Set<Int32> = [], maxAge: TimeInterval = 8) -> [Job] {
+            // Isolated session-tab tests must not observe unrelated builds/tests running on the developer's Mac.
+            if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_HOME"] != nil { return [] }
             lock.lock()
             let jobs = latest
             let stale = Date().timeIntervalSince1970 - lookedAt >= maxAge && !looking

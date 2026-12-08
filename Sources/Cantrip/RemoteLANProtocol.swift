@@ -43,6 +43,8 @@ enum RemoteLANProtocol {
             tls.securityProtocolOptions,
             .TLSv12
         )
+        sec_protocol_options_set_tls_resumption_enabled(tls.securityProtocolOptions, false)
+        sec_protocol_options_set_tls_tickets_enabled(tls.securityProtocolOptions, false)
         for suite in cipherSuites {
             sec_protocol_options_append_tls_ciphersuite(tls.securityProtocolOptions, suite)
         }

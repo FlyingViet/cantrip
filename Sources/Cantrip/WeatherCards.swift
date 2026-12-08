@@ -471,9 +471,9 @@ actor WeatherCardResolver {
     }
 
     /// A reply's card, or nil when it had no weather block.
-    static func resolve(_ proposal: WeatherBlockProposal?, context: Context?) async -> WeatherCard? {
+    static func resolve(_ proposal: WeatherBlockProposal?, context: Context?, now: Date = Date()) async -> WeatherCard? {
         guard let proposal, let context else { return nil }
-        return await shared.resolve(proposal, context: context)
+        return await shared.resolve(proposal, context: context, now: now)
     }
 
     func resolve(_ proposal: WeatherBlockProposal, context: Context, now: Date = Date()) async -> WeatherCard {

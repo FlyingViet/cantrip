@@ -131,7 +131,7 @@ extension SessionTabTests {
         revision = reread.1["revision"] as! String
 
         // A paired device's port change is undone unless kept.
-        SettingsManifest.revertSeconds = 1
+        SettingsManifest.revertSeconds = 2
         let samePort = try await call("POST", ["revision": revision, "changes": ["remoteLANPort": settings.remoteControlPort]])
         precondition(samePort.0 == 422 && (samePort.1["fields"] as? [String: String])?["remoteLANPort"] != nil)
         let held = try await call("POST", ["revision": revision, "changes": ["remoteLANPort": 47_111]])
@@ -139,12 +139,11 @@ extension SessionTabTests {
         precondition(held.0 == 200 && settings.remoteLANPort == 47_111 && pending?["keys"] as? [String] == ["remoteLANPort"], "\(held)")
         let second = try await call("POST", ["revision": held.1["revision"] as! String, "changes": ["remoteLANPort": 47_112]])
         precondition(second.0 == 409, "One connection change at a time")
-        try await Task.sleep(for: .milliseconds(1_600))
-        precondition(settings.remoteLANPort == 0 && SettingsManifest.pending == nil, "Not kept: undone")
+        try await waitForJournalTest { settings.remoteLANPort == 0 && SettingsManifest.pending == nil }
         let again = try await call("POST", ["revision": SettingsManifest.revision(), "changes": ["remoteLANPort": 47_113]])
         let id = (again.1["pending"] as? [String: Any])?["id"] as? String ?? ""
         let kept = try await call("POST", ["keep": id])
-        try await Task.sleep(for: .milliseconds(1_300))
+        try await Task.sleep(for: .milliseconds(2_200))
         precondition(kept.0 == 200 && kept.1["pending"] == nil && settings.remoteLANPort == 47_113, "Kept: stays")
         let late = try await call("POST", ["keep": id])
         precondition(late.0 == 409)
@@ -155,12 +154,8 @@ extension SessionTabTests {
         let rotated = try await call("POST", ["action": "rotatePairingToken"])
         let newToken = (rotated.1["result"] as? [String: Any])?["pairingToken"] as? String ?? ""
         precondition(rotated.0 == 200 && newToken.count == 43 && rotated.1["pending"] != nil, "\(rotated)")
-        try await Task.sleep(for: .milliseconds(700))
-        let applied = try RemoteTokenFile.load()
-        precondition(applied == newToken)
-        try await Task.sleep(for: .milliseconds(1_000))
-        let restored = try RemoteTokenFile.load()
-        precondition(restored == "settings-test-token", "Not kept: the old token is back")
+        try await waitForJournalTest { (try? RemoteTokenFile.load()) == newToken }
+        try await waitForJournalTest { (try? RemoteTokenFile.load()) == "settings-test-token" }
         let rotatedLocally = try await call("POST", ["action": "rotatePairingToken"], local: true)
         let replaced = try RemoteTokenFile.load()
         precondition(rotatedLocally.0 == 200 && (rotatedLocally.1["result"] as? [String: Any])?["pairingToken"] == nil

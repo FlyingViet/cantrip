@@ -457,7 +457,7 @@ extension SessionTabTests {
 
     @MainActor
     private static func testStartFreshWeb() throws {
-        let source = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
+        let source = RemoteControlServer.webAppTemplate
         func slice(from start: String, to end: String) -> Substring {
             let from = source.range(of: start)!
             let to = source.range(of: end, range: from.upperBound..<source.endIndex)!
@@ -475,9 +475,9 @@ extension SessionTabTests {
         function refresh(){refreshed++;return Promise.resolve()}
         function editModelSettings(item){opened=item}
         function updateTabMoveControls(){}
-        \(slice(from: "    function freshStartDivider", to: "    function handoffResultCard"))
-        \(slice(from: "    function editTab(item)", to: "    function updateTabMoveControls"))
-        \(slice(from: "    $(\"tabStartFresh\").onclick", to: "    $(\"tabMacAccess\").onclick"))
+        \(slice(from: "function freshStartDivider", to: "function handoffResultCard"))
+        \(slice(from: "function editTab(item)", to: "function updateTabMoveControls"))
+        \(slice(from: "$(\"tabStartFresh\").onclick", to: "$(\"tabMacAccess\").onclick"))
         const divider=freshStartDivider({id:"m1",role:"freshStart",text:"Started fresh"});
         const row=node();appendErrorRecovery(row,{id:"tab-a",isLocalPrivate:false,isStreaming:false,queuedCount:0});
         const busyRow=node();appendErrorRecovery(busyRow,{id:"tab-a",isStreaming:true,queuedCount:0});

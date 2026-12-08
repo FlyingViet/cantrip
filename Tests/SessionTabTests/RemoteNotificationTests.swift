@@ -489,6 +489,10 @@ extension SessionTabTests {
         defer {
             (suggestionStore.tasks, suggestionStore.spaces) = savedSuggestions
             suggestionStore.reset()
+            _ = try? suggestionStore.updateConfig(.init(
+                enabled: false, intervalMinutes: nil, quietHoursStart: nil, quietHoursEnd: nil,
+                dailyPushLimit: nil, focusGoals: nil, model: nil, clearModel: nil
+            ))
         }
         var cal = Calendar(identifier: .gregorian)
         cal.timeZone = TimeZone(secondsFromGMT: 0)!

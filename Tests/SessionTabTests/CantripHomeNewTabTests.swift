@@ -101,7 +101,7 @@ extension SessionTabTests {
                      noSection)
         precondition(noFolder.contains("must be an existing folder") && relative.contains("must be an existing folder"),
                      "\(noFolder) / \(relative)")
-        precondition(both.contains("not both") && neither.contains("Name the tab"), "\(both) / \(neither)")
+        precondition(both.contains("not both") && neither.contains("Name the target"), "\(both) / \(neither)")
 
         // Background runs hand off to open tabs only.
         let runFixture = CantripHomeBackendFixture()

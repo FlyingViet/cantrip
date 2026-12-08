@@ -2,13 +2,13 @@ import Foundation
 
 extension SessionTabTests {
     @MainActor
-    static func waitForJournalTest(line: UInt = #line, timeout: TimeInterval = 5,
+    static func waitForJournalTest(file: StaticString = #fileID, line: UInt = #line, timeout: TimeInterval = 12,
                                    _ condition: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(timeout)
         while !condition(), Date() < deadline {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
-        precondition(condition(), "Timed out waiting for journal lifecycle at line \(line)")
+        precondition(condition(), "Timed out waiting for journal lifecycle at \(file):\(line)")
     }
 
     @MainActor

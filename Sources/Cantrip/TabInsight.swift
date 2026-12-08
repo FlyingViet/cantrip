@@ -478,7 +478,10 @@ final class TabAskCoordinator {
                 throw TabInsight.Failure("Cantrip Home background runs don't ask tabs. Read one with `tab read`, or hand a fix off with a cantrip-delegate block.")
             }
             if TabAskChild.running.contains(askerID) {
-                throw TabInsight.Failure("Agent consults are limited to hop depth \(AgentConsultPolicy.maxHopDepth): a temporary consult copy cannot ask another agent or tab.")
+                if SpecialistAgentRuntimeRegistry.consultScope(forChildID: askerID) != nil {
+                    throw TabInsight.Failure("Agent consults are limited to hop depth \(AgentConsultPolicy.maxHopDepth): a temporary consult copy can't ask another agent or tab.")
+                }
+                throw TabInsight.Failure("A temporary copy can't ask another tab.")
             }
         }
         let target = try TabInsight.resolve(reference, in: manager)

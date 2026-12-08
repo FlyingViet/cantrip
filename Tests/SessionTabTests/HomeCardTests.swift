@@ -262,6 +262,10 @@ extension SessionTabTests {
         for task in store.tasks where task.isScheduled && task.enabled {
             _ = try store.update(id: task.id, update: .init(title: nil, prompt: nil, enabled: false))
         }
+        _ = try? HomeSuggestions.shared.updateConfig(.init(
+            enabled: false, intervalMinutes: nil, quietHoursStart: nil, quietHoursEnd: nil,
+            dailyPushLimit: nil, focusGoals: nil, model: nil, clearModel: nil
+        ))
         let fixture = try forecastFixture
         let slow = SlowSwitch()
         try await Task.sleep(for: .milliseconds(200))
