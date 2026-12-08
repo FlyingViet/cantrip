@@ -297,7 +297,7 @@ final class ChatViewModel: ObservableObject {
     }
 
     func remoteMessage(for turnID: UUID) -> CantripRemoteMessage? {
-        remote.selectedSession?.transcript.first { remoteMessageIDs[$0.id] == turnID }
+        remote.selectedSession?.transcript.last { remoteMessageIDs[$0.id] == turnID }
             .map { CantripHandoffCards.visible($0, reported: reportedHandoffIDs) }
     }
 

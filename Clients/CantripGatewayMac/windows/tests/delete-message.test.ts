@@ -151,6 +151,16 @@ describe("deleted message IDs", () => {
     expect(ids()).toEqual([P1, A1, P3, A3, P4, A4]);
   });
 
+  it("deduplicate a moved child-tab card when it moves into the newer page with the same ID", () => {
+    const CARD = id(99);
+    const staleCard = message(CARD, "assistant", "Waiting: pre-merge check failed");
+    const mergedCard = message(CARD, "assistant", "Merged into main");
+    remote.apply(detail({ messages: [ALL[0], staleCard, ALL[2], ALL[3]], historyRevision: "r1" }), { keepOlder: true });
+    remote.apply(detail({ messages: [ALL[2], ALL[3], mergedCard], historyRevision: "r2", hasOlderMessages: true }), { keepOlder: true });
+    expect(ids()).toEqual([P1, P2, A2, CARD]);
+    expect(remote.details.value.get(TAB)?.messages.find((m) => m.id === CARD)?.text).toBe("Merged into main");
+  });
+
   it("drop from another tab's cached transcript when the tab list lists them (deleted on another device)", async () => {
     remote.apply(detail({ id: OTHER_TAB, messages: ALL.slice(0, 4), historyStartID: P1 }));
     fetchMock.mockImplementation((url: string) => answer(200, url.startsWith("/api/v1/sessions?")

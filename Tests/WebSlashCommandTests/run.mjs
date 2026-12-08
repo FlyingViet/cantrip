@@ -422,5 +422,35 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(calls.at(-1).body, { revision: "r1", backend: null }, "back to the Mac's backend without per-tab models saves only the backend");
 }
 
+// Paged history cacheSession: moving a child-tab card to the end with the same ID must drop the stale earlier copy.
+{
+    const historyCache = new Map(), expandedHistory = new Set(), historyPaused = new Set();
+    const context = vm.createContext({
+        historyCache, expandedHistory, historyPaused,
+        initialHistoryGroups: 10, sidebarLayout: false,
+        historySuffix: messages => messages,
+    });
+    vm.runInContext(templateSlice("    function cacheSession(", "    function scheduleRefresh("), context);
+    context.cacheSession({
+        id: "tab-1", historyStartID: "u1", supportsPagedHistory: true, hasOlderMessages: false,
+        messages: [
+            { id: "u1", role: "user", text: "First" },
+            { id: "card-1", role: "assistant", text: "Waiting", childResult: { state: "finished" } },
+            { id: "u2", role: "user", text: "Second" },
+            { id: "a2", role: "assistant", text: "Done" },
+        ],
+    });
+    const merged = context.cacheSession({
+        id: "tab-1", historyStartID: "u1", supportsPagedHistory: true, hasOlderMessages: true,
+        messages: [
+            { id: "u2", role: "user", text: "Second" },
+            { id: "a2", role: "assistant", text: "Done" },
+            { id: "card-1", role: "assistant", text: "Merged", childResult: { state: "merged" } },
+        ],
+    });
+    same(merged.messages.map(m => m.id), ["u1", "u2", "a2", "card-1"], "moved child card ID is deduplicated from cached prefix");
+    same(merged.messages.at(-1).childResult.state, "merged", "moved child card keeps the newest merged state");
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);

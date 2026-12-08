@@ -279,7 +279,14 @@ export function apply(received: Detail, options: { keepOlder?: boolean } = {}): 
   let next: Detail = session;
   if (cached && session.historyStartID && cached.historyStartID === session.historyStartID) {
     const overlap = cached.messages.findIndex((message) => message.id === session.messages[0]?.id);
-    if (overlap > 0) next = { ...session, messages: [...cached.messages.slice(0, overlap), ...session.messages], hasOlderMessages: cached.hasOlderMessages };
+    if (overlap > 0) {
+      const incoming = new Set(session.messages.map((message) => message.id));
+      next = {
+        ...session,
+        messages: [...cached.messages.slice(0, overlap).filter((message) => !incoming.has(message.id)), ...session.messages],
+        hasOlderMessages: cached.hasOlderMessages,
+      };
+    }
   } else if (cached && cached.historyStartID !== session.historyStartID) {
     expanded.delete(session.id);
     setHistory(session.id, null);
@@ -797,8 +804,11 @@ export async function museRequestAction(id: string, action: "send" | "edit" | "c
 }
 
 export async function childAction(parentID: string, childID: string, action: ChildTabAction): Promise<void> {
-  await mutate(() => sessionAction(parentID, `children/${pathComponent(childID)}/${pathComponent(action)}`, {}));
-  await refresh();
+  try {
+    await mutate(() => sessionAction(parentID, `children/${pathComponent(childID)}/${pathComponent(action)}`, {}));
+  } finally {
+    await refresh();
+  }
 }
 
 export function childConversation(parentID: string, childID: string) {

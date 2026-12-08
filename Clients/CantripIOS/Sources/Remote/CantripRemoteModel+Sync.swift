@@ -268,7 +268,9 @@ extension CantripRemoteModel {
            let start = session.historyStartID, start == previous.historyStartID,
            let first = session.transcript.first?.id,
            let overlap = previous.transcript.firstIndex(where: { $0.id == first }) {
-            session.messages = Array(previous.transcript.prefix(overlap)) + session.transcript
+            let incomingIDs = Set(session.transcript.map(\.id))
+            let prefix = previous.transcript.prefix(overlap).filter { !incomingIDs.contains($0.id) }
+            session.messages = prefix + session.transcript
             session.hasOlderMessages = previous.hasOlderMessages
             // New messages in the open tab don't push its oldest ones out of the recent window:
             // the transcript would shrink above a reader who has scrolled up, moving what they read.

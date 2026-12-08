@@ -640,7 +640,8 @@ extension RemoteControlServer {
       if(previous?.historyStartID!==session.historyStartID){expandedHistory.delete(session.id);historyPaused.delete(session.id)}
       if(merge&&session.historyStartID&&previous?.historyStartID===session.historyStartID){
         const overlap=previous.messages.findIndex(m=>m.id===session.messages[0]?.id);
-        if(overlap>=0)session={...session,messages:[...previous.messages.slice(0,overlap),...session.messages],hasOlderMessages:previous.hasOlderMessages}}
+        if(overlap>=0){const incoming=new Set(session.messages.map(m=>m.id));
+          session={...session,messages:[...previous.messages.slice(0,overlap).filter(m=>!incoming.has(m.id)),...session.messages],hasOlderMessages:previous.hasOlderMessages}}}
       // Messages deleted on any device leave older pages loaded earlier too.
       if(session.deletedMessageIDs?.length){const gone=new Set(session.deletedMessageIDs);session={...session,messages:session.messages.filter(m=>!gone.has(m.id))}}
       if(!expandedHistory.has(session.id)&&session.supportsPagedHistory){const bounded=historySuffix(session.messages,initialHistoryGroups);
@@ -2163,7 +2164,7 @@ extension RemoteControlServer {
       if(name==="requeue"&&!confirm(`Run “${child.title}” in this tab instead? The child tab stops${child.branch?` and its work on ${child.branch} is deleted`:""}. The request goes back to the front of this tab's queue.`))return;
       $("actionError").textContent="";if(button)button.disabled=true;
       try{await api(`/api/v1/sessions/${sessionID}/children/${child.id}/${name}`,{method:"POST"});if(name==="open")selectTab(child.id);renderedPayload="";await refresh()}
-      catch(error){$("actionError").textContent=`Couldn't ${childVerbs[name]||"do that"}: ${error.message}`;if(button)button.disabled=false}}
+      catch(error){$("actionError").textContent=`Couldn't ${childVerbs[name]||"do that"}: ${error.message}`;if(button)button.disabled=false;if(error.status===409){renderedPayload="";void refresh()}}}
     function childChip(child){const chip=document.createElement("span"),icon=document.createElement("span");chip.className=`child-chip ${{working:"work",needsInput:"work",conflict:"work",merged:"ok",noChanges:"ok",failed:"bad"}[child.state]||""}`;
       icon.setAttribute("aria-hidden","true");icon.textContent={needsInput:"?",finished:"◷",merged:"✓",noChanges:"✓",conflict:"⚠",unmerged:"–",failed:"!",stopped:"–",discarded:"–",requeued:"↩"}[child.state]||"•";
       if(child.state==="working"||child.state==="merging")icon.className="child-pulse";chip.append(icon,child.statusLine);return chip}

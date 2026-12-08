@@ -913,4 +913,120 @@ final class CantripHistoryTests: XCTestCase {
                        "Mapped turns and changing pagination controls preserve the same reading position")
     }
 #endif
+
+    private func childCardMessage(
+        id: String, childID: String, state: String, statusLine: String, actions: [String]
+    ) -> [String: Any] {
+        [
+            "id": id, "role": "assistant", "text": "Child tab: \(statusLine)",
+            "thinking": "", "activities": [],
+            "childResult": [
+                "id": childID, "parentID": self.id, "title": "Specialist Agents",
+                "prompt": "Build specialist agents", "parentTitle": "Tab",
+                "state": state, "statusLine": statusLine, "summary": "Summary",
+                "replies": [], "files": [], "added": 0, "removed": 0,
+                "conflictFiles": [], "cleanFileCount": 0, "actions": actions,
+                "createdAt": 1, "updatedAt": 2,
+            ] as [String: Any],
+        ]
+    }
+
+    private func rawSession(revision: String, messages: [[String: Any]], older: Bool = true, list: Bool = false) throws -> Data {
+        var session: [String: Any] = [
+            "id": id, "title": "Tab", "workdir": "/tmp", "isStreaming": false,
+            "canResume": false, "councilMode": false, "queuedCount": 0,
+            "supportsAutoDelivery": true, "supportsPagedHistory": true,
+            "historyRevision": revision,
+        ]
+        if !list {
+            session["historyStartID"] = "start"
+            session["hasOlderMessages"] = older
+            session["messages"] = messages
+        }
+        return try JSONSerialization.data(withJSONObject: list ? ["sessions": [session]] : ["session": session])
+    }
+
+    func testMovedChildTabCardDeduplicatesStalePrefixAndUpdatesChatViewModel() async throws {
+        let model = try await model()
+        let childID = "E5B9B718-6459-4085-9344-FED37EA120F0"
+        let cardID = messageID(2)
+        let u1: [String: Any] = ["id": messageID(1), "role": "user", "text": "First", "thinking": "", "activities": []]
+        let u2: [String: Any] = ["id": messageID(3), "role": "user", "text": "Second", "thinking": "", "activities": []]
+        let a2: [String: Any] = ["id": messageID(4), "role": "assistant", "text": "Done", "thinking": "", "activities": []]
+        let staleCard = childCardMessage(
+            id: cardID, childID: childID, state: "finished",
+            statusLine: "Waiting: pre-merge check failed", actions: ["retry", "discard", "open"]
+        )
+        let mergedCard = childCardMessage(
+            id: cardID, childID: childID, state: "merged",
+            statusLine: "Merged into main · 60 files +9897 −272", actions: ["open"]
+        )
+
+        var merged = false
+        HistoryRequestProtocol.handler = { request in
+            let list = request.url!.path == "/api/v1/sessions"
+            let msgs = merged ? [u2, a2, mergedCard] : [u1, staleCard, u2, a2]
+            return (200, try self.rawSession(revision: merged ? "r2" : "r1", messages: msgs, older: true, list: list))
+        }
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+        let env = HermesEnv()
+        env.select(.cantrip)
+        let vm = ChatViewModel(env: env, remote: model, voice: VoiceController())
+        vm.syncRemoteTranscript()
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [messageID(1), cardID, messageID(3), messageID(4)])
+
+        // Child merges and moves to the end with the same message ID; incoming page starts at u2.
+        merged = true
+        await model.refreshNow()
+        vm.syncRemoteTranscript()
+
+        let transcript = try XCTUnwrap(model.selectedSession?.transcript)
+        XCTAssertEqual(transcript.map(\.id), [messageID(1), messageID(3), messageID(4), cardID],
+                       "Moved child card must not leave a stale duplicate copy in the cached prefix")
+        XCTAssertEqual(transcript.filter { $0.id == cardID }.count, 1)
+        XCTAssertEqual(transcript.last?.childResult?.state, .merged)
+        XCTAssertEqual(transcript.last?.childResult?.actions, ["open"])
+
+        let cardTurnID = try XCTUnwrap(vm.turnID(forRemoteMessageID: cardID))
+        let resolved = try XCTUnwrap(vm.remoteMessage(for: cardTurnID))
+        XCTAssertEqual(resolved.childResult?.state, .merged,
+                       "ChatViewModel must resolve the moved card to its latest merged state")
+    }
+
+    func testFailedChildActionReconcilesStaleCardFromMac() async throws {
+        let model = try await model()
+        let childID = "E5B9B718-6459-4085-9344-FED37EA120F0"
+        let cardID = messageID(2)
+        let u1: [String: Any] = ["id": messageID(1), "role": "user", "text": "First", "thinking": "", "activities": []]
+        let staleCard = childCardMessage(
+            id: cardID, childID: childID, state: "finished",
+            statusLine: "Waiting: pre-merge check failed", actions: ["retry", "discard", "open"]
+        )
+        let mergedCard = childCardMessage(
+            id: cardID, childID: childID, state: "merged",
+            statusLine: "Merged into main · 60 files +9897 −272", actions: ["open"]
+        )
+
+        var serverMerged = false
+        HistoryRequestProtocol.handler = { request in
+            if request.httpMethod == "POST", request.url!.path.hasSuffix("/children/\(childID)/retry") {
+                serverMerged = true
+                return (409, Data(#"{"error":"Already merged into main. Refresh and try again."}"#.utf8))
+            }
+            let list = request.url!.path == "/api/v1/sessions"
+            let msgs = serverMerged ? [u1, mergedCard] : [u1, staleCard]
+            return (200, try self.rawSession(revision: serverMerged ? "r2" : "r1", messages: msgs, older: false, list: list))
+        }
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+        XCTAssertEqual(model.selectedSession?.transcript.last?.childResult?.state, .finished)
+
+        let ok = await model.performChildAction("retry", childID: childID, parentID: id)
+        XCTAssertFalse(ok)
+        XCTAssertTrue(model.errorMessage?.contains("Already merged into main. Refresh and try again.") == true,
+                      model.errorMessage ?? "Expected 409 conflict message")
+        XCTAssertEqual(model.selectedSession?.transcript.last?.childResult?.state, .merged,
+                       "A 409 on a stale child action must immediately reconcile the card from the Mac")
+    }
 }

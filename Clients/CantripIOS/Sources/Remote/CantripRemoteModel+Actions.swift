@@ -811,7 +811,20 @@ extension CantripRemoteModel {
         defer { childActionInFlight = nil }
         guard let session = await mutate(sessionID: parentID, { api in
             try await api.childAction(action, childID: childID, parentID: parentID)
-        }) else { return false }
+        }) else {
+            // A 409 or state race means the card is stale; reconcile the parent transcript right away.
+            if let fresh = try? await performHistoryRead({ try await $0.session(id: parentID) }) {
+                if selectedSessionID == parentID {
+                    apply(fresh, mergeHistory: false)
+                } else {
+                    detailCache[parentID] = fresh
+                    if let index = sessions.firstIndex(where: { $0.id == parentID }) {
+                        sessions[index] = fresh
+                    }
+                }
+            }
+            return false
+        }
         if selectedSessionID == parentID {
             apply(session)
         } else if let index = sessions.firstIndex(where: { $0.id == parentID }) {
