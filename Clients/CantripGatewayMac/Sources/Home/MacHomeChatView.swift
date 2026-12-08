@@ -788,7 +788,7 @@ struct MacHomeChatView: View {
             .disabled(vm.sending || importingImages || submittingRemote)
             ChatMicrophoneButton(
                 isListening: voice.isListening,
-                isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+                isEnabled: voice.canAttemptListening && destinationReady && composerAcceptsText && !voice.isFinishing,
                 onStart: {
                     if voice.isSpeaking { vm.interruptAndListen() } else { voice.startListening() }
                 },
@@ -905,7 +905,7 @@ struct MacHomeChatView: View {
             } else if input.isEmpty && !hasImageDraft {
                 ChatMicrophoneButton(
                     isListening: voice.isListening,
-                    isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+                    isEnabled: voice.canAttemptListening && destinationReady && composerAcceptsText && !voice.isFinishing,
                     onStart: {
                         if voice.isSpeaking { vm.interruptAndListen() } else { voice.startListening() }
                     },

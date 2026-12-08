@@ -372,7 +372,6 @@ struct ChatView: View {
             onAppearAction: {
                 remote.defaultDestinationOnServerSwitch = .home
                 homeSnapshotsAllowedFrom = Date().addingTimeInterval(2.5)
-                voice.requestAuth()
                 vm.setAppActive(scenePhase == .active)
                 if router.startVoiceMode { showVoiceMode = true; router.startVoiceMode = false }
             },

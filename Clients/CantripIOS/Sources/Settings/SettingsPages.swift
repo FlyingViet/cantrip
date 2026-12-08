@@ -32,7 +32,7 @@ struct SettingsVoicePage: View {
                 }
             }
             .pickerStyle(.segmented)
-            .onChange(of: sttEngine) { _, _ in voice.requestAuth() }
+            .onChange(of: sttEngine) { _, _ in voice.refreshAuthorizationStatusIfChecked() }
             if sttEngine == SpeechInputEngine.parakeet.rawValue {
                 ParakeetStateRow(state: parakeet.state)
                 switch parakeet.state {

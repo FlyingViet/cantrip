@@ -20,6 +20,7 @@ struct VoiceModeView: View {
             return vm.runStatusText ?? "Thinking — tap to interrupt"
         }
         if voice.isListening { return "Listening" }
+        if let error = voice.recognitionError, !error.isEmpty { return error }
         return "Tap the mic to talk"
     }
 
@@ -169,7 +170,7 @@ struct VoiceModeView: View {
                 .frame(width: 76, height: 76)
                 .background(voice.isListening ? Color.red : Color.white.opacity(0.16), in: Circle())
         }
-        .disabled(!voice.authorized || voice.isPreparingRecognition)
+        .disabled(!voice.canAttemptListening || voice.isPreparingRecognition)
         .accessibilityLabel(voice.isListening ? "Stop listening" : "Talk to your agent")
     }
 }

@@ -13,33 +13,98 @@ final class SpeechRecognizer: ObservableObject {
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
     private var generation = UUID()
+    private var isRequestingAuthorization = false
+    private var hasAttemptedSpeechPrompt = false
+    private var hasAttemptedMicPrompt = false
+
+    private static var isAutomatedLaunch: Bool {
+        let env = ProcessInfo.processInfo.environment
+        if env["XCTestConfigurationFilePath"] != nil
+            || env["XCTestBundlePath"] != nil
+            || env["XCTestSessionIdentifier"] != nil
+            || env["CI"] == "true"
+            || env["GITHUB_ACTIONS"] == "true"
+            || env["CANTRIP_HEADLESS"] == "1"
+            || env["CANTRIP_DISABLE_MIC_PROMPTS"] == "1"
+            || NSClassFromString("XCTestCase") != nil {
+            return true
+        }
+        return ProcessInfo.processInfo.arguments.contains { arg in
+            arg.hasPrefix("-CantripUITest") || arg.hasPrefix("-DirectLocalQA")
+        }
+    }
 
     func start(requireOnDevice: Bool = false) {
         generation = UUID()
         let generation = generation
         errorMessage = nil
         transcript = ""
+        guard !isRequestingAuthorization else { return }
 
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
-            DispatchQueue.main.async {
-                guard self?.generation == generation else { return }
-                guard status == .authorized else {
-                    MacAttention.report(.speechRecognition)
-                    self?.errorMessage = "Speech recognition not authorized (System Settings → Privacy)."
-                    return
-                }
-                AVCaptureDevice.requestAccess(for: .audio) { granted in
-                    DispatchQueue.main.async {
-                        guard self?.generation == generation else { return }
-                        guard granted else {
-                            MacAttention.report(.microphone)
-                            self?.errorMessage = "Microphone access denied (System Settings → Privacy)."
-                            return
-                        }
-                        self?.beginSession(requireOnDevice: requireOnDevice, generation: generation)
+        switch SFSpeechRecognizer.authorizationStatus() {
+        case .authorized:
+            continueAfterSpeechAuthorization(requireOnDevice: requireOnDevice, generation: generation)
+        case .notDetermined:
+            guard !hasAttemptedSpeechPrompt, !Self.isAutomatedLaunch else {
+                MacAttention.report(.speechRecognition)
+                errorMessage = "Speech recognition not authorized (System Settings → Privacy)."
+                return
+            }
+            hasAttemptedSpeechPrompt = true
+            isRequestingAuthorization = true
+            SFSpeechRecognizer.requestAuthorization { [weak self] status in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isRequestingAuthorization = false
+                    guard self.generation == generation else { return }
+                    guard status == .authorized else {
+                        MacAttention.report(.speechRecognition)
+                        self.errorMessage = "Speech recognition not authorized (System Settings → Privacy)."
+                        return
                     }
+                    self.continueAfterSpeechAuthorization(requireOnDevice: requireOnDevice, generation: generation)
                 }
             }
+        case .denied, .restricted:
+            MacAttention.report(.speechRecognition)
+            errorMessage = "Speech recognition not authorized (System Settings → Privacy)."
+        @unknown default:
+            MacAttention.report(.speechRecognition)
+            errorMessage = "Speech recognition not authorized (System Settings → Privacy)."
+        }
+    }
+
+    private func continueAfterSpeechAuthorization(requireOnDevice: Bool, generation: UUID) {
+        switch AVCaptureDevice.authorizationStatus(for: .audio) {
+        case .authorized:
+            beginSession(requireOnDevice: requireOnDevice, generation: generation)
+        case .notDetermined:
+            guard !hasAttemptedMicPrompt, !Self.isAutomatedLaunch else {
+                MacAttention.report(.microphone)
+                errorMessage = "Microphone access denied (System Settings → Privacy)."
+                return
+            }
+            hasAttemptedMicPrompt = true
+            isRequestingAuthorization = true
+            AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    self.isRequestingAuthorization = false
+                    guard self.generation == generation else { return }
+                    guard granted else {
+                        MacAttention.report(.microphone)
+                        self.errorMessage = "Microphone access denied (System Settings → Privacy)."
+                        return
+                    }
+                    self.beginSession(requireOnDevice: requireOnDevice, generation: generation)
+                }
+            }
+        case .denied, .restricted:
+            MacAttention.report(.microphone)
+            errorMessage = "Microphone access denied (System Settings → Privacy)."
+        @unknown default:
+            MacAttention.report(.microphone)
+            errorMessage = "Microphone access denied (System Settings → Privacy)."
         }
     }
 

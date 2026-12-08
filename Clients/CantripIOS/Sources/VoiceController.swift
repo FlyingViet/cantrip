@@ -5,7 +5,143 @@ import Combine
 import FluidAudio
 #if os(iOS)
 import UIKit
+#elseif os(macOS)
+import AppKit
 #endif
+
+/// Authorization status for microphone or speech recognition, read via non-prompting preflight.
+enum VoicePermissionState: Equatable, Sendable {
+    case notDetermined
+    case authorized
+    case denied
+}
+
+/// Process-wide single-flight / single-attempt guard for live OS TCC prompts so concurrent
+/// controllers or repeated failures never emit retry-loop authorization requests.
+private actor LiveVoicePromptGate {
+    static let shared = LiveVoicePromptGate()
+
+    private var micInFlight: Task<Bool, Never>?
+    private var micPromptCompleted = false
+    private var speechInFlight: Task<Bool, Never>?
+    private var speechPromptCompleted = false
+
+    func requestMicrophone(_ prompt: @escaping @Sendable () async -> Bool) async -> Bool {
+        if let micInFlight { return await micInFlight.value }
+        guard !micPromptCompleted else { return false }
+        let task = Task { await prompt() }
+        micInFlight = task
+        let granted = await task.value
+        micInFlight = nil
+        micPromptCompleted = true
+        return granted
+    }
+
+    func requestSpeech(_ prompt: @escaping @Sendable () async -> Bool) async -> Bool {
+        if let speechInFlight { return await speechInFlight.value }
+        guard !speechPromptCompleted else { return false }
+        let task = Task { await prompt() }
+        speechInFlight = task
+        let granted = await task.value
+        speechInFlight = nil
+        speechPromptCompleted = true
+        return granted
+    }
+}
+
+/// Preflight-first microphone and speech-recognition authorization boundary shared by
+/// `VoiceController` and `DuplexVoiceController`.
+struct VoiceAuthorizationClient: Sendable {
+    var microphoneStatus: @Sendable () -> VoicePermissionState
+    var requestMicrophoneAccess: @Sendable () async -> Bool
+    var speechStatus: @Sendable () -> VoicePermissionState
+    var requestSpeechAccess: @Sendable () async -> Bool
+    var allowsInteractivePrompts: @Sendable () -> Bool
+
+    /// Returns true under unit tests, UI tests, QA drivers, or headless/CI launches where
+    /// interactive OS permission modals cannot be dismissed.
+    static func isAutomatedLaunch(
+        arguments: [String] = ProcessInfo.processInfo.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment,
+        directLocalQAActive: Bool = UserDefaults.standard.bool(forKey: "DirectLocalQA"),
+        isRunningXCTest: Bool = NSClassFromString("XCTestCase") != nil
+    ) -> Bool {
+        if isRunningXCTest
+            || environment["XCTestConfigurationFilePath"] != nil
+            || environment["XCTestBundlePath"] != nil
+            || environment["XCTestSessionIdentifier"] != nil
+            || environment["CI"] == "true"
+            || environment["GITHUB_ACTIONS"] == "true"
+            || environment["CANTRIP_HEADLESS"] == "1"
+            || environment["CANTRIP_DISABLE_MIC_PROMPTS"] == "1" {
+            return true
+        }
+        if directLocalQAActive { return true }
+        return arguments.contains { arg in
+            arg.hasPrefix("-CantripUITest")
+                || arg.hasPrefix("-DirectLocalQA")
+                || arg == "--direct-local-check"
+        }
+    }
+
+    static let live = VoiceAuthorizationClient(
+        microphoneStatus: {
+            #if os(macOS)
+            switch AVCaptureDevice.authorizationStatus(for: .audio) {
+            case .authorized: return .authorized
+            case .notDetermined: return .notDetermined
+            case .denied, .restricted: return .denied
+            @unknown default: return .denied
+            }
+            #else
+            switch AVAudioApplication.shared.recordPermission {
+            case .granted: return .authorized
+            case .undetermined: return .notDetermined
+            case .denied: return .denied
+            @unknown default: return .denied
+            }
+            #endif
+        },
+        requestMicrophoneAccess: {
+            await LiveVoicePromptGate.shared.requestMicrophone {
+                #if os(macOS)
+                let status = AVCaptureDevice.authorizationStatus(for: .audio)
+                if status == .authorized { return true }
+                guard status == .notDetermined else { return false }
+                return await AVCaptureDevice.requestAccess(for: .audio)
+                #else
+                let status = AVAudioApplication.shared.recordPermission
+                if status == .granted { return true }
+                guard status == .undetermined else { return false }
+                return await AVAudioApplication.requestRecordPermission()
+                #endif
+            }
+        },
+        speechStatus: {
+            switch SFSpeechRecognizer.authorizationStatus() {
+            case .authorized: return .authorized
+            case .notDetermined: return .notDetermined
+            case .denied, .restricted: return .denied
+            @unknown default: return .denied
+            }
+        },
+        requestSpeechAccess: {
+            await LiveVoicePromptGate.shared.requestSpeech {
+                let status = SFSpeechRecognizer.authorizationStatus()
+                if status == .authorized { return true }
+                guard status == .notDetermined else { return false }
+                return await withCheckedContinuation { continuation in
+                    SFSpeechRecognizer.requestAuthorization { result in
+                        continuation.resume(returning: result == .authorized)
+                    }
+                }
+            }
+        },
+        allowsInteractivePrompts: {
+            !isAutomatedLaunch()
+        }
+    )
+}
 
 /// One finished composer dictation: the cleaned transcript at once, then the
 /// Apple Intelligence cleanup when it passes the guardrails.
@@ -23,6 +159,10 @@ final class VoiceController: NSObject, ObservableObject {
     @Published private(set) var isListening = false
     @Published private(set) var isSpeaking = false
     @Published private(set) var authorized = false
+    /// True unless preflight or a completed prompt established that the required voice
+    /// permission is unavailable. Keeps the mic button interactive before first prompt so
+    /// authorization is requested only on an explicit user tap.
+    @Published private(set) var canAttemptListening = true
     @Published private(set) var isPreparingRecognition = false
     @Published private(set) var recognitionError: String?
     @Published private(set) var recognitionStatusText: String?
@@ -41,8 +181,15 @@ final class VoiceController: NSObject, ObservableObject {
     var polishContext: (() -> DictationPolishContext)?
 
     private lazy var recognizer = SFSpeechRecognizer(locale: Locale(identifier: "en-US"))
-    private var microphoneAuthorized = false
-    private var appleSpeechAuthorized = false
+    private let authorizationClient: VoiceAuthorizationClient
+    private var hasCheckedAuthorization = false
+    private var microphoneStatus: VoicePermissionState = .notDetermined
+    private var appleSpeechStatus: VoicePermissionState = .notDetermined
+    private var hasAttemptedMicrophonePrompt = false
+    private var hasAttemptedSpeechPrompt = false
+    private var authorizationTask: Task<Void, Never>?
+    /// Optional test seam invoked once authorization succeeds instead of touching real audio hardware.
+    var onBeginListeningForTests: ((SpeechInputEngine, ListeningMode) -> Void)?
     private var audioEngine: AVAudioEngine?
     private var engine: AVAudioEngine {
         if let audioEngine { return audioEngine }
@@ -87,7 +234,12 @@ final class VoiceController: NSObject, ObservableObject {
         let buffer: AVAudioPCMBuffer
     }
 
-    override init() {
+    convenience override init() {
+        self.init(authorizationClient: .live)
+    }
+
+    init(authorizationClient: VoiceAuthorizationClient) {
+        self.authorizationClient = authorizationClient
         super.init()
         DictationNetwork.start()
         // The Qwen engine's "everything spoken" moment — same hands-free resume
@@ -170,18 +322,35 @@ final class VoiceController: NSObject, ObservableObject {
         }
         .store(in: &cancellables)
         #endif
+
+        #if os(iOS)
+        let activeNotification = UIApplication.didBecomeActiveNotification
+        #elseif os(macOS)
+        let activeNotification = NSApplication.didBecomeActiveNotification
+        #endif
+        NotificationCenter.default.publisher(for: activeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.hasCheckedAuthorization, !self.authorized else { return }
+                self.refreshAuthorizationStatus()
+            }
+            .store(in: &cancellables)
     }
 
-    func requestAuth() {
-        SFSpeechRecognizer.requestAuthorization { [weak self] status in
-            AVAudioApplication.requestRecordPermission { mic in
-                Task { @MainActor in
-                    self?.appleSpeechAuthorized = status == .authorized
-                    self?.microphoneAuthorized = mic
-                    self?.refreshAuthorization()
-                }
-            }
+    /// Re-runs non-prompting preflight only if the user already interacted with voice in this
+    /// session, so startup and Settings views never trigger TCC prompts.
+    func refreshAuthorizationStatusIfChecked() {
+        guard hasCheckedAuthorization else { return }
+        refreshAuthorizationStatus()
+    }
+
+    private func refreshAuthorizationStatus() {
+        hasCheckedAuthorization = true
+        microphoneStatus = authorizationClient.microphoneStatus()
+        if selectedInputEngine == .apple || appleSpeechStatus != .notDetermined {
+            appleSpeechStatus = authorizationClient.speechStatus()
         }
+        updatePublishedAuthorization()
     }
 
     // MARK: Listening
@@ -195,8 +364,7 @@ final class VoiceController: NSObject, ObservableObject {
     }
 
     func startListening(mode: ListeningMode = .conversation) {
-        refreshAuthorization()
-        guard authorized, !isListening, !isSpeaking, !isPreparingRecognition else {
+        guard !isListening, !isSpeaking, !isPreparingRecognition, authorizationTask == nil else {
             return
         }
         recognitionError = nil
@@ -204,7 +372,73 @@ final class VoiceController: NSObject, ObservableObject {
         listeningMode = handsFree ? .conversation : mode
         let generation = UUID()
         recognitionGeneration = generation
-        switch selectedInputEngine {
+
+        let engineChoice = selectedInputEngine
+        refreshAuthorizationStatus()
+        if isAuthorized(for: engineChoice) {
+            beginListening(engine: engineChoice, generation: generation)
+            return
+        }
+
+        let needsMicPrompt = microphoneStatus == .notDetermined && !hasAttemptedMicrophonePrompt
+        let needsSpeechPrompt = engineChoice == .apple
+            && appleSpeechStatus == .notDetermined
+            && !hasAttemptedSpeechPrompt
+        let canPrompt = authorizationClient.allowsInteractivePrompts()
+            && (microphoneStatus == .authorized || needsMicPrompt)
+            && (engineChoice == .parakeet || appleSpeechStatus == .authorized || needsSpeechPrompt)
+
+        guard canPrompt else {
+            recognitionError = deniedAuthorizationMessage(for: engineChoice)
+            return
+        }
+
+        // Request at most once per undetermined permission in response to this explicit user action.
+        authorizationTask = Task { [weak self] in
+            guard let self else { return }
+            defer { self.authorizationTask = nil }
+
+            if self.microphoneStatus == .notDetermined {
+                self.hasAttemptedMicrophonePrompt = true
+                let granted = await self.authorizationClient.requestMicrophoneAccess()
+                self.microphoneStatus = granted ? .authorized : self.authorizationClient.microphoneStatus()
+                if !granted && self.microphoneStatus == .authorized {
+                    self.microphoneStatus = .denied
+                }
+            }
+            guard self.recognitionGeneration == generation else {
+                self.updatePublishedAuthorization()
+                return
+            }
+
+            if engineChoice == .apple,
+               self.microphoneStatus == .authorized,
+               self.appleSpeechStatus == .notDetermined {
+                self.hasAttemptedSpeechPrompt = true
+                let granted = await self.authorizationClient.requestSpeechAccess()
+                self.appleSpeechStatus = granted ? .authorized : self.authorizationClient.speechStatus()
+                if !granted && self.appleSpeechStatus == .authorized {
+                    self.appleSpeechStatus = .denied
+                }
+            }
+
+            self.updatePublishedAuthorization()
+            guard self.recognitionGeneration == generation else { return }
+
+            if self.isAuthorized(for: engineChoice) {
+                self.beginListening(engine: engineChoice, generation: generation)
+            } else {
+                self.recognitionError = self.deniedAuthorizationMessage(for: engineChoice)
+            }
+        }
+    }
+
+    private func beginListening(engine engineChoice: SpeechInputEngine, generation: UUID) {
+        if let onBeginListeningForTests {
+            onBeginListeningForTests(engineChoice, listeningMode)
+            return
+        }
+        switch engineChoice {
         case .apple:
             startAppleListening(generation: generation)
         case .parakeet:
@@ -213,7 +447,7 @@ final class VoiceController: NSObject, ObservableObject {
     }
 
     private func startAppleListening(generation: UUID) {
-        guard appleSpeechAuthorized, let recognizer, recognizer.isAvailable else {
+        guard appleSpeechStatus == .authorized, let recognizer, recognizer.isAvailable else {
             recognitionError = "Apple Speech recognition is unavailable."
             return
         }
@@ -267,8 +501,9 @@ final class VoiceController: NSObject, ObservableObject {
 
     private func startParakeetListening(generation: UUID) {
         if QwenVoiceEngine.shared.hasInFlightSynthesis,
-           appleSpeechAuthorized,
+           authorizationClient.speechStatus() == .authorized,
            recognizer?.supportsOnDeviceRecognition == true {
+            appleSpeechStatus = .authorized
             QwenVoiceEngine.shared.stop()
             Task {
                 await QwenVoiceEngine.shared.releaseMemory()
@@ -378,14 +613,15 @@ final class VoiceController: NSObject, ObservableObject {
                 stopAudioInput()
                 isPreparingRecognition = false
                 recognitionStatusText = nil
-                if appleSpeechAuthorized,
+                if authorizationClient.speechStatus() == .authorized,
                    recognizer?.supportsOnDeviceRecognition == true {
+                    appleSpeechStatus = .authorized
                     recognitionError = "Parakeet unavailable; using on-device Apple Speech."
                     startAppleListening(generation: generation)
                 } else {
                     recognitionError = "Parakeet could not start: \(error.localizedDescription)"
                 }
-                refreshAuthorization()
+                refreshAuthorizationStatus()
             }
         }
     }
@@ -598,9 +834,46 @@ final class VoiceController: NSObject, ObservableObject {
         return SpeechInputEngine(rawValue: raw ?? "") ?? .parakeet
     }
 
-    private func refreshAuthorization() {
-        authorized = microphoneAuthorized
-            && (selectedInputEngine == .parakeet || appleSpeechAuthorized)
+    private func isAuthorized(for engineChoice: SpeechInputEngine) -> Bool {
+        microphoneStatus == .authorized
+            && (engineChoice == .parakeet || appleSpeechStatus == .authorized)
+    }
+
+    private func updatePublishedAuthorization() {
+        let engineChoice = selectedInputEngine
+        let nowAuthorized = isAuthorized(for: engineChoice)
+        authorized = nowAuthorized
+        let micBlocked = microphoneStatus == .denied
+            || (microphoneStatus == .notDetermined && hasAttemptedMicrophonePrompt)
+        let speechBlocked = engineChoice == .apple
+            && (appleSpeechStatus == .denied
+                || (appleSpeechStatus == .notDetermined && hasAttemptedSpeechPrompt))
+        canAttemptListening = !micBlocked && !speechBlocked
+        if nowAuthorized {
+            recognitionError = nil
+        }
+    }
+
+    private func deniedAuthorizationMessage(for engineChoice: SpeechInputEngine) -> String {
+        if !authorizationClient.allowsInteractivePrompts() {
+            return "Voice input is disabled in automated test mode."
+        }
+        #if os(macOS)
+        if microphoneStatus != .authorized {
+            return "Microphone access is off. Enable it in System Settings → Privacy & Security → Microphone."
+        }
+        if engineChoice == .apple && appleSpeechStatus != .authorized {
+            return "Speech Recognition is off. Enable it in System Settings → Privacy & Security → Speech Recognition."
+        }
+        #else
+        if microphoneStatus != .authorized {
+            return "Microphone access is off. Enable it in Settings."
+        }
+        if engineChoice == .apple && appleSpeechStatus != .authorized {
+            return "Speech Recognition is off. Enable it in Settings."
+        }
+        #endif
+        return "Voice input is unavailable."
     }
 
     nonisolated private static func copyPCMBuffer(
@@ -740,7 +1013,7 @@ final class VoiceController: NSObject, ObservableObject {
     }
 
     private func resumeIfHandsFree() {
-        if handsFree { startListening() }
+        if handsFree, authorized { startListening() }
     }
 
     private func finishSpeechIfIdle() {

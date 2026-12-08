@@ -1411,6 +1411,83 @@ def check_macos_fullsize_window_init(root: Path) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# Rule 12: Preflight-first microphone/speech authorization guard
+# ---------------------------------------------------------------------------
+
+VOICE_AUTH_SCAN_ROOTS = (
+    "Clients/CantripGatewayMac/Sources",
+    "Clients/CantripGatewayMac/Embedded",
+    "Clients/CantripIOS/Sources",
+    "Clients/CantripFamiliar/Sources",
+)
+
+VOICE_AUTH_ALLOWED_FILES = {
+    "Clients/CantripIOS/Sources/VoiceController.swift",
+}
+
+VOICE_PROMPT_API_RX = re.compile(
+    r"\b(?:AVCaptureDevice\.requestAccess\s*\(\s*for\s*:\s*\.audio"
+    r"|AVAudioApplication\.requestRecordPermission\b"
+    r"|SFSpeechRecognizer\.requestAuthorization\b)"
+)
+
+VOICE_LEGACY_STARTUP_AUTH_RX = re.compile(r"\.requestAuth\s*\(")
+
+
+def check_voice_mic_startup_auth(root: Path) -> list[Finding]:
+    """Prevents unpreflighted or startup microphone/speech TCC prompts in client code.
+
+    All interactive mic/speech prompts in shared client apps must go through
+    `VoiceAuthorizationClient` in `VoiceController.swift`, which preflights status,
+    suppresses prompts under automated/QA/UI-test launches, and prevents retry loops.
+    """
+    findings: list[Finding] = []
+    for rel_dir in VOICE_AUTH_SCAN_ROOTS:
+        base = root / rel_dir
+        if not base.is_dir():
+            continue
+        for swift_file in sorted(base.rglob("*.swift")):
+            rel = str(swift_file.relative_to(root))
+            raw = swift_file.read_text(encoding="utf-8")
+            code = strip_swift_comments_and_strings(raw)
+            if rel not in VOICE_AUTH_ALLOWED_FILES:
+                for m in VOICE_PROMPT_API_RX.finditer(code):
+                    findings.append(Finding(
+                        "voice-mic-startup-auth",
+                        rel,
+                        line_number_at(code, m.start()),
+                        f"Direct voice/microphone authorization prompt `{m.group(0).strip()}` outside `VoiceAuthorizationClient`.",
+                        "Route microphone and speech authorization through `VoiceAuthorizationClient` in `Clients/CantripIOS/Sources/VoiceController.swift` so preflight, automated-launch suppression, and single-prompt guards always apply.",
+                    ))
+            for m in VOICE_LEGACY_STARTUP_AUTH_RX.finditer(code):
+                findings.append(Finding(
+                    "voice-mic-startup-auth",
+                    rel,
+                    line_number_at(code, m.start()),
+                    "Legacy eager `.requestAuth()` call risks automatic startup/QA microphone TCC prompts.",
+                    "Remove eager startup/view-appear auth calls; request microphone access lazily on explicit user mic action via `VoiceController.startListening`.",
+                ))
+
+    controller_path = root / "Clients/CantripIOS/Sources/VoiceController.swift"
+    if controller_path.exists():
+        ctrl_code = strip_swift_comments_preserve_lines(controller_path.read_text(encoding="utf-8"))
+        for required_symbol in (
+            "isAutomatedLaunch",
+            "LiveVoicePromptGate",
+            "AVCaptureDevice.authorizationStatus(for: .audio)",
+        ):
+            if required_symbol not in ctrl_code:
+                findings.append(Finding(
+                    "voice-mic-startup-auth",
+                    "Clients/CantripIOS/Sources/VoiceController.swift",
+                    None,
+                    f"`VoiceController.swift` is missing required preflight/single-prompt guard `{required_symbol}`.",
+                    "Keep `VoiceAuthorizationClient.live` preflighting microphone status, suppressing prompts under automated/QA launches, and gating prompts through `LiveVoicePromptGate`.",
+                ))
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # Runner / CLI
 # ---------------------------------------------------------------------------
 
@@ -1436,6 +1513,7 @@ def run_all_checks(
     findings.extend(check_file_sizes(root))
     findings.extend(check_swiftui_stack_safety(root))
     findings.extend(check_macos_fullsize_window_init(root))
+    findings.extend(check_voice_mic_startup_auth(root))
 
     if run_typecheck:
         changed = _changed_files(root, base_ref) if not force_typecheck else set()
