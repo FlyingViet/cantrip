@@ -11,6 +11,8 @@ struct CantripHomeBlock: Equatable {
         case view = "cantrip-view"
         case space = "cantrip-space"
         case suggestion = "cantrip-suggestion"
+        case rule = "cantrip-rule"
+        case agent = "cantrip-agent"
 
         var item: String {
             switch self {
@@ -22,6 +24,8 @@ struct CantripHomeBlock: Equatable {
             case .view: return "view"
             case .space: return "Space"
             case .suggestion: return "suggestion"
+            case .rule: return "shared rule"
+            case .agent: return "specialist agent"
             }
         }
     }
@@ -221,6 +225,10 @@ enum CantripHomeProtocol {
             return .space
         case "cantrip-suggestion", "cantrip-suggestions":
             return .suggestion
+        case "cantrip-rule", "cantrip-rules", "cantrip-shared-rule", "cantrip-shared-rules":
+            return .rule
+        case "cantrip-agent", "cantrip-agents", "cantrip-specialist-agent", "cantrip-specialist-agents":
+            return .agent
         default:
             return nil
         }
@@ -442,6 +450,10 @@ enum CantripHomeProtocol {
             return ##"{"id":null or "space UUID","name":"short name","subtitle":"optional","icon":"SF Symbol","accent":"#4C9DFF","pinned":true,"html":"<body> markup","css":"optional CSS","js":"optional JS","initialState":{},"statePatch":null,"data":{},"actions":[{"id":"slug","kind":"ask|runTask|open|refresh","label":"Button","prompt":"...","taskID":null,"url":null}]} (or {"id":"space UUID","statePatch":{…}} for state-only updates)"##
         case .suggestion:
             return #"{"topicKey":"stable-slug","category":"schedule|finance|travel|message|space|task|idea","title":"short title","summary":"1-2 sentences","whyNow":"grounded reason","urgency":"normal|high","expiresInHours":48,"private":false,"action":{"kind":"ask|createSpace|runTask|openSpace|openURL","label":"Button label","prompt":"standalone prompt","spaceID":null,"taskID":null,"url":null}}"#
+        case .rule:
+            return #"{"id":null or "rule UUID","delete":false,"title":"short title","instruction":"rule text","kind":"guidance|guardrail","category":"safety|privacy|style|travel|finance|career|health|general","enabled":true,"autoAttachToNewAgents":false,"guardrailSpec":null or {"preset":"approvalBeforeSpending|approvalBeforeBooking|approvalBeforeMessaging|readOnlyMCP|noShell|noFileWrites|noExternalNetwork|custom","mcpServers":["optional"]},"clearGuardrailSpec":false,"assignedAgentIDs":["optional agent UUID or exact name"]}"#
+        case .agent:
+            return ##"{"id":null or "agent UUID","delete":false,"name":"Agent Name","subtitle":"short role","icon":"SF Symbol","accent":"#4C9DFF","expertise":"domain brief","sharedRuleLinks":[{"ruleID":"rule UUID or exact title","paused":false}],"customRules":[{"instruction":"agent-only rule","kind":"guidance|guardrail","category":"general","enabled":true,"guardrailSpec":null}],"allowedMCPServers":["personal"],"ownedSpaceIDs":["space UUID"],"ownedTaskIDs":["task UUID"],"collaborateWithAgents":true,"allowedCollaborators":["agent UUID or exact name"],"showInCantrip":true,"canAccessCodingProjects":false,"modelTier":"auto|fast|standard|deep|local","privacyMode":"cloudAllowed|localOnly","notificationTarget":"familiar|cantrip|both"}"##
         case .delegate:
             return #"{"tabID":"tab UUID from the list" (or, only when the user asked for a new tab, "newTab":{"title":"tab name","section":"section name or null","folder":"existing absolute folder or null"}),"summary":"short label","goal":"what the tab should achieve","context":["facts, names, paths and IDs it needs"],"constraints":["limits"],"doneWhen":"what finished looks like","dependsOn":"other work in that tab it must wait for, or null","prompt":"optional extra instructions"}"#
         }

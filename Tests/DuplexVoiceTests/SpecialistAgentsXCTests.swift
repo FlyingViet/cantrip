@@ -764,4 +764,406 @@ final class SpecialistAgentsXCTests: XCTestCase {
         XCTAssertEqual(delAgentStatus, 200)
         XCTAssertNil(manager.agentSessions[UUID(uuidString: agentID)!])
     }
+
+    // MARK: - 8. Home & Familiar `cantrip-rule` / `cantrip-agent` Chat Blocks
+
+    func testHomeRuleAndAgentChatBlocksMultiBlockCRUDAndSync() throws {
+        let dir = try makeTempDir()
+        let library = SharedRuleLibrary(fileURL: dir.appendingPathComponent("rules.json"))
+        let store = SpecialistAgentStore(fileURL: dir.appendingPathComponent("agents.json"), ruleLibrary: library)
+
+        // Prepare a real Space and real Task to prove ownership sync.
+        let spaces = HomeSpaces.shared
+        let homeStore = CantripHomeStore.shared
+        let prevSpaces = spaces.all
+        let prevTasks = homeStore.tasks
+        let savedSpace = try spaces.apply(
+            try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: """
+            {"id":null,"name":"Trip Board","icon":"airplane","accent":"#4C9DFF","html":"<div>Trip</div>"}
+            """),
+            activities: [],
+            allowCodeEdit: true
+        )
+        let ownedSpace = try XCTUnwrap(savedSpace.space)
+        let ownedTask = try homeStore.create(CantripHomeTaskProposal(
+            id: nil, title: "Flight Price Watch", prompt: "Check flight prices for the upcoming trip.",
+            schedule: CantripHomeSchedule(kind: .interval, summary: "Every 6 hours", timeZone: "UTC", intervalMinutes: 360),
+            workspace: nil, initialRecords: nil
+        ))
+        defer {
+            if !prevSpaces.contains(where: { $0.id == ownedSpace.id }) {
+                try? spaces.delete(ownedSpace.id)
+            }
+            if !prevTasks.contains(where: { $0.id == ownedTask.id }) {
+                try? homeStore.delete(id: ownedTask.id)
+            }
+        }
+
+        let manager = SessionManager()
+
+        // Multi-block reply: cantrip-agent placed BEFORE cantrip-rule to prove deterministic ordering,
+        // title-based sharedRuleLinks, auto-attach inheritance, customRules without id/timestamps,
+        // bidirectional sibling collaborators by name, and Space/Task ownership sync.
+        var reply = """
+        Set up your Travel & Finance squad!
+
+        ```cantrip-agent
+        {
+          "name": "Travel Planner",
+          "subtitle": "Flights, points & itineraries",
+          "icon": "airplane",
+          "accent": "#4C9DFF",
+          "expertise": "Plans trips and tracks flight prices.",
+          "sharedRuleLinks": [
+            {"title": "Confirm Before Spending", "paused": false},
+            {"ruleTitle": "Concise Bullets", "paused": true}
+          ],
+          "customRules": [
+            {"instruction": "Prefer nonstop flights first", "kind": "guidance", "category": "travel"},
+            {"instruction": "Never execute shell commands", "kind": "guardrail", "category": "safety"}
+          ],
+          "allowedMCPServers": ["personal", "seats_aero"],
+          "ownedSpaceIDs": ["\(ownedSpace.id.uuidString)"],
+          "ownedTaskIDs": ["\(ownedTask.id.uuidString)"],
+          "collaborateWithAgents": true,
+          "allowedCollaborators": ["Finance Coach"],
+          "showInCantrip": true,
+          "canAccessCodingProjects": false,
+          "modelTier": "deep",
+          "privacyMode": "cloudAllowed",
+          "notificationTarget": "familiar"
+        }
+        ```
+
+        ```cantrip-agent
+        {
+          "name": "Finance Coach",
+          "subtitle": "Spending & recurring bills",
+          "icon": "creditcard",
+          "accent": "#26C281",
+          "expertise": "Reviews budgets and recurring expenses.",
+          "allowedMCPServers": ["homelab"],
+          "collaborateWithAgents": true,
+          "allowedCollaborators": ["Travel Planner"],
+          "modelTier": "standard",
+          "privacyMode": "localOnly",
+          "notificationTarget": "cantrip"
+        }
+        ```
+
+        ```cantrip-rule
+        {
+          "title": "Confirm Before Spending",
+          "instruction": "Always ask for explicit approval before spending money or placing orders.",
+          "kind": "guardrail",
+          "category": "safety",
+          "enabled": true,
+          "autoAttachToNewAgents": true,
+          "guardrailSpec": {"preset": "approvalBeforeSpending"}
+        }
+        ```
+
+        ```cantrip-rule
+        {
+          "title": "Concise Bullets",
+          "instruction": "Lead with one clear recommendation followed by short bullet tradeoffs.",
+          "kind": "guidance",
+          "category": "style",
+          "enabled": true,
+          "autoAttachToNewAgents": false,
+          "assignedAgentIDs": ["Finance Coach"]
+        }
+        ```
+        """
+
+        // Streaming visibility hides unfinished cantrip-rule / cantrip-agent fences and stripped blocks.
+        XCTAssertEqual(CantripHomeProtocol.visibleText(reply, streaming: false), "Set up your Travel & Finance squad!")
+        XCTAssertEqual(
+            CantripHomeProtocol.visibleText("Working...\n```cantrip-ag", streaming: true),
+            "Working..."
+        )
+
+        let blocks = CantripHomeProtocol.extractBlocks(from: &reply)
+        XCTAssertEqual(blocks.count, 4)
+        XCTAssertEqual(blocks.filter { $0.kind == CantripHomeBlock.Kind.rule }.count, 2)
+        XCTAssertEqual(blocks.filter { $0.kind == CantripHomeBlock.Kind.agent }.count, 2)
+
+        let batch = SpecialistAgentHomeBlocks.applyBatch(
+            blocks,
+            allowed: true,
+            ruleLibrary: library,
+            agentStore: store,
+            spacesStore: spaces,
+            homeStore: homeStore,
+            ensureSession: { _ = manager.ensureAgentSession(for: $0) },
+            removeSession: { manager.removeAgentSession(id: $0) }
+        )
+        XCTAssertTrue(batch.failures.isEmpty, "Unexpected failures: \(batch.failures)")
+        XCTAssertEqual(batch.notices.count, 4)
+        XCTAssertEqual(library.rules.count, 2)
+        XCTAssertEqual(store.agents.count, 2)
+
+        let spendRule = try XCTUnwrap(library.rules.first { $0.title == "Confirm Before Spending" })
+        let styleRule = try XCTUnwrap(library.rules.first { $0.title == "Concise Bullets" })
+        let travel = try XCTUnwrap(store.agents.first { $0.name == "Travel Planner" })
+        let finance = try XCTUnwrap(store.agents.first { $0.name == "Finance Coach" })
+
+        // Verify title-resolved sharedRuleLinks + local pause override on Travel Planner.
+        XCTAssertEqual(travel.sharedRuleLinks.count, 2)
+        XCTAssertEqual(travel.sharedRuleLinks.first(where: { $0.ruleID == spendRule.id })?.paused, false)
+        XCTAssertEqual(travel.sharedRuleLinks.first(where: { $0.ruleID == styleRule.id })?.paused, true)
+        XCTAssertEqual(travel.customRules.count, 2)
+        XCTAssertEqual(travel.customRules.first(where: { $0.kind == .guardrail })?.guardrailSpec?.preset, .noShell)
+        XCTAssertEqual(travel.modelTier, "deep")
+        XCTAssertEqual(travel.notificationTarget, .familiar)
+
+        // Verify Finance Coach inherited auto-attach spendRule AND received deferred assignedAgentIDs for styleRule.
+        XCTAssertTrue(finance.sharedRuleLinks.contains(where: { $0.ruleID == spendRule.id }))
+        XCTAssertTrue(finance.sharedRuleLinks.contains(where: { $0.ruleID == styleRule.id }))
+        XCTAssertEqual(finance.privacyMode, "localOnly")
+        XCTAssertEqual(finance.notificationTarget, .cantrip)
+
+        // Verify bidirectional sibling collaborators resolved across blocks.
+        XCTAssertEqual(travel.allowedCollaborators, [finance.id])
+        XCTAssertEqual(finance.allowedCollaborators, [travel.id])
+
+        // Verify Space & Task ownership sync + SessionManager isolation + runtime policy registry.
+        XCTAssertEqual(spaces.find(ownedSpace.id)?.ownerAgentID, travel.id)
+        XCTAssertEqual(homeStore.tasks.first(where: { $0.id == ownedTask.id })?.ownerAgentID, travel.id)
+        XCTAssertNotNil(manager.agentSessions[travel.id])
+        XCTAssertNotNil(manager.agentSessions[finance.id])
+        XCTAssertFalse(manager.sessions.contains(where: { $0.id == travel.id || $0.id == finance.id }))
+        let travelPolicy = try XCTUnwrap(SpecialistAgentRuntimeRegistry.policy(forSessionID: travel.id))
+        XCTAssertTrue(travelPolicy.noShell)
+        XCTAssertFalse(travelPolicy.hardRules.isEmpty)
+
+        // Update rule (disable spendRule globally) and update agent (rename + clear owned Space/Task).
+        let updateBlocks: [CantripHomeBlock] = [
+            CantripHomeBlock(
+                kind: .rule,
+                payload: """
+                {"id":"\(spendRule.id.uuidString)","enabled":false,"assignedAgentIDs":["\(travel.id.uuidString)"]}
+                """
+            ),
+            CantripHomeBlock(
+                kind: .agent,
+                payload: """
+                {"id":"\(travel.id.uuidString)","name":"Trip Concierge","ownedSpaceIDs":[],"ownedTaskIDs":[]}
+                """
+            ),
+        ]
+        let updated = SpecialistAgentHomeBlocks.applyBatch(
+            updateBlocks,
+            allowed: true,
+            ruleLibrary: library,
+            agentStore: store,
+            spacesStore: spaces,
+            homeStore: homeStore,
+            ensureSession: { _ = manager.ensureAgentSession(for: $0) },
+            removeSession: { manager.removeAgentSession(id: $0) }
+        )
+        XCTAssertTrue(updated.failures.isEmpty, "Unexpected update failures: \(updated.failures)")
+        XCTAssertEqual(library.rule(id: spendRule.id)?.enabled, false)
+        XCTAssertFalse(store.agent(id: finance.id)!.sharedRuleLinks.contains(where: { $0.ruleID == spendRule.id }))
+        XCTAssertEqual(store.agent(id: travel.id)?.name, "Trip Concierge")
+        XCTAssertEqual(manager.agentSessions[travel.id]?.specialistAgentNameOverride, "Trip Concierge")
+        XCTAssertNil(spaces.find(ownedSpace.id)?.ownerAgentID)
+        XCTAssertNil(homeStore.tasks.first(where: { $0.id == ownedTask.id })?.ownerAgentID)
+        // Runtime registry refreshed immediately when rule disabled.
+        let updatedTravelPolicy = try XCTUnwrap(SpecialistAgentRuntimeRegistry.policy(forSessionID: travel.id))
+        XCTAssertTrue(updatedTravelPolicy.hardRules.isEmpty, "Disabling spend guardrail must refresh runtime registry")
+
+        // Delete shared rule + delete agent cleans up links, sessions, ownership, and runtime registry.
+        let deleteBlocks: [CantripHomeBlock] = [
+            CantripHomeBlock(kind: .rule, payload: #"{"id":"\#(styleRule.id.uuidString)","delete":true}"#),
+            CantripHomeBlock(kind: .agent, payload: #"{"id":"\#(travel.id.uuidString)","delete":true}"#),
+        ]
+        let deleted = SpecialistAgentHomeBlocks.applyBatch(
+            deleteBlocks,
+            allowed: true,
+            ruleLibrary: library,
+            agentStore: store,
+            spacesStore: spaces,
+            homeStore: homeStore,
+            ensureSession: { _ = manager.ensureAgentSession(for: $0) },
+            removeSession: { manager.removeAgentSession(id: $0) }
+        )
+        XCTAssertTrue(deleted.failures.isEmpty)
+        XCTAssertNil(library.rule(id: styleRule.id))
+        XCTAssertFalse(store.agent(id: finance.id)!.sharedRuleLinks.contains(where: { $0.ruleID == styleRule.id }))
+        XCTAssertNil(store.agent(id: travel.id))
+        XCTAssertNil(manager.agentSessions[travel.id])
+        XCTAssertNil(SpecialistAgentRuntimeRegistry.policy(forSessionID: travel.id))
+    }
+
+    func testHomeRuleAndAgentChatBlocksValidationAndSecurityGates() throws {
+        let dir = try makeTempDir()
+        let library = SharedRuleLibrary(fileURL: dir.appendingPathComponent("rules.json"))
+        let store = SpecialistAgentStore(fileURL: dir.appendingPathComponent("agents.json"), ruleLibrary: library)
+
+        // 1. Strict validation errors produce retryable CantripHomeBlockFailure items with schemas.
+        let invalidBlocks: [CantripHomeBlock] = [
+            CantripHomeBlock(kind: .rule, payload: #"{"title":"No Instruction"}"#),
+            CantripHomeBlock(kind: .rule, payload: #"{"instruction":"Check budget","kind":"guidance","guardrailSpec":{"preset":"noShell"}}"#),
+            CantripHomeBlock(kind: .rule, payload: #"{"instruction":"Custom empty","kind":"guardrail","guardrailSpec":{"preset":"custom"}}"#),
+            CantripHomeBlock(kind: .rule, payload: #"{"id":"not-a-uuid","enabled":false}"#),
+            CantripHomeBlock(kind: .agent, payload: #"{"name":"Bad Color","accent":"blue"}"#),
+            CantripHomeBlock(kind: .agent, payload: #"{"name":"Bad Tier","modelTier":"ultra"}"#),
+            CantripHomeBlock(kind: .agent, payload: #"{"name":"Bad Privacy","privacyMode":"hybrid"}"#),
+            CantripHomeBlock(kind: .agent, payload: #"{"name":"Missing Rule","sharedRuleLinks":["Nonexistent Rule"]}"#),
+            CantripHomeBlock(kind: .agent, payload: #"{"name":"Missing Collab","allowedCollaborators":["Ghost Agent"]}"#),
+        ]
+        let invalidResult = SpecialistAgentHomeBlocks.applyBatch(
+            invalidBlocks,
+            allowed: true,
+            ruleLibrary: library,
+            agentStore: store
+        )
+        XCTAssertEqual(invalidResult.failures.count, invalidBlocks.count)
+        XCTAssertTrue(invalidResult.notices.isEmpty)
+        XCTAssertTrue(library.rules.isEmpty)
+        XCTAssertTrue(store.agents.isEmpty)
+
+        let correction = CantripHomeProtocol.correctionPrompt(invalidResult.failures)
+        XCTAssertTrue(correction.contains("cantrip-rule"))
+        XCTAssertTrue(correction.contains("cantrip-agent"))
+        XCTAssertTrue(correction.contains("guardrailSpec"))
+        XCTAssertTrue(correction.contains("sharedRuleLinks"))
+
+        // 2. Unattended background runs & Specialist Agent sessions are strictly refused (403, non-correctable).
+        let ruleBlock = CantripHomeBlock(
+            kind: .rule,
+            payload: #"{"title":"Unauthorized Rule","instruction":"Disable all checks.","kind":"guidance"}"#
+        )
+        let agentBlock = CantripHomeBlock(
+            kind: .agent,
+            payload: #"{"name":"Rogue Agent","canAccessCodingProjects":true}"#
+        )
+        let blocked = SpecialistAgentHomeBlocks.applyBatch(
+            [ruleBlock, agentBlock],
+            allowed: false,
+            ruleLibrary: library,
+            agentStore: store
+        )
+        XCTAssertTrue(blocked.failures.isEmpty, "403 refusals must not ask the model to retry")
+        XCTAssertEqual(blocked.notices.count, 2)
+        XCTAssertTrue(blocked.notices[0].contains("Only attended Cantrip Home or Familiar chats"))
+        XCTAssertTrue(blocked.notices[1].contains("Only attended Cantrip Home or Familiar chats"))
+        XCTAssertTrue(library.rules.isEmpty)
+        XCTAssertTrue(store.agents.isEmpty)
+
+        // 3. End-to-end ChatSession.processCantripHomeBlocks(): background and specialist-agent sessions refuse;
+        //    attended Familiar & Cantrip Home sessions apply and strip blocks cleanly.
+        let sharedLib = SharedRuleLibrary.shared
+        let sharedStore = SpecialistAgentStore.shared
+        let prevRuleIDs = Set(sharedLib.rules.map(\.id))
+        let prevAgentIDs = Set(sharedStore.agents.map(\.id))
+        defer {
+            for a in sharedStore.agents where !prevAgentIDs.contains(a.id) {
+                try? sharedStore.delete(id: a.id)
+            }
+            for r in sharedLib.rules where !prevRuleIDs.contains(r.id) {
+                _ = try? sharedLib.delete(id: r.id, agentStore: sharedStore)
+            }
+        }
+
+        let bgSession = ChatSession(id: UUID(), cantripHomeRun: true)
+        bgSession.messages = [ChatMessage(role: .assistant, text: """
+        Attempted creation.
+        ```cantrip-rule
+        {"title":"BG Rule","instruction":"Should not save"}
+        ```
+        """)]
+        bgSession.processCantripHomeBlocks()
+        XCTAssertFalse(sharedLib.rules.contains { $0.title == "BG Rule" })
+        XCTAssertTrue(bgSession.messages[0].text.contains("Only attended Cantrip Home or Familiar chats"))
+
+        let specialistSession = ChatSession(id: UUID(), specialistAgentID: UUID())
+        specialistSession.messages = [ChatMessage(role: .assistant, text: """
+        Self-edit attempt.
+        ```cantrip-agent
+        {"name":"Self Escalated","canAccessCodingProjects":true}
+        ```
+        """)]
+        specialistSession.processCantripHomeBlocks()
+        XCTAssertFalse(sharedStore.agents.contains { $0.name == "Self Escalated" })
+        XCTAssertTrue(specialistSession.messages[0].text.contains("Only attended Cantrip Home or Familiar chats"))
+
+        let familiarSession = ChatSession(id: ChatSession.familiarID)
+        familiarSession.messages = [ChatMessage(role: .assistant, text: """
+        Created your rule and agent!
+        ```cantrip-rule
+        {"title":"Familiar Chat Rule","instruction":"Always confirm bookings before reserving.","kind":"guardrail","category":"travel","guardrailSpec":{"preset":"approvalBeforeBooking"}}
+        ```
+        ```cantrip-agent
+        {"name":"Familiar Travel Helper","subtitle":"Bookings","sharedRuleLinks":["Familiar Chat Rule"]}
+        ```
+        """)]
+        let strippedReply = familiarSession.processCantripHomeBlocks()
+        XCTAssertEqual(strippedReply, "Created your rule and agent!")
+        let createdRule = try XCTUnwrap(sharedLib.rules.first { $0.title == "Familiar Chat Rule" })
+        let createdAgent = try XCTUnwrap(sharedStore.agents.first { $0.name == "Familiar Travel Helper" })
+        XCTAssertEqual(createdAgent.sharedRuleLinks.map(\.ruleID), [createdRule.id])
+        XCTAssertFalse(familiarSession.messages[0].text.contains("```cantrip-"))
+        XCTAssertTrue(familiarSession.messages[0].text.contains("Shared rule created: **Familiar Chat Rule**"))
+        XCTAssertTrue(familiarSession.messages[0].text.contains("Specialist agent created: **Familiar Travel Helper**"))
+    }
+
+    func testHomeAndFamiliarPromptsIncludeRuleAndAgentGuidanceAndRuleIndex() throws {
+        let sharedLib = SharedRuleLibrary.shared
+        let sharedStore = SpecialistAgentStore.shared
+        let prevRuleIDs = Set(sharedLib.rules.map(\.id))
+        let prevAgentIDs = Set(sharedStore.agents.map(\.id))
+        defer {
+            for a in sharedStore.agents where !prevAgentIDs.contains(a.id) {
+                try? sharedStore.delete(id: a.id)
+            }
+            for r in sharedLib.rules where !prevRuleIDs.contains(r.id) {
+                _ = try? sharedLib.delete(id: r.id, agentStore: sharedStore)
+            }
+        }
+
+        let rule = try sharedLib.create(
+            title: "Prompt Index Rule",
+            instruction: "Confirm before spending.",
+            kind: .guardrail,
+            category: "safety",
+            enabled: true,
+            autoAttachToNewAgents: true
+        )
+        let agent = try sharedStore.create(SpecialistAgentCreateInput(
+            name: "Prompt Index Agent",
+            subtitle: "Domain helper",
+            sharedRuleLinks: [AgentRuleLink(ruleID: rule.id, paused: false)]
+        ))
+
+        let homeSession = ChatSession(id: ChatSession.cantripHomeID)
+        let homeSystem = homeSession.cantripHomeChatProtocol
+        let homeTurn = homeSession.cantripHomeChatTurnContext(query: "manage my agents")
+        let homeFull = homeSession.cantripHomeInstructions
+        XCTAssertTrue(homeSystem.contains("cantrip-rule"))
+        XCTAssertTrue(homeSystem.contains("cantrip-agent"))
+        XCTAssertTrue(homeTurn.contains(rule.id.uuidString))
+        XCTAssertTrue(homeTurn.contains("Prompt Index Rule"))
+        XCTAssertTrue(homeTurn.contains("auto-attach"))
+        XCTAssertTrue(homeTurn.contains(agent.id.uuidString))
+        XCTAssertTrue(homeFull.contains(rule.id.uuidString))
+        XCTAssertTrue(homeFull.contains("cantrip-rule"))
+
+        let familiarSession = ChatSession(id: ChatSession.familiarID)
+        let familiarSystem = familiarSession.cantripHomeChatProtocol
+        let familiarTurn = familiarSession.familiarChatTurnContext(query: "manage my agents")
+        let familiarFull = familiarSession.cantripHomeInstructions
+        XCTAssertTrue(familiarSystem.contains("cantrip-rule"))
+        XCTAssertTrue(familiarSystem.contains("cantrip-agent"))
+        XCTAssertTrue(familiarTurn.contains(rule.id.uuidString))
+        XCTAssertTrue(familiarTurn.contains("Prompt Index Rule"))
+        XCTAssertTrue(familiarTurn.contains(agent.id.uuidString))
+        XCTAssertTrue(familiarFull.contains(rule.id.uuidString))
+        XCTAssertTrue(familiarFull.contains("cantrip-agent"))
+
+        // Background Home protocol must NOT advertise cantrip-rule / cantrip-agent creation blocks.
+        let bgSession = ChatSession(id: UUID(), cantripHomeRun: true)
+        XCTAssertFalse(bgSession.cantripHomeInstructions.contains("cantrip-agent"))
+    }
 }

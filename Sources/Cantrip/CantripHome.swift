@@ -2458,9 +2458,14 @@ extension ChatSession {
                 + "\n\n" + HomeViews.protocolGuidance
                 + "\n\n" + HomeSpaces.protocolGuidance
                 + "\n\n" + HomeSuggestions.protocolGuidance
-                + (compact ? "" : HomeViews.shared.index().isEmpty ? "" : "\n" + HomeViews.shared.index())
-                + (compact ? "" : HomeSpaces.shared.index().isEmpty ? "" : "\n" + HomeSpaces.shared.index())
-                + (compact ? "" : HomeSuggestions.shared.index().isEmpty ? "" : "\n" + HomeSuggestions.shared.index())
+                + "\n\n" + SpecialistAgentHomeBlocks.protocolGuidance
+                + (compact ? "" : [
+                    CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false),
+                    SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents),
+                    HomeViews.shared.index(),
+                    HomeSpaces.shared.index(),
+                    HomeSuggestions.shared.index(),
+                ].filter { !$0.isEmpty }.map { "\n" + $0 }.joined())
         let zoneText = compact ? "Each message gives the current time zone." : "Current time zone: \(zone)."
         let modelText = compact ? "Each message lists the tiers and model IDs." : "Models: \(modelList)."
         let treatText = compact
@@ -2643,9 +2648,10 @@ extension ChatSession {
         let spaces = HomeSpaces.shared.index()
         let suggestions = HomeSuggestions.shared.index()
         let agentsIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false)
+        let rulesIndex = SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents)
         homeDataSections = [HomeRepeatedData.tasks(index, file: CantripHomeStore.tasksFile.path),
                             HomeRepeatedData.tabs(tabs), HomeRepeatedData.background(background)]
-        let extras = [agentsIndex, views, spaces, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
+        let extras = [agentsIndex, rulesIndex, views, spaces, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
         return """
 
 
@@ -2715,7 +2721,7 @@ extension ChatSession {
         var notices = delegations.notices
         var failures = delegations.failures
         var processed: [CantripHomeBlock.Kind: Int] = [:]
-        for block in blocks where block.kind != .delegate {
+        for block in blocks where block.kind != .delegate && block.kind != .rule && block.kind != .agent {
             do {
                 let maxCount = block.kind == .muse ? 2 : (block.kind == .view || block.kind == .space) ? 3 : 8
                 let maxBytes = block.kind == .space ? HomeSpaceValidation.maximumBundleBytes + 16_384
@@ -2737,6 +2743,12 @@ extension ChatSession {
                 }
             }
         }
+        let specialist = SpecialistAgentHomeBlocks.applyBatch(
+            blocks.filter { $0.kind == .rule || $0.kind == .agent },
+            allowed: isAttendedHomeOrFamiliar
+        )
+        notices += specialist.notices
+        failures += specialist.failures
         cantripHomeNotices += notices
         if !blocks.isEmpty { text = text.trimmingCharacters(in: .whitespacesAndNewlines) }
         if let correction = cantripHomeCorrection {
@@ -2820,6 +2832,8 @@ extension ChatSession {
             }
         case .delegate:
             throw CantripHomeError(500, "Handoffs are saved with the other handoffs.")
+        case .rule, .agent:
+            throw CantripHomeError(500, "Shared rules and specialist agents are saved together in batch.")
         }
     }
 }

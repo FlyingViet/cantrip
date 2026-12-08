@@ -381,6 +381,15 @@ final class CantripHomeDelegations {
         manager?.agentSessions[id]
     }
 
+    @discardableResult
+    func ensureAgentSession(for agent: SpecialistAgent) -> ChatSession? {
+        manager?.ensureAgentSession(for: agent)
+    }
+
+    func removeAgentSession(id: UUID) {
+        manager?.removeAgentSession(id: id)
+    }
+
     func attach(manager: SessionManager) {
         guard self.manager !== manager else { return refresh() }
         self.manager = manager

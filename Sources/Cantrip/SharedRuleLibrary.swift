@@ -107,7 +107,7 @@ struct AgentGuardrailSpec: Codable, Equatable, Sendable {
         let lower = instruction.lowercased()
         var specs: [AgentGuardrailSpec] = []
 
-        if containsAny(lower, ["no shell", "never run shell", "disable shell", "block shell", "no terminal", "no bash"]) {
+        if containsAny(lower, ["no shell", "never run shell", "never execute shell", "disable shell", "block shell", "no terminal", "no bash"]) {
             specs.append(AgentGuardrailSpec(preset: .noShell))
         }
         if containsAny(lower, ["no file write", "read-only file", "never edit file", "never modify file", "no writes"]) {
@@ -679,8 +679,8 @@ enum SharedRuleLibraryError: LocalizedError {
 final class SharedRuleLibrary: ObservableObject {
     static let shared = SharedRuleLibrary()
 
-    static let maximumRules = 200
-    static let maximumInstructionLength = 1_200
+    nonisolated static let maximumRules = 200
+    nonisolated static let maximumInstructionLength = 1_200
 
     @Published private(set) var rules: [SharedRule] = []
     @Published private(set) var revision = UUID()

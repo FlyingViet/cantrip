@@ -604,16 +604,18 @@
         "Sources/Cantrip/SpecialistAgents.swift",
         "Sources/Cantrip/SharedRuleLibrary.swift",
         "Sources/Cantrip/SpecialistAgentComms.swift",
+        "Sources/Cantrip/SpecialistAgentHomeBlocks.swift",
+        "Sources/Cantrip/CantripHomeProtocol.swift",
         "Sources/Cantrip/RemoteControl/RemoteAgentRoutes.swift"
       ],
-      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, manage Shared Rule Library, consult collaborators (hop depth 1), or delegate from Main Feed.",
+      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, emit cantrip-rule/cantrip-agent blocks from Home or Familiar chat, manage Shared Rule Library, consult collaborators (hop depth 1), or delegate from Main Feed.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "test-specialist-agents"]
       },
       "proof": {
         "assertions": [
-          "SpecialistAgentsXCTests passes (agents.json & rules.json CRUD/sync/unlink/promote, agentSessions isolation, soft+hard rule compilation, AgentPolicyGate enforcement, delegation firewall, hop-depth-1 read-only MCP consults, owned task rule inheritance, APNs routing, and REST draft/polish endpoints)"
+          "SpecialistAgentsXCTests passes (agents.json & rules.json CRUD/sync/unlink/promote, cantrip-rule & cantrip-agent Home/Familiar chat blocks with multi-block ordering & strict validation, agentSessions isolation, soft+hard rule compilation, AgentPolicyGate enforcement, delegation firewall, hop-depth-1 read-only MCP consults, owned task rule inheritance, APNs routing, and REST draft/polish endpoints)"
         ]
       }
     },

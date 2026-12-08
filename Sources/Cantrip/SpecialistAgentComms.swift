@@ -18,6 +18,7 @@ extension ChatSession {
             HomeViews.shared.index(),
             HomeSuggestions.shared.index(),
             CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: true),
+            SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents),
         ].filter { !$0.isEmpty }.joined(separator: "\n")
         return """
 
@@ -40,6 +41,8 @@ extension ChatSession {
         \(HomeSuggestions.protocolGuidance)
 
         \(HomeViews.protocolGuidance)
+
+        \(SpecialistAgentHomeBlocks.protocolGuidance)
 
         \(PlaceCardResolver.agentGuidance)
 
@@ -66,8 +69,9 @@ extension ChatSession {
         let views = HomeViews.shared.index()
         let suggestions = HomeSuggestions.shared.index()
         let agentsIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: true)
+        let rulesIndex = SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents)
         homeDataSections = [HomeRepeatedData.tasks(index, file: CantripHomeStore.tasksFile.path)]
-        let extras = [agentsIndex, spaces, views, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
+        let extras = [agentsIndex, rulesIndex, spaces, views, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
         return """
 
 

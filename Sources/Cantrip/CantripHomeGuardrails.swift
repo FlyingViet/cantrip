@@ -579,7 +579,7 @@ enum CantripHomeActionPolicy {
 
     private static let protectedWrite = deny(
         "Cantrip Home's own task, record and run files change only through Cantrip. Use a "
-            + "cantrip-task or cantrip-task-records block (or tell the user) instead."
+            + "cantrip-task, cantrip-task-records, cantrip-rule or cantrip-agent block (or tell the user) instead."
     )
 
     private static func deny(_ reason: String) -> CantripHomeActionDecision {
