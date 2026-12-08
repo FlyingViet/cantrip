@@ -9,6 +9,14 @@ extension ChatSession {
     static let privacyHomeConversationKey = "home-chat"
     static let privacyFamiliarConversationKey = "familiar-chat"
 
+    /// True for regular coding project tabs and their child tabs (excludes Home, Familiar,
+    /// Specialist Agents, background runs, private tabs, Muse, and Watch Voice).
+    var isCodingProjectTab: Bool {
+        !isCantripHome && !isFamiliar && !isSpecialistAgent && !isCantripHomeBackground
+            && !isPrivate && !isLocalPrivate && !isMuseTab && !isWatchVoice
+            && privateStorageError == nil
+    }
+
     var privacyConversationKey: String {
         if let agentID = specialistAgentID { return "agent:\(agentID.uuidString)" }
         return isFamiliar ? Self.privacyFamiliarConversationKey : Self.privacyHomeConversationKey
@@ -478,6 +486,11 @@ extension ChatSession {
                 : compactHome
                     ? (isFamiliar ? familiarChatTurnContext(query: query) : cantripHomeChatTurnContext(query: query))
                     : cantripHomeInstructions
+        } else if includesHomeInstructions, isCodingProjectTab {
+            let specialists = CantripHomeDelegations.shared.codingProjectSpecialistsContext()
+            if !specialists.isEmpty {
+                backendPrompt += "\n\n" + specialists
+            }
         }
         let ambientStart = backendPrompt.utf8.count
         defer {

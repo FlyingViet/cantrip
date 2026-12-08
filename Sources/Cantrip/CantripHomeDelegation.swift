@@ -508,8 +508,11 @@ final class CantripHomeDelegations {
         }
         // Specialist Agent delegation (allowed from both Familiar Main Feed and Cantrip Home; never child-tab merged).
         if let targetID = proposal.tabID,
-           let agentSession = manager.agentSessions[targetID],
            let agent = SpecialistAgentStore.shared.agent(id: targetID) {
+            if fromFamiliar, agent.canAccessCodingProjects {
+                throw CantripHomeError(403, "Familiar can only delegate to personal Specialist Agents, not coding Specialist Agents.")
+            }
+            let agentSession = manager.agentSessions[targetID] ?? manager.ensureAgentSession(for: agent)
             let label = (proposal.summary ?? "")
                 .trimmingCharacters(in: .whitespacesAndNewlines)
             let firstLine = prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? prompt
@@ -1451,11 +1454,28 @@ final class CantripHomeDelegations {
         "doneWhen":"what finished and verified looks like",
         "dependsOn":"the queued or running work it must wait for, or null","prompt":"extra instructions or null",
         "childTab":true only to start it now in a child tab of a busy tab (independent work), else null}
-        Stay in Home and answer directly, without this block, when the user only mentions,
-        references, asks about, compares, or wants status, metrics, explanations or analysis of a
-        project, or explicitly asks you to handle it here. If checking something reveals that a
+        Specialist Agents — each active Specialist Agent listed below owns a domain or review
+        specialty. Automatically route matching requests to the matching Specialist Agent(s) with
+        `cantrip-delegate` using `"agentID":"agent UUID from the Active Specialist Agents list"`
+        (same brief fields: `summary`, `goal`, `context`, `constraints`, `doneWhen`; never
+        `childTab` or `newTab`):
+        - Route standalone personal/operations domain requests to the matching `[personal]`
+          Specialist Agent.
+        - Route standalone or cross-repo design/UX reviews, QA/release readiness checks, or
+          security/privacy/public-repo audits to the matching `[coding]` Specialist Agent.
+        - Keep per-repo code edits, bug fixes, feature implementation, commits, releases, and
+          deploys owned by the matching Project Tab (`tabID`) — never replace Project Tab ownership
+          for code changes.
+        - Reply with one short sentence naming the Specialist Agent(s) taking it, then end with the
+          `cantrip-delegate` block(s) (at most 3 total per reply). For a quick read-only specialist
+          check before answering in Home, consult via `\(TabInsight.command) tab ask <agentID> "question"`
+          (read-only, hop depth 1).
+        Stay in Home and answer directly, without this block, when neither a listed Project Tab
+        owns the change work nor an active Specialist Agent matches the domain/review/audit
+        request, when the user only asks quick status/meta questions, or when the user explicitly
+        asks you to handle it here or skip specialist checks. If checking something reveals that a
         fix is needed, report what you found and hand off only the change work with your findings
-        in the prompt. If no listed tab owns that project, do the work here. Scheduled tasks and
+        in the prompt. If no listed tab or specialist owns that work, do the work here. Scheduled tasks and
         automated incidents never run in this chat: Cantrip runs them in hidden background
         sessions and hands an automated incident straight to the tab that owns its project.
         New tabs: open one only when the user asks for a new tab ("in a new tab", "make a tab for
@@ -2020,7 +2040,7 @@ extension ChatSession {
                 }
                 var delegation = try CantripHomeDelegations.shared.dispatch(
                     .init(tabID: tabID, summary: label, prompt: prompt),
-                    fromFamiliar: isFamiliar || isSpecialistAgent
+                    fromFamiliar: isFamiliar || (isSpecialistAgent && specialistAgent?.canAccessCodingProjects != true)
                 )
                 if proposal.childTab == true, delegation.isAgent != true, delegation.status != .queued {
                     delegation.childTabRequest = "Not needed: “\(delegation.tabTitle)” was free, so it started there."

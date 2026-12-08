@@ -311,7 +311,7 @@ enum TabMentions {
         }
 
         if session.isFamiliar {
-            return allAgents.map(agentCandidate)
+            return allAgents.filter { !$0.canAccessCodingProjects }.map(agentCandidate)
         }
         if let agentID = session.specialistAgentID, let me = SpecialistAgentStore.shared.agent(id: agentID) {
             var results: [Candidate] = []
@@ -328,6 +328,11 @@ enum TabMentions {
         }
         if session.isCantripHome {
             return allAgents.filter(\.showInCantrip).map(agentCandidate) + projectCandidates()
+        }
+        if session.isCodingProjectTab {
+            return allAgents
+                .filter { $0.canAccessCodingProjects && $0.collaborateWithAgents }
+                .map(agentCandidate) + projectCandidates()
         }
         return projectCandidates()
     }
@@ -360,12 +365,24 @@ enum TabMentions {
                 lines.append("- @\(label) · \(mention.id.uuidString): \(session.isSpecialistAgent ? "this agent conversation itself" : "this tab itself")")
                 continue
             }
-            // Specialist Agent mention resolution (respecting collaborator allowlist).
+            // Specialist Agent mention resolution (respecting firewall & collaborator allowlist).
             if let targetAgent = SpecialistAgentStore.shared.agent(id: mention.id) {
                 if let askerAgentID = session.specialistAgentID {
                     let check = SpecialistAgentStore.shared.canConsult(from: askerAgentID, to: targetAgent.id)
                     guard check.allowed else {
                         lines.append("- @\(label): unavailable (\(check.reason ?? "not an allowed collaborator")). Do not consult this agent.")
+                        continue
+                    }
+                } else if session.isFamiliar, targetAgent.canAccessCodingProjects {
+                    lines.append("- @\(label): unavailable (coding Specialist Agents are isolated from Familiar).")
+                    continue
+                } else if session.isCodingProjectTab {
+                    guard targetAgent.canAccessCodingProjects else {
+                        lines.append("- @\(label): unavailable (personal Specialist Agents are isolated from coding project tabs).")
+                        continue
+                    }
+                    guard targetAgent.collaborateWithAgents else {
+                        lines.append("- @\(label): unavailable (\(targetAgent.name) does not accept consults).")
                         continue
                     }
                 }
