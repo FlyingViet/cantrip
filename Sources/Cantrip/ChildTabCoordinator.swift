@@ -574,7 +574,13 @@ final class ChildTabCoordinator {
                   + (record.state == .merged && record.remote != nil ? " on \(record.target)" : "")
                   + (record.note.map { ": \($0.prefix(200))" } ?? ""))
         if record.state.isSettled { archive(record) }
-        if Self.isWaiting(record) { scheduleWaitingRetry() }
+        if Self.isWaiting(record) {
+            scheduleWaitingRetry()
+        } else if !store.records.values.contains(where: Self.isWaiting) {
+            waitingRetry?.cancel()
+            waitingRetry = nil
+            waitingRetryIntervalActive = nil
+        }
         if record.state == .merged, record.mergedWhileParentWorked == true { tellParent(about: record) }
     }
 
@@ -615,6 +621,7 @@ final class ChildTabCoordinator {
     /// rebase) is tried again, besides when its parent finishes a turn. Tests shorten it.
     static var waitingRetryInterval: UInt64 = 120_000_000_000
     private var waitingRetry: Task<Void, Never>?
+    private var waitingRetryIntervalActive: UInt64?
 
     static func isWaiting(_ record: ChildTab) -> Bool { record.state == .finished && record.note != nil }
 
@@ -623,15 +630,22 @@ final class ChildTabCoordinator {
     static var busyRetryInterval: UInt64 = 30_000_000_000
 
     private func scheduleWaitingRetry() {
-        guard waitingRetry == nil else { return }
         let busy = store.records.values.contains { record in
             Self.isWaiting(record) && parent(of: record)?.isStreaming == true && mayMergeWhileBusy(record, option: nil)
         }
         let interval = busy ? min(Self.busyRetryInterval, Self.waitingRetryInterval) : Self.waitingRetryInterval
+        if let active = waitingRetryIntervalActive, waitingRetry != nil {
+            guard interval < active else { return }
+            waitingRetry?.cancel()
+            waitingRetry = nil
+            waitingRetryIntervalActive = nil
+        }
+        waitingRetryIntervalActive = interval
         waitingRetry = Task { [weak self] in
             try? await Task.sleep(nanoseconds: interval)
             guard let self, !Task.isCancelled else { return }
             self.waitingRetry = nil
+            self.waitingRetryIntervalActive = nil
             for record in self.store.records.values where Self.isWaiting(record) { self.queueMerge(record.id) }
         }
     }
