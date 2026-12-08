@@ -1650,4 +1650,212 @@ final class FamiliarTests: XCTestCase {
             "Reduced by iOS Settings (~1 km)"
         )
     }
+
+    /// Regression test: on unfolded Duo landscape (and when the keyboard opens), a tall sidebar
+    /// with expanded Agents and pinned spaces must scroll inside the sidebar instead of vertically
+    /// expanding `FamiliarDuoShellColumns` and pushing the main chat composer off-screen.
+    @MainActor
+    func testExpandedAgentsSidebarDoesNotExpandChatOrPushComposerOffScreen() async throws {
+        let savedExpanded = UserDefaults.standard.object(forKey: "familiar.agents.expanded")
+        UserDefaults.standard.set(true, forKey: "familiar.agents.expanded")
+        defer {
+            if let savedExpanded {
+                UserDefaults.standard.set(savedExpanded, forKey: "familiar.agents.expanded")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "familiar.agents.expanded")
+            }
+        }
+
+        let store = FamiliarStore()
+        store.spaces = (0..<6).map { i in
+            CantripSpaceSummary(
+                id: String(format: "00000000-0000-4000-8000-%012d", i + 1),
+                name: "Pinned Space \(i + 1)",
+                subtitle: "Workspace",
+                icon: "sparkles",
+                accent: "#4C9DFF",
+                pinned: true,
+                isPrivate: false,
+                bundleRevision: "b1",
+                stateRevision: "s1"
+            )
+        }
+        let remote = CantripRemoteModel()
+        remote.supportsSpecialistAgents = true
+        let agentMeta: [(String, String, String, String)] = [
+            ("Finance Coach", "Personal finance, bills, subscriptions", "chart.line.uptrend.xyaxis", "#26C281"),
+            ("Travel & Events", "Trips, award flights, hotels", "airplane", "#4C9DFF"),
+            ("App Ops", "Daily metrics, release health", "waveform.path.ecg", "#8B7CFF"),
+            ("Career Advisor", "Role planning and prep", "briefcase", "#E0A84B"),
+            ("Homelab Ops", "Smart home, Docker, network", "server.rack", "#E05A8D"),
+            ("Design Reviewer", "Layout guidelines and visuals", "paintbrush", "#D84A8B"),
+            ("Release QA", "Launch checks and builds", "checkmark.shield", "#26C281"),
+            ("Schedule Helper", "Calendar and daily reminders", "calendar", "#5B7CFA"),
+        ]
+        remote.agents = agentMeta.enumerated().map { i, meta in
+            CantripSpecialistAgent(
+                id: String(format: "30000000-0000-4000-8000-%012d", i + 1),
+                name: meta.0,
+                subtitle: meta.1,
+                icon: meta.2,
+                accent: meta.3,
+                expertise: "Handles domain tasks.",
+                sharedRuleLinks: [],
+                customRules: [],
+                allowedMCPServers: [],
+                ownedSpaceIDs: [],
+                ownedTaskIDs: [],
+                collaborateWithAgents: false,
+                allowedCollaborators: [],
+                showInCantrip: true,
+                canAccessCodingProjects: false,
+                modelTier: "standard",
+                privacyMode: "cloudAllowed",
+                notificationTarget: .familiar
+            )
+        }
+        let transcriptJSON = (0..<8).map { i -> String in
+            let role = i.isMultiple(of: 2) ? "user" : "assistant"
+            let text = i.isMultiple(of: 2)
+                ? "Can you check how everything is running today (\(i + 1))?"
+                : "Everything looks healthy across your services and scheduled tasks. Ready for the next step."
+            return """
+            {"id":"msg-\(i)","role":"\(role)","text":"\(text)"}
+            """
+        }.joined(separator: ",")
+        let familiarSession = try JSONDecoder().decode(CantripRemoteSession.self, from: Data("""
+        {
+          "id": "\(CantripFamiliarIdentity.sessionID)",
+          "title": "Familiar",
+          "workdir": "/tmp",
+          "isStreaming": false,
+          "canResume": false,
+          "councilMode": false,
+          "queuedCount": 0,
+          "queuePaused": false,
+          "isFamiliar": true,
+          "supportsMessageReplies": true,
+          "transcript": [\(transcriptJSON)]
+        }
+        """.utf8))
+        remote.sessions = [familiarSession]
+        remote.selectedSessionID = familiarSession.id
+        remote.selectedSession = familiarSession
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.overrideUserInterfaceStyle = .dark
+        defer { window.isHidden = true }
+
+        let traits = ChatDisplayTraits(
+            hasVerticalBar: false, isLandscape: true, isFolded: false, allowsSidebarLayout: true, isHingeOpen: true
+        )
+        let shell = VStack(spacing: 0) {
+            FamiliarTopBar(
+                store: store,
+                remote: remote,
+                isUnfolded: true,
+                isSidebarOpen: true,
+                showsInlineClockAndBattery: true,
+                barWidth: 951,
+                onToggleNavigation: {}
+            )
+            .frame(height: 52)
+            .background(Color(red: 0.07, green: 0.078, blue: 0.115))
+            Divider().overlay(Color.white.opacity(0.08))
+
+            FamiliarDuoShellColumns(
+                isSidebarOpen: true,
+                liveOverlays: false,
+                canSwipeSidebar: false,
+                isSpaceOpen: false,
+                openSidebar: {},
+                dismissSidebar: { _ in },
+                besideSidebar: {
+                    FamiliarSidebarView(
+                        store: store,
+                        remote: remote,
+                        placement: .beside,
+                        showsFooterSettings: false,
+                        onDismiss: {}
+                    )
+                },
+                overlaySidebar: {
+                    FamiliarSidebarView(
+                        store: store,
+                        remote: remote,
+                        placement: .drawer,
+                        showsFooterSettings: false,
+                        onDismiss: {}
+                    )
+                },
+                content: {
+                    FamiliarChatView(store: store, remote: remote)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(red: 0.05, green: 0.055, blue: 0.08))
+        .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
+        .environment(\.chatDisplayTraits, traits)
+        .environment(\.familiarUsesTopBar, true)
+
+        let controller = UIHostingController(rootView: shell)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+
+        func allSubviews(in root: UIView) -> [UIView] {
+            var list: [UIView] = [root]
+            for child in root.subviews { list.append(contentsOf: allSubviews(in: child)) }
+            return list
+        }
+
+        // Test both unfolded Duo landscape (951x675) and keyboard-open height (951x350).
+        for size in [CGSize(width: 951, height: 675), CGSize(width: 951, height: 350)] {
+            window.frame = CGRect(origin: .zero, size: size)
+            controller.view.frame = window.bounds
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(250))
+            controller.view.layoutIfNeeded()
+
+            let views = allSubviews(in: controller.view)
+
+            // Verify the left sidebar scrolls vertically instead of expanding the split shell.
+            let sidebarScrollViews = views.compactMap { $0 as? UIScrollView }.filter { sv in
+                let rect = sv.convert(sv.bounds, to: window)
+                return rect.minX < 20 && rect.width >= 200 && rect.width <= FamiliarDuoLayoutMetrics.sidebarWidth + 10
+            }
+            let sidebarScroll = try XCTUnwrap(sidebarScrollViews.first, "Expected scrollable sidebar at \(size)")
+            let sidebarRect = sidebarScroll.convert(sidebarScroll.bounds, to: window)
+            XCTAssertLessThanOrEqual(
+                sidebarRect.maxY,
+                size.height + 1,
+                "Sidebar ScrollView must stay bounded within screen height at \(size): \(sidebarRect)"
+            )
+            XCTAssertGreaterThan(
+                sidebarScroll.contentSize.height,
+                sidebarScroll.bounds.height,
+                "Tall sidebar content (8 agents + 6 pinned spaces) should scroll inside the sidebar at \(size)"
+            )
+
+            // Find the chat composer text input on the right half of the split (x >= sidebarWidth).
+            let composerInputs = views.filter { view in
+                guard view is UITextView || view is UITextField else { return false }
+                let rect = view.convert(view.bounds, to: window)
+                return rect.minX >= FamiliarDuoLayoutMetrics.sidebarWidth - 10 && rect.width > 120
+            }
+            let composer = try XCTUnwrap(composerInputs.first, "Expected visible chat composer input at \(size)")
+            let composerRect = composer.convert(composer.bounds, to: window)
+            XCTAssertGreaterThanOrEqual(composerRect.minY, 50, "Composer must stay below top bar at \(size)")
+            XCTAssertLessThanOrEqual(
+                composerRect.maxY,
+                size.height + 1,
+                "Expanded Agents sidebar must not push chat composer off bottom of screen at \(size): composer=\(composerRect)"
+            )
+            XCTAssertGreaterThan(composerRect.height, 20)
+        }
+    }
 }
