@@ -37,7 +37,8 @@ describe("card symbols", () => {
 
   it("maps the host's symbols to Lucide icons, with or without .fill", () => {
     for (const symbol of ["airplane", "link", "star.fill", "shippingbox.fill", "phone", "globe", "cup.and.saucer.fill", "fork.knife",
-      "birthday.cake.fill", "mappin", "cross.case.fill", "bed.double.fill", "sun.max.fill", "exclamationmark.icloud"]) {
+      "birthday.cake.fill", "mappin", "cross.case.fill", "bed.double.fill", "sun.max.fill", "exclamationmark.icloud",
+      "flame.fill", "hand.thumbsup.fill", "tag.fill", "bag.fill"]) {
       expect(symbolIcon(symbol), symbol).toBe(symbol);
     }
     expect(symbolIcon("bell.fill")).toBe("bell");

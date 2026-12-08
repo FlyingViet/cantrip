@@ -97,6 +97,12 @@ struct CardDocument: Codable, Equatable, Sendable, Identifiable {
         var highText: String?
         var trailing: String?
         var pinID: String?
+        /// A thumbnail cached on the Mac (`GET /api/v1/link-previews/image?id=`); never authored
+        /// directly by tools or models (the Mac resolves verified `imageUrl`s into `imageID`).
+        var imageID: String?
+        /// Pre-resolution public HTTPS image URL from a tool result; stripped by `presented`
+        /// once resolved so clients only ever fetch cached Mac thumbnails.
+        var imageUrl: String?
         var badges: [Badge]?
         var actions: [Action]?
         var accessibilityLabel: String?
@@ -255,10 +261,26 @@ struct CardDocument: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// The card as clients get it.
+    /// True while any list item still carries an unresolved `imageUrl` waiting for the Mac to cache.
+    var hasPendingImages: Bool {
+        blocks.contains { block in
+            (block.items ?? []).contains { $0.imageID == nil && !($0.imageUrl ?? "").isEmpty }
+        }
+    }
+
+    /// The card as clients get it (never exposes `refresh` metadata or raw third-party `imageUrl`s).
     var presented: CardDocument {
         var copy = self
         copy.refresh = nil
+        for bIndex in copy.blocks.indices {
+            guard var items = copy.blocks[bIndex].items else { continue }
+            var changed = false
+            for iIndex in items.indices where items[iIndex].imageUrl != nil {
+                items[iIndex].imageUrl = nil
+                changed = true
+            }
+            if changed { copy.blocks[bIndex].items = items }
+        }
         return copy
     }
 
@@ -277,7 +299,7 @@ struct CardDocument: Codable, Equatable, Sendable, Identifiable {
 
     /// The paired-client contract: `cards` on a reply, shared by every client.
     var snapshot: [String: Any] {
-        guard let data = try? Self.encoder.encode(self),
+        guard let data = try? Self.encoder.encode(self.presented),
               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return [:] }
         return object
     }
@@ -522,12 +544,17 @@ enum ToolCards {
     /// can do this next to, or instead of, an MCP Apps HTML view).
     static let toolCardKey = "cantrip/card"
 
-    /// The newest tool result in `activities` that makes a card.
-    static func card(from activities: [ToolActivity], now: Date = Date()) -> CardDocument? {
+    /// The newest tool result in `activities` that makes a card. `replyText` lets menu/search
+    /// cards highlight the exact items the assistant recommended in its reply.
+    static func card(from activities: [ToolActivity], replyText: String = "", now: Date = Date()) -> CardDocument? {
         for activity in flattened(activities).reversed() where activity.state == .succeeded {
             guard let output = activity.output else { continue }
             if let card = toolAuthoredCard(output: output, toolName: activity.toolName, now: now) { return card }
             if isFlightSearch(activity.toolName), let card = KiwiFlightCards.card(from: output, now: now) { return card }
+            if isUberEatsMenu(activity.toolName),
+               let card = UberEatsCards.menuCard(from: output, replyText: replyText, now: now) { return card }
+            if isUberEatsSearch(activity.toolName),
+               let card = UberEatsCards.searchCard(from: output, replyText: replyText, now: now) { return card }
         }
         return nil
     }
@@ -542,6 +569,14 @@ enum ToolCards {
 
     static func isFlightSearch(_ toolName: String) -> Bool {
         normalized(toolName).hasSuffix("searchflight")
+    }
+
+    static func isUberEatsMenu(_ toolName: String) -> Bool {
+        normalized(toolName).hasSuffix("ubereatsmenu")
+    }
+
+    static func isUberEatsSearch(_ toolName: String) -> Bool {
+        normalized(toolName).hasSuffix("ubereatssearch")
     }
 
     /// `{"cantrip/card": {...}}` anywhere at the top of a JSON result.
@@ -734,6 +769,352 @@ enum KiwiFlightCards {
     }()
 }
 
+// MARK: - Uber Eats smart cards
+
+/// Smart menu and restaurant cards built from `uber_eats_menu` and `uber_eats_search` tool results.
+/// Highlights the exact dishes or restaurants recommended in `replyText` (with photos, prices,
+/// badges, and descriptions) and places additional menu items in a collapsible drawer.
+enum UberEatsCards {
+    static let maximumPrimaryItems = 8
+    static let maximumMoreItems = 12
+    static let maximumSearchResults = 8
+
+    static func menuCard(from output: String, replyText: String = "", now: Date = Date()) -> CardDocument? {
+        let head = JSONPrefix.firstObject(in: output)
+        let rawItems = (head?["items"] as? [[String: Any]]) ?? JSONPrefix.objects(inArray: "items", of: output)
+        let items = rawItems.filter { !trimmed($0["name"] as? String).isEmpty }
+        guard !items.isEmpty else { return nil }
+
+        let store = head?["store"] as? [String: Any] ?? [:]
+        let storeName = trimmed(store["name"] as? String)
+        let title = storeName.isEmpty ? "Uber Eats Menu" : storeName
+        let storeURL = safePublicURL(store["url"] as? String)
+
+        var header = CardDocument.Block(type: "header")
+        header.symbol = "fork.knife"
+        header.title = title
+
+        var subParts: [String] = []
+        if let rating = (store["rating"] as? NSNumber)?.doubleValue {
+            let reviews = trimmed(store["reviews"] as? String)
+            subParts.append(reviews.isEmpty ? String(format: "%.1f", rating) : "\(String(format: "%.1f", rating)) (\(reviews))")
+            header.subtitleSymbol = "star.fill"
+        }
+        if let eta = nonEmpty(store["eta"] as? String) { subParts.append(eta) }
+        if let hours = nonEmpty(store["hours"] as? String) { subParts.append(hours) }
+        if !subParts.isEmpty { header.subtitle = subParts.joined(separator: " · ") }
+
+        var lines: [String] = []
+        if let address = nonEmpty(store["address"] as? String) { lines.append(address) }
+        if !lines.isEmpty { header.lines = lines }
+
+        var blocks: [CardDocument.Block] = [header]
+
+        let promos = (store["promos"] as? [String] ?? []).map(trimmed).filter { !$0.isEmpty }.prefix(3)
+        if !promos.isEmpty {
+            var promoBlock = CardDocument.Block(type: "badges")
+            promoBlock.badges = promos.map { CardDocument.Badge(text: CardValidation.clip($0, 60), tone: "positive", symbol: "tag.fill") }
+            blocks.append(promoBlock)
+        }
+
+        let matchedIndices = matchedItemIndices(in: items, replyText: replyText, nameKey: "name")
+        let primaryIndices: [Int]
+        let listTitle: String
+        if !matchedIndices.isEmpty {
+            primaryIndices = Array(matchedIndices.prefix(maximumPrimaryItems))
+            listTitle = "Suggested Picks"
+        } else {
+            primaryIndices = Array(items.indices.prefix(maximumPrimaryItems))
+            listTitle = "Menu Highlights"
+        }
+
+        var primaryList = CardDocument.Block(type: "list")
+        primaryList.title = listTitle
+        primaryList.items = primaryIndices.enumerated().map { pos, idx in
+            menuItem(for: items[idx], id: "menu-\(pos)")
+        }
+        blocks.append(primaryList)
+
+        let primarySet = Set(primaryIndices)
+        let remaining = items.indices.filter { !primarySet.contains($0) }.prefix(maximumMoreItems)
+        if !remaining.isEmpty {
+            var moreList = CardDocument.Block(type: "list")
+            moreList.title = "More on the menu"
+            moreList.collapsed = true
+            let totalMore = items.count - primarySet.count
+            moreList.subtitle = totalMore == 1 ? "1 more item" : "\(totalMore) more items"
+            moreList.items = remaining.enumerated().map { pos, idx in
+                menuItem(for: items[idx], id: "more-\(pos)")
+            }
+            blocks.append(moreList)
+        }
+
+        let idSlug = title.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(32)
+        return CardDocument(
+            id: "ubereats-menu-" + (idSlug.isEmpty ? "store" : String(idSlug)),
+            type: "menu",
+            accessibilityLabel: "\(title) menu",
+            source: .init(
+                kind: "tool",
+                name: "Uber Eats",
+                attribution: "Menu from Uber Eats",
+                url: storeURL ?? "https://www.ubereats.com/",
+                updatedAt: now
+            ),
+            blocks: blocks
+        ).withFallbackText()
+    }
+
+    static func searchCard(from output: String, replyText: String = "", now: Date = Date()) -> CardDocument? {
+        let head = JSONPrefix.firstObject(in: output)
+        let rawStores = (head?["restaurants"] as? [[String: Any]]) ?? JSONPrefix.objects(inArray: "restaurants", of: output)
+        let stores = rawStores.filter { !trimmed($0["name"] as? String).isEmpty }
+        guard !stores.isEmpty else { return nil }
+
+        let query = trimmed(head?["query"] as? String)
+        let mode = trimmed(head?["dining_mode"] as? String)
+
+        var header = CardDocument.Block(type: "header")
+        header.symbol = "bag.fill"
+        header.title = query.isEmpty ? "Uber Eats Restaurants" : "Uber Eats · \(query)"
+        var subParts: [String] = []
+        if !mode.isEmpty { subParts.append(mode.capitalized) }
+        subParts.append("\(stores.count) \(stores.count == 1 ? "restaurant" : "restaurants")")
+        header.subtitle = subParts.joined(separator: " · ")
+
+        let matched = matchedItemIndices(in: stores, replyText: replyText, nameKey: "name")
+        let ordered = matched + stores.indices.filter { !matched.contains($0) }
+        let shown = Array(ordered.prefix(maximumSearchResults))
+
+        var list = CardDocument.Block(type: "list")
+        list.title = matched.isEmpty ? "Nearby Options" : "Suggested Restaurants"
+        list.items = shown.enumerated().map { pos, idx in
+            restaurantItem(for: stores[idx], id: "store-\(pos)")
+        }
+
+        return CardDocument(
+            id: "ubereats-search-" + (query.lowercased().filter { $0.isLetter || $0.isNumber }.prefix(24)),
+            type: "restaurants",
+            accessibilityLabel: header.title,
+            source: .init(
+                kind: "tool",
+                name: "Uber Eats",
+                attribution: "Restaurants on Uber Eats",
+                url: "https://www.ubereats.com/",
+                updatedAt: now
+            ),
+            blocks: [header, list]
+        ).withFallbackText()
+    }
+
+    private static func menuItem(for raw: [String: Any], id: String) -> CardDocument.Item {
+        var item = CardDocument.Item()
+        item.id = id
+        let name = trimmed(raw["name"] as? String)
+        item.title = CardValidation.clip(name)
+        item.symbol = "fork.knife"
+        if let price = nonEmpty(raw["price"] as? String) {
+            item.trailing = price
+        } else if let value = (raw["price_value"] as? NSNumber)?.doubleValue {
+            item.trailing = String(format: "$%.2f", value)
+        }
+        if let category = nonEmpty(raw["category"] as? String) {
+            let low = category.lowercased()
+            if low != "featured items" && low != "picked for you" {
+                item.subtitle = CardValidation.clip(category, 80)
+            }
+        }
+        var badges: [CardDocument.Badge] = []
+        if let badge = nonEmpty(raw["badge"] as? String) {
+            badges.append(.init(text: CardValidation.clip(badge, 40), tone: "warning", symbol: "flame.fill"))
+        }
+        if let likes = nonEmpty(raw["likes"] as? String) {
+            badges.append(.init(text: CardValidation.clip(likes, 40), tone: "positive", symbol: "hand.thumbsup.fill"))
+        }
+        if !badges.isEmpty { item.badges = badges }
+        if let desc = nonEmpty(raw["description"] as? String) {
+            item.detail = CardValidation.clip(desc, 220)
+        }
+        if let img = safePublicURL((raw["image_url"] as? String) ?? (raw["imageUrl"] as? String)) {
+            item.imageUrl = img
+        }
+        var spoken = [name]
+        if let trailing = item.trailing { spoken.append(trailing) }
+        spoken += badges.map(\.text)
+        if let detail = item.detail { spoken.append(detail) }
+        item.accessibilityLabel = spoken.joined(separator: ", ")
+        return item
+    }
+
+    private static func restaurantItem(for raw: [String: Any], id: String) -> CardDocument.Item {
+        var item = CardDocument.Item()
+        item.id = id
+        let name = trimmed(raw["name"] as? String)
+        item.title = CardValidation.clip(name)
+        item.symbol = "bag.fill"
+        var subParts: [String] = []
+        if let eta = nonEmpty(raw["eta"] as? String) { subParts.append(eta) }
+        if let fee = nonEmpty(raw["delivery_fee"] as? String) { subParts.append(fee) }
+        if !subParts.isEmpty { item.subtitle = subParts.joined(separator: " · ") }
+
+        var badges: [CardDocument.Badge] = []
+        if let rating = (raw["rating"] as? NSNumber)?.doubleValue {
+            let reviews = trimmed(raw["reviews"] as? String)
+            let text = reviews.isEmpty ? String(format: "%.1f", rating) : "\(String(format: "%.1f", rating)) (\(reviews))"
+            badges.append(.init(text: text, tone: "warning", symbol: "star.fill"))
+        }
+        if let promo = (raw["promos"] as? [String])?.first.flatMap(nonEmpty) {
+            badges.append(.init(text: CardValidation.clip(promo, 48), tone: "positive", symbol: "tag.fill"))
+        }
+        if !badges.isEmpty { item.badges = badges }
+        if let img = safePublicURL((raw["image_url"] as? String) ?? (raw["imageUrl"] as? String)) {
+            item.imageUrl = img
+        }
+        if let url = safePublicURL(raw["url"] as? String) {
+            item.actions = [.init(kind: "open", label: "Open", url: url)]
+        }
+        item.accessibilityLabel = ([name, item.subtitle] + badges.map(\.text)).compactMap { $0 }.joined(separator: ", ")
+        return item
+    }
+
+    /// Finds items mentioned in `replyText`, ordered by earliest mention in the reply. Matches exact
+    /// item names first and falls back to base names before parenthetical suffixes (e.g.
+    /// `"Las Vegas Roll"` matching `"Las Vegas Roll (Extra Large)"`).
+    static func matchedItemIndices(in items: [[String: Any]], replyText: String, nameKey: String) -> [Int] {
+        let cleanedReply = normalizedSearchText(replyText)
+        guard !cleanedReply.isEmpty else { return [] }
+        var matches: [(index: Int, offset: Int, length: Int)] = []
+        for (index, raw) in items.enumerated() {
+            let rawName = trimmed(raw[nameKey] as? String)
+            guard rawName.count >= 3 else { continue }
+            var candidates = [normalizedSearchText(rawName)]
+            if let paren = rawName.firstIndex(of: "(") {
+                let base = normalizedSearchText(String(rawName[..<paren]))
+                if base.count >= 4, !candidates.contains(base) { candidates.append(base) }
+            }
+            var best: (offset: Int, length: Int)?
+            for candidate in candidates where candidate.count >= 3 {
+                guard let range = wordBoundaryRange(of: candidate, in: cleanedReply) else { continue }
+                let offset = cleanedReply.distance(from: cleanedReply.startIndex, to: range.lowerBound)
+                if best == nil || offset < best!.offset || (offset == best!.offset && candidate.count > best!.length) {
+                    best = (offset, candidate.count)
+                }
+            }
+            if let best { matches.append((index, best.offset, best.length)) }
+        }
+        matches.sort {
+            if $0.offset != $1.offset { return $0.offset < $1.offset }
+            if $0.length != $1.length { return $0.length > $1.length }
+            return $0.index < $1.index
+        }
+        return matches.map(\.index)
+    }
+
+    private static func normalizedSearchText(_ text: String) -> String {
+        let folded = text.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+        let spaced = folded.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) ? Character($0) : " " }
+        return String(spaced).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    }
+
+    private static func wordBoundaryRange(of needle: String, in haystack: String) -> Range<String.Index>? {
+        var searchStart = haystack.startIndex
+        while searchStart < haystack.endIndex,
+              let range = haystack.range(of: needle, range: searchStart..<haystack.endIndex) {
+            let leadingOK = range.lowerBound == haystack.startIndex
+                || haystack[haystack.index(before: range.lowerBound)] == " "
+            let trailingOK = range.upperBound == haystack.endIndex
+                || haystack[range.upperBound] == " "
+            if leadingOK && trailingOK { return range }
+            searchStart = haystack.index(after: range.lowerBound)
+        }
+        return nil
+    }
+
+    private static func trimmed(_ text: String?) -> String {
+        (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private static func nonEmpty(_ text: String?) -> String? {
+        let t = trimmed(text)
+        return t.isEmpty ? nil : t
+    }
+
+    fileprivate static func safePublicURL(_ raw: String?) -> String? {
+        guard let text = nonEmpty(raw), let url = URL(string: text),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              LinkPreviewSecurity.isAllowed(url: url) else { return nil }
+        return text
+    }
+}
+
+// MARK: - Card Image Resolver
+
+/// Fetches and caches verified item thumbnail `imageUrl`s into `LinkPreviewStore` on the Mac,
+/// replacing each `imageUrl` with its local `imageID` so clients never contact third-party CDNs.
+enum CardImageResolver {
+    static let maximumImagesPerCard = 16
+    static let defaultDeadline: TimeInterval = 6
+
+    static func resolveImages(
+        in card: CardDocument,
+        maxImages: Int = maximumImagesPerCard,
+        deadline: TimeInterval = defaultDeadline
+    ) async -> CardDocument {
+        guard card.hasPendingImages else { return card }
+
+        // Collect unique URLs, prioritizing non-collapsed lists so visible picks always resolve first.
+        var orderedURLs: [String] = []
+        var seen = Set<String>()
+        let blockOrder = card.blocks.indices.sorted { a, b in
+            let aCollapsed = card.blocks[a].collapsed == true
+            let bCollapsed = card.blocks[b].collapsed == true
+            if aCollapsed != bCollapsed { return !aCollapsed }
+            return a < b
+        }
+        for bIdx in blockOrder {
+            for item in card.blocks[bIdx].items ?? [] {
+                guard item.imageID == nil, let raw = item.imageUrl,
+                      let safe = UberEatsCards.safePublicURL(raw),
+                      seen.insert(safe).inserted else { continue }
+                orderedURLs.append(safe)
+                if orderedURLs.count >= maxImages { break }
+            }
+            if orderedURLs.count >= maxImages { break }
+        }
+        guard !orderedURLs.isEmpty else { return card.presented }
+
+        let resolved: [String: String] = await RunCards.bounded(deadline) {
+            await withTaskGroup(of: (String, String?).self, returning: [String: String].self) { group in
+                for raw in orderedURLs {
+                    guard let url = URL(string: raw) else { continue }
+                    group.addTask {
+                        let id = await LinkPreviewStore.shared.cacheCardImage(url: url)
+                        return (raw, id)
+                    }
+                }
+                var map: [String: String] = [:]
+                for await (raw, id) in group {
+                    if let id { map[raw] = id }
+                }
+                return map
+            }
+        } ?? [:]
+
+        var updated = card
+        for bIdx in updated.blocks.indices {
+            guard var items = updated.blocks[bIdx].items else { continue }
+            for iIdx in items.indices {
+                if let raw = items[iIdx].imageUrl {
+                    if let id = resolved[raw] { items[iIdx].imageID = id }
+                    items[iIdx].imageUrl = nil
+                }
+            }
+            updated.blocks[bIdx].items = items
+        }
+        return updated
+    }
+}
+
 // MARK: - Model-written cards
 
 /// A fenced `card` block a reply ends with: labels by the model, values from a tool result it
@@ -783,16 +1164,56 @@ enum ModelCards {
     }
 
     /// The card, sourced to the cited tool, when every value in it is in that tool's output.
+    /// Automatically attaches matching `image_url` thumbnails from the cited tool's JSON items
+    /// when a list row omitted `imageUrl`.
     static func verified(_ proposal: Proposal, activities: [ToolActivity], now: Date = Date()) -> CardDocument? {
         guard let cited = proposal.citedTool.map(ToolCards.normalized), !cited.isEmpty else { return nil }
         let outputs = ToolCards.flattened(activities).filter { activity in
             let name = ToolCards.normalized(activity.toolName)
             return activity.state == .succeeded && (name == cited || name.hasSuffix(cited) || cited.hasSuffix(name))
         }.compactMap(\.output)
-        guard !outputs.isEmpty, CardVerifier.isVerified(proposal.card, against: outputs.joined(separator: "\n")) else { return nil }
-        var card = proposal.card
+        let combined = outputs.joined(separator: "\n")
+        guard !outputs.isEmpty, CardVerifier.isVerified(proposal.card, against: combined) else { return nil }
+        var card = enrichItemImages(proposal.card, fromToolOutputs: outputs)
         card.source = .init(kind: "tool", name: proposal.citedTool, updatedAt: now)
         return card.withFallbackText()
+    }
+
+    /// Matches list item titles in a verified model card against `items`/`restaurants` arrays in
+    /// the cited tool's JSON output to populate verified `imageUrl`s automatically.
+    private static func enrichItemImages(_ card: CardDocument, fromToolOutputs outputs: [String]) -> CardDocument {
+        var imageByTitle: [String: String] = [:]
+        for output in outputs {
+            let objects = JSONPrefix.objects(inArray: "items", of: output)
+                + JSONPrefix.objects(inArray: "restaurants", of: output)
+            for obj in objects {
+                let rawName = ((obj["name"] as? String) ?? (obj["title"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let rawImage = (obj["image_url"] as? String) ?? (obj["imageUrl"] as? String)
+                guard !rawName.isEmpty, let safe = UberEatsCards.safePublicURL(rawImage) else { continue }
+                if imageByTitle[rawName] == nil { imageByTitle[rawName] = safe }
+                if let paren = rawName.firstIndex(of: "(") {
+                    let base = rawName[..<paren].trimmingCharacters(in: .whitespacesAndNewlines)
+                    if base.count >= 4, imageByTitle[base] == nil { imageByTitle[base] = safe }
+                }
+            }
+        }
+        guard !imageByTitle.isEmpty else { return card }
+        var copy = card
+        for bIdx in copy.blocks.indices where copy.blocks[bIdx].type == "list" {
+            guard var items = copy.blocks[bIdx].items else { continue }
+            var changed = false
+            for iIdx in items.indices where items[iIdx].imageUrl == nil && items[iIdx].imageID == nil {
+                let key = (items[iIdx].title ?? items[iIdx].label ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                if let img = imageByTitle[key] {
+                    items[iIdx].imageUrl = img
+                    changed = true
+                }
+            }
+            if changed { copy.blocks[bIdx].items = items }
+        }
+        return copy
     }
 }
 
@@ -852,7 +1273,9 @@ enum CardVerifier {
     }
 
     static func links(in card: CardDocument) -> [String] {
-        ([card.action] + card.blocks.flatMap { ($0.items ?? []).flatMap { $0.actions ?? [] } }).compactMap { $0?.url }
+        let actionURLs = ([card.action] + card.blocks.flatMap { ($0.items ?? []).flatMap { $0.actions ?? [] } }).compactMap { $0?.url }
+        let imageURLs = card.blocks.flatMap { ($0.items ?? []).compactMap(\.imageUrl) }
+        return actionURLs + imageURLs
     }
 
     private static func matches(_ pattern: String, in text: String) -> [String] {
@@ -895,11 +1318,20 @@ enum CardValidation {
             }
             block.tabs = block.tabs.map { Array($0.prefix(6)).map { .init(title: clip($0.title, 40), symbol: $0.symbol, count: max(0, $0.count)) } }
             block.items = block.items.map { items in
-                Array(items.prefix(24)).map { item in
+                var keptImages = 0
+                return Array(items.prefix(24)).map { item in
                     var item = item
                     item.title = item.title.map { clip($0) }
                     item.subtitle = item.subtitle.map { clip($0) }
-                    item.detail = item.detail.map { clip($0) }
+                    item.detail = item.detail.map { clip($0, 260) }
+                    item.imageID = nil
+                    if let rawImg = item.imageUrl, keptImages < 12,
+                       let safeImg = UberEatsCards.safePublicURL(rawImg) {
+                        item.imageUrl = safeImg
+                        keptImages += 1
+                    } else {
+                        item.imageUrl = nil
+                    }
                     item.actions = item.actions.map { $0.prefix(4).compactMap(safe) }
                     return item
                 }
@@ -975,16 +1407,19 @@ enum CardComposer {
     /// Taught to every backend next to the places and weather blocks.
     static let agentGuidance = """
     Cards: Cantrip shows at most one card under a reply, built only from data it can check: the \
-    `places` and `weather` blocks above, and results of tools it knows (flight searches get a card \
-    by themselves). To show other structured results from a tool you called (prices, packages, \
-    schedules), end your reply with a fenced `card` JSON block that cites the tool:
+    `places` and `weather` blocks above, and results of tools it knows (flight searches and Uber \
+    Eats menus/searches get a card automatically — for Uber Eats menus, Cantrip highlights the \
+    exact dishes you recommend with their photos, prices, and descriptions). To show other \
+    structured results from a tool you called (prices, packages, schedules, curated lists), end \
+    your reply with a fenced `card` JSON block that cites the tool:
     ```card
-    {"title":"Order 1234","cite":{"tool":"<the tool's name>"},"blocks":[{"type":"keyValue","rows":[{"key":"Status","value":"Shipped"}]},{"type":"list","items":[{"title":"Item","subtitle":"Detail","trailing":"$12.99"}]}]}
+    {"title":"Order 1234","cite":{"tool":"<the tool's name>"},"blocks":[{"type":"keyValue","rows":[{"key":"Status","value":"Shipped"}]},{"type":"list","items":[{"title":"Item","subtitle":"Category","detail":"Description","trailing":"$12.99","imageUrl":"https://..."}]}]}
     ```
     Blocks: header {title, subtitle}, stat {value, label}, keyValue {rows: [{key, value}]}, list \
-    {items: [{title, subtitle, trailing}]}, badges {badges: [{text}]}. Write the labels yourself, but \
-    copy every number, time and link exactly as the tool returned it: Cantrip shows the card only \
-    when each one is in that tool's output, and otherwise shows its contents as plain text. Use a \
-    card only when the answer's core is structured data that's easier to see than read, never for prose.
+    {items: [{title, subtitle, detail, trailing, imageUrl}]}, badges {badges: [{text}]}. Write \
+    the labels yourself, but copy every number, time, link, and imageUrl exactly as the tool \
+    returned it: Cantrip shows the card only when each one is in that tool's output, and \
+    otherwise shows its contents as plain text. Use a card only when the answer's core is \
+    structured data that's easier to see than read, never for prose.
     """
 }

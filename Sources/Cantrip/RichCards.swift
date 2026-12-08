@@ -679,6 +679,26 @@ actor LinkPreviewStore {
         return data
     }
 
+    /// Fetches, validates, and caches a public HTTPS card item thumbnail (JPEG/PNG/WebP/GIF) as a
+    /// normalized sRGB JPEG in the Mac's link-preview cache, returning its `imageID`.
+    func cacheCardImage(url: URL) async -> String? {
+        guard LinkPreviewSecurity.isAllowed(url: url) else { return nil }
+        let id = LinkPreviewSecurity.cardID(for: "cardimg|" + url.absoluteString)
+        if imageData(id: id) != nil { return id }
+        if customFetcher == nil, ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_HOME"] != nil {
+            return nil
+        }
+        guard let (bytes, finalURL, _) = try? await fetchResource(
+            url: url, maxBytes: Self.maxImageBytes, accept: "image/*"
+        ), LinkPreviewSecurity.isAllowed(url: finalURL),
+            Self.looksLikeImage(bytes) else {
+            return nil
+        }
+        guard let normalized = CardThumbnail.normalizedJPEG(from: bytes) else { return nil }
+        storeCachedImage(normalized, id: id)
+        return id
+    }
+
     func storeCachedImage(_ data: Data, id: String) {
         guard LinkPreviewSecurity.isValidImageID(id), !data.isEmpty, data.count <= Self.maxImageBytes else { return }
         memoryImages[id] = data
@@ -895,6 +915,35 @@ enum LinkPreviewIcon {
         }
         CGImageDestinationAddImage(destination, flattened, nil)
         return CGImageDestinationFinalize(destination) ? output as Data : nil
+    }
+}
+
+/// Card list-item thumbnails (e.g. Uber Eats menu dishes & restaurants). Clients only ever get
+/// the Mac's own sRGB JPEG re-encoding (at most `maxPixelSize` px), never raw third-party bytes.
+enum CardThumbnail {
+    static let maxPixelSize = 360
+    static let maximumSourcePixels = 6_000 * 6_000
+
+    static func normalizedJPEG(from data: Data) -> Data? {
+        guard LinkPreviewStore.looksLikeImage(data),
+              let source = CGImageSourceCreateWithData(
+                data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary
+              ) else { return nil }
+        guard let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let width = props[kCGImagePropertyPixelWidth] as? Int,
+              let height = props[kCGImagePropertyPixelHeight] as? Int,
+              min(width, height) >= 16, width * height <= maximumSourcePixels else { return nil }
+        guard let thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixelSize,
+        ] as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else {
+            return nil
+        }
+        CGImageDestinationAddImage(dest, thumb, [kCGImageDestinationLossyCompressionQuality: 0.82] as CFDictionary)
+        return CGImageDestinationFinalize(dest) ? out as Data : nil
     }
 }
 

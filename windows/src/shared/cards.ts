@@ -64,6 +64,7 @@ export interface Item {
   highText?: string;
   trailing?: string;
   pinID?: string;
+  imageID?: string;
   badges?: Badge[];
   actions?: Action[];
   accessibilityLabel?: string;

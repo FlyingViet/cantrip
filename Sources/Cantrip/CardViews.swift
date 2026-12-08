@@ -764,48 +764,91 @@ struct CardItemRow: View {
     }
 
     private var info: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                if !compact {
-                    CardIcon(symbol: item.symbol, glyph: item.glyph, size: 14)
-                        .foregroundStyle(CardLook.accent)
-                }
-                Text(item.title ?? item.label ?? "")
-                    .font(.system(size: compact ? 13 : 13.5, weight: .semibold))
-                    .lineLimit(compact ? 1 : 2)
-                Spacer(minLength: 6)
-                if let trailing = item.trailing {
-                    Text(trailing)
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .monospacedDigit()
-                }
+        let hasThumb = !compact && item.imageID.map(LinkPreviewSecurity.isValidImageID) == true
+        return HStack(alignment: .top, spacing: 11) {
+            if hasThumb, let imageID = item.imageID {
+                CardItemThumbnail(imageID: imageID, symbol: item.symbol)
             }
-            if item.subtitle != nil || !(item.badges ?? []).isEmpty {
-                FlowLayout(spacing: 5, lineSpacing: 4) {
-                    if let subtitle = item.subtitle {
-                        Text(subtitle)
-                            .font(.system(size: 11.5))
-                            .foregroundStyle(.white.opacity(0.72))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 8) {
+                    if !compact && !hasThumb {
+                        CardIcon(symbol: item.symbol, glyph: item.glyph, size: 14)
+                            .foregroundStyle(CardLook.accent)
                     }
-                    ForEach(Array((item.badges ?? []).enumerated()), id: \.offset) { _, badge in CardBadgeView(badge: badge) }
+                    Text(item.title ?? item.label ?? "")
+                        .font(.system(size: compact ? 13 : 13.5, weight: .semibold))
+                        .lineLimit(compact ? 1 : 2)
+                    Spacer(minLength: 6)
+                    if let trailing = item.trailing {
+                        Text(trailing)
+                            .font(.system(size: 13.5, weight: .semibold))
+                            .monospacedDigit()
+                    }
+                }
+                if item.subtitle != nil || !(item.badges ?? []).isEmpty {
+                    FlowLayout(spacing: 5, lineSpacing: 4) {
+                        if let subtitle = item.subtitle {
+                            Text(subtitle)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(.white.opacity(0.72))
+                        }
+                        ForEach(Array((item.badges ?? []).enumerated()), id: \.offset) { _, badge in CardBadgeView(badge: badge) }
+                    }
+                }
+                if let detail = item.detail {
+                    Text(detail)
+                        .font(.system(size: compact ? 10.5 : 11.5))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(compact ? 1 : (hasThumb ? 3 : 2))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let note = item.note {
+                    Text(note)
+                        .font(.system(size: compact ? 10.5 : 11))
+                        .foregroundStyle(item.tone == nil ? Color.white.opacity(0.6) : CardLook.tone(item.tone))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let detail = item.detail {
-                Text(detail)
-                    .font(.system(size: compact ? 10.5 : 11.5))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .lineLimit(compact ? 1 : 2)
-            }
-            if let note = item.note {
-                Text(note)
-                    .font(.system(size: compact ? 10.5 : 11))
-                    .foregroundStyle(item.tone == nil ? Color.white.opacity(0.6) : CardLook.tone(item.tone))
-                    .lineLimit(2)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.accessibilityLabel ?? [item.title, item.subtitle, item.detail, item.trailing].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// Square rounded thumbnail for a list item, served from `LinkPreviewStore` on the Mac.
+private struct CardItemThumbnail: View {
+    let imageID: String
+    let symbol: String?
+    @State private var image: NSImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.07)
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let symbol, CardLook.symbolExists(symbol) {
+                Image(systemName: symbol)
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.28))
+            }
+        }
+        .frame(width: 60, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        )
+        .accessibilityHidden(true)
+        .task(id: imageID) {
+            if let data = await LinkPreviewStore.shared.imageData(id: imageID) {
+                image = NSImage(data: data)
+            }
+        }
     }
 }
 

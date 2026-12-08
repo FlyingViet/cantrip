@@ -12,7 +12,7 @@ import { confirmDialog } from "../kit";
 import { MapComposition, type LegendState, type MapSpec } from "./CardMap";
 import {
   actionSymbol, buttonSymbol, cardBadges, cardButtons, cardFallback, cardFooter, cardGlyph, cardItems, cardLabel, cardLines, cardParts,
-  cardRows, cardStyle, cardTable, cardText, cardTone, chartBar, chartColumns, chartScale, itemLabel, lineChart, mapAttribution, mapPins,
+  cardRows, cardStyle, cardTable, cardText, cardTone, chartBar, chartColumns, chartScale, isImageID, itemLabel, lineChart, mapAttribution, mapPins,
   mapRegion, pieSlices, progressState, safeActionUrl, statLabel, telNumber, VIEW_ACTION_KINDS, type CardButtonModel, type CardPart,
 } from "./cardLogic";
 import { LinkDomain, useLinkPreviewImage } from "./RichCards";
@@ -334,12 +334,22 @@ function CollapsedList(props: { block: RemoteCardBlock; stateKey: string }): JSX
   );
 }
 
+function ListRowThumbnail(props: { imageID: string; fallback: ComponentChildren }): JSX.Element {
+  const src = useLinkPreviewImage(props.imageID);
+  return (
+    <span class="card-row-thumb" aria-hidden="true">
+      {src ? <img src={src} alt="" /> : props.fallback}
+    </span>
+  );
+}
+
 function ListRow(props: { item: RemoteCardItem; legend?: LegendState }): JSX.Element {
   const { item, legend } = props;
   const pinID = legend && typeof item.pinID === "string" ? item.pinID : undefined;
   const selected = !!pinID && legend?.selectedID === pinID;
   const title = cardText(item.title) ?? "";
   const subtitle = cardText(item.subtitle), detail = cardText(item.detail), note = cardText(item.note), trailing = cardText(item.trailing);
+  const thumbID = !legend && isImageID(item.imageID) ? item.imageID : undefined;
   const lead = symbolNode(item.symbol, item.glyph, legend ? 14 : 16);
   const actions = Array.isArray(item.actions) ? item.actions.filter((action) => action && typeof action === "object") : [];
   const choose = pinID ? () => legend!.select(pinID) : undefined;
@@ -359,7 +369,11 @@ function ListRow(props: { item: RemoteCardItem; legend?: LegendState }): JSX.Ele
         }
       } : undefined}
     >
-      {lead ? <span class="card-row-symbol" aria-hidden="true">{lead}</span> : null}
+      {thumbID ? (
+        <ListRowThumbnail imageID={thumbID} fallback={lead} />
+      ) : lead ? (
+        <span class="card-row-symbol" aria-hidden="true">{lead}</span>
+      ) : null}
       <div class="card-row-main">
         <div class="card-row-top">
           <span class="card-row-title">{title}</span>

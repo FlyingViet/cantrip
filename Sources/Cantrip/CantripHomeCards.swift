@@ -31,7 +31,7 @@ enum RunCards {
         var checked: [CardDocument] = []
 
         var isEmpty: Bool { places == nil && weather == nil && checked.isEmpty }
-        var needsResolving: Bool { places != nil || weather != nil }
+        var needsResolving: Bool { places != nil || weather != nil || checked.contains(where: \.hasPendingImages) }
     }
 
     /// Strips every card block from a run's reply. Checked `card` blocks are kept; one whose values
@@ -63,7 +63,18 @@ enum RunCards {
         async let places: CardDocument? = placesProposal == nil ? nil : bounded(deadline) {
             await PlaceCardResolver.shared.resolve(placesProposal!)?.document
         }
-        let resolved = [await weather, await places].compactMap { $0 } + pending.checked
+        let checkedWithImages: [CardDocument] = await {
+            var out: [CardDocument] = []
+            for card in pending.checked {
+                if card.hasPendingImages {
+                    out.append(await CardImageResolver.resolveImages(in: card, deadline: min(deadline, CardImageResolver.defaultDeadline)))
+                } else {
+                    out.append(card)
+                }
+            }
+            return out
+        }()
+        let resolved = [await weather, await places].compactMap { $0 } + checkedWithImages
         return resolved.prefix(maximumCards).enumerated().map { index, card in
             var card = card
             // Several model cards share an ID until they're placed.

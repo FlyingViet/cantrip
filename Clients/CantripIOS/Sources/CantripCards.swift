@@ -66,6 +66,7 @@ struct CantripCard: Codable, Equatable, Identifiable, Sendable {
         var highText: String?
         var trailing: String?
         var pinID: String?
+        var imageID: String?
         var badges: [Badge]?
         var actions: [Action]?
         var accessibilityLabel: String?
@@ -1079,7 +1080,7 @@ struct CantripCardBlockView: View {
             }
             if open {
                 ForEach(Array(items.enumerated()), id: \.offset) { index, item in
-                    CantripCardItemRow(item: item, compact: false)
+                    CantripCardItemRow(item: item, compact: false, remote: remote)
                     if index < items.count - 1 {
                         Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.leading, 14)
                     }
@@ -1320,12 +1321,13 @@ struct CantripCardBadge: View {
     }
 }
 
-/// One entry of a list: title and trailing value, a subtitle with badges, details, a note, and
-/// buttons for its actions. In a map's legend (`compact`) it selects its pin.
+/// One entry of a list: optional rounded thumbnail, title and trailing value, a subtitle with
+/// badges, details, a note, and buttons for its actions. In a map's legend (`compact`) it selects its pin.
 struct CantripCardItemRow: View {
     let item: CantripCard.Item
     let compact: Bool
     var isSelected = false
+    var remote: CantripRemoteModel? = nil
     var onFocus: (() -> Void)? = nil
     @Environment(\.openURL) private var openURL
 
@@ -1367,49 +1369,95 @@ struct CantripCardItemRow: View {
         .background(isSelected ? Color.white.opacity(0.06) : Color.clear)
     }
 
+    private var hasThumbnail: Bool {
+        !compact && remote != nil && item.imageID.map(CantripLinkPreview.validImageID) == true
+    }
+
     private var info: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                if !compact {
-                    CantripCardIcon(symbol: item.symbol, glyph: item.glyph, size: 15)
-                        .foregroundStyle(CantripCardStyle.accent)
-                }
-                Text(item.title ?? item.label ?? "")
-                    .font(compact ? .system(size: 13, weight: .semibold) : .subheadline.weight(.semibold))
-                    .lineLimit(compact ? 1 : 2)
-                Spacer(minLength: 6)
-                if let trailing = item.trailing {
-                    Text(trailing)
-                        .font(.subheadline.weight(.semibold))
-                        .monospacedDigit()
-                }
+        HStack(alignment: .top, spacing: 12) {
+            if hasThumbnail, let imageID = item.imageID, let remote {
+                CantripCardItemThumbnail(imageID: imageID, symbol: item.symbol, remote: remote)
             }
-            if item.subtitle != nil || !(item.badges ?? []).isEmpty {
-                CantripChildFlowLayout(spacing: 5, lineSpacing: 4) {
-                    if let subtitle = item.subtitle {
-                        Text(subtitle)
-                            .font(.system(size: compact ? 11 : 12))
-                            .foregroundStyle(.white.opacity(0.72))
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    if !compact && !hasThumbnail {
+                        CantripCardIcon(symbol: item.symbol, glyph: item.glyph, size: 15)
+                            .foregroundStyle(CantripCardStyle.accent)
                     }
-                    ForEach(Array((item.badges ?? []).enumerated()), id: \.offset) { _, badge in CantripCardBadge(badge: badge) }
+                    Text(item.title ?? item.label ?? "")
+                        .font(compact ? .system(size: 13, weight: .semibold) : .subheadline.weight(.semibold))
+                        .lineLimit(compact ? 1 : 2)
+                    Spacer(minLength: 6)
+                    if let trailing = item.trailing {
+                        Text(trailing)
+                            .font(.subheadline.weight(.semibold))
+                            .monospacedDigit()
+                    }
+                }
+                if item.subtitle != nil || !(item.badges ?? []).isEmpty {
+                    CantripChildFlowLayout(spacing: 5, lineSpacing: 4) {
+                        if let subtitle = item.subtitle {
+                            Text(subtitle)
+                                .font(.system(size: compact ? 11 : 12))
+                                .foregroundStyle(.white.opacity(0.72))
+                        }
+                        ForEach(Array((item.badges ?? []).enumerated()), id: \.offset) { _, badge in CantripCardBadge(badge: badge) }
+                    }
+                }
+                if let detail = item.detail {
+                    Text(detail)
+                        .font(.system(size: compact ? 10.5 : 12))
+                        .foregroundStyle(.white.opacity(0.72))
+                        .lineLimit(compact ? 1 : (hasThumbnail ? 3 : 2))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let note = item.note {
+                    Text(note)
+                        .font(.system(size: compact ? 10.5 : 11.5))
+                        .foregroundStyle(item.tone == nil ? Color.white.opacity(0.6) : CantripCardStyle.tone(item.tone))
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            if let detail = item.detail {
-                Text(detail)
-                    .font(.system(size: compact ? 10.5 : 12))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .lineLimit(compact ? 1 : 2)
-            }
-            if let note = item.note {
-                Text(note)
-                    .font(.system(size: compact ? 10.5 : 11.5))
-                    .foregroundStyle(item.tone == nil ? Color.white.opacity(0.6) : CantripCardStyle.tone(item.tone))
-                    .lineLimit(2)
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(item.accessibilityLabel ?? [item.title, item.subtitle, item.detail, item.trailing].compactMap { $0 }.joined(separator: ", "))
+    }
+}
+
+/// Square rounded thumbnail for a list item (e.g. menu dish or restaurant), loaded from the Mac's
+/// preview cache so clients never contact third-party image hosts directly.
+struct CantripCardItemThumbnail: View {
+    let imageID: String
+    let symbol: String?
+    @ObservedObject var remote: CantripRemoteModel
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.07)
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFill()
+            } else if let symbol, CantripCardStyle.symbolExists(symbol) {
+                Image(systemName: symbol)
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.28))
+            }
+        }
+        .frame(width: 64, height: 64)
+        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.white.opacity(0.12), lineWidth: 1)
+        )
+        .accessibilityHidden(true)
+        .task(id: "\(remote.usageIdentity)/\(imageID)") {
+            image = try? await remote.linkPreviewImage(id: imageID)
+        }
     }
 }
 

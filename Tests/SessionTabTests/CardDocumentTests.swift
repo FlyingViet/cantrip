@@ -1,4 +1,6 @@
+import CoreGraphics
 import Foundation
+import ImageIO
 
 private final class CardBackendFixture: Backend {
     var requests: [BackendRequest] = []
@@ -21,10 +23,11 @@ extension SessionTabTests {
     static func testCardDocuments() async throws {
         try testResolverDocuments()
         try testKiwiFlightCards()
+        try await testDeliveryMenuSmartCardsAndThumbnails()
         testModelCardVerification()
         try await testCardsThroughSessions()
         testCardSections()
-        print("Generic cards: weather, places, links, Kiwi flights, tool cards, verification, fallback text and old history passed")
+        print("Generic cards: weather, places, links, Kiwi flights, delivery menus with thumbnails, tool cards, verification, fallback text and old history passed")
     }
 
     /// The Mac's card view: a map and its legend draw as one section; unknown and empty blocks draw nothing.
@@ -146,6 +149,138 @@ extension SessionTabTests {
         precondition(tool?.type == "package" && tool?.blocks.map(\.type) == ["header", "keyValue"] && tool?.source?.kind == "tool",
                      "images and unknown blocks are dropped from cards Cantrip didn't build")
         precondition(tool?.accessibilityLabel == "Package", "a card without a label is named by its header")
+    }
+
+    @MainActor
+    static func testDeliveryMenuSmartCardsAndThumbnails() async throws {
+        // Minimal valid 24x24 sRGB PNG bytes encoded via ImageIO for deterministic thumbnail normalization.
+        func makeSamplePNG() -> Data {
+            let space = CGColorSpaceCreateDeviceRGB()
+            let ctx = CGContext(data: nil, width: 24, height: 24, bitsPerComponent: 8, bytesPerRow: 0,
+                                space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            ctx.setFillColor(CGColor(srgbRed: 0.9, green: 0.45, blue: 0.25, alpha: 1))
+            ctx.fill(CGRect(x: 0, y: 0, width: 24, height: 24))
+            let img = ctx.makeImage()!
+            let out = NSMutableData()
+            let dest = CGImageDestinationCreateWithData(out, "public.png" as CFString, 1, nil)!
+            CGImageDestinationAddImage(dest, img, nil)
+            CGImageDestinationFinalize(dest)
+            return out as Data
+        }
+        let samplePNG = makeSamplePNG()
+        let menuJSON = #"""
+        {
+          "ok": true,
+          "store": {
+            "name": "Harbor Sushi Kitchen",
+            "url": "https://www.ubereats.com/store/harbor-sushi/abc123",
+            "rating": 4.9,
+            "reviews": "5,000+",
+            "eta": "35 min",
+            "hours": "5:00 PM – 8:00 PM",
+            "address": "100 Main St, Seattle, WA",
+            "promos": ["Buy 1, get 1 free"]
+          },
+          "items": [
+            {
+              "name": "Storm Bringer Roll",
+              "price": "$18.50",
+              "price_value": 18.5,
+              "category": "Specialty Rolls",
+              "badge": "#1 most liked",
+              "likes": "97% (419)",
+              "description": "Soft shell crab and crab roll, topped with yellowtail, salmon, eel, avocado, and tobiko.",
+              "image_url": "https://cdn.example.com/dishes/storm-bringer.jpeg"
+            },
+            {
+              "name": "Chicken Teriyaki Bento",
+              "price": "$18.00",
+              "price_value": 18.0,
+              "category": "Bento Boxes",
+              "description": "Grilled chicken teriyaki with rice and miso soup.",
+              "image_url": "https://cdn.example.com/dishes/teriyaki.jpeg"
+            },
+            {
+              "name": "Harbor Roll (Extra Large)",
+              "price": "$12.50",
+              "price_value": 12.5,
+              "category": "Specialty Rolls",
+              "likes": "95% (120)",
+              "description": "Tuna, yellowtail, crab, salmon, avocado, and wasabi sauce.",
+              "image_url": "https://cdn.example.com/dishes/harbor-roll.jpeg"
+            }
+          ]
+        }
+        """#
+        let activity = ToolActivity(
+            id: "u1", title: "menu", toolName: "uber-uber_eats_menu",
+            state: .succeeded, input: nil, output: menuJSON, fileChanges: []
+        )
+        // Reply recommends Harbor Roll first (via base name without "(Extra Large)"), then Storm Bringer Roll.
+        let replyText = "Top picks for you: 1. Harbor Roll — $12.50, and 2. Storm Bringer Roll — $18.50."
+        guard let built = ToolCards.card(from: [activity], replyText: replyText) else {
+            preconditionFailure("expected smart menu card")
+        }
+        precondition(built.type == "menu" && built.source?.kind == "tool" && built.source?.name?.lowercased() == "uber eats" && built.hasPendingImages)
+        precondition(built.blocks.map(\.type) == ["header", "badges", "list", "list"], "\(built.blocks.map(\.type))")
+        let picks = built.blocks[2]
+        precondition(picks.title == "Suggested Picks", picks.title ?? "")
+        precondition(picks.items?.map(\.title) == ["Harbor Roll (Extra Large)", "Storm Bringer Roll"],
+                     "recommended dishes must appear in reply order: \(picks.items?.map { $0.title ?? "" } ?? [])")
+        precondition(picks.items?[1].trailing == "$18.50")
+        precondition(picks.items?[1].badges?.map(\.text) == ["#1 most liked", "97% (419)"])
+        precondition(picks.items?[1].detail?.contains("yellowtail") == true)
+        precondition(picks.items?[1].imageUrl == "https://cdn.example.com/dishes/storm-bringer.jpeg")
+
+        let more = built.blocks[3]
+        precondition(more.collapsed == true && more.title == "More on the menu" && more.items?.map(\.title) == ["Chicken Teriyaki Bento"])
+
+        // Raw third-party imageUrl must never leak into presented / snapshot before Mac caching.
+        let beforeSnapshot = built.snapshot
+        let rawListItems = ((beforeSnapshot["blocks"] as? [[String: Any]])?[2]["items"] as? [[String: Any]]) ?? []
+        precondition(rawListItems.allSatisfy { $0["imageUrl"] == nil }, "snapshot must strip raw imageUrl")
+
+        // CardImageResolver caches verified images into LinkPreviewStore as JPEG and assigns imageIDs.
+        await LinkPreviewStore.shared.setCustomFetcher { url in (samplePNG, url, "image/png") }
+        defer { Task { await LinkPreviewStore.shared.setCustomFetcher(nil) } }
+        let resolved = await CardImageResolver.resolveImages(in: built)
+        precondition(!resolved.hasPendingImages)
+        let resolvedImgID = resolved.blocks[2].items?.first?.imageID
+        precondition(resolvedImgID != nil && LinkPreviewSecurity.isValidImageID(resolvedImgID!))
+        let cachedBytes = await LinkPreviewStore.shared.imageData(id: resolvedImgID!)
+        precondition(cachedBytes != nil && cachedBytes!.prefix(3) == Data([0xFF, 0xD8, 0xFF]),
+                     "thumbnail should be normalized to sRGB JPEG")
+
+        // Model-written card citing the menu tool automatically inherits verified imageUrls by title,
+        // while forged imageIDs and un-cited imageUrls are rejected/stripped.
+        var modelReply = """
+        Here are my picks.
+        ```card
+        {"title":"Harbor Sushi Kitchen","cite":{"tool":"uber_eats_menu"},"blocks":[{"type":"list","items":[{"title":"Storm Bringer Roll","detail":"Soft shell crab and crab roll","trailing":"$18.50","imageID":"aaaaaaaaaaaaaaaaaaaaaaaa"}]}]}
+        ```
+        """
+        let extracted = ModelCards.extract(from: &modelReply)
+        precondition(extracted.count == 1)
+        precondition(extracted[0].card.blocks[1].items?.first?.imageID == nil, "forged imageID must be stripped")
+        let verifiedModel = ModelCards.verified(extracted[0], activities: [activity])
+        precondition(verifiedModel?.blocks[1].items?.first?.imageUrl == "https://cdn.example.com/dishes/storm-bringer.jpeg",
+                     "model card should auto-enrich verified imageUrl from cited tool output")
+
+        var forgedImgProposal = extracted[0]
+        forgedImgProposal.card.blocks[1].items?[0].imageUrl = "https://evil.example.net/steal.jpg"
+        precondition(ModelCards.verified(forgedImgProposal, activities: [activity]) == nil,
+                     "un-cited imageUrl must fail card verification")
+
+        // Search card also builds cleanly with store cover thumbnails.
+        let searchJSON = #"""
+        {"ok":true,"query":"sushi","dining_mode":"DELIVERY","restaurants":[
+          {"name":"Harbor Sushi Kitchen","url":"https://www.ubereats.com/store/harbor-sushi/abc123","rating":4.9,"reviews":"5,000+","eta":"35 min","delivery_fee":"$0.99 Delivery Fee","promos":["$5 off"],"image_url":"https://cdn.example.com/stores/harbor.jpeg"}
+        ]}
+        """#
+        let searchCard = ToolCards.card(from: [
+            ToolActivity(id: "u2", title: "search", toolName: "uber-uber_eats_search", state: .succeeded, input: nil, output: searchJSON, fileChanges: [])
+        ])
+        precondition(searchCard?.type == "restaurants" && searchCard?.blocks[1].items?.first?.imageUrl == "https://cdn.example.com/stores/harbor.jpeg")
     }
 
     static func testModelCardVerification() {

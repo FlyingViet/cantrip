@@ -7,10 +7,10 @@ import {
   Cloud, CloudAlert, CloudFog, CloudDrizzle, CloudHail, CloudLightning, CloudMoon, CloudMoonRain, CloudRain, CloudRainWind,
   CloudSnow, CloudSun, CloudSunRain, MoonStar, Navigation, Sun,
   CirclePause, CirclePlay, CirclePlus, CircleStop, CircleX, Clock, Cog, Copy, Download, Ellipsis, Eraser, ExternalLink,
-  Eye, EyeOff, File, FileText, Film, Folder, FolderOpen, FolderPlus, Gauge, GitBranch, GripVertical, Hammer, History, Hourglass, House, Image,
+  Eye, EyeOff, File, FileText, Film, Flame, Folder, FolderOpen, FolderPlus, Gauge, GitBranch, GripVertical, Hammer, History, Hourglass, House, Image,
   Images, Info, KeyRound, Layers, LayoutGrid, MapPin, Library, Link, ListChecks, ListOrdered, Lock, LogOut, MessagesSquare, Mic, Monitor,
   PanelLeft, Paperclip, Pause, Pencil, Pin, PinOff, Play, Plus, Power, RadioTower, RotateCw, Rows3, Search, Send, Server, Settings,
-  Settings2, Shirt, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, Star, Terminal, Timer, Trash2,
+  Settings2, Shirt, ShieldCheck, ShieldOff, SlidersHorizontal, Sparkles, Square, SquareArrowOutUpRight, Star, Terminal, ThumbsUp, Timer, Trash2,
   TriangleAlert, Undo2, Unlink, UserRound, Volume2, Wifi, WifiOff, Wrench, X, Zap,
 } from "lucide";
 import type { IconNode } from "lucide";
@@ -52,6 +52,7 @@ const ICONS = {
   "fuelpump.fill": Fuel, "figure.run": Dumbbell, "graduationcap.fill": GraduationCap,
   "arrow.triangle.turn.up.right.diamond.fill": Route, "box.truck.fill": Truck, "creditcard": CreditCard,
   "dollarsign.circle": DollarSign, "tag.fill": Tag, "ticket.fill": Ticket, "exclamationmark.triangle.fill": TriangleAlert,
+  "flame.fill": Flame, "hand.thumbsup.fill": ThumbsUp,
   "info.circle.fill": Info, "checkmark.circle.fill": CircleCheck, "xmark.circle.fill": CircleX,
   // Views (docs/views.md): pin state and the icons views' blocks and buttons use most.
   pin: Pin, "pin.slash": PinOff, "server.rack": Server, lock: Lock, "person.2": Users, "checkmark.seal": BadgeCheck,

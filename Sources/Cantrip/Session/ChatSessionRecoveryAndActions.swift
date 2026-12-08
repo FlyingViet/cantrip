@@ -522,7 +522,7 @@ extension ChatSession {
                 toolCard = ModelCards.verified(last, activities: messages[idx].activities)
                 if toolCard == nil { proposals.append(last) }
             }
-            if toolCard == nil { toolCard = ToolCards.card(from: messages[idx].activities) }
+            if toolCard == nil { toolCard = ToolCards.card(from: messages[idx].activities, replyText: text) }
         }
         let userPrompt = messages[..<idx].last(where: { $0.role == .user })?.text ?? ""
         var verifiedWatchSurface: WatchSurface?
@@ -557,12 +557,15 @@ extension ChatSession {
             settings.linkPreviewsEnabled ? LinkPreviewExtractor.extractLinks(from: text, limit: 64) : [],
             hasWeatherCard: weather != nil
         ), main: toolCard)
-        guard proposal != nil || weather != nil || !candidateLinks.isEmpty else {
+        let needsCardImages = toolCard?.hasPendingImages == true
+        guard proposal != nil || weather != nil || !candidateLinks.isEmpty || needsCardImages else {
             return toolCard != nil || verifiedWatchSurface != nil
         }
         let weatherContext = weather != nil ? weatherContext() : nil
+        let pendingImageCard = needsCardImages ? toolCard : nil
         Task { @MainActor [weak self] in
             async let forecast = WeatherCardResolver.resolve(weather, context: weatherContext)
+            async let imagedToolCard: CardDocument? = pendingImageCard == nil ? nil : await CardImageResolver.resolveImages(in: pendingImageCard!)
             let resolvedPlaces = await (proposal != nil ? PlaceCardResolver.shared.resolve(proposal!) : nil)
             let previewURLs = PlaceLinkFilter.uncovered(candidateLinks, places: resolvedPlaces?.places ?? [])
                 .prefix(LinkPreviewExtractor.maximumLinksPerMessage).map(\.url)
@@ -570,9 +573,15 @@ extension ChatSession {
                 ? LinkPreviewStore.shared.resolve(urls: Array(previewURLs))
                 : [])
             let resolvedWeather = await forecast
+            let resolvedToolCard = await imagedToolCard
             guard let self,
                   let currentIdx = self.messages.firstIndex(where: { $0.id == messageID }) else { return }
             var changed = false
+            if let resolvedToolCard, let cardIdx = self.messages[currentIdx].cards.firstIndex(where: { $0.id == resolvedToolCard.id }),
+               self.messages[currentIdx].cards[cardIdx] != resolvedToolCard {
+                self.messages[currentIdx].cards[cardIdx] = resolvedToolCard
+                changed = true
+            }
             if let resolvedWeather, self.messages[currentIdx].weatherCard != resolvedWeather {
                 self.messages[currentIdx].weatherCard = resolvedWeather
                 if !self.isPrivate {

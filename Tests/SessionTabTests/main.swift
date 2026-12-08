@@ -280,6 +280,10 @@ struct SessionTabTests {
             try await testBuildCards()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "cards" {
+            try await testCardDocuments()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "private-local" {
             try await testPrivateLocal()
             return

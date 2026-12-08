@@ -634,6 +634,8 @@ button.mention:hover { text-decoration: underline; }
 .card-row.selectable:hover, .card-row.selected { background: rgba(255, 255, 255, 0.06); }
 .card-row:focus-visible { outline: 2px solid #4c9dff; outline-offset: -2px; }
 .card-row-symbol { flex: none; width: 30px; height: 30px; border-radius: 8px; display: grid; place-items: center; background: rgba(255, 255, 255, 0.08); color: #d5dae2; }
+.card-row-thumb { flex: none; width: 64px; height: 64px; border-radius: 10px; overflow: hidden; display: grid; place-items: center; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.28); }
+.card-row-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .card-row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
 .card-row-top { display: flex; align-items: baseline; gap: 10px; }
 .card-row-title { flex: 1; min-width: 0; font-size: 13.5px; font-weight: 600; color: #fff; overflow-wrap: anywhere; }

@@ -632,6 +632,8 @@ export interface RemoteCardItem {
   trailing?: string;
   /** A mapLinked list's row: the previous map block's pin. */
   pinID?: string;
+  /** Optional rounded thumbnail cached on the Mac (`GET /api/v1/link-previews/image?id=`). */
+  imageID?: string;
   badges?: RemoteCardBadge[];
   actions?: RemoteCardAction[];
   accessibilityLabel?: string;

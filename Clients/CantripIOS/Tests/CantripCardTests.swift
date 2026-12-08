@@ -270,4 +270,33 @@ final class CantripCardTests: XCTestCase {
                                action: .init(kind: "open", label: "Open", url: "javascript:alert(1)"), blocks: [])
         XCTAssertNil(link.linkPreview, "a link card that wouldn't open isn't drawn")
     }
+
+    @MainActor
+    func testListItemThumbnailDecodesAndRendersInPanelCard() throws {
+        let thumbID = "0123456789abcdef01234567"
+        let menuJSON = #"""
+        {"version":1,"id":"menu-harbor","type":"menu","accessibilityLabel":"Harbor Sushi menu",
+         "source":{"kind":"tool","name":"Delivery","attribution":"Menu from Delivery","url":"https://example.com/store","updatedAt":"2026-12-07T18:00:00Z"},
+         "blocks":[
+           {"type":"header","title":"Harbor Sushi","subtitle":"4.9 (5,000+) · 35 min","subtitleSymbol":"star.fill","symbol":"fork.knife"},
+           {"type":"list","title":"Suggested Picks","items":[
+             {"id":"m0","title":"Storm Bringer Roll","subtitle":"Specialty Rolls","detail":"Soft shell crab and crab roll topped with salmon and avocado.","trailing":"$18.50","symbol":"fork.knife","imageID":"\#(thumbID)","badges":[{"text":"#1 most liked","tone":"warning","symbol":"flame.fill"},{"text":"97% (419)","tone":"positive","symbol":"hand.thumbsup.fill"}]}
+           ]},
+           {"type":"list","title":"More on the menu","collapsed":true,"subtitle":"1 more item","items":[
+             {"id":"m1","title":"Teriyaki Bento","detail":"Grilled chicken with rice and soup.","trailing":"$18.00","symbol":"fork.knife"}
+           ]}
+         ]}
+        """#
+        let reply = try message(#","cards":[\#(menuJSON)]"#)
+        let card = try XCTUnwrap(reply.cards?.first)
+        XCTAssertEqual(card.type, "menu")
+        XCTAssertEqual(card.blocks[1].items?.first?.imageID, thumbID)
+        XCTAssertEqual(card.blocks[1].items?.first?.detail, "Soft shell crab and crab roll topped with salmon and avocado.")
+        XCTAssertEqual(card.blocks[2].collapsed, true)
+
+        let remote = CantripRemoteModel()
+        let host = UIHostingController(rootView: CantripCardPanel(card: card, remote: remote))
+        let fitted = host.sizeThatFits(in: CGSize(width: 390, height: 800))
+        XCTAssertGreaterThan(fitted.height, 140)
+    }
 }
