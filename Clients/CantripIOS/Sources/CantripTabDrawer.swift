@@ -28,10 +28,14 @@ extension View {
     func cantripTabDrawer<Panel: View>(
         isPresented: Binding<Bool>,
         isEnabled: Bool,
+        reclaimsUnusedTopSafeArea: Bool = false,
         @ViewBuilder panel: @escaping () -> Panel
     ) -> some View {
         modifier(CantripTabDrawer(
-            isPresented: isPresented, isEnabled: isEnabled, panel: panel
+            isPresented: isPresented,
+            isEnabled: isEnabled,
+            reclaimsUnusedTopSafeArea: reclaimsUnusedTopSafeArea,
+            panel: panel
         ))
     }
 }
@@ -67,6 +71,7 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
     @Environment(\.layoutDirection) private var layoutDirection
     @Binding var isPresented: Bool
     let isEnabled: Bool
+    let reclaimsUnusedTopSafeArea: Bool
     @ViewBuilder var panel: () -> Panel
 
     @State private var containerWidth: CGFloat = 0
@@ -75,10 +80,12 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
     init(
         isPresented: Binding<Bool>,
         isEnabled: Bool,
+        reclaimsUnusedTopSafeArea: Bool = false,
         @ViewBuilder panel: @escaping () -> Panel
     ) {
         _isPresented = isPresented
         self.isEnabled = isEnabled
+        self.reclaimsUnusedTopSafeArea = reclaimsUnusedTopSafeArea
         self.panel = panel
         _motion = State(initialValue: CantripDrawerMotion(isOpen: isPresented.wrappedValue))
     }
@@ -140,7 +147,22 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
             }
             .overlay {
                 GeometryReader { geometry in
+                    let safe = geometry.safeAreaInsets
+                    let screen = CGSize(
+                        width: geometry.size.width + safe.leading + safe.trailing,
+                        height: geometry.size.height + safe.top + safe.bottom
+                    )
                     let panelWidth = CantripDrawerGesture.panelWidth(available: geometry.size.width)
+                    let topInset = CantripDuoLayoutMetrics.drawerTopInset(
+                        reclaimsUnusedTopSafeArea: reclaimsUnusedTopSafeArea,
+                        safe: safe,
+                        screen: screen,
+                        panelWidth: panelWidth,
+                        isRightToLeft: isRightToLeft,
+                        occlusions: CantripDuoLayoutMetrics.screenOcclusions(in: geometry),
+                        corners: CantripDuoLayoutMetrics.cornerInsets(in: geometry)
+                    )
+                    let reclaimsTop = reclaimsUnusedTopSafeArea && topInset < safe.top
 
                     ZStack(alignment: isRightToLeft ? .trailing : .leading) {
                         if motion.isMounted {
@@ -155,9 +177,10 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
                                 .transition(.identity)
 
                             panel()
+                                .padding(.top, reclaimsTop ? topInset : 0)
                                 .frame(width: panelWidth)
                                 .frame(maxHeight: .infinity)
-                                .background(CantripHomeTheme.sidebarBackground)
+                                .background(CantripHomeTheme.sidebarBackground, ignoresSafeAreaEdges: .all)
                                 .overlay(alignment: isRightToLeft ? .leading : .trailing) {
                                     CantripDrawerEdgeShadow(motion: motion, isRightToLeft: isRightToLeft)
                                         .offset(x: directionSign * CantripDrawerEdgeShadow.width)
@@ -171,6 +194,7 @@ private struct CantripTabDrawer<Panel: View>: ViewModifier {
                                 .transition(.identity)
                         }
                     }
+                    .ignoresSafeArea(.container, edges: reclaimsTop ? .top : [])
                     .allowsHitTesting(motion.isMounted)
                 }
             }
