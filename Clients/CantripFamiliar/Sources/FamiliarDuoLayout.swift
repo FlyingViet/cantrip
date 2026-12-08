@@ -688,178 +688,22 @@ struct FamiliarSidebarView: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Button {
-                guard CantripSwipeTaps.allowsTap() else { return }
-                store.selectAgent(nil)
-                if placement == .drawer { onDismiss() }
-            } label: {
-                HStack(spacing: 10) {
-                    Image(systemName: "sparkles")
-                        .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                        .frame(width: 34, height: 34)
-                        .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
-                    VStack(alignment: .leading, spacing: 1.5) {
-                        Text("Main Feed")
-                            .font(.system(size: 15, weight: .bold, design: .rounded))
-                            .foregroundStyle(.white)
-                        Text(remote.agents.isEmpty
-                             ? "Personal companion"
-                             : "Personal orchestrator · \(remote.agents.count) agent\(remote.agents.count == 1 ? "" : "s")")
-                            .font(.caption2)
-                            .foregroundStyle(CantripHomeTheme.sectionHeaderText)
-                            .lineLimit(1)
-                    }
-                    Spacer()
-                    Circle()
-                        .fill(remote.isConnected ? Color.green : Color.orange)
-                        .frame(width: 7, height: 7)
-                        .accessibilityLabel(remote.isConnected ? "Connected" : "Reconnecting")
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.vertical, showsIndicators: false) {
+                VStack(alignment: .leading, spacing: 6) {
+                    mainFeedButton
+                    tabsSection
+                    agentsSection
+                    pinnedSpacesSection
                 }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                .background(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(store.activeAgentID == nil && store.selectedTab == .chat ? Color.white.opacity(0.09) : Color.white.opacity(0.03))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(store.activeAgentID == nil && store.selectedTab == .chat ? CantripHomeTheme.accentSky.opacity(0.40) : CantripHomeTheme.cardBorder, lineWidth: 1)
-                )
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 12)
             }
-            .buttonStyle(.plain)
-            .padding(.horizontal, 10)
-            .padding(.top, 10)
-            .accessibilityIdentifier("familiar.menu.mainFeed")
-
-            VStack(spacing: 4) {
-                ForEach(FamiliarTab.allCases) { tab in
-                    Button {
-                        guard CantripSwipeTaps.allowsTap() else { return }
-                        store.selectedTab = tab
-                        if placement == .drawer { onDismiss() }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Image(systemName: tab.symbol)
-                                .font(.system(size: 15, weight: .semibold))
-                                .frame(width: 22)
-                            Text(tab.title)
-                                .font(.system(size: 15, weight: .medium))
-                            Spacer()
-                            if tab == .today && !store.suggestions.isEmpty {
-                                Text("\(store.suggestions.count)")
-                                    .font(.caption2.weight(.bold))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
-                                    .foregroundStyle(.black)
-                            } else if tab == .spaces && !store.spaces.isEmpty {
-                                Text("\(store.spaces.count)")
-                                    .font(.caption2.weight(.semibold))
-                                    .foregroundStyle(CantripHomeTheme.timestampText)
-                            }
-                        }
-                        .foregroundStyle(store.selectedTab == tab ? Color.white : CantripHomeTheme.sectionHeaderText)
-                        .padding(.horizontal, 12)
-                        .padding(.vertical, 9)
-                        .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
-                        .background(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .fill(store.selectedTab == tab ? Color.white.opacity(0.11) : Color.clear)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("familiar.menu.\(tab.rawValue)")
-                }
-            }
-            .padding(.horizontal, 8)
-
-            if remote.supportsSpecialistAgents || !remote.agents.isEmpty {
-                Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 4)
-                CantripAgentsSectionView(
-                    agents: remote.agents,
-                    agentSessions: remote.agentSessions,
-                    selectedAgentID: store.activeAgentID,
-                    defaultExpanded: true,
-                    storageKey: "familiar.agents.expanded",
-                    compactCardChrome: false,
-                    showsRuleCountInSubtitle: false,
-                    onSelectAgent: { id in
-                        store.selectAgent(id)
-                        if placement == .drawer { onDismiss() }
-                    },
-                    onOpenRuleLibrary: {
-                        if placement == .drawer { onDismiss() }
-                        store.showingRuleLibrary = true
-                    },
-                    onNewAgent: {
-                        if placement == .drawer { onDismiss() }
-                        store.showingAgentCreator = true
-                    }
-                )
-                .padding(.horizontal, 8)
-            }
-
-            if !store.pinnedSpaces.isEmpty {
-                Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 8)
-                Text("PINNED SPACES")
-                    .font(.caption2.weight(.semibold))
-                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
-                    .padding(.horizontal, 16)
-                    .padding(.bottom, 2)
-
-                ScrollView {
-                    VStack(spacing: 4) {
-                        ForEach(store.pinnedSpaces) { space in
-                            Button {
-                                guard CantripSwipeTaps.allowsTap() else { return }
-                                if placement == .drawer { onDismiss() }
-                                store.openSpace(id: space.id)
-                            } label: {
-                                HStack(spacing: 9) {
-                                    Image(systemName: space.symbol)
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(Color(hex: space.accent) ?? .accentColor)
-                                        .frame(width: 20)
-                                    Text(space.name)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.white.opacity(0.9))
-                                        .lineLimit(1)
-                                    Spacer()
-                                }
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 9)
-                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                                .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                            }
-                            .buttonStyle(.plain)
-                            .accessibilityIdentifier("familiar.menu.space.\(space.id)")
-                        }
-                    }
-                    .padding(.horizontal, 8)
-                }
-            }
-
-            Spacer(minLength: 8)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
 
             if showsFooterSettings {
-                Divider().overlay(Color.white.opacity(0.08))
-                Button {
-                    guard CantripSwipeTaps.allowsTap() else { return }
-                    if placement == .drawer { onDismiss() }
-                    store.showingSettings = true
-                } label: {
-                    Label("Settings", systemImage: "gearshape")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .padding(.horizontal, 16)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("familiar.menu.settings")
+                settingsFooter
             }
         }
         .frame(width: placement == .drawer ? nil : sidebarWidth)
@@ -868,5 +712,186 @@ struct FamiliarSidebarView: View {
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Navigation")
         .accessibilityIdentifier(placement == .drawer ? "familiar.drawer" : "familiar.sidebar")
+    }
+
+    private var mainFeedButton: some View {
+        Button {
+            guard CantripSwipeTaps.allowsTap() else { return }
+            store.selectAgent(nil)
+            if placement == .drawer { onDismiss() }
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 16, weight: .bold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                    .frame(width: 34, height: 34)
+                    .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
+                VStack(alignment: .leading, spacing: 1.5) {
+                    Text("Main Feed")
+                        .font(.system(size: 15, weight: .bold, design: .rounded))
+                        .foregroundStyle(.white)
+                    Text(remote.agents.isEmpty
+                         ? "Personal companion"
+                         : "Personal orchestrator · \(remote.agents.count) agent\(remote.agents.count == 1 ? "" : "s")")
+                        .font(.caption2)
+                        .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                        .lineLimit(1)
+                }
+                Spacer()
+                Circle()
+                    .fill(remote.isConnected ? Color.green : Color.orange)
+                    .frame(width: 7, height: 7)
+                    .accessibilityLabel(remote.isConnected ? "Connected" : "Reconnecting")
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(store.activeAgentID == nil && store.selectedTab == .chat ? Color.white.opacity(0.09) : Color.white.opacity(0.03))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(store.activeAgentID == nil && store.selectedTab == .chat ? CantripHomeTheme.accentSky.opacity(0.40) : CantripHomeTheme.cardBorder, lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .accessibilityIdentifier("familiar.menu.mainFeed")
+    }
+
+    private var tabsSection: some View {
+        VStack(spacing: 4) {
+            ForEach(FamiliarTab.allCases) { tab in
+                Button {
+                    guard CantripSwipeTaps.allowsTap() else { return }
+                    store.selectedTab = tab
+                    if placement == .drawer { onDismiss() }
+                } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: tab.symbol)
+                            .font(.system(size: 15, weight: .semibold))
+                            .frame(width: 22)
+                        Text(tab.title)
+                            .font(.system(size: 15, weight: .medium))
+                        Spacer()
+                        if tab == .today && !store.suggestions.isEmpty {
+                            Text("\(store.suggestions.count)")
+                                .font(.caption2.weight(.bold))
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 2)
+                                .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
+                                .foregroundStyle(.black)
+                        } else if tab == .spaces && !store.spaces.isEmpty {
+                            Text("\(store.spaces.count)")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(CantripHomeTheme.timestampText)
+                        }
+                    }
+                    .foregroundStyle(store.selectedTab == tab ? Color.white : CantripHomeTheme.sectionHeaderText)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
+                    .frame(maxWidth: .infinity, minHeight: 40, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(store.selectedTab == tab ? Color.white.opacity(0.11) : Color.clear)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("familiar.menu.\(tab.rawValue)")
+            }
+        }
+        .padding(.horizontal, 8)
+    }
+
+    @ViewBuilder
+    private var agentsSection: some View {
+        if remote.supportsSpecialistAgents || !remote.agents.isEmpty {
+            Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 4)
+            CantripAgentsSectionView(
+                agents: remote.agents,
+                agentSessions: remote.agentSessions,
+                selectedAgentID: store.activeAgentID,
+                defaultExpanded: true,
+                storageKey: "familiar.agents.expanded",
+                compactCardChrome: false,
+                showsRuleCountInSubtitle: false,
+                onSelectAgent: { id in
+                    store.selectAgent(id)
+                    if placement == .drawer { onDismiss() }
+                },
+                onOpenRuleLibrary: {
+                    if placement == .drawer { onDismiss() }
+                    store.showingRuleLibrary = true
+                },
+                onNewAgent: {
+                    if placement == .drawer { onDismiss() }
+                    store.showingAgentCreator = true
+                }
+            )
+            .padding(.horizontal, 8)
+        }
+    }
+
+    @ViewBuilder
+    private var pinnedSpacesSection: some View {
+        if !store.pinnedSpaces.isEmpty {
+            Divider().overlay(Color.white.opacity(0.08)).padding(.vertical, 8)
+            Text("PINNED SPACES")
+                .font(.caption2.weight(.semibold))
+                .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                .padding(.horizontal, 16)
+                .padding(.bottom, 2)
+
+            VStack(spacing: 4) {
+                ForEach(store.pinnedSpaces) { space in
+                    Button {
+                        guard CantripSwipeTaps.allowsTap() else { return }
+                        if placement == .drawer { onDismiss() }
+                        store.openSpace(id: space.id)
+                    } label: {
+                        HStack(spacing: 9) {
+                            Image(systemName: space.symbol)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Color(hex: space.accent) ?? .accentColor)
+                                .frame(width: 20)
+                            Text(space.name)
+                                .font(.subheadline)
+                                .foregroundStyle(.white.opacity(0.9))
+                                .lineLimit(1)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 9)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("familiar.menu.space.\(space.id)")
+                }
+            }
+            .padding(.horizontal, 8)
+        }
+    }
+
+    private var settingsFooter: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Divider().overlay(Color.white.opacity(0.08))
+            Button {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                if placement == .drawer { onDismiss() }
+                store.showingSettings = true
+            } label: {
+                Label("Settings", systemImage: "gearshape")
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(CantripHomeTheme.sectionHeaderText)
+                    .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    .padding(.horizontal, 16)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("familiar.menu.settings")
+        }
     }
 }

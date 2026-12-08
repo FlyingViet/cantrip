@@ -334,6 +334,7 @@ struct FamiliarRootView: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, safe.leading)
                     .padding(.trailing, safe.trailing)
                 }
@@ -497,7 +498,7 @@ struct FamiliarRootView: View {
 
 /// Interactive finger-tracking Duo sidebar container for Familiar (both side-by-side in landscape
 /// and overlay in upright/narrow split windows), matching Cantrip Agent's `DuoShellColumns`.
-private struct FamiliarDuoShellColumns<BesideSidebar: View, OverlaySidebar: View, Content: View>: View {
+struct FamiliarDuoShellColumns<BesideSidebar: View, OverlaySidebar: View, Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.layoutDirection) private var layoutDirection
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -555,16 +556,21 @@ private struct FamiliarDuoShellColumns<BesideSidebar: View, OverlaySidebar: View
                 HStack(spacing: 0) {
                     besideSidebar()
                         .frame(width: sidebarWidth)
+                        .frame(maxHeight: .infinity)
                     Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
                 }
+                .frame(maxHeight: .infinity)
                 .modifier(CantripSideBySideRevealModifier(motion: motion, totalWidth: sidebarTotalWidth))
+                .background(Color(red: 0.07, green: 0.078, blue: 0.115), ignoresSafeAreaEdges: .bottom)
                 .allowsHitTesting(!motion.isInteracting)
                 .transition(.identity)
             }
 
             content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\.cantripTranscriptWidthFreeze, motion.widthFreeze)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background {
             #if os(iOS)
             CantripDrawerPanInstaller(
@@ -628,8 +634,10 @@ private struct FamiliarDuoShellColumns<BesideSidebar: View, OverlaySidebar: View
                     HStack(spacing: 0) {
                         overlaySidebar()
                             .frame(width: sidebarWidth)
+                            .frame(maxHeight: .infinity)
                         Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
                     }
+                    .frame(maxHeight: .infinity)
                     .overlay(alignment: isRightToLeft ? .leading : .trailing) {
                         CantripDrawerEdgeShadow(motion: motion, isRightToLeft: isRightToLeft)
                             .offset(x: directionSign * CantripDrawerEdgeShadow.width)
