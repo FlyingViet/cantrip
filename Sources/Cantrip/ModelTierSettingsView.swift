@@ -161,7 +161,8 @@ struct ModelTierSettingsView: View {
 
     private func set(_ tier: ModelTier, _ choices: [ModelTierChoice]) {
         guard !choices.isEmpty else { return }
-        settings.modelTiers.set(Array(choices.prefix(ModelTierMap.maximumChoices)), for: tier, on: backend)
+        settings.modelTiers.set(Array(choices.prefix(ModelTierMap.maximumChoices)), for: tier, on: backend,
+                                defaults: settings.defaultTierChoices(tier, on: backend))
     }
 
     private func move(_ tier: ModelTier, _ choices: [ModelTierChoice], _ index: Int, by offset: Int) {

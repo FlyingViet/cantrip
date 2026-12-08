@@ -467,7 +467,7 @@ extension SessionTabTests {
             ["backend": "Claude Code", "model": "claude-opus-5-5", "effort": "high"], ["backend": "Codex", "model": "Deep", "effort": "max"]]])
         let tieredEntry = (tiered.1["entries"] as? [[String: Any]])?.last
         precondition(tiered.0 == 200 && tieredEntry?["model"] as? String == "deep"
-                     && (tieredEntry?["label"] as? String)?.hasPrefix("Codex · Deep · GPT-6-Luna · max (gpt-5.6-terra isn't offered") == true,
+                     && tieredEntry?["label"] as? String == "Codex · Deep · GPT-6-Luna · max",
                      "\(tiered)")
         precondition(settings.fallbackRun(for: settings.limitFallbackEntries[1]).tier == .deep)
         let untiered = try await call("POST", ["revision": tiered.1["revision"] as? String ?? "", "entries": [

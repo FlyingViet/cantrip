@@ -311,10 +311,12 @@ enum SettingsManifest {
         ]
     }
 
-    /// Changes when any setting does; clients with Settings open reload when it moves (it rides
-    /// along in the tab list every client already polls).
+    /// Changes when any setting, discovered model catalog, or model tier map does; clients with
+    /// Settings open reload when it moves (it rides along in the tab list every client already polls).
     static func revision(_ s: AppSettings = .shared) -> String {
-        let text = values(s).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.fingerprint)" }.joined(separator: "\n")
+        var lines = values(s).sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value.fingerprint)" }
+        lines.append("modelTiers=\(ModelTierRemote.snapshot(settings: s).revision)")
+        let text = lines.joined(separator: "\n")
         return SHA256.hash(data: Data(text.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined()
     }
 

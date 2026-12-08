@@ -169,19 +169,52 @@ enum ConsolidationBackend: Equatable {
         return result
     }
 
-    /// Picks Gemini 3.8 Flash (or the newest Flash model in the Antigravity catalog) for fast,
-    /// low-cost background memory consolidation instead of a heavy frontier model like Argon.
+    /// Picks the lightest native non-orchestrator Antigravity model (preferring Flash/Mini/Lite
+    /// when offered, else the lightest native family at low/medium effort) for fast, low-cost
+    /// background memory consolidation.
     static func preferredAntigravityModel(_ ids: [String]) -> String {
-        if ids.contains("gemini-3.8-flash-medium") { return "gemini-3.8-flash-medium" }
-        if ids.contains("gemini-3.8-flash-high") { return "gemini-3.8-flash-high" }
-        if let flash38 = ids.first(where: { $0.lowercased().hasPrefix("gemini-3.8-flash") }) {
+        let regular = ids.filter { !$0.lowercased().contains("orchestrator") && !$0.lowercased().contains("internal") }
+        let pool = regular.isEmpty ? ids : regular
+        let externalPrefixes = ["claude", "opus", "sonnet", "haiku", "gpt-", "codex", "o1", "o3", "o4", "chatgpt"]
+        let native = pool.filter { id in
+            let lower = id.lowercased()
+            return !externalPrefixes.contains { lower.hasPrefix($0) || lower.contains($0) }
+        }
+        let candidates = native.isEmpty ? pool : native
+        if candidates.contains("gemini-3.8-flash-medium") { return "gemini-3.8-flash-medium" }
+        if candidates.contains("gemini-3.8-flash-high") { return "gemini-3.8-flash-high" }
+        if let flash38 = candidates.first(where: { $0.lowercased().hasPrefix("gemini-3.8-flash") }) {
             return flash38
         }
-        let flash = ids.filter { $0.lowercased().contains("flash") }
-        if let best = flash.max(by: { versionParts($0).lexicographicallyPrecedes(versionParts($1)) }) {
+        let fastTokens: Set<String> = ["flash", "mini", "lite", "fast", "swift", "spark", "nano"]
+        let fast = candidates.filter { id in
+            let tokens = Set(id.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init))
+            return !tokens.isDisjoint(with: fastTokens)
+        }
+        if let best = fast.max(by: { versionParts($0).lexicographicallyPrecedes(versionParts($1)) }) {
             return best
         }
-        return "gemini-3.8-flash-medium"
+        // Group native models by base family so lighter families (no -xhigh/-max) beat flagship ones.
+        let suffixes = ["-xhigh", "-high", "-medium", "-low", "-max"]
+        func baseFamily(_ id: String) -> String {
+            let lower = id.lowercased()
+            for suffix in suffixes where lower.hasSuffix(suffix) {
+                return String(lower.dropLast(suffix.count))
+            }
+            return lower
+        }
+        let xhighFamilies = Set(candidates.filter {
+            let l = $0.lowercased(); return l.hasSuffix("-xhigh") || l.hasSuffix("-max")
+        }.map(baseFamily))
+        let lighter = candidates.filter { !xhighFamilies.contains(baseFamily($0)) }
+        let preferredPool = lighter.isEmpty ? candidates : lighter
+        for suffix in ["-low", "-medium", "-high"] {
+            if let match = preferredPool.first(where: { $0.lowercased().hasSuffix(suffix) }) {
+                return match
+            }
+        }
+        if let first = preferredPool.first { return first }
+        return "gemini-4-carbon-low"
     }
 
     /// The newest Haiku in the Copilot catalog, matching Claude's `haiku` alias; nil keeps the

@@ -8,7 +8,7 @@ enum MessageRouter {
     static let claudeModel = "haiku"
     /// The Antigravity CLI model for lightweight routing, queue planning, and Done-when checks
     /// when the fast tier names none.
-    static let antigravityModel = "gemini-3.8-flash-medium"
+    static let antigravityModel = "gemini-4-carbon-low"
     /// Copilot CLI flag that leaves the model with no tools at all. An empty list
     /// (`--available-tools=`) is ignored, so every built-in tool was still offered (1.0.105:
     /// 20 tools, 8.5K tokens a call); naming one tool that doesn't exist leaves none.

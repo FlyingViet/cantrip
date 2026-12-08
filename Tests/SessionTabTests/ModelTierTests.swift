@@ -70,27 +70,50 @@ extension SessionTabTests {
         precondition(settings.resolveTier(.deep, on: .copilot, effort: "high").effort == "high")
         precondition(settings.resolveTier(.deep, on: .copilot, effort: "ultra").effort == "xhigh")
 
-        // A model the backend no longer offers: the next one in the tier, and the note says so.
+        // A retired slug on an unedited tier adapts dynamically (no "isn't offered" warning);
+        // an explicitly edited tier keeps the saved slug and warns when it is no longer offered.
         settings.copilotModelCatalog.removeAll { $0.id == "claude-opus-5.5" }
+        let adapted = settings.resolveTier(.deep, on: .copilot)
+        precondition(adapted.model == "gpt-6.1-sol" && adapted.note == nil, "Unedited tier adapts dynamically: \(adapted)")
+        precondition(settings.tierChoices(.deep, on: .copilot).allSatisfy { choice in
+            settings.copilotModelCatalog.contains { $0.id == choice.model }
+        }, "Every dynamically derived Copilot deep choice is offered")
+        settings.modelTiers.set([ModelTierChoice(model: "claude-opus-5.5", effort: "xhigh"),
+                                 ModelTierChoice(model: "gpt-6.1-sol", effort: "xhigh")],
+                                for: .deep, on: .copilot)
         let missing = settings.resolveTier(.deep, on: .copilot)
         precondition(missing.model == "gpt-6.1-sol" && missing.note == "claude-opus-5.5 isn't offered, so gpt-6.1-sol", "\(missing)")
+        settings.modelTiers.set(nil, for: .deep, on: .copilot)
         settings.copilotModelCatalog = copilotIDs.map { CopilotModelInfo(id: $0, reasoningEfforts: efforts) }
 
-        // Antigravity's Argon group at its limit: deep moves to Opus on Antigravity.
+        // Antigravity's Gemini group at its limit: deep moves to Opus on Antigravity.
         let tracker = BackendLimitTracker()
         let now = Date(timeIntervalSince1970: 1_800_000_000)
-        tracker.markLimited(.antigravity, model: "gemini-4-argon-high", message: "quota",
-                            report: UsageLimitReport(code: "quota", resetsAt: now.addingTimeInterval(3_600), scope: "argon"), now: now)
-        let argon = settings.resolveTier(.deep, on: .antigravity, tracker: tracker, now: now)
-        precondition(argon.model == "claude-opus-5-5-high" && argon.note?.hasPrefix("Gemini 4 Argon (High) is at its usage limit until") == true
-                     && argon.note?.hasSuffix(", so Claude Opus 5.5 (High)") == true, "\(argon)")
-        precondition(settings.resolveTier(.fast, on: .antigravity, tracker: tracker, now: now).note == nil,
-                     "Flash has its own quota")
+        tracker.markLimited(.antigravity, model: "gemini-4-neon-xhigh", message: "quota",
+                            report: UsageLimitReport(code: "quota", resetsAt: now.addingTimeInterval(3_600), scope: "gemini"), now: now)
+        let limitedDeep = settings.resolveTier(.deep, on: .antigravity, tracker: tracker, now: now)
+        precondition(limitedDeep.model == "claude-opus-5-5-high"
+                     && limitedDeep.note?.hasPrefix("Gemini 4 Neon (XHigh) is at its usage limit until") == true
+                     && limitedDeep.note?.hasSuffix(", so Claude Opus 5.5 (High)") == true, "\(limitedDeep)")
         // Both of deep's groups used up: the first runs, so the backup chain moves on from it.
         tracker.markLimited(.antigravity, model: "claude-opus-5-5-high", message: "quota",
                             report: UsageLimitReport(code: "quota", resetsAt: now.addingTimeInterval(3_600), scope: "claude-gpt"), now: now)
         let both = settings.resolveTier(.deep, on: .antigravity, tracker: tracker, now: now)
-        precondition(both.model == "gemini-4-argon-high" && both.note == nil, "\(both)")
+        precondition(both.model == "gemini-4-neon-xhigh" && both.note == nil, "\(both)")
+        // Legacy Argon + Flash catalog still keeps separate Argon vs Gemini scopes.
+        let legacyTracker = BackendLimitTracker()
+        settings.agyAvailableModels = [
+            "gemini-4-argon-medium", "gemini-4-argon-high", "gemini-4-argon-low",
+            "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low",
+            "claude-opus-5-5-high", "claude-sonnet-5-5-medium",
+        ]
+        legacyTracker.markLimited(.antigravity, model: "gemini-4-argon-high", message: "quota",
+                                  report: UsageLimitReport(code: "quota", resetsAt: now.addingTimeInterval(3_600), scope: "argon"), now: now)
+        let legacyArgon = settings.resolveTier(.deep, on: .antigravity, tracker: legacyTracker, now: now)
+        precondition(legacyArgon.model == "claude-opus-5-5-high" && legacyArgon.note != nil, "\(legacyArgon)")
+        precondition(settings.resolveTier(.fast, on: .antigravity, tracker: legacyTracker, now: now).note == nil,
+                     "Flash has its own quota")
+        settings.agyAvailableModels = AppSettings.agyDefaultModels
         // Copilot's shared quota covers every model: no point trying the next one.
         tracker.markLimited(.copilot, message: "quota", now: now)
         precondition(settings.resolveTier(.deep, on: .copilot, tracker: tracker, now: now).model == "claude-opus-5.5")
@@ -122,9 +145,164 @@ extension SessionTabTests {
         settings.modelTiers = ModelTierMap()
         precondition(settings.applySettings(["modelTiers": file as Any]).contains("modelTiers"))
         precondition(settings.modelTiers == cleaned)
+        try testModelTierDynamicDefaults()
         try testModelTierAPI()
         try await testTierFallbackRun()
-        print("Model tiers: defaults, resolution, limits, editing, API and runs passed")
+        print("Model tiers: defaults, dynamic derivation, resolution, limits, editing, API and runs passed")
+    }
+
+    /// Unedited tiers derive valid choices dynamically on load and catalog refresh (including
+    /// retired slugs and future provider renames), while edited overrides preserve stale warnings
+    /// until reset to the live dynamic defaults.
+    @MainActor
+    private static func testModelTierDynamicDefaults() throws {
+        let settings = AppSettings.shared
+        let saved = (settings.modelTiers, settings.copilotModelCatalog, settings.claudeModelCatalog,
+                     settings.agyAvailableModels, settings.agyModelNames, settings.codexAvailableModels)
+        defer {
+            settings.modelTiers = saved.0
+            settings.copilotModelCatalog = saved.1
+            settings.claudeModelCatalog = saved.2
+            settings.agyAvailableModels = saved.3
+            settings.agyModelNames = saved.4
+            settings.codexAvailableModels = saved.5
+        }
+        settings.modelTiers = ModelTierMap()
+
+        // 1. Pre-discovery empty catalogs fall back cleanly to static defaults.
+        settings.agyAvailableModels = []
+        settings.copilotModelCatalog = []
+        settings.codexAvailableModels = []
+        settings.claudeModelCatalog = []
+        for kind in ModelTierMap.backends {
+            for tier in ModelTier.allCases {
+                precondition(settings.tierChoices(tier, on: kind) == ModelTierMap.defaultChoices(tier, on: kind))
+                precondition(settings.resolveTier(tier, on: kind).note == nil)
+            }
+        }
+
+        // 2. Live `agy models` catalog (Neon/Carbon/Hydrogen + orchestrators + Claude, NO flash/argon):
+        //    unedited Fast/Standard/Deep pick offered regular models with zero warnings.
+        let liveAgy = [
+            "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low",
+            "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low",
+            "gemini-4-hydrogen-high", "gemini-4-hydrogen-xhigh", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-low",
+            "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator", "gemini-pro-orchestrator-argon",
+            "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
+            "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
+        ]
+        let revBeforeAgy = SettingsManifest.revision(settings)
+        settings.agyAvailableModels = liveAgy
+        precondition(SettingsManifest.revision(settings) != revBeforeAgy, "Catalog refresh moves settingsRevision")
+        for tier in ModelTier.allCases {
+            let choices = settings.tierChoices(tier, on: .antigravity)
+            let resolved = settings.resolveTier(tier, on: .antigravity)
+            precondition(!choices.isEmpty, "Antigravity \(tier) has choices")
+            precondition(choices.allSatisfy { liveAgy.contains($0.model) && !$0.model.contains("orchestrator") },
+                         "Antigravity \(tier) picks offered non-orchestrator models: \(choices)")
+            precondition(resolved.note == nil && liveAgy.contains(resolved.model),
+                         "Antigravity \(tier) has zero 'isn't offered' warning: \(resolved)")
+        }
+        precondition(settings.tierChoices(.fast, on: .antigravity).map(\.model) == ["gemini-4-carbon-low", "gemini-4-carbon-medium"])
+        precondition(settings.tierChoices(.standard, on: .antigravity).map(\.model) == ["gemini-4-neon-medium", "claude-sonnet-5-5-medium"])
+        precondition(settings.tierChoices(.deep, on: .antigravity).map(\.model) == ["gemini-4-neon-xhigh", "claude-opus-5-5-high"])
+        let liveSnapshot = ModelTierRemote.snapshot(settings: settings)
+        let agySnap = liveSnapshot.backends.first { $0.id == BackendKind.antigravity.rawValue }!
+        precondition(agySnap.cells.allSatisfy { $0.isDefault && $0.note == nil && $0.choices.allSatisfy(\.offered) },
+                     "API snapshot reports clean defaults: \(agySnap.cells)")
+
+        // 3. Explicit user override survives catalog refresh, warns if stale, and resets cleanly to live defaults.
+        settings.modelTiers.set([ModelTierChoice(model: "gemini-3.8-flash-medium"), ModelTierChoice(model: "gemini-3.8-flash-low")],
+                                for: .fast, on: .antigravity)
+        precondition(!settings.modelTiers.isDefault(.fast, on: .antigravity))
+        let staleEdited = settings.resolveTier(.fast, on: .antigravity)
+        precondition(staleEdited.model == "" && staleEdited.note?.contains("isn't offered") == true,
+                     "Explicitly edited stale override still warns: \(staleEdited)")
+        let staleSnap = ModelTierRemote.snapshot(settings: settings)
+        let staleFastCell = staleSnap.backends.first { $0.id == BackendKind.antigravity.rawValue }!.cells[0]
+        precondition(!staleFastCell.isDefault && staleFastCell.note?.contains("isn't offered") == true
+                     && staleFastCell.choices.allSatisfy { !$0.offered })
+        let resetSnap = try ModelTierRemote.apply(["revision": staleSnap.revision, "backend": "Antigravity", "tier": "fast", "reset": true],
+                                                  settings: settings)
+        let resetFastCell = resetSnap.backends.first { $0.id == BackendKind.antigravity.rawValue }!.cells[0]
+        precondition(resetFastCell.isDefault && resetFastCell.note == nil && resetFastCell.model == "gemini-4-carbon-low",
+                     "Reset picks up live dynamic defaults: \(resetFastCell)")
+
+        // 4. Future renamed catalogs across Antigravity, Copilot, Codex, and Claude Code.
+        let futureAgy = [
+            "gemini-5-nova-high", "gemini-5-nova-xhigh", "gemini-5-nova-medium", "gemini-5-nova-low",
+            "gemini-5-swift-medium", "gemini-5-swift-low",
+            "gemini-pro-orchestrator-nova",
+            "claude-sonnet-6-medium", "claude-opus-6-high",
+        ]
+        let snapBeforeFuture = ModelTierRemote.snapshot(settings: settings)
+        settings.agyAvailableModels = futureAgy
+        precondition(ModelTierRemote.snapshot(settings: settings).revision != snapBeforeFuture.revision)
+        precondition(settings.tierChoices(.fast, on: .antigravity).map(\.model) == ["gemini-5-swift-medium", "gemini-5-swift-low"])
+        precondition(settings.tierChoices(.standard, on: .antigravity).map(\.model) == ["gemini-5-nova-medium", "claude-sonnet-6-medium"])
+        precondition(settings.tierChoices(.deep, on: .antigravity).map(\.model) == ["gemini-5-nova-xhigh", "claude-opus-6-high"])
+        // Saving the exact active dynamic defaults via API keeps isDefault == true.
+        let futureSnap = ModelTierRemote.snapshot(settings: settings)
+        let sameAsDynamic = try ModelTierRemote.apply([
+            "revision": futureSnap.revision, "backend": "Antigravity", "tier": "fast",
+            "choices": [["model": "gemini-5-swift-medium", "effort": ""], ["model": "gemini-5-swift-low", "effort": ""]],
+        ], settings: settings)
+        precondition(sameAsDynamic.backends.first { $0.id == "Antigravity" }!.cells[0].isDefault,
+                     "Setting choices equal to live dynamic defaults stays unedited")
+
+        // Future Copilot catalog with completely renamed slugs + unsupported efforts + prices.
+        settings.copilotModelCatalog = [
+            CopilotModelInfo(id: "auto", reasoningEfforts: ["low", "high"]),
+            CopilotModelInfo(id: "claude-haiku-6", reasoningEfforts: [], price: CopilotModelPrice(input: 5, output: 20, batchSize: 1_000_000)),
+            CopilotModelInfo(id: "gpt-7-mini", reasoningEfforts: ["low", "medium"], price: CopilotModelPrice(input: 3, output: 12, batchSize: 1_000_000)),
+            CopilotModelInfo(id: "mai-code-3-flash", reasoningEfforts: ["low"], price: CopilotModelPrice(input: 0, output: 0, batchSize: 1_000_000)),
+            CopilotModelInfo(id: "claude-sonnet-6", reasoningEfforts: ["medium", "high"], price: CopilotModelPrice(input: 30, output: 150, batchSize: 1_000_000)),
+            CopilotModelInfo(id: "gpt-7-sol", reasoningEfforts: ["low", "medium", "high", "xhigh"], price: CopilotModelPrice(input: 25, output: 120, batchSize: 1_000_000)),
+            CopilotModelInfo(id: "claude-opus-6", reasoningEfforts: ["high", "xhigh", "max"], price: CopilotModelPrice(input: 200, output: 1000, batchSize: 1_000_000)),
+            CopilotModelInfo(id: "gpt-7-astra", reasoningEfforts: ["high", "xhigh"], price: CopilotModelPrice(input: 150, output: 800, batchSize: 1_000_000)),
+        ]
+        for tier in ModelTier.allCases {
+            let resolved = settings.resolveTier(tier, on: .copilot)
+            precondition(resolved.note == nil && resolved.model != "auto" && !resolved.model.isEmpty,
+                         "Future Copilot \(tier): \(resolved)")
+        }
+        precondition(settings.resolveTier(.fast, on: .copilot).model == "mai-code-3-flash",
+                     "Cheapest fast Copilot model ranked first: \(settings.resolveTier(.fast, on: .copilot))")
+        precondition(settings.tierChoices(.fast, on: .copilot).first { $0.model == "claude-haiku-6" }?.effort == "",
+                     "Empty reasoningEfforts keeps effort blank")
+        precondition(settings.resolveTier(.deep, on: .copilot).model == "claude-opus-6"
+                     && settings.resolveTier(.deep, on: .copilot).effort == "xhigh")
+
+        // Future Codex catalog with renamed slugs + default marker + effort ceilings.
+        settings.codexAvailableModels = [
+            CodexModel(id: "gpt-7-spark", displayName: "GPT-7-Spark", efforts: ["low", "medium"], defaultEffort: "low"),
+            CodexModel(id: "gpt-7-codex", displayName: "GPT-7-Codex", efforts: ["low", "medium", "high", "xhigh"], defaultEffort: "medium", isDefault: true),
+            CodexModel(id: "gpt-7-pro", displayName: "GPT-7-Pro", efforts: ["low", "medium", "high", "xhigh", "max"], defaultEffort: "high"),
+        ]
+        precondition(settings.resolveTier(.fast, on: .codex) == ModelTierResolution(tier: .fast, backend: .codex, model: "gpt-7-spark", effort: "low", note: nil))
+        precondition(settings.resolveTier(.standard, on: .codex) == ModelTierResolution(tier: .standard, backend: .codex, model: "gpt-7-codex", effort: "medium", note: nil))
+        precondition(settings.resolveTier(.deep, on: .codex) == ModelTierResolution(tier: .deep, backend: .codex, model: "gpt-7-pro", effort: "xhigh", note: nil))
+
+        // Future Claude Code catalog without short aliases (versioned slugs + [1m] context tags).
+        settings.claudeModelCatalog = [
+            CopilotModelInfo(id: "default", reasoningEfforts: ["low", "high"]),
+            CopilotModelInfo(id: "claude-opus-6[1m]", reasoningEfforts: ["high", "xhigh"]),
+            CopilotModelInfo(id: "claude-opus-6", reasoningEfforts: ["high", "xhigh"]),
+            CopilotModelInfo(id: "claude-sonnet-6", reasoningEfforts: ["medium", "high"]),
+        ]
+        precondition(settings.resolveTier(.deep, on: .claudeCode).model == "claude-opus-6")
+        precondition(settings.resolveTier(.standard, on: .claudeCode).model == "claude-sonnet-6")
+        precondition(settings.resolveTier(.fast, on: .claudeCode).model == "claude-sonnet-6"
+                     && settings.resolveTier(.fast, on: .claudeCode).effort == ""
+                     && settings.resolveTier(.fast, on: .claudeCode).note == nil,
+                     "Falls back gracefully with valid effort when haiku isn't offered")
+
+        // Edge case: orchestrator-only catalog still yields a valid offered model rather than failing.
+        settings.agyAvailableModels = ["gemini-pro-orchestrator-neon"]
+        for tier in ModelTier.allCases {
+            let resolved = settings.resolveTier(tier, on: .antigravity)
+            precondition(resolved.model == "gemini-pro-orchestrator-neon" && resolved.note == nil, "\(resolved)")
+        }
     }
 
     /// `GET/POST /api/v1/model-tiers`: every backend's cells with what they run now, one cell set or
@@ -207,20 +385,20 @@ extension SessionTabTests {
         let chat = ChatSession(copilotBackend: TierBackend(), backendOverrides: [.antigravity: agy, .claudeCode: claude])
         defer { chat.cancel() }
         try chat.saveModelSelection(SessionModelSelection(model: "deep", effort: "", contextTier: ""))
-        precondition(chat.runTier == .deep && chat.runSelection(for: .antigravity)?.model == "gemini-4-argon-high")
+        precondition(chat.runTier == .deep && chat.runSelection(for: .antigravity)?.model == "gemini-4-neon-xhigh")
 
         chat.submitRemote("deep task", mode: .queue)
         try await waitForJournalTest { agy.requests.count == 1 }
         agy.sink?(.textDelta("partial work"))
         let reset = Date().addingTimeInterval(3_600)
-        agy.sink?(.usageLimit(UsageLimitReport(code: "usage/argon", resetsAt: reset, scope: "argon")))
-        agy.sink?(.failure("You've hit your usage limit for Gemini 4 Argon."))
+        agy.sink?(.usageLimit(UsageLimitReport(code: "usage/gemini", resetsAt: reset, scope: "gemini")))
+        agy.sink?(.failure("You've hit your usage limit for Gemini Models."))
         try await waitForJournalTest { agy.requests.count == 2 }
         precondition(claude.requests.isEmpty, "the tier's next model on Antigravity comes before the backup")
         precondition(agy.requests[1].prompt.contains("deep task"))
         precondition(chat.runSelection(for: .antigravity)?.model == "claude-opus-5-5-high" && chat.fallbackModel?.tier == .deep)
         precondition(chat.messages.contains { $0.role == .error
-            && $0.text.contains("Continuing this task on the next Deep model: Antigravity · Deep · Claude Opus 5.5 (High) (Gemini 4 Argon (High) is at its usage limit until") },
+            && $0.text.contains("Continuing this task on the next Deep model: Antigravity · Deep · Claude Opus 5.5 (High) (Gemini 4 Neon (XHigh) is at its usage limit until") },
                      "the run note says why: \(chat.messages.map(\.text))")
 
         // Deep's other group on Antigravity runs out too: the backup keeps the tier.
@@ -242,24 +420,24 @@ extension SessionTabTests {
         claude.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
 
-        // Only Argon used up: the run starts on Opus on Antigravity and says so.
+        // Only Gemini used up: the run starts on Opus on Antigravity and says so.
         BackendLimitTracker.shared.clear()
-        BackendLimitTracker.shared.markLimited(.antigravity, model: "gemini-4-argon-high", message: "Argon",
-                                               report: UsageLimitReport(code: "usage/argon", resetsAt: reset, scope: "argon"))
+        BackendLimitTracker.shared.markLimited(.antigravity, model: "gemini-4-neon-xhigh", message: "Gemini",
+                                               report: UsageLimitReport(code: "usage/gemini", resetsAt: reset, scope: "gemini"))
         chat.submitRemote("third deep task", mode: .queue)
         try await waitForJournalTest { agy.requests.count == 3 }
         precondition(chat.fallbackModel == nil && chat.runSelection(for: .antigravity)?.model == "claude-opus-5-5-high")
-        precondition(chat.deliveryStatus?.hasPrefix("Deep on Antigravity: Gemini 4 Argon (High) is at its usage limit until") == true
+        precondition(chat.deliveryStatus?.hasPrefix("Deep on Antigravity: Gemini 4 Neon (XHigh) is at its usage limit until") == true
                      && chat.deliveryStatus?.hasSuffix(", so Claude Opus 5.5 (High).") == true, chat.deliveryStatus ?? "")
         agy.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
 
         // One edit to the deep cell reaches the next run.
         BackendLimitTracker.shared.clear()
-        settings.modelTiers.set([ModelTierChoice(model: "gemini-3.8-flash-high")], for: .deep, on: .antigravity)
+        settings.modelTiers.set([ModelTierChoice(model: "gemini-4-carbon-high")], for: .deep, on: .antigravity)
         chat.submitRemote("fourth deep task", mode: .queue)
         try await waitForJournalTest { agy.requests.count == 4 }
-        precondition(chat.runSelection(for: .antigravity)?.model == "gemini-3.8-flash-high")
+        precondition(chat.runSelection(for: .antigravity)?.model == "gemini-4-carbon-high")
         agy.sink?(.done)
         try await waitForJournalTest { !chat.isStreaming }
 

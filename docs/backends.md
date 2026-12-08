@@ -189,7 +189,7 @@ shared premium requests, skips straight to the next backup.
 **Edit the map** under **Model tiers** in Mac Settings, in the browser/Mac Remote's
 **Model Settings** (all tabs), or in Cantrip Agent's and Gateway Mac's **Settings › Models**: pick a backend, then for each tier
 choose up to five models in order, each with its effort; **Reset** goes back to
-Cantrip's defaults. Copilot's token prices show next to each model. Paired
+Cantrip's defaults (which unedited tiers derive dynamically from each backend's live discovered model list on load and refresh, falling back to built-in defaults only before discovery). Copilot's token prices show next to each model. Paired
 clients use `GET/POST /api/v1/model-tiers`; see
 [Remote control](remote-control.md#model-tiers). The map is saved with the
 other settings and in `~/.cantriprc` as `modelTiers` (only the cells you

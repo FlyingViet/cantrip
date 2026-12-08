@@ -249,6 +249,13 @@ do {
     let agyModels = ["gemini-4-argon-medium", "gemini-3.8-flash-high", "gemini-3.8-flash-medium", "gemini-3.8-flash-low"]
     expect(ConsolidationBackend.preferredAntigravityModel(agyModels) == "gemini-3.8-flash-medium",
            "Antigravity consolidation prefers gemini-3.8-flash-medium over Argon")
+    let liveAgyModels = [
+        "gemini-4-neon-high", "gemini-4-neon-xhigh", "gemini-4-neon-medium", "gemini-4-neon-low",
+        "gemini-4-carbon-medium", "gemini-4-carbon-high", "gemini-4-carbon-low",
+        "gemini-pro-orchestrator-neon", "claude-opus-5-5-high",
+    ]
+    expect(ConsolidationBackend.preferredAntigravityModel(liveAgyModels) == "gemini-4-carbon-low",
+           "Antigravity consolidation adapts dynamically when Flash is retired")
     let agyPreferred = ConsolidationBackend.candidates(
         antigravity: "/c/agy", antigravityModels: agyModels, preferAntigravity: true,
         claude: "/c/claude", copilot: "/c/copilot", copilotModels: []

@@ -1313,6 +1313,8 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         let savedVoiceEffort = settings.duplexVoiceEffort
         let savedLocalURL = settings.localBaseURL
         let savedLocalModel = settings.localModel
+        let savedAgyModels = settings.agyAvailableModels
+        let savedTiers = settings.modelTiers
         defer {
             settings.backend = savedBackend
             settings.limitFallbackEntries = savedFallback
@@ -1320,12 +1322,16 @@ final class DuplexVoiceHostXCTests: XCTestCase {
             settings.duplexVoiceEffort = savedVoiceEffort
             settings.localBaseURL = savedLocalURL
             settings.localModel = savedLocalModel
+            settings.agyAvailableModels = savedAgyModels
+            settings.modelTiers = savedTiers
         }
 
         let tracker = BackendLimitTracker()
         settings.backend = .claudeCode
+        settings.modelTiers = ModelTierMap()
+        settings.agyAvailableModels = AppSettings.agyDefaultModels
         settings.limitFallbackEntries = [
-            FallbackEntry(backend: BackendKind.antigravity.rawValue, model: "gemini-4-argon-high"),
+            FallbackEntry(backend: BackendKind.antigravity.rawValue, model: "gemini-4-neon-high"),
             FallbackEntry(backend: BackendKind.codex.rawValue, model: "deep"),
         ]
         settings.localBaseURL = "http://127.0.0.1:8000/v1"
@@ -1352,7 +1358,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
             checkAvailability: { $0 != .copilotRemote }
         )
         XCTAssertEqual(agyPlan.first?.backend, .antigravity)
-        XCTAssertEqual(agyPlan.first?.model, "gemini-3.8-flash-medium")
+        XCTAssertEqual(agyPlan.first?.model, "gemini-4-carbon-low")
 
         let localPlan = DuplexVoiceBrainPlanner.plan(
             modelSpec: "local",

@@ -117,7 +117,7 @@ enum ModelTierRemote {
             settings.modelTiers.set(nil, for: tier, on: kind)
         } else if keys == ["revision", "backend", "tier", "choices"], let raw = json["choices"] as? [[String: Any]] {
             let choices = try validated(raw, kind: kind, settings: settings)
-            settings.modelTiers.set(choices, for: tier, on: kind)
+            settings.modelTiers.set(choices, for: tier, on: kind, defaults: settings.defaultTierChoices(tier, on: kind))
         } else {
             throw ModelTierError(status: 400, message: "Send revision, backend and tier with choices or reset: true.")
         }
