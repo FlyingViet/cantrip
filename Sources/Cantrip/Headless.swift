@@ -28,7 +28,11 @@ enum HeadlessHost {
         // SIGUSR1 restarts in place (`cantrip daemon restart` for a host started with `daemon run`).
         signal(SIGUSR1, SIG_IGN)
         let restart = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .main)
-        restart.setEventHandler { MainActor.assumeIsolated { restartInPlace() } }
+        restart.setEventHandler {
+            MainActor.assumeIsolated { () -> Void in
+                Self.restartInPlace()
+            }
+        }
         restart.resume()
         signalSources.append(restart)
         if HostMode.isEngine { watchForUpdates(services) }

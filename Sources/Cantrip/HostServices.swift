@@ -92,11 +92,11 @@ final class HostServices {
         manager.onAnyInputNeeded = { [weak self] session, request in
             guard let self else { return }
             if Self.shouldPostFamiliarNotification(for: session) {
-                remoteControlServer?.notifyInput(for: session, request: request)
+                self.remoteControlServer?.notifyInput(for: session, request: request)
                 return
             }
             guard Self.shouldPostCantripNotification(for: session) else { return }
-            remoteControlServer?.notifyInput(for: session, request: request)
+            self.remoteControlServer?.notifyInput(for: session, request: request)
             guard postsMacNotifications else { return }
             Task { @MainActor in
                 // The engine's app asks for permission itself.
@@ -112,7 +112,7 @@ final class HostServices {
         }
         manager.onAnyInputResolved = { [weak self] id in
             guard let self else { return }
-            remoteControlServer?.resolveInputNotification(id)
+            self.remoteControlServer?.resolveInputNotification(id)
             guard postsMacNotifications else { return }
             MacNotices.remove([id.uuidString])
         }
@@ -126,7 +126,7 @@ final class HostServices {
             .store(in: &cancellables)
         MacAttention.shared.onAttention = { [weak self] issue in
             guard let self, !manager.active.isPrivate, !manager.active.isLocalPrivate else { return }
-            remoteControlServer?.notifyMacAttention(sessionID: manager.active.id, issueID: issue.id)
+            self.remoteControlServer?.notifyMacAttention(sessionID: manager.active.id, issueID: issue.id)
         }
         MacAttention.shared.onResolved = { [weak self] id in
             self?.remoteControlServer?.resolveInputNotification(id)

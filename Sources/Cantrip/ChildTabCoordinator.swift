@@ -503,7 +503,7 @@ final class ChildTabCoordinator {
         guard !mergeRunning else { return }
         guard let index = pendingMerges.firstIndex(where: { entry in
             guard let record = store.record(entry.id) else { return true }
-            let parentBusy = parent(of: record)?.isStreaming ?? false
+            let parentBusy = self.parent(of: record)?.isStreaming ?? false
             let childBusy = manager?.sessions.first { $0.id == record.id }?.isStreaming ?? false
             return !(parentBusy && !mayMergeWhileBusy(record, option: entry.option)) && !childBusy
         }) else { return }
@@ -522,15 +522,15 @@ final class ChildTabCoordinator {
             record.state = .merging
             save(record)
         }
-        let parent = self.parent(of: record)
+        let parentSession = self.parent(of: record)
         // A push while the parent works doesn't hold its queue; its next message hears the outcome.
-        if parent?.isStreaming != true { parent?.childMergeHold = true }
+        if parentSession?.isStreaming != true { parentSession?.childMergeHold = true }
         mergeRunning = true
         mergingParent = record.parentID
         let snapshot = record
         let option = entry.option
-        let parentIdleWithEmptyQueue = parent.map { !$0.isStreaming && $0.queued.isEmpty } ?? true
-        let whileBusy = parent?.isStreaming == true && snapshot.remote == nil && !checkingResolution
+        let parentIdleWithEmptyQueue = parentSession.map { !$0.isStreaming && $0.queued.isEmpty } ?? true
+        let whileBusy = parentSession?.isStreaming == true && snapshot.remote == nil && !checkingResolution
         mergeTask = Task { [weak self] in
             var merged = await Task.detached(priority: .utility) {
                 checkingResolution

@@ -157,13 +157,13 @@ enum ThreadTags {
             }
             return item
         }
-        var pending: [(handoff: UUID, items: [[String: Any]])] = related.flatMap(\.delegations).compactMap { handoff in
+        var pending: [(handoff: UUID, items: [[String: Any]])] = related.flatMap(\.delegations).compactMap { handoff -> (handoff: UUID, items: [[String: Any]])? in
             guard let tab = tabConversation(handoff) else { return nil }
             let items = tab.messages.compactMap { message in
                 item(message, text: message.role == .user ? promptText(message.text, sessionID: tab.tabID)
                      : withoutQuestionTitle(message.text), tab: tab)
             }
-            return items.isEmpty ? nil : (handoff.id, items)
+            return items.isEmpty ? nil : (handoff: handoff.id, items: items)
         }
         var items: [[String: Any]] = []
         var replies = 0

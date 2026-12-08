@@ -139,9 +139,18 @@ struct CardTableView: View {
 }
 
 enum CardChartPalette {
-    static let colors: [Color] = [0x4C9DFF, 0x34C759, 0xFFCC00, 0xAF52DE, 0x5AC8FA, 0xFF9F0A, 0xFF6482, 0x8E8E93].map { hex in
-        Color(red: Double((hex >> 16) & 0xFF) / 255, green: Double((hex >> 8) & 0xFF) / 255, blue: Double(hex & 0xFF) / 255)
+    private static let hexValues: [UInt32] = [
+        0x4C9DFF, 0x34C759, 0xFFCC00, 0xAF52DE, 0x5AC8FA, 0xFF9F0A, 0xFF6482, 0x8E8E93,
+    ]
+
+    private static func hexColor(_ hex: UInt32) -> Color {
+        let r = Double((hex >> 16) & 0xFF) / 255
+        let g = Double((hex >> 8) & 0xFF) / 255
+        let b = Double(hex & 0xFF) / 255
+        return Color(red: r, green: g, blue: b)
     }
+
+    static let colors: [Color] = hexValues.map(hexColor)
 
     static func color(_ item: CardDocument.Item, index: Int) -> Color {
         item.tone.map(CardLook.tone) ?? colors[index % colors.count]

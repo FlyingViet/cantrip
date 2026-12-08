@@ -6,6 +6,7 @@ import vm from "node:vm";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.swift`, "utf8");
+const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Replies.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;
@@ -25,8 +26,26 @@ function swiftUnescape(text) {
         return simple;
     });
 }
+function extractSwiftMultilineLiteral(source, declaration) {
+    const marker = `${declaration} = """`;
+    const idx = source.indexOf(marker);
+    if (idx < 0) throw new Error(`Missing ${marker}`);
+    const bodyStart = idx + marker.length;
+    const bodyEnd = source.indexOf('\n    """', bodyStart);
+    if (bodyEnd < 0) throw new Error(`Unterminated multiline literal for ${declaration}`);
+    return source.slice(bodyStart, bodyEnd);
+}
+const templateInterpolations = {
+    "RemoteControlServer.webAppReplyStyles": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyStyles"),
+    "RemoteControlServer.webAppReplyScript": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyScript"),
+};
+function expandTemplateInterpolations(text) {
+    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript)\)/g, (_, name) =>
+        templateInterpolations[`RemoteControlServer.${name}`]
+    );
+}
 function templateSlice(startMarker, endMarker) {
-    const template = swift.slice(swift.indexOf('static let webAppTemplate = """'));
+    const template = expandTemplateInterpolations(swift.slice(swift.indexOf('static let webAppTemplate = """')));
     const start = template.indexOf(startMarker);
     const end = template.indexOf(endMarker, start + 1);
     if (start < 0 || end < 0) throw new Error(`Missing ${startMarker} .. ${endMarker} in webAppTemplate`);
@@ -37,7 +56,7 @@ function templateSlice(startMarker, endMarker) {
 // stops every function in the browser Remote from being defined.
 {
     const template = swift.slice(swift.indexOf('static let webAppTemplate = """') + 'static let webAppTemplate = """'.length);
-    const html = swiftUnescape(template.slice(0, template.indexOf('\n    """')));
+    const html = swiftUnescape(expandTemplateInterpolations(template.slice(0, template.indexOf('\n    """'))));
     const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(match => match[1]);
     expect(scripts.length > 0, "the page has a script");
     for (const script of scripts) {

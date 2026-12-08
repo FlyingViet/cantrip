@@ -1695,7 +1695,8 @@ enum CantripCLI {
             try daemon(["start"])
         case "run":
             guard let executable = Daemon.executablePath else { throw Failure(message: "Can't find the Cantrip executable.") }
-            var argv = [executable, "--headless"].map { strdup($0) } + [nil]
+            let rawArgs: [String] = [executable, "--headless"]
+            var argv: [UnsafeMutablePointer<CChar>?] = rawArgs.map { strdup($0) } + [nil]
             execv(executable, &argv)
             throw Failure(message: "Could not start Cantrip: \(String(cString: strerror(errno)))")
         case "logs":
