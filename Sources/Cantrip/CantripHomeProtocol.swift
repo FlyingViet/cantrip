@@ -535,6 +535,7 @@ enum CantripHomeProtocol {
 struct CantripHomeHandoffBrief: Equatable {
     enum Origin: Equatable {
         case home(request: String?)
+        case familiar(request: String?)
         case backgroundRun(label: String?, incident: Bool)
     }
 
@@ -548,6 +549,7 @@ struct CantripHomeHandoffBrief: Equatable {
     var dependsOn: String?
 
     static let homeHeader = "(Handed off by Cantrip Home."
+    static let familiarHeader = "(Handed off by Familiar."
     static let backgroundHeader = "(Handed off by a Cantrip Home background run"
     static let dependsOnLabel = "Depends on: "
 
@@ -575,7 +577,11 @@ struct CantripHomeHandoffBrief: Equatable {
         return prompt?.trimmingCharacters(in: .whitespacesAndNewlines) ?? core
     }
 
-    func composed(origin: Origin, limit: Int = CantripHomeDelegations.promptLimit) throws -> String {
+    func composed(
+        origin: Origin,
+        isSpecialistAgent: Bool = false,
+        limit: Int = CantripHomeDelegations.promptLimit
+    ) throws -> String {
         func clean(_ text: String?) -> String? {
             let value = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             return value.isEmpty ? nil : value
@@ -591,7 +597,12 @@ struct CantripHomeHandoffBrief: Equatable {
         switch origin {
         case .home:
             sections.append(
-                Self.homeHeader + " This tab can't see the Home conversation, so this "
+                Self.homeHeader + " This \(isSpecialistAgent ? "agent" : "tab") can't see the Home conversation, so this "
+                    + "message carries everything needed.)"
+            )
+        case .familiar:
+            sections.append(
+                Self.familiarHeader + " This agent can't see the Main Feed conversation, so this "
                     + "message carries everything needed.)"
             )
         case .backgroundRun(let label, let incident):
@@ -616,16 +627,30 @@ struct CantripHomeHandoffBrief: Equatable {
         if let dependsOn = clean(dependsOn) {
             sections.append(Self.dependsOnLabel + dependsOn + " (it runs after that, not in a child tab)")
         }
-        let closing = "When you finish, end your final reply with the outcome in one or two sentences; "
-            + "Cantrip Home reads it to report back."
+        let originName: String = switch origin {
+        case .familiar: "Familiar"
+        case .home, .backgroundRun: "Cantrip Home"
+        }
+        let closing = isSpecialistAgent
+            ? SpecialistAgentReportBack.closingInstruction(originName: originName)
+            : "When you finish, end your final reply with the outcome in one or two sentences; "
+                + "Cantrip Home reads it to report back."
         var body = sections.joined(separator: "\n\n")
-        if case .home(let request) = origin, let request = clean(request),
-           !Self.normalized(core).contains(Self.normalized(request)) {
-            let intro = "\n\nThe user's message in Cantrip Home, verbatim (for intent; it may cover more "
+        let verbatimRequest: (request: String, sourceLabel: String)? = switch origin {
+        case .home(let request):
+            clean(request).map { ($0, "Cantrip Home") }
+        case .familiar(let request):
+            clean(request).map { ($0, "Familiar") }
+        case .backgroundRun:
+            nil
+        }
+        if let verbatimRequest,
+           !Self.normalized(core).contains(Self.normalized(verbatimRequest.request)) {
+            let intro = "\n\nThe user's message in \(verbatimRequest.sourceLabel), verbatim (for intent; it may cover more "
                 + "than this handoff):\n"
             let room = limit - body.count - intro.count - closing.count - 4
             if room >= 80 {
-                let quoted = String(request.prefix(min(room, 2_000)))
+                let quoted = String(verbatimRequest.request.prefix(min(room, 2_000)))
                     .components(separatedBy: .newlines).map { "> \($0)" }.joined(separator: "\n")
                 body += intro + String(quoted.prefix(room))
             }

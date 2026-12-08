@@ -414,10 +414,13 @@ function OpenTabButton(props: { tabID: string; title: string }): JSX.Element | n
 function HandoffCard(props: { handoff: RemoteDelegation }): JSX.Element {
   const { handoff } = props;
   const needs = handoffNeedsAnswer(handoff);
-  const statusText = needs ? "Needs your answer" : ({
+  const isAgent = handoff.isAgent === true;
+  const statusText = needs ? "Needs your answer" : (isAgent ? {
+    queued: "Queued for agent", running: "Working with agent", completed: "Summary ready", failed: "Agent couldn't finish", cancelled: "Stopped",
+  } : {
     queued: "Queued in tab", running: "Working in tab", completed: "Done in tab", failed: "Failed in tab", cancelled: "Stopped",
   } as Record<string, string>)[handoff.status] ?? "Handed off";
-  const tab = trimmed(handoff.tabTitle) || "Project tab";
+  const tab = trimmed(handoff.tabTitle) || (isAgent ? "Specialist Agent" : "Project tab");
   const summary = plainMentions(trimmed(handoff.summary) || trimmed(handoff.prompt));
   const active = handoff.status === "queued" || handoff.status === "running";
   const time = elapsed(handoff.startedAt, handoff.finishedAt, active ? now.value / 1000 : undefined);
@@ -439,21 +442,28 @@ const RESULT_TEXT: Record<string, string> = {
   working: "Working in tab", needsInput: "Needs your answer", completed: "Done in tab", failed: "Failed in tab", cancelled: "Stopped",
 };
 
+const AGENT_RESULT_TEXT: Record<string, string> = {
+  working: "Agent working", needsInput: "Needs your answer", completed: "Summary from agent", failed: "Couldn't finish", cancelled: "Stopped",
+};
+
 /** A `tab ask` question's card (CantripHomeHandoffResult.headline on the Mac). */
 const ASK_TEXT: Record<string, string> = {
   working: "Asked tab", needsInput: "Needs your answer first", completed: "Answer from tab", failed: "Couldn't answer", cancelled: "Question stopped",
 };
 
-export function handoffResultStatus(result: Pick<RemoteHandoffResult, "state" | "kind">): string {
-  return result.kind === "ask" ? ASK_TEXT[result.state] ?? "Question update" : RESULT_TEXT[result.state] ?? "Handoff update";
+export function handoffResultStatus(result: Pick<RemoteHandoffResult, "state" | "kind" | "isAgent">): string {
+  if (result.kind === "ask") return ASK_TEXT[result.state] ?? "Question update";
+  if (result.isAgent) return AGENT_RESULT_TEXT[result.state] ?? "Agent update";
+  return RESULT_TEXT[result.state] ?? "Handoff update";
 }
 
 function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
   const { result } = props;
   const statusText = handoffResultStatus(result);
-  const tab = trimmed(result.tabTitle) || "Project tab";
+  const tab = trimmed(result.tabTitle) || (result.isAgent ? "Specialist Agent" : "Project tab");
   const summary = plainMentions(trimmed(result.summary));
   const detail = plainMentions(trimmed(result.detail));
+  const consulted = (result.consultedAgents ?? []).filter(Boolean);
   let time = "";
   if (result.state === "working" && !result.finishedAt && result.startedAt) time = elapsed(result.startedAt, undefined, now.value / 1000);
   else if (result.finishedAt) {
@@ -468,6 +478,7 @@ function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element 
           <span class="handoff-icon"><HandoffIcon state={result.state} /></span>
           <div class="handoff-main">
             <div class="handoff-status"><span class={result.state === "needsInput" ? "strong" : ""}>{statusText}</span><span class="tab-chip"><Icon name="rectangle.stack" size={12} />{tab}</span></div>
+            {consulted.length ? <div class="caption muted">Consulted {consulted.map((name) => `@${name}`).join(", ")} (read-only)</div> : null}
             {summary ? <div class="handoff-summary">{summary}</div> : null}
           </div>
         </div>

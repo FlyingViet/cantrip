@@ -619,7 +619,7 @@ extension RemoteControlServer {
       catch(error){if(!controller)uiMutationWarning=`A Remote action failed: ${error.message}. Check the conversation before retrying; it was not resent.`;throw error}
       finally{externalSignal?.removeEventListener("abort",abort);if(deadline!==null)clearTimeout(deadline);if(!controller){uiActiveWrites--;scheduleUIReload()}}}
     function pair(show){$("pair").classList.toggle("hidden",!show);$("app").classList.toggle("hidden",show);if(show){revalidatedReads.clear();resetPersonalMascot();connection(false);if(timer){clearInterval(timer);timer=null}}}
-    let refreshTask=null,refreshRequested=false,sessionItems=[],draggedTabID=null,draggedSectionID=null,movingTab=false,tabOrderRevision=0,loadingHistory=false;
+    let refreshTask=null,refreshRequested=false,sessionItems=[],agentSessionMap=new Map(),draggedTabID=null,draggedSectionID=null,movingTab=false,tabOrderRevision=0,loadingHistory=false;
     // Sections come from the Mac; which ones are collapsed is this browser's choice.
     const collapsedSectionsKey="cantrip.collapsedSections",looseSectionID="tabs";let tabSections=[],sectionsSupported=false,collapsedSections=new Set();
     try{collapsedSections=new Set(JSON.parse(localStorage.getItem(collapsedSectionsKey)||"[]"))}catch{}
@@ -659,20 +659,21 @@ extension RemoteControlServer {
       historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id)}return session}
     function scheduleRefresh(){if(timer)clearTimeout(timer);timer=null;if(!token||document.hidden||uiNavigating)return;
       // Fast polling follows the open tab; other tabs' status still refreshes every 5 s.
-      const busy=sessionItems.some(s=>s.id===selected&&(s.isStreaming||s.queuedCount))||$("historyError").textContent||document.documentElement.dataset.cantripConnected!=="true";
+      const selectedAgent=agentSessionMap.get(selected),busy=sessionItems.some(s=>s.id===selected&&(s.isStreaming||s.queuedCount))||(selectedAgent&&(selectedAgent.isStreaming||selectedAgent.queuedCount))||$("historyError").textContent||document.documentElement.dataset.cantripConnected!=="true";
       timer=setTimeout(refresh,busy?1500:5000)}
     function refresh(){refreshRequested=true;if(refreshTask)return refreshTask;
       refreshTask=(async()=>{while(refreshRequested&&token){refreshRequested=false;const requestedID=selected,requestToken=token,orderRevision=tabOrderRevision,mascotEpoch=personalConnectionEpoch;
         let listedSuccessfully=false,requestSelection=requestedID;
         try{const listed=await api("/api/v1/sessions");if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;connection(true);listedSuccessfully=true;observePersonalMascot(listed);observeUIRevision(listed.uiRevision);if(typeof noteMacSettings==="function")noteMacSettings(listed);tabSections=listed.sections||[];sectionsSupported=listed.supportsTabSections===true;$("newSection").classList.toggle("hidden",!sectionsSupported);renderHomeInputs(listed.homeInputs||[]);
+          agentSessionMap=new Map(Object.values(listed.agentSessions||{}).map(s=>[s.id,s]));
           // Cantrip Home is pinned first when the Mac has it on; it is never closed or moved.
           const sessions=listed.home?[listed.home,...listed.sessions]:listed.sessions;$("homeTasks").classList.toggle("hidden",!listed.home);$("homeArtifacts").classList.toggle("hidden",!listed.home);$("homeBackground").classList.toggle("hidden",!listed.home);
-          for(const id of historyCache.keys())if(!sessions.some(s=>s.id===id)){historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id)}
+          for(const id of historyCache.keys())if(!sessions.some(s=>s.id===id)&&!agentSessionMap.has(id)){historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id)}
           if(selected!==requestedID){refreshRequested=true;continue}
-          if(tabLink&&sessions.some(s=>s.id===tabLink)){selectTab(tabLink);tabLink=null;history.replaceState(null,"",location.pathname+location.search)}
-          if(!selected||!sessions.some(s=>s.id===selected))selectTab(listed.sessions[0]?.id||listed.home?.id||null);
+          if(tabLink&&(sessions.some(s=>s.id===tabLink)||agentSessionMap.has(tabLink))){selectTab(tabLink);tabLink=null;history.replaceState(null,"",location.pathname+location.search)}
+          if(!selected||(!sessions.some(s=>s.id===selected)&&!agentSessionMap.has(selected)))selectTab(listed.sessions[0]?.id||listed.home?.id||null);
           requestSelection=selected;
-          renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID);
+          renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID)||agentSessionMap.get(detailID);
             if(cached)render(cached);else if(renderedSession!==detailID)render(null);
             if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision){
               const suffix=cached?.historyRevision?`?revision=${encodeURIComponent(cached.historyRevision)}`:"";
@@ -2123,25 +2124,26 @@ extension RemoteControlServer {
     // takes over and the original is hidden. Tab output is shown as text only, never as markup.
     function handoffClock(seconds){return seconds?new Date(seconds*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):""}
     function handoffDuration(start,end){const total=Math.max(0,Math.round(end-start));if(total<60)return `${total}s`;const minutes=Math.round(total/60);return minutes<60?`${minutes}m`:`${Math.floor(minutes/60)}h ${minutes%60}m`}
-    function openHandoffTab(id){if(!sessionItems.some(s=>s.id===id)){$("actionError").textContent="That tab is no longer open.";return}$("actionError").textContent="";selectTab(id);renderedPayload="";refresh()}
-    function handoffCardElement({state,label,tabID,tabTitle,summary,detail,time,result}){const card=document.createElement("section"),tab=tabTitle||"Project tab";
+    function openHandoffTab(id){if(!sessionItems.some(s=>s.id===id)&&!agentSessionMap.has(id)){$("actionError").textContent="That tab is no longer open.";return}$("actionError").textContent="";selectTab(id);renderedPayload="";refresh()}
+    function handoffCardElement({state,label,tabID,tabTitle,summary,detail,time,result,isAgent,consultedAgents}){const card=document.createElement("section"),tab=tabTitle||(isAgent?"Specialist Agent":"Project tab");
       card.className=`handoff-card ${state}${result?" result":""}`;card.setAttribute("role","group");card.setAttribute("aria-label",`${label}, ${tab}`);
       const head=document.createElement("div");head.className="handoff-head";const icon=document.createElement("span");icon.className=`handoff-icon ${state}`;icon.setAttribute("aria-hidden","true");
       icon.textContent={completed:"✓",failed:"!",cancelled:"–",needsInput:"?",queued:"◷",running:"•",working:"•"}[state]||"•";
       const title=document.createElement("div");title.className="handoff-title";const strong=document.createElement("strong");strong.textContent=label;const chip=document.createElement("span");chip.className="handoff-tab";chip.textContent=tab;title.append(strong,chip);head.append(icon,title);card.append(head);
+      if(Array.isArray(consultedAgents)&&consultedAgents.length){const consulted=document.createElement("div");consulted.className="handoff-summary";consulted.textContent=`Consulted ${consultedAgents.map(a=>`@${a}`).join(", ")} (read-only)`;card.append(consulted)}
       if(summary){const line=document.createElement("div");line.className="handoff-summary";line.textContent=summary;card.append(line)}
       if(detail){const text=document.createElement("p");text.className="handoff-detail";text.textContent=detail;card.append(text)}
       const foot=document.createElement("div");foot.className="handoff-foot";const when=document.createElement("span");when.textContent=time;foot.append(when);
-      if(tabID){const open=document.createElement("button");open.className="control quiet handoff-open";open.textContent="Open tab";open.setAttribute("aria-label",`Open ${tab} tab`);open.onclick=()=>openHandoffTab(tabID);foot.append(open)}
+      if(tabID){const open=document.createElement("button");open.className="control quiet handoff-open";open.textContent=isAgent?"Open chat":"Open tab";open.setAttribute("aria-label",isAgent?`Open ${tab} chat`:`Open ${tab} tab`);open.onclick=()=>openHandoffTab(tabID);foot.append(open)}
       card.append(foot);return card}
-    function handoffCard(handoff){const needs=handoff.status==="running"&&(handoff.needsInput||handoff.latestStatus==="Needs your answer"||handoff.latestStatus==="Waiting for your input"),state=needs?"needsInput":handoff.status;
-      const where=handoff.childTab?"child tab":"tab",label=needs?"Needs your answer":{queued:"Queued in tab",running:`Working in ${where}`,completed:`Done in ${where}`,failed:`Failed in ${where}`,cancelled:"Stopped"}[handoff.status]||"Handed off";
+    function handoffCard(handoff){const needs=handoff.status==="running"&&(handoff.needsInput||handoff.latestStatus==="Needs your answer"||handoff.latestStatus==="Waiting for your input"),state=needs?"needsInput":handoff.status,isAgent=handoff.isAgent===true;
+      const where=handoff.childTab?"child tab":"tab",label=needs?"Needs your answer":(isAgent?{queued:"Queued for agent",running:"Working with agent",completed:"Summary ready",failed:"Agent couldn't finish",cancelled:"Stopped"}:{queued:"Queued in tab",running:`Working in ${where}`,completed:`Done in ${where}`,failed:`Failed in ${where}`,cancelled:"Stopped"})[handoff.status]||"Handed off";
       const time=handoff.finishedAt?`Took ${handoffDuration(handoff.startedAt,handoff.finishedAt)}`:handoff.startedAt?`Started ${handoffClock(handoff.startedAt)}`:"";
-      return handoffCardElement({state,label,tabID:handoff.tabID,tabTitle:handoff.tabTitle,summary:handoff.summary||handoff.prompt,time})}
+      return handoffCardElement({state,label,tabID:handoff.tabID,tabTitle:handoff.tabTitle,summary:handoff.summary||handoff.prompt,time,isAgent})}
     function freshStartDivider(message){const divider=document.createElement("p");divider.className="fresh-start";divider.dataset.messageId=message.id;divider.textContent=message.text||"Started fresh — earlier messages aren't sent to the model";return divider}
-    function handoffResultCard(result){const label=(result.kind==="ask"?{working:"Asked tab",needsInput:"Needs your answer first",completed:"Answer from tab",failed:"Couldn't answer",cancelled:"Question stopped"}:{working:`Working in ${result.parentTabTitle!=null?"child tab":"tab"}`,needsInput:"Needs your answer",completed:`Done in ${result.parentTabTitle!=null?"child tab":"tab"}`,failed:`Failed in ${result.parentTabTitle!=null?"child tab":"tab"}`,cancelled:"Stopped"})[result.state]||"Handoff update";
+    function handoffResultCard(result){const isAgent=result.isAgent===true,label=(result.kind==="ask"?(isAgent?{working:"Consulting agent",needsInput:"Needs your answer first",completed:"Consulted agent",failed:"Couldn't consult",cancelled:"Consult stopped"}:{working:"Asked tab",needsInput:"Needs your answer first",completed:"Answer from tab",failed:"Couldn't answer",cancelled:"Question stopped"}):isAgent?{working:"Agent working",needsInput:"Needs your answer",completed:"Summary from agent",failed:"Couldn't finish",cancelled:"Stopped"}:{working:`Working in ${result.parentTabTitle!=null?"child tab":"tab"}`,needsInput:"Needs your answer",completed:`Done in ${result.parentTabTitle!=null?"child tab":"tab"}`,failed:`Failed in ${result.parentTabTitle!=null?"child tab":"tab"}`,cancelled:"Stopped"})[result.state]||"Handoff update";
       const time=result.finishedAt?`Finished ${handoffClock(result.finishedAt)} · took ${handoffDuration(result.startedAt,result.finishedAt)}`:`Updated ${handoffClock(result.updatedAt)}`;
-      return handoffCardElement({state:result.state,label,tabID:result.tabID,tabTitle:result.tabTitle,summary:result.summary,detail:result.detail,time,result:true})}
+      return handoffCardElement({state:result.state,label,tabID:result.tabID,tabTitle:result.tabTitle,summary:result.summary,detail:result.detail,time,result:true,isAgent,consultedAgents:result.consultedAgents})}
     // Child tabs: a queued message runs in its own tab (and branch) and merges back; the parent shows
     // one card. Its tag opens the thread: the request, the child's replies and the files it changed.
     function branchGlyph(){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("aria-hidden","true");svg.setAttribute("class","branch-glyph");

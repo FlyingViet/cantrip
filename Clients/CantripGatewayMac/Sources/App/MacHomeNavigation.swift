@@ -92,9 +92,13 @@ final class MacHomeNavigation: ObservableObject {
         }
     }
 
-    /// Opens a project tab in the detail pane: sidebar rows, handoff cards and Background.
+    /// Opens a project tab (or Specialist Agent thread) in the detail pane: sidebar rows, handoff cards and Background.
     func openTab(_ id: String) {
         guard let env, let remote else { return }
+        if remote.agents.contains(where: { $0.id == id }) || remote.agentSessions[id] != nil {
+            openAgent(id)
+            return
+        }
         switchedWithListKeys = Self.isListNavigation(NSApp.currentEvent)
         closeAll()
         showingDirectLocal = false

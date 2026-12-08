@@ -82,11 +82,20 @@ final class HostServices {
         }
 
         manager.onAnyRunFinished = { [weak self] finished in
+            guard let self else { return }
+            if finished.isSpecialistAgent {
+                // Evaluate Specialist Agent delegations immediately so report-backs post to the
+                // originating chat without throttle delay and never emit a duplicate completion push.
+                CantripHomeDelegations.shared.refresh()
+                if SpecialistAgentReportBack.ownsLatestRun(of: finished, in: self.manager) {
+                    return
+                }
+            }
             if Self.shouldPostCantripCompletionNotification(for: finished) {
-                self?.onRunFinished?(finished)
-                self?.remoteControlServer?.notifyCompletion(for: finished)
+                self.onRunFinished?(finished)
+                self.remoteControlServer?.notifyCompletion(for: finished)
             } else if Self.shouldPostFamiliarNotification(for: finished) {
-                self?.remoteControlServer?.notifyCompletion(for: finished)
+                self.remoteControlServer?.notifyCompletion(for: finished)
             }
         }
         manager.onAnyInputNeeded = { [weak self] session, request in
@@ -155,6 +164,23 @@ final class HostServices {
         BackendStatusMonitor.shared.remote = remoteControlServer
         StorageUpkeepStatus.shared.remote = remoteControlServer
         WatchInternetRoute.shared.start(server: remoteControlServer)
+        CantripHomeDelegations.shared.onAgentReportBack = { [weak self] delegation, origin, result, agentSession in
+            guard let self else { return }
+            let alert = SpecialistAgentReportBack.notification(
+                for: delegation, result: result, origin: origin, agentSession: agentSession
+            )
+            let isFamiliarOrigin = origin.isFamiliar
+            let seen = isFamiliarOrigin ? false : (remoteControlServer.isOnScreen?(origin.id) ?? false)
+            remoteControlServer.notify(alert.completion, topics: [alert.topic], seen: seen)
+            guard !isFamiliarOrigin, self.postsMacNotifications, !seen else { return }
+            MacNotices.post(MacNotice(
+                id: delegation.id.uuidString,
+                title: "Cantrip — \(alert.completion.title)",
+                body: alert.completion.summary,
+                sessionID: origin.id.uuidString,
+                runFinished: true
+            ))
+        }
         CantripHomeStore.shared.onHandoff = { [weak self] run, handoff in
             guard let self, AppSettings.shared.cantripHomeBackgroundNotifications else { return }
             let title = "Handed to \(handoff.tabTitle)"
