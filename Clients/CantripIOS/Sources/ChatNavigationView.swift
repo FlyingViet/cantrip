@@ -109,7 +109,8 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         }
         .cantripTabDrawer(
             isPresented: drawerPresentation,
-            isEnabled: hasTabs && (canSelectTabs || isReorderingTabs) && !usesSidebar && !showsPersistentSidebar && !canSwipeOpenPersistentSidebar && !isSpaceOverlayPresented
+            isEnabled: hasTabs && (canSelectTabs || isReorderingTabs) && !usesSidebar && !showsPersistentSidebar && !canSwipeOpenPersistentSidebar && !isSpaceOverlayPresented,
+            reclaimsUnusedTopSafeArea: usesDuoTopBar
         ) {
             sidebar(true, { isTabListPresented = false })
         }

@@ -130,6 +130,77 @@ enum CantripDuoLayoutMetrics {
     static let compactTopOffset: CGFloat = 8
     static let compactBottomPadding: CGFloat = 4
     static let cornerClearanceMargin: CGFloat = 4
+    /// Compact breathing room above the slide-out drawer when the system status bar is hidden
+    /// and no hardware camera occlusion or curved corner intersects the panel's horizontal span.
+    static let drawerCompactTopInset: CGFloat = 4
+
+    /// Computes the top content inset for a full-height slide-out drawer (`CantripTabDrawer`).
+    ///
+    /// - When `reclaimsUnusedTopSafeArea` is false (standard iPhone with status bar / Dynamic Island,
+    ///   or iPad), the drawer keeps the system's full `safe.top`.
+    /// - When `reclaimsUnusedTopSafeArea` is true (iPhone Duo poses where the system status bar is
+    ///   hidden, such as folded portrait where `safe.top == 82` only because of the top-right camera
+    ///   cutout), the drawer reclaims that empty top band whenever the panel's horizontal span
+    ///   stays clear of every top hardware camera occlusion and large curved display corner.
+    static func drawerTopInset(
+        reclaimsUnusedTopSafeArea: Bool,
+        safe: EdgeInsets,
+        screen: CGSize,
+        panelWidth: CGFloat,
+        isRightToLeft: Bool = false,
+        occlusions: [CGRect] = [],
+        corners: CantripDuoCornerInsets = .zero
+    ) -> CGFloat {
+        guard reclaimsUnusedTopSafeArea, safe.top > 0 else {
+            return max(0, safe.top)
+        }
+        let clampedPanelWidth = min(max(0, panelWidth), screen.width)
+        let panelMinX = isRightToLeft
+            ? max(0, screen.width - safe.trailing - clampedPanelWidth)
+            : max(0, safe.leading)
+        let panelMaxX = isRightToLeft
+            ? max(panelMinX, screen.width - safe.trailing)
+            : min(screen.width, panelMinX + clampedPanelWidth)
+
+        let topBandMaxY = max(safe.top, topBarHeight)
+        let hitsOcclusion = occlusions.contains { cutout in
+            cutout.minY < topBandMaxY
+                && cutout.maxY > 0
+                && cutout.maxX > panelMinX
+                && cutout.minX < panelMaxX
+        }
+        if hitsOcclusion {
+            return safe.top
+        }
+
+        let leadingCorner = isRightToLeft ? corners.topTrailing : corners.topLeading
+        let trailingCorner = isRightToLeft ? corners.topLeading : corners.topTrailing
+        let hasCornerMetadata = leadingCorner != .zero || trailingCorner != .zero
+            || corners.bottomLeading != .zero || corners.bottomTrailing != .zero
+        if occlusions.isEmpty {
+            if isRightToLeft && !hasCornerMetadata {
+                return safe.top
+            }
+            if screen.width > screen.height && safe.top >= topBarHeight && !hasCornerMetadata {
+                return safe.top
+            }
+            if !isRightToLeft && panelMaxX > screen.width - topRightCameraFallbackInset && !hasCornerMetadata {
+                return safe.top
+            }
+        }
+
+        if leadingCorner.width > 20 && leadingCorner.height > 20 {
+            return safe.top
+        }
+        let touchesOppositeCorner = isRightToLeft
+            ? (trailingCorner.width > 20 && panelMinX < trailingCorner.width)
+            : (trailingCorner.width > 20 && panelMaxX > screen.width - trailingCorner.width)
+        if touchesOppositeCorner && trailingCorner.height > 20 {
+            return safe.top
+        }
+
+        return min(safe.top, drawerCompactTopInset)
+    }
 
     /// Horizontal inset needed at vertical offset `y` from the top edge so controls never clip
     /// into a physical rounded screen corner of radii `(corner.width, corner.height)`.

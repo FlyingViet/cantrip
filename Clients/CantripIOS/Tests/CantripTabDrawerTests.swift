@@ -237,6 +237,55 @@ final class CantripTabDrawerTests: XCTestCase {
         XCTAssertEqual(state.contentAppearances, 1)
     }
 
+    func testDrawerReclaimsUnusedTopSafeAreaWhenRequestedAndPreservesStandardSafeArea() throws {
+        let scene = try XCTUnwrap(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+
+        func measurePanelMinY(reclaimsTop: Bool) throws -> (panelMinY: CGFloat, safeMinY: CGFloat) {
+            let state = DrawerState()
+            state.isPresented = true
+            let controller = UIHostingController(
+                rootView: DrawerHarness(state: state, reclaimsUnusedTopSafeArea: reclaimsTop)
+            )
+            // Simulate a folded portrait Duo outer display (466x678) whose 82pt top safe area
+            // comes from the top-right camera while the system status bar is hidden.
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 466, height: 678)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer {
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            let baseTop = window.safeAreaInsets.top
+            controller.additionalSafeAreaInsets = UIEdgeInsets(
+                top: max(0, 82 - baseTop),
+                left: 0,
+                bottom: 0,
+                right: 0
+            )
+            controller.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.25))
+            let frame = try XCTUnwrap(state.panelFrame)
+            let safeMinY = controller.view.safeAreaLayoutGuide.layoutFrame.minY
+            return (frame.minY, safeMinY)
+        }
+
+        let standard = try measurePanelMinY(reclaimsTop: false)
+        XCTAssertGreaterThanOrEqual(standard.safeMinY, 80, "Test fixture must provide an ~82pt top safe area")
+        XCTAssertEqual(
+            standard.panelMinY, standard.safeMinY, accuracy: 2,
+            "Standard drawer (visible status bar / Dynamic Island) must start below safe.top"
+        )
+
+        let reclaimed = try measurePanelMinY(reclaimsTop: true)
+        XCTAssertEqual(
+            reclaimed.panelMinY, CantripDuoLayoutMetrics.drawerCompactTopInset, accuracy: 2,
+            "Duo drawer with hidden status bar must reclaim the empty 82pt top band instead of leaving blank space"
+        )
+    }
+
     func testInteractiveDrawerTrackingMathAndSettleThresholds() {
         // Horizontal dominance required for both opening and closing.
         XCTAssertTrue(CantripDrawerGesture.shouldBeginTracking(
@@ -578,6 +627,7 @@ private final class DrawerState: ObservableObject {
 
 private struct DrawerHarness: View {
     @ObservedObject var state: DrawerState
+    var reclaimsUnusedTopSafeArea = false
 
     var body: some View {
         NavigationStack {
@@ -585,7 +635,11 @@ private struct DrawerHarness: View {
                 .navigationTitle("Chat")
                 .onAppear { state.contentAppearances += 1 }
         }
-        .cantripTabDrawer(isPresented: $state.isPresented, isEnabled: state.isEnabled) {
+        .cantripTabDrawer(
+            isPresented: $state.isPresented,
+            isEnabled: state.isEnabled,
+            reclaimsUnusedTopSafeArea: reclaimsUnusedTopSafeArea
+        ) {
             Text("Tabs")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: {

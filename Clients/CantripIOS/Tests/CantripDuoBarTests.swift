@@ -206,6 +206,114 @@ final class CantripDuoBarTests: XCTestCase {
                        "When camera is confirmed at bottom-right and top is the flat hinge, top bar uses full width")
     }
 
+    func testDrawerTopInsetReclaimsUnusedDuoSafeAreaWhileClearingCamerasAndStatusBars() {
+        // 1. Real iOS 27.2 Folded Portrait LTR (466x678, safe.top=82, top-right camera x=382..466,
+        //    flat left hinge topLeading=0): panel spans x=0..380, clear of camera -> compact top inset.
+        let foldedPortraitLTR = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: true,
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            screen: CGSize(width: 466, height: 678),
+            panelWidth: 380,
+            isRightToLeft: false,
+            occlusions: [CGRect(x: 382, y: 0, width: 84, height: 174)],
+            corners: CantripDuoCornerInsets(
+                topLeading: .zero,
+                topTrailing: CGSize(width: 84, height: 82),
+                bottomLeading: .zero,
+                bottomTrailing: CGSize(width: 25, height: 25)
+            )
+        )
+        XCTAssertEqual(foldedPortraitLTR, CantripDuoLayoutMetrics.drawerCompactTopInset,
+                       "Folded portrait LTR drawer sits left of the top-right camera and must reclaim the empty 82pt band")
+
+        // 2. Folded Portrait RTL (panel spans x=86..466): overlaps the top-right camera & corner -> keep safe.top.
+        let foldedPortraitRTL = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: true,
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            screen: CGSize(width: 466, height: 678),
+            panelWidth: 380,
+            isRightToLeft: true,
+            occlusions: [CGRect(x: 382, y: 0, width: 84, height: 174)],
+            corners: CantripDuoCornerInsets(
+                topLeading: .zero,
+                topTrailing: CGSize(width: 84, height: 82)
+            )
+        )
+        XCTAssertEqual(foldedPortraitRTL, 82,
+                       "Folded portrait RTL drawer overlaps the top-right camera and must preserve safe.top")
+
+        // 3. Folded Landscape with top-left camera (678x466, safe.top=82, camera x=0..82, topLeading=84x82): keep safe.top.
+        let foldedLandscapeTopLeftCam = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: true,
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            screen: CGSize(width: 678, height: 466),
+            panelWidth: 380,
+            isRightToLeft: false,
+            occlusions: [CGRect(x: 0, y: 0, width: 82, height: 84)],
+            corners: CantripDuoCornerInsets(
+                topLeading: CGSize(width: 84, height: 82),
+                topTrailing: CGSize(width: 59, height: 59)
+            )
+        )
+        XCTAssertEqual(foldedLandscapeTopLeftCam, 82,
+                       "Folded landscape with top-left camera must keep safe.top so the mascot card clears the camera")
+
+        // 4. Folded Landscape with camera at bottom-right (safe.top=0): stays at 0.
+        let foldedLandscapeBottomCam = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: true,
+            safe: EdgeInsets(top: 0, leading: 0, bottom: 82, trailing: 0),
+            screen: CGSize(width: 678, height: 466),
+            panelWidth: 380,
+            isRightToLeft: false,
+            occlusions: [],
+            corners: CantripDuoCornerInsets(
+                topLeading: CGSize(width: 8, height: 8),
+                topTrailing: CGSize(width: 8, height: 8),
+                bottomLeading: .zero,
+                bottomTrailing: CGSize(width: 84, height: 82)
+            )
+        )
+        XCTAssertEqual(foldedLandscapeBottomCam, 0)
+
+        // 5. Standard iPhone with visible status bar / Dynamic Island (reclaimsUnusedTopSafeArea=false): preserve safe.top.
+        let standardPhone = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: false,
+            safe: EdgeInsets(top: 59, leading: 0, bottom: 34, trailing: 0),
+            screen: CGSize(width: 393, height: 852),
+            panelWidth: 349,
+            isRightToLeft: false
+        )
+        XCTAssertEqual(standardPhone, 59, "Standard iPhone must keep full Dynamic Island / status bar safe.top")
+
+        // 6. Folded Landscape fallback when occlusion & corner metadata are unavailable: conservatively preserve safe.top.
+        let foldedLandscapeFallback = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: true,
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            screen: CGSize(width: 678, height: 466),
+            panelWidth: 380,
+            isRightToLeft: false,
+            occlusions: [],
+            corners: .zero
+        )
+        XCTAssertEqual(foldedLandscapeFallback, 82,
+                       "Landscape Duo without occlusion/corner metadata must conservatively preserve safe.top")
+
+        // 7. Narrow screen where panel would enter the opposite top-right rounded corner: preserve safe.top.
+        let narrowOverlap = CantripDuoLayoutMetrics.drawerTopInset(
+            reclaimsUnusedTopSafeArea: true,
+            safe: EdgeInsets(top: 82, leading: 0, bottom: 34, trailing: 0),
+            screen: CGSize(width: 420, height: 678),
+            panelWidth: 376,
+            isRightToLeft: false,
+            occlusions: [],
+            corners: CantripDuoCornerInsets(
+                topLeading: .zero,
+                topTrailing: CGSize(width: 84, height: 82)
+            )
+        )
+        XCTAssertEqual(narrowOverlap, 82, "Panel reaching into topTrailing curved corner must preserve safe.top")
+    }
+
     /// Verifies that presenting a full-screen Duo Space overlay inside `ChatNavigationView.duoShell`
     /// keeps the underlying persistent sidebar and Spaces grid widths completely frozen (zero reflow,
     /// zero 4-column -> 3-column jump, zero black right-edge gap).

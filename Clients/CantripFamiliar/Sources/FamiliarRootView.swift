@@ -225,7 +225,8 @@ struct FamiliarRootView: View {
         .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
         .cantripTabDrawer(
             isPresented: $showingDrawer,
-            isEnabled: usesDrawerNavigation && store.activeSpaceID == nil
+            isEnabled: usesDrawerNavigation && store.activeSpaceID == nil,
+            reclaimsUnusedTopSafeArea: usesTopHorizontalBar
         ) {
             FamiliarSidebarView(
                 store: store,
