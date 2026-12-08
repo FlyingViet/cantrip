@@ -43,53 +43,58 @@ struct MacHomeWindow: View {
             .navigationSplitViewColumnWidth(min: 254, ideal: 268, max: 320)
             .scrollEdgeEffectHidden(true, for: .top)
         } detail: {
-            HStack(spacing: 0) {
-                NavigationStack { detail }
-                    .id(navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .scrollEdgeEffectHidden(true, for: .top)
-                if navigation.showingInspector, !navigation.showingDirectLocal {
-                    Rectangle()
-                        .fill(hairlineColor)
-                        .frame(width: 1)
-                    if let agent = remote.selectedAgent, isTabOpen {
-                        CantripAgentInspectorView(
-                            remote: remote,
-                            agent: agent,
-                            segment: $navigation.agentInspectorSegment,
-                            onEditProfile: { navigation.editingAgent = agent },
-                            onOpenRuleLibrary: { navigation.sheet = .ruleLibrary },
-                            onOpenSpace: { id in navigation.openSpace(id) },
-                            onSelectAgent: { id in navigation.openAgent(id) },
-                            onClose: { navigation.showingInspector = false }
-                        )
-                        .frame(width: CantripHomeTheme.inspectorIdealWidth)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else {
-                        CantripHomeInspectorView(
-                            remote: remote,
-                            segment: $navigation.inspectorSegment,
-                            selectedSpaceID: $navigation.inspectorSpaceID,
-                            onOpenTab: { navigation.openTab($0) },
-                            onOpenHomeChat: { navigation.openChat(prefill: $0) },
-                            onSendToHomeChat: { navigation.sendToHomeChat($0) },
-                            onOpenBackground: { sessionID in
-                                if let sessionID {
-                                    navigation.openRun(sessionID, remote: remote)
-                                } else {
-                                    navigation.showBackground()
-                                }
-                            },
-                            onOpenTasks: { navigation.showHome(.tasks) },
-                            onOpenSpaceFullScreen: { id in navigation.openSpace(id) },
-                            onClose: { navigation.showingInspector = false }
-                        )
-                        .frame(width: CantripHomeTheme.inspectorIdealWidth)
-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+            // Keep the detail column's min/max size invariant across Inspector toggles so
+            // `NavigationSplitView`'s `SplitViewChildController` never re-enters
+            // `hostingView(_:didUpdateMinSize:maxSize:)` -> `_postWindowNeedsUpdateConstraints`
+            // in an AppKit display-cycle loop, and avoid animating nested `NSHostingView` frames.
+            Color.clear
+                .frame(minWidth: 460, maxWidth: .infinity, minHeight: 400, maxHeight: .infinity)
+                .overlay {
+                    HStack(spacing: 0) {
+                        NavigationStack { detail }
+                            .id(navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .scrollEdgeEffectHidden(true, for: .top)
+                        if navigation.showingInspector, !navigation.showingDirectLocal {
+                            Rectangle()
+                                .fill(hairlineColor)
+                                .frame(width: 1)
+                            if let agent = remote.selectedAgent, isTabOpen {
+                                CantripAgentInspectorView(
+                                    remote: remote,
+                                    agent: agent,
+                                    segment: $navigation.agentInspectorSegment,
+                                    onEditProfile: { navigation.editingAgent = agent },
+                                    onOpenRuleLibrary: { navigation.sheet = .ruleLibrary },
+                                    onOpenSpace: { id in navigation.openSpace(id) },
+                                    onSelectAgent: { id in navigation.openAgent(id) },
+                                    onClose: { navigation.showingInspector = false }
+                                )
+                                .frame(width: CantripHomeTheme.inspectorIdealWidth)
+                            } else {
+                                CantripHomeInspectorView(
+                                    remote: remote,
+                                    segment: $navigation.inspectorSegment,
+                                    selectedSpaceID: $navigation.inspectorSpaceID,
+                                    onOpenTab: { navigation.openTab($0) },
+                                    onOpenHomeChat: { navigation.openChat(prefill: $0) },
+                                    onSendToHomeChat: { navigation.sendToHomeChat($0) },
+                                    onOpenBackground: { sessionID in
+                                        if let sessionID {
+                                            navigation.openRun(sessionID, remote: remote)
+                                        } else {
+                                            navigation.showBackground()
+                                        }
+                                    },
+                                    onOpenTasks: { navigation.showHome(.tasks) },
+                                    onOpenSpaceFullScreen: { id in navigation.openSpace(id) },
+                                    onClose: { navigation.showingInspector = false }
+                                )
+                                .frame(width: CantripHomeTheme.inspectorIdealWidth)
+                            }
+                        }
                     }
                 }
-            }
-            .animation(.easeOut(duration: 0.18), value: navigation.showingInspector)
             // Clip scrolled transcript/inspector content strictly below the transparent top bar.
             .clipped()
             .overlay(alignment: .top) {
@@ -491,9 +496,7 @@ struct MacHomeWindow: View {
         )
         let active = navigation.showingInspector
         return Button {
-            withAnimation(.easeOut(duration: 0.18)) {
-                navigation.toggleInspector()
-            }
+            navigation.toggleInspector()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "sidebar.right")
@@ -535,9 +538,7 @@ struct MacHomeWindow: View {
     private var terminalToolbarButton: some View {
         let active = navigation.showingInspector && navigation.inspectorSegment == .terminal
         return Button {
-            withAnimation(.easeOut(duration: 0.18)) {
-                navigation.toggleTerminalInspector()
-            }
+            navigation.toggleTerminalInspector()
         } label: {
             Image(systemName: "apple.terminal")
                 .font(.system(size: 12, weight: .medium))

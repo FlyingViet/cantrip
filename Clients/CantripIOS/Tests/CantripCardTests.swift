@@ -295,8 +295,14 @@ final class CantripCardTests: XCTestCase {
         XCTAssertEqual(card.blocks[2].collapsed, true)
 
         let remote = CantripRemoteModel()
+        #if canImport(UIKit)
         let host = UIHostingController(rootView: CantripCardPanel(card: card, remote: remote))
         let fitted = host.sizeThatFits(in: CGSize(width: 390, height: 800))
         XCTAssertGreaterThan(fitted.height, 140)
+        #elseif canImport(AppKit)
+        let host = NSHostingController(rootView: CantripCardPanel(card: card, remote: remote).frame(width: 390))
+        host.view.layoutSubtreeIfNeeded()
+        XCTAssertGreaterThan(host.view.fittingSize.height, 140)
+        #endif
     }
 }
