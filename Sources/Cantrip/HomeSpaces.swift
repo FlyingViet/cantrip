@@ -39,6 +39,7 @@ struct HomeSpaceProposal: Decodable, Sendable {
     var data: [String: HomeViewSource]?
     var actions: [HomeSpaceAction]?
     var refresh: HomeViewTemplate.Refresh?
+    var ownerAgentID: UUID?
 }
 
 struct HomeSpaceBundle: Codable, Equatable, Sendable {
@@ -62,6 +63,7 @@ struct HomeSpace: Codable, Equatable, Identifiable, Sendable {
     var actions: [HomeSpaceAction]
     var refresh: HomeViewTemplate.Refresh?
     var fetched: [String: HomeView.Fetched]
+    var ownerAgentID: UUID? = nil
     let createdAt: Date
     var updatedAt: Date
 }
@@ -78,6 +80,7 @@ struct HomeSpaceSummary: Codable, Equatable, Sendable {
     var actionCount: Int
     var bundleRevision: String
     var stateRevision: String
+    var ownerAgentID: String? = nil
     var createdAt: Date
     var updatedAt: Date
     var refreshedAt: Date?
@@ -442,6 +445,27 @@ final class HomeSpaces {
         return spaces.first { $0.id == id }
     }
 
+    /// Synchronizes `ownerAgentID` across Spaces when an agent's owned Spaces change or an agent is deleted.
+    func syncOwner(agentID: UUID, spaceIDs: Set<UUID>) {
+        ensureLoaded()
+        var changed = false
+        for index in spaces.indices {
+            if spaceIDs.contains(spaces[index].id) {
+                if spaces[index].ownerAgentID != agentID {
+                    spaces[index].ownerAgentID = agentID
+                    changed = true
+                }
+            } else if spaces[index].ownerAgentID == agentID {
+                spaces[index].ownerAgentID = nil
+                changed = true
+            }
+        }
+        if changed {
+            try? save()
+            onChange?()
+        }
+    }
+
     // MARK: Applying `cantrip-space` blocks
 
     /// Applies a `cantrip-space` block. Background runs may only patch state on an existing Space;
@@ -543,6 +567,7 @@ final class HomeSpaces {
             actions: validated.actions,
             refresh: validated.refresh,
             fetched: fetched,
+            ownerAgentID: proposal.ownerAgentID ?? existing?.ownerAgentID,
             createdAt: existing?.createdAt ?? now,
             updatedAt: now
         )
@@ -656,6 +681,7 @@ final class HomeSpaces {
             actionCount: space.actions.count,
             bundleRevision: space.bundle.revision.uuidString,
             stateRevision: space.stateRevision.uuidString,
+            ownerAgentID: space.ownerAgentID?.uuidString,
             createdAt: space.createdAt,
             updatedAt: space.updatedAt,
             refreshedAt: fetchedTimes.min(),

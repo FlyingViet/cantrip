@@ -214,6 +214,12 @@ final class ChatSession: ObservableObject {
     let id: UUID
     /// A hidden, single-use session running one Home background job; never a tab.
     let isCantripHomeRun: Bool
+    /// Non-nil when this isolated session backs a host Specialist Agent (`SessionManager.agentSessions`).
+    let specialistAgentID: UUID?
+    /// Non-nil on a hidden background run executing a scheduled task owned by a Specialist Agent.
+    var ownerAgentID: UUID?
+    /// Cached display name for a Specialist Agent session.
+    var specialistAgentNameOverride: String?
     /// Set once a finished background run is torn down, so nothing writes its files again.
     var cantripHomeRunDiscarded = false
     @Published var automaticTitle = "New chat"
@@ -249,9 +255,29 @@ final class ChatSession: ObservableObject {
     var cantripHomeApproval: CantripHomeApproval {
         .chosen(for: runningBackendKind ?? effectiveBackendKind, settings: settings)
     }
+    var isSpecialistAgent: Bool { specialistAgentID != nil }
+    var effectiveSpecialistAgentID: UUID? { specialistAgentID ?? ownerAgentID }
+    var specialistAgent: SpecialistAgent? {
+        effectiveSpecialistAgentID.flatMap { SpecialistAgentStore.shared.agent(id: $0) }
+    }
+    /// APNs bundle topics that receive completion and input alerts for this session.
+    /// Specialist Agents (and scheduled tasks they own) follow their per-agent `notificationTarget`
+    /// (`familiar` default, `cantrip`, or `both`) to avoid double pushes.
+    var pushTopics: [String] {
+        if let agent = specialistAgent {
+            return agent.notificationTarget.pushTopics
+        }
+        if isFamiliar {
+            return [RemotePushTopic.familiar]
+        }
+        return [RemotePushTopic.cantripAgent]
+    }
     var title: String {
         if isCantripHome { return "Cantrip Home" }
         if isFamiliar { return "Familiar" }
+        if isSpecialistAgent {
+            return specialistAgent?.name ?? specialistAgentNameOverride ?? "Specialist Agent"
+        }
         if isCantripHomeBackground { return "Cantrip Home background" }
         return tabMetadata.customTitle ?? (isLocalPrivate ? "Private Local" : isMuseTab ? (MuseConnector.shared.settings().demo ? "Muse (demo)" : "Muse") : isWatchVoice ? "Watch Voice" : automaticTitle)
     }
@@ -260,7 +286,7 @@ final class ChatSession: ObservableObject {
         isCantripHomeBackground ? (cantripHomeRunLabel ?? title) : title
     }
     var isLocked: Bool {
-        isLocalPrivate || isMuseTab || isCantripHome || isFamiliar || isCantripHomeBackground || tabMetadata.isLocked
+        isLocalPrivate || isMuseTab || isCantripHome || isFamiliar || isSpecialistAgent || isCantripHomeBackground || tabMetadata.isLocked
     }
     /// The backend this tab runs on: its own (`SessionTabMetadata.backend`), else the Mac's.
     var effectiveBackendKind: BackendKind { isLocalPrivate ? .localModel : tabMetadata.backend ?? settings.backend }
@@ -361,22 +387,28 @@ final class ChatSession: ObservableObject {
     }
 
     init(id: UUID = UUID(), copilotBackend: Backend = CopilotBackend(),
-         cantripHomeRun: Bool = false, backendOverrides: [BackendKind: Backend] = [:],
+         cantripHomeRun: Bool = false, specialistAgentID: UUID? = nil,
+         backendOverrides: [BackendKind: Backend] = [:],
          makeJournal: @escaping (UUID) throws -> RunJournal = { try RunJournal(sessionID: $0) }) {
         self.id = id
         self.backendOverrides = backendOverrides
         self.isCantripHomeRun = cantripHomeRun
+        self.specialistAgentID = specialistAgentID
         self.copilot = copilotBackend
         self.makeJournal = makeJournal
         self.lastRunOutcome = Self.loadLastRunOutcome(id: id)
-        self.workdir = UserDefaults.standard.string(forKey: TabDefaults.workdir(id))
-            ?? AppSettings.shared.claudeWorkdir
+        self.workdir = specialistAgentID != nil
+            ? CantripHomeStore.rootDirectory.path
+            : (UserDefaults.standard.string(forKey: TabDefaults.workdir(id)) ?? AppSettings.shared.claudeWorkdir)
         self.claudeCode = ClaudeCodeBackend(persistKey: TabDefaults.claudeSession(id))
         self.codex = CodexBackend(persistKey: TabDefaults.codexSession(id))
         self.antigravity = AntigravityBackend(persistKey: TabDefaults.antigravitySession(id))
         (copilotBackend as? CopilotBackend)?.tabID = id
+        copilotRemote.tabID = id
         claudeCode.tabID = id
         codex.tabID = id
+        antigravity.tabID = id
+        localModel.tabID = id
         do {
             journal = try makeJournal(id)
         } catch {
@@ -391,8 +423,8 @@ final class ChatSession: ObservableObject {
         // A queue paused by Stop stays paused after a restart (it was restored just above).
         queuePaused = UserDefaults.standard.bool(forKey: TabDefaults.queuePaused(id)) && !queued.isEmpty
         if isLocalPrivate, !FileManager.default.fileExists(atPath: transcriptURL.path) { persistTranscript() }
-        // Home/Familiar safety rules are enforced by Cantrip for whichever backend runs them.
-        let guardrail: CantripHomeGuardrail? = isAttendedHomeOrFamiliar ? .attended
+        // Home/Familiar/Agent safety rules are enforced by Cantrip for whichever backend runs them.
+        let guardrail: CantripHomeGuardrail? = (isAttendedHomeOrFamiliar || isSpecialistAgent) ? .attended
             : isCantripHomeBackground ? .unattended
             // A child tab keeps Cantrip's blocked list too (it must not quit Cantrip, for one).
             : ChildTabStore.shared.isActiveChild(id) ? .attended : nil
@@ -1471,23 +1503,30 @@ final class ChatSession: ObservableObject {
         let isSlashCommand = !isLocalPrivate && SlashInvocation(prompt) != nil
         var backendPrompt = prompt
         var taskHead: String?
-        // Attended Home/Familiar on a backend that keeps its protocol in system instructions sends
+        // Attended Home/Familiar/Agent on a backend that keeps its protocol in system instructions sends
         // only this turn's data with each message.
-        let homeCarrier = isAttendedHomeOrFamiliar && !councilMode
+        let activeAgentPolicy = prepareSpecialistAgentTurn()
+        let homeCarrier = (isAttendedHomeOrFamiliar || isSpecialistAgent) && !councilMode
             ? backend(for: backendKind) as? CantripHomeProtocolCarrier : nil
-        if isAttendedHomeOrFamiliar {
+        if isAttendedHomeOrFamiliar || isSpecialistAgent {
             (copilot as? CantripHomeProtocolCarrier)?.homeProtocol = nil
             claudeCode.homeProtocol = nil
             codex.homeProtocol = nil
         }
-        homeCarrier?.homeProtocol = cantripHomeChatProtocol
+        if isSpecialistAgent {
+            homeCarrier?.homeProtocol = specialistAgentChatProtocol(compiled: activeAgentPolicy)
+        } else {
+            homeCarrier?.homeProtocol = cantripHomeChatProtocol
+        }
         let homeTasks = cantripHomeShadow?.tasks ?? CantripHomeStore.shared.tasks
         if !isSlashCommand, automatedRun?.isIncident == false, let run = cantripHomeTask,
            let task = homeTasks.first(where: { $0.id == run.id }) {
             // Static protocol, then memory, then this task, then everything that changes per run.
             writeCantripHomeTaskTabs()
+            let ownerGuidance = activeAgentPolicy?.promptGuidance ?? ""
+            let ownerPrefix = ownerGuidance.isEmpty ? "" : "\n\n(OWNING SPECIALIST AGENT RULES — \(activeAgentPolicy?.agentName ?? "Agent"):\n\(ownerGuidance))"
             taskHead = cantripHomeTaskStaticInstructions
-                .trimmingCharacters(in: .newlines)
+                .trimmingCharacters(in: .newlines) + ownerPrefix
             let ambient = composeContext(onto: "", query: prompt, isFirstOfConversation: false,
                                          backendKind: backendKind,
                                          includesAmbientContext: includesAmbientContext,
@@ -1564,6 +1603,19 @@ final class ChatSession: ObservableObject {
             if let shadow = self.cantripHomeShadow {
                 self.dispatchShadow(request, run: shadow, generation: generation)
                 return
+            }
+            if self.specialistAgent?.privacyMode == "localOnly",
+               backendKind != .localModel,
+               self.backendOverrides[backendKind] == nil,
+               self.privacyLocalBackendOverride == nil || true {
+                if let localBackend = try? self.privacyLocalBackend(for: self.isCantripHomeRun ? .homeTask : .homeChat) {
+                    self.privacyRoutedBackend = localBackend
+                    self.dispatchRun(request, backend: localBackend, generation: generation)
+                    return
+                } else if self.backendOverrides.isEmpty {
+                    self.handle(.failure("This agent is set to Local Only, but no local model server is configured on the Mac."))
+                    return
+                }
             }
             guard let kind = privacyGated, let settings = privacySettings else {
                 // A Home run with the gate off gets back what an earlier enforced cloud run took away.

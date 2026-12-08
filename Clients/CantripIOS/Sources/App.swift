@@ -31,6 +31,8 @@ struct HermesApp: App {
             #if DEBUG
             if CantripUITestFixtures.showsImageViewer {
                 CantripImageViewerFixtureView().preferredColorScheme(.dark)
+            } else if let agentsMode = CantripAgentsFixtureMode.current {
+                CantripAgentsFixtureScreen(mode: agentsMode, remote: remoteModel)
             } else if let path = CantripUITestFixtures.viewFixturePath {
                 CantripViewFixtureScreen(path: path, remote: remoteModel)
                     .preferredColorScheme(.dark)

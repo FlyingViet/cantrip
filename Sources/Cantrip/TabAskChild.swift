@@ -305,6 +305,8 @@ final class TabAskChild {
         let selection: SessionModelSelection?
         let workdir: String
         let label: String
+        var guardrail: CantripHomeGuardrail = .answerOnly
+        var allowedMCPServers: Set<String>? = nil
         var persistKey: String { "tabAskChild.\(id.uuidString)" }
         var model: String { selection?.model.isEmpty == false ? selection!.model : "default model" }
     }
@@ -447,9 +449,17 @@ final class TabAskChild {
         seconds >= 60 ? "\(Int((seconds / 60).rounded())) minute\(Int((seconds / 60).rounded()) == 1 ? "" : "s")" : "\(Int(seconds)) seconds"
     }
 
-    /// The tab's backend and model, read-only through the answer-only guardrail.
+    /// The tab's backend and model, read-only through the answer-only or agent-consult guardrail.
     static func standardBackend(_ spec: Spec, onSession: @escaping (String) -> Void) -> Backend {
         let selection = spec.selection
+        let excludedMCP: Set<String> = {
+            guard spec.guardrail == .agentConsult else { return [] }
+            let configured = CantripHomeTaskTools.configuredServers()
+            if let allowed = spec.allowedMCPServers, !allowed.isEmpty {
+                return Set(configured.filter { !allowed.contains(DuplexVoiceToolPolicy.normalizeServerName($0)) })
+            }
+            return Set(configured.filter { AgentConsultPolicy.excludedDefaultServers.contains(DuplexVoiceToolPolicy.normalizeServerName($0)) })
+        }()
         switch spec.kind {
         case .copilot, .copilotRemote:
             // Copilot Remote sessions can't be found again to delete, so its question runs on the
@@ -461,8 +471,9 @@ final class TabAskChild {
             copilot.contextTierOverride = selection?.contextTier
             copilot.allowToolsOverride = true
             copilot.excludedTools = ["task"]
+            if !excludedMCP.isEmpty { copilot.disabledMcpServers = Array(excludedMCP).sorted() }
             copilot.sessionStorageKey = nil
-            copilot.guardrail = .answerOnly
+            copilot.guardrail = spec.guardrail
             copilot.guardrailLabel = spec.label
             copilot.onAgentSession = onSession
             return copilot
@@ -471,7 +482,8 @@ final class TabAskChild {
             claude.tabID = spec.id
             claude.modelOverride = selection.map { $0.model.isEmpty ? "default" : $0.model }
             claude.effortOverride = selection?.effort
-            claude.guardrail = .answerOnly
+            if !excludedMCP.isEmpty { claude.excludedMcpServers = excludedMCP }
+            claude.guardrail = spec.guardrail
             claude.guardrailLabel = spec.label
             return claude
         case .codex:
@@ -479,20 +491,25 @@ final class TabAskChild {
                                      modelOverride: selection.flatMap { $0.model.isEmpty ? nil : $0.model },
                                      effortOverride: selection.flatMap { $0.effort.isEmpty ? nil : $0.effort })
             codex.tabID = spec.id
-            codex.guardrail = .answerOnly
+            if !excludedMCP.isEmpty { codex.excludedMcpServers = excludedMCP }
+            codex.guardrail = spec.guardrail
             codex.guardrailLabel = spec.label
             return codex
         case .antigravity:
             let antigravity = AntigravityBackend(persistKey: spec.persistKey,
                                                  modelOverride: selection.flatMap { $0.model.isEmpty ? nil : $0.model },
                                                  effortOverride: selection.flatMap { $0.effort.isEmpty ? nil : $0.effort })
-            antigravity.guardrail = .answerOnly
+            antigravity.tabID = spec.id
+            antigravity.guardrail = spec.guardrail
             antigravity.guardrailLabel = spec.label
             return antigravity
         case .localModel:
             let local = OpenAICompatibleBackend()
+            local.tabID = spec.id
             local.modelOverride = selection.flatMap { $0.model.isEmpty ? nil : $0.model }
-            local.readOnly = true
+            local.guardrail = spec.guardrail
+            local.guardrailLabel = spec.label
+            local.readOnly = spec.guardrail != .agentConsult
             return local
         }
     }

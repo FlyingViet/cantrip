@@ -32,6 +32,18 @@ extension CantripRemoteModel {
             confirmSaved(CantripSavedCopy.Part.sessions)
             if homeSummary != listing.home { homeSummary = listing.home }
             if familiarSummary != listing.familiar { familiarSummary = listing.familiar }
+            if let listedAgentSessions = listing.agentSessions {
+                if agentSessions != listedAgentSessions { agentSessions = listedAgentSessions }
+            }
+            if listing.supportsSpecialistAgents == true {
+                if !supportsSpecialistAgents { supportsSpecialistAgents = true }
+                let revChanged = (listing.agentsRevision != nil && listing.agentsRevision != agentsRevision)
+                    || (listing.rulesRevision != nil && listing.rulesRevision != rulesRevision)
+                    || (agentsRevision == nil && rulesRevision == nil)
+                if revChanged {
+                    Task { [weak self] in await self?.refreshAgentsAndRules(silent: true) }
+                }
+            }
             let sections = listing.sections ?? []
             if tabSections != sections { tabSections = sections }
             if supportsTabSections != (listing.supportsTabSections == true) {
@@ -55,6 +67,8 @@ extension CantripRemoteModel {
             liveStatus?.refreshIfDue(anyStreaming: listed.contains { $0.isStreaming }
                                     || selectedSession?.isStreaming == true)
             var publicIDs = Set(listed.map(\.id))
+            publicIDs.formUnion(agentSessions.keys)
+            if let selectedAgentID { publicIDs.insert(selectedAgentID) }
             if (isHomeSelected || isFamiliarSelected), let selectedSessionID { publicIDs.insert(selectedSessionID) }
             // Home and Familiar are never listed, but their last copies show at once when reopened.
             if let homeID = homeSummary?.id { publicIDs.insert(homeID) }
@@ -111,6 +125,8 @@ extension CantripRemoteModel {
                     listedRevision = listing.home?.historyRevision
                 } else if chosenID == familiarSummary?.id || chosenID == CantripFamiliarIdentity.sessionID {
                     listedRevision = listing.familiar?.historyRevision
+                } else if let agentListed = listing.agentSessions?[chosenID] {
+                    listedRevision = agentListed.historyRevision
                 } else {
                     listedRevision = listed.first { $0.id == chosenID }?.historyRevision
                 }

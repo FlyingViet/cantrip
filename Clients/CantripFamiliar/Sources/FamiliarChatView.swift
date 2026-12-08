@@ -154,10 +154,34 @@ struct FamiliarChatView: View {
             || idleStatusText != nil
     }
 
+    private var activeAgent: CantripSpecialistAgent? {
+        guard let id = store.activeAgentID else { return nil }
+        return remote.agents.first { $0.id == id }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             if !usesTopBar {
                 headerBar
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            if !remote.agents.isEmpty || remote.supportsSpecialistAgents {
+                CantripAgentSwitcherStrip(
+                    agents: remote.agents,
+                    agentSessions: remote.agentSessions,
+                    selectedAgentID: store.activeAgentID,
+                    onSelectMain: { store.selectAgent(nil) },
+                    onSelectAgent: { store.selectAgent($0) },
+                    onNewAgent: { store.showingAgentCreator = true }
+                )
+                Divider().overlay(Color.white.opacity(0.08))
+            }
+            if let activeAgent {
+                CantripAgentScopeBanner(agent: activeAgent) {
+                    store.editingAgent = activeAgent
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
                 Divider().overlay(Color.white.opacity(0.08))
             }
             if hasNoticeBanner {
@@ -193,7 +217,7 @@ struct FamiliarChatView: View {
                 settleIfFollowingRequest += 1
             }
             Task {
-                if remote.isConfigured && !remote.isFamiliarSelected {
+                if remote.isConfigured && store.activeAgentID == nil && !remote.isFamiliarSelected {
                     await remote.selectFamiliar()
                 }
             }
@@ -221,27 +245,56 @@ struct FamiliarChatView: View {
 
     private var headerBar: some View {
         HStack(spacing: 8) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                .frame(width: 34, height: 34)
-                .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
+            if let activeAgent {
+                CantripAgentBadgeIcon(icon: activeAgent.icon, accentHex: activeAgent.accent, size: 34, cornerRadius: 9)
+            } else {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                    .frame(width: 34, height: 34)
+                    .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.16), in: Circle())
+            }
 
             VStack(alignment: .leading, spacing: 1) {
-                Text("Familiar")
+                Text(activeAgent?.name ?? "Familiar")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(.white)
-                Text(FamiliarChatPresentation.headerStatusSubtitle(
-                    session: remote.selectedSession,
-                    isConnected: remote.isConnected,
-                    serverName: remote.servers.selected?.name
-                ))
+                Text(activeAgent.map { "Specialist Agent · \($0.modelTier.capitalized)" }
+                     ?? FamiliarChatPresentation.headerStatusSubtitle(
+                        session: remote.selectedSession,
+                        isConnected: remote.isConnected,
+                        serverName: remote.servers.selected?.name
+                     ))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
             }
 
             Spacer(minLength: 4)
+
+            if let activeAgent {
+                Button {
+                    store.editingAgent = activeAgent
+                } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Edit \(activeAgent.name) profile")
+            } else {
+                Button {
+                    store.showingRuleLibrary = true
+                } label: {
+                    Image(systemName: "book.closed")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.08), in: Circle())
+                }
+                .accessibilityLabel("Shared Rule Library")
+            }
 
             if FamiliarChatPresentation.showsDeliveryPicker(
                 session: remote.selectedSession,
@@ -661,6 +714,12 @@ private struct FamiliarMessageRow: View {
     var body: some View {
         if message.isFreshStart {
             CantripFreshStartDivider(text: message.text)
+        } else if let result = message.handoffResult, message.isHandoffResult {
+            CantripAgentResultCard(result: result) { agentID in
+                if !agentID.isEmpty {
+                    Task { await remote.selectAgent(id: agentID) }
+                }
+            }
         } else if isUser {
             userBubble
         } else {

@@ -161,8 +161,13 @@ enum TabMentions {
         var parentTitle: String?
         var isStreaming = false
         var needsAnswer = false
+        var isAgent = false
+        var agentIcon: String? = nil
+        var agentAccent: String? = nil
+        var subtitle: String? = nil
 
         var project: String? {
+            if isAgent { return nil }
             let path = (workdir as NSString).standardizingPath
             let home = (NSHomeDirectory() as NSString).standardizingPath
             guard !path.isEmpty, path != "/", path != home else { return nil }
@@ -170,9 +175,12 @@ enum TabMentions {
             return name.isEmpty ? nil : name
         }
 
-        /// What helps tell tabs apart: whose child it is, its project and whether it's busy.
+        /// What helps tell tabs/agents apart: specialty, parent, project and whether it's busy.
         var detail: String {
             var parts: [String] = []
+            if isAgent {
+                if let subtitle, !subtitle.isEmpty { parts.append(subtitle) } else { parts.append("Agent") }
+            }
             if let parentTitle { parts.append("Child of \(parentTitle)") }
             if let project, project.caseInsensitiveCompare(title) != .orderedSame { parts.append(project) }
             if needsAnswer { parts.append("Needs your answer") } else if isStreaming { parts.append("Working") }
@@ -181,6 +189,7 @@ enum TabMentions {
 
         var accessibilityLabel: String {
             var parts = [title]
+            if isAgent { parts.append("specialist agent") }
             if let parentTitle { parts.append("child of \(parentTitle)") }
             if let project, project.caseInsensitiveCompare(title) != .orderedSame { parts.append("project \(project)") }
             if needsAnswer { parts.append("needs your answer") } else if isStreaming { parts.append("working") }
@@ -272,19 +281,55 @@ enum TabMentions {
 
     // MARK: - Routing
 
-    /// Tabs `session` may suggest: open tabs other tabs and Home may read, except itself.
+    /// Tabs and/or Specialist Agents `session` may suggest, enforcing the Personal Agents firewall
+    /// and per-agent `allowedCollaborators`.
     @MainActor
     static func candidates(for session: ChatSession, in manager: SessionManager) -> [Candidate] {
         guard supportsMentions(session) else { return [] }
         let store = ChildTabStore.shared
-        return manager.sessions.filter { $0.id != session.id && TabInsight.isReadable($0) }.map { tab in
-            var parentTitle: String?
-            if let parentID = manager.parentID(ofChild: tab.id), TabInsight.isVisible(parentID, in: manager) {
-                parentTitle = manager.sessions.first { $0.id == parentID }?.title ?? store.record(tab.id)?.parentTitle
-            }
-            return Candidate(id: tab.id, title: tab.title, workdir: tab.workdir, parentTitle: parentTitle,
-                             isStreaming: tab.isStreaming, needsAnswer: !tab.pendingInputs.isEmpty)
+        let allAgents = SpecialistAgentStore.shared.agents
+
+        func agentCandidate(_ agent: SpecialistAgent) -> Candidate {
+            let agentSession = manager.agentSessions[agent.id]
+            return Candidate(
+                id: agent.id, title: agent.name, workdir: "", parentTitle: nil,
+                isStreaming: agentSession?.isStreaming == true,
+                needsAnswer: !(agentSession?.pendingInputs.isEmpty ?? true),
+                isAgent: true, agentIcon: agent.icon, agentAccent: agent.accent, subtitle: agent.subtitle
+            )
         }
+
+        func projectCandidates() -> [Candidate] {
+            manager.sessions.filter { $0.id != session.id && TabInsight.isReadable($0) }.map { tab in
+                var parentTitle: String?
+                if let parentID = manager.parentID(ofChild: tab.id), TabInsight.isVisible(parentID, in: manager) {
+                    parentTitle = manager.sessions.first { $0.id == parentID }?.title ?? store.record(tab.id)?.parentTitle
+                }
+                return Candidate(id: tab.id, title: tab.title, workdir: tab.workdir, parentTitle: parentTitle,
+                                 isStreaming: tab.isStreaming, needsAnswer: !tab.pendingInputs.isEmpty)
+            }
+        }
+
+        if session.isFamiliar {
+            return allAgents.map(agentCandidate)
+        }
+        if let agentID = session.specialistAgentID, let me = SpecialistAgentStore.shared.agent(id: agentID) {
+            var results: [Candidate] = []
+            if me.collaborateWithAgents {
+                let allowed = Set(me.allowedCollaborators)
+                results += allAgents
+                    .filter { $0.id != me.id && $0.collaborateWithAgents && allowed.contains($0.id) }
+                    .map(agentCandidate)
+            }
+            if me.canAccessCodingProjects {
+                results += projectCandidates()
+            }
+            return results
+        }
+        if session.isCantripHome {
+            return allAgents.filter(\.showInCantrip).map(agentCandidate) + projectCandidates()
+        }
+        return projectCandidates()
     }
 
     /// Whether mentions typed in `session` are acted on: tabs and Home, never private tabs or
@@ -312,7 +357,26 @@ enum TabMentions {
         for mention in mentions.prefix(limit) {
             let label = TabInsight.oneLine(mention.label, 80)
             if mention.id == session.id {
-                lines.append("- @\(label) · \(mention.id.uuidString): this tab itself")
+                lines.append("- @\(label) · \(mention.id.uuidString): this conversation itself")
+                continue
+            }
+            // Specialist Agent mention resolution (respecting collaborator allowlist).
+            if let targetAgent = SpecialistAgentStore.shared.agent(id: mention.id) {
+                if let askerAgentID = session.specialistAgentID {
+                    let check = SpecialistAgentStore.shared.canConsult(from: askerAgentID, to: targetAgent.id)
+                    guard check.allowed else {
+                        lines.append("- @\(label): unavailable (\(check.reason ?? "not an allowed collaborator")). Do not consult this agent.")
+                        continue
+                    }
+                }
+                let state = manager.agentSessions[targetAgent.id].map(TabInsight.state(of:)) ?? "idle"
+                lines.append("- @\(label) = Specialist Agent “\(TabInsight.oneLine(targetAgent.name, 80))” · \(targetAgent.id.uuidString) · \(state) · \(TabInsight.oneLine(targetAgent.subtitle, 80))")
+                anyOpen = true
+                continue
+            }
+            // Personal Agents firewall: Familiar and non-coding agents cannot resolve coding project tabs.
+            if session.isFamiliar || (session.isSpecialistAgent && session.specialistAgent?.canAccessCodingProjects != true) {
+                lines.append("- @\(label): unavailable (coding project tabs are isolated from personal agents).")
                 continue
             }
             guard TabInsight.isVisible(mention.id, in: manager) else {

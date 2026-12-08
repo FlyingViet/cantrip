@@ -94,9 +94,10 @@ final class BackendUpdater {
         hooks.busy = { [weak manager] backend in
             MainActor.assumeIsolated {
                 guard let manager, backend != .copilot else { return nil }
-                let sessions = manager.sessions + manager.homeRuns + [manager.homeSession, manager.familiarSession, manager.homeBackgroundSession]
+                let sessions = manager.sessions + manager.homeRuns + [manager.homeSession, manager.familiarSession, manager.homeBackgroundSession] + Array(manager.agentSessions.values)
                 guard let running = sessions.first(where: { $0.isStreaming && $0.runningBackendKind == backend.kind }) else { return nil }
                 let home = running.id == ChatSession.cantripHomeID || running.id == ChatSession.familiarID || running.id == ChatSession.cantripHomeBackgroundID
+                    || running.isSpecialistAgent
                     || manager.homeRuns.contains(where: { $0.id == running.id })
                 return home ? "Cantrip Home's \(backend.name) run" : "a tab's \(backend.name) run"
             }

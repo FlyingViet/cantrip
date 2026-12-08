@@ -40,6 +40,8 @@ final class MacHomeNavigation: ObservableObject {
     }
     @Published var inspectorSegment: CantripInspectorSegment = .live
     @Published var inspectorSpaceID: String? = nil
+    @Published var agentInspectorSegment: CantripAgentInspectorSegment = .profile
+    @Published var editingAgent: CantripSpecialistAgent? = nil
     /// The terminal was just opened, so its command line takes the cursor; a tab switch with it
     /// open leaves the cursor in the composer.
     var terminalWantsFocus = false
@@ -58,6 +60,37 @@ final class MacHomeNavigation: ObservableObject {
 
     /// A tab is showing, not just requested (a switch waits for an in-flight send).
     var isTabOpen: Bool { env?.executionLane == .cantrip && remote?.isHomeSelected == false }
+
+    /// Opens a Specialist Agent thread in the detail pane and switches the right Inspector to Profile/Spaces/Comms.
+    func openAgent(_ id: String) {
+        guard let env, let remote else { return }
+        switchedWithListKeys = Self.isListNavigation(NSApp.currentEvent)
+        closeAll()
+        showingDirectLocal = false
+        if isTabOpen {
+            if let load = remote.showAgent(id) {
+                chat?.syncRemoteTranscript()
+                Task {
+                    await remote.loadSession(load)
+                    _ = await remote.loadAgentDetail(id: id)
+                }
+            }
+        } else if let chat, !chat.sending, chat.activeLane == env.executionLane {
+            let load = remote.showAgent(id)
+            env.select(.cantrip)
+            chat.switchLane(to: .cantrip)
+            if let load {
+                Task {
+                    await remote.loadSession(load)
+                    _ = await remote.loadAgentDetail(id: id)
+                }
+            }
+        } else {
+            remote.selectedAgentID = id
+            remote.prepareToOpenTab(id)
+            env.select(.cantrip)
+        }
+    }
 
     /// Opens a project tab in the detail pane: sidebar rows, handoff cards and Background.
     func openTab(_ id: String) {
@@ -216,6 +249,7 @@ final class MacHomeNavigation: ObservableObject {
         sheet = nil
         showingBackground = false
         renamingTab = nil
+        editingAgent = nil
     }
 
     /// Shows a pairing link's confirmation in place of any open sheet (a window shows one at a time).
@@ -230,6 +264,7 @@ final class MacHomeNavigation: ObservableObject {
 
 enum MacHomeSheet: String, Identifiable {
     case usage, memory, builds, mascot, maintenance, voiceMode, queue, backgroundTasks
+    case agentCreator, ruleLibrary
 
     var id: String { rawValue }
 }

@@ -200,13 +200,15 @@ struct FamiliarRootView: View {
             .cantripPersonalMascot(remote.privateMascot)
             .cantripHostMascot(remote.hostMascot)
         }
+        .modifier(FamiliarAgentSheets(store: store, remote: remote))
         .cantripPersonalMascot(remote.privateMascot)
         .cantripHostMascot(remote.hostMascot)
     }
 
     private func syncVisibleTab() {
         let chatVisible = remote.isConfigured && store.activeSpaceID == nil && store.selectedTab == .chat
-        remote.setVisibleTab(chatVisible ? CantripFamiliarIdentity.sessionID : nil)
+        let activeID = store.activeAgentID ?? CantripFamiliarIdentity.sessionID
+        remote.setVisibleTab(chatVisible ? activeID : nil)
     }
 
     // MARK: - Paired Adaptive Shell (Single Inline Top Bar on Duo)
@@ -652,6 +654,49 @@ private struct FamiliarDuoShellColumns<BesideSidebar: View, OverlaySidebar: View
         .onChange(of: liveOverlays) { _, _ in
             motion.reset(toOpen: isSidebarOpen)
         }
+    }
+}
+
+// MARK: - Specialist Agent Sheets (Isolated Modifier for iOS Stack Safety)
+
+private struct FamiliarAgentSheets: ViewModifier {
+    @ObservedObject var store: FamiliarStore
+    @ObservedObject var remote: CantripRemoteModel
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $store.showingAgentCreator) {
+                CantripAgentCreatorView(
+                    remote: remote,
+                    onOpenRuleLibrary: {
+                        store.showingAgentCreator = false
+                        store.showingRuleLibrary = true
+                    },
+                    onCreated: { created in
+                        store.selectAgent(created.id)
+                    },
+                    onDismiss: { store.showingAgentCreator = false }
+                )
+            }
+            .sheet(isPresented: $store.showingRuleLibrary) {
+                CantripSharedRuleLibraryView(remote: remote) {
+                    store.showingRuleLibrary = false
+                }
+            }
+            .sheet(item: $store.editingAgent) { agent in
+                CantripAgentProfileEditorView(
+                    remote: remote,
+                    agent: agent,
+                    onOpenRuleLibrary: {
+                        store.editingAgent = nil
+                        store.showingRuleLibrary = true
+                    },
+                    onDeleted: {
+                        if store.activeAgentID == agent.id { store.selectAgent(nil) }
+                    },
+                    onDismiss: { store.editingAgent = nil }
+                )
+            }
     }
 }
 

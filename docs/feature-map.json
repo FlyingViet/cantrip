@@ -595,6 +595,170 @@
           "Pendant Always-On Display renders dimmed mascot on pure black OLED with live voice cue"
         ]
       }
+    },
+    {
+      "id": "macos-specialist-agents",
+      "platform": "macos",
+      "title": "Host Specialist Agents, Shared Rule Library & AI Draft/Polish API",
+      "ownerPaths": [
+        "Sources/Cantrip/SpecialistAgents.swift",
+        "Sources/Cantrip/SharedRuleLibrary.swift",
+        "Sources/Cantrip/SpecialistAgentComms.swift",
+        "Sources/Cantrip/RemoteControl/RemoteAgentRoutes.swift"
+      ],
+      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, manage Shared Rule Library, consult collaborators (hop depth 1), or delegate from Main Feed.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-specialist-agents"]
+      },
+      "proof": {
+        "assertions": [
+          "SpecialistAgentsXCTests passes (agents.json & rules.json CRUD/sync/unlink/promote, agentSessions isolation, soft+hard rule compilation, AgentPolicyGate enforcement, delegation firewall, hop-depth-1 read-only MCP consults, owned task rule inheritance, APNs routing, and REST draft/polish endpoints)"
+        ]
+      }
+    },
+    {
+      "id": "ios-agents-expanded-ui",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS Collapsible Agents Section (Expanded + Filter)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Agents/CantripAgentsSectionView.swift",
+        "Clients/CantripIOS/Sources/CantripDuoSidebar.swift"
+      ],
+      "navigation": "Open Cantrip Agent sidebar -> expand AGENTS section above Projects -> filter when >5 agents, Rule Library shortcut, + New, and Show N more cap.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestAgentsExpanded"],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Expanded Agents section renders filter field, active badges, Rule Library + New shortcuts, Show N more cap, and Projects below"
+        ]
+      }
+    },
+    {
+      "id": "ios-agents-collapsed-ui",
+      "platform": "ios",
+      "title": "Cantrip Agent iOS Collapsible Agents Section (Collapsed Bar)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Agents/CantripAgentsSectionView.swift",
+        "Clients/CantripIOS/Sources/CantripDuoSidebar.swift"
+      ],
+      "navigation": "Open Cantrip Agent sidebar -> AGENTS section starts collapsed above Projects as a single bar with active count, mini-avatars, and + shortcut.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestAgentsCollapsed"],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Collapsed Agents single-row bar shows active pill, mini agent avatars, + button, and Projects immediately below"
+        ]
+      }
+    },
+    {
+      "id": "ios-rule-library-ui",
+      "platform": "ios",
+      "title": "Shared Rule Library (Guidance + Guardrail Rules)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Agents/CantripSharedRuleLibraryView.swift"
+      ],
+      "navigation": "Tap Rule Library button in Agents section -> search, category chips, global enable switches, Guardrail/Guidance pills, and per-agent assignment.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestRuleLibrary"],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Shared Rule Library renders search, category chips, Guardrail/Guidance pills, global toggles, and linked agent badges cleanly"
+        ]
+      }
+    },
+    {
+      "id": "ios-agent-creator-ui",
+      "platform": "ios",
+      "title": "AI-Assisted Agent Creator (Split Builder + Live Rule Set)",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Agents/CantripAgentCreatorView.swift"
+      ],
+      "navigation": "Tap + New in Agents section -> conversational AI Rule & Profile Builder beside live editable draft and rule set.",
+      "driver": "sim-launch",
+      "simDevice": "iPad",
+      "spec": {
+        "projectDir": "Clients/CantripIOS",
+        "project": "Hermes.xcodeproj",
+        "scheme": "Hermes",
+        "sdk": "iphonesimulator",
+        "appProduct": "Hermes.app",
+        "launchArgs": ["-CantripUITestAgentCreator"],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "AI Agent Creator renders split builder and live rule set with toggle/edit/delete/promote controls cleanly"
+        ]
+      }
+    },
+    {
+      "id": "familiar-agent-profile-ui",
+      "platform": "familiar",
+      "title": "Familiar Specialist Agent Profile, Rules & Tool Scopes",
+      "ownerPaths": [
+        "Clients/CantripIOS/Sources/Agents/CantripAgentProfileEditorView.swift",
+        "Clients/CantripFamiliar/Sources/FamiliarChatView.swift"
+      ],
+      "navigation": "Open Familiar -> select a Specialist Agent -> tap profile controls to edit expertise, standing rules, scopes, firewall, and notification target.",
+      "driver": "sim-launch",
+      "simDevice": "iPhone",
+      "spec": {
+        "projectDir": "Clients/CantripFamiliar",
+        "project": "CantripFamiliar.xcodeproj",
+        "scheme": "CantripFamiliar",
+        "sdk": "iphonesimulator",
+        "appProduct": "Familiar.app",
+        "launchArgs": ["-CantripUITestAgentProfile"],
+        "settleSeconds": 4.5
+      },
+      "proof": {
+        "screenshot": true,
+        "minWidth": 300,
+        "minHeight": 600,
+        "assertions": [
+          "Familiar Edit Agent screen renders identity, expertise, standing rules, scoped chips, collaboration/firewall/notification toggles cleanly"
+        ]
+      }
     }
   ]
 }

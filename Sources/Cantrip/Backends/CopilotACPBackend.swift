@@ -62,6 +62,7 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
         commandsLock.withLock { storedCommands }
     }
 
+    var tabID: UUID?
     var guardrail: CantripHomeGuardrail? {
         get { guardrailLock.withLock { storedGuardrail } }
         set { guardrailLock.withLock { storedGuardrail = newValue } }
@@ -468,7 +469,9 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
            let action = Self.homeAction(params["toolCall"] as? [String: Any] ?? [:]) {
             let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: .ask,
                                                  label: guardrailLabel, workdir: settings.claudeWorkdir,
-                                                 privacy: PrivacyRunRestrictions.restriction(for: self))
+                                                 privacy: PrivacyRunRestrictions.restriction(for: self),
+                                                 agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                                 consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
             func answer(_ approved: Bool) {
                 let kinds = approved ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
                 let choice = kinds.lazy.compactMap { kind in
@@ -661,6 +664,8 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
 extension CopilotACPBackend: CodeModePolicySource {
     var codeModePolicy: CodeModePolicy {
         CodeModePolicy(guardrail: guardrail, approval: .ask, label: guardrailLabel, workdir: settings.claudeWorkdir,
-                       privacy: PrivacyRunRestrictions.restriction(for: self))
+                       privacy: PrivacyRunRestrictions.restriction(for: self),
+                       agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                       consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
     }
 }

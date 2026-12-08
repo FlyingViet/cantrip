@@ -52,26 +52,41 @@ struct MacHomeWindow: View {
                     Rectangle()
                         .fill(hairlineColor)
                         .frame(width: 1)
-                    CantripHomeInspectorView(
-                        remote: remote,
-                        segment: $navigation.inspectorSegment,
-                        selectedSpaceID: $navigation.inspectorSpaceID,
-                        onOpenTab: { navigation.openTab($0) },
-                        onOpenHomeChat: { navigation.openChat(prefill: $0) },
-                        onSendToHomeChat: { navigation.sendToHomeChat($0) },
-                        onOpenBackground: { sessionID in
-                            if let sessionID {
-                                navigation.openRun(sessionID, remote: remote)
-                            } else {
-                                navigation.showBackground()
-                            }
-                        },
-                        onOpenTasks: { navigation.showHome(.tasks) },
-                        onOpenSpaceFullScreen: { id in navigation.openSpace(id) },
-                        onClose: { navigation.showingInspector = false }
-                    )
-                    .frame(width: CantripHomeTheme.inspectorIdealWidth)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
+                    if let agent = remote.selectedAgent, isTabOpen {
+                        CantripAgentInspectorView(
+                            remote: remote,
+                            agent: agent,
+                            segment: $navigation.agentInspectorSegment,
+                            onEditProfile: { navigation.editingAgent = agent },
+                            onOpenRuleLibrary: { navigation.sheet = .ruleLibrary },
+                            onOpenSpace: { id in navigation.openSpace(id) },
+                            onSelectAgent: { id in navigation.openAgent(id) },
+                            onClose: { navigation.showingInspector = false }
+                        )
+                        .frame(width: CantripHomeTheme.inspectorIdealWidth)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    } else {
+                        CantripHomeInspectorView(
+                            remote: remote,
+                            segment: $navigation.inspectorSegment,
+                            selectedSpaceID: $navigation.inspectorSpaceID,
+                            onOpenTab: { navigation.openTab($0) },
+                            onOpenHomeChat: { navigation.openChat(prefill: $0) },
+                            onSendToHomeChat: { navigation.sendToHomeChat($0) },
+                            onOpenBackground: { sessionID in
+                                if let sessionID {
+                                    navigation.openRun(sessionID, remote: remote)
+                                } else {
+                                    navigation.showBackground()
+                                }
+                            },
+                            onOpenTasks: { navigation.showHome(.tasks) },
+                            onOpenSpaceFullScreen: { id in navigation.openSpace(id) },
+                            onClose: { navigation.showingInspector = false }
+                        )
+                        .frame(width: CantripHomeTheme.inspectorIdealWidth)
+                        .transition(.move(edge: .trailing).combined(with: .opacity))
+                    }
                 }
             }
             .animation(.easeOut(duration: 0.18), value: navigation.showingInspector)
@@ -370,6 +385,25 @@ struct MacHomeWindow: View {
                     onStop: vm.stopRemote
                 )
                 .disabled(vm.sending)
+                if let agent = remote.selectedAgent {
+                    Button {
+                        navigation.editingAgent = agent
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "slider.horizontal.3")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("Edit Profile")
+                                .font(.system(size: 12, weight: .medium))
+                        }
+                        .foregroundStyle(Color.primary.opacity(0.88))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .background(CantripHomeTheme.toolbarPillFill(for: colorScheme), in: Capsule())
+                        .overlay(Capsule().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: colorScheme), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("toolbar.agent.editProfile")
+                }
                 backgroundToolbarButton
                 inspectorToolbarButton
                 terminalToolbarButton
@@ -713,6 +747,19 @@ struct MacHomeSheets: ViewModifier {
                 CantripPairingView(prompt: prompt, model: remote) { _ in navigation.pairing = nil }
                     .macSheetFrame(width: 520, height: prompt.link == nil ? 260 : 600)
             }
+            .sheet(item: $navigation.editingAgent) { agent in
+                CantripAgentProfileEditorView(
+                    remote: remote,
+                    agent: agent,
+                    onOpenRuleLibrary: {
+                        navigation.editingAgent = nil
+                        navigation.sheet = .ruleLibrary
+                    },
+                    onDeleted: { navigation.showHome(.chat) },
+                    onDismiss: { navigation.editingAgent = nil }
+                )
+                .macSheetFrame(width: 560, height: 640)
+            }
     }
 
     @ViewBuilder private func sheet(_ sheet: MacHomeSheet) -> some View {
@@ -745,6 +792,19 @@ struct MacHomeSheets: ViewModifier {
                 CantripBackgroundTasksView(remote: remote, sessionID: sessionID)
                     .macSheetFrame(width: 620, height: 560)
             }
+        case .agentCreator:
+            CantripAgentCreatorView(
+                remote: remote,
+                onOpenRuleLibrary: { navigation.sheet = .ruleLibrary },
+                onCreated: { created in navigation.openAgent(created.id) },
+                onDismiss: { navigation.sheet = nil }
+            )
+            .macSheetFrame(width: 900, height: 640)
+        case .ruleLibrary:
+            CantripSharedRuleLibraryView(remote: remote) {
+                navigation.sheet = nil
+            }
+            .macSheetFrame(width: 560, height: 640)
         }
     }
 }

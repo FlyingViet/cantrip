@@ -48,6 +48,11 @@ final class FamiliarStore: ObservableObject {
     @Published var showingSettings: Bool = false
     @Published var showingNewSpaceSheet: Bool = false
     @Published var showingVoiceMode: Bool = false
+    @Published var showingAgentCreator: Bool = false
+    @Published var showingRuleLibrary: Bool = false
+    @Published var editingAgent: CantripSpecialistAgent?
+    /// Active Specialist Agent ID in Familiar Chat; nil = Familiar Main Feed.
+    @Published var activeAgentID: String?
     @Published var pendingChatPrompt: String?
     @Published var chatScrollToLatestRequest: Int = 0
 
@@ -63,6 +68,19 @@ final class FamiliarStore: ObservableObject {
 
     var pinnedSpaces: [CantripSpaceSummary] {
         spaces.filter(\.pinned)
+    }
+
+    func selectAgent(_ id: String?) {
+        activeAgentID = id
+        selectedTab = .chat
+        guard let remote else { return }
+        Task {
+            if let id {
+                await remote.selectAgent(id: id)
+            } else {
+                await remote.selectFamiliar()
+            }
+        }
     }
 
     func attach(to remote: CantripRemoteModel) {
@@ -107,7 +125,8 @@ final class FamiliarStore: ObservableObject {
         async let spacesFetch: Void = refreshSpaces(remote: remote, force: !silent)
         async let suggestionsFetch: Void = refreshSuggestions(remote: remote, force: !silent)
         async let viewsFetch: Void = remote.refreshHomeViews()
-        _ = await (spacesFetch, suggestionsFetch, viewsFetch)
+        async let agentsFetch: Void = remote.refreshAgentsAndRules(silent: silent)
+        _ = await (spacesFetch, suggestionsFetch, viewsFetch, agentsFetch)
 
         if let openID = activeSpaceID,
            let summary = spaces.first(where: { $0.id == openID }),

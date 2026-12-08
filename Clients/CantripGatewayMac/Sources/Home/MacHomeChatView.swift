@@ -71,6 +71,14 @@ struct MacHomeChatView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if isTab, let agent = remote.selectedAgent {
+                CantripAgentScopeBanner(agent: agent) {
+                    navigation.editingAgent = agent
+                }
+                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 4)
+            }
             notices
             transcript
                 .id(transcriptIdentity)

@@ -33,6 +33,8 @@ struct CantripRemoteAPI {
                 || parts == ["api", "v1", "mascot"]
                 || parts.starts(with: ["api", "v1", "mascots"])
                 || parts.starts(with: ["api", "v1", "home"])
+                || parts.starts(with: ["api", "v1", "agents"])
+                || parts.starts(with: ["api", "v1", "rules"])
                 || parts == ["api", "v1", "memory"] || parts == ["api", "v1", "memory", "document"]
                 || parts == ["api", "v1", "link-previews", "image"]
                 || (parts.starts(with: ["api", "v1", "sessions"])
@@ -56,6 +58,9 @@ struct CantripRemoteAPI {
         let parts = (URLComponents(string: path)?.percentEncodedPath ?? "").split(separator: "/")
         if method == "POST", parts.count == 4, parts.prefix(3) == ["api", "v1", "mascots"],
            parts[3] == "generate" || parts[3] == "import" {
+            return true
+        }
+        if method == "POST", (parts == ["api", "v1", "agents", "draft"] || parts == ["api", "v1", "rules", "polish"]) {
             return true
         }
         return method == "POST" && parts.count >= 6 && parts.prefix(4) == ["api", "v1", "home", "views"]

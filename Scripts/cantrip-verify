@@ -456,8 +456,6 @@ def _run_sim_launch(
             spec["scheme"],
             "-configuration",
             "Debug",
-            "-sdk",
-            spec["sdk"],
             "-destination",
             f"id={udid}",
             "-derivedDataPath",
@@ -465,6 +463,8 @@ def _run_sim_launch(
             "CODE_SIGNING_ALLOWED=NO",
             "build",
         ]
+        if spec["sdk"] != "iphonesimulator":
+            build_cmd[8:8] = ["-sdk", spec["sdk"]]
         commands.append(build_cmd)
         app_path = derived / "Build/Products" / f"Debug-{spec['sdk']}" / spec["appProduct"]
         boot_cmd = ["xcrun", "simctl", "bootstatus", udid, "-b"]

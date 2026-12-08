@@ -55,6 +55,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
     private var storedGuardrailLabel = "Cantrip Home"
     private var approvedScopes: Set<String> = []
 
+    var tabID: UUID?
     var guardrail: CantripHomeGuardrail? {
         get { guardrailLock.withLock { storedGuardrail } }
         set { guardrailLock.withLock { storedGuardrail = newValue } }
@@ -420,7 +421,9 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         // Local models have no approval prompts of their own: what no rule stops runs.
         let outcome = AgentPolicyGate.decide(request, guardrail: guardrail, approval: .ask,
                                              label: guardrailLabel, workdir: currentWorkdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self))
+                                             privacy: PrivacyRunRestrictions.restriction(for: self),
+                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
         switch outcome {
         case .allow, .prompt:
             return nil
@@ -467,6 +470,8 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
 extension OpenAICompatibleBackend: CodeModePolicySource {
     var codeModePolicy: CodeModePolicy {
         CodeModePolicy(guardrail: guardrail, approval: .ask, label: guardrailLabel, workdir: currentWorkdir,
-                       privacy: PrivacyRunRestrictions.restriction(for: self))
+                       privacy: PrivacyRunRestrictions.restriction(for: self),
+                       agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                       consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
     }
 }

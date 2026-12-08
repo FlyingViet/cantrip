@@ -30,7 +30,8 @@ enum AgentPolicyGate {
     static func decide(
         _ request: CantripHomeActionRequest, guardrail: CantripHomeGuardrail?, approval: CantripHomeApproval,
         label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
-        homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil
+        homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,
+        agentPolicy: AgentCompiledPolicy? = nil, consultScope: AgentConsultScope? = nil
     ) -> AgentPolicyOutcome {
         // The Privacy Gate's cloud runs (enforce mode) can't reach private servers or folders.
         if let privacy, let reason = privacy.denial(for: request) {
@@ -38,6 +39,32 @@ enum AgentPolicyGate {
             return .deny(reason: reason, by: "Privacy Gate")
         }
         let document = policy ?? store.current()
+        // Agent-to-agent read-only consult: permits read-only MCP tools inside target scope only.
+        if guardrail == .agentConsult {
+            let evalContext = context ?? .current(workdir: workdir)
+            if let reason = AgentConsultPolicy.denial(for: request, scope: consultScope, context: evalContext) {
+                Log.write("agent-consult policy: denied \(request.kind.rawValue): \((request.server ?? request.tool ?? request.command).prefix(160))")
+                return .deny(reason: reason, by: "Agent Consult")
+            }
+            if document.enabled {
+                let user = document.evaluate(request, context: evalContext)
+                if user.verdict == .deny {
+                    return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))")
+                }
+                if user.verdict == .ask {
+                    let benignReadOnly = user.ruleID == "outbound-messages"
+                        && request.kind == .mcp
+                        && DuplexVoiceToolPolicy.isKnownReadOnlyMCPTool(server: request.server, tool: request.tool)
+                    if !benignReadOnly {
+                        return .deny(
+                            reason: "Agent consult cannot pause for interactive approval (\(user.reason)).",
+                            by: "Agent Consult (\(user.ruleID))"
+                        )
+                    }
+                }
+            }
+            return .allow(by: "Agent Consult")
+        }
         // Full-Duplex Voice front-end: fast read-only & safe everyday tools only; never asks interactively.
         if guardrail == .voiceFrontEnd || guardrail == .voiceFrontEndPrivate {
             let readRoots = guardrail == .voiceFrontEnd
@@ -93,6 +120,12 @@ enum AgentPolicyGate {
             return .deny(reason: home.reason, by: "Cantrip Home policy")
         }
         let context = context ?? .current(workdir: workdir)
+        // Per-agent compiled hard guardrails, tool scopes, and coding-projects firewall.
+        let agentOutcome = agentPolicy?.evaluate(request, context: context, label: label, privateTerms: document.privateTerms)
+        if case .deny = agentOutcome {
+            Log.write("agent policy: denied \(request.kind.rawValue) for \(agentPolicy?.agentName ?? "agent")")
+            return agentOutcome!
+        }
         var user = AgentPolicyDecision()
         if document.enabled {
             user = document.evaluate(request, context: context)
@@ -116,6 +149,9 @@ enum AgentPolicyGate {
         if user.verdict == .deny {
             Log.write("policy: \(user.ruleID) denied \(request.kind.rawValue): \(user.matched.prefix(160))")
             return .deny(reason: user.denial, by: "Cantrip policy (\(user.ruleID))")
+        }
+        if case .ask = agentOutcome {
+            return agentOutcome!
         }
         if user.verdict == .ask {
             let scope = user.rule?.askEveryTime == true ? "\(user.scope)|\(UUID().uuidString)" : user.scope
