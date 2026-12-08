@@ -157,7 +157,8 @@ enum ThreadTags {
             }
             return item
         }
-        var pending: [(handoff: UUID, items: [[String: Any]])] = related.flatMap(\.delegations).compactMap { handoff -> (handoff: UUID, items: [[String: Any]])? in
+        let delegations: [CantripHomeDelegation] = related.flatMap { $0.delegations }
+        var pending: [(handoff: UUID, items: [[String: Any]])] = delegations.compactMap { handoff -> (handoff: UUID, items: [[String: Any]])? in
             guard let tab = tabConversation(handoff) else { return nil }
             let items = tab.messages.compactMap { message in
                 item(message, text: message.role == .user ? promptText(message.text, sessionID: tab.tabID)
