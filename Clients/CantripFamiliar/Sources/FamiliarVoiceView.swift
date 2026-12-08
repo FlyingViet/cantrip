@@ -135,7 +135,7 @@ struct FamiliarVoiceView: View {
                             .frame(width: 76, height: 76)
                             .background(fallbackVoice.isListening ? Color.red : Color.white.opacity(0.16), in: Circle())
                     }
-                    .disabled(!fallbackVoice.authorized || fallbackVoice.isPreparingRecognition)
+                    .disabled(!fallbackVoice.canAttemptListening || fallbackVoice.isPreparingRecognition)
                     .accessibilityLabel(fallbackVoice.isListening ? "Stop listening" : "Talk to Familiar")
                     .accessibilityIdentifier("familiar.voice.mic")
                 }
@@ -149,6 +149,7 @@ struct FamiliarVoiceView: View {
         if fallbackVoice.isPreparingRecognition { return fallbackVoice.recognitionStatusText ?? "Preparing speech…" }
         if remote.selectedSession?.isStreaming == true { return "Familiar is thinking…" }
         if fallbackVoice.isListening { return "Listening" }
+        if let error = fallbackVoice.recognitionError, !error.isEmpty { return error }
         return "Tap the mic to talk"
     }
 
@@ -165,11 +166,8 @@ struct FamiliarVoiceView: View {
     }
 
     private func activateOnDeviceFallback() {
-        fallbackVoice.requestAuth()
         fallbackVoice.handsFree = true
-        if fallbackVoice.authorized {
-            fallbackVoice.startListening()
-        }
+        fallbackVoice.startListening()
     }
 
     private func speakLatestReplyIfNew() {

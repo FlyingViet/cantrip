@@ -66,7 +66,10 @@ final class DuplexVoiceController: ObservableObject {
     var socketConnector: ((URLRequest, String) async throws -> URLSessionWebSocketTask?)?
     /// Optional test seam to observe outgoing control JSON frames (`client.location`, `barge_in`, etc.).
     var controlTextSender: ((String) -> Void)?
+    /// Preflight-first microphone authorization boundary (defaults to live OS APIs).
+    var authorizationClient: VoiceAuthorizationClient = .live
     var skipAudioEngineForTests = false
+    private var hasAttemptedMicrophonePrompt = false
 
     private final class AudioSendTransport {
         private let lock = NSLock()
@@ -271,8 +274,7 @@ final class DuplexVoiceController: ObservableObject {
             return
         }
 
-        // Request mic permission before starting AVAudioEngine.
-        #if os(iOS)
+        // Preflight (and at most once interactively prompt) for mic permission before starting AVAudioEngine.
         if !skipAudioEngineForTests {
             let granted = await requestMicrophonePermission()
             guard granted else {
@@ -280,7 +282,6 @@ final class DuplexVoiceController: ObservableObject {
                 return
             }
         }
-        #endif
 
         sessionID = UUID().uuidString
         let currentSessionID = sessionID
@@ -627,20 +628,19 @@ final class DuplexVoiceController: ObservableObject {
         }
     }
 
-    #if os(iOS)
     private func requestMicrophonePermission() async -> Bool {
-        switch AVAudioApplication.shared.recordPermission {
-        case .granted: return true
-        case .denied: return false
-        case .undetermined:
-            return await withCheckedContinuation { cont in
-                AVAudioApplication.requestRecordPermission { granted in
-                    cont.resume(returning: granted)
-                }
-            }
-        @unknown default:
+        switch authorizationClient.microphoneStatus() {
+        case .authorized:
+            return true
+        case .denied:
             return false
+        case .notDetermined:
+            guard authorizationClient.allowsInteractivePrompts(),
+                  !hasAttemptedMicrophonePrompt else {
+                return false
+            }
+            hasAttemptedMicrophonePrompt = true
+            return await authorizationClient.requestMicrophoneAccess()
         }
     }
-    #endif
 }

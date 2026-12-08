@@ -147,7 +147,6 @@ struct MacHomeWindow: View {
             setActive(scenePhase)
             remote.setFrontmost(NSApplication.shared.isActive)
             #if DEBUG
-            if !DirectLocalQA.isActive { voice.requestAuth() }
             if UserDefaults.standard.bool(forKey: "CantripUITestInspector") {
                 if let raw = UserDefaults.standard.string(forKey: "CantripUITestInspectorSegment"),
                    let seg = CantripInspectorSegment(rawValue: raw) {
@@ -155,8 +154,6 @@ struct MacHomeWindow: View {
                 }
                 navigation.showingInspector = true
             }
-            #else
-            voice.requestAuth()
             #endif
         }
         .onChange(of: scenePhase) { _, phase in setActive(phase) }

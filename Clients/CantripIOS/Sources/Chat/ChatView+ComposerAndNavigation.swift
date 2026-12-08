@@ -1078,7 +1078,7 @@ extension ChatView {
             .disabled(vm.sending || importingImages || submittingRemote)
             ChatMicrophoneButton(
                 isListening: voice.isListening && voice.listeningMode == .dictation,
-                isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+                isEnabled: voice.canAttemptListening && destinationReady && composerAcceptsText && !voice.isFinishing,
                 onStart: startDictation,
                 onFinish: { voice.stopListening(finalize: true) },
                 onContinuousVoice: {
@@ -1229,13 +1229,13 @@ extension ChatView {
     /// The mic stays beside Send once the composer has text, so you can keep dictating.
     var showsMicrophoneBesideSend: Bool {
         !(input.isEmpty && !hasImageDraft) && !vm.sending && !submittingRemote && !importingImages
-            && voice.authorized && !hasImageDraft
+            && voice.canAttemptListening && !hasImageDraft
     }
 
     var microphoneButton: some View {
         ChatMicrophoneButton(
             isListening: voice.isListening && voice.listeningMode == .dictation,
-            isEnabled: voice.authorized && destinationReady && composerAcceptsText && !voice.isFinishing,
+            isEnabled: voice.canAttemptListening && destinationReady && composerAcceptsText && !voice.isFinishing,
             onStart: startDictation,
             onFinish: { voice.stopListening(finalize: true) },
             onContinuousVoice: {
