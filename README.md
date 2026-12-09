@@ -71,25 +71,25 @@ connect to the same live sessions over LAN or Tailscale.
 
 | App | Runs on | Source |
 |---|---|---|
-| **Cantrip** (host + embedded Home window) | macOS 14+, Universal | [`Sources/Cantrip/`](Sources/Cantrip/) |
+| **Cantrip** (host + embedded Home window) | macOS 14+ (Home window: macOS 26+), Universal | [`Sources/Cantrip/`](Sources/Cantrip/) · [`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/) |
 | **Cantrip Agent** | iPhone, iPhone Duo, iPad (iOS 26+), Apple Watch | [`Clients/CantripIOS/`](Clients/CantripIOS/) |
 | **Familiar** | iPhone, iPhone Duo, iPad (iOS 26+) | [`Clients/CantripFamiliar/`](Clients/CantripFamiliar/) |
-| **Cantrip Gateway Mac** | macOS 26+ | [`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/) |
 | **Cantrip Gateway for Windows** | Windows 10/11 x64 | [`Clients/CantripGatewayMac/windows/`](Clients/CantripGatewayMac/windows/) |
 | **Cantrip for Windows** | Windows 10/11 x64 | [`windows/`](windows/) |
 | **Browser remote** | Any modern browser | Served by the Mac host |
 
+- **Cantrip** embeds the native 3-column **Home Window** (`CantripHomeWindow.bundle`,
+  built from `Clients/CantripGatewayMac/` sharing `Clients/CantripIOS` Swift code)
+  directly inside `Cantrip.app` on macOS 26+. It connects to your local Mac with
+  no pairing and can also pair with and switch between remote Macs from the
+  sidebar — replacing the retired standalone `Cantrip Gateway Mac.app` DMG. See
+  [Use the Home window instead of the panel](docs/everyday-tasks.md#use-the-home-window-instead-of-the-panel).
 - **Cantrip Agent** (formerly AgentGateway) is the native developer & workspace
   client for iPhone, iPad, unfolded iPhone Duo (adaptive rail + sidebar), and
   Apple Watch (hands-free full-duplex voice + Watch Surfaces).
 - **Familiar** is the dedicated personal companion app (`Chat`, `Today`,
   `Spaces`) built on the same Mac host, with proactive `For You` cards,
   interactive Spaces, and strict separation from coding tabs.
-- **Cantrip Gateway Mac** brings the 3-column Home Window, Specialist Agents,
-  Live/Spaces/Terminal Inspector, and multi-server switcher to macOS by sharing
-  `Clients/CantripIOS` Swift code. On macOS 26+, the Cantrip menu bar app embeds
-  that same Home Window directly with no pairing required — see
-  [Use the Home window instead of the panel](docs/everyday-tasks.md#use-the-home-window-instead-of-the-panel).
 - **Windows:** Cantrip for Windows supports the launcher, math,
   Claude/Copilot/Codex/Antigravity, screen capture, plugins, and read-only
   paired Cantrip Home; **Cantrip Gateway for Windows** is the full desktop
@@ -311,7 +311,7 @@ the phone apps, [approvals and secure input](docs/remote-control.md#remote-appro
 | Mac host ([`Sources/Cantrip/`](Sources/Cantrip/)) | From the repo root: `make build`, `make test`, `make check`, `make check-formal` (TLA+ protocol models) |
 | Cantrip Agent ([`Clients/CantripIOS/`](Clients/CantripIOS/)) | XcodeGen iOS & watchOS project; see its README |
 | Familiar ([`Clients/CantripFamiliar/`](Clients/CantripFamiliar/)) | XcodeGen iOS personal companion project sharing `Clients/CantripIOS` |
-| Cantrip Gateway Mac ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | XcodeGen Mac project sharing `Clients/CantripIOS`; from its folder: `make test`. Windows: `windows/` in that folder |
+| Cantrip Home Window (macOS) ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | Built into `Cantrip.app` via `make home-window` / `make app`; run unit tests from its folder with `make test`. Gateway for Windows: `windows/` in that folder |
 | Windows ([`windows/`](windows/)) | From `windows/`: `npm ci`, then `npm run build` / `npm test` |
 | Feature-mapped QA ([`docs/feature-map.json`](docs/feature-map.json)) | `make verify` / `Scripts/cantrip-verify` runs targeted host, client, simulator, and iOS Release launch checks for changed files |
 

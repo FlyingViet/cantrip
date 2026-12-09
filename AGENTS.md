@@ -52,7 +52,7 @@ Requires Windows 10/11 and Node.js 20.19+.
 - Cantrip Gateway for Windows, from `Clients/CantripGatewayMac/windows/`: `npm ci`, `npm run typecheck`,
   `npm test`, `npm run build`
 
-Release tags: `vX.Y` / `vX.Y.Z` macOS host (embeds `CantripHomeWindow.bundle`), `windows-vX.Y.Z` Cantrip for Windows, `gateway-mac-vX.Y.Z` (publishes the Cantrip Gateway for Windows installer). iOS ships through `ios-testflight.yml`.
+Release tags: `vX.Y` / `vX.Y.Z` macOS host (embeds `CantripHomeWindow.bundle`), `windows-vX.Y.Z` Cantrip for Windows, `gateway-windows-vX.Y.Z` Cantrip Gateway for Windows installer (standalone `gateway-mac-v*` macOS DMGs are retired). iOS ships through `ios-testflight.yml`.
 
 ## Conventions
 

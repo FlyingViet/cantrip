@@ -165,10 +165,10 @@ control** on.
 ## Install
 
 1. Download **CantripGateway-Setup-<version>-x64.exe** from the
-   newest [Gateway Mac release](https://github.com/FlyingViet/cantrip/releases?q=gateway-mac-v&expanded=true)
-   (a preview build), or a newer build from the latest
+   newest [Cantrip Gateway for Windows release](https://github.com/FlyingViet/cantrip/releases?q=gateway-windows-v&expanded=true)
+   (or a newer build from the latest
    [Gateway Windows app workflow run](https://github.com/FlyingViet/cantrip/actions/workflows/gateway-windows.yml)
-   (Artifacts section).
+   Artifacts section).
 2. Run it. The installer isn't code-signed yet, so Windows SmartScreen may say
    "Windows protected your PC": choose **More info**, then **Run anyway**.
 3. Open **Cantrip Gateway** from the Start menu and pair it (below).

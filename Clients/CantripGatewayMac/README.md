@@ -1,24 +1,17 @@
-# Cantrip Gateway Mac
+# Cantrip Home Window (macOS, formerly Cantrip Gateway Mac)
 
-Cantrip Home as a native macOS app: the same Home as the Cantrip Agent iPhone app
-(Chat, Tasks, Artifacts, Background and every project tab), sized for a Mac window.
+Cantrip Home as a native macOS window: the same Home as the Cantrip Agent iPhone app
+(Chat, Tasks, Spaces, Artifacts, Background, Specialist Agents, and every project tab),
+sized for macOS and embedded directly inside **Cantrip.app** (`CantripHomeWindow.bundle`).
 
 ## Install
 
-1. Download **CantripGatewayMac-*.dmg** from the
-   newest [Gateway Mac release](https://github.com/FlyingViet/cantrip/releases?q=gateway-mac-v&expanded=true) (tagged `gateway-mac-v…`). Releases up to
-   1.2.13 stay on the archived [FlyingViet/CantripGatewayMac](https://github.com/FlyingViet/CantripGatewayMac/releases).
-2. Open it and drag **Cantrip Gateway Mac** to **Applications**. Releases are signed with
-   Developer ID and notarized by Apple, so the app opens normally.
-3. Pair it with [Cantrip](https://github.com/FlyingViet/cantrip) (see
-   [Connect to Cantrip](#connect-to-cantrip) below).
-
-Requires macOS 26 or later. Cantrip Gateway Mac is a client: it needs Cantrip running on a
-Mac you own, the same Mac or another one, with **Remote control** enabled in Cantrip's
-Settings. Each person pairs with their own Cantrip; a pairing token gives full control of
-that Mac's agents, so never share yours. The one exception is
-[Local Model](#local-model-on-this-mac-direct-not-synced), which talks to a model server on
-this Mac directly.
+> **Standalone DMG retired:** `Cantrip.app` on macOS 26+ embeds this Home Window directly
+> (`Contents/PlugIns/CantripHomeWindow.bundle`) and connects to both your local Mac (with
+> no pairing) and any paired remote Mac. Install **Cantrip-X.Y.Z.dmg** from the
+> [latest Cantrip release](https://github.com/FlyingViet/cantrip/releases/latest) instead.
+> Historical standalone `CantripGatewayMac-*.dmg` builds stay under older releases on
+> `FlyingViet/cantrip` and the archived [FlyingViet/CantripGatewayMac](https://github.com/FlyingViet/CantripGatewayMac/releases) repo.
 
 On a Windows PC, use [Cantrip Gateway for Windows](windows/) (Home chat, project tabs,
 Tasks and Artifacts over the same encrypted connection).
@@ -51,26 +44,19 @@ Requires macOS 26, Xcode 26+ and XcodeGen (`brew install xcodegen`).
 
 ```sh
 git clone https://github.com/FlyingViet/cantrip.git
-cd cantrip/Clients/CantripGatewayMac
-make install   # Release build copied to /Applications
-make test      # Mac tests + the iOS app's shared logic suites
-make build     # Debug build in build/Debug
+cd cantrip
+make home-window   # Build CantripHomeWindow.bundle embedded in Cantrip.app
+cd Clients/CantripGatewayMac
+make test          # Mac tests + the iOS app's shared logic suites
+make build         # Debug build in build/Debug (test host & UI fixture runner)
 ```
-
-`make install` signs with the maintainer's team by default. With your own Apple developer
-team use `make install TEAM=<your team ID>`; without one, sign ad hoc with
-`make install TEAM= SIGN_IDENTITY=-`.
 
 Build output goes to `build/`. To keep it on another disk (a NAS, say), set
 `CANTRIP_BUILD_ROOT` to a folder there: each checkout builds in its own folder below it, and
 whenever that folder can't be written (the disk isn't mounted) the build falls back to `build/`.
 
-Maintainers publish a release with `Scripts/release.sh <version>`: it archives with
-Developer ID, notarizes and staples the app and a DMG, then creates the GitHub release.
-See the script's header for the one-time `notarytool` setup.
-
 Debug builds use the bundle ID `com.itzhoang.cantripgateway.mac.debug`, so test runs
-never touch the installed app's saved servers.
+never touch Cantrip's saved servers.
 
 ## Connect to Cantrip
 
