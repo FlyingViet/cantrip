@@ -57,6 +57,7 @@ of Cantrip.
 For implementation details rather than user instructions, see the
 [repository overview](../README.md), [plugin reference](../PLUGINS.md),
 [backend onboarding guide](../BACKEND-ONBOARDING.md), and
-[Windows parity checklist](../windows/PARITY.md). The iPhone/iPad client is
-[Cantrip Agent](../Clients/CantripIOS/) and the native Mac client
+[Windows parity checklist](../windows/PARITY.md). The iPhone/iPad/Watch client is
+[Cantrip Agent](../Clients/CantripIOS/), the personal companion app is
+[Familiar](../Clients/CantripFamiliar/), and the native Mac client
 is [Cantrip Gateway Mac](../Clients/CantripGatewayMac/).

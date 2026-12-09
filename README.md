@@ -2,135 +2,225 @@
 
 <img src="Resources/Cantrip.svg" width="128" alt="Cantrip: a pearl-violet C casting a golden spark" />
 
-**A keyboard-first launcher with an AI agent built in.**
+**A keyboard-first launcher and multi-agent AI harness across Mac, iPhone, iPad, Apple Watch, Windows, and the web.**
 
-Open apps, calculate, ask questions, or give an agent a task. Cantrip drives
-Claude Code, GitHub Copilot CLI, OpenAI Codex CLI, Google Antigravity (`agy`), or your own
-OpenAI-compatible model server. Bring an authenticated backend; provider
-charges and usage limits still apply.
+Open apps, calculate, run tasks, orchestrate Specialist Agents, build offline
+interactive Spaces, or talk hands-free with full-duplex voice. Cantrip drives
+Claude Code, GitHub Copilot CLI, OpenAI Codex CLI, Google Antigravity (`agy`),
+or your own OpenAI-compatible model server. Bring an authenticated backend;
+provider charges and usage limits still apply.
 
 **[User Guide](docs/README.md)** ·
 [Mac setup](docs/getting-started-macos.md) ·
+[Spaces & Familiar](docs/spaces-and-familiar.md) ·
+[Remote control](docs/remote-control.md) ·
 [Windows setup](docs/windows.md)
 
-<img width="692" height="236" alt="Cantrip launcher interface" src="https://github.com/user-attachments/assets/ee8f9398-b48d-4455-b30b-77193cc05275" />
+<p align="center">
+  <img src="docs/images/cantrip-macos-home.png" width="900" alt="Cantrip Home Window on macOS showing the 3-column workspace, Specialist Agents sidebar, collapsible UI / UX Critic and Security Auditor output cards, Consolidated recommendation, and Live Inspector" />
+  <br />
+  <sub><strong>Cantrip Home Window (macOS)</strong> — 3-column workspace with Specialist Agents, parallel delegation, collapsible agent outputs, Consolidated synthesis, and Live Inspector</sub>
+</p>
+
+<table>
+  <tr>
+    <td align="center" width="33%">
+      <img src="docs/images/cantrip-ios-home.png" width="240" alt="Cantrip Agent on iPhone showing collapsible Specialist Agent cards and a Consolidated recommendation" />
+      <br />
+      <sub><strong>Cantrip Agent (iPhone)</strong><br />Parallel delegation &amp; Consolidated replies</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/familiar-ios-chat.png" width="240" alt="Familiar on iPhone coordinating Travel Planner and Finance Coach into a consolidated plan with an Open Portland Weekend Space card" />
+      <br />
+      <sub><strong>Familiar Chat (iPhone)</strong><br />Personal orchestration &amp; one-tap Spaces</sub>
+    </td>
+    <td align="center" width="33%">
+      <img src="docs/images/familiar-ios-today.png" width="240" alt="Familiar Today on iPhone showing Proactive Scout For You cards and pinned Spaces" />
+      <br />
+      <sub><strong>Familiar Today (iPhone)</strong><br />Proactive Scout (For You) &amp; pinned Spaces</sub>
+    </td>
+  </tr>
+</table>
+
+<table>
+  <tr>
+    <td align="center" width="40%">
+      <img src="docs/images/cantrip-ipad-agent-creator.png" width="340" alt="AI Agent Creator on iPad showing conversational rule drafting, Shared Rule Library guardrails, scoped MCP tools, and Coding firewall toggle" />
+      <br />
+      <sub><strong>AI Agent Creator &amp; Shared Rule Library (iPad)</strong><br />Draft profiles, scoped tools, collaborators &amp; guardrails</sub>
+    </td>
+    <td align="center" width="40%">
+      <img src="docs/images/familiar-ipad-space.png" width="340" alt="Interactive Portland Weekend Space running inside Familiar on iPad with budget bar, checklist, itinerary, and Mac-synced actions" />
+      <br />
+      <sub><strong>Interactive Spaces (iPad)</strong><br />Sandboxed offline micro-apps with live Mac sync</sub>
+    </td>
+    <td align="center" width="20%">
+      <img src="docs/images/cantrip-watch-voice.png" width="150" alt="Cantrip Apple Watch app showing the full-screen animated Luma mascot in Speaking mode" />
+      <br />
+      <img src="docs/images/cantrip-watch-weather.png" width="150" alt="Cantrip Apple Watch app showing live full-duplex voice with a native Weather Surface" />
+      <br />
+      <sub><strong>Apple Watch</strong><br />Full-duplex mascot &amp; live Watch Surfaces</sub>
+    </td>
+  </tr>
+</table>
 
 ## Apps
 
-Agents run on your Mac. The phone, Mac and browser clients connect to the same
-live sessions.
+Agents run on your Mac. The phone, tablet, watch, desktop, and browser clients
+connect to the same live sessions over LAN or Tailscale.
 
 | App | Runs on | Source |
 |---|---|---|
-| **Cantrip** (host) | macOS 14+, Universal | [`Sources/Cantrip/`](Sources/Cantrip/) |
-| **Cantrip for Windows** | Windows 10/11 x64 | [`windows/`](windows/) |
+| **Cantrip** (host + embedded Home window) | macOS 14+, Universal | [`Sources/Cantrip/`](Sources/Cantrip/) |
 | **Cantrip Agent** | iPhone, iPhone Duo, iPad (iOS 26+), Apple Watch | [`Clients/CantripIOS/`](Clients/CantripIOS/) |
+| **Familiar** | iPhone, iPhone Duo, iPad (iOS 26+) | [`Clients/CantripFamiliar/`](Clients/CantripFamiliar/) |
 | **Cantrip Gateway Mac** | macOS 26+ | [`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/) |
 | **Cantrip Gateway for Windows** | Windows 10/11 x64 | [`Clients/CantripGatewayMac/windows/`](Clients/CantripGatewayMac/windows/) |
-| Browser remote | Any modern browser | Served by the Mac host |
+| **Cantrip for Windows** | Windows 10/11 x64 | [`windows/`](windows/) |
+| **Browser remote** | Any modern browser | Served by the Mac host |
 
-Cantrip Agent (formerly AgentGateway) is the native iPhone and iPad client; an
-unfolded iPhone Duo gets a navigation rail and a sidebar, and its Apple Watch
-app talks to Cantrip Home by voice.
-Cantrip Gateway Mac brings the same Home and project tabs to a Mac window by
-compiling Cantrip Agent's shared Swift code from `Clients/CantripIOS`. Pair either one
-under **Settings > Remote control**; see [Remote control](docs/remote-control.md).
-On macOS 26 the Cantrip menu bar app can also show that same window itself,
-in place of the panel, with no pairing: see
-[Use the Home window instead of the panel](docs/everyday-tasks.md#use-the-home-window-instead-of-the-panel).
+- **Cantrip Agent** (formerly AgentGateway) is the native developer & workspace
+  client for iPhone, iPad, unfolded iPhone Duo (adaptive rail + sidebar), and
+  Apple Watch (hands-free full-duplex voice + Watch Surfaces).
+- **Familiar** is the dedicated personal companion app (`Chat`, `Today`,
+  `Spaces`) built on the same Mac host, with proactive `For You` cards,
+  interactive Spaces, and strict separation from coding tabs.
+- **Cantrip Gateway Mac** brings the 3-column Home Window, Specialist Agents,
+  Live/Spaces/Terminal Inspector, and multi-server switcher to macOS by sharing
+  `Clients/CantripIOS` Swift code. On macOS 26+, the Cantrip menu bar app embeds
+  that same Home Window directly with no pairing required — see
+  [Use the Home window instead of the panel](docs/everyday-tasks.md#use-the-home-window-instead-of-the-panel).
+- **Windows:** Cantrip for Windows supports the launcher, math,
+  Claude/Copilot/Codex/Antigravity, screen capture, plugins, and read-only
+  paired Cantrip Home; **Cantrip Gateway for Windows** is the full desktop
+  client for a Mac host. See the
+  [feature comparison](docs/windows.md#what-is-and-is-not-available) and
+  [macOS version support](docs/updating-and-troubleshooting.md#macos-26-and-27-support).
 
-Windows supports the launcher, math, Claude/Copilot/Codex/Antigravity, screen capture and
-plugins, and shows a paired Mac's Cantrip Home read-only, but doesn't yet have
-local models, session tabs, memory, voice, council or Remote hosting; Cantrip
-Gateway for Windows is the full client for a Mac. See the [feature comparison](docs/windows.md#what-is-and-is-not-available)
-and [macOS version support](docs/updating-and-troubleshooting.md#macos-26-and-27-support).
+## Features (macOS & Harness)
 
-## Features (macOS)
+### Specialist Agents & Orchestration
 
-- **Launcher:** open apps, search files with Spotlight, calculate, convert
-  units and run shell commands. [Everyday tasks](docs/everyday-tasks.md)
-- **AI workspace:** streaming answers, attachments, voice, and renameable,
-  lockable session tabs, each with its own terminal. Runs survive crashes and
-  relaunches; a run that fails or times out stops on **Continue**, with the
-  queue waiting behind it; **Start Fresh** drops a stuck tab's context but
-  keeps its history; **Delete Message** removes a prompt and reply everywhere,
-  model context included. [Sessions](docs/sessions-and-council.md)
-- **Busy-run messages:** Auto reads each new message and injects context,
-  redirects, queues, combines related follow-ups, or starts a parallel
-  subagent. Queue, Redirect, Inject and **Send now** stay available.
-  [Send while busy](docs/sessions-and-council.md#send-instructions-while-the-agent-is-busy)
-- **Background work:** watchers and subagents keep running while you keep
-  chatting; Cantrip wakes the run when they finish. Home's **Background** list
-  shows every tab's running tasks, each with **Stop**, and tab lists mark the
-  tabs that have them. [Tabs' background tasks](docs/cantrip-home.md#tabs-background-tasks)
-- **Keep agents running when Cantrip quits:** a background engine runs tabs,
-  Home and paired devices with no window open, so quitting or updating the app
-  doesn't stop them. [Background engine](docs/headless.md#keep-agents-running-when-cantrip-quits)
-- **Cards:** replies about the weather, places and links get cards, and tools
-  can return their own. Builds, tests and transfers an agent runs get one live
-  card per reply with the elapsed time, an estimate from earlier runs and the
-  result, its earlier steps folded into a one-line summary. The Mac, Cantrip
-  Agent, both Gateways and the browser Remote draw them. [Cards](docs/cards.md)
-- **Muse:** start a message with @muse in Home or any tab, or chat in the Muse
-  tab, which shows your whole Muse chat, to talk to your Meta Muse (opt-in,
-  through muse-cli); the Privacy Gate holds mail, texts,
-  finance, contacts and location first. Home can write a request for Muse
-  that you send with one tap, and feeds you approve turn Muse's own
-  scheduled results into checked Home task records. [Muse](docs/muse.md)
-- **Child tabs:** an independent queued message runs (on its own for Auto
-  delivery, paired devices and Home handoffs, several at once within the caps
-  and the Mac's resources) in a nested tab with its own git branch; work that
-  depends on it follows it there. It merges back when the parent is idle and
-  asks on a conflict. [Child tabs](docs/sessions-and-council.md#child-tabs)
-- **Tabs look into each other:** parents see live child status, and models and
-  Home read any non-private tab's conversation on demand or ask it a question,
-  which a temporary read-only copy of the tab answers at once (the tab keeps
-  working, and the copy is deleted after); it shows as an **Asked tab** card
-  until the answer arrives. Type `@` to
-  point a message at one tab. [Look into other tabs](docs/sessions-and-council.md#look-into-other-tabs)
-- **Remote control:** the Mac's sessions from Cantrip Agent, Cantrip Gateway
-  Mac, another Mac or a browser, over LAN or Tailscale, with push alerts,
-  approvals, attachments and full-screen View Mac (touch on the phone). Every
-  client changes the Mac's settings on the same pages.
-  [Remote control](docs/remote-control.md), [Mac settings](docs/remote-control.md#mac-settings);
-  on a cloud or SSH-only Mac, run it headless. [Headless host](docs/headless.md)
-- **Code mode:** an optional `cantrip_code` tool for every backend and Private
-  Local: the agent writes one short program that chains read-only tool calls,
-  Cantrip runs it in a sandbox on the Mac with each call's usual checks, and only
-  the result goes back to the model. [Code mode](docs/code-mode.md)
-- **Cantrip Home:** one permanent conversation that answers questions, hands
-  project changes to the right tab or opens a new one, and runs scheduled
-  (interval, weekday or monthly) tasks, trackers and incident investigations,
-  with cards on their results. Files it saves collect in **Artifacts**, which
-  the ⌥Space panel's toolbar also opens. In Cantrip Agent, Home's **Builds**
-  section lists your over-the-air install page. [Cantrip Home](docs/cantrip-home.md)
-- **Shared Mac resources:** tabs lease simulators from a small shared pool, and
-  with **Heavy builds take turns** on, `xcodebuild` and `swift` builds from
-  tabs, child tabs, self-hosted CI runners and Home wait for a few build slots, listed in
-  Background on every client with the Mac's other long jobs. [Shared simulators](docs/updating-and-troubleshooting.md#shared-simulators),
+- **Specialist Agents & Shared Rule Library:** create named domain specialists
+  (personal or coding) with dedicated expertise, scoped MCP tools, collaborator
+  links, owned Spaces and Tasks, per-agent model tier, and privacy mode
+  (`cloudAllowed` or `localOnly`). Draft and refine agents conversationally in
+  the **AI Agent Creator** or directly from chat (`cantrip-agent` /
+  `cantrip-rule` blocks), backed by a reusable **Shared Rule Library** of
+  guidance and deterministic guardrails.
+- **Parallel delegation, consolidation & collapsible outputs:** Cantrip Home and
+  Familiar delegate to one or more Specialist Agents in parallel, render
+  collapsible `Working` / `Complete` cards with live timers and a full
+  formatted Markdown reader modal across every client, and automatically
+  synthesize multi-agent reports into a single **`Consolidated`**
+  recommendation (keeping `localOnly` reports fail-closed and strictly out of
+  cloud context and notification previews).
+- **Personal / coding firewall:** personal specialists and Familiar stay
+  isolated from coding projects and arbitrary shell access, restricted to an
+  exact-path read/exec allowlist; coding specialists stay scoped to development
+  workspaces and read-only pipeline-gate consults.
+- **Cantrip Home:** one permanent orchestration conversation that answers
+  questions, routes project work to the right tab or opens a new one, and runs
+  scheduled (interval, weekday, or monthly) tasks, trackers, and incident
+  investigations. Files collect in **Artifacts**, and Cantrip Agent's **Builds**
+  section surfaces your over-the-air install page. [Cantrip Home](docs/cantrip-home.md)
+
+### Sessions, Child Tabs & Background Execution
+
+- **AI workspace & crash recovery:** streaming answers, image/video/file
+  attachments, quote-reply to any message, and renameable, lockable, grouped
+  session tabs, each with its own terminal. Runs survive crashes and relaunches;
+  interrupted runs pause on **Continue** with queued prompts preserved;
+  **Start Fresh** clears a stuck tab's model context while keeping history;
+  **Delete Message** removes a prompt and reply everywhere, model context
+  included. [Sessions](docs/sessions-and-council.md)
+- **Busy-run Auto delivery & child tabs:** Auto reads incoming messages while a
+  tab is working and injects context, redirects, queues, combines follow-ups, or
+  forks an independent **child tab** on its own git worktree and branch (with
+  copy-on-write dependency seeding). Child tabs run pre-merge verification
+  checks, merge back cleanly when the parent is idle (replaying merged turns
+  inline in the parent transcript), and ask on conflicts. Queue, Redirect,
+  Inject, and **Send now** stay one tap away.
+  [Child tabs](docs/sessions-and-council.md#child-tabs)
+- **Cross-tab inspection (`tab read` / `tab ask`):** parents see live child
+  status, and models or Home can inspect any non-private tab on demand or ask it
+  a question via a temporary read-only copy that answers without interrupting
+  the live tab (protected by a two-tier 5-minute inactivity / 15-minute total
+  watchdog). Type `@` to target a tab or Specialist Agent.
+  [Look into other tabs](docs/sessions-and-council.md#look-into-other-tabs)
+- **Background engine, Upcoming & waiters:** a headless background engine keeps
+  tabs, Home, scheduled tasks, watchers, and paired devices running even when
+  the Cantrip window quits or updates. Every client tracks active runs in
+  **Background** (with **Stop**) and scheduled deferred turns/waiters in
+  **Upcoming**. [Background engine](docs/headless.md#keep-agents-running-when-cantrip-quits)
+
+### Familiar, Interactive Spaces & Proactive Scout
+
+- **Interactive Spaces (`cantrip-space`):** agents author and live hot-reload
+  self-contained HTML/CSS/JS micro-apps (trip hubs, release boards, checklists,
+  budget trackers) that execute offline under a strict zero-egress CSP
+  (`cantrip-space://`) with a typed `window.cantrip` state/action bridge and
+  native confirmation dialogs, adapting automatically across iPhone, folded and
+  unfolded iPhone Duo, iPad, and Mac. [Spaces & Familiar](docs/spaces-and-familiar.md)
+- **Proactive Scout (`For You`) & Views:** scheduled scouts generate timely,
+  dismissible **For You** cards in Familiar's **Today** feed (opening a Space or
+  launching a follow-up turn), alongside live-updating Home **Views** for status
+  boards. [Views](docs/views.md)
+
+### Full-Duplex Voice, Apple Watch & Custom Mascots
+
+- **Full-duplex dual-brain voice:** low-latency streaming voice with barge-in
+  across iPhone, iPhone Duo, Familiar, and Apple Watch — combining an optional
+  local Speech I/O worker (VAD, STT, and streaming TTS) with a fast
+  conversational brain and full tool-capable background brain.
+- **Apple Watch companion & Watch Surfaces:** full-screen animated mascot face
+  (`Idle`, `Listening`, `Thinking`, `Speaking`), Always-On OLED pendant mode,
+  optional Watch GPS forwarding, and native **Watch Surfaces** (weather, timers,
+  status cards) pushed live during voice conversations.
+- **AI-designed mascots:** generate custom 6-state animated SVG mascot packs
+  from a prompt (or import an image) and sync your mascot identity across Mac,
+  iOS, Familiar, and Apple Watch with `cantrip mascot`.
+
+### Launcher, Cards, Backends & Shared Resources
+
+- **Launcher & 3-column Home Window:** press `⌥Space` to open apps, search
+  Spotlight, calculate, convert units, and run shell commands, or work inside
+  the native 3-column **Home Window** with collapsible sections, Specialist
+  Agents, and a **Live / Spaces / Terminal** Inspector.
+  [Everyday tasks](docs/everyday-tasks.md)
+- **Rich cards & live build cards:** structured cards for weather (Open-Meteo),
+  interactive places/maps, links, menus/orders (with thumbnails and Copy Image),
+  and one live elapsed/ETA card per build, test, or transfer across every
+  client. [Cards](docs/cards.md)
+- **Backends, dynamic Model Tiers & Private Local:** switch seamlessly between
+  Claude Code, GitHub Copilot CLI, OpenAI Codex CLI, Google Antigravity (`agy`),
+  and local Ollama / OpenAI-compatible servers (`oMLX`, `LM Studio`,
+  `mlx-serve`) with dynamic **Fast / Standard / Deep** tiers, a strict
+  **Private Local** tab (no tools, no cloud fallback), and an OpenAI-compatible
+  local API (`127.0.0.1:11439/v1`) with per-app usage tracking.
+  [Backends](docs/backends.md)
+- **Code mode, shared MCP/skills/secrets & Privacy Gate:** sandboxed
+  `cantrip_code` tool chaining ([Code mode](docs/code-mode.md)); one shared
+  library of MCP servers (with inline MCP App views), skills, folder rules,
+  per-project toolchains (`cantrip env`), and Keychain-cached Bitwarden secrets
+  (`cantrip secret`); editable Markdown memory vault with local search index,
+  multi-model **Council** mode, opt-in `@muse` integration ([Muse](docs/muse.md)),
+  and a **Privacy Gate** that holds sensitive personal data before cloud
+  routing. [Privacy and memory](docs/privacy-and-memory.md)
+- **Remote control & View Mac:** control sessions over LAN (TLS-PSK) or
+  Tailscale with push alerts, Face ID/Touch ID approvals, attachments, unified
+  Mac settings pages, full-screen interactive **View Mac**, and headless Mac
+  hosting. [Remote control](docs/remote-control.md) · [Headless host](docs/headless.md)
+- **Shared Mac resources:** pooled simulator leasing (`cantrip sim`) and a
+  heavy-build queue (`cantrip build-queue`) coordinate `xcodebuild` / `swift`
+  builds across tabs, child tabs, and self-hosted CI runners.
+  [Shared simulators](docs/updating-and-troubleshooting.md#shared-simulators) ·
   [Heavy builds take turns](docs/updating-and-troubleshooting.md#heavy-builds-take-turns)
-- **Private Local:** a saved tab that only talks to your self-hosted Ollama or
-  OpenAI-compatible (oMLX, LM Studio, mlx-serve) server, with no tools or cloud fallback.
-  [Setup](docs/remote-control.md#persistent-private-local-tab)
-- **Memory and council:** editable Markdown memory, with an optional local
-  search index for picking the notes each message gets, and multi-model answers.
-  [Privacy and memory](docs/privacy-and-memory.md)
-- **Usage and context:** Copilot AI-credit usage and a per-prompt context
-  window breakdown.
-- **OpenAI-compatible API:** scripts and apps on the Mac call
-  `127.0.0.1:11439/v1` and get the same backend, usage-limit backups and usage
-  tracking as tabs, counted per app. [Backends](docs/backends.md#serve-your-backends-to-other-apps-openai-compatible-api)
-- **Extensions:** dashboards, MCP tools with inline MCP App views, custom
-  slash commands and a `cantrip` CLI. Typing `/` suggests the backend's own
-  commands and skills. [Extensions](docs/extensions-and-skills.md)
-- **Same skills and rules on every backend:** one skills library and folder
-  rules, linked or passed to Claude Code, Copilot, Codex and Antigravity.
-  [Share skills](docs/extensions-and-skills.md#share-skills-and-rules-with-every-backend)
 
 Capabilities depend on the backend. The Local Model backend does not receive
-attachments or screen captures.
-The macOS Copilot adapter supports CLI 1.0.113's SDK and the older SDK interface;
-see [backend setup](docs/backends.md) if a CLI upgrade triggers a compatibility error.
+attachments or screen captures. The macOS Copilot adapter supports Copilot CLI
+1.0.113's SDK and earlier SDK interfaces; see [backend setup](docs/backends.md)
+if a CLI upgrade triggers a compatibility error.
 
 ## Quick start
 
@@ -165,8 +255,10 @@ On Windows, follow [Windows setup](docs/windows.md) and open Cantrip with
 | `cantrip "question"` | Ask the active backend (pipe input: `cat log \| cantrip "why?"`) | [Ask from Terminal](docs/everyday-tasks.md#ask-cantrip-from-terminal) |
 | `cantrip --backend NAME "question"` | Ask a specific backend (`claude`, `copilot`, `codex`, `agy` or `local`), e.g. `< changes.diff` | [Ask from Terminal](docs/everyday-tasks.md#ask-cantrip-from-terminal) |
 | `cantrip runs [session-or-run-id]` | List recent runs, or show one session's or run's events | [Recover after a crash](docs/sessions-and-council.md#recover-after-a-crash-or-interruption) |
-| `cantrip tab list` / `read ID` / `ask ID "question"` | List tabs with their child tabs, read a tab's recent turns (read-only), or ask a tab (a temporary read-only copy of it answers, then is deleted) and print its reply | [Look into other tabs](docs/sessions-and-council.md#look-into-other-tabs) |
-| `cantrip handoffs [--days N] [--json]` | Where work handed off from Cantrip Home went: the tab, child tab and status of each handoff, plus open tabs and recent child tabs (read-only, titles and states only) | [See where handoffs went](docs/sessions-and-council.md#see-where-handoffs-went) |
+| `cantrip tab list` / `read ID` / `ask ID "question"` | List tabs with their child tabs, read a tab's recent turns (read-only), or ask a tab via a temporary read-only copy (`--steer` steers a child; `--wait` defaults to 900 s with a 5-minute inactivity watchdog) | [Look into other tabs](docs/sessions-and-council.md#look-into-other-tabs) |
+| `cantrip handoffs [--days N] [--json] [--notes]` / `fork HANDOFF_ID` | See where Home handoffs went (titles and states only), or immediately fork a queued handoff into a child tab | [See where handoffs went](docs/sessions-and-council.md#see-where-handoffs-went) |
+| `cantrip schedule add` / `wait` / `describe` / `list` / `cancel` / `resume` | Schedule deferred tab messages (`--at`, `--when-home-quiet`) or register background waiters and recurring jobs in Home's **Upcoming** list | [Upcoming](docs/cantrip-home.md#upcoming) |
+| `cantrip mascot list` / `name` / `use` / `generate` / `import` / `install` / `delete` | Manage host-synced mascot identity, AI-designed 6-state SVG mascot packs, and custom image imports for Cantrip, Familiar, and Apple Watch | [Personal mascot](docs/cantrip-home.md#personal-mascot) |
 | `cantrip privacy report [--days N]` / `test ["<text>"] [--task <id>]` | Summarize where the Privacy Gate routed (or would route) Home chat and Home tasks, test its classifier, or see how a request you write would be routed (nothing is logged) | [Privacy Gate](docs/privacy-and-memory.md#decide-where-home-requests-run-privacy-gate) |
 | `cantrip muse status` / `feeds` / `log [N]` | Muse's login state, its feeds, and what Cantrip sent to and read from it (read-only, never message text) | [Muse](docs/muse.md#commands) |
 | `cantrip daemon start` | Run Cantrip in the background now and at every login (no windows) | [Headless](docs/headless.md#commands) |
@@ -212,14 +304,16 @@ the phone apps, [approvals and secure input](docs/remote-control.md#remote-appro
 [push setup](docs/remote-control.md#cantrip-agent-completion-notifications) and
 [View Mac](docs/remote-control.md#mac-attention-view-mac-and-face-id).
 
-## Development
+## Development & Verification
 
 | Component | Build / test |
 |---|---|
-| Mac host ([`Sources/Cantrip/`](Sources/Cantrip/)) | From the repo root: `make build`, `make test` |
+| Mac host ([`Sources/Cantrip/`](Sources/Cantrip/)) | From the repo root: `make build`, `make test`, `make check`, `make check-formal` (TLA+ protocol models) |
+| Cantrip Agent ([`Clients/CantripIOS/`](Clients/CantripIOS/)) | XcodeGen iOS & watchOS project; see its README |
+| Familiar ([`Clients/CantripFamiliar/`](Clients/CantripFamiliar/)) | XcodeGen iOS personal companion project sharing `Clients/CantripIOS` |
+| Cantrip Gateway Mac ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | XcodeGen Mac project sharing `Clients/CantripIOS`; from its folder: `make test`. Windows: `windows/` in that folder |
 | Windows ([`windows/`](windows/)) | From `windows/`: `npm ci`, then `npm run build` / `npm test` |
-| Cantrip Agent ([`Clients/CantripIOS/`](Clients/CantripIOS/)) | XcodeGen iOS project; see its README |
-| Cantrip Gateway Mac ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | XcodeGen Mac project that compiles `Clients/CantripIOS`; from its folder: `make test`. Windows: `windows/` in that folder |
+| Feature-mapped QA ([`docs/feature-map.json`](docs/feature-map.json)) | `make verify` / `Scripts/cantrip-verify` runs targeted host, client, simulator, and iOS Release launch checks for changed files |
 
 See the [plugin reference](PLUGINS.md), [backend onboarding guide](BACKEND-ONBOARDING.md),
 [Windows parity checklist](windows/PARITY.md) and [app artwork](Resources/README.md).
