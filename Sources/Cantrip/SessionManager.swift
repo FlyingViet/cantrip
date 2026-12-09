@@ -127,6 +127,7 @@ final class SessionManager: ObservableObject {
             return path
         }
         SpecialistAgentRuntimeRegistry.setProjectWorkdirs(paths)
+        SpecialistAgentStore.shared.refreshRuntimeRegistry()
     }
 
     /// Starts tracking a hidden background run so pushes, input replies and Stop reach it.
