@@ -131,7 +131,7 @@ struct TurnView: View, Equatable {
                     ExecutionLaneBadge(lane: lane)
                 }
                 if let author = turn.author, !author.isEmpty {
-                    if author.hasPrefix("Consolidated") {
+                    if author.hasPrefix("Consolidated") || author.hasPrefix("Summary · ") {
                         Label(author, systemImage: "sparkles")
                             .font(.caption2.weight(.semibold))
                             .foregroundStyle(Color.accentColor)

@@ -733,9 +733,13 @@ extension ChatSession {
         statusText = nil
         // Session layer: log the completed exchange for future grep.
         if settings.memoryEnabled, !isPrivate, !isLocalPrivate, !isShadow, !finishedConsolidationLocalOnly,
-           let userIdx = messages.lastIndex(where: { $0.role == .user }),
            let assistantIdx = messages.lastIndex(where: { $0.role == .assistant }),
-           assistantIdx > userIdx, !messages[assistantIdx].text.isEmpty {
+           !messages[assistantIdx].text.isEmpty,
+           let userIdx = (finishedConsolidationSourceID != nil
+                ? messages[assistantIdx].threadID.flatMap { tid in
+                    messages[..<assistantIdx].lastIndex(where: { $0.id == tid && $0.role == .user })
+                }
+                : nil) ?? messages[..<assistantIdx].lastIndex(where: { $0.role == .user }) {
             // Council verdicts record WHO deliberated, not just the chair.
             // (History's header parser splits on " · ", so labels drop it.)
             let backendTag: String

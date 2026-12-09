@@ -424,8 +424,10 @@ extension ChatSession {
     }
 
     func completedConversationTurns(upTo end: Int? = nil, includeLocalOnly: Bool = false) -> [ConversationTurn] {
-        var turns: [ConversationTurn] = []
+        var turns: [(threadID: UUID?, turn: ConversationTurn)] = []
+        var promptByThread: [UUID: String] = [:]
         var pendingUser: String?
+        var pendingThreadID: UUID?
         var previous: ChatMessage?
         for message in messages.prefix(end ?? messages.count) {
             // Result cards hold tab output for the user, not Home's own words.
@@ -439,6 +441,10 @@ extension ChatSession {
                     pendingUser = pending + "\n\n" + message.text
                 } else {
                     pendingUser = message.text
+                    pendingThreadID = message.threadID ?? message.id
+                }
+                if let tid = pendingThreadID, let text = pendingUser {
+                    promptByThread[tid] = text
                 }
             case .assistant:
                 guard !message.text.isEmpty else { continue }
@@ -447,20 +453,38 @@ extension ChatSession {
                 if isConsolidated, pendingUser == nil {
                     // Never replay a localOnly consolidated reply into cloud conversation history.
                     if message.consolidatedLocalOnly == true && !includeLocalOnly { continue }
-                    // Preserve consolidated multi-agent recommendations in conversation history so
-                    // follow-up turns remember the unified suggestion on stateless backends too.
+                    // Preserve agent summary/consolidated recommendations in conversation history so
+                    // follow-up turns remember them on stateless backends too.
                     let label = message.author ?? SpecialistAgentReportBack.consolidatedAuthorPrefix
-                    if let last = turns.popLast() {
-                        turns.append(ConversationTurn(
-                            user: last.user,
-                            assistant: last.assistant + "\n\n[\(label)]:\n" + message.text,
-                            toolCalls: last.toolCalls
+                    if let last = turns.last,
+                       message.threadID == nil || last.threadID == nil || last.threadID == message.threadID {
+                        turns.removeLast()
+                        turns.append((
+                            threadID: last.threadID ?? message.threadID,
+                            turn: ConversationTurn(
+                                user: last.turn.user,
+                                assistant: last.turn.assistant + "\n\n[\(label)]:\n" + message.text,
+                                toolCalls: last.turn.toolCalls
+                            )
+                        ))
+                    } else if let tid = message.threadID, let origin = promptByThread[tid] {
+                        let excerpt = ThreadTags.excerpt(of: origin)
+                        turns.append((
+                            threadID: tid,
+                            turn: ConversationTurn(
+                                user: "(\(label) for earlier prompt: \"\(excerpt)\")",
+                                assistant: message.text,
+                                toolCalls: message.toolCalls
+                            )
                         ))
                     } else {
-                        turns.append(ConversationTurn(
-                            user: "(Specialist Agent reports delivered)",
-                            assistant: message.text,
-                            toolCalls: message.toolCalls
+                        turns.append((
+                            threadID: message.threadID,
+                            turn: ConversationTurn(
+                                user: "(Specialist Agent report delivered)",
+                                assistant: message.text,
+                                toolCalls: message.toolCalls
+                            )
                         ))
                     }
                     continue
@@ -472,19 +496,26 @@ extension ChatSession {
                 if let author = message.author,
                    !author.hasPrefix("Verdict"),
                    !SpecialistAgentReportBack.isConsolidatedAuthor(author) { continue }
-                turns.append(ConversationTurn(user: user, assistant: message.text, toolCalls: message.toolCalls))
+                turns.append((
+                    threadID: pendingThreadID ?? message.threadID,
+                    turn: ConversationTurn(user: user, assistant: message.text, toolCalls: message.toolCalls)
+                ))
                 pendingUser = nil
+                pendingThreadID = nil
             case .error:
                 pendingUser = nil
+                pendingThreadID = nil
             case .freshStart:
                 // Start Fresh: nothing above the divider reaches the model.
                 turns.removeAll()
+                promptByThread.removeAll()
                 pendingUser = nil
+                pendingThreadID = nil
             case .handoff:
                 continue
             }
         }
-        return turns
+        return turns.map(\.turn)
     }
 
     /// The user's words for the turn whose last user message is at `index`: queued messages

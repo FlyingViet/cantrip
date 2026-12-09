@@ -738,15 +738,26 @@ final class CantripHomeDelegations {
         guard let result = CantripHomeHandoffResult(delegation, now: now) else { return false }
         var message = ChatMessage(role: .handoff, text: result.fallbackText)
         message.handoffResult = result
-        message.threadID = home.messages.first { $0.delegations.contains { $0.id == delegation.id } }?.threadID
-        if home.isStreaming, var request = home.messages.lastIndex(where: { $0.role == .user }) {
-            // Before the whole current turn: queued messages combined into it share its run ID.
-            let runID = home.messages[request].runID
-            while runID != nil, request > 0, home.messages[request - 1].role == .user,
-                  home.messages[request - 1].runID == runID {
-                request -= 1
+        if let sourceIndex = home.messages.firstIndex(where: { $0.delegations.contains { $0.id == delegation.id } }) {
+            message.threadID = SpecialistAgentReportBack.originThreadID(forMessageAt: sourceIndex, in: home.messages)
+        }
+        if home.isStreaming {
+            if let sourceID = home.activeConsolidationSourceMessageID,
+               let liveConsolidation = home.messages.lastIndex(where: {
+                   $0.role == .assistant && $0.consolidatedFromMessageID == sourceID
+               }) {
+                home.messages.insert(message, at: liveConsolidation)
+            } else if var request = home.messages.lastIndex(where: { $0.role == .user }) {
+                // Before the whole current turn: queued messages combined into it share its run ID.
+                let runID = home.messages[request].runID
+                while runID != nil, request > 0, home.messages[request - 1].role == .user,
+                      home.messages[request - 1].runID == runID {
+                    request -= 1
+                }
+                home.messages.insert(message, at: request)
+            } else {
+                home.messages.append(message)
             }
-            home.messages.insert(message, at: request)
         } else {
             home.messages.append(message)
         }

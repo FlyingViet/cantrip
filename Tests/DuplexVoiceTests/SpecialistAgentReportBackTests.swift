@@ -211,8 +211,9 @@ extension SpecialistAgentsXCTests {
             accent: "#26C281"
         ))
 
-        let manager = makeIsolatedManager()
         let travelBackend = ControllableBackend()
+        let familiarBackend = ControllableBackend()
+        let manager = makeIsolatedManager(familiarBackend: familiarBackend)
         let travelSession = makeAgentSession(for: travel, backend: travelBackend, in: manager)
         let projectTab = ChatSession(copilotBackend: ControllableBackend())
         try projectTab.updateTab(name: "Secret Repo Tab")
@@ -222,10 +223,11 @@ extension SpecialistAgentsXCTests {
 
         let familiar = manager.familiarSession
         let home = manager.homeSession
-        familiar.messages = [
-            ChatMessage(role: .user, text: "Find the best flight + hotel combo for EDC Las Vegas under $1,400."),
-            ChatMessage(role: .assistant, text: "Handing this to Travel & Festival Planner."),
-        ]
+        var originPrompt = ChatMessage(role: .user, text: "Find the best flight + hotel combo for EDC Las Vegas under $1,400.")
+        originPrompt.threadID = originPrompt.id
+        var delegatingMsg = ChatMessage(role: .assistant, text: "Handing this to Travel & Festival Planner.")
+        delegatingMsg.threadID = originPrompt.id
+        familiar.messages = [originPrompt, delegatingMsg]
         let block = CantripHomeBlock(
             kind: .delegate,
             payload: """
@@ -291,6 +293,25 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(card.snapshot["fullOutput"] as? String, card.fullOutput)
         XCTAssertNotNil(familiar.messages[1].delegations[0].reportBackPostedAt)
 
+        // Single Specialist Agent completion automatically starts a connected Summary response in Familiar.
+        try await waitUntil { familiarBackend.sink != nil && familiar.isStreaming }
+        let req = try XCTUnwrap(familiarBackend.lastRequest)
+        XCTAssertTrue(req.prompt.contains("SPECIALIST AGENT SUMMARY RESPONSE"))
+        XCTAssertTrue(req.prompt.contains("$1,085 total"))
+        familiarBackend.complete(with: "Book Southwest nonstop ($218 RT) + Aria ($289/nt) for $1,085 total — $315 under your $1,400 cap. Confirm if you want me to lock in the flight before Friday.")
+        try await waitUntil { !familiar.isStreaming }
+
+        let summaryMsg = try XCTUnwrap(familiar.messages.last(where: { $0.consolidatedFromMessageID == delegatingMsg.id }))
+        XCTAssertEqual(summaryMsg.author, "Summary · Travel & Festival Planner")
+        XCTAssertTrue(SpecialistAgentReportBack.isConsolidatedAuthor(summaryMsg.author))
+        XCTAssertEqual(summaryMsg.threadID, originPrompt.id, "Summary response must connect to the original prompt's thread chain")
+        let cardMsg = try XCTUnwrap(familiar.messages.first(where: { $0.handoffResult?.delegationID == delegation.id }))
+        XCTAssertEqual(cardMsg.threadID, originPrompt.id)
+        let famTags = ThreadTags.tags(in: familiar.messages, range: familiar.messages.indices, sessionID: ChatSession.familiarID)
+        XCTAssertEqual(famTags[cardMsg.id]?["id"] as? String, originPrompt.id.uuidString,
+                       "Familiar thread tags must link the agent card + summary response to the original prompt")
+        XCTAssertEqual(ThreadTags.replyCounts(in: familiar.messages, sessionID: ChatSession.familiarID)[originPrompt.id], 3)
+
         // Firewall check: a coding project tab delegation can NEVER deliver into Familiar.
         let projectDelegation = CantripHomeDelegation(
             tabID: projectTab.id, tabTitle: "Secret Repo Tab", summary: "Refactor",
@@ -318,21 +339,27 @@ extension SpecialistAgentsXCTests {
             accent: "#FF9F43"
         ))
 
-        let manager = makeIsolatedManager()
+        let homeBackend = ControllableBackend()
+        let manager = makeIsolatedManager(homeBackend: homeBackend)
         let homelabBackend = ControllableBackend()
         let homelabSession = makeAgentSession(for: homelab, backend: homelabBackend, in: manager)
         CantripHomeDelegations.shared.attach(manager: manager)
 
         let home = manager.homeSession
         let familiar = manager.familiarSession
-        home.messages = [
-            ChatMessage(role: .user, text: "Check BrianNas container status and disk headroom."),
-            ChatMessage(role: .assistant, text: "Delegating to Homelab & Home Ops."),
-        ]
+        var originPrompt = ChatMessage(role: .user, text: "Check HomeNAS container status and disk headroom.")
+        originPrompt.threadID = originPrompt.id
+        var delegatingMsg = ChatMessage(role: .assistant, text: "Delegating to Homelab & Home Ops.")
+        delegatingMsg.threadID = originPrompt.id
+        var unrelatedPrompt = ChatMessage(role: .user, text: "What is the weather in Portland?")
+        unrelatedPrompt.threadID = unrelatedPrompt.id
+        var unrelatedReply = ChatMessage(role: .assistant, text: "58°F and clear.")
+        unrelatedReply.threadID = unrelatedPrompt.id
+        home.messages = [originPrompt, delegatingMsg, unrelatedPrompt, unrelatedReply]
         let block = CantripHomeBlock(
             kind: .delegate,
             payload: """
-            {"agentID":"\(homelab.id.uuidString)","summary":"BrianNas health check","goal":"Check container health and free disk space on BrianNas (.34)."}
+            {"agentID":"\(homelab.id.uuidString)","summary":"HomeNAS health check","goal":"Check container health and free disk space on HomeNAS."}
             """
         )
         let saved = home.saveCantripHomeDelegations([block], messageIndex: 1, lintBlocking: false)
@@ -342,7 +369,7 @@ extension SpecialistAgentsXCTests {
         try await waitUntil { homelabBackend.sink != nil && homelabSession.isStreaming }
         homelabBackend.complete(with: """
         Summary:
-        - All 14 Portainer containers on BrianNas (.34) are healthy.
+        - All 14 Portainer containers on HomeNAS are healthy.
         - ZFS pool has 4.2 TB free (68% used); no action needed today.
         """)
         try await waitUntil { !homelabSession.isStreaming }
@@ -355,6 +382,21 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(homeCards[0].state, .completed)
         XCTAssertTrue(homeCards[0].detail.contains("14 Portainer containers"))
         XCTAssertTrue(homeCards[0].detail.contains("4.2 TB free"))
+
+        // Home automatically posts a connected Summary reply linked back to originPrompt even after intervening chat.
+        try await waitUntil { homeBackend.sink != nil && home.isStreaming }
+        let req = try XCTUnwrap(homeBackend.lastRequest)
+        XCTAssertTrue(req.prompt.contains("Check HomeNAS container status"))
+        homeBackend.complete(with: "All 14 containers on HomeNAS are healthy and ZFS has 4.2 TB free (68% used) — no action needed.")
+        try await waitUntil { !home.isStreaming }
+
+        let summaryMsg = try XCTUnwrap(home.messages.last(where: { $0.consolidatedFromMessageID == delegatingMsg.id }))
+        XCTAssertEqual(summaryMsg.author, "Summary · Homelab & Home Ops")
+        XCTAssertEqual(summaryMsg.threadID, originPrompt.id)
+        let turns = home.completedConversationTurns()
+        XCTAssertEqual(turns.count, 3, "Summary for an earlier thread must not overwrite an unrelated intervening turn")
+        XCTAssertTrue(turns.last?.user.contains("Check HomeNAS container status") == true)
+        XCTAssertTrue(turns.last?.assistant.contains("4.2 TB free") == true)
     }
 
     // MARK: - 13. Failure Report-Back
@@ -621,14 +663,19 @@ extension SpecialistAgentsXCTests {
             accent: "#4C9DFF"
         ))
 
-        let manager = makeIsolatedManager()
+        let familiarBackend = ControllableBackend()
+        let manager = makeIsolatedManager(familiarBackend: familiarBackend)
         let backend = ControllableBackend()
         let agentSession = makeAgentSession(for: travel, backend: backend, in: manager)
         CantripHomeDelegations.shared.attach(manager: manager)
 
-        var notifyCount = 0
+        var rawCardNotifyCount = 0
+        var runFinishedCount = 0
         CantripHomeDelegations.shared.onAgentReportBack = { _, _, _, _ in
-            notifyCount += 1
+            rawCardNotifyCount += 1
+        }
+        manager.familiarSession.onRunFinished = {
+            runFinishedCount += 1
         }
 
         // Loop prevention: a Specialist Agent emitting `cantrip-delegate` is refused with 403.
@@ -651,10 +698,11 @@ extension SpecialistAgentsXCTests {
         // Reset agent session for clean delegation test.
         agentSession.messages = []
         let familiar = manager.familiarSession
-        familiar.messages = [
-            ChatMessage(role: .user, text: "Check weekend flight deals"),
-            ChatMessage(role: .assistant, text: "Asking Travel & Festival Planner."),
-        ]
+        var promptMsg = ChatMessage(role: .user, text: "Check weekend flight deals")
+        promptMsg.threadID = promptMsg.id
+        var delegatingMsg = ChatMessage(role: .assistant, text: "Asking Travel & Festival Planner.")
+        delegatingMsg.threadID = promptMsg.id
+        familiar.messages = [promptMsg, delegatingMsg]
         _ = familiar.saveCantripHomeDelegations(
             [CantripHomeBlock(
                 kind: .delegate,
@@ -667,24 +715,36 @@ extension SpecialistAgentsXCTests {
         backend.complete(with: "Summary:\n- Best deal: SFO → SAN $118 RT nonstop on Alaska.")
         try await waitUntil { !agentSession.isStreaming }
 
-        // Multiple refreshes + postMissedResults produce strictly ONE card and ONE notification.
+        // Multiple refreshes + postMissedResults produce strictly ONE card and ONE connected summary turn.
         CantripHomeDelegations.shared.refresh()
+        try await waitUntil { familiarBackend.sink != nil && familiar.isStreaming }
         CantripHomeDelegations.shared.refresh()
         CantripHomeDelegations.shared.postMissedResults()
+        XCTAssertEqual(familiarBackend.sendCount, 1, "Summary turn must start strictly once")
+        XCTAssertEqual(rawCardNotifyCount, 0, "Raw card alert must be suppressed while connected summary runs")
 
+        familiarBackend.complete(with: "Book Alaska nonstop SFO → SAN at $118 RT — best weekend deal found.")
+        try await waitUntil { !familiar.isStreaming }
+
+        CantripHomeDelegations.shared.refresh()
+        CantripHomeDelegations.shared.postMissedResults()
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).count, 1)
-        XCTAssertEqual(notifyCount, 1)
-        // Posted message is role `.handoff`, never triggers another LLM turn on Familiar.
-        XCTAssertEqual(familiar.messages.last?.role, .handoff)
+        XCTAssertEqual(familiarBackend.sendCount, 1, "Completed summary must never re-trigger")
+        XCTAssertEqual(runFinishedCount, 1, "Connected summary emits strictly one completion notification")
+        XCTAssertEqual(familiar.messages.last?.role, .assistant)
+        XCTAssertEqual(familiar.messages.last?.author, "Summary · Travel & Festival Planner")
+        XCTAssertEqual(familiar.messages.last?.threadID, promptMsg.id)
         XCTAssertFalse(familiar.isStreaming)
 
         // Simulate restart survival: persist/decode transcript and re-run postMissedResults (even if card was trimmed).
         let encoded = try JSONEncoder().encode(familiar.messages)
         var restored = try JSONDecoder().decode([ChatMessage].self, from: encoded)
         XCTAssertNotNil(restored[1].delegations[0].reportBackPostedAt)
+        XCTAssertNotNil(restored[1].agentConsolidationCompletedAt)
         familiar.messages = restored
         CantripHomeDelegations.shared.postMissedResults()
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).count, 1)
+        XCTAssertEqual(familiarBackend.sendCount, 1)
 
         // Even if the posted card was later removed from the transcript, reportBackPostedAt prevents re-posting.
         restored.removeAll { $0.role == .handoff }
@@ -694,7 +754,7 @@ extension SpecialistAgentsXCTests {
                       "reportBackPostedAt must prevent re-posting after transcript trimming/restart")
 
         // Conversely, a finished Familiar delegation that crashed BEFORE posting (reportBackPostedAt == nil)
-        // is recovered exactly once on restart.
+        // is recovered exactly once on restart (and kicks off its connected summary once).
         var unposted = CantripHomeDelegation(
             tabID: travel.id, tabTitle: travel.name, summary: "Recovered trip summary",
             prompt: "Find flights", createdAt: Date().addingTimeInterval(-120),
@@ -703,9 +763,12 @@ extension SpecialistAgentsXCTests {
             isAgent: true, agentIcon: travel.icon, agentAccent: travel.accent,
             originSessionID: ChatSession.familiarID, reportBackPostedAt: nil
         )
+        var recoveredPrompt = ChatMessage(role: .user, text: "Check SEA")
+        recoveredPrompt.threadID = recoveredPrompt.id
         var assistantMsg = ChatMessage(role: .assistant, text: "Checking flights.")
+        assistantMsg.threadID = recoveredPrompt.id
         assistantMsg.delegations = [unposted]
-        familiar.messages = [ChatMessage(role: .user, text: "Check SEA"), assistantMsg]
+        familiar.messages = [recoveredPrompt, assistantMsg]
 
         CantripHomeDelegations.shared.postMissedResults()
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).count, 1)
@@ -713,9 +776,15 @@ extension SpecialistAgentsXCTests {
         unposted = familiar.messages[1].delegations[0]
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).first?.delegationID, unposted.id)
 
+        try await waitUntil { familiarBackend.sink != nil && familiar.isStreaming }
+        familiarBackend.complete(with: "Recovered summary: SFO → SEA $139 RT nonstop.")
+        try await waitUntil { !familiar.isStreaming }
+
         // Running postMissedResults a second time stays idempotent.
+        let countBefore = familiarBackend.sendCount
         CantripHomeDelegations.shared.postMissedResults()
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).count, 1)
+        XCTAssertEqual(familiarBackend.sendCount, countBefore)
     }
 
     // MARK: - 17. Single-Notification Routing (Familiar vs Home, Zero Double Push)
@@ -778,7 +847,9 @@ extension SpecialistAgentsXCTests {
             fingerprint: fp
         )
 
-        let manager = makeIsolatedManager()
+        let homeBackend = ControllableBackend()
+        let familiarBackend = ControllableBackend()
+        let manager = makeIsolatedManager(homeBackend: homeBackend, familiarBackend: familiarBackend)
         let backend = ControllableBackend()
         let agentSession = makeAgentSession(for: travel, backend: backend, in: manager)
         CantripHomeDelegations.shared.attach(manager: manager)
@@ -790,8 +861,24 @@ extension SpecialistAgentsXCTests {
                 await notifications.enqueue(alert.completion, topics: [alert.topic], seen: false)
             }
         }
+        // Mirror HostServices: when the originating chat finishes its connected Summary response,
+        // emit ONE completion alert to that originating app's topic.
+        let notifyFinished: (ChatSession) -> Void = { session in
+            let topic = session.isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
+            let completion = RemoteCompletion(
+                id: UUID(),
+                sessionID: session.id,
+                title: session.notificationTitle,
+                summary: RemoteCompletion.preview(session.messages.last(where: { $0.role == .assistant })?.text ?? ""),
+                completedAt: Date(),
+                topic: topic
+            )
+            Task { await notifications.enqueue(completion, topics: [topic], seen: false) }
+        }
+        manager.familiarSession.onRunFinished = { notifyFinished(manager.familiarSession) }
+        manager.homeSession.onRunFinished = { notifyFinished(manager.homeSession) }
 
-        // 1. Familiar-origin delegation pushes ONCE to Familiar only (sessionID = familiarID).
+        // 1. Familiar-origin delegation pushes ONCE (after connected summary finishes) to Familiar only.
         manager.familiarSession.messages = [
             ChatMessage(role: .user, text: "Check flights"),
             ChatMessage(role: .assistant, text: "Delegating."),
@@ -810,6 +897,9 @@ extension SpecialistAgentsXCTests {
         CantripHomeDelegations.shared.refresh()
         XCTAssertTrue(SpecialistAgentReportBack.ownsLatestRun(of: agentSession, in: manager),
                       "HostServices must suppress raw agentSession completion push for delegated run")
+        try await waitUntil { familiarBackend.sink != nil && manager.familiarSession.isStreaming }
+        familiarBackend.complete(with: "Delta nonstop SFO → AUS is $245 RT.")
+        try await waitUntil { !manager.familiarSession.isStreaming }
 
         try await Task.sleep(nanoseconds: 250_000_000)
         let famDeliveries = delivered.withLock { items -> [(topic: String, sessionID: String)] in
@@ -820,7 +910,7 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(famDeliveries.first?.topic, RemotePushTopic.familiar)
         XCTAssertEqual(famDeliveries.first?.sessionID, ChatSession.familiarID.uuidString)
 
-        // 2. Cantrip Home-origin delegation pushes ONCE to Cantrip Agent only (sessionID = cantripHomeID).
+        // 2. Cantrip Home-origin delegation pushes ONCE (after connected summary finishes) to Cantrip Agent only.
         manager.homeSession.messages = [
             ChatMessage(role: .user, text: "Check flights for offsite"),
             ChatMessage(role: .assistant, text: "Delegating."),
@@ -838,6 +928,9 @@ extension SpecialistAgentsXCTests {
         try await waitUntil { !agentSession.isStreaming }
         CantripHomeDelegations.shared.refresh()
         XCTAssertTrue(SpecialistAgentReportBack.ownsLatestRun(of: agentSession, in: manager))
+        try await waitUntil { homeBackend.sink != nil && manager.homeSession.isStreaming }
+        homeBackend.complete(with: "Alaska nonstop SFO → SEA is $159 RT.")
+        try await waitUntil { !manager.homeSession.isStreaming }
 
         try await Task.sleep(nanoseconds: 250_000_000)
         let homeDeliveries = delivered.withLock { items -> [(topic: String, sessionID: String)] in
@@ -847,6 +940,34 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(homeDeliveries.count, 1)
         XCTAssertEqual(homeDeliveries.first?.topic, RemotePushTopic.cantripAgent)
         XCTAssertEqual(homeDeliveries.first?.sessionID, ChatSession.cantripHomeID.uuidString)
+
+        // 3. Single-agent failure (zero completions, no summary runs) still fires ONE failure alert immediately.
+        manager.homeSession.messages = [
+            ChatMessage(role: .user, text: "Check failed route"),
+            ChatMessage(role: .assistant, text: "Delegating."),
+        ]
+        _ = manager.homeSession.saveCantripHomeDelegations(
+            [CantripHomeBlock(
+                kind: .delegate,
+                payload: #"{"agentID":"\#(travel.id.uuidString)","summary":"Failing check","goal":"Try offline route."}"#
+            )],
+            messageIndex: 1,
+            lintBlocking: false
+        )
+        try await waitUntil { backend.sink != nil && agentSession.isStreaming }
+        backend.fail(with: "Upstream fare API returned 503")
+        try await waitUntil { !agentSession.isStreaming }
+        CantripHomeDelegations.shared.refresh()
+        XCTAssertFalse(manager.homeSession.isStreaming, "Zero-completion failure batch must skip summary turn")
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+        let failDeliveries = delivered.withLock { items -> [(topic: String, sessionID: String)] in
+            defer { items.removeAll() }
+            return items
+        }
+        XCTAssertEqual(failDeliveries.count, 1)
+        XCTAssertEqual(failDeliveries.first?.topic, RemotePushTopic.cantripAgent)
+        XCTAssertEqual(failDeliveries.first?.sessionID, ChatSession.cantripHomeID.uuidString)
     }
 
     // MARK: - 18. Consolidation: Partial Failure, Hard Loop Prevention, Busy Queue & All-Failed Skip

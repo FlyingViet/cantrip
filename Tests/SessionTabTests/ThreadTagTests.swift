@@ -40,6 +40,8 @@ extension SessionTabTests {
         precondition(found[card.id]?["id"] as? String == tags.id.uuidString, "a handoff card is tagged with its thread")
         precondition(ThreadTags.tags(in: messages, range: 6..<7, sessionID: home).keys.first == late.id,
                      "a page computes tags from the message above it, even outside the page")
+        precondition(ThreadTags.tags(in: messages, range: messages.indices, sessionID: ChatSession.familiarID).keys == Set([late.id, card.id]),
+                     "Familiar also shows thread tags so delayed agent summaries connect to their originating prompt")
         precondition(ThreadTags.tags(in: messages, range: messages.indices, sessionID: UUID()).isEmpty,
                      "other tabs record links without tags")
         precondition(ThreadTags.withoutQuestionTitle("Copilot needs your answer\n\nShip it?") == "Ship it?"

@@ -541,6 +541,9 @@ struct CantripThreadView: View {
         if let tab = message.tabTitle, !tab.isEmpty {
             return message.role == "error" ? "\(tab) · Error" : tab
         }
+        if message.role == "assistant", let author = message.author, !author.isEmpty {
+            return author
+        }
         return switch message.role {
         case "handoff": "Handoff"
         case "error": "Error"

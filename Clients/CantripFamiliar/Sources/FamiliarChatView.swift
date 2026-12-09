@@ -212,6 +212,7 @@ struct FamiliarChatView: View {
             CantripInputRequestsView(model: remote, session: session)
                 .preferredColorScheme(.dark)
         }
+        .modifier(CantripThreadPresenter(remote: remote))
         .onAppear {
             consumePendingPrompt()
             if isChatVisible {
@@ -411,6 +412,7 @@ struct FamiliarChatView: View {
             } else {
                 let canReply = remote.selectedSession?.supportsMessageReplies == true
                 let reportedHandoffs = CantripHandoffCards.reportedIDs(in: messages)
+                let threadLines = CantripThreadLine.lines(in: messages)
                 ForEach(messages) { message in
                     FamiliarMessageRow(
                         message: CantripHandoffCards.visible(message, reported: reportedHandoffs),
@@ -431,7 +433,8 @@ struct FamiliarChatView: View {
                         onJumpToMessage: { messageID in
                             jumpToMessageID = messageID
                             jumpToMessageNonce += 1
-                        }
+                        },
+                        threadLine: threadLines[message.id]
                     )
                     .id(message.id)
                 }
@@ -675,6 +678,7 @@ private struct FamiliarMessageRow: View {
     var onSelectAgent: ((String) -> Void)? = nil
     var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
     var onJumpToMessage: ((String) -> Void)? = nil
+    var threadLine: CantripThreadLine? = nil
 
     private var isUser: Bool { message.role == "user" }
 
@@ -718,15 +722,32 @@ private struct FamiliarMessageRow: View {
     }
 
     var body: some View {
+        row.modifier(CantripThreadRail(line: threadLine))
+    }
+
+    @ViewBuilder private var row: some View {
         if message.isFreshStart {
             CantripFreshStartDivider(text: message.text)
         } else if let result = message.handoffResult, message.isHandoffResult {
-            CantripAgentResultCard(result: result) { agentID in
-                guard !agentID.isEmpty else { return }
-                if let onSelectAgent {
-                    onSelectAgent(agentID)
-                } else {
-                    Task { await remote.selectAgent(id: agentID) }
+            VStack(alignment: .leading, spacing: 8) {
+                if message.thread != nil {
+                    CantripThreadHeader(
+                        tag: message.thread,
+                        messageID: message.id,
+                        sessionID: sessionID,
+                        remote: remote,
+                        continues: threadLine == .start
+                    )
+                } else if threadLine == .end {
+                    CantripThreadLaneRow()
+                }
+                CantripAgentResultCard(result: result) { agentID in
+                    guard !agentID.isEmpty else { return }
+                    if let onSelectAgent {
+                        onSelectAgent(agentID)
+                    } else {
+                        Task { await remote.selectAgent(id: agentID) }
+                    }
                 }
             }
         } else if isUser {
@@ -760,6 +781,10 @@ private struct FamiliarMessageRow: View {
             .background(Color(red: 0.24, green: 0.34, blue: 0.62), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             .frame(maxWidth: 720, alignment: .trailing)
 
+            if let sessionID {
+                TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+            }
+
             if let privacy = message.privacy, privacy.isVisible {
                 CantripPrivacyBadgeView(badge: privacy)
                     .padding(.leading, 40)
@@ -777,8 +802,19 @@ private struct FamiliarMessageRow: View {
         let apps = message.apps ?? []
 
         return VStack(alignment: .leading, spacing: 10) {
+            if message.thread != nil {
+                CantripThreadHeader(
+                    tag: message.thread,
+                    messageID: message.id,
+                    sessionID: sessionID,
+                    remote: remote,
+                    continues: threadLine == .start
+                )
+            } else if threadLine == .end {
+                CantripThreadLaneRow()
+            }
             if let author = message.author, !author.isEmpty {
-                if author.hasPrefix("Consolidated") {
+                if author.hasPrefix("Consolidated") || author.hasPrefix("Summary · ") {
                     Label(author, systemImage: "sparkles")
                         .font(.caption2.weight(.semibold))
                         .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))

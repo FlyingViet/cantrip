@@ -13,8 +13,11 @@ enum ThreadTags {
     static let textLimit = 4000
     static let promptLimit = 4000
 
-    /// Only Home shows tags; other tabs record the links without any visual change.
-    static func showsTags(sessionID: UUID) -> Bool { sessionID == ChatSession.cantripHomeID }
+    /// Home and Familiar show thread tags so delayed agent handoffs and connected summary replies
+    /// stay visually linked to the prompt that started them; other tabs record links without tags.
+    static func showsTags(sessionID: UUID) -> Bool {
+        sessionID == ChatSession.cantripHomeID || sessionID == ChatSession.familiarID
+    }
 
     /// Whether a message counts as "the message just above": an empty reply bubble isn't drawn.
     static func isShown(_ message: ChatMessage) -> Bool {

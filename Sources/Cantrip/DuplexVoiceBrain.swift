@@ -475,8 +475,10 @@ enum DuplexVoiceConversationContext {
         let startIndex = (messages.lastIndex { $0.role == .freshStart }).map { $0 + 1 } ?? 0
         guard startIndex < messages.count else { return [] }
 
-        var turns: [DuplexVoiceTurn] = []
+        var turns: [(threadID: UUID?, turn: DuplexVoiceTurn)] = []
+        var promptByThread: [UUID: String] = [:]
         var pendingUser: String?
+        var pendingThreadID: UUID?
         var previous: ChatMessage?
 
         for message in messages[startIndex...] {
@@ -491,6 +493,10 @@ enum DuplexVoiceConversationContext {
                     pendingUser = pending + "\n" + cleaned
                 } else {
                     pendingUser = cleaned
+                    pendingThreadID = message.threadID ?? message.id
+                }
+                if let tid = pendingThreadID, let text = pendingUser {
+                    promptByThread[tid] = text
                 }
             case .assistant:
                 let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -499,14 +505,19 @@ enum DuplexVoiceConversationContext {
                     || SpecialistAgentReportBack.isConsolidatedAuthor(message.author)
                 if isConsolidated, pendingUser == nil {
                     if message.consolidatedLocalOnly == true { continue }
-                    if let last = turns.popLast() {
-                        turns.append(
-                            DuplexVoiceTurn(
-                                user: last.user,
-                                assistant: clip(VoiceSpeech.spokenText(cleaned, limit: 360), to: 360),
-                                source: .chat
-                            )
-                        )
+                    let spoken = clip(VoiceSpeech.spokenText(cleaned, limit: 360), to: 360)
+                    if let last = turns.last,
+                       message.threadID == nil || last.threadID == nil || last.threadID == message.threadID {
+                        turns.removeLast()
+                        turns.append((
+                            threadID: last.threadID ?? message.threadID,
+                            turn: DuplexVoiceTurn(user: last.turn.user, assistant: spoken, source: .chat)
+                        ))
+                    } else if let tid = message.threadID, let origin = promptByThread[tid] {
+                        turns.append((
+                            threadID: tid,
+                            turn: DuplexVoiceTurn(user: clip(origin, to: 220), assistant: spoken, source: .chat)
+                        ))
                     }
                     continue
                 }
@@ -514,21 +525,24 @@ enum DuplexVoiceConversationContext {
                 if let author = message.author,
                    !author.hasPrefix("Verdict"),
                    !SpecialistAgentReportBack.isConsolidatedAuthor(author) { continue }
-                turns.append(
-                    DuplexVoiceTurn(
+                turns.append((
+                    threadID: pendingThreadID ?? message.threadID,
+                    turn: DuplexVoiceTurn(
                         user: clip(user, to: 220),
                         assistant: clip(VoiceSpeech.spokenText(cleaned, limit: 360), to: 360),
                         source: .chat
                     )
-                )
+                ))
                 pendingUser = nil
+                pendingThreadID = nil
             case .error, .freshStart:
                 pendingUser = nil
+                pendingThreadID = nil
             case .handoff:
                 continue
             }
         }
-        return Array(turns.suffix(limit))
+        return Array(turns.map(\.turn).suffix(limit))
     }
 
     /// Combines target chat turns and prior voice turns (deduplicating identical user+assistant pairs)

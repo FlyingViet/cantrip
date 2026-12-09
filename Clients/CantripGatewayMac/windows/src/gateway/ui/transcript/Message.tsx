@@ -770,7 +770,7 @@ export function MessageRow(props: {
       {rest(
         <>
           {message.author ? (
-            <div class={`author${message.author.startsWith("Consolidated") ? " consolidated" : ""}`}>
+            <div class={`author${message.author.startsWith("Consolidated") || message.author.startsWith("Summary · ") ? " consolidated" : ""}`}>
               {message.author}
             </div>
           ) : null}

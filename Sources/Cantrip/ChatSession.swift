@@ -1777,9 +1777,13 @@ final class ChatSession: ObservableObject {
             } else {
                 // Fail closed: never send a localOnly Specialist Agent's output to a cloud backend.
                 markAgentConsolidationSettled(sourceMessageID: request.sourceMessageID)
+                let actionWord = request.agentNames.count == 1 ? "summarize" : "consolidate"
+                let nounPhrase = request.agentNames.count == 1
+                    ? "the Specialist Agent is set to Local Only"
+                    : "one of the Specialist Agents is set to Local Only"
                 var notice = ChatMessage(
                     role: .assistant,
-                    text: "Could not consolidate automatically because one of the Specialist Agents is set to Local Only and no local model server is configured on the Mac. Review the individual agent summaries above.",
+                    text: "Could not \(actionWord) automatically because \(nounPhrase) and no local model server is configured on the Mac. Open the agent card above to read the output.",
                     author: request.authorLabel
                 )
                 notice.threadID = request.threadID
@@ -1787,6 +1791,7 @@ final class ChatSession: ObservableObject {
                 notice.consolidatedLocalOnly = true
                 messages.append(notice)
                 persistTranscript()
+                onRunFinished?()
                 Log.write("agent-consolidation: blocked cloud consolidation for localOnly agent batch in \(title)")
                 return
             }
@@ -1814,8 +1819,12 @@ final class ChatSession: ObservableObject {
         }
 
         canResume = false
+        let isSingleAgent = request.agentNames.count == 1
+        let runLabel = isSingleAgent
+            ? "Summarize \(request.agentNames[0])"
+            : "Consolidate \(request.agentNames.joined(separator: ", "))"
         beginRun(
-            prompt: "Consolidate \(request.agentNames.joined(separator: ", "))",
+            prompt: runLabel,
             mode: .single,
             backends: [settings.backendLabel(backendKind)],
             backend: backendKind,
@@ -1832,7 +1841,7 @@ final class ChatSession: ObservableObject {
         activeConsolidationSourceMessageID = request.sourceMessageID
         activeConsolidationRequiresLocalOnly = request.requiresLocalOnly
 
-        // Append only the consolidated assistant message (no fake visible user bubble).
+        // Append only the summary/consolidated assistant message (no fake visible user bubble).
         var reply = ChatMessage(role: .assistant, text: "", author: request.authorLabel)
         reply.threadID = request.threadID
         reply.consolidatedFromMessageID = request.sourceMessageID
@@ -1840,7 +1849,9 @@ final class ChatSession: ObservableObject {
         appendRunMessage(reply)
 
         isStreaming = true
-        statusText = "Consolidating \(request.agentNames.count) agents…"
+        statusText = isSingleAgent
+            ? "Summarizing \(request.agentNames[0])…"
+            : "Consolidating \(request.agentNames.count) agents…"
         Log.write("agent-consolidation: starting synthesis of \(request.agentNames.joined(separator: " + ")) in \(title) via \(backendKind.rawValue)")
 
         // Preserve warm homeProtocol on protocol carriers so the CLI process & prompt cache stay hot.

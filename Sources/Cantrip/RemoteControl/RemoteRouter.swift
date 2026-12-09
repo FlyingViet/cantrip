@@ -987,6 +987,13 @@ extension RemoteControlServer {
                         message.role == .assistant ? home?.text(of: message) ?? message.text : message.text
                     },
                     tabConversation: { [manager] handoff in
+                        // Enforce Familiar's personal/coding firewall inside thread previews too.
+                        if session.isFamiliar {
+                            guard handoff.isAgent == true,
+                                  SpecialistAgentStore.shared.agent(id: handoff.tabID)?.canAccessCodingProjects != true else {
+                                return nil
+                            }
+                        }
                         // The tab's side of a handoff: an open or archived tab other tabs may read.
                         guard let tab = try? TabInsight.resolve(handoff.tabID.uuidString, in: manager) else { return nil }
                         return .init(tabID: tab.id, tabTitle: tab.title,
