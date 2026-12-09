@@ -311,12 +311,21 @@ final class TabAskChild {
         var model: String { selection?.model.isEmpty == false ? selection!.model : "default model" }
     }
 
-    /// A question's child stops (and is deleted) after this long. The `tabAskTimeLimit` default
-    /// (seconds) overrides it, to check a timeout on a running Mac.
-    static var timeLimit: TimeInterval = 300
+    /// Hard total ceiling before a question's child stops and is deleted (15 minutes by default).
+    /// The `tabAskTimeLimit` default (seconds) overrides it, to check a timeout on a running Mac.
+    static var timeLimit: TimeInterval = 900
+    /// Inactivity (stall) watchdog: stops a silent/wedged copy after this long without any tool,
+    /// thinking, text, status, or heartbeat event (5 minutes by default). Re-armed on every
+    /// progress event up to `timeLimit`. Overridable via `tabAskInactivityLimit`.
+    static var inactivityLimit: TimeInterval = 300
     private static var effectiveTimeLimit: TimeInterval {
         let override = UserDefaults.standard.double(forKey: "tabAskTimeLimit")
         return override > 0 ? override : timeLimit
+    }
+    private static var effectiveInactivityLimit: TimeInterval {
+        let override = UserDefaults.standard.double(forKey: "tabAskInactivityLimit")
+        let configured = override > 0 ? override : inactivityLimit
+        return min(configured, effectiveTimeLimit)
     }
     /// Tests stand in for the real backends here.
     static var makeBackend: ((Spec) -> Backend)?
@@ -335,7 +344,10 @@ final class TabAskChild {
     var onCleaned: ((Footprint) -> Void)?
     private var backend: Backend?
     private var text = ""
-    private var timer: Task<Void, Never>?
+    private var totalTimer: Task<Void, Never>?
+    private var inactivityTimer: Task<Void, Never>?
+    private var activeInactivityLimit: TimeInterval = 0
+    private var hasReportedStatus = false
     private var finished = false
 
     init(spec: Spec) {
@@ -358,11 +370,26 @@ final class TabAskChild {
                 MainActor.assumeIsolated { self?.handle(event) }
             }
         }
-        let limit = Self.effectiveTimeLimit
-        timer = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(limit * 1_000_000_000))
+        let totalLimit = Self.effectiveTimeLimit
+        let idleLimit = Self.effectiveInactivityLimit
+        activeInactivityLimit = idleLimit < totalLimit ? idleLimit : 0
+        totalTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(totalLimit * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            self?.finish(.failure(.init("It didn't answer within \(Self.minutes(limit)), so its temporary copy was stopped and deleted.")))
+            self?.finish(.failure(.init("It didn't answer within \(Self.minutes(totalLimit)), so its temporary copy was stopped and deleted.")))
+        }
+        armInactivityTimer()
+    }
+
+    private func armInactivityTimer() {
+        inactivityTimer?.cancel()
+        inactivityTimer = nil
+        let idleLimit = activeInactivityLimit
+        guard idleLimit > 0, !finished else { return }
+        inactivityTimer = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(idleLimit * 1_000_000_000)) // check:allow-timer: bounded inactivity watchdog for temporary tab-ask copy
+            guard !Task.isCancelled else { return }
+            self?.finish(.failure(.init("It went quiet for \(Self.minutes(idleLimit)) without answering, so its temporary copy was stopped and deleted.")))
         }
     }
 
@@ -391,9 +418,29 @@ final class TabAskChild {
         guard !finished else { return }
         switch event {
         case .textDelta(let delta):
+            armInactivityTimer()
             text += delta
-        case .activity(let activity) where activity.state == .running:
-            onStatus?(activity.title)
+        case .thinkingDelta:
+            armInactivityTimer()
+            if !hasReportedStatus {
+                hasReportedStatus = true
+                onStatus?("Thinking…")
+            }
+        case .status(let status):
+            armInactivityTimer()
+            let trimmed = status.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                hasReportedStatus = true
+                onStatus?(trimmed)
+            }
+        case .heartbeat:
+            armInactivityTimer()
+        case .activity(let activity):
+            armInactivityTimer()
+            if activity.state == .running {
+                hasReportedStatus = true
+                onStatus?(activity.title)
+            }
         case .inputRequired(let request):
             // Nobody answers for a question's child: no approvals, no questions to the user.
             request.cancel()
@@ -410,8 +457,10 @@ final class TabAskChild {
     private func finish(_ result: Result<String, TabInsight.Failure>) {
         guard !finished else { return }
         finished = true
-        timer?.cancel()
-        timer = nil
+        totalTimer?.cancel()
+        totalTimer = nil
+        inactivityTimer?.cancel()
+        inactivityTimer = nil
         Self.running.remove(spec.id)
         // Claude Code, Codex and Antigravity keep their session ID in defaults; read it before reset.
         if spec.kind != .copilot, spec.kind != .copilotRemote,

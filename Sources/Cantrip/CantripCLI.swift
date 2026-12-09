@@ -154,7 +154,7 @@ enum CantripCLI {
                                   works, and is deleted after (the tab's history doesn't change); prints the reply
           --steer                 From a parent to its running child: a message in its run, delivered like Auto
                                   (may join its current step), instead of a temporary copy
-          --wait SECONDS          How long to wait for the reply (default 300; 0 returns at once)
+          --wait SECONDS          How long to wait for the reply (default 900; 0 returns at once)
       cantrip tab reply ASK_ID [--wait SECONDS]
                                   The reply to an earlier question
       cantrip handoffs [--days N] [--json] [--notes]
@@ -179,7 +179,7 @@ enum CantripCLI {
         case ask(id: String, question: String, steer: Bool, wait: Int)
         case reply(askID: String, wait: Int)
 
-        static let defaultWait = 300
+        static let defaultWait = 900
 
         static func parse(_ arguments: [String]) throws -> TabCommand {
             var words: [String] = []
@@ -509,7 +509,7 @@ enum CantripCLI {
             print("""
             No answer yet from \(tab). \(why)
             Don't ask again: the answer is posted in your tab when it lands and comes with your next message.
-            To keep waiting: \(TabInsight.command) tab reply \(askID) --wait 300
+            To keep waiting: \(TabInsight.command) tab reply \(askID) --wait \(TabCommand.defaultWait)
             """)
             return 0
         }

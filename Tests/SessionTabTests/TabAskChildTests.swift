@@ -173,6 +173,7 @@ extension SessionTabTests {
     }
 
     /// A copy that doesn't answer in time is stopped and deleted, and the question fails.
+    /// Active progress resets the inactivity watchdog up to the hard total ceiling.
     @MainActor
     static func testTabAskTimeout() async throws {
         let settings = AppSettings.shared
@@ -180,16 +181,28 @@ extension SessionTabTests {
         settings.backend = .copilot
         settings.memoryEnabled = false
         defer { (settings.backend, settings.memoryEnabled) = saved }
+        let savedLimits = (TabAskChild.timeLimit, TabAskChild.inactivityLimit)
+        TabAskChild.cleanupDelays = (0, 0)
+        defer {
+            TabAskChild.makeBackend = nil
+            TabAskChild.cleanupDelays = (1.5, 3)
+            TabAskChild.timeLimit = savedLimits.0
+            TabAskChild.inactivityLimit = savedLimits.1
+        }
+        precondition(savedLimits.0 == 900 && savedLimits.1 == 300, "default 15m ceiling / 5m inactivity watchdog")
+        precondition(CantripCLI.TabCommand.defaultWait == 900, "CLI default wait matches 15m ceiling")
+
         let manager = SessionManager()
-        let quiet = InsightFixtureBackend()
         let tab = ChatSession(copilotBackend: InsightFixtureBackend())
         try tab.updateTab(name: "Slow tab")
         manager.sessions.append(tab)
         defer { tab.cancel() }
+
+        // 1. Hard ceiling timeout (when timeLimit <= inactivityLimit).
+        let quiet = InsightFixtureBackend()
         TabAskChild.makeBackend = { _ in quiet }
-        TabAskChild.cleanupDelays = (0, 0)
         TabAskChild.timeLimit = 0.3
-        defer { TabAskChild.makeBackend = nil; TabAskChild.cleanupDelays = (1.5, 3); TabAskChild.timeLimit = 300 }
+        TabAskChild.inactivityLimit = 300
         let ask = try manager.tabAsks.ask(tab.id.uuidString, question: "Are you done?", from: nil, steer: false)
         try await waitForJournalTest { quiet.prompts.count == 1 }
         try await waitForJournalTest { manager.tabAsks.lookup(ask.id, markDelivered: false)?.status == "failed" }
@@ -198,6 +211,61 @@ extension SessionTabTests {
                      failed.tracking.error ?? "nil")
         try await waitForJournalTest { manager.tabAsks.asks[ask.id]?.child == nil && manager.tabAsks.children.isEmpty }
         precondition(TabAskChild.running.isEmpty && tab.messages.isEmpty, "nothing of it is left, in the tab or running")
+
+        // 2. Active tool/thinking/heartbeat progress resets the inactivity watchdog and lets the copy finish.
+        let active = InsightFixtureBackend()
+        TabAskChild.makeBackend = { _ in active }
+        TabAskChild.timeLimit = 3.0
+        TabAskChild.inactivityLimit = 0.25
+        let activeAsk = try manager.tabAsks.ask(tab.id.uuidString, question: "Deep audit?", from: nil, steer: false)
+        try await waitForJournalTest { active.prompts.count == 1 }
+        for step in 1...4 {
+            try await Task.sleep(nanoseconds: 110_000_000)
+            active.sink?(.activity(ToolActivity(id: "s\(step)", title: "Reading file \(step)", toolName: "view", state: .running,
+                                                input: nil, output: nil, fileChanges: [], terminalCommand: nil)))
+            active.sink?(.thinkingDelta("checking…"))
+            active.sink?(.heartbeat)
+        }
+        active.finish("Audit complete: all clear.")
+        try await waitForJournalTest { manager.tabAsks.lookup(activeAsk.id, markDelivered: false)?.status == "answered" }
+        precondition(manager.tabAsks.asks[activeAsk.id]?.reply == "Audit complete: all clear.",
+                     "active progress must keep the temporary copy alive past inactivityLimit")
+        try await waitForJournalTest { manager.tabAsks.asks[activeAsk.id]?.child == nil && manager.tabAsks.children.isEmpty }
+
+        // 3. True stall (no progress events) stops early at inactivityLimit instead of hanging until timeLimit.
+        let stalled = InsightFixtureBackend()
+        TabAskChild.makeBackend = { _ in stalled }
+        TabAskChild.timeLimit = 5.0
+        TabAskChild.inactivityLimit = 0.25
+        let stallAsk = try manager.tabAsks.ask(tab.id.uuidString, question: "Stalled?", from: nil, steer: false)
+        try await waitForJournalTest { stalled.prompts.count == 1 }
+        try await waitForJournalTest { manager.tabAsks.lookup(stallAsk.id, markDelivered: false)?.status == "failed" }
+        let stalledResult = try requireTabAsk(manager.tabAsks.asks[stallAsk.id])
+        precondition(stalledResult.tracking.error?.contains("went quiet for") == true && stalled.cancels >= 1,
+                     stalledResult.tracking.error ?? "nil")
+        try await waitForJournalTest { manager.tabAsks.asks[stallAsk.id]?.child == nil && manager.tabAsks.children.isEmpty }
+
+        // 4. Hard total ceiling still stops runaway loops even while heartbeats keep arriving.
+        let runaway = InsightFixtureBackend()
+        TabAskChild.makeBackend = { _ in runaway }
+        TabAskChild.timeLimit = 0.45
+        TabAskChild.inactivityLimit = 0.3
+        let runawayAsk = try manager.tabAsks.ask(tab.id.uuidString, question: "Runaway?", from: nil, steer: false)
+        try await waitForJournalTest { runaway.prompts.count == 1 }
+        let pinger = Task { @MainActor in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                runaway.sink?(.heartbeat)
+            }
+        }
+        defer { pinger.cancel() }
+        try await waitForJournalTest { manager.tabAsks.lookup(runawayAsk.id, markDelivered: false)?.status == "failed" }
+        pinger.cancel()
+        let runawayResult = try requireTabAsk(manager.tabAsks.asks[runawayAsk.id])
+        precondition(runawayResult.tracking.error?.contains("didn't answer within") == true && runaway.cancels >= 1,
+                     runawayResult.tracking.error ?? "nil")
+        try await waitForJournalTest { manager.tabAsks.asks[runawayAsk.id]?.child == nil && manager.tabAsks.children.isEmpty }
+        print("Tab ask timeout: inactivity watchdog resets on progress, stops stalls early, and honors hard total ceiling")
         // A late answer from the stopped copy changes nothing.
         quiet.finish("Yes.")
         precondition(manager.tabAsks.asks[ask.id]?.status == "failed")

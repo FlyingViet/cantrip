@@ -485,11 +485,13 @@ their PATH.
   commits, pushes, builds, the web, MCP tools, handoffs and messages to other
   tabs are refused, and nothing waits for your approval. When the answer needs
   a change, it says so and suggests a handoff. The command prints the reply
-  (it waits up to 5 minutes; `--wait SECONDS`, `0` to return at once) and the
+  (it waits up to 15 minutes; `--wait SECONDS`, `0` to return at once) and the
   asker gets a card: *Asked Docs*, then *Answer from Docs* with the reply. If
   the command stopped waiting, the reply comes with the asker's next message
-  instead (`cantrip tab reply <askID>` checks it). The copy stops after 5
-  minutes, and once it answers, fails or stops, its backend session is deleted
+  instead (`cantrip tab reply <askID>` checks it). The copy has a 5-minute
+  inactivity watchdog (re-armed on every tool step, thinking delta, text delta,
+  status or heartbeat) and a 15-minute total ceiling; once it answers, fails or
+  stops, its backend session is deleted
   (Copilot's session folder and index rows, Claude Code's, Codex's and
   Antigravity's session files, and its defaults); if Cantrip quits first, it's
   deleted at the next launch. Each answer adds one line to
