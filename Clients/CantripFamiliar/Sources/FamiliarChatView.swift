@@ -777,6 +777,18 @@ private struct FamiliarMessageRow: View {
         let apps = message.apps ?? []
 
         return VStack(alignment: .leading, spacing: 10) {
+            if let author = message.author, !author.isEmpty {
+                if author.hasPrefix("Consolidated") {
+                    Label(author, systemImage: "sparkles")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                } else {
+                    Text(author)
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
             if !cantripReasoning.isEmpty {
                 CantripReasoningSteps(steps: cantripReasoning, streaming: isLive, load: reasoningLoader)
             }

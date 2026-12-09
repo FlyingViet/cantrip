@@ -32,6 +32,15 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var promptUsage: PromptUsage?
     /// Cantrip Home work handed to project tabs from this reply.
     var delegations: [CantripHomeDelegation] = []
+    /// Set once a multi-agent delegation batch on this message has finished consolidating (or
+    /// been marked settled without consolidation), preventing duplicate synthesis across restarts.
+    var agentConsolidationCompletedAt: Date?
+    /// Set on a synthesized assistant message pointing back to the delegating assistant message
+    /// whose Specialist Agent results it consolidated into one suggestion.
+    var consolidatedFromMessageID: UUID?
+    /// True when the consolidated reply incorporated any `localOnly` Specialist Agent (never
+    /// replayed into cloud `previousTurns` or sent in raw notification previews).
+    var consolidatedLocalOnly: Bool?
     /// Cantrip Home only: a handed-off tab's result card (role `handoff`).
     var handoffResult: CantripHomeHandoffResult?
     /// A child tab's card in its parent (role `handoff`; `ChildTabs.swift`).
@@ -71,6 +80,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     // Activities and thinking are runtime-only; transcripts skip them.
     private enum CodingKeys: String, CodingKey {
         case id, role, text, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
+        case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
         case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, watchSurface, builds, privacy, muse, museRequest
         case toolMarks, toolCalls
     }
@@ -194,6 +204,15 @@ extension ChatMessage {
         delegations = (try? container.decodeIfPresent(
             [CantripHomeDelegation].self, forKey: .delegations
         )) ?? []
+        agentConsolidationCompletedAt = try? container.decodeIfPresent(
+            Date.self, forKey: .agentConsolidationCompletedAt
+        )
+        consolidatedFromMessageID = try? container.decodeIfPresent(
+            UUID.self, forKey: .consolidatedFromMessageID
+        )
+        consolidatedLocalOnly = try? container.decodeIfPresent(
+            Bool.self, forKey: .consolidatedLocalOnly
+        )
         handoffResult = try? container.decodeIfPresent(
             CantripHomeHandoffResult.self, forKey: .handoffResult
         )
@@ -245,6 +264,9 @@ extension ChatMessage {
         if !apps.isEmpty { try container.encode(apps, forKey: .apps) }
         try container.encodeIfPresent(promptUsage, forKey: .promptUsage)
         if !delegations.isEmpty { try container.encode(delegations, forKey: .delegations) }
+        try container.encodeIfPresent(agentConsolidationCompletedAt, forKey: .agentConsolidationCompletedAt)
+        try container.encodeIfPresent(consolidatedFromMessageID, forKey: .consolidatedFromMessageID)
+        try container.encodeIfPresent(consolidatedLocalOnly, forKey: .consolidatedLocalOnly)
         try container.encodeIfPresent(handoffResult, forKey: .handoffResult)
         try container.encodeIfPresent(childResult, forKey: .childResult)
         try container.encodeIfPresent(threadID, forKey: .threadID)

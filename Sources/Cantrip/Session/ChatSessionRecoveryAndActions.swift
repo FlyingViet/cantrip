@@ -32,6 +32,15 @@ extension ChatSession {
             finishStream()
             return
         }
+        if isConsolidatingAgentReports {
+            // Individual agent cards are already visible; fail the synthesis cleanly without
+            // pausing the user's queue or retrying in a loop.
+            Log.write("agent-consolidation: failed: \(errorText.prefix(160))")
+            appendRunMessage(ChatMessage(role: .error, text: "Could not consolidate agent summaries: \(errorText)"))
+            completeRun(status: "failed", summary: errorText)
+            finishStream()
+            return
+        }
         let resumable = currentRunPrompt != nil && lastRunHadProgress
         let fallback = usageLimitFallback(after: errorText)
         recordInterruption(errorText)
@@ -141,7 +150,8 @@ extension ChatSession {
     /// count, since it could wait indefinitely and a restart keeps it. A queue waiting because run
     /// history can't be saved does: its items aren't in the journal yet (it goes once that recovers).
     var holdsRestart: Bool {
-        isStreaming || shell.isRunning || (!queued.isEmpty && queueHoldReason == nil)
+        isStreaming || shell.isRunning || !pendingAgentConsolidations.isEmpty
+            || (!queued.isEmpty && queueHoldReason == nil)
     }
 
     /// Whether the interrupted run got anywhere (tool steps or partial
@@ -683,12 +693,13 @@ extension ChatSession {
         councilAnswers = []
         councilFinished = []
         councilSynthesizing = false
-        if !isLocalPrivate { processOverlayBlock() }
+        let isLocalOnlyConsolidation = activeConsolidationRequiresLocalOnly
+        if !isLocalPrivate, !isLocalOnlyConsolidation { processOverlayBlock() }
         // A shadow run's reply stays here: no card lookups (places, weather, links) leave the Mac.
         let isShadow = cantripHomeShadow != nil
         let runCards = isCantripHomeBackground && !isShadow ? beginRunCards() : nil
         let reply = processCantripHomeBlocks()
-        let hasPendingRichCard = !isLocalPrivate && !isShadow ? processRichCards() : false
+        let hasPendingRichCard = !isLocalPrivate && !isShadow && !isLocalOnlyConsolidation ? processRichCards() : false
         if let completion = pendingTurnCompletion {
             var visibleSummary = messages.last(where: { $0.role == .assistant })?.text
                 ?? completion.summary
@@ -710,11 +721,18 @@ extension ChatSession {
                 onTurnCompleted?(completion.runID, completion.status, visibleSummary)
             }
         }
+        let finishedConsolidationSourceID = activeConsolidationSourceMessageID
+        let finishedConsolidationLocalOnly = activeConsolidationRequiresLocalOnly
+        if let sourceID = finishedConsolidationSourceID {
+            markAgentConsolidationSettled(sourceMessageID: sourceID)
+            activeConsolidationSourceMessageID = nil
+            activeConsolidationRequiresLocalOnly = false
+        }
         isStreaming = false
         isWaitingOnBackgroundWatchers = false
         statusText = nil
         // Session layer: log the completed exchange for future grep.
-        if settings.memoryEnabled, !isPrivate, !isLocalPrivate, !isShadow,
+        if settings.memoryEnabled, !isPrivate, !isLocalPrivate, !isShadow, !finishedConsolidationLocalOnly,
            let userIdx = messages.lastIndex(where: { $0.role == .user }),
            let assistantIdx = messages.lastIndex(where: { $0.role == .assistant }),
            assistantIdx > userIdx, !messages[assistantIdx].text.isEmpty {
@@ -747,8 +765,15 @@ extension ChatSession {
             messages.remove(at: idx)
         }
         persistTranscript()
-        // Auto-run the next queued message (through the council when on).
-        if dequeue, !queued.isEmpty {
+        // Auto-run pending multi-agent consolidations, then the next queued message.
+        if dequeue, !pendingAgentConsolidations.isEmpty, pendingInputs.isEmpty, !autoResumePending,
+           journalError == nil {
+            let generation = streamGeneration
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.streamGeneration == generation, !self.isStreaming else { return }
+                self.drainPendingAgentConsolidations()
+            }
+        } else if dequeue, !queued.isEmpty {
             let generation = streamGeneration
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.streamGeneration == generation else { return }
@@ -999,7 +1024,10 @@ extension ChatSession {
         if !(isStreaming && activeBackend.interruptTurn()) {
             activeBackend.cancel()
         }
-        if !keepQueue { clearQueue() } // only explicit Stop aborts the whole queue
+        if !keepQueue {
+            clearQueue()
+            pendingAgentConsolidations.removeAll()
+        } // only explicit Stop aborts the whole queue
         finalizeRunningActivities(as: .cancelled)
         cancelRun(reason: "cancelled by user")
         // Stop/redirect takes effect immediately. Its remote acknowledgement
@@ -1051,6 +1079,9 @@ extension ChatSession {
         councilAnswers = []
         councilFinished = []
         councilSynthesizing = false
+        pendingAgentConsolidations.removeAll()
+        activeConsolidationSourceMessageID = nil
+        activeConsolidationRequiresLocalOnly = false
         resetBackendConversations()
         for backend in councilInstances.values { backend.reset() }
         councilInstances = [:]
@@ -1167,6 +1198,9 @@ extension ChatSession {
         councilAnswers = []
         councilFinished = []
         councilSynthesizing = false
+        pendingAgentConsolidations.removeAll()
+        activeConsolidationSourceMessageID = nil
+        activeConsolidationRequiresLocalOnly = false
         // Drops each backend's native session (Copilot's runtime and resume target, Claude/Codex
         // session IDs), so nothing is resumed with the old context.
         resetBackendConversations()

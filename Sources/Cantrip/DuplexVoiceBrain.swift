@@ -493,10 +493,27 @@ enum DuplexVoiceConversationContext {
                     pendingUser = cleaned
                 }
             case .assistant:
-                guard let user = pendingUser else { continue }
                 let cleaned = message.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !cleaned.isEmpty else { continue }
-                if let author = message.author, !author.hasPrefix("Verdict") { continue }
+                let isConsolidated = message.consolidatedFromMessageID != nil
+                    || SpecialistAgentReportBack.isConsolidatedAuthor(message.author)
+                if isConsolidated, pendingUser == nil {
+                    if message.consolidatedLocalOnly == true { continue }
+                    if let last = turns.popLast() {
+                        turns.append(
+                            DuplexVoiceTurn(
+                                user: last.user,
+                                assistant: clip(VoiceSpeech.spokenText(cleaned, limit: 360), to: 360),
+                                source: .chat
+                            )
+                        )
+                    }
+                    continue
+                }
+                guard let user = pendingUser else { continue }
+                if let author = message.author,
+                   !author.hasPrefix("Verdict"),
+                   !SpecialistAgentReportBack.isConsolidatedAuthor(author) { continue }
                 turns.append(
                     DuplexVoiceTurn(
                         user: clip(user, to: 220),

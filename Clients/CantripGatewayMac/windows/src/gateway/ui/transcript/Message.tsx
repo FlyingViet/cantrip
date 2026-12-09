@@ -685,7 +685,11 @@ export function MessageRow(props: {
       {head(deletable || triggerReply ? <span class="lane-line">{lane}<MessageMenuButton session={session} messageID={message.id} align="start" onReply={triggerReply} canDelete={deletable} /></span> : lane)}
       {rest(
         <>
-          {message.author ? <div class="author">{message.author}</div> : null}
+          {message.author ? (
+            <div class={`author${message.author.startsWith("Consolidated") ? " consolidated" : ""}`}>
+              {message.author}
+            </div>
+          ) : null}
           {steps.length ? <ReasoningSteps steps={steps} streaming={props.streaming}
             load={message.reasoningBytes ? () => remote.reasoningSteps(session.id, message.id, props.streaming) : undefined} /> : null}
           {apps.length ? <MCPAppStack sessionID={session.id} apps={apps} /> : null}

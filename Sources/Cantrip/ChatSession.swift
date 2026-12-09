@@ -246,6 +246,20 @@ final class ChatSession: ObservableObject {
     var cantripHomeCorrection: (messageID: UUID, prefix: String)?
     /// Each run gets one correction turn.
     var cantripHomeCorrectionSpent = false
+    /// Active multi-agent consolidation run's originating delegating assistant message ID.
+    var activeConsolidationSourceMessageID: UUID?
+    /// True when the active consolidation includes any `localOnly` Specialist Agent.
+    var activeConsolidationRequiresLocalOnly = false
+    /// Multi-agent consolidation requests waiting for the current turn to settle.
+    var pendingAgentConsolidations: [SpecialistAgentReportBack.ConsolidationRequest] = []
+    /// True while this main conversation is running a Specialist Agent consolidation turn.
+    var isConsolidatingAgentReports: Bool { activeConsolidationSourceMessageID != nil }
+    /// Source message IDs currently active or queued for consolidation on this session.
+    var inFlightConsolidationSourceIDs: Set<UUID> {
+        var ids = Set(pendingAgentConsolidations.map(\.sourceMessageID))
+        if let active = activeConsolidationSourceMessageID { ids.insert(active) }
+        return ids
+    }
     /// Whether this Home session's backend lets Cantrip check each action before it runs.
     /// A Copilot Remote server may approve tools Cantrip never sees.
     var cantripHomeChecksActions: Bool {
@@ -1470,7 +1484,9 @@ final class ChatSession: ObservableObject {
         runningBackendKind = backendKind
         currentRunFallback = target
         let isFirstOfConversation = messages.isEmpty && automatedRun == nil
-        let previousTurns = automatedRun == nil ? completedConversationTurns() : []
+        let previousTurns = automatedRun == nil
+            ? completedConversationTurns(includeLocalOnly: isLocalPrivate || backendKind == .localModel)
+            : []
         if automaticTitle == "New chat" { automaticTitle = String(TabMentions.plain(prompt).prefix(34)) }
         // A combined turn shows each queued message as the user wrote it, in one run.
         var shownEntries: [(text: String, replyTo: MessageReplyReference?)] = [
@@ -1684,6 +1700,167 @@ final class ChatSession: ObservableObject {
                 self.handle(event)
             }
         }
+    }
+
+    // MARK: - Multi-Agent Consolidation
+
+    /// Marks the originating delegating message as settled so consolidation never re-triggers.
+    func markAgentConsolidationSettled(sourceMessageID: UUID, at now: Date = Date()) {
+        if let index = messages.firstIndex(where: { $0.id == sourceMessageID }),
+           messages[index].agentConsolidationCompletedAt == nil {
+            messages[index].agentConsolidationCompletedAt = now
+        }
+    }
+
+    /// Schedules a main-conversation consolidation turn once all Specialist Agents delegated from
+    /// one turn have settled. Runs immediately when idle, or waits cleanly behind the active turn.
+    func enqueueAgentConsolidation(_ request: SpecialistAgentReportBack.ConsolidationRequest) {
+        guard isAttendedHomeOrFamiliar, !isSpecialistAgent else { return }
+        guard !inFlightConsolidationSourceIDs.contains(request.sourceMessageID),
+              !messages.contains(where: { $0.consolidatedFromMessageID == request.sourceMessageID }),
+              let source = messages.first(where: { $0.id == request.sourceMessageID }),
+              source.agentConsolidationCompletedAt == nil else { return }
+        if !isStreaming, pendingInputs.isEmpty, !autoResumePending, journalError == nil {
+            startAgentConsolidation(request)
+        } else {
+            pendingAgentConsolidations.append(request)
+            Log.write("agent-consolidation: queued synthesis for \(request.agentNames.count) agents behind active turn in \(title)")
+        }
+    }
+
+    func drainPendingAgentConsolidations() {
+        guard !isStreaming, pendingInputs.isEmpty, !autoResumePending, journalError == nil,
+              !pendingAgentConsolidations.isEmpty else { return }
+        while !pendingAgentConsolidations.isEmpty {
+            let next = pendingAgentConsolidations.removeFirst()
+            guard let source = messages.first(where: { $0.id == next.sourceMessageID }),
+                  source.agentConsolidationCompletedAt == nil,
+                  !messages.contains(where: { $0.consolidatedFromMessageID == next.sourceMessageID }) else {
+                continue
+            }
+            startAgentConsolidation(next)
+            return
+        }
+    }
+
+    /// Runs ONE loop-proof synthesis turn directly in the originating main conversation (Familiar
+    /// Main Feed or Cantrip Home) without adding a fake user bubble to the visible transcript.
+    func startAgentConsolidation(_ request: SpecialistAgentReportBack.ConsolidationRequest) {
+        guard !isStreaming, isAttendedHomeOrFamiliar, !isSpecialistAgent else { return }
+        guard let source = messages.first(where: { $0.id == request.sourceMessageID }),
+              source.agentConsolidationCompletedAt == nil,
+              !messages.contains(where: { $0.consolidatedFromMessageID == request.sourceMessageID }) else {
+            return
+        }
+
+        // Enforce localOnly privacy if any participating Specialist Agent is local-only.
+        var backendKind = isLocalPrivate ? .localModel : effectiveBackendKind
+        var targetFallback: FallbackEntry?
+        var forcedLocalBackend: Backend?
+        privacyRoutedBackend = nil
+
+        if request.requiresLocalOnly {
+            if let local = try? privacyLocalBackend(for: .homeChat) {
+                forcedLocalBackend = local
+                backendKind = .localModel
+            } else if isLocalPrivate {
+                forcedLocalBackend = privateLocalModel
+                backendKind = .localModel
+            } else if effectiveBackendKind == .localModel,
+                      PrivacyHostCheck.problem(with: settings.localBaseURL) == nil,
+                      !settings.localBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                forcedLocalBackend = backend(for: .localModel)
+                backendKind = .localModel
+            } else if let localOverride = backendOverrides[.localModel] {
+                forcedLocalBackend = localOverride
+                backendKind = .localModel
+            } else {
+                // Fail closed: never send a localOnly Specialist Agent's output to a cloud backend.
+                markAgentConsolidationSettled(sourceMessageID: request.sourceMessageID)
+                var notice = ChatMessage(
+                    role: .assistant,
+                    text: "Could not consolidate automatically because one of the Specialist Agents is set to Local Only and no local model server is configured on the Mac. Review the individual agent summaries above.",
+                    author: request.authorLabel
+                )
+                notice.threadID = request.threadID
+                notice.consolidatedFromMessageID = request.sourceMessageID
+                notice.consolidatedLocalOnly = true
+                messages.append(notice)
+                persistTranscript()
+                Log.write("agent-consolidation: blocked cloud consolidation for localOnly agent batch in \(title)")
+                return
+            }
+            privacyRoutedBackend = forcedLocalBackend
+        }
+
+        if forcedLocalBackend == nil, !isLocalPrivate {
+            let ownModel = ownModel(for: backendKind)
+            if BackendLimitTracker.shared.limitedUntil(backendKind, model: ownModel) != nil,
+               let fallback = BackendFallback.next(after: backendKind, model: ownModel, chain: fallbackChain,
+                                                   homeRun: false, model: chainModel),
+               let fallbackKind = fallback.kind {
+                if fallbackKind == .antigravity, backendKind != .antigravity, backupRun(fallback).tier == nil {
+                    antigravity.fallbackSourceModel = sourceModelName(for: backendKind)
+                }
+                targetFallback = fallback
+                backendKind = fallbackKind
+            }
+        }
+
+        let backup = (isLocalPrivate || forcedLocalBackend != nil) ? nil : targetFallback.map(backupRun)
+        if backup != fallbackModel || backup?.tier != nil || runTier != nil {
+            fallbackModel = backup
+            applyModelSelection()
+        }
+
+        canResume = false
+        beginRun(
+            prompt: "Consolidate \(request.agentNames.joined(separator: ", "))",
+            mode: .single,
+            backends: [settings.backendLabel(backendKind)],
+            backend: backendKind,
+            includesAmbientContext: false
+        )
+        currentRunPrompt = nil
+        currentRunIncludesAmbientContext = false
+        autoResumeSpent = true
+        cantripHomeCorrectionSpent = true
+        cantripHomeCorrection = nil
+        cantripHomeHeldFailures = []
+        runningBackendKind = backendKind
+        currentRunFallback = targetFallback
+        activeConsolidationSourceMessageID = request.sourceMessageID
+        activeConsolidationRequiresLocalOnly = request.requiresLocalOnly
+
+        // Append only the consolidated assistant message (no fake visible user bubble).
+        var reply = ChatMessage(role: .assistant, text: "", author: request.authorLabel)
+        reply.threadID = request.threadID
+        reply.consolidatedFromMessageID = request.sourceMessageID
+        reply.consolidatedLocalOnly = request.requiresLocalOnly ? true : nil
+        appendRunMessage(reply)
+
+        isStreaming = true
+        statusText = "Consolidating \(request.agentNames.count) agents…"
+        Log.write("agent-consolidation: starting synthesis of \(request.agentNames.joined(separator: " + ")) in \(title) via \(backendKind.rawValue)")
+
+        // Preserve warm homeProtocol on protocol carriers so the CLI process & prompt cache stay hot.
+        let activeBackendInstance: Backend = forcedLocalBackend ?? backend(for: backendKind)
+        if forcedLocalBackend == nil,
+           let homeCarrier = activeBackendInstance as? CantripHomeProtocolCarrier,
+           homeCarrier.homeProtocol == nil {
+            homeCarrier.homeProtocol = cantripHomeChatProtocol
+        }
+
+        UsageTracker.shared.recordQuery(backend: backendKind, tier: runningTier(on: backendKind))
+        armWatchdog()
+        streamGeneration += 1
+        let generation = streamGeneration
+        let backendRequest = BackendRequest(
+            prompt: request.prompt,
+            userMessage: request.originPrompt.isEmpty ? "Consolidate Specialist Agent reports" : request.originPrompt,
+            previousTurns: completedConversationTurns(includeLocalOnly: request.requiresLocalOnly || isLocalPrivate)
+        )
+        dispatchRun(backendRequest, backend: activeBackendInstance, generation: generation)
     }
 
 }

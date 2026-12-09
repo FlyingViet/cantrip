@@ -381,6 +381,7 @@ final class CantripHomeDelegations {
     nonisolated static let resultLimit = 600
 
     private weak var manager: SessionManager?
+    var attachedManager: SessionManager? { manager }
     private var observers: [UUID: AnyCancellable] = [:]
     private var sessionsObserver: AnyCancellable?
     private var agentSessionsObserver: AnyCancellable?
@@ -697,6 +698,8 @@ final class CantripHomeDelegations {
         }
         if homeStatusChanged { home.persistTranscript() }
         if familiarStatusChanged { familiar.persistTranscript() }
+        triggerReadyConsolidations(in: home, manager: manager, now: now)
+        triggerReadyConsolidations(in: familiar, manager: manager, now: now)
         HandoffReport.sync(manager: manager, runs: store.backgroundRuns, childStore: childStore, now: now)
     }
 
@@ -733,37 +736,6 @@ final class CantripHomeDelegations {
         }
         Log.write("home: posted handoff result \(result.state.rawValue) for \(delegation.id)")
         return true
-    }
-
-    /// Handoffs that finished while Cantrip was being updated get their card once.
-    func postMissedResults(now: Date = Date(), within window: TimeInterval = 6 * 3600) {
-        if let home = manager?.homeSession {
-            _ = SpecialistAgentReportBack.postMissedResults(in: home, now: now, within: window)
-        }
-        if let familiar = manager?.familiarSession {
-            _ = SpecialistAgentReportBack.postMissedResults(in: familiar, now: now, within: window)
-        }
-    }
-
-    /// Delivers a Specialist Agent handoff that already settled during `dispatch` (for example a
-    /// synchronous backend reply or immediate error) so its summary is never missed.
-    func deliverImmediateTerminal(
-        messageIndex: Int, delegationIndex: Int, in host: ChatSession, now: Date = Date()
-    ) {
-        guard host.messages.indices.contains(messageIndex),
-              host.messages[messageIndex].delegations.indices.contains(delegationIndex) else { return }
-        var delegation = host.messages[messageIndex].delegations[delegationIndex]
-        guard delegation.isAgent == true, !delegation.isActive else { return }
-        if SpecialistAgentReportBack.deliver(
-            delegation: &delegation,
-            in: host,
-            agentSession: manager?.agentSessions[delegation.tabID],
-            notify: true,
-            now: now,
-            onNotify: onAgentReportBack
-        ) {
-            host.persistTranscript()
-        }
     }
 
     /// Every handoff Home, Familiar, or a background run made, oldest first.
@@ -1541,7 +1513,10 @@ final class CantripHomeDelegations {
           deploys owned by the matching Project Tab (`tabID`) — never replace Project Tab ownership
           for code changes.
         - Reply with one short sentence naming the Specialist Agent(s) taking it, then end with the
-          `cantrip-delegate` block(s) (at most 3 total per reply). For a quick read-only specialist
+          `cantrip-delegate` block(s) (at most 3 total per reply). When 2 or more Specialist Agents
+          are delegated together, Cantrip posts each agent's summary card as it finishes and then
+          automatically asks Cantrip Home to consolidate all of their reports into one viable
+          suggestion once all settle. For a quick read-only specialist
           check before answering in Home, consult via `\(TabInsight.command) tab ask <agentID> "question"`
           (read-only, hop depth 1).
         Stay in Home and answer directly, without this block, when neither a listed Project Tab
@@ -2036,6 +2011,7 @@ extension ChatSession {
                 || trigger.lowercased().contains("[incident:")))
         var notices: [String] = []
         var failures: [CantripHomeBlockFailure] = []
+        var immediateTerminalIndices: [Int] = []
         var handed = 0
         for block in blocks {
             do {
@@ -2138,9 +2114,7 @@ extension ChatSession {
                     let delegationIndex = messages[index].delegations.count
                     messages[index].delegations.append(delegation)
                     if delegation.isAgent == true, !delegation.isActive {
-                        CantripHomeDelegations.shared.deliverImmediateTerminal(
-                            messageIndex: index, delegationIndex: delegationIndex, in: self
-                        )
+                        immediateTerminalIndices.append(delegationIndex)
                     }
                 }
                 if proposal.childTab == true, delegation.isAgent != true {
@@ -2159,6 +2133,11 @@ extension ChatSession {
                     notices.append(notice)
                 }
             }
+        }
+        if !immediateTerminalIndices.isEmpty {
+            CantripHomeDelegations.shared.deliverImmediateTerminal(
+                messageIndex: index, delegationIndices: immediateTerminalIndices, in: self
+            )
         }
         return (notices, failures)
     }

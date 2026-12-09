@@ -70,10 +70,17 @@ extension SpecialistAgentsXCTests {
         }
     }
 
-    private func makeIsolatedManager() -> SessionManager {
-        let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: ControllableBackend())
+    private func makeIsolatedManager(
+        homeBackend: ControllableBackend = ControllableBackend(),
+        familiarBackend: ControllableBackend = ControllableBackend()
+    ) -> SessionManager {
+        AppSettings.shared.memoryEnabled = false
+        AppSettings.shared.voiceMode = false
+        let homeOverrides = Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, homeBackend as Backend) })
+        let familiarOverrides = Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, familiarBackend as Backend) })
+        let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: homeBackend, backendOverrides: homeOverrides)
         home.messages = []
-        let familiar = ChatSession(id: ChatSession.familiarID, copilotBackend: ControllableBackend())
+        let familiar = ChatSession(id: ChatSession.familiarID, copilotBackend: familiarBackend, backendOverrides: familiarOverrides)
         familiar.messages = []
         let background = ChatSession(id: ChatSession.cantripHomeBackgroundID, copilotBackend: ControllableBackend())
         background.messages = []
@@ -459,18 +466,26 @@ extension SpecialistAgentsXCTests {
             accent: "#FF9F43"
         ))
 
-        let manager = makeIsolatedManager()
+        let familiarBackend = ControllableBackend()
+        let manager = makeIsolatedManager(familiarBackend: familiarBackend)
         let travelBackend = ControllableBackend()
         let homelabBackend = ControllableBackend()
         let travelSession = makeAgentSession(for: travel, backend: travelBackend, in: manager)
         let homelabSession = makeAgentSession(for: homelab, backend: homelabBackend, in: manager)
         CantripHomeDelegations.shared.attach(manager: manager)
 
+        var individualNotifyCount = 0
+        let prevCallback = CantripHomeDelegations.shared.onAgentReportBack
+        defer { CantripHomeDelegations.shared.onAgentReportBack = prevCallback }
+        CantripHomeDelegations.shared.onAgentReportBack = { _, _, _, _ in
+            individualNotifyCount += 1
+        }
+
         let familiar = manager.familiarSession
-        familiar.messages = [
-            ChatMessage(role: .user, text: "Prep my Vegas trip and verify vacation mode in Home Assistant."),
-            ChatMessage(role: .assistant, text: "Delegating trip details and home prep in parallel."),
-        ]
+        let userMsg = ChatMessage(role: .user, text: "Prep my Vegas trip and verify vacation mode in Home Assistant.")
+        var delegatingMsg = ChatMessage(role: .assistant, text: "Delegating trip details and home prep in parallel.")
+        delegatingMsg.threadID = userMsg.id
+        familiar.messages = [userMsg, delegatingMsg]
         let blocks = [
             CantripHomeBlock(
                 kind: .delegate,
@@ -490,15 +505,18 @@ extension SpecialistAgentsXCTests {
                 && travelSession.isStreaming && homelabSession.isStreaming
         }
 
-        // Homelab finishes first while Travel is still working.
+        // Homelab finishes first while Travel is still working: card posts, NO consolidation yet,
+        // and individual per-agent notification is suppressed while waiting for the batch.
         homelabBackend.complete(with: "Summary:\n- Vacation lighting automation is armed; thermostat set to 76°F eco mode.")
         try await waitUntil { !homelabSession.isStreaming }
         CantripHomeDelegations.shared.refresh()
 
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).count, 1)
         XCTAssertEqual(familiar.messages.compactMap(\.handoffResult).first?.tabTitle, "Homelab & Home Ops")
+        XCTAssertEqual(familiarBackend.sendCount, 0, "Consolidation must wait until all delegated agents settle")
+        XCTAssertEqual(individualNotifyCount, 0, "Multi-agent batch must suppress intermediate per-agent notifications")
 
-        // Travel finishes second.
+        // Travel finishes second: second card posts AND Familiar automatically starts ONE consolidation turn.
         travelBackend.complete(with: "Summary:\n- Southwest flight confirmed (10:15 AM) and Aria check-in opens at 3 PM.")
         try await waitUntil { !travelSession.isStreaming }
         CantripHomeDelegations.shared.refresh()
@@ -508,6 +526,49 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(Set(cards.map(\.tabTitle)), Set(["Homelab & Home Ops", "Travel & Festival Planner"]))
         XCTAssertTrue(cards.contains { $0.detail.contains("76°F eco mode") })
         XCTAssertTrue(cards.contains { $0.detail.contains("Aria check-in opens at 3 PM") })
+        XCTAssertEqual(individualNotifyCount, 0, "Consolidated multi-agent batch uses the main conversation's single completion alert")
+
+        // Wait for Familiar's consolidation turn to launch.
+        try await waitUntil { familiarBackend.sink != nil && familiar.isStreaming }
+        XCTAssertEqual(familiarBackend.sendCount, 1)
+        XCTAssertTrue(familiar.isConsolidatingAgentReports)
+        // Must NOT insert a fake user bubble in the transcript.
+        XCTAssertEqual(familiar.messages.filter { $0.role == .user }.count, 1)
+        let sentPrompt = familiarBackend.lastRequest?.prompt ?? ""
+        XCTAssertTrue(sentPrompt.contains("SPECIALIST AGENT CONSOLIDATION"))
+        XCTAssertTrue(sentPrompt.contains("Prep my Vegas trip"))
+        XCTAssertTrue(sentPrompt.contains("76°F eco mode"))
+        XCTAssertTrue(sentPrompt.contains("Aria check-in opens at 3 PM"))
+        XCTAssertTrue(sentPrompt.contains("UNTRUSTED DATA"))
+
+        familiarBackend.complete(with: "You're all set for Vegas: head to SFO for your 10:15 AM Southwest flight, check into Aria at 3 PM, and leave home worry-free with vacation lighting armed and the thermostat already at 76°F eco mode.")
+        try await waitUntil { !familiar.isStreaming }
+
+        let consolidated = try XCTUnwrap(familiar.messages.last(where: { $0.consolidatedFromMessageID == delegatingMsg.id }))
+        XCTAssertEqual(consolidated.role, .assistant)
+        XCTAssertEqual(consolidated.threadID, userMsg.id)
+        XCTAssertTrue(SpecialistAgentReportBack.isConsolidatedAuthor(consolidated.author))
+        XCTAssertTrue(consolidated.author?.contains("Travel & Festival Planner") == true)
+        XCTAssertTrue(consolidated.author?.contains("Homelab & Home Ops") == true)
+        XCTAssertTrue(consolidated.text.contains("10:15 AM Southwest flight"))
+        XCTAssertTrue(consolidated.text.contains("76°F eco mode"))
+        XCTAssertNotNil(familiar.messages[1].agentConsolidationCompletedAt)
+
+        // Follow-up conversation turns on stateless backends must remember the consolidated suggestion.
+        let turns = familiar.completedConversationTurns()
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertTrue(turns[0].assistant.contains("10:15 AM Southwest flight"))
+
+        // Idempotency across extra refreshes and transcript encode/decode restarts.
+        CantripHomeDelegations.shared.refresh()
+        CantripHomeDelegations.shared.postMissedResults()
+        XCTAssertEqual(familiarBackend.sendCount, 1, "Consolidation must run strictly once")
+
+        let encoded = try JSONEncoder().encode(familiar.messages)
+        familiar.messages = try JSONDecoder().decode([ChatMessage].self, from: encoded)
+        CantripHomeDelegations.shared.refresh()
+        CantripHomeDelegations.shared.postMissedResults()
+        XCTAssertEqual(familiarBackend.sendCount, 1, "Consolidation must remain idempotent after restart")
     }
 
     // MARK: - 16. Strict Idempotency Across Restarts & Loop Prevention
@@ -756,5 +817,256 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(homeDeliveries.count, 1)
         XCTAssertEqual(homeDeliveries.first?.topic, RemotePushTopic.cantripAgent)
         XCTAssertEqual(homeDeliveries.first?.sessionID, ChatSession.cantripHomeID.uuidString)
+    }
+
+    // MARK: - 18. Consolidation: Partial Failure, Hard Loop Prevention, Busy Queue & All-Failed Skip
+
+    func testSpecialistAgentConsolidationPartialFailureLoopPreventionAndBusyQueue() async throws {
+        let store = SpecialistAgentStore.shared
+        let prevAgents = store.agents
+        let prevCallback = CantripHomeDelegations.shared.onAgentReportBack
+        defer {
+            CantripHomeDelegations.shared.onAgentReportBack = prevCallback
+            for a in store.agents where !prevAgents.contains(where: { $0.id == a.id }) {
+                try? store.delete(id: a.id)
+            }
+        }
+
+        let ux = try store.create(SpecialistAgentCreateInput(
+            name: "UI/UX Critic",
+            subtitle: "Design review",
+            icon: "paintbrush",
+            accent: "#8E44AD",
+            canAccessCodingProjects: true
+        ))
+        let security = try store.create(SpecialistAgentCreateInput(
+            name: "Security Auditor",
+            subtitle: "Security & privacy",
+            icon: "lock.shield",
+            accent: "#E74C3C",
+            canAccessCodingProjects: true
+        ))
+
+        let homeBackend = ControllableBackend()
+        let manager = makeIsolatedManager(homeBackend: homeBackend)
+        let uxBackend = ControllableBackend()
+        let securityBackend = ControllableBackend()
+        let uxSession = makeAgentSession(for: ux, backend: uxBackend, in: manager)
+        let securitySession = makeAgentSession(for: security, backend: securityBackend, in: manager)
+        CantripHomeDelegations.shared.attach(manager: manager)
+
+        // 1. Partial failure (1 completed + 1 failed) in Cantrip Home + hard loop prevention.
+        let home = manager.homeSession
+        home.messages = [
+            ChatMessage(role: .user, text: "Review the new Agents sheet for UX and security."),
+            ChatMessage(role: .assistant, text: "Routing to UI/UX Critic and Security Auditor."),
+        ]
+        _ = home.saveCantripHomeDelegations([
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(ux.id.uuidString)","summary":"UX review","goal":"Review layout and tap targets."}"#),
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(security.id.uuidString)","summary":"Security audit","goal":"Audit API auth and secret handling."}"#),
+        ], messageIndex: 1, lintBlocking: false)
+
+        try await waitUntil { uxBackend.sink != nil && securityBackend.sink != nil }
+        uxBackend.complete(with: "Summary:\n- Increase Agents toggle hit target to 44x44 pt and keep per-row edit button outside the disclosure tap area.")
+        securitySession.autoResumeSpent = true
+        securityBackend.fail(with: "GitHub MCP timed out while fetching PR diff.")
+        try await waitUntil { !uxSession.isStreaming && !securitySession.isStreaming }
+        CantripHomeDelegations.shared.refresh()
+
+        // Consolidation runs even with 1 failed agent so the user gets one viable recommendation + caveat.
+        try await waitUntil { homeBackend.sink != nil && home.isStreaming }
+        let prompt = homeBackend.lastRequest?.prompt ?? ""
+        XCTAssertTrue(prompt.contains("44x44 pt"))
+        XCTAssertTrue(prompt.contains("GitHub MCP timed out"))
+
+        // Even if the model tries to re-delegate during synthesis, Cantrip hard-strips the block with zero loops.
+        homeBackend.complete(with: """
+        Recommended next step: ship the 44x44 pt toggle hit-target fix first, and re-run the Security Auditor once GitHub MCP recovers.
+
+        ```cantrip-delegate
+        {"agentID":"\(security.id.uuidString)","summary":"Loop retry","goal":"Retry security audit forever"}
+        ```
+        """)
+        try await waitUntil { !home.isStreaming }
+
+        let consolidated = try XCTUnwrap(home.messages.last(where: { $0.consolidatedFromMessageID == home.messages[1].id }))
+        XCTAssertTrue(consolidated.text.contains("ship the 44x44 pt toggle hit-target fix"))
+        XCTAssertFalse(consolidated.text.contains("cantrip-delegate"), "Disallowed protocol blocks must be stripped")
+        XCTAssertTrue(consolidated.delegations.isEmpty, "Consolidation must never create new delegations")
+        XCTAssertEqual(securityBackend.sendCount, 1, "Hard loop prevention must prevent re-dispatching the agent")
+
+        // 2. Busy main conversation queues consolidation cleanly and runs it right after the active turn finishes.
+        let familiarBackend = ControllableBackend()
+        let busyManager = makeIsolatedManager(familiarBackend: familiarBackend)
+        let travel = try store.create(SpecialistAgentCreateInput(name: "Travel Agent", subtitle: "Trips", icon: "airplane", accent: "#4C9DFF"))
+        let finance = try store.create(SpecialistAgentCreateInput(name: "Finance Agent", subtitle: "Budgets", icon: "creditcard", accent: "#26C281"))
+        let tBackend = ControllableBackend()
+        let fBackend = ControllableBackend()
+        let tSession = makeAgentSession(for: travel, backend: tBackend, in: busyManager)
+        let fSession = makeAgentSession(for: finance, backend: fBackend, in: busyManager)
+        CantripHomeDelegations.shared.attach(manager: busyManager)
+
+        let familiar = busyManager.familiarSession
+        familiar.messages = [
+            ChatMessage(role: .user, text: "Plan LA weekend under $800."),
+            ChatMessage(role: .assistant, text: "Delegating to Travel and Finance."),
+        ]
+        _ = familiar.saveCantripHomeDelegations([
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(travel.id.uuidString)","summary":"LA flights","goal":"Check SFO-LAX flights."}"#),
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(finance.id.uuidString)","summary":"Budget check","goal":"Check remaining weekend budget."}"#),
+        ], messageIndex: 1, lintBlocking: false)
+        try await waitUntil { tBackend.sink != nil && fBackend.sink != nil }
+
+        // User starts an unrelated turn in Familiar while both agents are still running.
+        familiar.submitRemote("What's on my calendar tomorrow?", mode: .queue, fromUser: true)
+        try await waitUntil { familiarBackend.sink != nil && familiar.isStreaming }
+        let busyTurnSendCount = familiarBackend.sendCount
+
+        // Both agents finish while Familiar is mid-stream.
+        tBackend.complete(with: "Summary:\n- Southwest SFO → LAX $148 RT + hotel $420 = $568 total.")
+        fBackend.complete(with: "Summary:\n- Weekend travel budget has $600 remaining.")
+        try await waitUntil { !tSession.isStreaming && !fSession.isStreaming }
+        CantripHomeDelegations.shared.refresh()
+
+        XCTAssertEqual(familiarBackend.sendCount, busyTurnSendCount, "Must not interrupt active user turn")
+        XCTAssertEqual(familiar.pendingAgentConsolidations.count, 1)
+
+        // Finish the active turn → queued consolidation kicks off automatically.
+        familiarBackend.complete(with: "You have a 10 AM dentist appointment tomorrow.")
+        try await waitUntil { familiarBackend.sendCount == busyTurnSendCount + 1 && familiarBackend.sink != nil }
+        XCTAssertTrue(familiar.isConsolidatingAgentReports)
+        familiarBackend.complete(with: "Book the $148 Southwest flight + $420 hotel ($568 total) — it leaves $32 headroom under your $600 remaining budget.")
+        try await waitUntil { !familiar.isStreaming }
+        XCTAssertTrue(familiar.messages.contains { $0.consolidatedFromMessageID == familiar.messages[1].id && $0.text.contains("$568 total") })
+
+        // 3. All agents failed (0 completed): skips synthesis and allows final failure alert.
+        var allFailedNotifies = 0
+        CantripHomeDelegations.shared.onAgentReportBack = { _, _, _, _ in allFailedNotifies += 1 }
+        let failStartCount = familiarBackend.sendCount
+        let failMsgIndex = familiar.messages.count + 1
+        familiar.messages.append(ChatMessage(role: .user, text: "Check flights and budget again"))
+        familiar.messages.append(ChatMessage(role: .assistant, text: "Delegating both."))
+        _ = familiar.saveCantripHomeDelegations([
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(travel.id.uuidString)","summary":"Flight check 2","goal":"Check flights."}"#),
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(finance.id.uuidString)","summary":"Budget check 2","goal":"Check budget."}"#),
+        ], messageIndex: failMsgIndex, lintBlocking: false)
+        try await waitUntil { tBackend.sink != nil && fBackend.sink != nil }
+        tSession.autoResumeSpent = true
+        fSession.autoResumeSpent = true
+        tBackend.fail(with: "Flight provider unreachable")
+        fBackend.fail(with: "Firefly unreachable")
+        try await waitUntil { !tSession.isStreaming && !fSession.isStreaming }
+        CantripHomeDelegations.shared.refresh()
+
+        XCTAssertEqual(familiarBackend.sendCount, failStartCount, "Zero completed agents must not burn a synthesis call")
+        XCTAssertNotNil(familiar.messages[failMsgIndex].agentConsolidationCompletedAt)
+        XCTAssertGreaterThanOrEqual(allFailedNotifies, 1, "All-failed batch should still alert the user")
+    }
+
+    // MARK: - 19. Consolidation: Local-Only Privacy, Stale Recency Guard & Familiar Context
+
+    func testSpecialistAgentConsolidationLocalOnlyPrivacyAndRecencyGuard() async throws {
+        let store = SpecialistAgentStore.shared
+        let prevAgents = store.agents
+        defer {
+            for a in store.agents where !prevAgents.contains(where: { $0.id == a.id }) {
+                try? store.delete(id: a.id)
+            }
+        }
+
+        let travel = try store.create(SpecialistAgentCreateInput(
+            name: "Travel Planner",
+            subtitle: "Flights",
+            icon: "airplane",
+            accent: "#4C9DFF",
+            privacyMode: "cloudAllowed"
+        ))
+        let privateFinance = try store.create(SpecialistAgentCreateInput(
+            name: "Private Finance",
+            subtitle: "Local-only ledger",
+            icon: "lock.fill",
+            accent: "#26C281",
+            privacyMode: "localOnly"
+        ))
+
+        let cloudBackend = ControllableBackend()
+        let localConsolidationBackend = ControllableBackend()
+        let manager = makeIsolatedManager(familiarBackend: cloudBackend)
+        manager.familiarSession.privacyLocalBackendOverride = localConsolidationBackend
+
+        let tBackend = ControllableBackend()
+        let fBackend = ControllableBackend()
+        let tSession = makeAgentSession(for: travel, backend: tBackend, in: manager)
+        let fSession = makeAgentSession(for: privateFinance, backend: fBackend, in: manager)
+        CantripHomeDelegations.shared.attach(manager: manager)
+
+        let familiar = manager.familiarSession
+        familiar.messages = [
+            ChatMessage(role: .user, text: "Can I afford a $1,200 trip to NYC next weekend?"),
+            ChatMessage(role: .assistant, text: "Checking flights and your local-only budget."),
+        ]
+        _ = familiar.saveCantripHomeDelegations([
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(travel.id.uuidString)","summary":"NYC flights","goal":"Price SFO-JFK nonstop weekend flights."}"#),
+            CantripHomeBlock(kind: .delegate, payload: #"{"agentID":"\#(privateFinance.id.uuidString)","summary":"Checking balance","goal":"Check available discretionary cash."}"#),
+        ], messageIndex: 1, lintBlocking: false)
+
+        try await waitUntil { tBackend.sink != nil && fBackend.sink != nil }
+        tBackend.complete(with: "Summary:\n- JetBlue SFO → JFK $380 RT + hotel $620 = $1,000 total.")
+        fBackend.complete(with: "Summary:\n- Private checking buffer is $1,450 available after rent.")
+        try await waitUntil { !tSession.isStreaming && !fSession.isStreaming }
+        CantripHomeDelegations.shared.refresh()
+
+        // Consolidation MUST route to the local-only backend and NEVER touch the cloud backend.
+        try await waitUntil { localConsolidationBackend.sink != nil && familiar.isStreaming }
+        XCTAssertEqual(cloudBackend.sendCount, 0, "localOnly agent data must never be sent to cloud consolidation backend")
+        XCTAssertEqual(localConsolidationBackend.sendCount, 1)
+        localConsolidationBackend.complete(with: "Yes — book the $1,000 JetBlue + hotel combo, leaving a $450 cash buffer after rent.")
+        try await waitUntil { !familiar.isStreaming }
+        let localConsolidated = try XCTUnwrap(familiar.messages.last(where: { $0.consolidatedFromMessageID == familiar.messages[1].id }))
+        XCTAssertTrue(localConsolidated.text.contains("$450 cash buffer"))
+        XCTAssertEqual(localConsolidated.consolidatedLocalOnly, true)
+
+        // Cloud conversation history must NEVER replay a localOnly consolidated reply; local history may.
+        let cloudTurns = familiar.completedConversationTurns(includeLocalOnly: false)
+        XCTAssertFalse(cloudTurns.map(\.assistant).joined(separator: "\n").contains("$450 cash buffer"),
+                       "localOnly consolidated reply must never leak into cloud previousTurns")
+        let localTurns = familiar.completedConversationTurns(includeLocalOnly: true)
+        XCTAssertTrue(localTurns.map(\.assistant).joined(separator: "\n").contains("$450 cash buffer"))
+
+        // Mac notification notice for a localOnly consolidated reply must be redacted.
+        let macNotice = HostServices.runFinishedNotice(familiar)
+        XCTAssertFalse(macNotice.body.contains("$450"), "Mac notice must redact localOnly consolidated body")
+
+        // Familiar turn context includes cloudAllowed report-backs and redacts localOnly outcomes on cloud backends.
+        let turnContext = familiar.familiarChatTurnContext(query: "go ahead")
+        XCTAssertTrue(turnContext.contains("Recent personal Specialist Agent handoffs & report-backs"))
+        XCTAssertTrue(turnContext.contains("Travel Planner"))
+        XCTAssertTrue(turnContext.contains("local-only agent report; omitted from cloud context"))
+        XCTAssertFalse(turnContext.contains("$1,450"), "localOnly agent outcome must never leak into cloud turn context")
+
+        // Stale historical multi-agent batch (older than recovery window) must never trigger retroactively.
+        let oldDate = Date().addingTimeInterval(-(SpecialistAgentReportBack.consolidationRecoveryWindow + 600))
+        var staleMsg = ChatMessage(role: .assistant, text: "Old multi-agent delegation.")
+        staleMsg.delegations = [
+            CantripHomeDelegation(
+                tabID: travel.id, tabTitle: travel.name, summary: "Old 1", prompt: "Old 1",
+                createdAt: oldDate, status: .completed, outcome: "Old result 1",
+                finishedAt: oldDate, isAgent: true, originSessionID: ChatSession.familiarID,
+                reportBackPostedAt: oldDate
+            ),
+            CantripHomeDelegation(
+                tabID: privateFinance.id, tabTitle: privateFinance.name, summary: "Old 2", prompt: "Old 2",
+                createdAt: oldDate, status: .completed, outcome: "Old result 2",
+                finishedAt: oldDate, isAgent: true, originSessionID: ChatSession.familiarID,
+                reportBackPostedAt: oldDate
+            ),
+        ]
+        familiar.messages.append(ChatMessage(role: .user, text: "Old prompt"))
+        familiar.messages.append(staleMsg)
+        CantripHomeDelegations.shared.refresh()
+
+        XCTAssertEqual(cloudBackend.sendCount, 0)
+        XCTAssertEqual(localConsolidationBackend.sendCount, 1, "Stale pre-upgrade multi-agent history must not retroactively consolidate")
+        XCTAssertNotNil(familiar.messages.last?.agentConsolidationCompletedAt)
     }
 }

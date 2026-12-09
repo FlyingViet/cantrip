@@ -59,11 +59,15 @@ final class HostServices {
 
     /// A finished run's notification (shown when it isn't on screen).
     static func runFinishedNotice(_ finished: ChatSession) -> MacNotice {
-        let preview = finished.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty })?.text
+        let lastAssistant = finished.messages.last(where: { $0.role == .assistant && !$0.text.isEmpty })
+        let preview = lastAssistant?.text
             ?? finished.messages.last(where: { $0.role == .error })?.text
             ?? "Response ready"
+        let body = lastAssistant?.consolidatedLocalOnly == true
+            ? finished.familiarCompletionPreview(preview)
+            : (RemoteCompletion.summaryPreview(preview) ?? String(preview.prefix(160)))
         return MacNotice(id: UUID().uuidString, title: "Cantrip — \(finished.notificationTitle)",
-                         body: RemoteCompletion.summaryPreview(preview) ?? String(preview.prefix(160)),
+                         body: body,
                          sessionID: finished.id.uuidString, runFinished: true)
     }
 

@@ -2699,6 +2699,16 @@ extension ChatSession {
               let index = messages.lastIndex(where: { $0.role == .assistant }) else { return [] }
         var text = messages[index].text
         let blocks = CantripHomeProtocol.extractBlocks(from: &text)
+        if isConsolidatingAgentReports {
+            // Hard loop prevention: a Specialist Agent consolidation turn summarizes completed
+            // agent reports into one suggestion and never re-delegates or mutates Home objects.
+            if !blocks.isEmpty {
+                Log.write("agent-consolidation: stripped \(blocks.count) disallowed protocol block(s) during synthesis")
+                text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if text != messages[index].text { messages[index].text = text }
+            }
+            return []
+        }
         if let shadow = cantripHomeShadow {
             // A shadow run's blocks are kept as written, never applied; after a correction round,
             // only the corrected ones count.

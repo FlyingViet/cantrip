@@ -56,6 +56,7 @@
 .lane-badge.home { color: #d68bf5; background: rgba(191, 90, 242, 0.16); }
 .lane-badge.tab { color: var(--teal); background: rgba(100, 210, 255, 0.13); }
 .author { font-size: 10.5px; font-weight: 600; color: var(--secondary); }
+.author.consolidated { color: var(--accent); }
 .thinking { display: inline-flex; color: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
 .thinking.muted { color: var(--tertiary); }
 @media (prefers-reduced-motion: reduce) { .thinking { animation: none; } }

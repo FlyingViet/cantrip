@@ -37,6 +37,9 @@ extension ChatSession {
           {"agentID":"agent UUID from the Specialist Agents list","summary":"short label under 80 chars",
           "goal":"the outcome requested","context":["relevant facts"],"constraints":["limits"],
           "doneWhen":"what finished looks like"}
+        - When 2 or more personal Specialist Agents are delegated together, Cantrip posts each agent's
+          summary card as it finishes and then automatically asks Main Feed to consolidate all of
+          their findings into one viable suggestion once every agent settles.
         - Keep brief everyday chat, cross-domain summaries, Space/reminder management, or requests where
           the user explicitly asks you to answer directly here in Main Feed without delegating.
         - For a quick read-only fact check from a personal Specialist Agent before answering yourself,
@@ -79,10 +82,11 @@ extension ChatSession {
         let views = HomeViews.shared.index()
         let suggestions = HomeSuggestions.shared.index()
         let agentsIndex = CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: true)
+        let recentReportBacks = SpecialistAgentReportBack.recentAgentReportBacksContext(in: self)
         let personalAgents = SpecialistAgentStore.shared.agents.filter { !$0.canAccessCodingProjects }
         let rulesIndex = SharedRuleLibrary.shared.protocolIndex(agents: personalAgents)
         homeDataSections = [HomeRepeatedData.tasks(index, file: CantripHomeStore.tasksFile.path)]
-        let extras = [agentsIndex, rulesIndex, spaces, views, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
+        let extras = [agentsIndex, recentReportBacks, rulesIndex, spaces, views, suggestions].filter { !$0.isEmpty }.joined(separator: "\n")
         return """
 
 

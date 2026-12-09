@@ -202,10 +202,12 @@ struct MessageRow: View {
                 let fold = localOnly ? nil : WorkFold(message: message, streaming: streaming)
                 VStack(alignment: .leading, spacing: 6) {
                     if let author = message.author {
-                        Label(author, systemImage: author.hasPrefix("Verdict")
-                              ? "checkmark.seal" : "person.crop.circle")
+                        let isVerdict = author.hasPrefix("Verdict")
+                        let isConsolidated = SpecialistAgentReportBack.isConsolidatedAuthor(author)
+                        Label(author, systemImage: isVerdict
+                              ? "checkmark.seal" : isConsolidated ? "sparkles" : "person.crop.circle")
                             .font(.caption2)
-                            .foregroundStyle(author.hasPrefix("Verdict")
+                            .foregroundStyle((isVerdict || isConsolidated)
                                              ? AnyShapeStyle(Color.accentColor)
                                              : AnyShapeStyle(.tertiary))
                     }

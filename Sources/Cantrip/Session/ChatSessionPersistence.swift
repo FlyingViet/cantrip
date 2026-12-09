@@ -711,6 +711,7 @@ extension ChatSession {
         let primaryTopic = pushTopics.first ?? RemotePushTopic.cantripAgent
         let usesPrivatePreview = isFamiliar || primaryTopic == RemotePushTopic.familiar
             || specialistAgent?.privacyMode == "localOnly"
+            || activeConsolidationRequiresLocalOnly
         remoteCompletion = status == "succeeded" && !isPrivate && !isLocalPrivate
             ? RemoteCompletion(id: runID,
                                sessionID: isCantripHomeRun ? Self.cantripHomeBackgroundID : id,
@@ -738,8 +739,11 @@ extension ChatSession {
     /// called a private source (Bitwarden, Mail, Messages, Firefly, Paperless, etc.), or contains
     /// sensitive detectors, so private data never passes through Apple push.
     func familiarCompletionPreview(_ summary: String) -> String {
-        let generic = "Your reply is ready. Open Familiar to read it."
-        if runningBackendKind == .localModel { return generic }
+        let generic = isFamiliar
+            ? "Your reply is ready. Open Familiar to read it."
+            : "Your reply is ready. Open Cantrip to read it."
+        if runningBackendKind == .localModel || activeConsolidationRequiresLocalOnly { return generic }
+        if messages.last(where: { $0.role == .assistant })?.consolidatedLocalOnly == true { return generic }
         if let route = messages.last(where: { $0.role == .user })?.privacy?.route,
            route == "local" || route == "redactApprove" {
             return generic

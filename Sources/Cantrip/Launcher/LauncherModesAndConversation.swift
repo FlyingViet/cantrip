@@ -402,7 +402,9 @@ extension LauncherView {
     var transcriptMessages: [ChatMessage] {
         guard session.councilMode else { return session.messages }
         return session.messages.filter {
-            $0.author == nil || $0.author?.hasPrefix("Verdict") == true
+            $0.author == nil
+                || $0.author?.hasPrefix("Verdict") == true
+                || SpecialistAgentReportBack.isConsolidatedAuthor($0.author)
         }
     }
 

@@ -423,7 +423,7 @@ extension ChatSession {
                                queued: queued.map(\.text))
     }
 
-    func completedConversationTurns(upTo end: Int? = nil) -> [ConversationTurn] {
+    func completedConversationTurns(upTo end: Int? = nil, includeLocalOnly: Bool = false) -> [ConversationTurn] {
         var turns: [ConversationTurn] = []
         var pendingUser: String?
         var previous: ChatMessage?
@@ -441,11 +441,37 @@ extension ChatSession {
                     pendingUser = message.text
                 }
             case .assistant:
-                guard let user = pendingUser, !message.text.isEmpty else { continue }
+                guard !message.text.isEmpty else { continue }
+                let isConsolidated = message.consolidatedFromMessageID != nil
+                    || SpecialistAgentReportBack.isConsolidatedAuthor(message.author)
+                if isConsolidated, pendingUser == nil {
+                    // Never replay a localOnly consolidated reply into cloud conversation history.
+                    if message.consolidatedLocalOnly == true && !includeLocalOnly { continue }
+                    // Preserve consolidated multi-agent recommendations in conversation history so
+                    // follow-up turns remember the unified suggestion on stateless backends too.
+                    let label = message.author ?? SpecialistAgentReportBack.consolidatedAuthorPrefix
+                    if let last = turns.popLast() {
+                        turns.append(ConversationTurn(
+                            user: last.user,
+                            assistant: last.assistant + "\n\n[\(label)]:\n" + message.text,
+                            toolCalls: last.toolCalls
+                        ))
+                    } else {
+                        turns.append(ConversationTurn(
+                            user: "(Specialist Agent reports delivered)",
+                            assistant: message.text,
+                            toolCalls: message.toolCalls
+                        ))
+                    }
+                    continue
+                }
+                guard let user = pendingUser else { continue }
                 // Council rounds put several assistant messages after one
                 // user turn: individual seat answers (author set) stay out
                 // of history — the chair's Verdict IS the turn's answer.
-                if let author = message.author, !author.hasPrefix("Verdict") { continue }
+                if let author = message.author,
+                   !author.hasPrefix("Verdict"),
+                   !SpecialistAgentReportBack.isConsolidatedAuthor(author) { continue }
                 turns.append(ConversationTurn(user: user, assistant: message.text, toolCalls: message.toolCalls))
                 pendingUser = nil
             case .error:

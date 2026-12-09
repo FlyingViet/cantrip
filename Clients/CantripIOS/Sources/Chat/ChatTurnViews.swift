@@ -131,9 +131,15 @@ struct TurnView: View, Equatable {
                     ExecutionLaneBadge(lane: lane)
                 }
                 if let author = turn.author, !author.isEmpty {
-                    Text(author)
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(.secondary)
+                    if author.hasPrefix("Consolidated") {
+                        Label(author, systemImage: "sparkles")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Color.accentColor)
+                    } else {
+                        Text(author)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 let fold = turn.isLocalPrivate == true ? nil
                     : CantripWorkFold.make(text: turn.text, work: remoteMessage?.work, streaming: turn.streaming)
