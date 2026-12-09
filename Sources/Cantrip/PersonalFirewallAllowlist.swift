@@ -113,6 +113,68 @@ final class PersonalFirewallAllowlistStore: @unchecked Sendable {
 // MARK: - Personal-Agent Coding-Project Firewall Evaluator
 
 enum PersonalAgentFirewall {
+    /// Quote context for one character of a shell word:
+    /// - `.unquoted`: eligible for pathname globbing (`*`, `?`, `[`), brace expansion (`{...}`), and `$` expansion.
+    /// - `.doubleQuoted`: no globbing or brace expansion, but `$` parameter expansion is still active.
+    /// - `.singleOrEscaped`: strictly literal (no globbing, brace expansion, or `$` expansion).
+    enum QuoteState: Equatable {
+        case unquoted
+        case doubleQuoted
+        case singleOrEscaped
+    }
+
+    struct ShellAtom: Equatable {
+        var char: Character
+        var quote: QuoteState
+        var unquoted: Bool { quote == .unquoted }
+        var allowsParameterExpansion: Bool { quote == .unquoted || quote == .doubleQuoted }
+    }
+
+    struct ShellWord: Equatable {
+        var atoms: [ShellAtom]
+        var text: String
+
+        init(atoms: [ShellAtom]) {
+            self.atoms = atoms
+            self.text = String(atoms.map(\.char))
+        }
+
+        init(unquotedLiteral text: String) {
+            self.atoms = text.map { ShellAtom(char: $0, quote: .unquoted) }
+            self.text = text
+        }
+
+        var hasUnquotedGlob: Bool {
+            atoms.contains { $0.unquoted && ($0.char == "*" || $0.char == "?" || $0.char == "[") }
+        }
+
+        var hasUnquotedBrace: Bool {
+            var opened = false
+            var paramDepth = 0
+            for idx in atoms.indices {
+                let atom = atoms[idx]
+                if atom.char == "{", atom.allowsParameterExpansion,
+                   idx > 0, atoms[idx - 1].allowsParameterExpansion, atoms[idx - 1].char == "$" {
+                    paramDepth += 1
+                    continue
+                }
+                if atom.char == "}", paramDepth > 0, atom.allowsParameterExpansion {
+                    paramDepth -= 1
+                    continue
+                }
+                guard atom.unquoted else { continue }
+                if atom.char == "{" {
+                    opened = true
+                } else if atom.char == "}", opened {
+                    return true
+                }
+            }
+            return false
+        }
+
+        var hasUnquotedPattern: Bool { hasUnquotedGlob || hasUnquotedBrace }
+    }
+
     /// Returns the display name of the blocked project folder if `request` violates the
     /// personal-agent coding-project firewall, or `nil` when `request` neither touches any
     /// blocked project path nor exceeds `allowlist`'s read+execute-only scope.
@@ -499,22 +561,34 @@ enum PersonalAgentFirewall {
         }
 
         /// Returns the blocked root if `raw` resolves into a blocked root, matches one via glob/brace
-        /// expansion, OR textually mentions one.
-        func blockedRootForPathOrMention(_ raw: String, cwd: String?) -> BlockedRoot? {
+        /// expansion (when `checkPatterns` is true), OR textually mentions one.
+        func blockedRootForPathOrMention(_ raw: String, cwd: String?, checkPatterns: Bool = true) -> BlockedRoot? {
             if let canonical = PersonalAgentFirewall.canonicalRealPath(raw, cwd: cwd, home: home, homeUsers: homeUsers),
                let root = blockedRootContaining(canonical) {
                 return root
             }
-            if let globRoot = patternCouldMatchBlockedRoot(raw, cwd: cwd) {
+            if checkPatterns, let globRoot = patternCouldMatchBlockedRoot(raw, cwd: cwd) {
                 return globRoot
             }
             return firstMentionedBlockedRoot(in: raw)
         }
 
+        /// Atom-aware overload that preserves per-character quote/escape state for shell tokens.
+        func blockedRootForPathOrMention(_ word: ShellWord, cwd: String?) -> BlockedRoot? {
+            if let canonical = PersonalAgentFirewall.canonicalRealPath(word.text, cwd: cwd, home: home, homeUsers: homeUsers),
+               let root = blockedRootContaining(canonical) {
+                return root
+            }
+            if word.hasUnquotedPattern, let globRoot = patternCouldMatchBlockedRoot(atoms: word.atoms, cwd: cwd) {
+                return globRoot
+            }
+            return firstMentionedBlockedRoot(in: word.text)
+        }
+
         /// Returns a denial display name if `raw` touches/mentions a blocked root without satisfying
         /// `isAllowlisted`; returns `nil` when safe (either outside all blocked roots or allowlisted).
-        func verifyAllowlistedPathIfBlocked(_ raw: String, cwd: String?) -> String? {
-            if let globRoot = patternCouldMatchBlockedRoot(raw, cwd: cwd) {
+        func verifyAllowlistedPathIfBlocked(_ raw: String, cwd: String?, checkPatterns: Bool = true) -> String? {
+            if checkPatterns, let globRoot = patternCouldMatchBlockedRoot(raw, cwd: cwd) {
                 return globRoot.displayName
             }
             if let canonical = PersonalAgentFirewall.canonicalRealPath(raw, cwd: cwd, home: home, homeUsers: homeUsers) {
@@ -532,6 +606,14 @@ enum PersonalAgentFirewall {
                 return mentioned.displayName
             }
             return nil
+        }
+
+        /// Atom-aware overload that preserves per-character quote/escape state for shell tokens.
+        func verifyAllowlistedPathIfBlocked(_ word: ShellWord, cwd: String?) -> String? {
+            if word.hasUnquotedPattern, let globRoot = patternCouldMatchBlockedRoot(atoms: word.atoms, cwd: cwd) {
+                return globRoot.displayName
+            }
+            return verifyAllowlistedPathIfBlocked(word.text, cwd: cwd, checkPatterns: false)
         }
 
         /// Normalizes repeated slashes (`//` -> `/`) and `file://` URLs before scanning case-insensitively.
@@ -606,48 +688,141 @@ enum PersonalAgentFirewall {
             return nil
         }
 
-        /// Checks whether a shell glob/brace pattern (`[s]cripts`, `script?`, `script*`, `{repo,other}`)
-        /// could expand to match any blocked root or descendant of a blocked root.
-        func patternCouldMatchBlockedRoot(_ raw: String, cwd: String?) -> BlockedRoot? {
-            let hasGlob = raw.contains { $0 == "*" || $0 == "?" || $0 == "[" }
-            let hasBrace = raw.contains("{") && raw.contains("}") && !raw.hasPrefix("${HOME}")
-            guard hasGlob || hasBrace else { return nil }
+        /// True when `raw` is a structured JSON object or array of objects (used ONLY for already-quoted
+        /// assignment values, never to bypass unquoted shell glob/brace expansion).
+        static func isJSONObjectOrObjectArray(_ raw: String) -> Bool {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard (trimmed.hasPrefix("{") && trimmed.hasSuffix("}"))
+                    || (trimmed.hasPrefix("[") && trimmed.hasSuffix("]")),
+                  trimmed.contains(":"),
+                  let data = trimmed.data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: data) else {
+                return false
+            }
+            if parsed is [String: Any] { return true }
+            if let array = parsed as? [Any], !array.isEmpty {
+                return array.allSatisfy { $0 is [String: Any] }
+            }
+            return false
+        }
 
-            guard let expandedPatterns = Self.expandBraces(raw, limit: 64) else {
-                // Excessive brace combinatorics: fail closed if it shares an ancestor with any blocked root.
+        /// Extracts every string leaf from a parsed JSON object/array so quoted JSON variable
+        /// assignments can still be scanned for whitespace-split glob patterns (`X='{"a":"x ~/repos/[A]*"}'`).
+        static func jsonStringLeaves(in raw: String) -> [String] {
+            guard let data = raw.trimmingCharacters(in: .whitespacesAndNewlines).data(using: .utf8),
+                  let parsed = try? JSONSerialization.jsonObject(with: data) else {
+                return []
+            }
+            var leaves: [String] = []
+            func walk(_ value: Any) {
+                if let str = value as? String {
+                    leaves.append(str)
+                } else if let dict = value as? [String: Any] {
+                    for (k, v) in dict {
+                        leaves.append(k)
+                        walk(v)
+                    }
+                } else if let arr = value as? [Any] {
+                    for item in arr { walk(item) }
+                }
+            }
+            walk(parsed)
+            return leaves
+        }
+
+        /// Checks whether a raw path string (treated as unquoted) could glob/brace-expand to any blocked root.
+        func patternCouldMatchBlockedRoot(_ raw: String, cwd: String?) -> BlockedRoot? {
+            patternCouldMatchBlockedRoot(atoms: ShellWord(unquotedLiteral: raw).atoms, cwd: cwd)
+        }
+
+        /// Checks whether an atom-annotated shell word could expand via unquoted globs (`*`, `?`, `[`)
+        /// or unquoted brace expansion (`{a,b}`, `{a..z}`, `{1..9}`) to match any blocked root.
+        /// Always fails closed on excessive brace combinatorics (>64), unresolvable expandable `$VAR`
+        /// prefixes/segments, or post-glob `.`/`..` traversal.
+        func patternCouldMatchBlockedRoot(atoms: [ShellAtom], cwd: String?) -> BlockedRoot? {
+            let word = ShellWord(atoms: atoms)
+            guard word.hasUnquotedPattern else { return nil }
+
+            guard let expandedAtomVariants = Self.expandBraces(atoms, from: 0, limit: 64) else {
+                // Excessive brace combinatorics or unbounded sequence range: always fail closed.
                 return blockedRoots.first
             }
 
-            for pattern in expandedPatterns {
-                guard let homeExpanded = PersonalAgentFirewall.expandLeadingHome(
-                    pattern, home: home, homeUsers: homeUsers, cwd: cwd
-                ) else { continue }
-                let absPattern: String
-                if homeExpanded.hasPrefix("/") {
-                    absPattern = homeExpanded
-                } else if let cwd, !cwd.isEmpty, !cwd.contains("$") {
-                    absPattern = cwd == "/" ? "/" + homeExpanded : cwd + "/" + homeExpanded
-                } else {
+            for variantAtoms in expandedAtomVariants {
+                let variantText = String(variantAtoms.map(\.char))
+                guard !variantText.isEmpty else { continue }
+                if let mentioned = firstMentionedBlockedRoot(in: variantText) {
+                    return mentioned
+                }
+                if let canonical = PersonalAgentFirewall.canonicalRealPath(
+                    variantText, cwd: cwd, home: home, homeUsers: homeUsers
+                ), let root = blockedRootContaining(canonical) {
+                    return root
+                }
+
+                // Expand leading `~` / `$HOME` on the variant while preserving atom quoting on the tail.
+                guard let absAtoms = Self.absolutePatternAtoms(
+                    variantAtoms, home: home, homeUsers: homeUsers, cwd: cwd
+                ) else {
+                    // Fail closed if a non-empty variant has an unresolvable expandable `$VAR` (unquoted OR
+                    // double-quoted), an unexpanded `~user`/`~-`, or unquoted glob syntax.
+                    let hasExpandableVar = variantAtoms.contains { $0.allowsParameterExpansion && $0.char == "$" }
+                    let hasUnexpandedTilde = variantAtoms.first.map { $0.unquoted && $0.char == "~" } ?? false
+                    let hasUnquotedGlob = variantAtoms.contains { $0.unquoted && ($0.char == "*" || $0.char == "?" || $0.char == "[") }
+                    if hasExpandableVar || hasUnexpandedTilde || hasUnquotedGlob {
+                        return blockedRoots.first
+                    }
                     continue
                 }
-                // Canonicalize the longest literal prefix before the first glob character so
-                // symlinked/case-variant parents match `blockedRoots`.
-                let parts = absPattern.split(separator: "/").map(String.init)
+
+                // Split into path components preserving per-character quoting for `fnmatch`.
+                // Keep pre-glob `..` inside `literalPrefix` so `resolveRealPath` resolves symlinks
+                // in true POSIX order before collapsing `..`.
+                let atomComponents = Self.splitPathComponents(absAtoms)
                 var literalPrefix: [String] = []
                 var tailStart = 0
-                for (idx, part) in parts.enumerated() {
-                    if part == "." { tailStart = idx + 1; continue }
-                    if part == ".." {
-                        if !literalPrefix.isEmpty { literalPrefix.removeLast() }
+                var sawGlob = false
+                for (idx, compAtoms) in atomComponents.enumerated() {
+                    let compText = String(compAtoms.map(\.char))
+                    let compHasUnquotedGlob = compAtoms.contains {
+                        $0.unquoted && ($0.char == "*" || $0.char == "?" || $0.char == "[")
+                    }
+                    if !compHasUnquotedGlob && compText == "." {
                         tailStart = idx + 1
                         continue
                     }
-                    if part.contains("*") || part.contains("?") || part.contains("[") {
+                    if compHasUnquotedGlob {
+                        sawGlob = true
                         break
                     }
-                    literalPrefix.append(part)
+                    literalPrefix.append(compText)
                     tailStart = idx + 1
                 }
+
+                // For all components from the first glob onward: drop literal `.` (so `~/[r]epos/./app-repo`
+                // cannot shift component indices), and fail closed on literal `..` or any glob matching `.`/`..`.
+                var tailPatterns: [String] = []
+                if sawGlob {
+                    for compAtoms in atomComponents[tailStart...] {
+                        let compText = String(compAtoms.map(\.char))
+                        let compHasUnquotedGlob = compAtoms.contains {
+                            $0.unquoted && ($0.char == "*" || $0.char == "?" || $0.char == "[")
+                        }
+                        if !compHasUnquotedGlob && compText == "." {
+                            continue
+                        }
+                        let pat = Self.fnmatchPattern(for: compAtoms)
+                        if compText == ".."
+                            || fnmatch(pat, "..", FNM_PERIOD | FNM_CASEFOLD) == 0
+                            || (compText != "." && fnmatch(pat, ".", FNM_PERIOD | FNM_CASEFOLD) == 0) {
+                            return blockedRoots.first
+                        }
+                        tailPatterns.append(pat)
+                    }
+                } else {
+                    tailPatterns = atomComponents[tailStart...].map(Self.fnmatchPattern(for:))
+                }
+
                 let resolvedPrefix: [String]
                 if literalPrefix.isEmpty {
                     resolvedPrefix = []
@@ -656,7 +831,8 @@ enum PersonalAgentFirewall {
                     let realPrefix = PersonalAgentFirewall.resolveRealPath(prefixPath)
                     resolvedPrefix = realPrefix.split(separator: "/").map(String.init)
                 }
-                let patComponents = resolvedPrefix + Array(parts[tailStart...])
+                let escapedPrefix = resolvedPrefix.map(Self.escapeForFnmatch)
+                let patComponents = escapedPrefix + tailPatterns
 
                 for root in blockedRoots {
                     let rootComponents = root.canonical.split(separator: "/").map(String.init)
@@ -666,6 +842,114 @@ enum PersonalAgentFirewall {
                 }
             }
             return nil
+        }
+
+        private static func escapeForFnmatch(_ literal: String) -> String {
+            var out = ""
+            out.reserveCapacity(literal.count)
+            for ch in literal {
+                if ch == "\\" || ch == "*" || ch == "?" || ch == "[" || ch == "]" {
+                    out.append("\\")
+                }
+                out.append(ch)
+            }
+            return out
+        }
+
+        private static func fnmatchPattern(for atoms: [ShellAtom]) -> String {
+            var out = ""
+            out.reserveCapacity(atoms.count)
+            for atom in atoms {
+                if !atom.unquoted && (atom.char == "\\" || atom.char == "*" || atom.char == "?" || atom.char == "[" || atom.char == "]") {
+                    out.append("\\")
+                } else if atom.unquoted && atom.char == "\\" {
+                    out.append("\\")
+                }
+                out.append(atom.char)
+            }
+            return out
+        }
+
+        private static func splitPathComponents(_ atoms: [ShellAtom]) -> [[ShellAtom]] {
+            var components: [[ShellAtom]] = []
+            var current: [ShellAtom] = []
+            for atom in atoms {
+                if atom.char == "/" {
+                    if !current.isEmpty {
+                        components.append(current)
+                        current.removeAll(keepingCapacity: true)
+                    }
+                } else {
+                    current.append(atom)
+                }
+            }
+            if !current.isEmpty { components.append(current) }
+            return components
+        }
+
+        private static func absolutePatternAtoms(
+            _ atoms: [ShellAtom],
+            home: String,
+            homeUsers: Set<String>,
+            cwd: String?
+        ) -> [ShellAtom]? {
+            guard !atoms.isEmpty else { return nil }
+            let raw = String(atoms.map(\.char))
+            var prefixAtoms: [ShellAtom] = []
+            var tailAtoms = atoms
+
+            // Expand leading `~`, `~/`, `~+/`, `~user/`, `$HOME/`, `${HOME}/` into literal atoms,
+            // then verify the remaining tail has zero unexpanded expandable `$` references.
+            if raw == "~" && atoms[0].unquoted {
+                prefixAtoms = home.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = []
+            } else if raw.hasPrefix("~/") && atoms[0].unquoted {
+                prefixAtoms = home.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = Array(atoms.dropFirst(1))
+            } else if raw == "~+" && atoms[0].unquoted {
+                guard let cwd, !cwd.isEmpty else { return nil }
+                prefixAtoms = cwd.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = []
+            } else if raw.hasPrefix("~+/") && atoms[0].unquoted {
+                guard let cwd, !cwd.isEmpty else { return nil }
+                let base = cwd == "/" ? "" : cwd
+                prefixAtoms = base.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = Array(atoms.dropFirst(2))
+            } else if raw.hasPrefix("~") && atoms[0].unquoted {
+                let withoutTilde = raw.dropFirst()
+                let userEnd = withoutTilde.firstIndex(of: "/") ?? withoutTilde.endIndex
+                let user = String(withoutTilde[..<userEnd])
+                guard !user.isEmpty,
+                      homeUsers.contains(where: { $0.caseInsensitiveCompare(user) == .orderedSame }) else {
+                    return nil
+                }
+                let dropCount = 1 + user.count
+                prefixAtoms = home.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = Array(atoms.dropFirst(dropCount))
+            } else if (raw == "$HOME" || raw == "${HOME}") && atoms[0].allowsParameterExpansion {
+                prefixAtoms = home.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = []
+            } else if raw.hasPrefix("$HOME/") && atoms[0].allowsParameterExpansion {
+                prefixAtoms = home.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = Array(atoms.dropFirst("$HOME".count))
+            } else if raw.hasPrefix("${HOME}/") && atoms[0].allowsParameterExpansion {
+                prefixAtoms = home.map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+                tailAtoms = Array(atoms.dropFirst("${HOME}".count))
+            }
+
+            // Any expandable `$` remaining in the tail (e.g. `~/$EMPTY/[r]epos`, `"$PWD"/repos/{a,b}`,
+            // `${HOME:-}/repos/{a,b}`) makes the real path unverifiable -> fail closed via caller.
+            if tailAtoms.contains(where: { $0.allowsParameterExpansion && $0.char == "$" }) {
+                return nil
+            }
+
+            let working = prefixAtoms + tailAtoms
+            if working.first?.char == "/" {
+                return working
+            }
+            guard let cwd, !cwd.isEmpty, !cwd.contains("$") else { return nil }
+            let cwdPrefix = (cwd == "/" ? "/" : cwd + "/").map { ShellAtom(char: $0, quote: .singleOrEscaped) }
+            return cwdPrefix + working
         }
 
         private static func patternComponents(_ pat: [String], couldMatchBlockedComponents root: [String]) -> Bool {
@@ -682,48 +966,218 @@ enum PersonalAgentFirewall {
             return true
         }
 
-        private static func expandBraces(_ input: String, limit: Int) -> [String]? {
-            guard let open = input.firstIndex(of: "{") else { return [input] }
-            // Skip `${...}` parameter expansion (handled separately).
-            if open > input.startIndex, input[input.index(before: open)] == "$" {
-                return [input]
-            }
-            var depth = 0
-            var close: String.Index?
-            var commaIndices: [String.Index] = []
-            var cursor = open
-            while cursor < input.endIndex {
-                let ch = input[cursor]
-                if ch == "{" {
-                    depth += 1
-                } else if ch == "}" {
-                    depth -= 1
-                    if depth == 0 {
-                        close = cursor
-                        break
-                    }
-                } else if ch == ",", depth == 1 {
-                    commaIndices.append(cursor)
+        /// Expands unquoted `{a,b}` and sequence `{a..z}` / `{1..9}` brace expressions on `[ShellAtom]`,
+        /// tracking `${...}` parameter expansions separately (`paramDepth`), respecting per-character
+        /// quoting (so `\}` / `"}"` / `'$'{` match real bash/zsh semantics), and advancing `open + 1`
+        /// past non-expanding `{...}` groups so nested `{a{b,c}}` still expands.
+        private static func expandBraces(_ atoms: [ShellAtom], from startIndex: Int, limit: Int) -> [[ShellAtom]]? {
+            var search = startIndex
+            while search < atoms.count {
+                guard let open = firstUnquotedBraceOpen(in: atoms, from: search) else {
+                    return [atoms]
                 }
-                cursor = input.index(after: cursor)
+                var depth = 0
+                var paramDepth = 0
+                var close: Int?
+                var commaIndices: [Int] = []
+                var cursor = open
+                while cursor < atoms.count {
+                    let atom = atoms[cursor]
+                    if atom.char == "{", atom.allowsParameterExpansion,
+                       cursor > 0, atoms[cursor - 1].allowsParameterExpansion, atoms[cursor - 1].char == "$" {
+                        paramDepth += 1
+                        cursor += 1
+                        continue
+                    }
+                    if atom.char == "}", paramDepth > 0, atom.allowsParameterExpansion {
+                        paramDepth -= 1
+                        cursor += 1
+                        continue
+                    }
+                    if paramDepth == 0, atom.unquoted {
+                        if atom.char == "{" {
+                            depth += 1
+                        } else if atom.char == "}" {
+                            depth -= 1
+                            if depth == 0 {
+                                close = cursor
+                                break
+                            }
+                        } else if atom.char == ",", depth == 1 {
+                            commaIndices.append(cursor)
+                        }
+                    }
+                    cursor += 1
+                }
+                guard let close else {
+                    search = open + 1
+                    continue
+                }
+
+                let prefix = Array(atoms[..<open])
+                let suffix = Array(atoms[(close + 1)...])
+                let inner = Array(atoms[(open + 1)..<close])
+
+                if !commaIndices.isEmpty {
+                    var options: [[ShellAtom]] = []
+                    var optStart = open + 1
+                    for comma in commaIndices {
+                        options.append(Array(atoms[optStart..<comma]))
+                        optStart = comma + 1
+                    }
+                    options.append(Array(atoms[optStart..<close]))
+                    var results: [[ShellAtom]] = []
+                    for option in options {
+                        guard let sub = expandBraces(prefix + option + suffix, from: prefix.count, limit: limit) else {
+                            return nil
+                        }
+                        results.append(contentsOf: sub)
+                        if results.count > limit { return nil }
+                    }
+                    return results
+                }
+
+                // No commas: check for bash/zsh unquoted sequence expression `{a..z}` or `{1..9}` (optional `..step`).
+                if let sequenceOptions = expandSequenceBrace(inner, limit: limit) {
+                    if sequenceOptions.isEmpty { return nil } // Unbounded / unsupported sequence -> fail closed!
+                    var results: [[ShellAtom]] = []
+                    for option in sequenceOptions {
+                        guard let sub = expandBraces(prefix + option + suffix, from: prefix.count + option.count, limit: limit) else {
+                            return nil
+                        }
+                        results.append(contentsOf: sub)
+                        if results.count > limit { return nil }
+                    }
+                    return results
+                }
+
+                // Plain non-expanding `{...}`: advance `open + 1` (not `close + 1`) so nested `{a{b,c}}` still expands!
+                search = open + 1
             }
-            guard let close, !commaIndices.isEmpty else { return [input] }
-            let prefix = String(input[..<open])
-            let suffix = String(input[input.index(after: close)...])
-            var options: [String] = []
-            var start = input.index(after: open)
-            for comma in commaIndices {
-                options.append(String(input[start..<comma]))
-                start = input.index(after: comma)
+            return [atoms]
+        }
+
+        private static func firstUnquotedBraceOpen(in atoms: [ShellAtom], from startIndex: Int) -> Int? {
+            var paramDepth = 0
+            var idx = 0
+            while idx < atoms.count {
+                let atom = atoms[idx]
+                if atom.char == "{", atom.allowsParameterExpansion,
+                   idx > 0, atoms[idx - 1].allowsParameterExpansion, atoms[idx - 1].char == "$" {
+                    paramDepth += 1
+                    idx += 1
+                    continue
+                }
+                if atom.char == "}", paramDepth > 0, atom.allowsParameterExpansion {
+                    paramDepth -= 1
+                    idx += 1
+                    continue
+                }
+                if idx >= startIndex, paramDepth == 0, atom.unquoted, atom.char == "{" {
+                    return idx
+                }
+                idx += 1
             }
-            options.append(String(input[start..<close]))
-            var results: [String] = []
-            for option in options {
-                guard let sub = expandBraces(prefix + option + suffix, limit: limit) else { return nil }
-                results.append(contentsOf: sub)
-                if results.count > limit { return nil }
+            return nil
+        }
+
+        /// Returns `nil` when `inner` is NOT a `..` sequence expression; returns `[]` to signal
+        /// fail-closed (sequence exceeded `limit` or unrecognized stepped/padded range); otherwise
+        /// returns the expanded atom alternatives. Uses overflow-safe unsigned arithmetic.
+        private static func expandSequenceBrace(_ inner: [ShellAtom], limit: Int) -> [[ShellAtom]]? {
+            var dotRanges: [Range<Int>] = []
+            var depth = 0
+            var paramDepth = 0
+            var idx = 0
+            while idx + 1 < inner.count {
+                let atom = inner[idx]
+                if atom.char == "{", atom.allowsParameterExpansion,
+                   idx > 0, inner[idx - 1].allowsParameterExpansion, inner[idx - 1].char == "$" {
+                    paramDepth += 1
+                    idx += 1
+                    continue
+                }
+                if atom.char == "}", paramDepth > 0, atom.allowsParameterExpansion {
+                    paramDepth -= 1
+                    idx += 1
+                    continue
+                }
+                if paramDepth == 0, atom.unquoted {
+                    if atom.char == "{" { depth += 1 }
+                    else if atom.char == "}" { depth = max(0, depth - 1) }
+                    else if depth == 0 && atom.char == "." && inner[idx + 1].unquoted && inner[idx + 1].char == "." {
+                        dotRanges.append(idx..<(idx + 2))
+                        idx += 2
+                        continue
+                    }
+                }
+                idx += 1
             }
-            return results
+            guard !dotRanges.isEmpty else { return nil }
+            guard dotRanges.count == 1 || dotRanges.count == 2 else { return [] }
+
+            let startText = String(inner[..<dotRanges[0].lowerBound].map(\.char))
+            let endStart = dotRanges[0].upperBound
+            let endBound = dotRanges.count == 2 ? dotRanges[1].lowerBound : inner.count
+            let endText = String(inner[endStart..<endBound].map(\.char))
+            let stepU: UInt64
+            if dotRanges.count == 2 {
+                let stepText = String(inner[dotRanges[1].upperBound...].map(\.char))
+                guard let parsedStep = Int64(stepText), parsedStep != 0 else { return [] }
+                stepU = parsedStep.magnitude
+            } else {
+                stepU = 1
+            }
+
+            if let a = Int64(startText), let b = Int64(endText) {
+                let diff: UInt64 = b >= a
+                    ? UInt64(bitPattern: b &- a)
+                    : UInt64(bitPattern: a &- b)
+                guard stepU > 0, diff / stepU < UInt64(limit) else { return [] }
+                let count = Int(diff / stepU) + 1
+                let width = max(
+                    (startText.hasPrefix("0") && startText.count > 1) ? startText.count : 0,
+                    (endText.hasPrefix("0") && endText.count > 1) ? endText.count : 0
+                )
+                var out: [[ShellAtom]] = []
+                out.reserveCapacity(count)
+                let stepSigned = Int64(bitPattern: stepU)
+                var val = a
+                for i in 0..<count {
+                    let s = width > 0 ? String(format: "%0*lld", width, val) : String(val)
+                    out.append(s.map { ShellAtom(char: $0, quote: .unquoted) })
+                    if i + 1 < count {
+                        val = a <= b ? (val &+ stepSigned) : (val &- stepSigned)
+                    }
+                }
+                return out
+            }
+
+            if startText.count == 1, endText.count == 1,
+               let aScalar = startText.unicodeScalars.first, aScalar.isASCII,
+               let bScalar = endText.unicodeScalars.first, bScalar.isASCII {
+                let a = Int64(aScalar.value)
+                let b = Int64(bScalar.value)
+                let diff: UInt64 = b >= a ? UInt64(b - a) : UInt64(a - b)
+                guard stepU > 0, diff / stepU < UInt64(limit) else { return [] }
+                let count = Int(diff / stepU) + 1
+                var out: [[ShellAtom]] = []
+                out.reserveCapacity(count)
+                let stepSigned = Int64(bitPattern: stepU)
+                var val = a
+                for i in 0..<count {
+                    if let scalar = UnicodeScalar(UInt32(val)) {
+                        out.append([ShellAtom(char: Character(scalar), quote: .unquoted)])
+                    }
+                    if i + 1 < count {
+                        val = a <= b ? (val + stepSigned) : (val - stepSigned)
+                    }
+                }
+                return out
+            }
+
+            // Unrecognized `..` sequence syntax: fail closed.
+            return []
         }
     }
 }

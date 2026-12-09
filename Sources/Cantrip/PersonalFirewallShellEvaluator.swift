@@ -17,9 +17,9 @@ extension PersonalAgentFirewall {
     private static let shellSafeShortFlags: Set<Character> = ["e", "u", "x", "v", "f", "n", "l", "p"]
 
     private enum ShellToken {
-        case word(unquoted: String)
-        case outputRedirect(target: String?)
-        case inputRedirect(target: String?)
+        case word(ShellWord)
+        case outputRedirect(target: ShellWord?)
+        case inputRedirect(target: ShellWord?)
         case hereString(value: String)
         case heredocMarker(index: Int)
         case fdDup
@@ -45,16 +45,13 @@ extension PersonalAgentFirewall {
             return nil
         }
 
-        // Verify backend-reported paths (e.g. Copilot SDK `possiblePaths`).
-        for rawPath in request.paths {
-            if let violation = env.verifyAllowlistedPathIfBlocked(rawPath, cwd: baseCwd) {
-                return violation
-            }
-        }
-
         // If the backend gave no command string, we cannot verify read/execute safety (fail closed).
-        if request.command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        let trimmedCommand = request.command.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedCommand.isEmpty {
             for rawPath in request.paths {
+                if let violation = env.verifyAllowlistedPathIfBlocked(rawPath, cwd: baseCwd) {
+                    return violation
+                }
                 if let root = env.blockedRootForPathOrMention(rawPath, cwd: baseCwd) {
                     return root.displayName
                 }
@@ -63,6 +60,19 @@ extension PersonalAgentFirewall {
                 return root.displayName
             }
             return nil
+        }
+
+        // Collect strictly-quoted words from `request.command` (tokens with zero unquoted glob/brace
+        // expansion) so backend `possiblePaths` echoes of quoted JSON data aren't misclassified as
+        // unquoted glob/brace patterns. `firstMentionedBlockedRoot` & `canonicalRealPath` still run.
+        let quotedOnlyCommandWords = strictlyQuotedShellWordTexts(in: request.command)
+
+        // Verify backend-reported paths (e.g. Copilot SDK `possiblePaths`).
+        for rawPath in request.paths {
+            let checkPatterns = !quotedOnlyCommandWords.contains(rawPath)
+            if let violation = env.verifyAllowlistedPathIfBlocked(rawPath, cwd: baseCwd, checkPatterns: checkPatterns) {
+                return violation
+            }
         }
 
         // Base working directory inside a blocked root must itself be allowlisted.
@@ -74,6 +84,30 @@ extension PersonalAgentFirewall {
         }
 
         return evaluateShellCommand(request.command, cwd: baseCwd, env: env, depth: 0)
+    }
+
+    /// Returns word texts that appear ONLY as tokens without unquoted glob/brace characters in `command`.
+    /// If the same text also appears with unquoted pattern syntax anywhere in `command`, it is excluded.
+    private static func strictlyQuotedShellWordTexts(in command: String) -> Set<String> {
+        let split = ShellCommandText.splitHeredocs(command)
+        var quotedOnly = Set<String>()
+        var hasUnquoted = Set<String>()
+        for segment in ShellCommandText.scopedSegments(of: split.code) {
+            for token in tokenizeSegment(segment.text) {
+                let word: ShellWord
+                switch token {
+                case .word(let w): word = w
+                case .outputRedirect(let w?), .inputRedirect(let w?): word = w
+                default: continue
+                }
+                if word.hasUnquotedPattern {
+                    hasUnquoted.insert(word.text)
+                } else {
+                    quotedOnly.insert(word.text)
+                }
+            }
+        }
+        return quotedOnly.subtracting(hasUnquoted)
     }
 
     private static func evaluateShellCommand(
@@ -133,7 +167,7 @@ extension PersonalAgentFirewall {
             }
 
             let extracted = extractWords(from: tokenizedSegments[index])
-            let words = extracted.commandWords
+            let words = extracted.commandWords.map(\.text)
             let name = words.first.map(ShellCommandText.baseName) ?? ""
             segmentNames.append(name)
 
@@ -229,7 +263,8 @@ extension PersonalAgentFirewall {
             let hereList = segmentCwds[index]
             let tokens = tokenizedSegments[index]
             let extracted = extractWords(from: tokens)
-            let cmdWords = extracted.commandWords
+            let cmdWordTokens = extracted.commandWords
+            let cmdWords = cmdWordTokens.map(\.text)
             let firstName = cmdWords.first.map(ShellCommandText.baseName) ?? ""
             let anyHereBlockedRoot = hereList.compactMap { $0.flatMap { env.blockedRootContaining($0) } }.first
             if anyHereBlockedRoot != nil { enteredBlockedSoFar = true }
@@ -240,17 +275,15 @@ extension PersonalAgentFirewall {
             }
 
             // 1. Check all assignments (including `CDPATH` ancestor checks and `export`/`declare` assignments).
-            for (varName, value) in extracted.assignments {
-                if let violation = verifyAssignment(name: varName, value: value, hereList: hereList, env: env) {
+            for (varName, valueWord) in extracted.assignments {
+                if let violation = verifyAssignment(name: varName, value: valueWord, hereList: hereList, env: env) {
                     return violation
                 }
             }
             if ["export", "declare", "local", "typeset", "readonly"].contains(firstName) {
-                for arg in cmdWords.dropFirst() {
-                    if let eq = arg.firstIndex(of: "="), isEnvVarName(String(arg[..<eq])) {
-                        let varName = String(arg[..<eq])
-                        let value = String(arg[arg.index(after: eq)...])
-                        if let violation = verifyAssignment(name: varName, value: value, hereList: hereList, env: env) {
+                for argWord in cmdWordTokens.dropFirst() {
+                    if let (varName, valueWord) = splitAssignmentWord(argWord) {
+                        if let violation = verifyAssignment(name: varName, value: valueWord, hereList: hereList, env: env) {
                             return violation
                         }
                     }
@@ -278,7 +311,7 @@ extension PersonalAgentFirewall {
                         if anyHereBlockedRoot != nil || enteredBlockedSoFar {
                             // Fail closed when target cannot be resolved cleanly outside all blocked roots
                             // (e.g. `> "$PWD/../blocked"`, `> ~-/../blocked`, `> "$X"`).
-                            guard let resolved = canonicalRealPath(target, cwd: here, home: env.home, homeUsers: env.homeUsers) else {
+                            guard let resolved = canonicalRealPath(target.text, cwd: here, home: env.home, homeUsers: env.homeUsers) else {
                                 return anyHereBlockedRoot?.displayName ?? env.blockedRoots.first?.displayName
                             }
                             if let root = env.blockedRootContaining(resolved) {
@@ -302,7 +335,7 @@ extension PersonalAgentFirewall {
                             return violation
                         }
                         if anyHereBlockedRoot != nil || enteredBlockedSoFar,
-                           canonicalRealPath(target, cwd: here, home: env.home, homeUsers: env.homeUsers) == nil {
+                           canonicalRealPath(target.text, cwd: here, home: env.home, homeUsers: env.homeUsers) == nil {
                             return anyHereBlockedRoot?.displayName ?? env.blockedRoots.first?.displayName
                         }
                         if env.blockedRootForPathOrMention(target, cwd: here) != nil {
@@ -338,8 +371,9 @@ extension PersonalAgentFirewall {
                 continue
             }
             if firstName == "cd" || firstName == "pushd" {
-                let target = cmdWords.dropFirst().first { !$0.hasPrefix("-") || $0 == "-" }
-                if let target {
+                let targetToken = cmdWordTokens.dropFirst().first { !$0.text.hasPrefix("-") || $0.text == "-" }
+                if let targetToken {
+                    let target = targetToken.text
                     if target == "-" {
                         if enteredBlockedSoFar || everEnteredBlocked {
                             return anyHereBlockedRoot?.displayName ?? env.blockedRoots.first?.displayName
@@ -347,7 +381,7 @@ extension PersonalAgentFirewall {
                         continue
                     }
                     for here in hereList {
-                        if let violation = env.verifyAllowlistedPathIfBlocked(target, cwd: here) {
+                        if let violation = env.verifyAllowlistedPathIfBlocked(targetToken, cwd: here) {
                             return violation
                         }
                         if let nextDir = canonicalRealPath(target, cwd: here, home: env.home, homeUsers: env.homeUsers),
@@ -368,7 +402,7 @@ extension PersonalAgentFirewall {
 
                 // Always unwrap `bash -c` / `eval` unconditionally so symlinks inside nested scripts are caught.
                 if let nestedResult = evaluateNestedShellIfPresent(
-                    cmdWords: cmdWords,
+                    cmdWordTokens: cmdWordTokens,
                     here: here,
                     hereBlockedRoot: hereBlockedRoot,
                     env: env,
@@ -381,14 +415,14 @@ extension PersonalAgentFirewall {
                 }
 
                 // Check whether this segment touches any blocked root at all.
-                let wordsTouchBlocked = cmdWords.contains { wordTouchesOrMentionsBlocked($0, cwd: here, env: env) }
+                let wordsTouchBlocked = cmdWordTokens.contains { wordTouchesOrMentionsBlocked($0, cwd: here, env: env) }
                 guard wordsTouchBlocked || hereBlockedRoot != nil || inputRedirectTouchedBlocked else {
                     continue
                 }
 
                 // Enforce strict allowlist operation modes for any segment touching a blocked root.
                 if let violation = evaluateBlockedTouchingCommand(
-                    cmdWords: cmdWords,
+                    cmdWordTokens: cmdWordTokens,
                     here: here,
                     hereBlockedRoot: hereBlockedRoot,
                     wordsTouchBlocked: wordsTouchBlocked,
@@ -406,16 +440,51 @@ extension PersonalAgentFirewall {
 
     private static func verifyAssignment(
         name: String,
-        value: String,
+        value: ShellWord,
         hereList: [String?],
         env: ResolvedEnvironment
     ) -> String? {
+        // Because bash strips quotes on scalar assignment RHS, any later unquoted `$VAR` undergoes
+        // IFS word-splitting + pathname globbing on the stored string.
+        // - Non-JSON assignments ALWAYS check `value.text` with full pattern matching (`checkPatterns: true`).
+        // - Strictly quoted JSON payloads (`PAYLOAD='[{...},...]'`) skip whole-string brace expansion
+        //   only, while STILL checking `firstMentionedBlockedRoot` + `canonicalRealPath` AND scanning
+        //   every whitespace/JSON-leaf token for glob patterns (`*`, `?`, `[`) against blocked roots.
+        let isStrictlyQuotedJSON = !value.hasUnquotedPattern
+            && ResolvedEnvironment.isJSONObjectOrObjectArray(value.text)
+        let jsonLeafTokens: [String]
+        if isStrictlyQuotedJSON {
+            var tokens: [String] = []
+            for leaf in ResolvedEnvironment.jsonStringLeaves(in: value.text) {
+                for piece in leaf.split(whereSeparator: \.isWhitespace) {
+                    let s = String(piece)
+                    if s.contains("*") || s.contains("?") || s.contains("[") {
+                        tokens.append(s)
+                    }
+                }
+            }
+            jsonLeafTokens = tokens
+        } else {
+            jsonLeafTokens = []
+        }
+
         for here in hereList {
-            if let root = env.blockedRootForPathOrMention(value, cwd: here) {
-                return root.displayName
+            if isStrictlyQuotedJSON {
+                if let root = env.blockedRootForPathOrMention(value.text, cwd: here, checkPatterns: false) {
+                    return root.displayName
+                }
+                for token in jsonLeafTokens {
+                    if let root = env.patternCouldMatchBlockedRoot(token, cwd: here) {
+                        return root.displayName
+                    }
+                }
+            } else {
+                if let root = env.blockedRootForPathOrMention(value.text, cwd: here, checkPatterns: true) {
+                    return root.displayName
+                }
             }
             if name == "CDPATH" {
-                for entry in value.split(separator: ":", omittingEmptySubsequences: false).map(String.init) {
+                for entry in value.text.split(separator: ":", omittingEmptySubsequences: false).map(String.init) {
                     let candidate = entry.isEmpty ? (here ?? env.home) : entry
                     guard let resolved = canonicalRealPath(candidate, cwd: here, home: env.home, homeUsers: env.homeUsers) else {
                         return env.blockedRoots.first?.displayName
@@ -429,6 +498,22 @@ extension PersonalAgentFirewall {
         return nil
     }
 
+    private static func verifyAssignment(
+        name: String,
+        value: String,
+        hereList: [String?],
+        env: ResolvedEnvironment
+    ) -> String? {
+        verifyAssignment(name: name, value: ShellWord(unquotedLiteral: value), hereList: hereList, env: env)
+    }
+
+    private static func splitAssignmentWord(_ word: ShellWord) -> (name: String, value: ShellWord)? {
+        guard let eqIdx = word.atoms.firstIndex(where: { $0.char == "=" }) else { return nil }
+        let name = String(word.atoms[..<eqIdx].map(\.char))
+        guard isEnvVarName(name) else { return nil }
+        return (name, ShellWord(atoms: Array(word.atoms[(eqIdx + 1)...])))
+    }
+
     private enum NestedShellResult {
         case violation(String)
         case handledCleanly
@@ -437,17 +522,18 @@ extension PersonalAgentFirewall {
     /// Detects `bash -c <script>`, `sh -ec <script>`, `eval <script>` (directly or under safe wrappers)
     /// and evaluates the inner script recursively. Returns `nil` if the command is not a nested shell eval.
     private static func evaluateNestedShellIfPresent(
-        cmdWords: [String],
+        cmdWordTokens: [ShellWord],
         here: String?,
         hereBlockedRoot: BlockedRoot?,
         env: ResolvedEnvironment,
         depth: Int
     ) -> NestedShellResult? {
+        let cmdWords = cmdWordTokens.map(\.text)
         let inner: [String]
-        switch unwrapSafeWrappers(cmdWords, cwd: here, env: env) {
+        switch unwrapSafeWrappers(cmdWordTokens, cwd: here, env: env) {
         case .unwrapped(let words):
             guard !words.isEmpty else { return nil }
-            inner = words
+            inner = words.map(\.text)
         case .rejected(let violation):
             if let violation { return .violation(violation) }
             // Even when a wrapper used an unknown/combined flag (e.g. `env -vu cat sh -c '...'`),
@@ -522,7 +608,7 @@ extension PersonalAgentFirewall {
     }
 
     private static func evaluateBlockedTouchingCommand(
-        cmdWords: [String],
+        cmdWordTokens: [ShellWord],
         here: String?,
         hereBlockedRoot: BlockedRoot?,
         wordsTouchBlocked: Bool,
@@ -530,19 +616,21 @@ extension PersonalAgentFirewall {
         env: ResolvedEnvironment,
         depth: Int
     ) -> String? {
+        let cmdWords = cmdWordTokens.map(\.text)
         let fallbackRoot = hereBlockedRoot
-            ?? firstBlockedRoot(in: cmdWords, cwd: here, env: env)
+            ?? firstBlockedRoot(in: cmdWordTokens, cwd: here, env: env)
             ?? env.blockedRoots.first!
 
         // Unwrap safe wrappers (strict allowlist of safe flags only).
-        let inner: [String]
-        switch unwrapSafeWrappers(cmdWords, cwd: here, env: env) {
+        let innerTokens: [ShellWord]
+        switch unwrapSafeWrappers(cmdWordTokens, cwd: here, env: env) {
         case .unwrapped(let words):
             guard !words.isEmpty else { return fallbackRoot.displayName }
-            inner = words
+            innerTokens = words
         case .rejected(let violation):
             return violation ?? fallbackRoot.displayName
         }
+        let inner = innerTokens.map(\.text)
 
         let exe = ShellCommandText.baseName(inner[0])
 
@@ -588,7 +676,7 @@ extension PersonalAgentFirewall {
 
         // Every word in `inner` that resolves into or textually mentions a blocked root must be
         // a clean allowlisted path (never arbitrary inline code, traversal, globs, or non-allowlisted paths).
-        for word in inner {
+        for word in innerTokens {
             if let violation = verifyCommandWordIfBlocked(word, cwd: here, env: env) {
                 return violation
             }
@@ -655,18 +743,18 @@ extension PersonalAgentFirewall {
     // MARK: - Wrapper Unwrapping & Interpreter / Read-Only Validators
 
     private enum UnwrapResult {
-        case unwrapped([String])
+        case unwrapped([ShellWord])
         case rejected(String?)
     }
 
     private static func unwrapSafeWrappers(
-        _ words: [String],
+        _ words: [ShellWord],
         cwd: String?,
         env: ResolvedEnvironment
     ) -> UnwrapResult {
         var current = words
         while let first = current.first {
-            let name = ShellCommandText.baseName(first)
+            let name = ShellCommandText.baseName(first.text)
             var rest = Array(current.dropFirst())
             switch name {
             case "xargs", "sudo", "doas", "su":
@@ -674,7 +762,8 @@ extension PersonalAgentFirewall {
 
             case "env":
                 // Strict flag allowlist to prevent `-vu`/`-iu`/`-P`/`-C`/`-S` argument desync.
-                while let next = rest.first {
+                while let nextWord = rest.first {
+                    let next = nextWord.text
                     if next == "--" {
                         rest.removeFirst()
                         break
@@ -693,8 +782,8 @@ extension PersonalAgentFirewall {
                         continue
                     }
                     if next.hasPrefix("--unset=") {
-                        let val = String(next.dropFirst("--unset=".count))
-                        if let root = env.blockedRootForPathOrMention(val, cwd: cwd) {
+                        if let valWord = flagEqualsValueWord(nextWord),
+                           let root = env.blockedRootForPathOrMention(valWord, cwd: cwd) {
                             return .rejected(root.displayName)
                         }
                         rest.removeFirst()
@@ -703,10 +792,8 @@ extension PersonalAgentFirewall {
                     if next.hasPrefix("-") {
                         return .rejected(nil) // Fail closed on any other flag (-C, -S, -P, -vu, etc.).
                     }
-                    if let eq = next.firstIndex(of: "="), isEnvVarName(String(next[..<eq])) {
-                        let varName = String(next[..<eq])
-                        let val = String(next[next.index(after: eq)...])
-                        if let violation = verifyAssignment(name: varName, value: val, hereList: [cwd], env: env) {
+                    if let (varName, valWord) = splitAssignmentWord(nextWord) {
+                        if let violation = verifyAssignment(name: varName, value: valWord, hereList: [cwd], env: env) {
                             return .rejected(violation)
                         }
                         rest.removeFirst()
@@ -719,7 +806,8 @@ extension PersonalAgentFirewall {
 
             case "exec":
                 // Handle `-a <argv0>` explicitly so `<argv0>` cannot disguise the real executable.
-                while let flag = rest.first, flag.hasPrefix("-") {
+                while let flagWord = rest.first, flagWord.text.hasPrefix("-") {
+                    let flag = flagWord.text
                     if flag == "--" { rest.removeFirst(); break }
                     if flag == "-l" || flag == "-c" {
                         rest.removeFirst()
@@ -740,7 +828,8 @@ extension PersonalAgentFirewall {
                 current = rest
 
             case "timeout", "gtimeout":
-                while let flag = rest.first, flag.hasPrefix("-") {
+                while let flagWord = rest.first, flagWord.text.hasPrefix("-") {
+                    let flag = flagWord.text
                     if flag == "--" { rest.removeFirst(); break }
                     if ["--preserve-status", "--foreground", "-v", "--verbose"].contains(flag) {
                         rest.removeFirst()
@@ -756,7 +845,8 @@ extension PersonalAgentFirewall {
                         continue
                     }
                     if flag.hasPrefix("--kill-after=") || flag.hasPrefix("--signal=") {
-                        if let root = env.blockedRootForPathOrMention(flag, cwd: cwd) {
+                        if let valWord = flagEqualsValueWord(flagWord),
+                           let root = env.blockedRootForPathOrMention(valWord, cwd: cwd) {
                             return .rejected(root.displayName)
                         }
                         rest.removeFirst()
@@ -773,7 +863,8 @@ extension PersonalAgentFirewall {
                 current = rest
 
             case "nice":
-                while let flag = rest.first, flag.hasPrefix("-") {
+                while let flagWord = rest.first, flagWord.text.hasPrefix("-") {
+                    let flag = flagWord.text
                     if flag == "--" { rest.removeFirst(); break }
                     if flag == "-n" || flag == "--adjustment" {
                         rest.removeFirst()
@@ -794,7 +885,8 @@ extension PersonalAgentFirewall {
                 current = rest
 
             case "arch":
-                while let flag = rest.first, flag.hasPrefix("-") {
+                while let flagWord = rest.first, flagWord.text.hasPrefix("-") {
+                    let flag = flagWord.text
                     if flag == "--" { rest.removeFirst(); break }
                     if ["-arm64", "-x86_64", "-64", "-32"].contains(flag) {
                         rest.removeFirst()
@@ -806,7 +898,8 @@ extension PersonalAgentFirewall {
                 current = rest
 
             case "caffeinate":
-                while let flag = rest.first, flag.hasPrefix("-") {
+                while let flagWord = rest.first, flagWord.text.hasPrefix("-") {
+                    let flag = flagWord.text
                     if flag == "--" { rest.removeFirst(); break }
                     if ["-i", "-d", "-m", "-s", "-u"].contains(flag) {
                         rest.removeFirst()
@@ -827,7 +920,8 @@ extension PersonalAgentFirewall {
                 current = rest
 
             case "nohup", "command", "time":
-                while let flag = rest.first, flag.hasPrefix("-") {
+                while let flagWord = rest.first, flagWord.text.hasPrefix("-") {
+                    let flag = flagWord.text
                     if flag == "--" { rest.removeFirst(); break }
                     if flag == "-p", name != "nohup" {
                         rest.removeFirst()
@@ -840,8 +934,8 @@ extension PersonalAgentFirewall {
 
             case "cantrip":
                 // Support `cantrip secret run <item...> -- <wrapped command>`.
-                guard rest.count >= 4, rest[0] == "secret", rest[1] == "run",
-                      let dashDash = rest.firstIndex(of: "--"),
+                guard rest.count >= 4, rest[0].text == "secret", rest[1].text == "run",
+                      let dashDash = rest.firstIndex(where: { $0.text == "--" }),
                       dashDash + 1 < rest.count else {
                     return .unwrapped(current)
                 }
@@ -1205,36 +1299,48 @@ extension PersonalAgentFirewall {
         return lstat(candidate, &st) == 0
     }
 
-    /// Extracts a path suffix glued onto one or more short flags, e.g. `-f/path`, `-uo/path`, `-nf~/path`.
-    private static func gluedShortFlagPathSuffix(_ word: String) -> String? {
-        guard word.hasPrefix("-"), !word.hasPrefix("--"), word.count >= 3 else { return nil }
-        var idx = word.index(after: word.startIndex)
+    /// Extracts a path suffix glued onto one or more short flags, preserving per-atom quoting.
+    private static func gluedShortFlagPathSuffix(_ wordToken: ShellWord) -> ShellWord? {
+        let atoms = wordToken.atoms
+        guard atoms.count >= 3, atoms[0].char == "-", atoms[1].char != "-" else { return nil }
+        var idx = 1
         var flagCount = 0
-        while idx < word.endIndex, word[idx].isASCII && word[idx].isLetter {
+        while idx < atoms.count, atoms[idx].char.isASCII && atoms[idx].char.isLetter {
             flagCount += 1
-            idx = word.index(after: idx)
+            idx += 1
         }
-        guard flagCount >= 1, idx < word.endIndex else { return nil }
-        let suffix = String(word[idx...])
+        guard flagCount >= 1, idx < atoms.count else { return nil }
+        let suffixWord = ShellWord(atoms: Array(atoms[idx...]))
+        let suffix = suffixWord.text
         if suffix.hasPrefix("/") || suffix.hasPrefix("~")
+            || suffix.hasPrefix("./") || suffix.hasPrefix("../")
             || suffix.hasPrefix("$HOME/") || suffix.hasPrefix("${HOME}/") {
-            return suffix
+            return suffixWord
         }
         return nil
     }
 
+    private static func flagEqualsValueWord(_ wordToken: ShellWord) -> ShellWord? {
+        guard wordToken.text.hasPrefix("-"),
+              let eqIdx = wordToken.atoms.firstIndex(where: { $0.char == "=" }) else {
+            return nil
+        }
+        return ShellWord(atoms: Array(wordToken.atoms[(eqIdx + 1)...]))
+    }
+
     private static func wordTouchesOrMentionsBlocked(
-        _ word: String,
+        _ wordToken: ShellWord,
         cwd: String?,
         env: ResolvedEnvironment
     ) -> Bool {
+        let word = wordToken.text
         if env.firstMentionedBlockedRoot(in: word) != nil { return true }
-        if env.patternCouldMatchBlockedRoot(word, cwd: cwd) != nil { return true }
-        if word.hasPrefix("-"), let eq = word.firstIndex(of: "=") {
-            let val = String(word[word.index(after: eq)...])
-            if env.blockedRootForPathOrMention(val, cwd: cwd) != nil { return true }
+        if wordToken.hasUnquotedPattern, env.patternCouldMatchBlockedRoot(atoms: wordToken.atoms, cwd: cwd) != nil { return true }
+        if let valWord = flagEqualsValueWord(wordToken),
+           env.blockedRootForPathOrMention(valWord, cwd: cwd) != nil {
+            return true
         }
-        if let glued = gluedShortFlagPathSuffix(word),
+        if let glued = gluedShortFlagPathSuffix(wordToken),
            env.blockedRootForPathOrMention(glued, cwd: cwd) != nil {
             return true
         }
@@ -1252,18 +1358,19 @@ extension PersonalAgentFirewall {
     }
 
     private static func firstBlockedRoot(
-        in words: [String],
+        in words: [ShellWord],
         cwd: String?,
         env: ResolvedEnvironment
     ) -> BlockedRoot? {
-        for word in words {
+        for wordToken in words {
+            let word = wordToken.text
             if let root = env.firstMentionedBlockedRoot(in: word) { return root }
-            if let root = env.patternCouldMatchBlockedRoot(word, cwd: cwd) { return root }
-            if word.hasPrefix("-"), let eq = word.firstIndex(of: "=") {
-                let val = String(word[word.index(after: eq)...])
-                if let root = env.blockedRootForPathOrMention(val, cwd: cwd) { return root }
+            if wordToken.hasUnquotedPattern, let root = env.patternCouldMatchBlockedRoot(atoms: wordToken.atoms, cwd: cwd) { return root }
+            if let valWord = flagEqualsValueWord(wordToken),
+               let root = env.blockedRootForPathOrMention(valWord, cwd: cwd) {
+                return root
             }
-            if let glued = gluedShortFlagPathSuffix(word),
+            if let glued = gluedShortFlagPathSuffix(wordToken),
                let root = env.blockedRootForPathOrMention(glued, cwd: cwd) {
                 return root
             }
@@ -1276,26 +1383,34 @@ extension PersonalAgentFirewall {
         return nil
     }
 
+    private static func firstBlockedRoot(
+        in words: [String],
+        cwd: String?,
+        env: ResolvedEnvironment
+    ) -> BlockedRoot? {
+        firstBlockedRoot(in: words.map { ShellWord(unquotedLiteral: $0) }, cwd: cwd, env: env)
+    }
+
     private static func verifyCommandWordIfBlocked(
-        _ word: String,
+        _ wordToken: ShellWord,
         cwd: String?,
         env: ResolvedEnvironment
     ) -> String? {
-        if word.hasPrefix("-"), let eq = word.firstIndex(of: "=") {
-            let val = String(word[word.index(after: eq)...])
-            if let violation = env.verifyAllowlistedPathIfBlocked(val, cwd: cwd) {
+        let word = wordToken.text
+        if let valWord = flagEqualsValueWord(wordToken) {
+            if let violation = env.verifyAllowlistedPathIfBlocked(valWord, cwd: cwd) {
                 return violation
             }
             return nil
         }
-        if let glued = gluedShortFlagPathSuffix(word) {
+        if let glued = gluedShortFlagPathSuffix(wordToken) {
             return env.verifyAllowlistedPathIfBlocked(glued, cwd: cwd)
         }
-        if let globRoot = env.patternCouldMatchBlockedRoot(word, cwd: cwd) {
+        if wordToken.hasUnquotedPattern, let globRoot = env.patternCouldMatchBlockedRoot(atoms: wordToken.atoms, cwd: cwd) {
             return globRoot.displayName
         }
         if looksLikePath(word) || (!word.hasPrefix("-") && isExecutableFileCandidate(word, cwd: cwd)) {
-            return env.verifyAllowlistedPathIfBlocked(word, cwd: cwd)
+            return env.verifyAllowlistedPathIfBlocked(wordToken, cwd: cwd)
         }
         if let mentioned = env.firstMentionedBlockedRoot(in: word) {
             return mentioned.displayName
@@ -1306,25 +1421,25 @@ extension PersonalAgentFirewall {
     // MARK: - Quote-Aware Shell Segment Tokenizer
 
     private struct ExtractedWords {
-        var assignments: [(name: String, value: String)]
-        var commandWords: [String]
+        var assignments: [(name: String, value: ShellWord)]
+        var commandWords: [ShellWord]
     }
 
     private static func extractWords(from tokens: [ShellToken]) -> ExtractedWords {
-        var words: [String] = []
+        var words: [ShellWord] = []
         for token in tokens {
-            if case .word(let unquoted) = token {
-                words.append(unquoted)
+            if case .word(let word) = token {
+                words.append(word)
             }
         }
-        var assignments: [(name: String, value: String)] = []
+        var assignments: [(name: String, value: ShellWord)] = []
         while let first = words.first {
-            if controlKeywords.contains(first) {
+            if controlKeywords.contains(first.text) {
                 words.removeFirst()
                 continue
             }
-            if let eq = first.firstIndex(of: "="), isEnvVarName(String(first[..<eq])) {
-                assignments.append((String(first[..<eq]), String(first[first.index(after: eq)...])))
+            if let split = splitAssignmentWord(first) {
+                assignments.append(split)
                 words.removeFirst()
                 continue
             }
@@ -1401,8 +1516,8 @@ extension PersonalAgentFirewall {
             }
         }
 
-        func readWord() -> String? {
-            var word = ""
+        func readWord() -> ShellWord? {
+            var atoms: [ShellAtom] = []
             var quote: Character?
             var ansiQuote = false
             var escaped = false
@@ -1411,8 +1526,24 @@ extension PersonalAgentFirewall {
             while index < chars.count {
                 let ch = chars[index]
                 if escaped {
-                    word.append(ch)
                     escaped = false
+                    // POSIX line continuation (`\<newline>`): completely elided outside single quotes.
+                    if ch == "\n" {
+                        consumed = true
+                        index += 1
+                        continue
+                    }
+                    if quote == "\"" {
+                        // Inside double quotes, backslash only escapes `"`, `$`, `` ` ``, `\`.
+                        if ch == "\"" || ch == "$" || ch == "`" || ch == "\\" {
+                            atoms.append(ShellAtom(char: ch, quote: .singleOrEscaped))
+                        } else {
+                            atoms.append(ShellAtom(char: "\\", quote: .doubleQuoted))
+                            atoms.append(ShellAtom(char: ch, quote: .doubleQuoted))
+                        }
+                    } else {
+                        atoms.append(ShellAtom(char: ch, quote: .singleOrEscaped))
+                    }
                     consumed = true
                     index += 1
                     continue
@@ -1428,12 +1559,12 @@ extension PersonalAgentFirewall {
                     if ch == "\\" {
                         index += 1
                         if let decoded = decodeAnsiEscape() {
-                            word.append(decoded)
+                            atoms.append(ShellAtom(char: decoded, quote: .singleOrEscaped))
                         }
                         consumed = true
                         continue
                     }
-                    word.append(ch)
+                    atoms.append(ShellAtom(char: ch, quote: .singleOrEscaped))
                     consumed = true
                     index += 1
                     continue
@@ -1448,7 +1579,7 @@ extension PersonalAgentFirewall {
                     if ch == open {
                         quote = nil
                     } else {
-                        word.append(ch)
+                        atoms.append(ShellAtom(char: ch, quote: open == "\"" ? .doubleQuoted : .singleOrEscaped))
                     }
                     consumed = true
                     index += 1
@@ -1462,7 +1593,9 @@ extension PersonalAgentFirewall {
                     continue
                 }
                 if ch == "'" || ch == "\"" {
-                    if word.hasSuffix("$") { word.removeLast() }
+                    if ch == "\"", let last = atoms.last, last.unquoted && last.char == "$" {
+                        atoms.removeLast()
+                    }
                     quote = ch
                     consumed = true
                     index += 1
@@ -1474,11 +1607,11 @@ extension PersonalAgentFirewall {
                 if ch == "&", index + 1 < chars.count, chars[index + 1] == ">" {
                     break
                 }
-                word.append(ch)
+                atoms.append(ShellAtom(char: ch, quote: .unquoted))
                 consumed = true
                 index += 1
             }
-            return consumed ? word : nil
+            return consumed ? ShellWord(atoms: atoms) : nil
         }
 
         func isAllDigits(_ text: String) -> Bool {
@@ -1509,7 +1642,7 @@ extension PersonalAgentFirewall {
             if index + 2 < chars.count, chars[index] == "<", chars[index + 1] == "<", chars[index + 2] == "<" {
                 index += 3
                 skipSpaces()
-                let value = readWord() ?? ""
+                let value = readWord()?.text ?? ""
                 tokens.append(.hereString(value: value))
                 continue
             }
@@ -1542,7 +1675,7 @@ extension PersonalAgentFirewall {
                     index += 1
                     skipSpaces()
                     let target = readWord()
-                    if let target, target == "-" || isAllDigits(target) {
+                    if let target, target.text == "-" || isAllDigits(target.text) {
                         tokens.append(.fdDup)
                     } else {
                         tokens.append(.outputRedirect(target: target))
@@ -1565,7 +1698,7 @@ extension PersonalAgentFirewall {
                     index += 1
                     skipSpaces()
                     let target = readWord()
-                    if let target, target == "-" || isAllDigits(target) {
+                    if let target, target.text == "-" || isAllDigits(target.text) {
                         tokens.append(.fdDup)
                     } else {
                         tokens.append(.inputRedirect(target: target))
@@ -1578,7 +1711,7 @@ extension PersonalAgentFirewall {
             }
 
             if let word = readWord() {
-                tokens.append(.word(unquoted: word))
+                tokens.append(.word(word))
             } else {
                 index += 1
             }

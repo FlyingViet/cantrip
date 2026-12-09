@@ -2199,4 +2199,223 @@ final class SpecialistAgentsXCTests: XCTestCase {
         )
         XCTAssertEqual(protectedDecision.verdict, .deny, "Local firewall allowlist must stay write-protected from Home/agents")
     }
+
+    func testPersonalAgentAllowlistedHelperWithMultiObjectJSONStdinAndGuardrails() throws {
+        let root = try makeTempDir()
+        let fakeHome = root.appendingPathComponent("home", isDirectory: true)
+        let scriptsDir = fakeHome.appendingPathComponent("workspace/scripts", isDirectory: true)
+        let otherRepoDir = fakeHome.appendingPathComponent("repos/app-repo", isDirectory: true)
+        for dir in [scriptsDir, otherRepoDir] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        let receiptHelper = scriptsDir.appendingPathComponent("file-receipts.py")
+        let blockedHelper = scriptsDir.appendingPathComponent("unlisted-helper.py")
+        let repoFile = otherRepoDir.appendingPathComponent("App.swift")
+        for file in [receiptHelper, blockedHelper, repoFile] {
+            try "# fixture\n".write(to: file, atomically: true, encoding: .utf8)
+        }
+
+        let storeDir = root.appendingPathComponent("home-store", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        let library = SharedRuleLibrary(fileURL: storeDir.appendingPathComponent("rules.json"))
+        let store = SpecialistAgentStore(fileURL: storeDir.appendingPathComponent("agents.json"), ruleLibrary: library)
+
+        let spendRule = try library.create(
+            title: "Ask Before Spending",
+            instruction: "Always pause and ask for explicit approval before spending money, booking flights, or deleting records.",
+            kind: .guardrail,
+            category: "safety",
+            enabled: true,
+            guardrailSpec: AgentGuardrailSpec(preset: .approvalBeforeSpending)
+        )
+        let readOnlySharedRule = try library.create(
+            title: "Keep Personal & Homelab MCPs Read-Only",
+            instruction: "Keep personal and homelab MCP tools strictly read-only.",
+            kind: .guardrail,
+            category: "safety",
+            enabled: true,
+            guardrailSpec: AgentGuardrailSpec(preset: .readOnlyMCP, mcpServers: ["personal", "homelab"])
+        )
+        let privacyRule = try library.create(
+            title: "Keep Private Data Local",
+            instruction: "Never pass raw account numbers, secrets, or tokens across agents; keep personal mail local.",
+            kind: .guardrail,
+            category: "privacy",
+            enabled: true
+        )
+
+        let financeCoach = try store.create(SpecialistAgentCreateInput(
+            name: "Finance Coach",
+            subtitle: "Personal finance & bills",
+            sharedRuleLinks: [
+                AgentRuleLink(ruleID: spendRule.id, paused: false),
+                AgentRuleLink(ruleID: readOnlySharedRule.id, paused: false),
+                AgentRuleLink(ruleID: privacyRule.id, paused: false),
+            ],
+            customRules: [
+                AgentCustomRule(
+                    instruction: "Keep finance, archive, and mail MCP tools strictly read-only.",
+                    kind: .guardrail,
+                    category: "finance",
+                    enabled: true,
+                    guardrailSpec: AgentGuardrailSpec(preset: .readOnlyMCP, mcpServers: ["homelab", "personal"])
+                ),
+            ],
+            allowedMCPServers: ["homelab", "personal", "cantrip_code"],
+            canAccessCodingProjects: false
+        ))
+
+        let allowlist = PersonalFirewallAllowlist(
+            version: 1,
+            readExecuteFiles: ["~/workspace/scripts/file-receipts.py"],
+            readExecuteDirectories: []
+        )
+        try store.allowlistStore.save(allowlist)
+
+        let blockedPaths = [scriptsDir.path, otherRepoDir.path]
+        let compiled = try XCTUnwrap(store.compiledPolicy(for: financeCoach.id, blockedProjectPaths: blockedPaths))
+        XCTAssertFalse(compiled.canAccessCodingProjects)
+
+        let context = AgentPolicyContext(
+            home: AgentPolicyMatcher.canonical(fakeHome.path),
+            worktree: AgentPolicyMatcher.canonical(fakeHome.path),
+            project: nil,
+            temporaryRoots: ["/tmp"],
+            repository: { _ in nil },
+            gitAuthor: { _ in nil }
+        )
+        let emptyDoc = AgentPolicyDocument(rules: [])
+
+        func decide(_ request: CantripHomeActionRequest) -> AgentPolicyOutcome {
+            AgentPolicyGate.decide(
+                request,
+                guardrail: .unattended,
+                approval: .automatic,
+                label: "Bills monitor",
+                workdir: fakeHome.path,
+                policy: emptyDoc,
+                context: context,
+                agentPolicy: compiled
+            )
+        }
+
+        // 4+ JSON objects (5 keys each => 5^4 = 625 > 64 naive brace combinations) piped into allowlisted helper.
+        let fourItemJSON = #"[{"rowid":1001,"provider":"Acme Mobile","type":"Notice","amount":45.00,"date":"2026-12-09"},{"rowid":1002,"provider":"CloudDNS","type":"Receipt","amount":39.99,"date":"2026-12-09"},{"rowid":1003,"provider":"CloudDNS","type":"Receipt","amount":39.99,"date":"2026-12-09"},{"rowid":1004,"provider":"DevDB","type":"Receipt","amount":25.00,"date":"2026-12-09"}]"#
+        let escapedDoubleJSON = fourItemJSON.replacingOccurrences(of: "\"", with: "\\\"")
+
+        let repoSubdir = otherRepoDir.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: repoSubdir, withIntermediateDirectories: true)
+        let symlinkToRepoSubdir = fakeHome.appendingPathComponent("link-to-sub")
+        try FileManager.default.createSymbolicLink(atPath: symlinkToRepoSubdir.path, withDestinationPath: repoSubdir.path)
+
+        let allowedCommands = [
+            "echo '\(fourItemJSON)' | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file 2>&1 | tail -20",
+            "echo \"\(escapedDoubleJSON)\" | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+            "printf '%s' '\(fourItemJSON)' | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+            "/usr/bin/python3 ~/workspace/scripts/file-receipts.py file <<< '\(fourItemJSON)'",
+            "/usr/bin/python3 ~/workspace/scripts/file-receipts.py file <<'EOF'\n\(fourItemJSON)\nEOF",
+            "PAYLOAD='\(fourItemJSON)'; printf '%s' \"$PAYLOAD\" | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+            "export PAYLOAD='\(fourItemJSON)'; printf '%s' \"$PAYLOAD\" | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+            "env PAYLOAD='\(fourItemJSON)' /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+        ]
+        for cmd in allowedCommands {
+            let outcome = decide(.shell(cmd))
+            if case .allow = outcome {} else {
+                XCTFail("Expected allow for allowlisted helper with piped JSON (\(cmd)), got \(outcome)")
+            }
+        }
+
+        // Even if the backend puts a quoted multi-object JSON payload containing a slash into possiblePaths, it must not false-positive.
+        let slashJSON = #"[{"rowid":1001,"provider":"Cloud/DNS","type":"Notice","amount":45.00,"date":"2026-12-09"},{"rowid":1002,"provider":"Acme/Web","type":"Receipt","amount":19.99,"date":"2026-12-09"},{"rowid":1003,"provider":"Dev/DB","type":"Receipt","amount":25.00,"date":"2026-12-09"},{"rowid":1004,"provider":"Host/Net","type":"Receipt","amount":12.00,"date":"2026-12-09"}]"#
+        let withPossiblePaths = CantripHomeActionRequest(
+            kind: .shell,
+            command: "echo '\(slashJSON)' | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+            paths: [slashJSON, "/usr/bin/python3", "~/workspace/scripts/file-receipts.py"]
+        )
+        if case .allow = decide(withPossiblePaths) {} else {
+            XCTFail("Expected allow when quoted multi-object JSON appears in possiblePaths, got \(decide(withPossiblePaths))")
+        }
+
+        // Non-allowlisted scripts, unquoted JSON-shaped brace/glob bypasses, brace bombs, quote/escape desyncs,
+        // `${...}` inside braces, double-quoted `$PWD`/`${HOME:-}`, sequence ranges + overflow bounds,
+        // post-glob `.`/`..`, symlink pre-glob `..`, mixed/JSON-split assignments, line continuations,
+        // relative glued short flags, and nested `bash -c` escapes ALL remain DENIED (never crash).
+        let homeNoSlash = String(fakeHome.path.dropFirst())
+        let deniedCommands = [
+            "echo '\(fourItemJSON)' | /usr/bin/python3 ~/workspace/scripts/unlisted-helper.py file",
+            "echo '[{\"path\":\"~/repos/app-repo/App.swift\"}]' | /usr/bin/python3 ~/workspace/scripts/file-receipts.py file",
+            // Unquoted JSON-shaped brace+glob tricks
+            #"cat {\"a\":\"x,~/[r]epos/app-repo/App.swift,y\"}"#,
+            #"cat {'"a":"x',~/repo{s,z}/app-repo/App.swift,'y"'}"#,
+            // Brace-bomb (>64 combinations) attacks from non-ancestor cwd, with `..`, or with unexpanded vars
+            "cd /tmp && cat {\(fakeHome.path)/[r]epos/app-repo/App.swift,a,b,c,d,e}{,1,2,3,4,5}{,x,y}",
+            "cat ~/Downloads/{.,a,b,c,d}/{.,1,2,3,4}/{.,x,y,z,w}/../[r]epos/app-repo/App.swift",
+            "cat ${HOME:-}/repos/{app-repo,a,b,c,d}/{.,1,2,3,4}/{.,x,y,z,w}/App.swift",
+            "cat $PWD/repos/{app-repo,a,b,c,d}/{.,1,2,3,4}/{.,x,y,z,w}/App.swift",
+            "cat ~/repos/{a,b,c,d,e}/{1,2,3,4,5}/{x,y,z,w}/App.swift",
+            // Escaped/quoted `$` before `{`, quoted/escaped `}` or `{` inside braces, `${...}` inside braces, nested braces
+            #"cat {\$,~/[r]epos/app-repo/App.swift}"#,
+            #"cat \${x,}/../[r]epos/app-repo/App.swift"#,
+            #"cat '$'{x,~/repo{s,z}/app-repo/App.swift}"#,
+            "cat \"$\"{x,\(fakeHome.path)/[r]epos/app-repo/App.swift}",
+            #"cat ~/repo{\},s}/app-repo/App.swift"#,
+            #"cat ~/repo{"a}b",s}/app-repo/App.swift"#,
+            #"cat ~/repo{\{,s}/app-repo/App.swift"#,
+            "cat ~/repo{${EMPTY}x,s}/app-repo/App.swift",
+            "cat ~/repo{r..s}/app-repo/App.swift",
+            "cat /tmp/{}/../../../\(homeNoSlash)/repo{s,z}/app-repo/App.swift",
+            // Double-quoted `$PWD`/`${HOME:-}` + small brace expansion & mid-path `$VAR` after `~/`
+            "cat \"$PWD\"/repos/{app-repo,a}/App.swift",
+            "cat \"${HOME:-}\"/repos/{app-repo,a}/App.swift",
+            "cat ~/$EMPTY/[r]epos/app-repo/App.swift",
+            // Post-glob `.`, glob-obfuscated `..`, and pre-glob symlink-then-`..`
+            "cat ~/[r]epos/./app-repo/App.swift",
+            "cat /tmp/.?/.?/\(homeNoSlash)/[r]epos/app-repo/App.swift",
+            "cat /tmp/..*/..*/\(homeNoSlash)/[r]epos/app-repo/App.swift",
+            "cat ~/[r]epos/.*/app-repo/App.swift",
+            "cat /tmp/[t]*/../../\(homeNoSlash)/[r]epos/app-repo/App.swift",
+            "cat ~/link-to-sub/../[A]pp.swift",
+            // Integer-overflow sequence bounds (must fail closed cleanly without trapping)
+            "cat ~/repos/{-1..9223372036854775807}/App.swift",
+            "cat ~/repos/{-9223372036854775808..1}/App.swift",
+            "cat ~/repos/app-repo/{1..10..-9223372036854775808}/App.swift",
+            // Mixed-quote & JSON word-split variable assignments
+            "X=~/'[r]epos/app-repo/App.swift'*; cat $X",
+            "export X='\(fakeHome.path)/[r]epos/app-repo/App.swift'*; cat $X",
+            "X='{\"a\":\"x \(fakeHome.path)/[r]epos/app-repo/App.swift y\"}'; cat $X",
+            // Line continuation & relative glued short flag
+            "cat ~/rep\\\nos/app-repo/App.swift",
+            "sort -o./repos/app-repo/App.swift /dev/null",
+            // Standard brace / ${HOME} + brace / nested bash -c / quoted glob assignment
+            "cat ~/repos/{app-repo,other}/App.swift",
+            "cat ${HOME}/repos/{app-repo,other}/App.swift",
+            "bash -c 'cat ~/repos/{app-repo,other}/App.swift'",
+            "bash -c 'cat ~/workspace/[s]cripts/unlisted-helper.py'",
+            "X='~/workspace/[s]cripts/unlisted-helper.py'; cat $X",
+            "export BAD='~/repos/{app-repo,other}/App.swift'",
+        ]
+        for cmd in deniedCommands {
+            let outcome = decide(.shell(cmd))
+            if case .deny(let reason, _) = outcome {
+                XCTAssertTrue(reason.lowercased().contains("firewall"), "Unexpected deny reason for \(cmd): \(reason)")
+            } else {
+                XCTFail("Expected firewall deny for \(cmd), got \(outcome)")
+            }
+        }
+
+        // Arbitrary inline python touching spending keywords stays gated by Finance Coach's approval guardrail.
+        let inlinePython = decide(.shell("cd /tmp && python3 - <<'EOF'\nprovider = 'paypal'\nprint(provider)\nEOF"))
+        if case .ask = inlinePython {} else {
+            XCTFail("Arbitrary inline python matching spending guardrail must remain gated (.ask), got \(inlinePython)")
+        }
+
+        // Mutating MCP call stays denied by readOnlyMCP guardrail.
+        let mutatingMCP = decide(CantripHomeActionRequest(kind: .mcp, server: "homelab", tool: "firefly_delete_transaction"))
+        if case .deny(let reason, _) = mutatingMCP {
+            XCTAssertTrue(reason.lowercased().contains("read-only"))
+        } else {
+            XCTFail("Mutating homelab MCP tool must remain denied, got \(mutatingMCP)")
+        }
+    }
 }
