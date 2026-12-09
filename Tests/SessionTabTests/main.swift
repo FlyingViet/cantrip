@@ -246,6 +246,11 @@ struct SessionTabTests {
             try await testChildTabPreMergeCheckGate()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "thread-tags" {
+            try await testThreadTags()
+            print("Thread tags tests passed")
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "home-child-tabs" {
             try await testHomeRequestedChildTabs()
             return
