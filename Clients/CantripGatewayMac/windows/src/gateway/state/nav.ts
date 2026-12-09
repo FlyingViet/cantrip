@@ -1,6 +1,6 @@
 // Window navigation (MacHomeNavigation.swift): Home's sections, the open project tab, and sheets.
 import { batch, effect, signal } from "@preact/signals";
-import type { DeliveryMode, RemoteSessionSummary } from "../api/types";
+import type { DeliveryMode, RemoteHandoffResult, RemoteSessionSummary } from "../api/types";
 import { toast } from "../ui/kit";
 import { closeBackgroundLog, openBackgroundLog, shownSessionID } from "./backgroundLog";
 import * as remote from "./remote";
@@ -31,7 +31,8 @@ export type SheetState =
   | { kind: "voiceMode" }
   | { kind: "queue"; sessionID: string }
   | { kind: "backgroundTasks"; sessionID: string }
-  | { kind: "promptReader"; title: string; text: string };
+  | { kind: "promptReader"; title: string; text: string }
+  | { kind: "agentOutput"; result: RemoteHandoffResult };
 
 function persisted<T>(key: string, initial: T) {
   let value = initial;

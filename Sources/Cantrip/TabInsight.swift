@@ -341,6 +341,8 @@ struct TabAsk: Codable, Equatable, Identifiable {
     var tracking: CantripHomeDelegation
     /// The tab's reply, once it answered (its end, when long).
     var reply: String?
+    /// Complete formatted Markdown reply for modal reading without truncation.
+    var fullReply: String? = nil
     /// The asker's model has the reply: the command printed it, or a later message carried it.
     var delivered: Bool
     var updatedAt: Date
@@ -389,15 +391,20 @@ extension CantripHomeHandoffResult {
         case .queued, .running:
             state = ask.tracking.needsInput == true ? .needsInput : .working
             detail = ask.tracking.needsInput == true ? ask.tracking.question ?? "" : ask.tracking.latestStatus ?? ""
+            fullOutput = ask.tracking.needsInput == true ? ask.tracking.question : nil
         case .completed:
             state = .completed
             detail = TabInsight.clip(ask.reply ?? "", head: TabAskCoordinator.cardReplyLimit, tail: 0)
+            let full = (ask.fullReply ?? ask.reply).map { SpecialistAgentReportBack.extractFullOutput(from: $0) }
+            fullOutput = full?.isEmpty == false ? full : nil
         case .failed:
             state = .failed
             detail = ask.tracking.error ?? ""
+            fullOutput = ask.tracking.error.map { SpecialistAgentReportBack.extractFullOutput(from: $0) }
         case .cancelled:
             state = .cancelled
             detail = ask.tracking.error ?? ""
+            fullOutput = ask.tracking.error.map { SpecialistAgentReportBack.extractFullOutput(from: $0) }
         }
         startedAt = ask.tracking.createdAt
         finishedAt = ask.tracking.finishedAt
@@ -725,6 +732,7 @@ final class TabAskCoordinator {
         case .success(let answer):
             ask.tracking.status = .completed
             ask.reply = TabInsight.clip(answer, head: Self.replyLimit, tail: 0)
+            ask.fullReply = SpecialistAgentReportBack.extractFullOutput(from: answer)
             ask.tracking.result = ask.reply
         case .failure(let failure):
             ask.tracking.status = .failed

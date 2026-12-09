@@ -81,10 +81,10 @@ struct CantripHandoffCard: View {
         if needsAnswer { return "Needs your answer" }
         if isAgent {
             switch handoff.status {
-            case .queued: return "Queued for agent"
-            case .running: return "Working with agent"
-            case .completed: return "Summary ready"
-            case .failed: return "Agent couldn't finish"
+            case .queued: return "Queued"
+            case .running: return "Working"
+            case .completed: return "Complete"
+            case .failed: return "Failed"
             case .cancelled: return "Stopped"
             }
         }

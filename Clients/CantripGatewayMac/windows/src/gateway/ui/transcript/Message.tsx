@@ -415,8 +415,8 @@ function HandoffCard(props: { handoff: RemoteDelegation }): JSX.Element {
   const { handoff } = props;
   const needs = handoffNeedsAnswer(handoff);
   const isAgent = handoff.isAgent === true;
-  const statusText = needs ? "Needs your answer" : (isAgent ? {
-    queued: "Queued for agent", running: "Working with agent", completed: "Summary ready", failed: "Agent couldn't finish", cancelled: "Stopped",
+  const statusText = needs ? "Needs Input" : (isAgent ? {
+    queued: "Queued", running: "Working", completed: "Complete", failed: "Failed", cancelled: "Stopped",
   } : {
     queued: "Queued in tab", running: "Working in tab", completed: "Done in tab", failed: "Failed in tab", cancelled: "Stopped",
   } as Record<string, string>)[handoff.status] ?? "Handed off";
@@ -443,7 +443,7 @@ const RESULT_TEXT: Record<string, string> = {
 };
 
 const AGENT_RESULT_TEXT: Record<string, string> = {
-  working: "Agent working", needsInput: "Needs your answer", completed: "Summary from agent", failed: "Couldn't finish", cancelled: "Stopped",
+  working: "Working", needsInput: "Needs Input", completed: "Complete", failed: "Failed", cancelled: "Stopped",
 };
 
 /** A `tab ask` question's card (CantripHomeHandoffResult.headline on the Mac). */
@@ -452,12 +452,96 @@ const ASK_TEXT: Record<string, string> = {
 };
 
 export function handoffResultStatus(result: Pick<RemoteHandoffResult, "state" | "kind" | "isAgent">): string {
+  if (result.isAgent) return AGENT_RESULT_TEXT[result.state] ?? "Updated";
   if (result.kind === "ask") return ASK_TEXT[result.state] ?? "Question update";
-  if (result.isAgent) return AGENT_RESULT_TEXT[result.state] ?? "Agent update";
   return RESULT_TEXT[result.state] ?? "Handoff update";
 }
 
+function AgentResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
+  const { result } = props;
+  const statusText = handoffResultStatus(result);
+  const tab = trimmed(result.tabTitle) || "Specialist Agent";
+  const labelTitle = result.kind === "ask" ? `Consulted @${tab}` : tab;
+  const summary = plainMentions(trimmed(result.summary));
+  const markdown = trimmed(result.fullOutput ?? "") || trimmed(result.detail);
+  const hasOutput = Boolean(markdown);
+  const consulted = (result.consultedAgents ?? []).filter(Boolean);
+  const canExpand = hasOutput || Boolean(summary) || consulted.length > 0;
+  const canOpenModal = hasOutput && result.state !== "working";
+  const canOpenChat = result.kind !== "ask" && Boolean(trimmed(result.tabID));
+  const [expanded, setExpanded] = useState(result.state === "needsInput" && canExpand);
+  useEffect(() => {
+    if (result.state === "needsInput" && canExpand) setExpanded(true);
+  }, [result.state, canExpand]);
+  let time = "";
+  if (result.state === "working" && !result.finishedAt && result.startedAt) time = elapsed(result.startedAt, undefined, now.value / 1000);
+  else if (result.finishedAt) {
+    const clock = clockTime(new Date(result.finishedAt * 1000));
+    time = result.startedAt ? `Finished ${clock} · ${elapsed(result.startedAt, result.finishedAt)}` : `Finished ${clock}`;
+  } else if (result.updatedAt) time = `Updated ${clockTime(new Date(result.updatedAt * 1000))}`;
+  const openModal = () => { nav.sheet.value = { kind: "agentOutput", result }; };
+  const bodyID = `agent-body-${result.delegationID}`;
+  const headInner = (
+    <>
+      <span class="handoff-icon" aria-hidden="true"><HandoffIcon state={result.state} /></span>
+      <span class="agent-result-main">
+        <span class="handoff-status">
+          <span class="strong agent-result-name">{labelTitle}</span>
+          <span class={`agent-status-pill ${result.state}`}>{statusText}</span>
+        </span>
+        {!expanded && (time || summary) ? (
+          <span class="caption muted agent-result-subline">
+            {time ? <span class="agent-result-time">{time}</span> : null}
+            {time && summary ? <span aria-hidden="true">·</span> : null}
+            {summary ? <span class="agent-result-sub">{summary}</span> : null}
+          </span>
+        ) : null}
+      </span>
+      {canExpand ? <span class={`agent-chevron${expanded ? " open" : ""}`} aria-hidden="true">›</span> : null}
+    </>
+  );
+  return (
+    <section class={`handoff-card result agent-result ${result.state}`}
+      aria-label={`${labelTitle}, ${statusText}${summary ? `: ${summary}` : ""}`}>
+      <div class="handoff-tint" aria-hidden="true" />
+      <div class="handoff-content agent-result-content">
+        <div class="agent-result-row">
+          {canExpand ? (
+            <button type="button" class="agent-result-toggle" aria-expanded={expanded ? "true" : "false"} aria-controls={bodyID}
+              onClick={() => setExpanded((value) => !value)}>
+              {headInner}
+            </button>
+          ) : (
+            <div class="agent-result-static">{headInner}</div>
+          )}
+          {!expanded && canOpenModal ? (
+            <button type="button" class="btn-ghost agent-read-btn" aria-label={`Read full output from ${tab}`} onClick={openModal}>
+              Read
+            </button>
+          ) : !expanded && canOpenChat ? (
+            <OpenTabButton tabID={result.tabID} title={tab} />
+          ) : null}
+        </div>
+        {expanded ? (
+          <div id={bodyID} class="agent-result-body">
+            {consulted.length ? <div class="caption muted">Consulted {consulted.map((name) => `@${name}`).join(", ")} (read-only)</div> : null}
+            {summary ? <div class="handoff-summary">{result.kind === "ask" ? `“${summary}”` : summary}</div> : null}
+            {hasOutput ? <Markdown text={markdown} remoteImages={false} /> : null}
+            <div class="handoff-foot agent-result-foot">
+              {time ? <span class="caption muted">{time}</span> : null}
+              <span class="grow" />
+              {canOpenModal ? <button type="button" class="btn-ghost handoff-open" onClick={openModal}>Open full view</button> : null}
+              {canOpenChat ? <OpenTabButton tabID={result.tabID} title={tab} /> : null}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 function HandoffResultCard(props: { result: RemoteHandoffResult }): JSX.Element {
+  if (props.result.isAgent) return <AgentResultCard result={props.result} />;
   const { result } = props;
   const statusText = handoffResultStatus(result);
   const tab = trimmed(result.tabTitle) || (result.isAgent ? "Specialist Agent" : "Project tab");

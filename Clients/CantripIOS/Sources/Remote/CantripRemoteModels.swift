@@ -373,6 +373,8 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
     let summary: String
     let state: State
     let detail: String
+    /// Complete formatted Markdown output from a Specialist Agent (protocol blocks stripped).
+    var fullOutput: String? = nil
     let startedAt: TimeInterval?
     let finishedAt: TimeInterval?
     let updatedAt: TimeInterval?
@@ -384,9 +386,15 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
     var consultedAgents: [String]? = nil
 
     var isAsk: Bool { kind == "ask" }
+    /// Preferred full formatted Markdown text for expandable/modal display, falling back to `detail`.
+    var formattedOutput: String {
+        let full = (fullOutput ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if !full.isEmpty { return full }
+        return detail.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     enum CodingKeys: String, CodingKey {
-        case delegationID, tabID, tabTitle, summary, state, detail, startedAt, finishedAt, updatedAt, kind
+        case delegationID, tabID, tabTitle, summary, state, detail, fullOutput, startedAt, finishedAt, updatedAt, kind
         case isAgent, agentIcon, agentAccent, consultedAgents
     }
 
@@ -397,6 +405,7 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
         summary: String = "",
         state: State,
         detail: String = "",
+        fullOutput: String? = nil,
         startedAt: TimeInterval? = nil,
         finishedAt: TimeInterval? = nil,
         updatedAt: TimeInterval? = nil
@@ -407,6 +416,7 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
         self.summary = summary
         self.state = state
         self.detail = detail
+        self.fullOutput = fullOutput
         self.startedAt = startedAt
         self.finishedAt = finishedAt
         self.updatedAt = updatedAt
@@ -422,6 +432,7 @@ struct CantripRemoteHandoffResult: Decodable, Equatable {
             summary: container.decodeLenient(String.self, forKey: .summary, default: ""),
             state: State(rawValue: raw) ?? .other,
             detail: container.decodeLenient(String.self, forKey: .detail, default: ""),
+            fullOutput: container.decodeLenient(String.self, forKey: .fullOutput),
             startedAt: container.decodeLenient(TimeInterval.self, forKey: .startedAt),
             finishedAt: container.decodeLenient(TimeInterval.self, forKey: .finishedAt),
             updatedAt: container.decodeLenient(TimeInterval.self, forKey: .updatedAt)

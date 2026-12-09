@@ -6,6 +6,26 @@ extension RemoteControlServer {
     .reply-banner{display:flex;align-items:center;gap:8px;margin-top:6px;padding:6px 10px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:var(--surface)}.reply-banner-body{flex:1;min-width:0;display:grid;gap:2px}.reply-banner-head{font-size:11.5px;font-weight:600;color:var(--accent)}.reply-banner-excerpt{font-size:12px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
     @keyframes jumpFlash{0%{background:color-mix(in srgb,var(--accent) 22%,transparent)}100%{background:transparent}}.jump-flash{animation:jumpFlash 1.2s ease-out;border-radius:10px}
     .child-reply-full{display:grid;gap:6px;width:100%;min-width:0}
+    .agent-result{padding:8px 11px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:12px;background:var(--surface);font-size:13px}
+    .agent-result.completed{border-left-color:var(--green)}.agent-result.working,.agent-result.needsInput{border-left-color:var(--orange)}.agent-result.failed{border-left-color:var(--red)}.agent-result.cancelled{border-left-color:var(--tertiary)}
+    .agent-result-row{display:flex;align-items:center;gap:8px;min-width:0}
+    .agent-result-toggle{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:2px 0;border:0;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}
+    .agent-result-toggle:disabled{cursor:default}.agent-result-main{flex:1;min-width:0;display:grid;gap:2px}
+    .agent-result-head{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}.agent-result-head strong{font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .agent-status{display:inline-flex;align-items:center;gap:4px;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid var(--line);color:var(--secondary)}
+    .agent-status.completed{color:var(--green);border-color:color-mix(in srgb,var(--green) 40%,transparent)}.agent-status.working,.agent-status.needsInput{color:var(--orange);border-color:color-mix(in srgb,var(--orange) 40%,transparent)}.agent-status.failed{color:var(--red);border-color:color-mix(in srgb,var(--red) 40%,transparent)}
+    .agent-result-sub{color:var(--secondary);font-size:11.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .agent-chevron{flex:none;color:var(--tertiary);font-size:15px;transition:transform .14s}.agent-result.open .agent-chevron{transform:rotate(90deg)}
+    .agent-read-btn{flex:none;min-height:28px;padding:2px 9px;font-size:11.5px;font-weight:600;color:var(--accent)}
+    .agent-result-body{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);display:grid;gap:8px}
+    .agent-result-body .prose>:first-child{margin-top:0}.agent-result-body .prose>:last-child{margin-bottom:0}
+    .agent-result-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;justify-content:flex-end}
+    #agentOutputModal{width:min(calc(100% - 24px),740px);max-height:88vh;padding:0;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text);overflow:hidden}
+    #agentOutputModal::backdrop{background:rgba(0,0,0,.45)}
+    .agent-modal-head{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);background:Canvas}
+    .agent-modal-title{flex:1;min-width:0;display:grid;gap:2px}.agent-modal-title strong{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .agent-modal-body{max-height:calc(88vh - 110px);overflow:auto;padding:16px 18px}
+    .agent-modal-body .prose>:first-child{margin-top:0}.agent-modal-body .prose>:last-child{margin-bottom:0}
     """
 
     static let webAppReplyScript = """
@@ -59,5 +79,57 @@ extension RemoteControlServer {
       const running=["working","needsInput"].includes(child.state),extra=running?{requeue:"Run in this tab instead"}:{retry:"Try Again",merge:"Merge Its Work",discard:"Discard"};
       if(child.state!=="conflict")for(const action of child.actions||[])if(extra[action]&&!(action==="discard"&&!child.branch)){const button=document.createElement("button");button.type="button";button.className="control child-action";button.textContent=extra[action];button.onclick=()=>childAction(sessionID,child,action,button);meta.append(button)}
       card.append(meta);return card}
+    const agentStatusText={working:"Working",needsInput:"Needs Input",completed:"Complete",failed:"Failed",cancelled:"Stopped"};
+    function appendSafeAgentMarkdown(parent,markdown){const prevImages=inlineImages,prevTextOnly=textOnlyImages;inlineImages=null;textOnlyImages=true;try{appendProse(parent,markdown)}finally{inlineImages=prevImages;textOnlyImages=prevTextOnly}}
+    function openAgentOutputModal(result){let dlg=$("agentOutputModal");if(!dlg){dlg=document.createElement("dialog");dlg.id="agentOutputModal";dlg.setAttribute("aria-labelledby","agentModalName");document.body.append(dlg)}
+      const tab=result.tabTitle||"Specialist Agent",status=agentStatusText[result.state]||"Updated",markdown=(result.fullOutput||result.detail||"").trim();
+      const time=result.finishedAt?`Finished ${handoffClock(result.finishedAt)} · took ${handoffDuration(result.startedAt,result.finishedAt)}`:result.updatedAt?`Updated ${handoffClock(result.updatedAt)}`:"";
+      dlg.replaceChildren();
+      const head=document.createElement("div");head.className="agent-modal-head";
+      const titles=document.createElement("div");titles.className="agent-modal-title";
+      const name=document.createElement("strong");name.id="agentModalName";name.textContent=result.kind==="ask"?`Consulted @${tab}`:tab;
+      const sub=document.createElement("span");sub.className="agent-result-sub";sub.textContent=[status,result.summary,time].filter(Boolean).join(" · ");
+      titles.append(name,sub);
+      const copyBtn=document.createElement("button");copyBtn.type="button";copyBtn.className="control";copyBtn.textContent="Copy";
+      copyBtn.onclick=async()=>{try{await navigator.clipboard.writeText(markdown);copyBtn.textContent="Copied";setTimeout(()=>{copyBtn.textContent="Copy"},1500)}catch{}};
+      const doneBtn=document.createElement("button");doneBtn.type="button";doneBtn.className="control primary";doneBtn.textContent="Done";doneBtn.onclick=()=>dlg.close();
+      head.append(titles,copyBtn);
+      if(result.kind!=="ask"&&result.tabID){const openBtn=document.createElement("button");openBtn.type="button";openBtn.className="control";openBtn.textContent="Open chat";openBtn.onclick=()=>{dlg.close();openHandoffTab(result.tabID)};head.append(openBtn)}
+      head.append(doneBtn);
+      const body=document.createElement("div");body.className="agent-modal-body";
+      if(Array.isArray(result.consultedAgents)&&result.consultedAgents.length){const c=document.createElement("div");c.className="agent-result-sub";c.style.marginBottom="10px";c.textContent=`Consulted ${result.consultedAgents.map(a=>`@${a}`).join(", ")} (read-only)`;body.append(c)}
+      if(markdown)appendSafeAgentMarkdown(body,markdown);
+      dlg.append(head,body);if(!dlg.open)dlg.showModal()}
+    function agentResultCard(result){const tab=result.tabTitle||"Specialist Agent",labelTitle=result.kind==="ask"?`Consulted @${tab}`:tab,status=agentStatusText[result.state]||"Updated",markdown=(result.fullOutput||result.detail||"").trim(),summary=(result.summary||"").trim(),hasOut=Boolean(markdown),canOpenModal=hasOut&&result.state!=="working",canOpenChat=result.kind!=="ask"&&Boolean(result.tabID),canExpand=hasOut||Boolean(summary)||Boolean(result.consultedAgents?.length);
+      const key=`agent:${result.delegationID}`,isOpen=(result.state==="needsInput"&&canExpand)?true:expanded.has(key);
+      const time=result.finishedAt?`Finished ${handoffClock(result.finishedAt)} · ${handoffDuration(result.startedAt,result.finishedAt)}`:result.updatedAt?`Updated ${handoffClock(result.updatedAt)}`:"";
+      const card=document.createElement("section");card.className=`agent-result ${result.state}${isOpen?" open":""}`;card.setAttribute("role","group");card.setAttribute("aria-label",`${labelTitle}, ${status}${summary?`: ${summary}`:""}`);
+      const row=document.createElement("div");row.className="agent-result-row";
+      const headerEl=document.createElement(canExpand?"button":"div");headerEl.className="agent-result-toggle";if(canExpand){headerEl.type="button";headerEl.setAttribute("aria-expanded",String(isOpen))}
+      const main=document.createElement("span");main.className="agent-result-main";
+      const head=document.createElement("span");head.className="agent-result-head";
+      const name=document.createElement("strong");name.textContent=labelTitle;
+      const pill=document.createElement("span");pill.className=`agent-status ${result.state}`;pill.textContent=status;
+      head.append(name,pill);main.append(head);
+      const subText=[time,summary].filter(Boolean).join(" · ");let subEl=null;if(subText){subEl=document.createElement("span");subEl.className="agent-result-sub";subEl.textContent=subText;subEl.hidden=isOpen;main.append(subEl)}
+      headerEl.append(main);
+      if(canExpand){const chev=document.createElement("span");chev.className="agent-chevron";chev.setAttribute("aria-hidden","true");chev.textContent="›";headerEl.append(chev)}
+      row.append(headerEl);
+      let readBtn=null;if(canOpenModal){readBtn=document.createElement("button");readBtn.type="button";readBtn.className="control quiet agent-read-btn";readBtn.textContent="Read";readBtn.hidden=isOpen;readBtn.setAttribute("aria-label",`Read full output from ${tab}`);readBtn.onclick=()=>openAgentOutputModal(result);row.append(readBtn)}
+      else if(canOpenChat){readBtn=document.createElement("button");readBtn.type="button";readBtn.className="control quiet agent-read-btn";readBtn.textContent="Open chat";readBtn.hidden=isOpen;readBtn.setAttribute("aria-label",`Open ${tab} chat`);readBtn.onclick=()=>openHandoffTab(result.tabID);row.append(readBtn)}
+      card.append(row);
+      const body=document.createElement("div");body.className="agent-result-body";body.hidden=!isOpen;
+      const fillBody=()=>{if(body.dataset.filled)return;body.dataset.filled="1";
+        if(Array.isArray(result.consultedAgents)&&result.consultedAgents.length){const c=document.createElement("div");c.className="agent-result-sub";c.textContent=`Consulted ${result.consultedAgents.map(a=>`@${a}`).join(", ")} (read-only)`;body.append(c)}
+        if(summary){const s=document.createElement("div");s.className="handoff-summary";s.style.margin="0";s.textContent=result.kind==="ask"?`“${summary}”`:summary;body.append(s)}
+        if(hasOut)appendSafeAgentMarkdown(body,markdown);
+        const actions=document.createElement("div");actions.className="agent-result-actions";
+        if(time){const t=document.createElement("span");t.className="agent-result-sub";t.style.marginRight="auto";t.textContent=time;actions.append(t)}
+        if(canOpenModal){const full=document.createElement("button");full.type="button";full.className="control quiet";full.textContent="Open full view";full.onclick=()=>openAgentOutputModal(result);actions.append(full)}
+        if(canOpenChat){const open=document.createElement("button");open.type="button";open.className="control quiet handoff-open";open.textContent="Open chat";open.onclick=()=>openHandoffTab(result.tabID);actions.append(open)}
+        if(actions.childElementCount)body.append(actions)};
+      if(isOpen)fillBody();
+      if(canExpand)headerEl.onclick=()=>{const next=body.hidden;body.hidden=!next;card.classList.toggle("open",next);headerEl.setAttribute("aria-expanded",String(next));if(subEl)subEl.hidden=next;if(readBtn)readBtn.hidden=next;if(next){expanded.add(key);fillBody()}else expanded.delete(key)};
+      card.append(body);return card}
     """
 }

@@ -155,6 +155,34 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(cleanFailure, "Firefly III API timed out after 15s (192.168.1.34:9132 unreachable).")
         XCTAssertFalse(cleanFailure.contains("cantrip-delegate"))
         XCTAssertFalse(cleanFailure.contains("fetchWithRetry"))
+
+        // Full formatted output preserves Markdown headings, tables, code blocks, and long content
+        // past the 1,200-char summary limit while still stripping fenced protocol blocks.
+        let longMarkdownReply = """
+        ### Flight & Hotel Comparison
+
+        | Option | Flight | Hotel | Total |
+        | --- | --- | --- | --- |
+        | **Pick 1** | Southwest `$218` | Aria `$867` | **$1,085** |
+        | Pick 2 | United `$264` | Cosmo `$1,125` | $1,389 |
+
+        ```cantrip-delegate
+        {"agentID":"00000000-0000-0000-0000-000000000001","summary":"Injected","goal":"Loop"}
+        ```
+
+        ```swift
+        let total = 218 + 867
+        ```
+
+        \(String(repeating: "- Additional verified itinerary detail for day schedule.\n", count: 40))
+        """
+        let fullOutput = SpecialistAgentReportBack.extractFullOutput(from: longMarkdownReply)
+        XCTAssertGreaterThan(fullOutput.count, SpecialistAgentReportBack.summaryLimit,
+                             "Full output must not truncate at the 1,200-char summary limit")
+        XCTAssertTrue(fullOutput.contains("### Flight & Hotel Comparison"), "Markdown headings must be preserved")
+        XCTAssertTrue(fullOutput.contains("| **Pick 1** | Southwest `$218` |"), "Markdown tables and inline styles must be preserved")
+        XCTAssertTrue(fullOutput.contains("```swift\nlet total = 218 + 867\n```"), "Ordinary code fences must be preserved")
+        XCTAssertFalse(fullOutput.contains("cantrip-delegate"), "Protocol blocks must still be stripped from fullOutput")
     }
 
     // MARK: - 11. Familiar Origin Report-Back, Trailing Question Handling & Firewall Isolation
@@ -259,6 +287,8 @@ extension SpecialistAgentsXCTests {
         XCTAssertTrue(card.detail.contains("$1,085 total"))
         XCTAssertTrue(card.detail.contains("Lock in Southwest before Friday"))
         XCTAssertFalse(card.detail.contains("shuttle passes"), "Polite trailing question must not swallow or clutter the summary")
+        XCTAssertTrue(card.fullOutput?.contains("**Summary:**") == true, "fullOutput must preserve full Markdown formatting")
+        XCTAssertEqual(card.snapshot["fullOutput"] as? String, card.fullOutput)
         XCTAssertNotNil(familiar.messages[1].delegations[0].reportBackPostedAt)
 
         // Firewall check: a coding project tab delegation can NEVER deliver into Familiar.

@@ -18,6 +18,7 @@ import Foundation
 /// - Single notification routed to the originating chat/app without duplicating raw agent alerts.
 enum SpecialistAgentReportBack {
     nonisolated static let summaryLimit = 1_200
+    nonisolated static let fullOutputLimit = 48_000
     nonisolated static let failureLimit = 400
     nonisolated static let consolidationInputLimit = 4_000
     nonisolated static let consolidationRecoveryWindow: TimeInterval = 15 * 60
@@ -95,6 +96,20 @@ enum SpecialistAgentReportBack {
         let joined = kept.joined(separator: " ")
         let result = joined.isEmpty ? "The specialist agent couldn't finish this request." : joined
         return CantripHomeDelegations.shortened(result, limit: limit)
+    }
+
+    /// Extracts the complete, Markdown-formatted reply for the expandable/modal reader,
+    /// stripping only fenced Cantrip protocol/card blocks while preserving headings, lists,
+    /// tables, code blocks, bold/italics, and links up to a generous safe ceiling.
+    nonisolated static func extractFullOutput(from reply: String, limit: Int = fullOutputLimit) -> String {
+        let stripped = stripProtocolAndCardBlocks(reply).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard stripped.count > limit else { return stripped }
+        let head = String(stripped.prefix(limit))
+        if let newline = head.range(of: "\n", options: .backwards),
+           head.distance(from: head.startIndex, to: newline.lowerBound) >= limit / 2 {
+            return String(head[..<newline.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines) + "\n\n…"
+        }
+        return head.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
     }
 
     /// Strips fenced `cantrip-*`, `places`, `weather`, `card`, and `watch` blocks so untrusted
@@ -300,11 +315,21 @@ enum SpecialistAgentReportBack {
                     next.outcome = summary
                     next.result = summary
                 }
+                let full = extractFullOutput(from: reply)
+                if !full.isEmpty {
+                    next.fullOutput = full
+                }
             } else if let raw = next.outcome ?? next.result, !raw.isEmpty {
                 next.outcome = extractSummary(from: raw)
+                if next.fullOutput == nil {
+                    let full = extractFullOutput(from: raw)
+                    if !full.isEmpty { next.fullOutput = full }
+                }
             }
         case .failed:
             if let error = next.error, !error.isEmpty {
+                let full = extractFullOutput(from: error)
+                if !full.isEmpty { next.fullOutput = full }
                 next.error = extractFailure(from: error)
             }
         case .queued, .running, .cancelled:

@@ -312,31 +312,237 @@ struct MessageRow: View {
                 )
             }
         case .handoff:
-            VStack(alignment: .leading, spacing: 3) {
-                Label(
-                    message.handoffResult?.headline ?? "Handoff",
-                    systemImage: message.handoffResult?.isAsk == true
-                        ? "questionmark.bubble"
-                        : message.handoffResult?.isAgent == true
-                        ? (message.handoffResult?.agentIcon ?? "sparkles")
-                        : "rectangle.stack"
-                )
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                if let result = message.handoffResult, !result.summary.isEmpty {
-                    Text(verbatim: result.isAsk ? "“\(result.summary)”" : result.summary)
-                        .font(.caption.weight(result.isAsk ? .regular : .medium))
+            if let result = message.handoffResult, result.isAgent == true {
+                LauncherAgentResultCard(result: result)
+            } else {
+                VStack(alignment: .leading, spacing: 3) {
+                    Label(
+                        message.handoffResult?.headline ?? "Handoff",
+                        systemImage: message.handoffResult?.isAsk == true
+                            ? "questionmark.bubble"
+                            : "rectangle.stack"
+                    )
+                        .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
-                        .textSelection(.enabled)
+                    if let result = message.handoffResult, !result.summary.isEmpty {
+                        Text(verbatim: result.isAsk ? "“\(result.summary)”" : result.summary)
+                            .font(.caption.weight(result.isAsk ? .regular : .medium))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                    }
+                    if let detail = message.handoffResult?.detail, !detail.isEmpty {
+                        Text(verbatim: detail).font(.callout).textSelection(.enabled)
+                    }
                 }
-                if let detail = message.handoffResult?.detail, !detail.isEmpty {
-                    Text(verbatim: detail).font(.callout).textSelection(.enabled)
-                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
+}
+
+/// Collapsible Specialist Agent output card for the Mac Launcher panel: collapsed by default to
+/// a crisp `Working` / `Complete` status row, expandable inline with formatted Markdown, and
+/// opening a full formatted modal sheet (`LauncherAgentOutputSheet`) when needed.
+struct LauncherAgentResultCard: View {
+    let result: CantripHomeHandoffResult
+    @State private var isExpanded: Bool
+    @State private var showingModal = false
+
+    private var agentName: String {
+        result.tabTitle.isEmpty ? "Specialist Agent" : result.tabTitle
+    }
+    private var formattedOutput: String {
+        let full = (result.fullOutput ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return full.isEmpty ? result.detail.trimmingCharacters(in: .whitespacesAndNewlines) : full
+    }
+    private var hasOutput: Bool { !formattedOutput.isEmpty }
+    private var trimmedSummary: String { result.summary.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var canExpand: Bool { hasOutput || !trimmedSummary.isEmpty || (result.consultedAgents?.isEmpty == false) }
+    private var canOpenModal: Bool { hasOutput && result.state != .working }
+
+    init(result: CantripHomeHandoffResult) {
+        self.result = result
+        let full = (result.fullOutput ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let hasOut = !(full.isEmpty ? result.detail.trimmingCharacters(in: .whitespacesAndNewlines) : full).isEmpty
+        let expandable = hasOut || !result.summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || (result.consultedAgents?.isEmpty == false)
+        _isExpanded = State(initialValue: result.state == .needsInput && expandable)
+    }
+
+    private var statusTitle: String {
+        switch result.state {
+        case .working: return "Working"
+        case .needsInput: return "Needs Input"
+        case .completed: return "Complete"
+        case .failed: return "Failed"
+        case .cancelled: return "Stopped"
+        }
+    }
+
+    private var statusColor: Color {
+        switch result.state {
+        case .completed: return .green
+        case .working, .needsInput: return .orange
+        case .failed: return .red
+        case .cancelled: return .secondary
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: isExpanded ? 8 : 4) {
+            HStack(alignment: .center, spacing: 8) {
+                Button {
+                    guard canExpand else { return }
+                    withAnimation(.easeInOut(duration: 0.16)) { isExpanded.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: result.isAsk ? "arrow.left.arrow.right" : (result.agentIcon ?? "sparkles"))
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(spacing: 6) {
+                                Text(result.isAsk ? "Consulted @\(agentName)" : agentName)
+                                    .font(.caption.weight(.semibold))
+                                    .lineLimit(1)
+                                HStack(spacing: 3) {
+                                    if result.state == .working {
+                                        ProgressView().controlSize(.mini).scaleEffect(0.7)
+                                    }
+                                    Text(statusTitle)
+                                        .font(.caption2.weight(.semibold))
+                                }
+                                .foregroundStyle(statusColor)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1.5)
+                                .background(statusColor.opacity(0.14), in: Capsule())
+                            }
+                            if !isExpanded, !trimmedSummary.isEmpty {
+                                Text(result.isAsk ? "“\(trimmedSummary)”" : trimmedSummary)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(1)
+                            }
+                        }
+                        Spacer(minLength: 4)
+                        if canExpand {
+                            Image(systemName: "chevron.right")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                                .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(!canExpand)
+
+                if !isExpanded && canOpenModal {
+                    Button {
+                        showingModal = true
+                    } label: {
+                        Label("Read", systemImage: "arrow.up.left.and.arrow.down.right")
+                            .font(.caption2.weight(.semibold))
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(Color.accentColor)
+                    .help("Open full formatted output")
+                }
+            }
+
+            if isExpanded {
+                Divider()
+                if let consulted = result.consultedAgents, !consulted.isEmpty {
+                    Text("Consulted \(consulted.map { "@\($0)" }.joined(separator: ", ")) (read-only)")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(.secondary)
+                }
+                if !trimmedSummary.isEmpty {
+                    Text(result.isAsk ? "“\(trimmedSummary)”" : trimmedSummary)
+                        .font(.caption.weight(result.isAsk ? .regular : .medium))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if hasOutput {
+                    MarkdownContent(text: formattedOutput, size: .small, loadsImages: false)
+                        .textSelection(.enabled)
+                }
+                if canOpenModal {
+                    HStack {
+                        Spacer()
+                        Button("Open full view") { showingModal = true }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 8)
+        .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+        )
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onChange(of: result.state) { _, state in
+            if state == .needsInput && canExpand { isExpanded = true }
+        }
+        .sheet(isPresented: $showingModal) {
+            LauncherAgentOutputSheet(result: result, formattedOutput: formattedOutput)
+        }
+    }
+}
+
+struct LauncherAgentOutputSheet: View {
+    let result: CantripHomeHandoffResult
+    let formattedOutput: String
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    private var agentName: String {
+        result.tabTitle.isEmpty ? "Specialist Agent" : result.tabTitle
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Image(systemName: result.isAsk ? "arrow.left.arrow.right" : (result.agentIcon ?? "sparkles"))
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(result.isAsk ? "Consulted @\(agentName)" : agentName)
+                        .font(.headline)
+                    if !result.summary.isEmpty {
+                        Text(result.summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                }
+                Spacer()
+                Button(copied ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(formattedOutput, forType: .string)
+                    copied = true
+                }
+                .controlSize(.small)
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                    .controlSize(.small)
+            }
+            .padding(14)
+            Divider()
+            ScrollView {
+                MarkdownContent(text: formattedOutput, size: .body, loadsImages: false)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(16)
+            }
+        }
+        .frame(minWidth: 540, idealWidth: 660, minHeight: 480, idealHeight: 620)
+    }
 }
 
 /// Streamed extended-thinking text, collapsed by default so long silent

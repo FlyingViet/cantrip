@@ -26,6 +26,8 @@ import { UsageSheet } from "./sheets/UsageSheet";
 import { Sidebar } from "./Sidebar";
 import { Toolbar } from "./Toolbar";
 import { ChatView } from "./transcript/ChatView";
+import { Markdown } from "./transcript/Markdown";
+import { handoffResultStatus } from "./transcript/Message";
 import { ThreadView } from "./transcript/ThreadTags";
 import { ImageViewer } from "./viewer";
 import { BrowserViewer } from "./transcript/BrowserPreview";
@@ -154,7 +156,37 @@ function SheetHost(): JSX.Element | null {
         </Sheet>
       );
     case "promptReader": return <PromptReader title={sheet.title} text={sheet.text} onClose={close} />;
+    case "agentOutput": return <AgentOutputSheet result={sheet.result} onClose={close} />;
   }
+}
+
+function AgentOutputSheet(props: { result: import("../api/types").RemoteHandoffResult; onClose: () => void }): JSX.Element {
+  const { result } = props;
+  const [copied, setCopied] = useState(false);
+  const tab = (result.tabTitle || "").trim() || "Specialist Agent";
+  const title = result.kind === "ask" ? `Consulted @${tab}` : tab;
+  const status = handoffResultStatus(result);
+  const markdown = ((result.fullOutput || "").trim() || (result.detail || "").trim());
+  const consulted = (result.consultedAgents ?? []).filter(Boolean);
+  const copy = () => {
+    void navigator.clipboard.writeText(markdown).then(() => {
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1500);
+    }, () => toast("Couldn't copy output."));
+  };
+  return (
+    <Sheet title={title} onClose={props.onClose} width={740} height={660}
+      footer={<>
+        <span class="caption muted" style={{ marginRight: "auto" }}>{status}{result.summary ? ` · ${result.summary}` : ""}</span>
+        <button type="button" class="btn" disabled={!markdown} onClick={copy}>{copied ? "Copied" : "Copy"}</button>
+        <button type="button" class="btn primary" onClick={props.onClose}>Done</button>
+      </>}>
+      <div class="agent-modal-content">
+        {consulted.length ? <div class="caption muted" style={{ marginBottom: "8px" }}>Consulted {consulted.map((name) => `@${name}`).join(", ")} (read-only)</div> : null}
+        {markdown ? <Markdown text={markdown} remoteImages={false} /> : <p class="caption muted">No output recorded.</p>}
+      </div>
+    </Sheet>
+  );
 }
 
 const PAGE = 4000;

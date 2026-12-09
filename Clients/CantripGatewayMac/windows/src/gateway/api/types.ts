@@ -350,6 +350,8 @@ export interface RemoteHandoffResult {
   state: HandoffResultState;
   /** Outcome, question or error as plain text (render as data, never as Markdown from Home). */
   detail: string;
+  /** Complete formatted Markdown output from a Specialist Agent (protocol blocks stripped). */
+  fullOutput?: string;
   /** UnixSeconds. */
   startedAt: UnixSeconds;
   /** UnixSeconds. */

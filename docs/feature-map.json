@@ -615,7 +615,7 @@
         "Sources/Cantrip/TabMentions.swift",
         "Sources/Cantrip/RemoteControl/RemoteAgentRoutes.swift"
       ],
-      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, emit cantrip-rule/cantrip-agent blocks from Home or Familiar chat, auto-route domain/review requests from Home and Familiar Main Feed, dynamically consult active coding Specialist Agents at pipeline gates from coding project tabs and child tabs via `cantrip tab ask` (hop depth 1), receive concise attributed delegation summaries and automatic main-conversation consolidation into one viable suggestion when 2+ Specialist Agents run together, or manage Shared Rule Library.",
+      "navigation": "Open Agents section in Cantrip Home or Familiar -> create an agent with AI, emit cantrip-rule/cantrip-agent blocks from Home or Familiar chat, auto-route domain/review requests from Home and Familiar Main Feed, dynamically consult active coding Specialist Agents at pipeline gates from coding project tabs and child tabs via `cantrip tab ask` (hop depth 1), view collapsible Working/Complete Specialist Agent output cards with full formatted Markdown modal readers and automatic main-conversation consolidation into one viable suggestion when 2+ Specialist Agents run together, or manage Shared Rule Library.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "test-specialist-agents"]

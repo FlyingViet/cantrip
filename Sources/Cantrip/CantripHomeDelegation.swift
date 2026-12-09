@@ -36,6 +36,8 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var result: String?
     /// The tab's outcome in a sentence or two (plain text, untrusted tab output).
     var outcome: String?
+    /// Complete formatted Markdown output for Specialist Agent completions (protocol blocks stripped).
+    var fullOutput: String? = nil
     var error: String?
     var finishedAt: Date?
     /// The check of the tab's result against the prompt's "Done when:" (CantripHomeDoneWhen).
@@ -131,6 +133,8 @@ struct CantripHomeHandoffResult: Codable, Equatable {
     var state: State
     /// The tab's outcome, question or error in plain text.
     var detail: String
+    /// Complete formatted Markdown output for Specialist Agent completions/consults (protocol blocks stripped).
+    var fullOutput: String? = nil
     let startedAt: Date
     var finishedAt: Date?
     var updatedAt: Date
@@ -201,8 +205,12 @@ struct CantripHomeHandoffResult: Codable, Equatable {
         // Only a finished child's merge matters here; while it works the card says so itself.
         childStatus = state == .completed || state == .failed ? Self.mergeLine(delegation) : nil
         switch state {
-        case .working: detail = ""
-        case .needsInput: detail = delegation.question ?? ""
+        case .working:
+            detail = ""
+            fullOutput = nil
+        case .needsInput:
+            detail = delegation.question ?? ""
+            fullOutput = nil
         case .completed:
             let outcome = delegation.outcome
                 ?? delegation.result.map {
@@ -220,9 +228,14 @@ struct CantripHomeHandoffResult: Codable, Equatable {
             detail = [delegation.doneWhenState == .met ? outcome : check, delegation.doneWhenState == .met ? check : outcome,
                       childStatus]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
-        case .failed: detail = [delegation.error, childStatus].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            fullOutput = delegation.fullOutput
+        case .failed:
+            detail = [delegation.error, childStatus].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            fullOutput = delegation.fullOutput
         // "Stopped in the tab." only repeats the card's status.
-        case .cancelled: detail = delegation.error == "Stopped in the tab." ? "" : delegation.error ?? ""
+        case .cancelled:
+            detail = delegation.error == "Stopped in the tab." ? "" : delegation.error ?? ""
+            fullOutput = nil
         }
     }
 
@@ -285,6 +298,9 @@ struct CantripHomeHandoffResult: Codable, Equatable {
             item["agentIcon"] = agentIcon
             item["agentAccent"] = agentAccent
             item["consultedAgents"] = consultedAgents
+        }
+        if let fullOutput, !fullOutput.isEmpty {
+            item["fullOutput"] = fullOutput
         }
         return item
     }

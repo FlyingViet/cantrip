@@ -142,6 +142,40 @@ final class SpecialistAgentsClientTests: XCTestCase {
             showsCloseButton: true
         )
         _ = inspector.body
+
+        let agentResult = CantripRemoteHandoffResult(
+            delegationID: UUID().uuidString,
+            tabID: remote.agents[0].id,
+            tabTitle: remote.agents[0].name,
+            summary: "Flight & hotel comparison",
+            state: .completed,
+            detail: "Summary text",
+            fullOutput: "### Full Recommendation\n\n- **Pick 1:** Southwest `$218` + Aria `$867` = **$1,085**"
+        )
+        XCTAssertEqual(CantripAgentResultCard.badgeTitle(for: .working), "Working")
+        XCTAssertEqual(CantripAgentResultCard.badgeTitle(for: .completed), "Complete")
+        XCTAssertEqual(CantripAgentResultCard.badgeTitle(for: .failed), "Failed")
+        XCTAssertTrue(agentResult.formattedOutput.contains("### Full Recommendation"))
+        let card = CantripAgentResultCard(result: agentResult, onOpenAgent: { _ in })
+        _ = card.body
+        let sheet = CantripAgentOutputSheet(result: agentResult, onOpenAgent: { _ in })
+        _ = sheet.body
+    }
+
+    func testRemoteHandoffResultDecodesFullOutputAndFallsBackToDetail() throws {
+        let withFull = """
+        {"delegationID":"1","tabID":"2","tabTitle":"Security Auditor","summary":"Audit diff","state":"completed","detail":"Short","fullOutput":"## Audit\\n- **Pass**","isAgent":true}
+        """
+        let decoded = try JSONDecoder().decode(CantripRemoteHandoffResult.self, from: Data(withFull.utf8))
+        XCTAssertEqual(decoded.fullOutput, "## Audit\n- **Pass**")
+        XCTAssertEqual(decoded.formattedOutput, "## Audit\n- **Pass**")
+
+        let legacy = """
+        {"delegationID":"1","tabID":"2","tabTitle":"Security Auditor","summary":"Audit diff","state":"completed","detail":"Legacy plain summary","isAgent":true}
+        """
+        let legacyDecoded = try JSONDecoder().decode(CantripRemoteHandoffResult.self, from: Data(legacy.utf8))
+        XCTAssertNil(legacyDecoded.fullOutput)
+        XCTAssertEqual(legacyDecoded.formattedOutput, "Legacy plain summary")
     }
 
     func testShowAgentSelectsUnlistedAgentSessionAndResolvesSelectedAgent() {

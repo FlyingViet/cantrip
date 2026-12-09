@@ -351,7 +351,9 @@ describe("tab ask cards", () => {
     expect(handoffResultStatus({ state: "needsInput", kind: "ask" })).toBe("Needs your answer first");
     expect(handoffResultStatus({ state: "working" })).toBe("Working in tab");
     expect(handoffResultStatus({ state: "failed" })).toBe("Failed in tab");
-    expect(handoffResultStatus({ state: "completed", isAgent: true })).toBe("Summary from agent");
-    expect(handoffResultStatus({ state: "failed", isAgent: true })).toBe("Couldn't finish");
+    expect(handoffResultStatus({ state: "working", isAgent: true })).toBe("Working");
+    expect(handoffResultStatus({ state: "completed", isAgent: true })).toBe("Complete");
+    expect(handoffResultStatus({ state: "completed", kind: "ask", isAgent: true })).toBe("Complete");
+    expect(handoffResultStatus({ state: "failed", isAgent: true })).toBe("Failed");
   });
 });
