@@ -17,6 +17,7 @@ enum ShellCommandText {
         var bodies: [String] = []
         var pending: [(delimiter: String, stripsTabs: Bool)] = []
         var quote: Character?
+        var ansiQuote = false
         var escaped = false
         var arithmetic = 0
         // `$(…)` and backticks start fresh quoting, even inside double quotes.
@@ -30,7 +31,7 @@ enum ShellCommandText {
             let character = characters[index]
             let next: Character? = index + 1 < characters.count ? characters[index + 1] : nil
             if escaped { code.append(character); escaped = false; index += 1; continue }
-            if character == "\\", quote != "'" { code.append(character); escaped = true; index += 1; continue }
+            if character == "\\", quote != "'" || ansiQuote { code.append(character); escaped = true; index += 1; continue }
             if quote != "'", character == "$", next == "(" {
                 let isArithmetic = index + 2 < characters.count && characters[index + 2] == "("
                 if isArithmetic { arithmetic += 1 }
@@ -38,6 +39,7 @@ enum ShellCommandText {
                 index += isArithmetic ? 3 : 2
                 substitutions.append((quote, false))
                 quote = nil
+                ansiQuote = false
                 continue
             }
             if quote != "'", character == "`" {
@@ -46,20 +48,30 @@ enum ShellCommandText {
                 if let last = substitutions.last, last.backtick {
                     substitutions.removeLast()
                     quote = last.restore
+                    ansiQuote = false
                 } else {
                     substitutions.append((quote, true))
                     quote = nil
+                    ansiQuote = false
                 }
                 continue
             }
             if let open = quote {
-                if character == open { quote = nil }
+                if character == open { quote = nil; ansiQuote = false }
                 code.append(character)
                 index += 1
                 continue
             }
+            if character == "$", next == "'" {
+                quote = "'"
+                ansiQuote = true
+                code += "$'"
+                index += 2
+                continue
+            }
             if character == "'" || character == "\"" {
                 quote = character
+                ansiQuote = false
                 code.append(character)
                 index += 1
                 continue
@@ -166,6 +178,7 @@ enum ShellCommandText {
         var segments: [Segment] = []
         var current = ""
         var quote: Character?
+        var ansiQuote = false
         var escaped = false
         var scopes: [Scope] = []
         var index = 0
@@ -179,9 +192,9 @@ enum ShellCommandText {
             let next: Character? = index + 1 < characters.count ? characters[index + 1] : nil
             index += 1
             if escaped { current.append(character); escaped = false; continue }
-            if character == "\\", quote != "'" { current.append(character); escaped = true; continue }
+            if character == "\\", quote != "'" || ansiQuote { current.append(character); escaped = true; continue }
             if quote == "'" {
-                if character == "'" { quote = nil }
+                if character == "'" { quote = nil; ansiQuote = false }
                 current.append(character)
                 continue
             }
@@ -190,9 +203,11 @@ enum ShellCommandText {
                 if case .backtick(let restore)? = scopes.last {
                     scopes.removeLast()
                     quote = restore
+                    ansiQuote = false
                 } else {
                     scopes.append(.backtick(quote))
                     quote = nil
+                    ansiQuote = false
                 }
                 continue
             }
@@ -201,6 +216,7 @@ enum ShellCommandText {
                 flush("$(")
                 scopes.append(.parenthesis(quote))
                 quote = nil
+                ansiQuote = false
                 continue
             }
             if quote == "\"" {
@@ -208,9 +224,17 @@ enum ShellCommandText {
                 current.append(character)
                 continue
             }
+            if character == "$", next == "'" {
+                index += 1
+                quote = "'"
+                ansiQuote = true
+                current += "$'"
+                continue
+            }
             switch character {
             case "'", "\"":
                 quote = character
+                ansiQuote = false
                 current.append(character)
             case "(":
                 flush("(")
@@ -220,6 +244,7 @@ enum ShellCommandText {
                 if case .parenthesis(let restore)? = scopes.last {
                     scopes.removeLast()
                     quote = restore
+                    ansiQuote = false
                 }
             case "&", "|":
                 if next == character {
@@ -228,6 +253,8 @@ enum ShellCommandText {
                 } else if character == "|", next == "&" {
                     index += 1
                     flush("|")
+                } else if character == "|", current.last == ">" {
+                    current.append(character)
                 } else if character == "&", next == ">" || current.last == ">" || current.last == "<" {
                     current.append(character)
                 } else {
@@ -253,18 +280,24 @@ enum ShellCommandText {
         var words: [String] = []
         var current = ""
         var quote: Character?
+        var ansiQuote = false
         var hasWord = false
         var escaped = false
         for character in segment {
             if escaped { current.append(character); escaped = false; continue }
-            if character == "\\", quote != "'" { escaped = true; continue }
+            if character == "\\", quote != "'" || ansiQuote { escaped = true; continue }
             if let open = quote {
-                if character == open { quote = nil } else { current.append(character) }
+                if character == open { quote = nil; ansiQuote = false } else { current.append(character) }
                 continue
             }
             if character == "'" || character == "\"" {
                 // `$'…'` and `$"…"` are quoting, not a variable.
-                if current.hasSuffix("$") { current.removeLast() }
+                if current.hasSuffix("$") {
+                    current.removeLast()
+                    ansiQuote = (character == "'")
+                } else {
+                    ansiQuote = false
+                }
                 quote = character
                 hasWord = true
                 continue

@@ -603,6 +603,8 @@
       "ownerPaths": [
         "Sources/Cantrip/SpecialistAgents.swift",
         "Sources/Cantrip/SharedRuleLibrary.swift",
+        "Sources/Cantrip/PersonalFirewallAllowlist.swift",
+        "Sources/Cantrip/PersonalFirewallShellEvaluator.swift",
         "Sources/Cantrip/SpecialistAgentComms.swift",
         "Sources/Cantrip/SpecialistAgentHomeBlocks.swift",
         "Sources/Cantrip/SpecialistAgentReportBack.swift",

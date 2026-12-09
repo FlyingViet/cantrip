@@ -64,9 +64,14 @@ extension ChatSession {
             ? "Collaborators: none linked."
             : "Linked collaborator agents (read-only consults via `\(TabInsight.command) tab ask <ID> \"question\"`, max hop depth 1):\n"
                 + collaborators.map { "- \($0.id.uuidString): @\($0.name) — \($0.subtitle)" }.joined(separator: "\n")
-        let firewallLine = agent.canAccessCodingProjects
-            ? "Coding Projects access is explicitly enabled for this agent."
-            : "PERSONAL AGENT FIREWALL: You are isolated from coding project tabs and developer repositories. Never attempt to read or edit coding project folders."
+        let firewallLine: String
+        if agent.canAccessCodingProjects {
+            firewallLine = "Coding Projects access is explicitly enabled for this agent."
+        } else if policy?.firewallAllowlist.isEmpty == false {
+            firewallLine = "PERSONAL AGENT FIREWALL: You are isolated from coding project tabs and developer repositories. Never attempt to read or edit coding project folders (except explicitly allowlisted read/execute-only local helper paths configured on this Mac, which remain strictly read-only)."
+        } else {
+            firewallLine = "PERSONAL AGENT FIREWALL: You are isolated from coding project tabs and developer repositories. Never attempt to read or edit coding project folders."
+        }
         let rulesBlock = (policy?.promptGuidance.isEmpty == false) ? "\n\n\(policy!.promptGuidance)" : ""
         let scopeServers = agent.allowedMCPServers.isEmpty ? "default personal tools" : agent.allowedMCPServers.joined(separator: ", ")
         return """

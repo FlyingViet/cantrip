@@ -288,6 +288,8 @@ struct AgentCompiledPolicy: Equatable, Sendable {
     var canAccessCodingProjects: Bool
     /// Canonical workdirs of open coding project tabs blocked when `canAccessCodingProjects == false`.
     var blockedProjectPaths: [String]
+    /// Locally-configured exact-path and read-only directory-prefix allowlist for read and execute only.
+    var firewallAllowlist: PersonalFirewallAllowlist = .empty
     /// Prompt block injected into the agent's system message / turn context.
     var promptGuidance: String
 
@@ -384,35 +386,12 @@ struct AgentCompiledPolicy: Equatable, Sendable {
         for request: CantripHomeActionRequest,
         context: AgentPolicyContext
     ) -> String? {
-        let canonicalBlocked = blockedProjectPaths
-            .map { AgentPolicyMatcher.canonical($0) }
-            .filter { !$0.isEmpty && $0 != "/" && $0 != context.home }
-        guard !canonicalBlocked.isEmpty else { return nil }
-
-        func insideBlocked(_ rawPath: String) -> String? {
-            let expanded = AgentPolicyMatcher.expandHome(rawPath, home: context.home)
-            let canonical = AgentPolicyMatcher.canonical(expanded)
-            for root in canonicalBlocked {
-                if canonical == root || canonical.hasPrefix(root + "/") {
-                    return (root as NSString).lastPathComponent
-                }
-            }
-            return nil
-        }
-
-        for path in request.paths {
-            if let hit = insideBlocked(path) { return hit }
-        }
-        if request.kind == .shell, !request.command.isEmpty {
-            let command = request.command
-            for root in canonicalBlocked {
-                let tilde = SkillsLibrary.tilde(root, home: URL(fileURLWithPath: context.home))
-                if command.contains(root) || (!tilde.isEmpty && tilde != root && command.contains(tilde)) {
-                    return (root as NSString).lastPathComponent
-                }
-            }
-        }
-        return nil
+        PersonalAgentFirewall.matchedBlockedProjectPath(
+            for: request,
+            context: context,
+            blockedProjectPaths: blockedProjectPaths,
+            allowlist: firewallAllowlist
+        )
     }
 }
 
@@ -475,7 +454,8 @@ enum SharedRuleCompiler {
         agent: SpecialistAgent,
         library: [SharedRule],
         allAgents: [SpecialistAgent] = [],
-        blockedProjectPaths: [String] = []
+        blockedProjectPaths: [String] = [],
+        firewallAllowlist: PersonalFirewallAllowlist = .empty
     ) -> AgentCompiledPolicy {
         let resolved = resolve(agent: agent, library: library, allAgents: allAgents.isEmpty ? [agent] : allAgents)
         var hardRules: [AgentPolicyRule] = []
@@ -572,6 +552,7 @@ enum SharedRuleCompiler {
             allowedMCPServers: allowedServers,
             canAccessCodingProjects: agent.canAccessCodingProjects,
             blockedProjectPaths: agent.canAccessCodingProjects ? [] : blockedProjectPaths,
+            firewallAllowlist: agent.canAccessCodingProjects ? .empty : firewallAllowlist,
             promptGuidance: promptParts.joined(separator: "\n\n")
         )
     }

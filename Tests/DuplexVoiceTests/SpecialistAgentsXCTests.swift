@@ -1807,4 +1807,396 @@ final class SpecialistAgentsXCTests: XCTestCase {
             XCTFail("Expected personal agent consult to deny file reads")
         }
     }
+
+    // MARK: - 10. Personal-Agent Firewall Read+Execute-Only Local Allowlist
+
+    func testPersonalFirewallAllowlistReadExecuteOnlyAndBypassProtection() throws {
+        let root = try makeTempDir()
+        let fakeHome = root.appendingPathComponent("home", isDirectory: true)
+        let scriptsDir = fakeHome.appendingPathComponent("workspace/scripts", isDirectory: true)
+        let readonlyPackDir = scriptsDir.appendingPathComponent("readonly-pack", isDirectory: true)
+        let nestedDir = readonlyPackDir.appendingPathComponent("sub", isDirectory: true)
+        let siblingAllowedDir = fakeHome.appendingPathComponent("workspace/scripts-other", isDirectory: true)
+        let otherRepoDir = fakeHome.appendingPathComponent("repos/app-repo", isDirectory: true)
+        let workDir = fakeHome.appendingPathComponent("work", isDirectory: true)
+        let externalTmp = root.appendingPathComponent("ext", isDirectory: true)
+
+        for dir in [scriptsDir, readonlyPackDir, nestedDir, siblingAllowedDir, otherRepoDir, workDir, externalTmp] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        let helperA = scriptsDir.appendingPathComponent("helper-a.py")
+        let helperB = scriptsDir.appendingPathComponent("helper-b.sh")
+        let helperABackup = scriptsDir.appendingPathComponent("helper-a.py.bak")
+        let blockedBuild = scriptsDir.appendingPathComponent("build-disk.py")
+        let blockedRelease = scriptsDir.appendingPathComponent("release-upload.py")
+        let blockedSign = scriptsDir.appendingPathComponent("signing-key.rb")
+        let blockedLaunch = scriptsDir.appendingPathComponent("launch-check.py")
+        let packSQL = readonlyPackDir.appendingPathComponent("query.sql")
+        let packNestedRunner = nestedDir.appendingPathComponent("runner.py")
+        let siblingNote = siblingAllowedDir.appendingPathComponent("notes.txt")
+        let otherRepoFile = otherRepoDir.appendingPathComponent("App.swift")
+        let externalScript = externalTmp.appendingPathComponent("custom.py")
+
+        for file in [helperA, helperB, helperABackup, blockedBuild, blockedRelease, blockedSign, blockedLaunch, packSQL, packNestedRunner, siblingNote, otherRepoFile, externalScript] {
+            try "# fixture\n".write(to: file, atomically: true, encoding: .utf8)
+        }
+
+        // Symlinks for escape and indirection tests.
+        let escapeLinkInPack = readonlyPackDir.appendingPathComponent("escape.py")
+        try FileManager.default.createSymbolicLink(atPath: escapeLinkInPack.path, withDestinationPath: "../build-disk.py")
+        let extLinkToBlocked = externalTmp.appendingPathComponent("ext-blocked")
+        try FileManager.default.createSymbolicLink(atPath: extLinkToBlocked.path, withDestinationPath: blockedBuild.path)
+        let extLinkToAllowed = externalTmp.appendingPathComponent("ext-allowed")
+        try FileManager.default.createSymbolicLink(atPath: extLinkToAllowed.path, withDestinationPath: helperA.path)
+        let extLinkToScriptsDir = externalTmp.appendingPathComponent("ext-scripts-dir")
+        try FileManager.default.createSymbolicLink(atPath: extLinkToScriptsDir.path, withDestinationPath: scriptsDir.path)
+
+        let storeDir = root.appendingPathComponent("home-store", isDirectory: true)
+        try FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        let library = SharedRuleLibrary(fileURL: storeDir.appendingPathComponent("rules.json"))
+        let store = SpecialistAgentStore(fileURL: storeDir.appendingPathComponent("agents.json"), ruleLibrary: library)
+        let personalAgent = try store.create(SpecialistAgentCreateInput(
+            name: "Personal Ops",
+            subtitle: "Daily schedules & summaries",
+            canAccessCodingProjects: false
+        ))
+        XCTAssertFalse(personalAgent.canAccessCodingProjects)
+
+        let allowlist = PersonalFirewallAllowlist(
+            version: 1,
+            readExecuteFiles: [
+                "~/workspace/scripts/helper-a.py",
+                "~/workspace/scripts/helper-b.sh",
+            ],
+            readExecuteDirectories: [
+                "~/workspace/scripts/readonly-pack",
+            ]
+        )
+        try store.allowlistStore.save(allowlist)
+
+        let blockedPaths = [scriptsDir.path, otherRepoDir.path]
+        let compiled = try XCTUnwrap(store.compiledPolicy(for: personalAgent.id, blockedProjectPaths: blockedPaths))
+        XCTAssertFalse(compiled.canAccessCodingProjects)
+        XCTAssertEqual(compiled.firewallAllowlist, allowlist)
+
+        let context = AgentPolicyContext(
+            home: AgentPolicyMatcher.canonical(fakeHome.path),
+            worktree: AgentPolicyMatcher.canonical(workDir.path),
+            project: nil,
+            temporaryRoots: ["/tmp", AgentPolicyMatcher.canonical(externalTmp.path)],
+            repository: { _ in nil },
+            gitAuthor: { _ in nil }
+        )
+        let emptyDoc = AgentPolicyDocument(rules: [])
+
+        func evaluate(_ request: CantripHomeActionRequest) -> AgentPolicyOutcome {
+            AgentPolicyGate.decide(
+                request,
+                guardrail: .attended,
+                approval: .automatic,
+                label: "Personal Ops",
+                workdir: workDir.path,
+                policy: emptyDoc,
+                context: context,
+                agentPolicy: compiled
+            )
+        }
+
+        func assertAllowed(_ request: CantripHomeActionRequest, _ message: String, line: UInt = #line) {
+            let outcome = evaluate(request)
+            if case .allow = outcome {
+                return
+            }
+            XCTFail("\(message) — expected allow, got \(outcome)", line: line)
+        }
+
+        func assertFirewallDenied(_ request: CantripHomeActionRequest, _ message: String, line: UInt = #line) {
+            let outcome = evaluate(request)
+            if case .deny(let reason, let by) = outcome {
+                XCTAssertTrue(reason.lowercased().contains("firewall"), "\(message) — unexpected deny reason: \(reason)", line: line)
+                XCTAssertTrue(by.contains("Agent Firewall"), "\(message) — unexpected source: \(by)", line: line)
+            } else {
+                XCTFail("\(message) — expected firewall deny, got \(outcome)", line: line)
+            }
+        }
+
+        // --- 1. Allowlisted reads & executes succeed ---
+        assertAllowed(.init(kind: .read, paths: [helperA.path]), "exact path read")
+        assertAllowed(.init(kind: .read, paths: ["~/workspace/scripts/helper-a.py"]), "tilde exact path read")
+        assertAllowed(.init(kind: .read, paths: ["$HOME/workspace/scripts/helper-b.sh"]), "$HOME exact path read")
+        assertAllowed(.init(kind: .read, paths: [readonlyPackDir.path]), "allowlisted dir read")
+        assertAllowed(.init(kind: .read, paths: [packSQL.path]), "file inside allowlisted dir")
+        assertAllowed(.init(kind: .read, paths: [packNestedRunner.path]), "nested file inside allowlisted dir")
+        assertAllowed(.init(kind: .read, paths: [siblingNote.path]), "sibling folder with similar prefix")
+
+        assertAllowed(.shell("\(helperB.path) status"), "direct script exec")
+        assertAllowed(.shell("~/workspace/scripts/helper-b.sh add-event /tmp/event.json"), "tilde direct exec")
+        assertAllowed(.shell("python3 \(helperA.path) --json"), "python3 exact helper")
+        assertAllowed(.shell("/usr/bin/python3 -u ~/workspace/scripts/helper-a.py --pending /tmp/in.json 2>&1 | head -n 20"), "python3 -u with fd dup and pipe")
+        assertAllowed(.shell("PYTHONDONTWRITEBYTECODE=1 python3 \(helperA.path) sync"), "leading env var assignment")
+        assertAllowed(.shell("timeout 30 python3 \(helperA.path) --check"), "timeout wrapper")
+        assertAllowed(.shell("cantrip secret run demo-item -- python3 \(helperA.path) --json"), "cantrip secret run wrapper")
+        assertAllowed(.shell("bash \(helperB.path) list"), "bash running allowlisted shell helper")
+        assertAllowed(.shell("python3 \(packNestedRunner.path) --summary"), "python3 running nested helper in allowlisted dir")
+        assertAllowed(.shell("echo '[{\"id\":1}]' | python3 \(helperA.path) import"), "piped stdin data to allowlisted helper")
+        assertAllowed(.shell("python3 \(helperA.path) import <<'EOF'\n[{\"id\":1}]\nEOF"), "heredoc stdin data to allowlisted helper")
+        assertAllowed(
+            .init(
+                kind: .shell,
+                command: "cat <<'EOF' > \(externalTmp.path)/payload.json && \(helperB.path) add \(externalTmp.path)/payload.json\n{\"ok\":true}\nEOF",
+                paths: ["\(externalTmp.path)/payload.json", helperB.path],
+                writesFiles: true
+            ),
+            "compound shell writing temp file outside blocked root then running allowlisted helper"
+        )
+        assertAllowed(.shell("python3 \(helperA.path) && bash \(helperB.path) status"), "chaining two allowlisted helpers")
+        assertAllowed(.shell("cat \(helperA.path)"), "read-only cat on exact helper")
+        assertAllowed(.shell("head -n 20 \(packSQL.path)"), "read-only head on allowlisted dir file")
+        assertAllowed(.shell("sed -n '1,20p' \(packSQL.path)"), "read-only sed -n print")
+        assertAllowed(.shell("ls -la \(readonlyPackDir.path)"), "read-only ls on allowlisted dir")
+        assertAllowed(.shell("grep -n fixture \(packSQL.path)"), "read-only grep on allowlisted dir file")
+        assertAllowed(.shell("sqlite3 \(externalTmp.path)/demo.db < \(packSQL.path)"), "input redirection from allowlisted file")
+        assertAllowed(.shell("cd \(readonlyPackDir.path) && python3 sub/runner.py"), "cd into allowlisted dir then exec nested script")
+        assertAllowed(.shell("bash -c 'python3 \(helperA.path) --json'"), "bash -c running allowlisted script")
+        assertAllowed(.shell("python3 \(helperA.path) $(date +%Y-%m-%d)"), "allowlisted script with separate command substitution arg")
+
+        // --- 2. Non-allowlisted scripts, backup files, root listings & other repos stay blocked ---
+        for blocked in [blockedBuild, blockedRelease, blockedSign, blockedLaunch, helperABackup, otherRepoFile] {
+            assertFirewallDenied(.init(kind: .read, paths: [blocked.path]), "read blocked file \(blocked.lastPathComponent)")
+            assertFirewallDenied(.shell("python3 \(blocked.path)"), "exec blocked file \(blocked.lastPathComponent)")
+            assertFirewallDenied(.shell("cat \(blocked.path)"), "cat blocked file \(blocked.lastPathComponent)")
+        }
+        assertFirewallDenied(.init(kind: .read, paths: [scriptsDir.path]), "list blocked scripts root")
+        assertFirewallDenied(.shell("ls \(scriptsDir.path)"), "ls blocked scripts root")
+        assertFirewallDenied(.shell("cd \(scriptsDir.path) && python3 helper-a.py"), "cd into blocked scripts root")
+        assertFirewallDenied(.shell("cantrip secret run demo-item -- python3 \(blockedBuild.path)"), "secret run wrapper on blocked script")
+        assertFirewallDenied(.shell("cat < \(blockedBuild.path)"), "input redirect from blocked script")
+        assertFirewallDenied(.init(kind: .read, paths: [helperA.path, blockedBuild.path]), "multi-path read mixing allowlisted and blocked")
+
+        // --- 3. Writes, modifications, deletes & redirections stay strictly blocked (even on allowlisted paths) ---
+        assertFirewallDenied(.init(kind: .write, paths: [helperA.path]), "write tool targeting allowlisted exact file")
+        assertFirewallDenied(.init(kind: .write, paths: [packSQL.path]), "write tool targeting allowlisted dir file")
+        assertFirewallDenied(.init(kind: .write, paths: ["\(readonlyPackDir.path)/new.py"]), "write tool creating file inside allowlisted dir")
+        assertFirewallDenied(.init(kind: .write, paths: [extLinkToAllowed.path]), "write tool through external symlink to allowlisted file")
+        assertFirewallDenied(.init(kind: .write, paths: ["\(extLinkToScriptsDir.path)/new.py"]), "write tool through symlinked parent dir")
+
+        for writeCmd in [
+            "echo '# patch' >> \(helperA.path)",
+            "echo '# patch' > \(helperA.path)",
+            "python3 \(helperA.path) > \(readonlyPackDir.path)/out.txt",
+            "python3 \(helperA.path) 2> \(helperA.path)",
+            "python3 \(helperA.path) &> \(readonlyPackDir.path)/err.log",
+            "python3 \(helperA.path) >& \(helperA.path)",
+            "exec 3<> \(helperA.path)",
+            "echo '# patch' > \(extLinkToAllowed.path)",
+            "echo '# patch' > \(extLinkToScriptsDir.path)/new.py",
+            "tee \(helperA.path)",
+            "python3 \(helperA.path) | tee \(readonlyPackDir.path)/out.txt",
+            "rm \(helperA.path)",
+            "mv \(helperA.path) \(externalTmp.path)/moved.py",
+            "cp \(externalTmp.path)/custom.py \(helperA.path)",
+            "touch \(helperA.path)",
+            "chmod +x \(helperA.path)",
+            "mkdir \(readonlyPackDir.path)/newdir",
+            "sed -i '' 's/a/b/' \(helperA.path)",
+            "sed 'w \(helperA.path)' \(externalTmp.path)/custom.py",
+            "perl -pi -e 's/a/b/' \(helperA.path)",
+            "sort -o \(helperA.path) \(externalTmp.path)/custom.py",
+            "dd if=\(externalTmp.path)/custom.py of=\(helperA.path)",
+            "find \(readonlyPackDir.path) -delete",
+            "git -C \(scriptsDir.path) status",
+            "python3 -c \"open('\(helperA.path)', 'w').write('x')\"",
+            "python3 - <<'EOF'\nopen('\(helperA.path)', 'w').write('x')\nEOF",
+            "node -e \"require('fs').writeFileSync('\(helperA.path)', 'x')\"",
+            "python3 \(externalScript.path) \(helperA.path)",
+            "cd \(readonlyPackDir.path) && touch evil.py",
+            "cd \(readonlyPackDir.path) && echo x > evil.py",
+            "python3 \(helperA.path) --output \(readonlyPackDir.path)/out.json",
+            "less -o \(helperA.path) \(externalTmp.path)/custom.py",
+            "echo '# clobber' >| \(helperA.path)",
+            "echo '# clobber' >| \(readonlyPackDir.path)/pwn.py",
+            "uniq \(externalTmp.path)/custom.py \(helperA.path)",
+            "uniq \(externalTmp.path)/custom.py \(readonlyPackDir.path)/pwn.py",
+            "env -vu cat rm \(helperA.path)",
+            "(exec -a cat rm \(helperA.path))",
+            "python3 -c \"open('/\(otherRepoFile.path)','w').write('x')\"",
+            "curl -s file://\(otherRepoFile.path)",
+            "sed 'w\(otherRepoFile.path)' \(externalTmp.path)/custom.py",
+            "sed 'r\(otherRepoFile.path)' \(externalTmp.path)/custom.py",
+            "echo pwn > \(fakeHome.path)/repos/APP-REPO/NewFile.swift",
+            "python3 -c \"open('\(fakeHome.path)/repos/APP-REPO/App.swift','w').write('x')\"",
+            "cat \(fakeHome.path)/repos/APP-REPO/*.swift",
+            "echo pwn > ~\(fakeHome.lastPathComponent)/repos/app-repo/App.swift",
+            "cd \(readonlyPackDir.path) && cat \(externalTmp.path)/custom.py > ~+/../build-disk.py",
+            "cd \(readonlyPackDir.path) && cd \(externalTmp.path) && echo pwn > ~-/../build-disk.py",
+            "cd \(readonlyPackDir.path) && cat \(externalTmp.path)/custom.py > \"$PWD/../build-disk.py\"",
+            "cd \(readonlyPackDir.path) && cat *",
+            "X=../build-disk.py; cd \(readonlyPackDir.path) && cat \"$X\"",
+            "cd \(readonlyPackDir.path) && cd \(externalTmp.path) && cd - && echo pwn > ../build-disk.py",
+            "pushd \(readonlyPackDir.path) && pushd \(externalTmp.path) && popd && echo pwn > ../build-disk.py",
+            "cd \(readonlyPackDir.path) && (cd /nonexistent-dir-xyz || echo pwn > ../build-disk.py)",
+            "cd \(readonlyPackDir.path) && test -z x && cd \(externalTmp.path); echo pwn > ../build-disk.py",
+            "CDPATH=\(fakeHome.path)/workspace cd scripts && echo pwn > build-disk.py",
+            "cd \(readonlyPackDir.path) && sed -- 'w evil.py' query.sql",
+            "cd \(readonlyPackDir.path) && sed -e '1p' -ne 'w evil.py' query.sql",
+            "cd \(readonlyPackDir.path) && sed -ewpwn.py query.sql",
+            "cd \(readonlyPackDir.path) && sed 's|a|b|w out.py' query.sql",
+            "sort -uo\(extLinkToAllowed.path) \(externalTmp.path)/custom.py",
+            "echo pwn > ~/workspace/$'\\x73cripts'/build-disk.py",
+            "cd \(readonlyPackDir.path) && cat $'\\'' ; echo pwn > ../build-disk.py #'",
+        ] {
+            assertFirewallDenied(.shell(writeCmd), "write/mutate blocked: \(writeCmd)")
+        }
+
+        // Case-insensitive APFS write tool check.
+        assertFirewallDenied(
+            .init(kind: .write, paths: ["\(fakeHome.path)/repos/APP-REPO/NewFile.swift"]),
+            "case-variant write tool targeting blocked repo"
+        )
+
+        // --- 4. Symlink escapes, traversal, wildcards, variable indirection & compound chaining stay blocked ---
+        assertFirewallDenied(.init(kind: .read, paths: [escapeLinkInPack.path]), "read symlink escape inside allowlisted dir")
+        assertFirewallDenied(.shell("python3 \(escapeLinkInPack.path)"), "exec symlink escape inside allowlisted dir")
+        assertFirewallDenied(.init(kind: .read, paths: [extLinkToBlocked.path]), "read external symlink to blocked file")
+        assertFirewallDenied(.shell("python3 \(extLinkToBlocked.path)"), "exec external symlink to blocked file")
+        assertFirewallDenied(.shell("cd \(externalTmp.path) && python3 ext-blocked"), "bare symlink filename in cwd to blocked file")
+        assertFirewallDenied(.shell("bash -c 'python3 \(extLinkToBlocked.path)'"), "bash -c with external symlink to blocked file")
+        assertFirewallDenied(.shell("bash -o errexit -c 'python3 \(extLinkToBlocked.path)'"), "bash -o opt -c with external symlink to blocked file")
+        assertFirewallDenied(.shell("bash -c -- 'echo pwn > \(extLinkToBlocked.path)'"), "bash -c -- with external symlink")
+        assertFirewallDenied(.shell("bash --rcfile /dev/null -c 'echo pwn > \(extLinkToBlocked.path)'"), "bash --rcfile -c with external symlink")
+        assertFirewallDenied(.shell("bash <<< 'echo pwn > \(extLinkToBlocked.path)'"), "bash here-string with external symlink")
+        assertFirewallDenied(.shell("env -vu cat sh -c 'cat \(extLinkToBlocked.path)'"), "env combined flag hiding sh -c external symlink")
+        assertFirewallDenied(
+            .shell("cd \(readonlyPackDir.path) && bash -o errexit -c \"bash -o errexit -c \\\"bash -o errexit -c 'bash -o errexit -c \\\\\\\"echo pwn > ../build-disk.py\\\\\\\"'\\\"\""),
+            "deeply nested bash -c fails closed at max depth"
+        )
+        assertFirewallDenied(.shell("grep -R fixture \(readonlyPackDir.path)"), "grep -R following symlinks inside allowlisted dir")
+        assertFirewallDenied(.shell("rg -L fixture \(readonlyPackDir.path)"), "rg -L following symlinks inside allowlisted dir")
+        assertFirewallDenied(.shell("ls -L \(readonlyPackDir.path)"), "ls -L following symlinks inside allowlisted dir")
+        assertFirewallDenied(.shell("diff -rN \(externalTmp.path) \(readonlyPackDir.path)"), "diff -r following symlinks inside allowlisted dir")
+        assertFirewallDenied(.shell("grep -f\(extLinkToBlocked.path) fixture \(externalTmp.path)/custom.py"), "glued short flag to external symlink")
+        assertFirewallDenied(.shell("grep -nf\(extLinkToBlocked.path) fixture \(externalTmp.path)/custom.py"), "combined short flags glued to external symlink")
+        assertFirewallDenied(.shell("cat ~/workspace/scripts/readonly-pack/\"$(echo ../build-disk.py)\""), "quoted command substitution escape from allowlisted dir")
+        assertFirewallDenied(.shell("cat ~/workspace/'scripts'/readonly-pack/$(echo ../build-disk.py)"), "quoted blocked root with command substitution escape")
+        assertFirewallDenied(.shell("cat ~/workspace/[s]cripts/build-disk.py"), "character-class glob on blocked root name")
+        assertFirewallDenied(.shell("rm ~/workspace/script?/helper-a.py"), "question-mark glob on blocked root name")
+        assertFirewallDenied(.shell("cp \(externalTmp.path)/custom.py ~/workspace/script*/helper-a.py"), "wildcard glob on blocked root name")
+        assertFirewallDenied(.shell("cat ~/repos/{app-repo,other}/App.swift"), "brace expansion on blocked root name")
+
+        for bypassCmd in [
+            "python3 \(readonlyPackDir.path)/../build-disk.py",
+            "cat \(readonlyPackDir.path)/../helper-a.py",
+            "cat \(nestedDir.path)/../../release-upload.py",
+            "cd \(readonlyPackDir.path) && python3 ../build-disk.py",
+            "cd \(readonlyPackDir.path) && cd .. && python3 build-disk.py",
+            "cat ~/workspace/scripts/*.py",
+            "cat ~/workspace/scripts/helper-*.py",
+            "cat ~/workspace/scripts/{helper-a,build-disk}.py",
+            "cat ~/workspace/scripts/readonly-pack/*.sql",
+            "S=~/workspace/scripts; python3 \"$S/build-disk.py\"",
+            "python3 \"$HOME/workspace/scripts/$TARGET\"",
+            "cat ~/workspace/scripts/$(echo build-disk.py)",
+            "cat ~/workspace/scripts/readonly-pack/$(echo ../build-disk.py)",
+            "python3 \(helperA.path) && python3 \(blockedBuild.path)",
+            "python3 \(helperA.path); cat \(blockedRelease.path)",
+            "python3 \(helperA.path) --note \"$(cat \(blockedSign.path))\"",
+            "bash -c 'python3 \(helperA.path) && python3 \(blockedBuild.path)'",
+            "bash -c 'echo x > \"$1\"' _ \(helperA.path)",
+            "python3 \(helperA.path) --config=\(blockedBuild.path)",
+            "echo \(helperA.path) | xargs rm",
+        ] {
+            assertFirewallDenied(.shell(bypassCmd), "bypass blocked: \(bypassCmd)")
+        }
+
+        // --- 5. Store fail-closed behavior, hot reload, overly-broad dir rejection & noShell precedence ---
+        // Overly-broad readExecuteDirectories entries (blocked root itself, home, `/`, or a nested blocked root) cannot bypass firewall.
+        let overlyBroad = PersonalFirewallAllowlist(
+            version: 1,
+            readExecuteFiles: [],
+            readExecuteDirectories: ["/", "~", scriptsDir.path]
+        )
+        let nestedBlockedPaths = [fakeHome.appendingPathComponent("workspace").path, scriptsDir.path]
+        for candidateBlocked in [blockedPaths, nestedBlockedPaths] {
+            let broadPolicy = try XCTUnwrap(store.compiledPolicy(
+                for: personalAgent.id,
+                blockedProjectPaths: candidateBlocked,
+                firewallAllowlist: overlyBroad
+            ))
+            let broadOutcome = AgentPolicyGate.decide(
+                .shell("python3 \(blockedBuild.path)"),
+                guardrail: .attended,
+                approval: .automatic,
+                label: "Personal Ops",
+                workdir: workDir.path,
+                policy: emptyDoc,
+                context: context,
+                agentPolicy: broadPolicy
+            )
+            if case .deny = broadOutcome {} else {
+                XCTFail("Overly-broad or nested directory entry must never defeat blocked project root, got \(broadOutcome)")
+            }
+        }
+
+        // Malformed local JSON fails closed to empty allowlist (and hot-reloads on edit).
+        try "{ not valid json".write(to: store.allowlistStore.fileURL, atomically: true, encoding: .utf8)
+        XCTAssertTrue(store.allowlistStore.current().isEmpty)
+        let failClosedPolicy = try XCTUnwrap(store.compiledPolicy(for: personalAgent.id, blockedProjectPaths: blockedPaths))
+        if case .deny = AgentPolicyGate.decide(
+            .shell("python3 \(helperA.path)"),
+            guardrail: .attended,
+            approval: .automatic,
+            label: "Personal Ops",
+            workdir: workDir.path,
+            policy: emptyDoc,
+            context: context,
+            agentPolicy: failClosedPolicy
+        ) {} else {
+            XCTFail("Malformed allowlist JSON must fail closed")
+        }
+
+        // Restoring valid JSON reloads automatically and re-enables allowlisted helper execution.
+        try store.allowlistStore.save(allowlist)
+        XCTAssertEqual(store.allowlistStore.current(), allowlist)
+
+        // Hard `noShell` guardrail still takes precedence over allowlisted shell helpers.
+        let noShellRule = try library.create(
+            instruction: "Never run shell commands",
+            kind: .guardrail,
+            category: "safety",
+            enabled: true,
+            guardrailSpec: AgentGuardrailSpec(preset: .noShell)
+        )
+        _ = try store.update(id: personalAgent.id, patch: SpecialistAgentPatch(
+            sharedRuleLinks: [AgentRuleLink(ruleID: noShellRule.id, paused: false)]
+        ))
+        let noShellPolicy = try XCTUnwrap(store.compiledPolicy(for: personalAgent.id, blockedProjectPaths: blockedPaths))
+        let noShellOutcome = AgentPolicyGate.decide(
+            .shell("python3 \(helperA.path)"),
+            guardrail: .attended,
+            approval: .automatic,
+            label: "Personal Ops",
+            workdir: workDir.path,
+            policy: emptyDoc,
+            context: context,
+            agentPolicy: noShellPolicy
+        )
+        if case .deny(let reason, _) = noShellOutcome {
+            XCTAssertTrue(reason.contains("no-shell"))
+        } else {
+            XCTFail("noShell guardrail must still deny allowlisted helper execution, got \(noShellOutcome)")
+        }
+
+        // CantripHomeActionPolicy write-protects the default firewall-allowlist.json inside CantripHomeStore.rootDirectory.
+        let homeEnv = CantripHomeActionPolicy.Environment.current(workdir: workDir.path)
+        let defaultAllowlistPath = CantripHomeStore.rootDirectory
+            .appendingPathComponent(PersonalFirewallAllowlistStore.defaultFileName).path
+        let protectedDecision = CantripHomeActionPolicy.evaluate(
+            .write(defaultAllowlistPath),
+            mode: .attended,
+            approval: .automatic,
+            environment: homeEnv
+        )
+        XCTAssertEqual(protectedDecision.verdict, .deny, "Local firewall allowlist must stay write-protected from Home/agents")
+    }
 }

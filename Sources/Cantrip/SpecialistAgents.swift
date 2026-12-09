@@ -501,13 +501,30 @@ final class SpecialistAgentStore: ObservableObject {
 
     let fileURL: URL
     let ruleLibrary: SharedRuleLibrary
+    let allowlistStore: PersonalFirewallAllowlistStore
 
     /// Called whenever the agent list or rules change so `SessionManager` keeps `agentSessions` in sync.
     var onAgentsChanged: (([SpecialistAgent]) -> Void)?
 
-    init(fileURL: URL? = nil, ruleLibrary: SharedRuleLibrary? = nil) {
-        self.fileURL = fileURL ?? CantripHomeStore.rootDirectory.appendingPathComponent("agents.json")
+    init(
+        fileURL: URL? = nil,
+        ruleLibrary: SharedRuleLibrary? = nil,
+        allowlistStore: PersonalFirewallAllowlistStore? = nil
+    ) {
+        let resolvedURL = fileURL ?? CantripHomeStore.rootDirectory.appendingPathComponent("agents.json")
+        self.fileURL = resolvedURL
         self.ruleLibrary = ruleLibrary ?? .shared
+        if let allowlistStore {
+            self.allowlistStore = allowlistStore
+        } else if fileURL == nil {
+            self.allowlistStore = .shared
+        } else {
+            self.allowlistStore = PersonalFirewallAllowlistStore(
+                fileURL: resolvedURL
+                    .deletingLastPathComponent()
+                    .appendingPathComponent(PersonalFirewallAllowlistStore.defaultFileName)
+            )
+        }
         load()
     }
 
@@ -558,24 +575,31 @@ final class SpecialistAgentStore: ObservableObject {
         SharedRuleCompiler.resolve(agent: agent, library: ruleLibrary.rules, allAgents: agents)
     }
 
-    func compiledPolicy(for agentID: UUID, blockedProjectPaths: [String]? = nil) -> AgentCompiledPolicy? {
+    func compiledPolicy(
+        for agentID: UUID,
+        blockedProjectPaths: [String]? = nil,
+        firewallAllowlist: PersonalFirewallAllowlist? = nil
+    ) -> AgentCompiledPolicy? {
         guard let agent = agent(id: agentID) else { return nil }
         return SharedRuleCompiler.compile(
             agent: agent,
             library: ruleLibrary.rules,
             allAgents: agents,
-            blockedProjectPaths: blockedProjectPaths ?? SpecialistAgentRuntimeRegistry.projectWorkdirs()
+            blockedProjectPaths: blockedProjectPaths ?? SpecialistAgentRuntimeRegistry.projectWorkdirs(),
+            firewallAllowlist: firewallAllowlist ?? allowlistStore.current()
         )
     }
 
     func refreshRuntimeRegistry() {
         let blocked = SpecialistAgentRuntimeRegistry.projectWorkdirs()
+        let allowlist = allowlistStore.current()
         for agent in agents {
             let compiled = SharedRuleCompiler.compile(
                 agent: agent,
                 library: ruleLibrary.rules,
                 allAgents: agents,
-                blockedProjectPaths: blocked
+                blockedProjectPaths: blocked,
+                firewallAllowlist: allowlist
             )
             SpecialistAgentRuntimeRegistry.registerAgentSession(agent.id, policy: compiled)
         }
