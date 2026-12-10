@@ -9,9 +9,9 @@ extension RemoteControlServer {
         return encoder
     }
 
-    static let webAppRevision = SHA256.hash(data: Data(webAppTemplate.utf8))
+    static let webAppRevision = SHA256.hash(data: Data((webAppTemplate + autonomyWebStyles + autonomyWebScript).utf8))
         .map { String(format: "%02x", $0) }.joined()
-    static let webApp = webAppTemplate
+    static let webApp = applyingAutonomyWebAssets(webAppTemplate)
         .replacingOccurrences(of: "__CANTRIP_UI_REVISION__", with: webAppRevision)
         .replacingOccurrences(of: "__PRIVATE_OPENAI_LABEL__", with: PrivateLocalAPI.openAI.pickerLabel)
     static let webAppTemplate = """
@@ -278,7 +278,7 @@ extension RemoteControlServer {
     .upcoming-text{display:grid;flex:1;gap:2px;min-width:0}.upcoming-title{font-size:14px;font-weight:600;overflow-wrap:anywhere}.upcoming-meta,.upcoming-detail{color:var(--secondary);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
     #tasksPanel .upcoming-action{flex:none;min-height:34px;padding:4px 12px;font-size:13px}#tasksPanel .upcoming-action[aria-busy=true]{opacity:.55;cursor:progress}#tasksPanel .upcoming-more{min-height:34px;margin-top:6px;padding:4px 12px;font-size:13px}
     .upcoming-note{margin:0 0 10px;padding:7px 10px;border-radius:8px;background:var(--surface-2);font-size:13px;overflow-wrap:anywhere}.upcoming-empty{margin:0 0 6px;padding:4px 2px;font-size:14px}
-    \(RemoteControlServer.autonomyWebStyles)
+    __AUTONOMY_WEB_STYLES__
     .views-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none}.view-thumb{position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:196px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}.views-grid.narrow .view-thumb{height:176px}.view-thumb:hover{background:var(--surface-2)}
     .view-thumb-open{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}.view-thumb-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     .view-thumb-body{display:flex;flex:1;flex-direction:column;min-height:0;pointer-events:none}.view-thumb-top{display:flex;align-items:center;gap:6px;min-width:0;padding:0 2px}.view-thumb-icon{width:17px;height:17px;color:var(--accent)}.view-thumb-name{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:650}.view-thumb-badge{width:13px;height:13px;color:var(--secondary)}
@@ -2628,7 +2628,7 @@ extension RemoteControlServer {
     // The Mac's message shows for a few seconds; the status region reads it out.
     function showUpcomingNote(state,message){clearTimeout(state.upcomingNoteTimer);state.upcomingNote=message;setText($("tasksStatus"),message);
       state.upcomingNoteTimer=message?setTimeout(()=>{if(state!==tasksState)return;state.upcomingNote="";if(!state.taskID&&!state.viewID)renderTasks()},6000):null}
-    \(RemoteControlServer.autonomyWebScript)
+    __AUTONOMY_WEB_SCRIPT__
     // Views (docs/views.md): Home's saved screens, pinned first, as a grid of thumbnails. Cantrip sends each as a card built from its sources.
     // Each Views/Goals/Leases/Upcoming/Tasks heading collapses its section; this browser remembers it ("1" collapsed).
     const homeSectionKeys={views:"cantrip.home.views.collapsed",goals:"cantrip.home.goals.collapsed",leases:"cantrip.home.leases.collapsed",upcoming:"cantrip.home.upcoming.collapsed",tasks:"cantrip.home.tasks.collapsed"},viewThumbs=new Map(),viewThumbsLoading=new Set();

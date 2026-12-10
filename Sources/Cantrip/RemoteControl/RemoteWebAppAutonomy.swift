@@ -1,6 +1,12 @@
 import Foundation
 
 extension RemoteControlServer {
+    static func applyingAutonomyWebAssets(_ template: String) -> String {
+        template
+            .replacingOccurrences(of: "__AUTONOMY_WEB_STYLES__", with: autonomyWebStyles)
+            .replacingOccurrences(of: "__AUTONOMY_WEB_SCRIPT__", with: autonomyWebScript)
+    }
+
     /// CSS rules for the Goals & Resource Leases sections inside `#tasksPanel`.
     static let autonomyWebStyles = """
     .goals-section .home-section-count,.leases-section .home-section-count{color:var(--secondary)}
