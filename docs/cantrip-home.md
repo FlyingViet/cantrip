@@ -631,6 +631,16 @@ resource leases (`~/.cache/Cantrip/resource-leases.json`):
   risk level, and strictly opt-in low-risk timeout auto-default). Pending decisions pause only
   their dependent milestone while unblocked parallel tracks keep running, and never auto-default
   for spending, booking, outbound messaging, deletion, or production actions.
+- **Cantrip Hooks (`cantrip hooks list|test|trust|enable|disable|logs`, `GET|POST /api/v1/hooks`):**
+  Host-owned, backend-agnostic hooks configured in `~/Library/Application Support/Cantrip/hooks.json`
+  and trust-approved per-repo `.cantrip/hooks.json`. Supports `TurnStart` (context injection),
+  `PreToolUse` (`allow | block | ask | modifyInput`, running strictly AFTER `AgentPolicyGate`'s hard
+  rules with rewritten commands re-validated by `AgentPolicyGate`), `PostToolUse` (sync feedback or
+  async notify), `Stop` (deterministic `DONE WHEN` gate), `PreMerge` (composes with `.cantrip/gate.json`),
+  and fire-and-forget async `OnApproval`, `OnDone`, and `OnFailure` webhooks/commands. Repo hooks fail
+  closed until explicitly approved by composite SHA-256 (covering `.cantrip/hooks.json` and all
+  repo-relative scripts); every hook enforces a scrubbed environment, bounded timeout (`1-60s`), and
+  explicit `onError` policy (`failClosed` vs `failOpen`).
 - **Host API:** `GET|POST /api/v1/home/goals`, `GET|DELETE /api/v1/home/goals/<id>`,
   `POST /api/v1/home/goals/<id>/(pause|resume|cancel|evaluate|advance|telemetry)`,
   `GET /api/v1/home/decisions`, `POST /api/v1/home/decisions/<id>/resolve`,

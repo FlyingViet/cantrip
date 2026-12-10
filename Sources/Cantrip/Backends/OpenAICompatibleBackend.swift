@@ -379,18 +379,24 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                     shadow.run.recordToolCall(call.name, arguments: args, output: result.output,
                                               success: result.success, allowed: result.allowed)
                     (output, success) = (result.output, result.success)
-                } else if let refusal = self.guardrailRefusal(for: call.name, command: command,
-                                                       arguments: call.arguments) {
-                    (output, success) = (refusal, false)
-                } else if call.name == "run_shell", let command, !command.isEmpty {
-                    (output, success) = Self.runShell(command, cwd: self.currentWorkdir)
-                } else if call.name.hasPrefix("mcp__") {
-                    let args = (try? JSONSerialization.jsonObject(
-                        with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
-                    (output, success) = MCPManager.shared.call(call.name, arguments: args)
                 } else {
-                    output = "Unknown tool or missing command"
-                    success = false
+                    let check = self.guardrailAndHookCheck(for: call.name, command: command, arguments: call.arguments)
+                    if let refusal = check.refusal {
+                        (output, success) = (refusal, false)
+                    } else if call.name == "run_shell", let effectiveCmd = check.updatedCommand ?? command, !effectiveCmd.isEmpty {
+                        let (rawOut, ok) = Self.runShell(effectiveCmd, cwd: self.currentWorkdir)
+                        output = check.additionalContext.map { "\(rawOut)\n\n[Cantrip hook]\n\($0)" } ?? rawOut
+                        success = ok
+                    } else if call.name.hasPrefix("mcp__") {
+                        let args = (try? JSONSerialization.jsonObject(
+                            with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
+                        let (rawOut, ok) = MCPManager.shared.call(call.name, arguments: args)
+                        output = check.additionalContext.map { "\(rawOut)\n\n[Cantrip hook]\n\($0)" } ?? rawOut
+                        success = ok
+                    } else {
+                        output = "Unknown tool or missing command"
+                        success = false
+                    }
                 }
                 self.history.append(["role": "tool",
                                      "tool_call_id": call.id,
@@ -406,32 +412,44 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
     }
 
-    /// Checks a tool call with Cantrip's agent policy (and Home's rules in Home), waiting for the
-    /// user when it asks. Returns the text the model sees instead of the tool's output, or nil to run it.
-    private func guardrailRefusal(for name: String, command: String?, arguments: String) -> String? {
-        guard guardrail != nil || AgentPolicyGate.enforcesEverywhere else { return nil }
+    /// Checks a tool call with Cantrip's agent policy + host PreToolUse hooks (and Home's rules in Home),
+    /// waiting for the user when it asks. Returns refusal text or an optional safe rewritten command/context.
+    private func guardrailAndHookCheck(for name: String, command: String?, arguments: String)
+        -> (refusal: String?, updatedCommand: String?, additionalContext: String?)
+    {
+        guard guardrail != nil || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks else { return (nil, nil, nil) }
         let request: CantripHomeActionRequest
         if name == "run_shell" {
             request = .shell(command ?? "")
         } else if name.hasPrefix("mcp__") {
             request = .init(claudeTool: name, input: [:])
         } else {
-            return nil
+            return (nil, nil, nil)
         }
-        // Local models have no approval prompts of their own: what no rule stops runs.
-        let outcome = AgentPolicyGate.decide(request, guardrail: guardrail, approval: .ask,
-                                             label: guardrailLabel, workdir: currentWorkdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self),
-                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
-                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
-        switch outcome {
+        let hookCtx = CantripHookContext(
+            tabID: tabID,
+            workdir: currentWorkdir,
+            backend: BackendKind.localModel.rawValue,
+            tabKind: guardrail != nil ? "home" : "regular"
+        )
+        let evaluation = AgentPolicyGate.decideWithHooks(
+            request, guardrail: guardrail, approval: .ask,
+            label: guardrailLabel, workdir: currentWorkdir,
+            privacy: PrivacyRunRestrictions.restriction(for: self),
+            agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+            consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
+            hookContext: hookCtx
+        )
+        switch evaluation.outcome {
         case .allow, .prompt:
-            return nil
+            return (nil, evaluation.updatedCommand, evaluation.additionalContext)
         case .deny(let reason, let by):
             onEvent?(.activity(AgentPolicyGate.denialActivity(request, reason: reason, by: by)))
-            return reason
+            return (reason, nil, evaluation.additionalContext)
         case .ask(let title, let detail, let scope, let source, let action):
-            if guardrailLock.withLock({ approvedScopes.contains(scope) }) { return nil }
+            if guardrailLock.withLock({ approvedScopes.contains(scope) }) {
+                return (nil, evaluation.updatedCommand, evaluation.additionalContext)
+            }
             let done = DispatchSemaphore(value: 0)
             var approved = false
             var answered: InputRequestAnswer.Decision = .cancel
@@ -445,9 +463,9 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
             if done.wait(timeout: .now() + 610) == .timedOut { pending.cancel() }
             if approved {
                 guardrailLock.withLock { _ = approvedScopes.insert(scope) }
-                return nil
+                return (nil, evaluation.updatedCommand, evaluation.additionalContext)
             }
-            return AgentPolicyGate.declined(action, answered: answered == .deny)
+            return (AgentPolicyGate.declined(action, answered: answered == .deny), nil, nil)
         }
     }
 

@@ -575,8 +575,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private var homeApproval: CantripHomeApproval { .chosen(for: .claudeCode, settings: settings) }
 
     /// Whether Cantrip's PreToolUse hook checks each tool call: Home and child tabs always, other
-    /// tabs while the agent policy is on.
-    private var checksToolCalls: Bool { !readOnly && (guardrail != nil || AgentPolicyGate.enforcesEverywhere) }
+    /// tabs while the agent policy or any host Cantrip PreToolUse hooks are on.
+    private var checksToolCalls: Bool {
+        !readOnly && (guardrail != nil || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks)
+    }
 
     /// Cantrip's PreToolUse hook. Hooks run before Claude Code's own permission rules and in
     /// every permission mode, so neither a `Bash(*)` allow rule nor bypassPermissions skips the
@@ -598,7 +600,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 self?.queue.async {
                     guard let self, self.process === owner else { return }
                     switch verdict {
-                    case .proceed: self.decideWithPolicy(id: id, action: action)
+                    case .proceed: self.decideWithPolicy(id: id, action: action, rawToolInput: toolInput)
                     case .deny(let reason): self.answerHook(id: id, "deny", reason)
                     }
                 }
@@ -610,34 +612,75 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             })
             return
         }
-        decideWithPolicy(id: id, action: action)
+        decideWithPolicy(id: id, action: action, rawToolInput: toolInput)
     }
 
-    private func answerHook(id: String, _ permission: String, _ reason: String? = nil) {
+    private func answerHook(
+        id: String,
+        _ permission: String,
+        _ reason: String? = nil,
+        updatedInput: [String: Any]? = nil,
+        additionalContext: String? = nil
+    ) {
         var output: [String: Any] = ["hookEventName": "PreToolUse", "permissionDecision": permission]
         if let reason { output["permissionDecisionReason"] = reason }
+        if let updatedInput, !updatedInput.isEmpty { output["updatedInput"] = updatedInput }
+        if let additionalContext, !additionalContext.isEmpty { output["additionalContext"] = additionalContext }
         sendControlResponse(id: id, response: ["hookSpecificOutput": output])
     }
 
-    private func decideWithPolicy(id: String, action: CantripHomeActionRequest) {
-        let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: homeApproval,
-                                             label: guardrailLabel, workdir: processWorkdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self),
-                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
-                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
-        switch outcome {
+    private func decideWithPolicy(id: String, action: CantripHomeActionRequest, rawToolInput: [String: Any] = [:]) {
+        let hookCtx = CantripHookContext(
+            tabID: tabID,
+            workdir: processWorkdir,
+            backend: BackendKind.claudeCode.rawValue,
+            tabKind: childPolicy != nil ? "child" : (guardrail != nil ? "home" : "regular")
+        )
+        let stringArgs = rawToolInput.reduce(into: [String: String]()) { acc, kv in
+            if let s = kv.value as? String { acc[kv.key] = s }
+        }
+        let evaluation = AgentPolicyGate.decideWithHooks(
+            action, guardrail: guardrail, approval: homeApproval,
+            label: guardrailLabel, workdir: processWorkdir,
+            privacy: PrivacyRunRestrictions.restriction(for: self),
+            agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+            consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
+            hookContext: hookCtx,
+            rawArgs: stringArgs.isEmpty ? nil : stringArgs
+        )
+        var rewrittenInput: [String: Any]? = nil
+        if evaluation.updatedCommand != nil || evaluation.updatedInput != nil {
+            var next = rawToolInput
+            if let cmd = evaluation.updatedCommand { next["command"] = cmd }
+            if let pairs = evaluation.updatedInput {
+                for (k, v) in pairs { next[k] = v }
+            }
+            rewrittenInput = next
+        }
+        switch evaluation.outcome {
         case .deny(let reason, let by):
             currentOnEvent?(.activity(AgentPolicyGate.denialActivity(action, reason: reason, by: by)))
-            answerHook(id: id, "deny", reason)
-        case .allow where outcome.explicitlyAllowed:
-            // A policy allow rule: no prompt, whatever Claude's own rules say.
-            answerHook(id: id, "allow")
+            answerHook(id: id, "deny", reason, additionalContext: evaluation.additionalContext)
+        case .allow where evaluation.outcome.explicitlyAllowed:
+            answerHook(id: id, "allow", updatedInput: rewrittenInput, additionalContext: evaluation.additionalContext)
         case .allow, .prompt:
-            // Claude's own deny rules and permission mode decide; a prompt reaches Cantrip over stdio.
-            sendControlResponse(id: id, response: ["continue": true])
+            if rewrittenInput != nil || evaluation.additionalContext != nil {
+                var output: [String: Any] = ["hookEventName": "PreToolUse"]
+                if let rewrittenInput, !rewrittenInput.isEmpty { output["updatedInput"] = rewrittenInput }
+                if let ctx = evaluation.additionalContext, !ctx.isEmpty { output["additionalContext"] = ctx }
+                sendControlResponse(id: id, response: ["continue": true, "hookSpecificOutput": output])
+            } else {
+                sendControlResponse(id: id, response: ["continue": true])
+            }
         case .ask(let title, let detail, let scope, let source, let what):
             askPolicy(id: id, title: title, detail: detail, scope: scope, source: source, action: what) { [weak self] allowed, reason in
-                self?.answerHook(id: id, allowed ? "allow" : "deny", reason)
+                self?.answerHook(
+                    id: id,
+                    allowed ? "allow" : "deny",
+                    reason,
+                    updatedInput: allowed ? rewrittenInput : nil,
+                    additionalContext: allowed ? evaluation.additionalContext : nil
+                )
             }
         }
     }

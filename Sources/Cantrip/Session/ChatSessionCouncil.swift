@@ -828,6 +828,35 @@ extension ChatSession {
                 recordActivity(activity, messageID: message.id)
             }
             trackBuilds(activity)
+            if !isLocalPrivate,
+               (activity.state == .succeeded || activity.state == .failed),
+               activity.toolName != "Cantrip hook",
+               postToolHookFiredIDs.insert(activity.id).inserted {
+                let ctx = hookContext()
+                let toolName = activity.toolName
+                let cmd = activity.terminalCommand
+                let files = activity.fileChanges.map(\.path)
+                let exitCode = activity.state == .succeeded ? 0 : 1
+                let summary = activity.outputTail ?? activity.output
+                Task { @MainActor [weak self] in
+                    let feedback = await Task.detached(priority: .utility) {
+                        CantripHookEngine.shared.runPostToolUse(
+                            context: ctx, tool: toolName, command: cmd, files: files, exitCode: exitCode, summary: summary
+                        )
+                    }.value
+                    if let feedback {
+                        self?.updateActivity(ToolActivity(
+                            id: "hook-post-\(UUID().uuidString)",
+                            title: "PostToolUse hook feedback",
+                            toolName: "Cantrip hook",
+                            state: .succeeded,
+                            input: toolName,
+                            output: feedback,
+                            fileChanges: []
+                        ))
+                    }
+                }
+            }
             statusText = currentActivity?.title ?? "Thinking…"
         case .usage(let usage):
             recordUsage(usage)
@@ -837,11 +866,36 @@ extension ChatSession {
             if isCantripHome, let tokens = context.tokens { homeRepeated.observe(contextTokens: tokens) }
         case .approval(let approval):
             recordApproval(approval)
+            if !isLocalPrivate {
+                CantripHookEngine.shared.fireAsync(
+                    event: .onApproval,
+                    context: hookContext(),
+                    tool: approval.tool,
+                    decision: approval.decision,
+                    decidedBy: approval.decidedBy
+                )
+            }
         case .backgroundWake(let ids):
             openBackgroundResultBubble(for: ids)
         case .commandFinished(let finished):
             guard !isLocalPrivate else { break }
             applyBuildUpdates(BuildTracker.updates(for: finished, in: messages))
+            let idSet = Set(finished.ids)
+            let matchedActivity = messages.reversed()
+                .flatMap(\.activities)
+                .first { idSet.contains($0.id) }
+            let dedupeKey = matchedActivity?.id ?? finished.ids.first ?? UUID().uuidString
+            if postToolHookFiredIDs.insert("cmd:\(dedupeKey)").inserted {
+                let ctx = hookContext()
+                let cmd = matchedActivity?.terminalCommand
+                let exitCode = finished.exitCode
+                let out = matchedActivity?.outputTail ?? matchedActivity?.output
+                Task.detached(priority: .utility) {
+                    _ = CantripHookEngine.shared.runPostToolUse(
+                        context: ctx, tool: "shell", command: cmd, files: nil, exitCode: exitCode, summary: out
+                    )
+                }
+            }
         case .heartbeat:
             break // armWatchdog() above is the point
         case .usageLimit(let report):
@@ -856,12 +910,51 @@ extension ChatSession {
             if continueWithCantripHomeCorrection() { return }
             finalizeRunningActivities(as: .succeeded)
             let summary = messages.last(where: { $0.role == .assistant })?.text ?? ""
+            if !isLocalPrivate {
+                let ctx = hookContext()
+                if CantripHookEngine.shared.hasEnabledStopHooks {
+                    let generation = streamGeneration
+                    Task { @MainActor [weak self] in
+                        let stopRes = await Task.detached(priority: .utility) {
+                            CantripHookEngine.shared.runStopGate(context: ctx, summary: summary)
+                        }.value
+                        guard let self, self.streamGeneration == generation else { return }
+                        if stopRes.blocked {
+                            let hookTitle = stopRes.hookName ?? stopRes.hookID ?? "Stop gate"
+                            self.updateActivity(ToolActivity(
+                                id: "hook-stop-\(UUID().uuidString)",
+                                title: "Stop hook held: \(hookTitle)",
+                                toolName: "Cantrip hook",
+                                state: .failed,
+                                input: nil,
+                                output: stopRes.reason,
+                                fileChanges: []
+                            ))
+                            CantripHookEngine.shared.fireAsync(
+                                event: .onFailure,
+                                context: ctx,
+                                error: stopRes.reason ?? "Blocked by Stop hook \(hookTitle)"
+                            )
+                            self.completeRun(status: "failed", summary: summary)
+                        } else {
+                            CantripHookEngine.shared.fireAsync(event: .onDone, context: ctx, summary: summary)
+                            self.completeRun(status: "succeeded", summary: summary)
+                        }
+                        self.finishStream()
+                    }
+                    return
+                }
+                CantripHookEngine.shared.fireAsync(event: .onDone, context: ctx, summary: summary)
+            }
             completeRun(status: "succeeded", summary: summary)
             finishStream()
         case .failure(let message):
             isWaitingOnBackgroundWatchers = false
             // The message may never have reached the conversation: send Home's data whole next time.
             homeRepeated.reset(keepingConversation: true)
+            if !isLocalPrivate {
+                CantripHookEngine.shared.fireAsync(event: .onFailure, context: hookContext(), error: message)
+            }
             handleRunInterruption(errorText: message)
         }
     }

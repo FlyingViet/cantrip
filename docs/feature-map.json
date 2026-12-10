@@ -69,6 +69,33 @@
       }
     },
     {
+      "id": "macos-cantrip-hooks",
+      "platform": "macos",
+      "title": "Cantrip Hooks (Host-Owned, Backend-Agnostic Lifecycle Hooks & Hash-Pinned Repo Trust)",
+      "ownerPaths": [
+        "Sources/Cantrip/CantripHooks.swift",
+        "Sources/Cantrip/CantripHooksRunner.swift",
+        "Sources/Cantrip/CantripHooksRemote.swift",
+        "Sources/Cantrip/CantripHooksCLI.swift",
+        "Sources/Cantrip/CantripHooksView.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripHooksModels.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteAPI+Hooks.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsHooksPage.swift",
+        "Clients/CantripGatewayMac/windows/src/main/hooksBridge.ts",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/sheets/HooksList.tsx"
+      ],
+      "navigation": "Use `cantrip hooks list|test|trust|logs` CLI, open Launcher Settings > Cantrip hooks, Home Window / Cantrip Agent Settings > Tools & sign-ins > Cantrip Hooks, Familiar Settings > Automation & Safety > Cantrip Hooks, or Windows Gateway Settings > Tools & sign-ins.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["env", "CANTRIP_TAB_TEST_ONLY=hooks", "make", "test-session-tabs"]
+      },
+      "proof": {
+        "assertions": [
+          "Cantrip Hooks engine enforces AgentPolicyGate precedence (deny/ask always win and modifyInput re-validates), hash-pinned repo trust fail-closed/invalidation, timeouts/onError policies, all lifecycle events, and /api/v1/hooks route"
+        ]
+      }
+    },
+    {
       "id": "macos-goal-engine",
       "platform": "macos",
       "title": "Goal Engine, Pre-Merge Gates, Telemetry Guard, Decision Queue & Resource Leases",

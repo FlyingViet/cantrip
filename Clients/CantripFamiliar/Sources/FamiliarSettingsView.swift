@@ -48,6 +48,21 @@ struct FamiliarSettingsView: View {
 
                 FamiliarNotificationSettingsSection(remote: remote)
 
+                Section("Automation & Safety") {
+                    NavigationLink {
+                        SettingsHooksPage(remote: remote)
+                    } label: {
+                        Label("Cantrip Hooks", systemImage: "bolt.shield")
+                    }
+                    .accessibilityIdentifier("familiar.settings.hooks")
+                    NavigationLink {
+                        SettingsAgentPolicyPage(remote: remote)
+                    } label: {
+                        Label("Agent Policy", systemImage: "checkmark.shield")
+                    }
+                    .accessibilityIdentifier("familiar.settings.policy")
+                }
+
                 CantripLocationSettingsSection(
                     remote: remote,
                     appName: "Familiar",

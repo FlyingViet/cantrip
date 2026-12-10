@@ -1350,49 +1350,65 @@ enum ChildTabMerge {
         preMergeCheckSignaturePrefix + tip
     }
 
-    /// Runs the repository's pre-merge check inside the child's worktree with a bounded timeout.
+    /// Runs the repository's pre-merge check inside the child's worktree with a bounded timeout,
+    /// composing Autonomy Phase 2's `.cantrip/gate.json` / `make check` with host-owned `PreMerge`
+    /// Cantrip Hooks (global + hash-pinned trusted repo hooks).
     static func runPreMergeCheck(in worktree: String, baseCommit: String?) -> PreMergeCheckResult {
         guard preMergeCheckEnabled else { return .skipped }
         if let override = preMergeCheckOverride { return override(worktree, baseCommit) }
         guard FileManager.default.fileExists(atPath: worktree) else { return .skipped }
-        let gate: ResolvedPreMergeGate
+        var passedLabel: String? = nil
         do {
-            guard let resolved = try PreMergeGateLoader.resolve(in: worktree, baseCommit: baseCommit) else { return .skipped }
-            gate = resolved
+            if let gate = try PreMergeGateLoader.resolve(in: worktree, baseCommit: baseCommit) {
+                var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+                env["CANTRIP_PRE_MERGE_CHECK"] = "1"
+                env["CANTRIP_PRE_MERGE_GATE_ID"] = gate.gateID
+                env["PYTHONDONTWRITEBYTECODE"] = "1"
+                if let baseCommit, !baseCommit.isEmpty {
+                    env["CANTRIP_CHECK_BASE"] = baseCommit
+                }
+                let timeout = max(0.2, gate.timeout)
+                do {
+                    let result = try ProcessRunner.run(
+                        gate.executable,
+                        gate.arguments,
+                        environment: env,
+                        directory: URL(fileURLWithPath: worktree),
+                        errorOutput: .merge,
+                        timeout: timeout,
+                        outputLimit: 64_000
+                    )
+                    if result.succeeded {
+                        passedLabel = gate.label
+                    } else if result.timedOut {
+                        return .failed(label: gate.label, detail: "timed out after \(Int(timeout.rounded()))s")
+                    } else {
+                        let detail = summarizeCheckDiagnostic(result.text, status: result.status)
+                        return .failed(label: gate.label, detail: detail)
+                    }
+                } catch {
+                    return .failed(label: gate.label, detail: "couldn't start (\(error.localizedDescription))")
+                }
+            }
         } catch let error as CantripHomeError {
             return .failed(label: ".cantrip/gate.json", detail: error.message)
         } catch {
             return .failed(label: ".cantrip/gate.json", detail: error.localizedDescription)
         }
 
-        var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
-        env["CANTRIP_PRE_MERGE_CHECK"] = "1"
-        env["CANTRIP_PRE_MERGE_GATE_ID"] = gate.gateID
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        if let baseCommit, !baseCommit.isEmpty {
-            env["CANTRIP_CHECK_BASE"] = baseCommit
+        // Compose with Cantrip Hooks `PreMerge` event (global + hash-pinned trusted repo hooks).
+        let hookGate = CantripHookEngine.shared.runPreMergeGate(
+            worktree: worktree,
+            baseCommit: baseCommit,
+            tabID: nil,
+            files: [],
+            summary: passedLabel
+        )
+        if hookGate.blocked {
+            let label = "hook:\(hookGate.hookName ?? hookGate.hookID ?? "PreMerge")"
+            return .failed(label: label, detail: hookGate.reason ?? "Blocked by PreMerge hook.")
         }
-
-        let timeout = max(0.2, gate.timeout)
-        do {
-            let result = try ProcessRunner.run(
-                gate.executable,
-                gate.arguments,
-                environment: env,
-                directory: URL(fileURLWithPath: worktree),
-                errorOutput: .merge,
-                timeout: timeout,
-                outputLimit: 64_000
-            )
-            if result.succeeded { return .passed(label: gate.label) }
-            if result.timedOut {
-                return .failed(label: gate.label, detail: "timed out after \(Int(timeout.rounded()))s")
-            }
-            let detail = summarizeCheckDiagnostic(result.text, status: result.status)
-            return .failed(label: gate.label, detail: detail)
-        } catch {
-            return .failed(label: gate.label, detail: "couldn't start (\(error.localizedDescription))")
-        }
+        return passedLabel.map { .passed(label: $0) } ?? .skipped
     }
 
     private static func summarizeCheckDiagnostic(_ raw: String, status: Int32) -> String {

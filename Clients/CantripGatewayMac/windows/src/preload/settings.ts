@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld("gatewaySettings", {
   openLog: () => ipcRenderer.invoke("gateway:open-log"),
   mcp: (request: unknown) => ipcRenderer.invoke("gateway:mcp", request),
   backends: (request: unknown) => ipcRenderer.invoke("gateway:backends", request),
+  hooks: (request: unknown) => ipcRenderer.invoke("gateway:hooks", request),
   settings: (request: unknown) => ipcRenderer.invoke("gateway:settings", request),
   githubSignIn: () => ipcRenderer.invoke("gateway:github-sign-in"),
   openExternal: (url: string) => ipcRenderer.send("gateway:open-external", url),

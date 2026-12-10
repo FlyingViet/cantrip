@@ -268,6 +268,8 @@ COMMAND_ACTIONS = {
     "sim": {"acquire", "release", "list", "adopt", "tidy", "help"},
     "goal": {"list", "show", "create", "pause", "resume", "cancel", "evaluate", "advance", "decisions", "decide", "telemetry", "gate-check", "record-failure", "help"},
     "lease": {"acquire", "release", "renew", "list", "status", "help"},
+    "hooks": {"list", "test", "trust", "enable", "disable", "logs", "help"},
+    "hook": {"list", "test", "trust", "enable", "disable", "logs", "help"},
     "api": {"key", "help"},
     "handoffs": {"fork", "help"},
     "build-queue": {"run", "status", "list", "help"},

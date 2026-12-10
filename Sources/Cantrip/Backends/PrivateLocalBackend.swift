@@ -232,7 +232,28 @@ final class PrivateLocalClient: NSObject, URLSessionTaskDelegate {
                 let arguments = (try? JSONSerialization.jsonObject(with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
                 let activity = ToolActivityFactory.start(id: call.id, toolName: call.name, arguments: arguments)
                 onEvent(.activity(activity))
-                let result = await tools.call(call.name, arguments: arguments)
+                // Private Local enforces built-in policy without firing user/repo hooks so private
+                // personal tool output never leaves Private Local or enters shared hook logs/webhooks.
+                let actionReq = CantripHomeActionRequest(kind: .mcp, server: "private-local", tool: call.name)
+                let policyOutcome = AgentPolicyGate.decide(
+                    actionReq,
+                    guardrail: nil,
+                    approval: .automatic,
+                    label: "Private Local",
+                    workdir: FileManager.default.homeDirectoryForCurrentUser.path,
+                    evaluateHooks: false
+                )
+                let result: (output: String, success: Bool)
+                switch policyOutcome {
+                case .deny(let reason, let by):
+                    onEvent(.activity(AgentPolicyGate.denialActivity(actionReq, reason: reason, by: by)))
+                    result = (reason, false)
+                case .ask(let title, let detail, _, _, _):
+                    result = ("Tool '\(call.name)' requires interactive approval (\(title)): \(detail)", false)
+                case .allow, .prompt:
+                    let raw = await tools.call(call.name, arguments: arguments)
+                    result = (raw.output, raw.success)
+                }
                 onEvent(.activity(ToolActivityFactory.complete(activity, id: call.id, success: result.success, output: result.output)))
                 var content = result.output
                 if content.count > PrivateLocalTools.resultCharacters {

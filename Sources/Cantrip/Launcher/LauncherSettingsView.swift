@@ -433,6 +433,8 @@ struct SettingsView: View {
             Divider().opacity(0.3)
             AgentPolicyView()
             Divider().opacity(0.3)
+            CantripHooksView()
+            Divider().opacity(0.3)
             SkillsSettingsView()
             Divider().opacity(0.3)
             SecretsView()

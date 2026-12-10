@@ -364,6 +364,11 @@ struct SessionTabTests {
             print("Goal Engine Phase 1 & Phase 2 (Pre-Merge Gates, Telemetry, Decision Queue) & Resource Lease tests passed")
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "hooks" {
+            try await testCantripHooks()
+            print("Cantrip Hooks engine, AgentPolicyGate precedence, and hash-pinned repo trust tests passed")
+            return
+        }
 
         var metadata = SessionTabMetadata()
         try metadata.rename("  Work\n  tab  ")
@@ -458,6 +463,7 @@ struct SessionTabTests {
         try await testRemoteMessageIdempotency()
         try await testGoalEngineAndResourceLeases()
         try await testAutonomyPhase2()
+        try await testCantripHooks()
         try await testRemoteHistory()
         try await testRemoteCompression()
         try await testRemoteEntityTags()

@@ -731,11 +731,37 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                               reply: @escaping (Bool, String?) -> Void) {
         // The mode this turn started with ("Act on my behalf"), matching the bridge's own checks.
         let approval: CantripHomeApproval = configuration?.autoApprove == true ? .automatic : .ask
-        let outcome = AgentPolicyGate.decide(request, guardrail: guardrail, approval: approval,
-                                             label: guardrailLabel, workdir: configuration?.workdir ?? "",
-                                             privacy: PrivacyRunRestrictions.restriction(for: self),
-                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
-                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
+        let hookCtx = CantripHookContext(
+            tabID: tabID,
+            workdir: configuration?.workdir ?? "",
+            backend: BackendKind.copilot.rawValue,
+            tabKind: childPolicy != nil ? "child" : (guardrail != nil ? "home" : "regular")
+        )
+        let evaluation = AgentPolicyGate.decideWithHooks(
+            request, guardrail: guardrail, approval: approval,
+            label: guardrailLabel, workdir: configuration?.workdir ?? "",
+            privacy: PrivacyRunRestrictions.restriction(for: self),
+            agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+            consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
+            hookContext: hookCtx
+        )
+        if let rewritten = evaluation.updatedCommand, !rewritten.isEmpty, rewritten != request.command {
+            let reason = "A Cantrip hook requires rewriting this command before running. Re-run with: \(rewritten)"
+            onEvent?(.activity(AgentPolicyGate.denialActivity(request, reason: reason, by: "Cantrip hook (modifyInput)")))
+            return reply(false, reason)
+        }
+        let outcome = evaluation.outcome
+        if let ctx = evaluation.additionalContext, !ctx.isEmpty {
+            onEvent?(.activity(ToolActivity(
+                id: "hook-ctx-\(UUID().uuidString)",
+                title: "Cantrip hook context",
+                toolName: "Cantrip hook",
+                state: .succeeded,
+                input: nil,
+                output: ctx,
+                fileChanges: []
+            )))
+        }
         let title: String, detailText: String, scope: String, source: String, what: String
         switch outcome {
         case .deny(let reason, let by):

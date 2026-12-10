@@ -123,6 +123,7 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/usage-fallback"
                 || request.path == "/api/v1/policy"
                 || request.path == "/api/v1/policy/privacy-test"
+                || request.path == "/api/v1/hooks"
                 || request.path == "/api/v1/muse"
                 || request.path.hasPrefix("/api/v1/muse/")
                 || request.path == "/api/v1/model-tiers"
@@ -419,6 +420,51 @@ extension RemoteControlServer {
             Task { @MainActor in
                 let result = await PrivacyGate.shared.testClassifier()
                 self.sendEncoded(on: connection) { try JSONEncoder().encode(result) }
+            }
+            return
+        }
+        if request.path == "/api/v1/hooks" {
+            let workdirs = manager?.sessions.map(\.workdir) ?? []
+            let method = request.method
+            let revision = request.query("revision")
+            let body = request.body
+            let bodyJSON = request.json
+            Task.detached(priority: .userInitiated) { [weak self] in
+                guard let self else { return }
+                let encoder = JSONEncoder()
+                encoder.dateEncodingStrategy = .iso8601
+                do {
+                    switch method {
+                    case "GET":
+                        let snap = CantripHooksRemote.snapshot(discoverWorkdirs: workdirs)
+                        if let rev = revision, rev == snap.revision {
+                            await MainActor.run {
+                                self.sendJSON(["unchanged": true, "revision": rev], on: connection)
+                            }
+                            return
+                        }
+                        let encoded = try encoder.encode(snap)
+                        await MainActor.run {
+                            self.send(status: 200, contentType: "application/json", body: encoded, on: connection)
+                        }
+                    case "POST":
+                        guard body.count <= 65_536, let json = bodyJSON else {
+                            await MainActor.run { self.sendError(400, "Send a JSON object.", on: connection) }
+                            return
+                        }
+                        let snap = try CantripHooksRemote.apply(json, discoverWorkdirs: workdirs, source: "Remote")
+                        let encoded = try encoder.encode(snap)
+                        await MainActor.run {
+                            self.send(status: 200, contentType: "application/json", body: encoded, on: connection)
+                        }
+                    default:
+                        await MainActor.run { self.sendError(405, "method not allowed", on: connection) }
+                    }
+                } catch let error as CantripHomeError {
+                    await MainActor.run { self.sendError(error.status, error.message, on: connection) }
+                } catch {
+                    await MainActor.run { self.sendError(500, "Could not update hooks: \(error.localizedDescription)", on: connection) }
+                }
             }
             return
         }

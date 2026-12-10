@@ -8,6 +8,7 @@ import { basename, extname, join, resolve, sep } from "node:path";
 import { backendsBridgeRequest } from "./backendsBridge";
 import { artifactSaveRequest, DownloadResult, downloadError, downloadOverHTTPS, downloadOverPSK } from "./download";
 import { mcpBridgeRequest } from "./mcpBridge";
+import { hooksBridgeRequest } from "./hooksBridge";
 import { PairingError, ServerConfig, displayName, parsePairingLink, validateServer, validateToken } from "./pairing";
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
 import { probeAllServers } from "./reachability";
@@ -630,6 +631,10 @@ function registerIPC(): void {
   ipcMain.handle("gateway:backends", (event, input: unknown) => {
     fromSettings(event);
     return settingsHostRequest("/api/v1/backends", backendsBridgeRequest(input));
+  });
+  ipcMain.handle("gateway:hooks", (event, input: unknown) => {
+    fromSettings(event);
+    return settingsHostRequest("/api/v1/hooks", hooksBridgeRequest(input));
   });
   // Settings: the Mac's own settings (the manifest, changes, buttons, keep and undo). A replaced pairing
   // token is saved and kept here and never reaches the window.

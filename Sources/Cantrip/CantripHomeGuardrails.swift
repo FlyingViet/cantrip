@@ -271,6 +271,15 @@ enum DuplexVoiceToolPolicy {
         case "sim":
             guard rest.first?.lowercased() == "list" else { return false }
             return rest.dropFirst().allSatisfy { $0 == "--json" }
+        case "hooks", "hook":
+            let action = rest.first?.lowercased() ?? "list"
+            if action == "list" {
+                return rest.dropFirst().allSatisfy { $0 == "--json" }
+            }
+            if action == "logs" {
+                return !rest.contains("--clear")
+            }
+            return false
         case "goal":
             let action = rest.first?.lowercased() ?? "list"
             if action == "list" || action == "decisions" {

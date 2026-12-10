@@ -1677,7 +1677,24 @@ final class ChatSession: ObservableObject {
         }
     }
 
+    /// Deduplicates `PostToolUse` hooks per finished `ToolActivity.id` within one turn.
+    var postToolHookFiredIDs: Set<String> = []
+
+    func hookContext(backend backendName: String? = nil) -> CantripHookContext {
+        let kind: String
+        if isLocalPrivate { kind = "private" }
+        else if isFamiliar { kind = "familiar" }
+        else if isCantripHome { kind = "home" }
+        else if isCantripHomeBackground { kind = "background" }
+        else if isSpecialistAgent { kind = "specialist" }
+        else if ChildTabStore.shared.isActiveChild(id) { kind = "child" }
+        else { kind = "regular" }
+        let backendLabel = backendName ?? (runningBackendKind ?? effectiveBackendKind).rawValue
+        return CantripHookContext(tabID: id, workdir: workdir, backend: backendLabel, tabKind: kind)
+    }
+
     func dispatchRun(_ request: BackendRequest, backend: Backend, generation: Int) {
+        postToolHookFiredIDs.removeAll()
         (backend as? CantripHomeGuardedBackend)?.guardrailLabel = notificationTitle
         var request = request
         if isAttendedHomeOrFamiliar, backend is CopilotBackend {
@@ -1691,14 +1708,49 @@ final class ChatSession: ObservableObject {
             }
         }
         homeDataSections = []
-        backend.send(request, workdir: workdir) { [weak self] event in
-            DispatchQueue.main.async {
-                guard let self, self.streamGeneration == generation else {
-                    if case .inputRequired(let request) = event { request.cancel() }
-                    return
+
+        let startBackend: (BackendRequest) -> Void = { [weak self] finalRequest in
+            guard let self, self.streamGeneration == generation else { return }
+            backend.send(finalRequest, workdir: self.workdir) { [weak self] event in
+                DispatchQueue.main.async {
+                    guard let self, self.streamGeneration == generation else {
+                        if case .inputRequired(let request) = event { request.cancel() }
+                        return
+                    }
+                    self.handle(event)
                 }
-                self.handle(event)
             }
+        }
+
+        // Host-owned TurnStart context-injection hooks (runs off MainActor so slow scripts never stall UI).
+        let hookDoc = CantripHookEngine.shared.store.currentGlobal()
+        let hasGlobalTurnStart = hookDoc.enabled && hookDoc.hooks.contains { $0.enabled && $0.events.contains(.turnStart) }
+        let hasRepoHooksFile = FileManager.default.fileExists(
+            atPath: (CantripHooksStore.resolveRepoRoot(for: workdir) as NSString)
+                .appendingPathComponent(CantripHooksStore.repoConfigRelativePath)
+        )
+        if !isLocalPrivate, (hasGlobalTurnStart || hasRepoHooksFile) {
+            let ctx = hookContext(backend: (runningBackendKind ?? effectiveBackendKind).rawValue)
+            let preview = request.userMessage
+            let baseRequest = request
+            Task.detached(priority: .userInitiated) {
+                let injected = CantripHookEngine.shared.runTurnStart(context: ctx, promptPreview: preview)
+                await MainActor.run {
+                    if let injected, !injected.isEmpty {
+                        let enriched = "[Cantrip TurnStart hook context]\n\(injected)\n\n" + baseRequest.prompt
+                        startBackend(BackendRequest(
+                            prompt: enriched,
+                            userMessage: baseRequest.userMessage,
+                            previousTurns: baseRequest.previousTurns,
+                            replay: baseRequest.replay
+                        ))
+                    } else {
+                        startBackend(baseRequest)
+                    }
+                }
+            }
+        } else {
+            startBackend(request)
         }
     }
 

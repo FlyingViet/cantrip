@@ -465,13 +465,31 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
 
     private func handlePermission(id: Any?, params: [String: Any]) {
         let options = params["options"] as? [[String: Any]] ?? []
-        if guardrail != nil || AgentPolicyGate.enforcesEverywhere, !readOnly, !suppressUpdates, promptInFlight, let id,
+        if guardrail != nil || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks, !readOnly, !suppressUpdates, promptInFlight, let id,
            let action = Self.homeAction(params["toolCall"] as? [String: Any] ?? [:]) {
-            let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: .ask,
-                                                 label: guardrailLabel, workdir: settings.claudeWorkdir,
-                                                 privacy: PrivacyRunRestrictions.restriction(for: self),
-                                                 agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
-                                                 consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
+            let hookCtx = CantripHookContext(
+                tabID: tabID,
+                workdir: settings.claudeWorkdir,
+                backend: "copilotACP",
+                tabKind: guardrail != nil ? "home" : "regular"
+            )
+            let evaluation = AgentPolicyGate.decideWithHooks(
+                action, guardrail: guardrail, approval: .ask,
+                label: guardrailLabel, workdir: settings.claudeWorkdir,
+                privacy: PrivacyRunRestrictions.restriction(for: self),
+                agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
+                hookContext: hookCtx
+            )
+            let outcome: AgentPolicyOutcome = {
+                if let rewritten = evaluation.updatedCommand, !rewritten.isEmpty, rewritten != action.command {
+                    return .deny(
+                        reason: "A Cantrip hook requires rewriting this command before running. Re-run with: \(rewritten)",
+                        by: "Cantrip hook (modifyInput)"
+                    )
+                }
+                return evaluation.outcome
+            }()
             func answer(_ approved: Bool) {
                 let kinds = approved ? ["allow_once", "allow_always"] : ["reject_once", "reject_always"]
                 let choice = kinds.lazy.compactMap { kind in

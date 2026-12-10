@@ -18,16 +18,192 @@ enum AgentPolicyOutcome: Equatable {
     }
 }
 
+/// Result of `AgentPolicyGate.decideWithHooks`: the policy/hook verdict plus optional safe input
+/// rewrite and `additionalContext` from matching `PreToolUse` hooks.
+struct AgentPolicyEvaluation: Equatable {
+    let outcome: AgentPolicyOutcome
+    var updatedCommand: String? = nil
+    var updatedInput: [String: String]? = nil
+    var additionalContext: String? = nil
+}
+
 /// The one host-side check every backend runs before each tool call, for every tab, child tab
 /// and Home run: Cantrip's agent policy first, then Cantrip Home's stricter rules for Home and
 /// child tabs, then "Act on my behalf", which approves what no rule denies or asks about.
+/// Host-owned `CantripHooks` (`PreToolUse`) run strictly AFTER hard policy rules and can never
+/// weaken or override a hard denial or required approval.
 enum AgentPolicyGate {
     nonisolated(unsafe) static var store = AgentPolicyStore.shared
+    nonisolated(unsafe) static var hookEngine = CantripHookEngine.shared
 
     /// Whether regular tabs check every tool call (the policy file can turn this off).
     static var enforcesEverywhere: Bool { store.current().enabled }
 
     static func decide(
+        _ request: CantripHomeActionRequest, guardrail: CantripHomeGuardrail?, approval: CantripHomeApproval,
+        label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
+        homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,
+        agentPolicy: AgentCompiledPolicy? = nil, consultScope: AgentConsultScope? = nil,
+        hookContext: CantripHookContext? = nil, evaluateHooks: Bool = true
+    ) -> AgentPolicyOutcome {
+        decideWithHooks(
+            request,
+            guardrail: guardrail,
+            approval: approval,
+            label: label,
+            workdir: workdir,
+            policy: policy,
+            context: context,
+            homeEnvironment: homeEnvironment,
+            privacy: privacy,
+            agentPolicy: agentPolicy,
+            consultScope: consultScope,
+            hookContext: hookContext,
+            rawArgs: nil,
+            evaluateHooks: evaluateHooks
+        ).outcome
+    }
+
+    static func decideWithHooks(
+        _ request: CantripHomeActionRequest, guardrail: CantripHomeGuardrail?, approval: CantripHomeApproval,
+        label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
+        homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,
+        agentPolicy: AgentCompiledPolicy? = nil, consultScope: AgentConsultScope? = nil,
+        hookContext: CantripHookContext? = nil, rawArgs: [String: String]? = nil,
+        evaluateHooks: Bool = true, engine: CantripHookEngine? = nil
+    ) -> AgentPolicyEvaluation {
+        let core = decideCore(
+            request,
+            guardrail: guardrail,
+            approval: approval,
+            label: label,
+            workdir: workdir,
+            policy: policy,
+            context: context,
+            homeEnvironment: homeEnvironment,
+            privacy: privacy,
+            agentPolicy: agentPolicy,
+            consultScope: consultScope
+        )
+        // HARD SAFETY INVARIANT: AgentPolicyGate denials & required approvals ALWAYS win.
+        // User/repo hooks may never bypass Privacy Gate, Home guardrails, outbound-messages,
+        // deletes-outside-workspace, or any policy deny/ask verdict.
+        switch core {
+        case .deny, .ask:
+            return AgentPolicyEvaluation(outcome: core)
+        case .allow, .prompt:
+            break
+        }
+        guard evaluateHooks else {
+            return AgentPolicyEvaluation(outcome: core)
+        }
+        // Read-only consult, voice front-end, and answer-only children stay under strict built-in guardrails only.
+        if guardrail == .agentConsult || guardrail == .voiceFrontEnd
+            || guardrail == .voiceFrontEndPrivate || guardrail == .answerOnly {
+            return AgentPolicyEvaluation(outcome: core)
+        }
+
+        let activeEngine = engine ?? hookEngine
+        let resolvedHookContext = hookContext ?? CantripHookContext(
+            workdir: workdir,
+            backend: "host",
+            tabKind: guardrail != nil ? "home" : "regular"
+        )
+        let hookResult = activeEngine.evaluatePreToolUse(
+            request: request,
+            context: resolvedHookContext,
+            rawArgs: rawArgs
+        )
+        // If a hook rewrote ANY tool input (command, file path, URL, cwd, or MCP args), rebuild
+        // the full CantripHomeActionRequest and RE-RUN hard policy evaluation on BOTH .allow AND
+        // .ask so a hook can NEVER smuggle a forbidden action or perform an approval bait-and-switch!
+        var validatedCore = core
+        if hookResult.updatedCommand != nil || hookResult.updatedInput != nil {
+            let rewrittenRequest = Self.applyingHookRewrite(
+                to: request,
+                updatedCommand: hookResult.updatedCommand,
+                updatedInput: hookResult.updatedInput
+            )
+            let recheck = decideCore(
+                rewrittenRequest,
+                guardrail: guardrail,
+                approval: approval,
+                label: label,
+                workdir: workdir,
+                policy: policy,
+                context: context,
+                homeEnvironment: homeEnvironment,
+                privacy: privacy,
+                agentPolicy: agentPolicy,
+                consultScope: consultScope
+            )
+            switch recheck {
+            case .deny:
+                return AgentPolicyEvaluation(outcome: recheck)
+            case .ask:
+                return AgentPolicyEvaluation(
+                    outcome: recheck,
+                    updatedCommand: hookResult.updatedCommand,
+                    updatedInput: hookResult.updatedInput,
+                    additionalContext: hookResult.additionalContext
+                )
+            case .allow, .prompt:
+                validatedCore = recheck
+            }
+        }
+
+        switch hookResult.verdict {
+        case .block(let reason, let hookID):
+            return AgentPolicyEvaluation(
+                outcome: .deny(reason: reason, by: "Cantrip hook (\(hookID))"),
+                additionalContext: hookResult.additionalContext
+            )
+        case .ask(let title, let detail, let scope, let hookID):
+            return AgentPolicyEvaluation(
+                outcome: .ask(title: title, detail: detail, scope: scope, source: "Cantrip hook", action: hookID),
+                updatedCommand: hookResult.updatedCommand,
+                updatedInput: hookResult.updatedInput,
+                additionalContext: hookResult.additionalContext
+            )
+        case .allow:
+            return AgentPolicyEvaluation(
+                outcome: validatedCore,
+                updatedCommand: hookResult.updatedCommand,
+                updatedInput: hookResult.updatedInput,
+                additionalContext: hookResult.additionalContext
+            )
+        }
+    }
+
+    private static func applyingHookRewrite(
+        to request: CantripHomeActionRequest,
+        updatedCommand: String?,
+        updatedInput: [String: String]?
+    ) -> CantripHomeActionRequest {
+        var next = request
+        if let cmd = updatedCommand, !cmd.isEmpty {
+            next.command = cmd
+        }
+        if let pairs = updatedInput {
+            if let cmd = pairs["command"], !cmd.isEmpty { next.command = cmd }
+            if let cwd = pairs["cwd"], !cwd.isEmpty { next.cwd = cwd }
+            if let url = pairs["url"], !url.isEmpty { next.url = url }
+            var newPaths: [String] = []
+            for key in ["file_path", "path", "target_file", "destination", "directory", "folder"] {
+                if let p = pairs[key], !p.isEmpty { newPaths.append(p) }
+            }
+            if !newPaths.isEmpty {
+                next.paths = newPaths
+            }
+            if next.kind == .mcp {
+                let rendered = pairs.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ", ")
+                if !rendered.isEmpty { next.mcpArguments = rendered }
+            }
+        }
+        return next
+    }
+
+    private static func decideCore(
         _ request: CantripHomeActionRequest, guardrail: CantripHomeGuardrail?, approval: CantripHomeApproval,
         label: String, workdir: String, policy: AgentPolicyDocument? = nil, context: AgentPolicyContext? = nil,
         homeEnvironment: CantripHomeActionPolicy.Environment? = nil, privacy: PrivacyCloudRestriction? = nil,

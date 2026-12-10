@@ -1109,10 +1109,9 @@ final class CantripHomeDelegations {
         doneWhenChecks.insert(next.id)
         let provider = manager?.homeSession.routerProvider ?? .unavailable("Cantrip isn't ready.")
         let id = next.id
+        let hookCtx = target?.hookContext() ?? CantripHookContext(tabID: next.tabID, workdir: child?.worktree ?? child?.repoRoot ?? NSHomeDirectory(), backend: "handoff", tabKind: child != nil ? "child" : "regular")
         Task { @MainActor [weak self] in
-            let verdict: Result<CantripHomeDoneWhen.Verdict, Error>
-            do { verdict = .success(try await CantripHomeDoneWhen.check(input, provider)) }
-            catch { verdict = .failure(error) }
+            let verdict = await CantripHomeDoneWhen.checkWithStopHooks(input, provider: provider, hookContext: hookCtx)
             guard let self else { return }
             self.doneWhenChecks.remove(id)
             self.applyDoneWhen(id, input: input, verdict: verdict)

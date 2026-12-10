@@ -13,6 +13,7 @@ import type { BackendsAction, BackendsSnapshot, GitHubAuth, MCPSnapshot, Setting
 import { githubPresentation, githubSignInWaiting } from "./ui/sheets/sheetLogic";
 import { ConfirmLayer, confirmDialog, FormRow, FormSection, MenuLayer, openMenu, Spinner, ToastLayer } from "./ui/kit";
 import { BackendStatusList, type BackendsTransport } from "./ui/sheets/BackendStatusList";
+import { HooksList, type HooksSnapshot, type HooksTransport } from "./ui/sheets/HooksList";
 import { MCPServerList, type MCPTransport } from "./ui/sheets/MCPServerList";
 import { VoiceSettingsPanel } from "./ui/voice/VoiceControls";
 import { forgetFix, PRECISE_KEY, readFlag, readPosition, SHARE_KEY, writeFlag } from "./state/location";
@@ -66,6 +67,8 @@ interface SettingsBridge {
   mcp(request: { method: "GET" } | { method: "POST"; body: Record<string, unknown> }): Promise<HostReply>;
   /** GET or POST /api/v1/backends the same way (check, signIn, cancelSignIn, update). */
   backends(request: { method: "GET" } | { method: "POST"; body: BackendsAction }): Promise<HostReply>;
+  /** GET or POST /api/v1/hooks through the main process (toggle, trust/revoke repo, dry-run test, logs). */
+  hooks(request: { method: "GET" } | { method: "POST"; body: Record<string, unknown> }): Promise<HostReply>;
   /** GET or POST /api/v1/settings the same way. A replaced pairing token is saved by the app and never comes here. */
   settings(request: { method: "GET" } | { method: "POST"; body: SettingsRequest }): Promise<HostReply>;
   /** Runs GitHub's device sign-in in Cantrip Home, in the main window. */
@@ -105,6 +108,11 @@ const backendsTransport: BackendsTransport = {
   load: () => hostBody<BackendsSnapshot>(settings.backends({ method: "GET" })),
   act: (body) => hostBody<BackendsSnapshot>(settings.backends({ method: "POST", body })),
   openLink: (url) => settings.openExternal(url),
+};
+
+const hooksTransport: HooksTransport = {
+  load: () => hostBody<HooksSnapshot>(settings.hooks({ method: "GET" })),
+  act: (body) => hostBody<HooksSnapshot>(settings.hooks({ method: "POST", body })),
 };
 
 /** A settings reply as the Mac's manifest; a refusal keeps its status and JSON (409 `settings`, 422 `fields`). */
@@ -334,6 +342,7 @@ function ToolsPage(): JSX.Element {
     <>
       <BackendStatusList transport={backendsTransport} onSnapshot={setBackends} />
       <GitHubSignIn github={backends?.github} loaded={backends !== null} />
+      <HooksList transport={hooksTransport} />
       <MCPServerList transport={mcpTransport} />
     </>
   );

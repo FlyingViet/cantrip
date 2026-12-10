@@ -148,6 +148,13 @@ struct SettingsRulesAndSecretsSection: View {
             }
             .accessibilityIdentifier("settings.policy")
             NavigationLink {
+                SettingsHooksPage(remote: remote)
+                    .settingsBack(to: SettingsPage.tools.title)
+            } label: {
+                Label("Cantrip Hooks", systemImage: "bolt.shield")
+            }
+            .accessibilityIdentifier("settings.hooks")
+            NavigationLink {
                 SettingsSecretsPage(remote: remote)
                     .settingsBack(to: SettingsPage.tools.title)
             } label: {

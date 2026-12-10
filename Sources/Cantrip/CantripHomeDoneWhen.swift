@@ -229,6 +229,33 @@ enum CantripHomeDoneWhen {
         return line.count > 300 ? String(line.prefix(299)) + "…" : line
     }
 
+    /// Runs deterministic host-owned `Stop` hooks first, falling through to the tool-free LLM
+    /// `DoneWhen` check only when all deterministic gates pass.
+    @MainActor
+    static func checkWithStopHooks(
+        _ input: Input,
+        provider: MessageRouter.Provider,
+        hookContext: CantripHookContext
+    ) async -> Result<Verdict, Error> {
+        let reply = input.replies.last ?? ""
+        let stopGate = await Task.detached(priority: .utility) {
+            CantripHookEngine.shared.runStopGate(context: hookContext, summary: reply)
+        }.value
+        if stopGate.blocked {
+            let hookName = stopGate.hookName ?? stopGate.hookID ?? "Stop hook"
+            let detail = stopGate.reason ?? "Deterministic Stop hook '\(hookName)' failed."
+            return .success(Verdict(
+                met: false,
+                missing: "[\(hookName)] \(detail)",
+                needsUser: false,
+                confidence: 1.0,
+                waitingFor: nil
+            ))
+        }
+        do { return .success(try await check(input, provider)) }
+        catch { return .failure(error) }
+    }
+
     /// The real check: one tool-free inference with Home's router. Tests replace it.
     @MainActor static var check: (Input, MessageRouter.Provider) async throws -> Verdict = { input, provider in
         let data = try JSONEncoder().encode(input)

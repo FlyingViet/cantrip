@@ -679,11 +679,27 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             return record(true, by: "Act on my behalf")
         case .ask, .policy, .guardrail:
             let approval = CantripHomeApproval.chosen(for: .codex, settings: settings)
-            let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: approval,
-                                                 label: guardrailLabel, workdir: lock.withLock { workdir },
-                                                 privacy: PrivacyRunRestrictions.restriction(for: self),
-                                                 agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
-                                                 consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
+            let codexWorkdir = lock.withLock { workdir }
+            let hookCtx = CantripHookContext(
+                tabID: tabID,
+                workdir: codexWorkdir,
+                backend: BackendKind.codex.rawValue,
+                tabKind: childPolicy != nil ? "child" : (guardrail != nil ? "home" : "regular")
+            )
+            let evaluation = AgentPolicyGate.decideWithHooks(
+                action, guardrail: guardrail, approval: approval,
+                label: guardrailLabel, workdir: codexWorkdir,
+                privacy: PrivacyRunRestrictions.restriction(for: self),
+                agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+                consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
+                hookContext: hookCtx
+            )
+            if let rewritten = evaluation.updatedCommand, !rewritten.isEmpty, rewritten != action.command {
+                let reason = "A Cantrip hook requires rewriting this command before running. Re-run with: \(rewritten)"
+                callback?(.activity(AgentPolicyGate.denialActivity(action, reason: reason, by: "Cantrip hook (modifyInput)")))
+                return record(false, by: "Cantrip hook (modifyInput)")
+            }
+            let outcome = evaluation.outcome
             switch outcome {
             case .deny(let reason, let by):
                 Log.write("codex: \(by) blocked \(action.kind.rawValue): \(reason)")

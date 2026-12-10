@@ -1425,11 +1425,28 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
 
         let action = CantripHomeActionRequest(antigravityTool: toolName, input: args)
         let approval = CantripHomeApproval.chosen(for: .antigravity, settings: settings)
-        let outcome = AgentPolicyGate.decide(action, guardrail: guardrail, approval: approval,
-                                             label: guardrailLabel, workdir: workdir,
-                                             privacy: PrivacyRunRestrictions.restriction(for: self),
-                                             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
-                                             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID))
+        let hookCtx = CantripHookContext(
+            tabID: tabID,
+            workdir: workdir,
+            backend: BackendKind.antigravity.rawValue,
+            tabKind: guardrail != nil ? "home" : "regular"
+        )
+        let evaluation = AgentPolicyGate.decideWithHooks(
+            action, guardrail: guardrail, approval: approval,
+            label: guardrailLabel, workdir: workdir,
+            privacy: PrivacyRunRestrictions.restriction(for: self),
+            agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
+            consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
+            hookContext: hookCtx
+        )
+        if let rewritten = evaluation.updatedCommand, !rewritten.isEmpty, rewritten != action.command {
+            let reason = "A Cantrip hook requires rewriting this command before running. Re-run with: \(rewritten)"
+            callback?(.activity(AgentPolicyGate.denialActivity(action, reason: reason, by: "Cantrip hook (modifyInput)")))
+            callback?(.approval(BackendApproval(tool: toolName, decision: "denied", decidedBy: "Cantrip hook (modifyInput)")))
+            respond("deny", reason)
+            return
+        }
+        let outcome = evaluation.outcome
         switch outcome {
         case .deny(let reason, let by):
             Log.write("antigravity: \(by) blocked \(toolName): \(reason)")
