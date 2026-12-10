@@ -185,7 +185,29 @@ enum GoalPredicateEvaluator {
         return URL(fileURLWithPath: expanded).standardizedFileURL.resolvingSymlinksInPath().path
     }
 
+    /// Child-tab git worktrees live under `~/.cache/Cantrip/worktrees/<UUID>` and are legitimate
+    /// repository workspaces for pre-merge gates, predicates, and telemetry. The parent `worktrees`
+    /// directory itself is NOT exempt (only concrete worktree subdirectories inside it), and any
+    /// nested `.cache/Cantrip` / `Application Support/Cantrip` or symlink escape remains blocked.
+    static func allowedWorktreesRoot() -> String {
+        CantripPaths.cache("worktrees", isDirectory: true)
+            .standardizedFileURL.resolvingSymlinksInPath().path
+    }
+
+    static func isInsideAllowedWorktree(_ canonicalPath: String) -> Bool {
+        let root = allowedWorktreesRoot()
+        guard canonicalPath.hasPrefix(root + "/") else { return false }
+        let suffix = String(canonicalPath.dropFirst(root.count + 1))
+        guard !suffix.isEmpty,
+              !suffix.contains(".cache/Cantrip"),
+              !suffix.contains("Application Support/Cantrip") else { return false }
+        return true
+    }
+
     static func assertNotInCantripState(_ canonicalPath: String, label: String) throws {
+        if isInsideAllowedWorktree(canonicalPath) {
+            return
+        }
         for root in forbiddenStateRoots() {
             if canonicalPath == root || canonicalPath.hasPrefix(root + "/") {
                 throw CantripHomeError(403, "\(label) cannot reference Cantrip's internal state folder.")

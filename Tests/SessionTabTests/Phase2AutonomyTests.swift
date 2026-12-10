@@ -694,5 +694,55 @@ extension SessionTabTests {
             precondition((wResolveObj["decisions"] as? [[String: Any]])?.isEmpty == true)
             precondition(engine.allPendingDecisions().isEmpty)
         }
+
+        // MARK: 7. Child-tab worktree exemption vs. Cantrip internal state protection
+        do {
+            let worktreesRoot = GoalPredicateEvaluator.allowedWorktreesRoot()
+            let sampleWorktree = (worktreesRoot as NSString).appendingPathComponent("test-worktree-\(UUID().uuidString)")
+            try fm.createDirectory(atPath: sampleWorktree, withIntermediateDirectories: true)
+            defer { try? fm.removeItem(atPath: sampleWorktree) }
+
+            // Concrete child worktree under ~/.cache/Cantrip/worktrees/<id> must be allowed
+            try GoalPredicateEvaluator.assertNotInCantripState(sampleWorktree, label: "Pre-merge gate worktree")
+            let makefile = (sampleWorktree as NSString).appendingPathComponent("Makefile")
+            try "check:\n\t@true\n".write(toFile: makefile, atomically: true, encoding: .utf8)
+            let resolvedMake = try PreMergeGateLoader.resolve(in: sampleWorktree)
+            precondition(resolvedMake?.gateID == "make-check", "Pre-merge gate should resolve inside child-tab worktree")
+
+            // Sibling Cantrip internal state folders and the worktrees root itself MUST stay blocked
+            let cacheRoot = CantripPaths.cache.standardizedFileURL.resolvingSymlinksInPath().path
+            let blockedPaths: [String] = [
+                worktreesRoot,
+                cacheRoot,
+                (cacheRoot as NSString).appendingPathComponent("home"),
+                (cacheRoot as NSString).appendingPathComponent("home/goals.json"),
+                (cacheRoot as NSString).appendingPathComponent("chats/tab.json"),
+                (cacheRoot as NSString).appendingPathComponent("worktrees-evil/repo"),
+                (sampleWorktree as NSString).appendingPathComponent(".cache/Cantrip/home"),
+                "/Users/example/Library/Application Support/Cantrip/hooks.json",
+            ]
+            for blocked in blockedPaths {
+                var rejected = false
+                do {
+                    try GoalPredicateEvaluator.assertNotInCantripState(blocked, label: "Test path")
+                } catch {
+                    rejected = true
+                }
+                precondition(rejected, "Expected Cantrip internal state path to be rejected: \(blocked)")
+            }
+
+            // Symlink inside a child worktree escaping to ~/.cache/Cantrip/home MUST stay blocked
+            let homeState = (cacheRoot as NSString).appendingPathComponent("home")
+            let symlinkPath = (sampleWorktree as NSString).appendingPathComponent("escape-home")
+            try fm.createSymbolicLink(atPath: symlinkPath, withDestinationPath: homeState)
+            var symlinkRejected = false
+            do {
+                let canonical = try GoalPredicateEvaluator.canonicalPath(symlinkPath)
+                try GoalPredicateEvaluator.assertNotInCantripState(canonical, label: "Symlink path")
+            } catch {
+                symlinkRejected = true
+            }
+            precondition(symlinkRejected, "Symlink from worktree into Cantrip internal home state must be rejected")
+        }
     }
 }
