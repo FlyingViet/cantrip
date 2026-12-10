@@ -332,6 +332,14 @@ enum CantripLANProtocol {
                 rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256)
             )!
         )
+        // Windows hosts (Electron/BoringSSL) serve ECDHE-PSK-CHACHA20-POLY1305; keep DHE-PSK first
+        // so Mac-to-Mac and iOS-to-Mac connections continue negotiating their original suite.
+        sec_protocol_options_append_tls_ciphersuite(
+            tls.securityProtocolOptions,
+            tls_ciphersuite_t(
+                rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256)
+            )!
+        )
         return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
     }
 

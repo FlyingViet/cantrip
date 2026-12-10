@@ -8,7 +8,8 @@ enum RemoteLANProtocol {
 
     static func parameters(token: String) -> NWParameters {
         parameters(token: token, cipherSuites: [
-            tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!
+            tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!,
+            tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!,
         ])
     }
 
