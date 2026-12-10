@@ -17,6 +17,7 @@ enum ClaudeModelFetcher {
         environment["PATH"] = ToolPath.value(inherited: environment["PATH"])
         process.environment = environment
         let input = Pipe(), output = Pipe()
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

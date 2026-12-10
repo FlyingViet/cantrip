@@ -287,6 +287,7 @@ final class ProcessUpstream: Upstream, @unchecked Sendable {
         process.arguments = command.hasPrefix("/") ? server.args : [command] + server.args
         process.environment = environment
         if let cwd = server.cwd { process.currentDirectoryURL = URL(fileURLWithPath: (cwd as NSString).expandingTildeInPath) }
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice

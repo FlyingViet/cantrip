@@ -36,6 +36,7 @@ final class CodexAppServer: @unchecked Sendable {
         process.arguments = ["app-server", "--listen", "stdio://"] + arguments
         process.environment = environment
         process.currentDirectoryURL = directory
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = errors

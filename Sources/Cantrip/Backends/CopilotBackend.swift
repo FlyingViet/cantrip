@@ -648,6 +648,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         }
         p.environment = environment
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
+        _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let outputLock = NSLock()
         p.standardInput = stdin
         p.standardOutput = stdout

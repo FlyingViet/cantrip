@@ -208,12 +208,17 @@ extension SessionTabTests {
                      "Cantrip's hook is one global entry beside the user's own, and nothing is written into the workspace: \(installed)")
 
         // Outside a Cantrip session the helper is a no-op; with a dead socket it denies.
-        func runHelper(socket: String?) throws -> String {
+        func runHelper(socket: String?, hostPID: Int32? = nil) throws -> String {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/bin/sh")
             process.arguments = [AntigravityHook.helperFile.path]
             var environment = ProcessInfo.processInfo.environment
             environment[AntigravityHook.socketVariable] = socket
+            if let hostPID {
+                environment[AntigravityHook.hostPIDVariable] = String(hostPID)
+            } else {
+                environment.removeValue(forKey: AntigravityHook.hostPIDVariable)
+            }
             process.environment = environment
             let input = Pipe(), output = Pipe()
             process.standardInput = input
@@ -228,6 +233,108 @@ extension SessionTabTests {
         let deadSocket = try runHelper(socket: directory.appendingPathComponent("missing.sock").path)
         precondition(outside.contains(#""decision":"allow""#) && deadSocket.contains(#""decision":"deny""#),
                      "The global hook leaves other agy runs alone and fails closed for Cantrip's: \(outside) / \(deadSocket)")
+
+        // When the owning Cantrip host has already exited, the helper surfaces a clear stop reason
+        // instead of raw ECONNREFUSED (code 61). Use a short-path bound-then-closed socket to hit
+        // real ECONNREFUSED under macOS's 104-byte sockaddr_un limit.
+        let exitedHost = Process()
+        exitedHost.executableURL = URL(fileURLWithPath: "/usr/bin/true")
+        try exitedHost.run()
+        exitedHost.waitUntilExit()
+        let deadSockDir = fm.temporaryDirectory.appendingPathComponent("ct-agy-d-\(UUID().uuidString.prefix(8))")
+        try fm.createDirectory(at: deadSockDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: deadSockDir) }
+        let staleSock = deadSockDir.appendingPathComponent("hook.sock").path
+        let staleFD = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        precondition(staleFD >= 0)
+        try AntigravityHook.withAddress(staleSock) { addr, len in
+            precondition(Darwin.bind(staleFD, addr, len) == 0)
+        }
+        Darwin.close(staleFD)
+        let deadHostReply = try runHelper(socket: staleSock, hostPID: exitedHost.processIdentifier)
+        precondition(deadHostReply.contains(#""decision":"deny""#)
+                     && deadHostReply.contains("exited")
+                     && !deadHostReply.contains("code 61"),
+                     "Dead host socket reports a clear exit reason instead of code 61: \(deadHostReply)")
+
+        // Immediate agy exit before reading stdin must not kill Cantrip with SIGPIPE.
+        let crashScript = directory.appendingPathComponent("agy-immediate-exit")
+        try Data("#!/bin/sh\necho 'invalid model selection' >&2\nexit 1\n".utf8).write(to: crashScript)
+        try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: crashScript.path)
+        let savedPath = settings.agyPath
+        settings.agyPath = crashScript.path
+        let exitingTab = AntigravityBackend(persistKey: "test-agy-immediate-exit")
+        let exitOutcome = try await antigravityTurn(exitingTab, prompt: String(repeating: "x", count: 131_072), workdir: workdir.path)
+        exitingTab.cancel()
+        settings.agyPath = savedPath
+        precondition(exitOutcome.failure != nil, "An immediately exiting agy surfaces a failure instead of SIGPIPE: \(exitOutcome)")
+
+        // Orphan registry reaps dead-host children and cleans their socket dir, sparing live-host
+        // children and PID-reused entries whose start timestamp doesn't match.
+        let regDir = directory.appendingPathComponent("agy-registry")
+        let fakeSocketDir = fm.temporaryDirectory.appendingPathComponent("ct-agy-test-\(UUID().uuidString.prefix(8))")
+        try fm.createDirectory(at: fakeSocketDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: fakeSocketDir) }
+
+        let orphan = Process()
+        orphan.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        orphan.arguments = ["30"]
+        try orphan.run()
+        defer { if orphan.isRunning { orphan.terminate() } }
+
+        let liveOwned = Process()
+        liveOwned.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        liveOwned.arguments = ["30"]
+        try liveOwned.run()
+        defer { if liveOwned.isRunning { liveOwned.terminate() } }
+
+        AntigravityProcessRegistry.register(
+            pid: orphan.processIdentifier,
+            conversationID: "conv-orphan",
+            socketDir: fakeSocketDir.path,
+            hostPID: exitedHost.processIdentifier,
+            in: regDir
+        )
+        AntigravityProcessRegistry.register(
+            pid: liveOwned.processIdentifier,
+            conversationID: "conv-live",
+            socketDir: nil,
+            hostPID: getpid(),
+            in: regDir
+        )
+        // A stale record pointing at liveOwned's PID with a mismatched or missing start time must NOT kill it.
+        let reusedRecord = AntigravityProcessRegistry.Record(
+            pid: liveOwned.processIdentifier,
+            startSec: 1,
+            startUsec: 1,
+            hostPID: exitedHost.processIdentifier,
+            hostStartSec: 1,
+            hostStartUsec: 1,
+            conversationID: "conv-reused",
+            socketDir: nil
+        )
+        try JSONEncoder().encode(reusedRecord)
+            .write(to: regDir.appendingPathComponent("agy-reused.json"), options: .atomic)
+        let nilTimestampRecord = AntigravityProcessRegistry.Record(
+            pid: liveOwned.processIdentifier,
+            startSec: nil,
+            startUsec: nil,
+            hostPID: exitedHost.processIdentifier,
+            hostStartSec: 1,
+            hostStartUsec: 1,
+            conversationID: "conv-nil-ts",
+            socketDir: nil
+        )
+        try JSONEncoder().encode(nilTimestampRecord)
+            .write(to: regDir.appendingPathComponent("agy-nil-ts.json"), options: .atomic)
+
+        let reaped = AntigravityProcessRegistry.reapOrphans(in: regDir, currentHostPID: getpid(), graceSeconds: 1.0)
+        orphan.waitUntilExit()
+        precondition(reaped == 1 && !orphan.isRunning && liveOwned.isRunning
+                     && !fm.fileExists(atPath: fakeSocketDir.path)
+                     && !fm.fileExists(atPath: AntigravityProcessRegistry.recordURL(for: orphan.processIdentifier, in: regDir).path)
+                     && fm.fileExists(atPath: AntigravityProcessRegistry.recordURL(for: liveOwned.processIdentifier, in: regDir).path),
+                     "Orphan reaper terminates dead-host child and preserves live/reused PIDs (reaped=\(reaped))")
 
         // A hooks file Cantrip can't read is left alone, and the session doesn't start unchecked.
         try Data("{ not json".utf8).write(to: config)

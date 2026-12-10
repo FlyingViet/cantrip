@@ -35,6 +35,7 @@ final class RemoteDeviceLogin {
         environment["NO_COLOR"] = "1"
         process.environment = environment
         let input = Pipe(), output = Pipe()
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
         process.standardOutput = output
         process.standardError = output

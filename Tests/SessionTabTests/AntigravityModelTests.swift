@@ -200,13 +200,36 @@ extension SessionTabTests {
         } catch let error as SessionModelSettingsError { precondition(error.status == 400) }
         precondition(session.modelCommandReply("").contains("claude-opus-5-5-medium"), "/model lists the agy models")
 
-        // A tab's model reaches agy as --model / --effort; Mac defaults come back when cleared.
+        // A tab's model reaches agy as --model / --effort when compatible; conflicting --effort is
+        // omitted because agy rejects --model slugs whose embedded effort disagrees with --effort.
         let backend = AntigravityBackend(persistKey: "agy-tab-test-\(UUID())")
         backend.modelOverride = opus.model
         backend.effortOverride = opus.effort
         var args = backend.buildArguments(resumingSessionID: nil)
         precondition(args.firstIndex(of: "--model").map { args[$0 + 1] } == "claude-opus-5-5-medium"
-                     && args.firstIndex(of: "--effort").map { args[$0 + 1] } == "high", "\(args)")
+                     && !args.contains("--effort"),
+                     "Conflicting --effort=high is omitted for claude-opus-5-5-medium: \(args)")
+
+        backend.modelOverride = "gemini-4-neon-xhigh"
+        backend.effortOverride = "high"
+        args = backend.buildArguments(resumingSessionID: nil)
+        precondition(args.firstIndex(of: "--model").map { args[$0 + 1] } == "gemini-4-neon-xhigh"
+                     && !args.contains("--effort"),
+                     "Conflicting --effort=high is omitted for gemini-4-neon-xhigh: \(args)")
+
+        backend.effortOverride = "xhigh"
+        args = backend.buildArguments(resumingSessionID: nil)
+        precondition(args.firstIndex(of: "--model").map { args[$0 + 1] } == "gemini-4-neon-xhigh"
+                     && args.firstIndex(of: "--effort").map { args[$0 + 1] } == "xhigh",
+                     "Matching --effort=xhigh is preserved for gemini-4-neon-xhigh: \(args)")
+
+        backend.modelOverride = "gemini-4-neon"
+        backend.effortOverride = "high"
+        args = backend.buildArguments(resumingSessionID: nil)
+        precondition(args.firstIndex(of: "--model").map { args[$0 + 1] } == "gemini-4-neon"
+                     && args.firstIndex(of: "--effort").map { args[$0 + 1] } == "high",
+                     "Models without an embedded effort keep --effort: \(args)")
+
         backend.modelOverride = nil
         backend.effortOverride = nil
         args = backend.buildArguments(resumingSessionID: nil)

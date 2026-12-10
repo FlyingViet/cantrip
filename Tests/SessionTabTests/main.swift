@@ -369,6 +369,14 @@ struct SessionTabTests {
             print("Cantrip Hooks engine, AgentPolicyGate precedence, and hash-pinned repo trust tests passed")
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "antigravity" {
+            try await testAntigravityModels()
+            try await testAntigravityPermissionModes()
+            try await testAntigravityRestartKeepsNextTurn()
+            try await testAntigravityIntermediateSteps()
+            print("Antigravity models, effort compatibility, SIGPIPE safety, hooks and orphan reaping tests passed")
+            return
+        }
 
         var metadata = SessionTabMetadata()
         try metadata.rename("  Work\n  tab  ")

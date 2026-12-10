@@ -1,4 +1,18 @@
 import AppKit
+import Darwin
+
+// Catch SIGPIPE as a no-op rather than SIG_IGN: a closed child pipe or socket must never kill
+// Cantrip, while execve() resets caught signals to SIG_DFL so child shell pipelines keep default
+// SIGPIPE termination.
+private func cantripIgnoreSigpipe(_: Int32) {}
+private func installSigpipeHandler() {
+    var action = sigaction()
+    action.__sigaction_u.__sa_handler = cantripIgnoreSigpipe
+    action.sa_flags = SA_RESTART
+    sigemptyset(&action.sa_mask)
+    sigaction(SIGPIPE, &action, nil)
+}
+installSigpipeHandler()
 
 if CommandLine.arguments.dropFirst().first == "--cantrip-askpass" {
     exit(RemoteAskpass.runHelper())

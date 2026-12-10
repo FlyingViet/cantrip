@@ -126,6 +126,7 @@ final class MCPServerConnection {
         var env = ProcessInfo.processInfo.environment
         extraEnv.forEach { env[$0.key] = $0.value }
         process.environment = env
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = FileHandle.nullDevice
@@ -250,6 +251,6 @@ final class MCPServerConnection {
     private func write(_ message: [String: Any]) {
         guard var data = try? JSONSerialization.data(withJSONObject: message) else { return }
         data.append(0x0A)
-        stdinPipe.fileHandleForWriting.write(data)
+        try? stdinPipe.fileHandleForWriting.write(contentsOf: data)
     }
 }

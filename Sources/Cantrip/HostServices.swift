@@ -73,6 +73,7 @@ final class HostServices {
 
     func start(recoveryReport: CrashRecovery.Report?) {
         Self.running = self
+        AntigravityProcessRegistry.reapOrphans()
         UsageTracker.shared.startAutoRefresh()
         BackendStatusMonitor.shared.start(postsMacNotifications: postsMacNotifications)
         GitHubAuthMonitor.shared.start()
@@ -346,6 +347,12 @@ final class HostServices {
     func stop() {
         remoteControlServer?.stop()
         OpenAIEndpoint.shared.stop()
+        for session in manager.managedSessions {
+            session.antigravity.terminateProcessForShutdown()
+            for backend in session.councilInstances.values {
+                (backend as? AntigravityBackend)?.terminateProcessForShutdown()
+            }
+        }
         for error in RunJournal.drainForTermination() {
             Log.write("run-journal: exit flush failed code=\((error as NSError).code)")
         }

@@ -282,7 +282,12 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                 self.countedSubagentMessages.removeAll()
             }
             data.append(0x0A)
-            handle.write(data)
+            do {
+                try handle.write(contentsOf: data)
+            } catch {
+                Log.write("interrupt: could not write control_request: \(error.localizedDescription)")
+                return
+            }
         }
         Log.write("interrupt: sent control_request (graceful)")
         return true
@@ -299,8 +304,12 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             return
         }
         data.append(0x0A)
-        handle.write(data)
-        turnInFlight = true
+        do {
+            try handle.write(contentsOf: data)
+            turnInFlight = true
+        } catch {
+            currentOnEvent?(.failure("Could not write message to Claude: \(error.localizedDescription)"))
+        }
     }
 
     func cancel() {
@@ -878,6 +887,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         // Critical: claude -p waits for stdin EOF when spawned from a GUI app.
         // Keep stdin open: this is the channel for follow-ups & injections.
         let stdinPipe = Pipe()
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         p.standardInput = stdinPipe
 
         // Drain stderr continuously so the pipe never fills and blocks the process.

@@ -36,7 +36,7 @@ final class PersistentShell: ObservableObject {
         isRunning = true
         // Sentinel line reports the exit status and marks completion.
         let line = command + "\nprintf '__CANTRIP_EXIT_%d__\\n' $?\n"
-        stdinHandle?.write(Data(line.utf8))
+        try? stdinHandle?.write(contentsOf: Data(line.utf8))
     }
 
     func clear() {
@@ -115,6 +115,7 @@ final class PersistentShell: ObservableObject {
 
         let stdinPipe = Pipe()
         let outPipe = Pipe()
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         p.standardInput = stdinPipe
         p.standardOutput = outPipe
         p.standardError = outPipe
@@ -151,7 +152,7 @@ final class PersistentShell: ObservableObject {
             stty noflsh
             printf '__CANTRIP_READY__\\n'
             """
-            stdinHandle?.write(Data((setup + "\n").utf8))
+            try? stdinHandle?.write(contentsOf: Data((setup + "\n").utf8))
             Log.write("terminal: shell started in \(workdir)")
         } catch {
             append("[failed to start shell: \(error.localizedDescription)]\n")
@@ -263,7 +264,7 @@ final class PersistentShell: ObservableObject {
 
     private func sendInterrupt() {
         suppressNextInterruptEcho = true
-        stdinHandle?.write(Data([0x03]))
+        try? stdinHandle?.write(contentsOf: Data([0x03]))
     }
 
     private func scheduleInterrupt() {

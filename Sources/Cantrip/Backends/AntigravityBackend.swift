@@ -201,7 +201,29 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
 
     // MARK: - CLI Argument Builder
 
-    static let supportedEfforts: Set<String> = ["low", "medium", "high"]
+    static let supportedEfforts: Set<String> = ["none", "low", "medium", "high", "xhigh", "max"]
+    private static let embeddedEffortSuffixes = ["xhigh", "high", "medium", "low", "none", "max"]
+
+    /// Reasoning effort encoded in an Antigravity model slug (e.g. `gemini-4-neon-xhigh` -> `"xhigh"`).
+    /// `agy` rejects `--effort` whenever it disagrees with a model slug's built-in effort suffix.
+    static func embeddedEffort(in model: String) -> String? {
+        let lower = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty, lower != "auto" else { return nil }
+        for suffix in embeddedEffortSuffixes where lower.hasSuffix("-\(suffix)") {
+            return suffix
+        }
+        return nil
+    }
+
+    /// `--effort` value to pass to `agy`, omitting it if `model` already encodes a different effort.
+    static func effectiveEffortFlag(model: String, effort: String) -> String? {
+        let normalized = effort.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard supportedEfforts.contains(normalized) else { return nil }
+        if let embedded = embeddedEffort(in: model), embedded != normalized {
+            return nil
+        }
+        return normalized
+    }
 
     var hookPolicy: HookPolicy? {
         if readOnly { return .readOnly }
@@ -224,8 +246,8 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         if !model.isEmpty, model != "auto" {
             args += ["--model", model]
         }
-        let effort = (effortOverride ?? settings.agyEffort).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if Self.supportedEfforts.contains(effort) {
+        let rawEffort = effortOverride ?? settings.agyEffort
+        if let effort = Self.effectiveEffortFlag(model: model, effort: rawEffort) {
             args += ["--effort", effort]
         }
         // Headless agy allows file edits inside the workspace on its own, so anything short of
@@ -246,7 +268,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
 
     private func launchSignature(for workdir: String) -> String {
         let model = (turnModelOverride ?? modelOverride ?? settings.agyModel).trimmingCharacters(in: .whitespacesAndNewlines)
-        let effort = (effortOverride ?? settings.agyEffort).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let effort = Self.effectiveEffortFlag(model: model, effort: effortOverride ?? settings.agyEffort) ?? ""
         let guardrailKey = guardrail?.rawValue ?? (hookPolicy == .automatic ? "policy" : "none")
         return "\(workdir)|\(model)|\(effort)|\(readOnly)|\(settings.allowActions)|\(settings.agyPermissionMode)|\(guardrailKey)"
     }
@@ -472,11 +494,17 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         stateLock.unlock()
 
         stopProcessAndCleanUp()
+        if resumeID != nil {
+            // Reap any orphaned agy from a crashed host before resuming the same conversation ID.
+            AntigravityProcessRegistry.reapOrphans()
+        }
 
         var env = ToolPath.environment()
         EnvironmentProfiles.apply(to: &env, workdir: workdir)
         env["NO_COLOR"] = "1"
         env.removeValue(forKey: AntigravityHook.socketVariable)
+        env.removeValue(forKey: AntigravityHook.hostPIDVariable)
+        var hookSocketDir: String?
         if let policy = hookPolicy {
             do {
                 try AntigravityHook.install()
@@ -493,6 +521,8 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
                 self.handleHookRequest(request, policy: policy, respond: respond)
             }
             env[AntigravityHook.socketVariable] = server.socketPath
+            env[AntigravityHook.hostPIDVariable] = String(getpid())
+            hookSocketDir = server.directory.path
             stateLock.withLock { hookServer = server }
         }
 
@@ -505,6 +535,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
         let stderrPipe = Pipe()
+        _ = fcntl(stdinPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = stdinPipe
         process.standardOutput = stdoutPipe
         process.standardError = stderrPipe
@@ -549,7 +580,18 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             }
         }
 
+        let registrationLock = NSLock()
+        var processExited = false
+        var processRegistered = false
+
         process.terminationHandler = { [weak self] proc in
+            let shouldUnregister = registrationLock.withLock { () -> Bool in
+                processExited = true
+                return processRegistered
+            }
+            if shouldUnregister {
+                AntigravityProcessRegistry.unregister(pid: proc.processIdentifier)
+            }
             guard let self else { return }
             self.ioQueue.async {
                 stdoutPipe.fileHandleForReading.readabilityHandler = nil
@@ -568,6 +610,22 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
 
         do {
             try process.run()
+            let pid = process.processIdentifier
+            let shouldRegister = registrationLock.withLock { () -> Bool in
+                guard !processExited else { return false }
+                processRegistered = true
+                return true
+            }
+            if shouldRegister {
+                AntigravityProcessRegistry.register(
+                    pid: pid,
+                    conversationID: resumeID,
+                    socketDir: hookSocketDir
+                )
+                if registrationLock.withLock({ processExited }) {
+                    AntigravityProcessRegistry.unregister(pid: pid)
+                }
+            }
         } catch {
             stopProcessAndCleanUp()
             throw error
@@ -689,6 +747,37 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         stopHookServer()
     }
 
+    /// Terminates any running `agy` child synchronously during a clean host shutdown or in-place
+    /// restart without invoking `finishTurn` (so active runs remain resumable in `RunJournal`).
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) {
+        stopTurnPollTimer()
+        cancelPendingInputRequests()
+        stateLock.lock()
+        let process = currentProcess
+        let stdin = stdinHandle
+        currentProcess = nil
+        stdinHandle = nil
+        activeLaunchSignature = ""
+        turnEventCallback = nil
+        stateLock.unlock()
+
+        try? stdin?.close()
+        stopHookServer()
+        guard let process else { return }
+        let pid = process.processIdentifier
+        if process.isRunning {
+            kill(pid, SIGTERM)
+            let deadline = Date().addingTimeInterval(graceSeconds)
+            while process.isRunning && Date() < deadline {
+                usleep(25_000)
+            }
+            if process.isRunning {
+                kill(pid, SIGKILL)
+            }
+        }
+        AntigravityProcessRegistry.unregister(pid: pid)
+    }
+
     // MARK: - Stream-JSON Parsing
 
     private func consumeStdout(_ chunk: Data, from process: Process) {
@@ -724,7 +813,11 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             let initDict = json["init"] as? [String: Any]
             if let cid = (json["conversation_id"] as? String) ?? (initDict?["conversation_id"] as? String),
                !cid.isEmpty {
-                stateLock.withLock { sessionID = cid }
+                let pid = stateLock.withLock { () -> Int32? in
+                    sessionID = cid
+                    return currentProcess?.processIdentifier
+                }
+                if let pid { AntigravityProcessRegistry.updateConversation(pid: pid, conversationID: cid) }
             }
             if let callback = stateLock.withLock({ turnInFlight && !turnCompleted ? turnEventCallback : nil }) {
                 syncRootTranscript(callback: callback)

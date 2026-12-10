@@ -938,6 +938,7 @@ final class CantripHookEngine: @unchecked Sendable {
         let inPipe = Pipe()
         let outPipe = Pipe()
         let errPipe = Pipe()
+        _ = fcntl(inPipe.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = inPipe
         process.standardOutput = outPipe
         process.standardError = errPipe

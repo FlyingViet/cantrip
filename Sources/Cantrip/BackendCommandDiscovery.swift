@@ -294,6 +294,7 @@ enum JSONLineProcess {
         var environment = environment
         environment["NO_COLOR"] = "1"
         process.environment = environment
+        _ = fcntl(run.stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = run.stdin
         process.standardOutput = run.stdout
         process.standardError = run.stderr
