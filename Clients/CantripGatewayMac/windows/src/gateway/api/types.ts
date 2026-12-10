@@ -416,6 +416,10 @@ export interface RemoteChildResult {
   repoName?: string;
   /** Short hash. */
   mergeCommit?: string;
+  /** Last pre-merge verification gate label, failure diagnostic, and auto-fix count (Autonomy Phase 2). */
+  lastGateLabel?: string;
+  lastGateDiagnostic?: string;
+  autoFixTurnsUsed?: Int;
   conflictFiles: string[];
   /** Lines starting with a space are context, "child " the child's side, others the parent's. */
   conflictExcerpt?: string;
@@ -1347,6 +1351,8 @@ export interface SendMessageRequest {
   replyTo?: SendMessageReplyRef;
   /** Where this PC is (Settings › Location); omitted while sharing is off. */
   location?: ClientLocation;
+  /** Client-generated UUID for weak-signal idempotent sends (retrying the same prompt never duplicates it). */
+  clientMessageID?: UUIDString;
 }
 
 /** POST …/messages `location` (sessions with `supportsClientLocation`). */
@@ -3025,4 +3031,178 @@ export type SettingsRequest = SettingsChangeRequest | SettingsActionRequest | Se
 export interface SettingsErrorResponse extends ApiErrorResponse {
   fields?: Record<string, string>;
   settings?: SettingsManifest;
+}
+
+// MARK: - Goal-Driven Autonomy (Phase 1 & Phase 2: Goals, Telemetry, Decisions, Resource Leases)
+
+export interface GoalBudget {
+  maxIterations: Int;
+  maxWallMinutes: Int;
+  maxConsecutiveSameError: Int;
+}
+
+export interface GoalPredicateResult {
+  predicateID: string;
+  passed: boolean;
+  summary: string;
+  observedValue?: string | null;
+  errorFingerprint?: string | null;
+  checkedAt: number;
+}
+
+export interface GoalMilestone {
+  id: string;
+  title: string;
+  summary: string;
+  dependsOn: string[];
+  status: string;
+  requiredLeases: string[];
+  activeLeaseIDs: string[];
+  waitingReason?: string | null;
+  iterations?: Int;
+  consecutiveSameErrorCount?: Int;
+  lastErrorFingerprint?: string | null;
+  lastErrorSummary?: string | null;
+  lastPredicateResults?: GoalPredicateResult[] | null;
+  preMergeGateID?: string | null;
+  telemetrySnapshotRef?: string | null;
+  decisionItemID?: string | null;
+}
+
+export interface GoalTelemetryCollector {
+  id: string;
+  label: string;
+  unit?: string | null;
+  direction: string;
+  tolerancePercent: number;
+  onRegression: string;
+  fieldPath?: string | null;
+}
+
+export interface GoalTelemetrySample {
+  collectorID: string;
+  label: string;
+  unit?: string | null;
+  direction: string;
+  value: number;
+  baselineValue?: number | null;
+  previousValue?: number | null;
+  deltaPercent?: number | null;
+  regressed: boolean;
+  reason?: string | null;
+}
+
+export interface GoalTelemetrySnapshot {
+  id: string;
+  milestoneID?: string | null;
+  commitSHA?: string | null;
+  capturedAt: number;
+  samples: GoalTelemetrySample[];
+  hasRegression: boolean;
+  summary: string;
+}
+
+export interface GoalDecisionOption {
+  id: string;
+  label: string;
+  detail?: string | null;
+  recommended?: boolean | null;
+}
+
+export interface GoalDecision {
+  id: string;
+  goalID: string;
+  goalTitle: string;
+  milestoneID: string;
+  title: string;
+  contextSummary: string;
+  options: GoalDecisionOption[];
+  recommendedOptionID?: string | null;
+  riskLevel: string;
+  allowTimeoutDefault?: boolean;
+  timeoutMinutes?: Int | null;
+  expiresAt?: number | null;
+  status: string;
+  selectedOptionID?: string | null;
+  selectedBy?: string | null;
+  createdAt: number;
+  resolvedAt?: number | null;
+}
+
+export interface CantripGoal {
+  id: string;
+  schemaVersion?: Int | null;
+  title: string;
+  summary: string;
+  status: string;
+  milestones: GoalMilestone[];
+  budget: GoalBudget;
+  iterations: Int;
+  consecutiveSameErrorCount: Int;
+  passedCount: Int;
+  totalMilestones: Int;
+  lastErrorFingerprint?: string | null;
+  tripReason?: string | null;
+  tripDetail?: string | null;
+  createdAt: number;
+  updatedAt: number;
+  startedAt?: number | null;
+  finishedAt?: number | null;
+  preMergePolicyRef?: string | null;
+  telemetryBaselineRef?: string | null;
+  pendingDecisionIDs?: string[] | null;
+  telemetryCollectors?: GoalTelemetryCollector[] | null;
+  telemetrySnapshots?: GoalTelemetrySnapshot[] | null;
+  decisions?: GoalDecision[] | null;
+}
+
+export interface ResourceMemoryStatus {
+  pressureLevel: string;
+  availableGB: number;
+  minFreeGB: number;
+  admitsBuildSlot: boolean;
+}
+
+export interface ResourceDefinition {
+  name: string;
+  capacity: Int;
+  defaultTTLSeconds: Int;
+  requiresMemoryAdmission: boolean;
+  minFreeMemoryGB: number;
+}
+
+export interface ResourceLease {
+  id: string;
+  resource: string;
+  ownerLabel: string;
+  ownerTabID?: string | null;
+  ownerGoalID?: string | null;
+  ownerMilestoneID?: string | null;
+  ownerPID?: Int | null;
+  acquiredAt: number;
+  expiresAt: number;
+  ttlSeconds: Int;
+}
+
+export interface GoalsResponse {
+  goals?: CantripGoal[];
+  goal?: CantripGoal;
+  revision?: string;
+  unchanged?: boolean;
+}
+
+export interface DecisionsResponse {
+  decisions?: GoalDecision[];
+  decision?: GoalDecision;
+  revision?: string;
+  unchanged?: boolean;
+}
+
+export interface LeasesResponse {
+  leases?: ResourceLease[];
+  definitions?: ResourceDefinition[];
+  memory?: ResourceMemoryStatus | null;
+  revision?: string;
+  unchanged?: boolean;
+  released?: boolean;
 }

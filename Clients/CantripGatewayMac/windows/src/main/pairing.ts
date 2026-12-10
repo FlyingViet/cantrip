@@ -10,8 +10,16 @@ export interface ServerConfig {
   url: string;
   /** host:port of the Mac's encrypted TLS-PSK listener, or "". */
   directAddress: string;
-  /** Skip the direct (TLS-PSK) route and use only the HTTPS URL. */
+  /** Skip the direct (TLS-PSK) route and use only the HTTPS URL(s). */
   tailscaleOnly: boolean;
+  /** Optional HTTPS fallback URL (e.g. Cloudflare Tunnel) used if direct & primary fail, or "". */
+  fallbackURL?: string;
+}
+
+/** Cloudflare Access Service Token headers, kept encrypted at rest and never logged. */
+export interface AccessServiceToken {
+  clientID: string;
+  clientSecret: string;
 }
 
 export interface PairingLink extends ServerConfig {
@@ -20,9 +28,10 @@ export interface PairingLink extends ServerConfig {
 
 export class PairingError extends Error {}
 
-const LINK_FIELDS = new Set(["v", "name", "token", "url", "direct", "tailscaleOnly"]);
+const LINK_FIELDS = new Set(["v", "name", "token", "url", "direct", "tailscaleOnly", "fallback"]);
 const RETRY = "Run cantrip pair on the Mac again.";
 export const DIRECT_EXAMPLE = "192.168.0.20:8766";
+const MAX_ACCESS_FIELD_LENGTH = 512;
 
 export function validateToken(raw: string): string {
   const token = raw.trim();
@@ -30,6 +39,69 @@ export function validateToken(raw: string): string {
     throw new PairingError("The pairing token must be 32 to 128 letters, numbers, dashes or underscores. Copy it from Cantrip's Remote control settings on the Mac.");
   }
   return token;
+}
+
+/** Validates an optional Cloudflare Access Service Token pair (both blank -> null, only one -> error). */
+export function validateAccessToken(rawID: string | undefined, rawSecret: string | undefined): AccessServiceToken | null {
+  const clientID = (rawID ?? "").trim();
+  const clientSecret = (rawSecret ?? "").trim();
+  if (!clientID && !clientSecret) return null;
+  if (!clientID || !clientSecret) {
+    throw new PairingError("Enter both the Access Client ID and Access Client Secret, or leave both blank.");
+  }
+  if (clientID.length > MAX_ACCESS_FIELD_LENGTH || clientSecret.length > MAX_ACCESS_FIELD_LENGTH) {
+    throw new PairingError("Access Service Token values must be 512 characters or fewer.");
+  }
+  if (!/^[\x21-\x7e]+$/.test(clientID) || !/^[\x21-\x7e]+$/.test(clientSecret)) {
+    throw new PairingError("Access Service Token values must contain only visible ASCII characters (no spaces, line breaks, or control characters).");
+  }
+  return { clientID, clientSecret };
+}
+
+/** Returns Cloudflare Access headers ONLY when `requestURL` exactly matches `targetOrigin`'s HTTPS scheme, host, and port. */
+export function scopedAccessHeaders(
+  targetOrigin: string | undefined,
+  requestURL: string,
+  token: AccessServiceToken | null | undefined,
+): Record<string, string> {
+  if (!targetOrigin || !token) return {};
+  let target: URL;
+  let req: URL;
+  try {
+    target = new URL(targetOrigin);
+    req = new URL(requestURL);
+  } catch {
+    return {};
+  }
+  if (target.protocol !== "https:" || req.protocol !== "https:") return {};
+  if (!target.hostname || target.hostname.toLowerCase() !== req.hostname.toLowerCase()) return {};
+  const targetPort = target.port || "443";
+  const reqPort = req.port || "443";
+  if (targetPort !== reqPort) return {};
+  return {
+    "cf-access-client-id": token.clientID,
+    "cf-access-client-secret": token.clientSecret,
+  };
+}
+
+/** "" stays "". Strict HTTPS only for Fallback Remote URLs (never plaintext HTTP). */
+export function normalizeFallbackURL(raw: string | undefined): string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return "";
+  let url: URL;
+  try {
+    url = new URL(trimmed.includes("://") ? trimmed : `https://${trimmed}`);
+  } catch {
+    throw new PairingError("The Fallback Remote URL isn't valid. Use an https:// address.");
+  }
+  if (url.protocol !== "https:") {
+    throw new PairingError("The Fallback Remote URL must start with https://.");
+  }
+  if (url.username || url.password || url.search || url.hash) {
+    throw new PairingError("The Fallback Remote URL can't include a user name, query or fragment.");
+  }
+  if (!url.pathname.endsWith("/")) url.pathname += "/";
+  return url.toString();
 }
 
 /** "" stays "". HTTPS anywhere; plain HTTP only for this computer (testing). */
@@ -80,11 +152,18 @@ export function cleanName(raw: string | undefined): string {
 export function validateServer(input: ServerConfig): ServerConfig {
   const url = normalizeURL(input.url);
   const directAddress = normalizeDirectAddress(input.directAddress);
-  if (input.tailscaleOnly && !url) throw new PairingError("Tailscale only needs the Mac's https:// URL.");
-  if (!url && !directAddress) {
-    throw new PairingError(`Add the Mac's direct address (for example ${DIRECT_EXAMPLE}) or its https:// URL.`);
+  const fallbackURL = normalizeFallbackURL(input.fallbackURL);
+  if (input.tailscaleOnly && !url && !fallbackURL) throw new PairingError("Tailscale only needs an https:// URL.");
+  if (!url && !directAddress && !fallbackURL) {
+    throw new PairingError(`Add the host's direct address (for example ${DIRECT_EXAMPLE}) or an https:// URL.`);
   }
-  return { name: cleanName(input.name), url, directAddress, tailscaleOnly: Boolean(input.tailscaleOnly) };
+  return {
+    name: cleanName(input.name),
+    url,
+    directAddress,
+    tailscaleOnly: Boolean(input.tailscaleOnly),
+    ...(fallbackURL ? { fallbackURL } : {}),
+  };
 }
 
 export function parsePairingLink(raw: string): PairingLink {
@@ -123,6 +202,7 @@ export function parsePairingLink(raw: string): PairingLink {
     name: query.get("name") ?? "",
     url: query.get("url") ?? "",
     directAddress: query.get("direct") ?? "",
+    fallbackURL: query.get("fallback") ?? "",
     tailscaleOnly: tailscale === "1",
   });
   return { ...server, token };
@@ -131,5 +211,6 @@ export function parsePairingLink(raw: string): PairingLink {
 export function displayName(server: ServerConfig): string {
   if (server.name) return server.name;
   if (server.url) return new URL(server.url).hostname;
+  if (server.fallbackURL) return new URL(server.fallbackURL).hostname;
   return server.directAddress || "Cantrip on LAN";
 }

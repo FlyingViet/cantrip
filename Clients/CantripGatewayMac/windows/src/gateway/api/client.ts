@@ -252,3 +252,41 @@ export function bytesToBase64(bytes: Uint8Array): string {
   }
   return btoa(result);
 }
+
+// MARK: Goal-Driven Autonomy (Goals, Decisions, Resource Leases)
+
+function revPath(base: string, revision: string | null | undefined): string {
+  return revision ? `${base}?revision=${encodeURIComponent(revision)}` : base;
+}
+
+export function homeGoals(revision?: string | null): Promise<import("./types").GoalsResponse> {
+  return api<import("./types").GoalsResponse>(revPath("/api/v1/home/goals", revision));
+}
+
+export function goalAction(id: string, action: string, reason?: string): Promise<import("./types").GoalsResponse> {
+  const path = `/api/v1/home/goals/${pathComponent(id)}/${pathComponent(action)}`;
+  return api<import("./types").GoalsResponse>(path, { method: "POST", body: reason ? { reason } : undefined });
+}
+
+export function captureGoalTelemetry(id: string, milestoneID?: string): Promise<import("./types").GoalsResponse> {
+  const path = `/api/v1/home/goals/${pathComponent(id)}/telemetry`;
+  return api<import("./types").GoalsResponse>(path, { method: "POST", body: milestoneID ? { milestoneID } : undefined });
+}
+
+export function homeDecisions(revision?: string | null): Promise<import("./types").DecisionsResponse> {
+  return api<import("./types").DecisionsResponse>(revPath("/api/v1/home/decisions", revision));
+}
+
+export function resolveDecision(id: string, optionID: string, source: string): Promise<import("./types").DecisionsResponse> {
+  const path = `/api/v1/home/decisions/${pathComponent(id)}/resolve`;
+  return api<import("./types").DecisionsResponse>(path, { method: "POST", body: { optionID, source } });
+}
+
+export function homeLeases(revision?: string | null): Promise<import("./types").LeasesResponse> {
+  return api<import("./types").LeasesResponse>(revPath("/api/v1/home/leases", revision));
+}
+
+export function releaseLease(id: string): Promise<import("./types").LeasesResponse> {
+  const path = `/api/v1/home/leases/${pathComponent(id)}/release`;
+  return api<import("./types").LeasesResponse>(path, { method: "POST" });
+}

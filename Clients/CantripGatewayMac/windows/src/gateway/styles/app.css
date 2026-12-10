@@ -235,6 +235,10 @@ a:hover { text-decoration: underline; }
 .dot.gray { background: rgba(235, 235, 245, 0.4); }
 .connection { display: flex; align-items: center; gap: 6px; height: 28px; font-size: 11px; color: var(--secondary); min-width: 0; }
 .connection .dot { width: 8px; height: 8px; }
+.route-badge.fallback {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: 10px; font-weight: 600;
+  background: rgba(245, 158, 11, 0.16); color: var(--orange);
+}
 
 /* Spinner (macOS-style activity indicator) */
 .spinner { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(255, 255, 255, 0.18); border-top-color: var(--text); animation: spin 0.9s linear infinite; flex: none; }

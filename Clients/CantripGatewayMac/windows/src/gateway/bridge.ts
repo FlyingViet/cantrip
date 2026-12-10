@@ -3,10 +3,19 @@ export interface HostStatus {
   /** Selected pairing's opaque ID; independent of route and display name. */
   connectionID?: string;
   connected: boolean;
-  /** "Direct, encrypted (192.168.0.10:55331)" or "HTTPS (host)". */
+  /** "Direct, encrypted (203.0.113.10:55331)", "HTTPS (host)", "Fallback HTTPS (host)", or "This PC (127.0.0.1:port)". */
   route: string;
   message: string;
   server: string;
+  isLocal?: boolean;
+  isFallback?: boolean;
+}
+
+export interface HostSummary {
+  id: string;
+  name: string;
+  isLocal: boolean;
+  selected: boolean;
 }
 
 export type GatewayCommand =
@@ -31,7 +40,9 @@ interface Bridge {
   server: string;
   focused: boolean;
   status: HostStatus;
+  servers?: HostSummary[];
   openSettings(): void;
+  switchServer?(id: string): Promise<{ ok?: boolean; error?: string; servers?: HostSummary[] }>;
   openExternal(url: string): void;
   showLog(): void;
   /** Tells an open Settings window whether the Mac serves its settings and their revision (from each tab-list poll). */
@@ -39,6 +50,7 @@ interface Bridge {
   /** Absent outside the app (browser development): the page downloads the older way. */
   saveArtifact?(request: { id: string; folder: boolean; name: string }): Promise<ArtifactSaveResult>;
   onStatus(callback: (status: HostStatus) => void): void;
+  onServers?(callback: (servers: HostSummary[]) => void): void;
   onCommand(callback: (command: GatewayCommand) => void): void;
   onActive(callback: (active: boolean) => void): void;
 }

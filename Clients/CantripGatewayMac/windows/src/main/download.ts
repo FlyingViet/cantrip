@@ -5,8 +5,8 @@ import type * as http from "node:http";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import {
-  DROPPED_RESPONSE_HEADERS, FetchLike, HostRequest, LocalFileError, NOT_SENT, PSKOptions, requestOverPSK, responseHeaders,
-  TransportError,
+  detectCloudflareAccessError, DROPPED_RESPONSE_HEADERS, FetchLike, HostRequest, LocalFileError, NOT_SENT, PSKOptions,
+  requestOverPSK, responseHeaders, TransportError,
 } from "./transport";
 
 export interface DownloadResult {
@@ -86,13 +86,48 @@ export function downloadOverPSK(
   });
 }
 
-/** GET over the Mac's HTTPS (Tailscale) address; fails when no bytes arrive for `idleTimeoutMs`. */
+async function peekHead(
+  source: AsyncIterable<Uint8Array>,
+  maxBytes: number,
+): Promise<{ head: Buffer; replay: AsyncIterable<Uint8Array> }> {
+  const iter = source[Symbol.asyncIterator]();
+  const buffered: Buffer[] = [];
+  let total = 0;
+  let done = false;
+  while (total < maxBytes) {
+    const next = await iter.next();
+    if (next.done) {
+      done = true;
+      break;
+    }
+    const buf = Buffer.from(next.value);
+    buffered.push(buf);
+    total += buf.length;
+  }
+  const head = Buffer.concat(buffered).subarray(0, maxBytes);
+  const replay: AsyncIterable<Uint8Array> = {
+    async *[Symbol.asyncIterator]() {
+      for (const chunk of buffered) yield chunk;
+      if (done) return;
+      while (true) {
+        const next = await iter.next();
+        if (next.done) break;
+        yield next.value;
+      }
+    },
+  };
+  return { head, replay };
+}
+
+const REDIRECT_CANCELLED = /redirect was cancelled|attempted to redirect/i;
+
+/** GET over the Mac's HTTPS (Tailscale or fallback) address; fails when no bytes arrive for `idleTimeoutMs`. */
 export async function downloadOverHTTPS(
   origin: string,
   request: HostRequest,
   fetchImpl: FetchLike,
   destination: string,
-  options: { headersTimeoutMs?: number; idleTimeoutMs?: number } = {},
+  options: { headersTimeoutMs?: number; idleTimeoutMs?: number; extraHeaders?: Record<string, string>; isFallbackOrAccessScoped?: boolean } = {},
 ): Promise<DownloadResult> {
   const idleTimeoutMs = options.idleTimeoutMs ?? 30000;
   const controller = new AbortController();
@@ -101,15 +136,29 @@ export async function downloadOverHTTPS(
     clearTimeout(timer);
     timer = setTimeout(() => controller.abort(), idleTimeoutMs);
   };
+  const mergedHeaders: Record<string, string> = options.extraHeaders
+    ? { ...request.headers, ...options.extraHeaders }
+    : request.headers;
+  const scoped = Boolean(options.isFallbackOrAccessScoped || (options.extraHeaders && Object.keys(options.extraHeaders).length > 0));
   let response: Response;
   try {
     response = await fetchImpl(new URL(request.path.replace(/^\//, ""), origin).toString(), {
-      method: "GET", headers: request.headers, signal: controller.signal, redirect: "manual",
+      method: "GET", headers: mergedHeaders, signal: controller.signal, redirect: "manual", credentials: "omit",
     });
   } catch (error) {
     clearTimeout(timer);
     const text = `${(error as Error).message} ${String((error as { cause?: { code?: string } }).cause?.code ?? "")}`;
     if (controller.signal.aborted) throw new TransportError(`${new URL(origin).host} didn't answer in time.`, false, "timeout");
+    if (REDIRECT_CANCELLED.test(text)) {
+      if (scoped) {
+        throw new TransportError(
+          "Cloudflare Access redirected this request to a sign-in page. Check or renew your Access Service Token in Settings › Connection.",
+          false,
+          "access",
+        );
+      }
+      throw new TransportError(`${new URL(origin).host} redirected this download unexpectedly.`, false, "protocol");
+    }
     throw new TransportError(`Couldn't reach ${new URL(origin).host} (${(error as Error).message}).`, !NOT_SENT.test(text), "connect");
   }
   touch();
@@ -119,11 +168,23 @@ export async function downloadOverHTTPS(
     const headers: Record<string, string> = {};
     for (const [name, value] of Object.entries(raw)) if (!DROPPED_RESPONSE_HEADERS.has(name)) headers[name] = value;
     if (encoded(raw)) throw new TransportError("The Mac sent an encoded download.", true, "protocol");
-    const source: AsyncIterable<Uint8Array> = response.body
+    let source: AsyncIterable<Uint8Array> = response.body
       ? Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream<Uint8Array>)
       : Readable.from([]);
     if (response.status < 200 || response.status >= 300) {
-      return { status: response.status, headers, errorBody: await readSmall(source), bytes: 0 };
+      const errorBody = await readSmall(source);
+      const accessProblem = detectCloudflareAccessError(response.status, headers, errorBody, scoped, true);
+      if (accessProblem) throw new TransportError(accessProblem, false, "access");
+      return { status: response.status, headers, errorBody, bytes: 0 };
+    }
+    const contentType = (headers["content-type"] ?? "").toLowerCase();
+    const disposition = (headers["content-disposition"] ?? "").toLowerCase();
+    if (contentType.includes("text/html") && !disposition.includes("attachment")) {
+      // Peek up to 2 KB without exhausting the stream, then replay those chunks into writeBody.
+      const { head, replay } = await peekHead(source, 2048);
+      const accessProblem = detectCloudflareAccessError(response.status, headers, head, scoped, true);
+      if (accessProblem) throw new TransportError(accessProblem, false, "access");
+      source = replay;
     }
     const bytes = await writeBody(source, destination, expectedLength(raw), touch);
     return { status: response.status, headers, errorBody: Buffer.alloc(0), bytes };

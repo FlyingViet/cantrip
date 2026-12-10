@@ -26,13 +26,15 @@ interface SavedMac {
   customName: string;
   url: string;
   directAddress: string;
+  fallbackURL?: string;
+  hasAccessToken?: boolean;
   tailscaleOnly: boolean;
   routes: string[];
   tokenSuffix: string;
   isLocal?: boolean;
 }
 
-interface Status { connected: boolean; route: string; message: string; server: string }
+interface Status { connected: boolean; route: string; message: string; server: string; isLocal?: boolean; isFallback?: boolean }
 
 interface State {
   servers: SavedMac[];
@@ -49,7 +51,16 @@ interface State {
 
 interface Check { route: string; ok: boolean; message: string; milliseconds: number }
 
-interface Form { name: string; url: string; directAddress: string; tailscaleOnly: boolean; token: string }
+interface Form {
+  name: string;
+  url: string;
+  directAddress: string;
+  fallbackURL: string;
+  cfAccessClientId: string;
+  cfAccessClientSecret: string;
+  tailscaleOnly: boolean;
+  token: string;
+}
 
 interface HostReply { status: number; body?: unknown; error?: string }
 
@@ -57,10 +68,17 @@ interface ServerReachabilityUpdate { id: string; online: boolean; route?: string
 
 interface SettingsBridge {
   state(): Promise<State>;
-  parseLink(link: string): Promise<{ server: Omit<Form, "token">; token: string } | { error: string }>;
+  parseLink(link: string): Promise<{ server: { name: string; url: string; directAddress: string; fallbackURL?: string; tailscaleOnly: boolean }; token: string } | { error: string }>;
   test(form: Form & { id?: string }): Promise<{ checks: Check[] } | { error: string }>;
   probeServers(): Promise<Record<string, { online: boolean; route?: string }>>;
   add(form: Form): Promise<{ checks?: Check[]; saved?: boolean; selected?: boolean; error?: string }>;
+  updateFallback(input: {
+    id: string;
+    fallbackURL: string;
+    cfAccessClientId?: string;
+    cfAccessClientSecret?: string;
+    clearAccessToken?: boolean;
+  }): Promise<{ ok?: boolean; state?: State; error?: string }>;
   select(id: string): Promise<State | { error: string }>;
   remove(id: string): Promise<State | { error: string }>;
   openLog(): Promise<void>;
@@ -90,7 +108,16 @@ declare global {
 }
 
 const settings = window.gatewaySettings;
-const emptyForm: Form = { name: "", url: "", directAddress: "", tailscaleOnly: false, token: "" };
+const emptyForm: Form = {
+  name: "",
+  url: "",
+  directAddress: "",
+  fallbackURL: "",
+  cfAccessClientId: "",
+  cfAccessClientSecret: "",
+  tailscaleOnly: false,
+  token: "",
+};
 
 async function hostBody<T>(pending: Promise<HostReply>): Promise<T> {
   const reply = await pending;
@@ -383,6 +410,7 @@ function Connection(props: { state: State; setState: (state: State) => void; not
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [selecting, setSelecting] = useState<string | null>(null);
+  const [editingFallbackID, setEditingFallbackID] = useState<string | null>(null);
   const [reachability, setReachability] = useState<Record<string, { online: boolean; route?: string }>>({});
   const serverKey = `${state.selectedID ?? ""}:${state.servers.map((s) => s.id).join(",")}`;
 
@@ -403,8 +431,9 @@ function Connection(props: { state: State; setState: (state: State) => void; not
         <FormRow class="stack">
           <div class="row headline"><Icon name="antenna.radiowaves.left.and.right" />Connect to Cantrip</div>
           <p class="callout muted settings-p">
-            Enter the pairing token from Cantrip's Remote control settings on your Mac. Cantrip Gateway tries the Mac's
-            encrypted direct address first, then its HTTPS (Tailscale) URL, and switches back when the faster route returns.
+            Host sessions locally on This PC or connect to paired Cantrip hosts. For remote hosts, Cantrip tries the
+            encrypted LAN address first, then the primary HTTPS (Tailscale) URL, then an optional Fallback HTTPS URL
+            (with optional Cloudflare Access Service Token), and promotes back automatically when a faster route returns.
           </p>
         </FormRow>
         <FormRow>
@@ -437,36 +466,64 @@ function Connection(props: { state: State; setState: (state: State) => void; not
               const result = await settings.remove(server.id);
               if ("error" in result) setError(result.error); else { setError(null); props.setState({ ...state, ...result }); }
             };
+            const editingFallback = editingFallbackID === server.id;
             return (
-              <div key={server.id} class="form-row server-row">
-                <button type="button" class="server-select" aria-pressed={isSelected} disabled={busy || selecting !== null}
-                  title={isSelected ? "Selected" : `Connect to ${server.name}`}
-                  onContextMenu={(event) => {
-                    if (server.isLocal) return;
-                    event.preventDefault();
-                    openMenu({ x: event.clientX, y: event.clientY }, [{ label: "Remove Server", icon: "trash", destructive: true, onSelect: () => void remove() }]);
-                  }}
-                  onClick={async () => {
-                    if (isSelected) return;
-                    setSelecting(server.id);
-                    setError(null);
-                    const result = await settings.select(server.id);
-                    setSelecting(null);
-                    if ("error" in result) setError(result.error); else props.setState({ ...state, ...result });
-                  }}>
-                  <span class={`dot ${isOnline ? "green" : "gray"}`} aria-label={isOnline ? "Online" : "Offline"} />
-                  <Icon name="server" class="accent" size={20} />
-                  <span class="grow col" style={{ gap: "2px" }}>
-                    <span>{server.name}</span>
-                    <span class="caption muted">{server.routes.join(" · ") || "No route"}</span>
-                    {statusText ? <span class={`caption ${isOnline ? "accent" : "muted"}`}>{statusText}</span> : null}
-                  </span>
-                  {selecting === server.id ? <Spinner size="small" /> : isSelected ? <Icon name="checkmark.circle" class="accent" size={18} /> : null}
-                </button>
-                {!server.isLocal ? (
-                  <button type="button" class="icon-btn" aria-label={`Remove ${server.name}`} title="Remove Server" disabled={busy || selecting !== null} onClick={() => void remove()}>
-                    <Icon name="trash" size={14} />
+              <div key={server.id} class="server-entry">
+                <div class="form-row server-row">
+                  <button type="button" class="server-select" aria-pressed={isSelected} disabled={busy || selecting !== null}
+                    title={isSelected ? "Selected" : `Connect to ${server.name}`}
+                    onContextMenu={(event) => {
+                      if (server.isLocal) return;
+                      event.preventDefault();
+                      openMenu({ x: event.clientX, y: event.clientY }, [
+                        { label: "Edit Fallback Remote & Access…", icon: "link", onSelect: () => setEditingFallbackID(editingFallback ? null : server.id) },
+                        { kind: "separator" },
+                        { label: "Remove Server", icon: "trash", destructive: true, onSelect: () => void remove() },
+                      ]);
+                    }}
+                    onClick={async () => {
+                      if (isSelected) return;
+                      setSelecting(server.id);
+                      setError(null);
+                      const result = await settings.select(server.id);
+                      setSelecting(null);
+                      if ("error" in result) setError(result.error); else props.setState({ ...state, ...result });
+                    }}>
+                    <span class={`dot ${isOnline ? "green" : "gray"}`} aria-label={isOnline ? "Online" : "Offline"} />
+                    <Icon name={server.isLocal ? "desktopcomputer" : "server"} class="accent" size={20} />
+                    <span class="grow col" style={{ gap: "2px" }}>
+                      <span>{server.name}</span>
+                      <span class="caption muted">{server.routes.join(" · ") || "No route"}</span>
+                      <span class="row" style={{ gap: "6px" }}>
+                        {statusText ? <span class={`caption ${isOnline ? "accent" : "muted"}`}>{statusText}</span> : null}
+                        {!server.isLocal && server.fallbackURL ? (
+                          <span class="caption muted">· Fallback{server.hasAccessToken ? " (Access Token)" : ""}</span>
+                        ) : null}
+                      </span>
+                    </span>
+                    {selecting === server.id ? <Spinner size="small" /> : isSelected ? <Icon name="checkmark.circle" class="accent" size={18} /> : null}
                   </button>
+                  {!server.isLocal ? (
+                    <div class="row" style={{ gap: "2px" }}>
+                      <button type="button" class="icon-btn" aria-label={`Edit fallback remote for ${server.name}`}
+                        title="Edit Fallback Remote & Access" disabled={busy || selecting !== null}
+                        onClick={() => setEditingFallbackID(editingFallback ? null : server.id)}>
+                        <Icon name="link" size={14} />
+                      </button>
+                      <button type="button" class="icon-btn" aria-label={`Remove ${server.name}`} title="Remove Server" disabled={busy || selecting !== null} onClick={() => void remove()}>
+                        <Icon name="trash" size={14} />
+                      </button>
+                    </div>
+                  ) : null}
+                </div>
+                {editingFallback && !server.isLocal ? (
+                  <FallbackEditor
+                    server={server}
+                    busy={busy}
+                    setBusy={setBusy}
+                    onSaved={(next) => { props.setState({ ...state, ...next }); setEditingFallbackID(null); }}
+                    onCancel={() => setEditingFallbackID(null)}
+                  />
                 ) : null}
               </div>
             );
@@ -489,6 +546,91 @@ function Connection(props: { state: State; setState: (state: State) => void; not
   );
 }
 
+function FallbackEditor(props: {
+  server: SavedMac;
+  busy: boolean;
+  setBusy: (busy: boolean) => void;
+  onSaved: (state: State) => void;
+  onCancel: () => void;
+}): JSX.Element {
+  const { server } = props;
+  const [fallbackURL, setFallbackURL] = useState(server.fallbackURL ?? "");
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [clearToken, setClearToken] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const save = async () => {
+    setErr(null);
+    props.setBusy(true);
+    try {
+      const res = await settings.updateFallback({
+        id: server.id,
+        fallbackURL,
+        cfAccessClientId: clientId,
+        cfAccessClientSecret: clientSecret,
+        clearAccessToken: clearToken,
+      });
+      if (res.error) setErr(res.error);
+      else if (res.state) props.onSaved(res.state);
+    } finally {
+      props.setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      class="fallback-editor"
+      role="group"
+      aria-label={`Fallback remote settings for ${server.name}`}
+      onKeyDown={(e) => {
+        if (e.key === "Escape") { e.preventDefault(); props.onCancel(); }
+      }}
+    >
+      <div class="caption muted">
+        Edit Fallback Remote HTTPS URL &amp; Cloudflare Access Service Token without unpairing. Changing or clearing the URL clears any saved Access token.
+      </div>
+      <label class="col" style={{ gap: "4px" }}>
+        <span class="caption muted">Fallback Remote URL (HTTPS)</span>
+        <input class="text-field" type="url" autocomplete="off" spellcheck={false}
+          placeholder="https://cantrip.example.com"
+          value={fallbackURL} disabled={props.busy}
+          onInput={(e) => setFallbackURL((e.target as HTMLInputElement).value)} />
+      </label>
+      {fallbackURL.trim() ? (
+        <>
+          <label class="col" style={{ gap: "4px" }}>
+            <span class="caption muted">Cloudflare Access Client ID</span>
+            <input class="text-field" type="text" autocomplete="off" spellcheck={false}
+              placeholder={server.hasAccessToken && !clearToken ? "Saved — enter to replace" : "Optional"}
+              value={clientId} disabled={props.busy || clearToken}
+              onInput={(e) => setClientId((e.target as HTMLInputElement).value)} />
+          </label>
+          <label class="col" style={{ gap: "4px" }}>
+            <span class="caption muted">Cloudflare Access Client Secret</span>
+            <input class="text-field" type="password" autocomplete="new-password" spellcheck={false}
+              placeholder={server.hasAccessToken && !clearToken ? "Saved — enter to replace" : "Optional"}
+              value={clientSecret} disabled={props.busy || clearToken}
+              onInput={(e) => setClientSecret((e.target as HTMLInputElement).value)} />
+          </label>
+          {server.hasAccessToken ? (
+            <label class="row caption" style={{ gap: "8px" }}>
+              <input type="checkbox" checked={clearToken} disabled={props.busy}
+                onChange={(e) => setClearToken((e.target as HTMLInputElement).checked)} />
+              Clear saved Cloudflare Access Service Token
+            </label>
+          ) : null}
+        </>
+      ) : null}
+      {err ? <span class="alert-text" role="alert"><Icon name="exclamationmark.triangle" size={14} />{err}</span> : null}
+      <div class="row" style={{ gap: "8px" }}>
+        <button type="button" class="btn primary small" disabled={props.busy} onClick={() => void save()}>Save Fallback</button>
+        <button type="button" class="btn small" disabled={props.busy} onClick={props.onCancel}>Cancel</button>
+      </div>
+    </div>
+  );
+}
+
 function AddServer(props: { busy: boolean; setBusy: (busy: boolean) => void; link: string | null; clearLink: () => void }): JSX.Element {
   const [form, setForm] = useState<Form>(emptyForm);
   const [checks, setChecks] = useState<Check[]>([]);
@@ -505,7 +647,12 @@ function AddServer(props: { busy: boolean; setBusy: (busy: boolean) => void; lin
     if (!value.trim()) { setError("Paste the pairing link first."); return; }
     const result = await settings.parseLink(value.trim());
     if ("error" in result) { setError(result.error); return; }
-    setForm({ ...result.server, token: result.token });
+    setForm({
+      ...emptyForm,
+      ...result.server,
+      fallbackURL: result.server.fallbackURL ?? "",
+      token: result.token,
+    });
     setLinkText("");
     setSaved(`Filled in ${result.server.name || "the Mac"} from the pairing link. Review it, then choose Add Server.`);
     requestAnimationFrame(() => addRef.current?.focus());
@@ -566,10 +713,30 @@ function AddServer(props: { busy: boolean; setBusy: (busy: boolean) => void; lin
           </FormRow>
           <FormRow>
             <input class="text-field grow plain-field" type="text" autocomplete="off" spellcheck={false} placeholder="Direct address, e.g. 192.168.0.20:8766" aria-label="Direct address"
-              title="The Mac's IP address and the encrypted port from its Remote control settings"
+              title="The host's IP address and the encrypted port from its Remote control settings"
               value={form.directAddress} disabled={disabled} onInput={(event) => set({ directAddress: (event.target as HTMLInputElement).value })} />
           </FormRow>
-          <FormRow label="Tailscale only (skip local network)">
+          <FormRow>
+            <input class="text-field grow plain-field" type="url" autocomplete="off" spellcheck={false}
+              placeholder="Fallback Remote URL (optional, HTTPS only)" aria-label="Fallback Remote URL (optional)"
+              title="Optional backup HTTPS origin (such as Cloudflare Tunnel) used when LAN and Tailscale are unreachable"
+              value={form.fallbackURL} disabled={disabled} onInput={(event) => set({ fallbackURL: (event.target as HTMLInputElement).value })} />
+          </FormRow>
+          {form.fallbackURL.trim() ? (
+            <>
+              <FormRow>
+                <input class="text-field grow plain-field" type="text" autocomplete="off" spellcheck={false}
+                  placeholder="Cloudflare Access Client ID (optional, fallback only)" aria-label="Cloudflare Access Client ID"
+                  value={form.cfAccessClientId} disabled={disabled} onInput={(event) => set({ cfAccessClientId: (event.target as HTMLInputElement).value })} />
+              </FormRow>
+              <FormRow>
+                <input class="text-field grow plain-field" type="password" autocomplete="new-password" spellcheck={false}
+                  placeholder="Cloudflare Access Client Secret (optional, fallback only)" aria-label="Cloudflare Access Client Secret"
+                  value={form.cfAccessClientSecret} disabled={disabled} onInput={(event) => set({ cfAccessClientSecret: (event.target as HTMLInputElement).value })} />
+              </FormRow>
+            </>
+          ) : null}
+          <FormRow label="Tailscale / HTTPS only (skip local network)">
             <input type="checkbox" class="switch" checked={form.tailscaleOnly} disabled={disabled} aria-label="Tailscale only (skip local network)"
               onChange={(event) => set({ tailscaleOnly: (event.target as HTMLInputElement).checked })} />
           </FormRow>

@@ -263,6 +263,16 @@ export function ChildResultCard(props: {
         </div>
       ) : null}
       {summary ? <p class="child-summary selectable">{inline(summary, null, "s")}</p> : null}
+      {child.lastGateLabel || child.lastGateDiagnostic ? (
+        <div class="child-gate-banner" role="note">
+          <Icon name="lock.shield.fill" size={12} class="orange child-gate-icon" />
+          <span class="selectable child-gate-text">
+            <strong>Pre-merge gate{child.lastGateLabel ? ` (${child.lastGateLabel})` : ""}:</strong>{" "}
+            {child.lastGateDiagnostic || "Verification held merge."}
+            {child.autoFixTurnsUsed ? ` · ${child.autoFixTurnsUsed} auto-fix turn${child.autoFixTurnsUsed === 1 ? "" : "s"}` : ""}
+          </span>
+        </div>
+      ) : null}
       {child.state === "conflict" ? <ChildQuestion parentID={parentID} child={child} busy={busy} /> : null}
       <div class="child-meta">
         <ChildChip child={child} />

@@ -16,6 +16,7 @@ import { contextMenuAt, ErrorLine, HomeGate, RunSummary, ScrollArea, SectionHead
 import { NeedsInputGlyph, PausedGlyph, ScheduledGlyph, SymbolIcon, WarningGlyph } from "./symbols";
 import { RecordEditorSheet, TaskEditSheet } from "./TaskSheets";
 import { RecordDetailView, WorkspaceView } from "./TaskWorkspace";
+import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection } from "./AutonomyViews";
 import * as tasksNav from "./tasksNav";
 import { UpcomingSection } from "./UpcomingView";
 import { listedViews, ViewScreen, ViewsSection } from "./ViewsView";
@@ -84,8 +85,8 @@ function TaskList(): JSX.Element {
   const canReorder = snapshot?.supportsReordering === true && !remote.isMutating.value && tasks.length > 1;
   const [drag, setDrag] = useState<{ id: string; over: string | null; after: boolean } | null>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  // With views or Upcoming listed, Tasks is a section of its own that collapses; with neither, the list shows as it always has.
-  const sectioned = listedViews().length > 0 || remote.homeUpcoming.value !== null;
+  // With views, Upcoming, or Autonomy sections listed, Tasks is a collapsible section of its own.
+  const sectioned = listedViews().length > 0 || remote.homeUpcoming.value !== null || hasAutonomyContent();
 
   if (!tasks.length) {
     if (loading) return <div class="hm-unavailable" role="status"><Spinner size="large" label="Loading tasks" /></div>;
@@ -98,8 +99,11 @@ function TaskList(): JSX.Element {
     const collapsed = tasksNav.sectionCollapsed("tasks");
     return (
       <ScrollArea scrollKey="list" saved={tasksNav.savedScroll} onSave={tasksNav.saveScroll} onRendered={tasksNav.restoreFocus}>
+        <DecisionsSection />
         <ViewsSection />
+        <GoalsSection />
         <UpcomingSection />
+        <LeasesSection />
         <TasksHeading count={0} collapsed={collapsed} />
         <div id="hm-tasks-body" class="hm-section-body" hidden={collapsed}>{collapsed ? null : empty}</div>
       </ScrollArea>
@@ -144,8 +148,11 @@ function TaskList(): JSX.Element {
   return (
     <ScrollArea scrollKey="list" saved={tasksNav.savedScroll} onSave={tasksNav.saveScroll} onRendered={tasksNav.restoreFocus}>
       <ErrorLine text={error} class="hm-error-banner" />
+      <DecisionsSection />
       <ViewsSection />
+      <GoalsSection />
       <UpcomingSection />
+      <LeasesSection />
       {sectioned ? <TasksHeading count={tasks.length} collapsed={collapsed} /> : null}
       <ul ref={listRef} id="hm-tasks-body" class="hm-task-list hm-section-body" aria-label="Tasks" hidden={collapsed} onKeyDown={onKeyDown}>
         {collapsed ? null : tasks.map((task) => (

@@ -10,7 +10,10 @@ import { artifactSaveRequest, DownloadResult, downloadError, downloadOverHTTPS, 
 import { mcpBridgeRequest } from "./mcpBridge";
 import { hooksBridgeRequest } from "./hooksBridge";
 import { LOCAL_CLIENT_KEY_HEADER, WindowsHostServer } from "./host/server";
-import { PairingError, ServerConfig, displayName, parsePairingLink, validateServer, validateToken } from "./pairing";
+import {
+  AccessServiceToken, PairingError, ServerConfig, displayName, parsePairingLink, scopedAccessHeaders,
+  validateAccessToken, validateServer, validateToken,
+} from "./pairing";
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
 import { probeAllServers } from "./reachability";
 import { keepNewToken, settingsBridgeRequest, settingsRevisionInfo, takePairingToken } from "./settingsBridge";
@@ -67,7 +70,7 @@ let tray: Tray | null = null;
 let quitting = false;
 let pendingLink: string | null = null;
 let pendingNotice: string | null = null;
-let status = { connected: false, route: "", message: "", server: "", connectionID: "" };
+let status = { connected: false, route: "", message: "", server: "", connectionID: "", isLocal: false, isFallback: false };
 /** The selected Mac's settings support and revision from the main window's tab-list poll (null until it polls). */
 let macSettings: { supportsSettings: boolean; settingsRevision: string } | null = null;
 
@@ -90,10 +93,20 @@ function log(line: string): void {
 
 // MARK: - Host bridge
 
-function sendRoute(route: Route, request: HostRequest, token: string): Promise<HostResponse> {
-  return route.kind === "direct"
-    ? sendOverPSK(route, token, request)
-    : sendOverHTTPS(route.origin, request, net.fetch.bind(net));
+function routeAccessHeaders(route: Route, requestPath: string, server: ServerConfig, accessToken?: AccessServiceToken | null): Record<string, string> {
+  if (route.kind !== "fallback" || !server.fallbackURL || !accessToken) return {};
+  const targetURL = new URL(requestPath.replace(/^\//, ""), route.origin).toString();
+  return scopedAccessHeaders(server.fallbackURL, targetURL, accessToken);
+}
+
+function sendRoute(route: Route, request: HostRequest, active: Pairing): Promise<HostResponse> {
+  if (route.kind === "direct") return sendOverPSK(route, active.token, request);
+  const extraHeaders = routeAccessHeaders(route, request.path, active.server, active.accessToken);
+  return sendOverHTTPS(route.origin, request, net.fetch.bind(net), {
+    extraHeaders,
+    isFallbackOrAccessScoped: route.kind === "fallback",
+    allowHTML: request.path.startsWith("/mcp-app/"),
+  });
 }
 
 /** Removes a partial download; a file that can't be removed is left rather than failing the save. */
@@ -103,9 +116,12 @@ function discard(file: string): void {
 
 function downloadRoute(route: Route, request: HostRequest, destination: string): Promise<DownloadResult> {
   if (!pairing) throw new Error("Not paired.");
-  return route.kind === "direct"
-    ? downloadOverPSK(route, pairing.token, request, destination)
-    : downloadOverHTTPS(route.origin, request, net.fetch.bind(net), destination);
+  if (route.kind === "direct") return downloadOverPSK(route, pairing.token, request, destination);
+  const extraHeaders = routeAccessHeaders(route, request.path, pairing.server, pairing.accessToken);
+  return downloadOverHTTPS(route.origin, request, net.fetch.bind(net), destination, {
+    extraHeaders,
+    isFallbackOrAccessScoped: route.kind === "fallback",
+  });
 }
 
 function localHostPairing(): Pairing | null {
@@ -137,10 +153,14 @@ function configureRouter(): void {
   const selectedPairing = pairing;
   const isLocal = selectedIsLocal;
   router = selectedPairing
-    ? new HostRouter(routesFor(selectedPairing.server), (route, request) => sendRoute(route, request, selectedPairing.token), (route) => {
+    ? new HostRouter(routesFor(selectedPairing.server), (route, request) => sendRoute(route, request, selectedPairing), (route) => {
       if (pairing !== selectedPairing) return;
       log(`route: ${describeRoute(route)}`);
-      updateStatus({ route: isLocal ? `This PC (127.0.0.1:${localHost?.loopbackPort ?? ""})` : describeRoute(route) });
+      updateStatus({
+        route: isLocal ? `This PC (127.0.0.1:${localHost?.loopbackPort ?? ""})` : describeRoute(route),
+        isLocal,
+        isFallback: !isLocal && route.kind === "fallback",
+      });
     })
     : null;
   status = {
@@ -149,6 +169,8 @@ function configureRouter(): void {
     message: "",
     server: pairing ? displayName(pairing.server) : "",
     connectionID: isLocal ? LOCAL_HOST_ID : (store.list().selectedID ?? ""),
+    isLocal,
+    isFallback: !isLocal && router?.current.kind === "fallback",
   };
 }
 
@@ -157,8 +179,9 @@ function updateStatus(change: Partial<typeof status>): void {
   status = { ...status, ...change };
   if (JSON.stringify(status) === before) return;
   if (mainWindow && pairing) {
-    const state = status.connected ? status.route : `Can't reach the Mac`;
-    mainWindow.setTitle(`Cantrip Gateway · ${displayName(pairing.server)} · ${state}`);
+    const label = status.isLocal ? "This PC" : "the Mac";
+    const state = status.connected ? status.route : `Can't reach ${label}`;
+    mainWindow.setTitle(`Cantrip · ${displayName(pairing.server)} · ${state}`);
   }
   mainWindow?.webContents.send("gateway:status", status);
   settingsWindow?.webContents.send("gateway:status", status);
@@ -397,7 +420,7 @@ function fromSettings(event: IpcMainInvokeEvent): void {
 
 interface RouteCheck { route: string; ok: boolean; message: string; milliseconds: number }
 
-async function checkRoutes(server: ServerConfig, token: string): Promise<RouteCheck[]> {
+async function checkRoutes(server: ServerConfig, token: string, accessToken?: AccessServiceToken | null): Promise<RouteCheck[]> {
   const checks: RouteCheck[] = [];
   for (const route of routesFor(server)) {
     const started = Date.now();
@@ -405,11 +428,15 @@ async function checkRoutes(server: ServerConfig, token: string): Promise<RouteCh
     try {
       const response = route.kind === "direct"
         ? await sendOverPSK(route, token, request)
-        : await sendOverHTTPS(route.origin, request, net.fetch.bind(net), 10000);
+        : await sendOverHTTPS(route.origin, request, net.fetch.bind(net), {
+          headersTimeoutMs: 10000,
+          extraHeaders: routeAccessHeaders(route, request.path, server, accessToken),
+          isFallbackOrAccessScoped: route.kind === "fallback",
+        });
       const ok = response.status === 200;
       checks.push({
         route: describeRoute(route), ok, milliseconds: Date.now() - started,
-        message: ok ? "Connected" : response.status === 401 ? "The Mac rejected the pairing token." : `The Mac answered with HTTP ${response.status}.`,
+        message: ok ? "Connected" : response.status === 401 ? "The host rejected the pairing token." : `The host answered with HTTP ${response.status}.`,
       });
     } catch (error) {
       checks.push({ route: describeRoute(route), ok: false, message: (error as Error).message, milliseconds: Date.now() - started });
@@ -418,19 +445,29 @@ async function checkRoutes(server: ServerConfig, token: string): Promise<RouteCh
   return checks;
 }
 
-function readForm(input: unknown): { server: ServerConfig; token: string } {
-  const form = (input ?? {}) as Partial<ServerConfig> & { token?: string; id?: string };
+function readForm(input: unknown): { server: ServerConfig; token: string; accessToken?: AccessServiceToken | null } {
+  const form = (input ?? {}) as Partial<ServerConfig> & {
+    token?: string;
+    id?: string;
+    cfAccessClientId?: string;
+    cfAccessClientSecret?: string;
+  };
   const server = validateServer({
     name: String(form.name ?? ""),
     url: String(form.url ?? ""),
     directAddress: String(form.directAddress ?? ""),
+    fallbackURL: String(form.fallbackURL ?? ""),
     tailscaleOnly: Boolean(form.tailscaleOnly),
   });
   const typed = String(form.token ?? "").trim();
   // An empty token field keeps the saved one when testing a saved Mac.
   const saved = form.id ? store.list().servers.find((item) => item.id === form.id) : undefined;
   const token = typed ? validateToken(typed) : saved ? saved.token : validateToken("");
-  return { server, token };
+  const hasAccessInput = Boolean((form.cfAccessClientId ?? "").trim() || (form.cfAccessClientSecret ?? "").trim());
+  const accessToken = hasAccessInput
+    ? validateAccessToken(form.cfAccessClientId, form.cfAccessClientSecret)
+    : (saved && saved.server.fallbackURL === server.fallbackURL ? saved.accessToken ?? null : undefined);
+  return { server, token, accessToken };
 }
 
 function userError(error: unknown): { error: string } {
@@ -448,6 +485,16 @@ function localHostRoutesSummary(): string[] {
   return routes;
 }
 
+function serverSummaries(): Array<{ id: string; name: string; isLocal: boolean; selected: boolean }> {
+  const s = settingsState();
+  return s.servers.map((srv) => ({
+    id: srv.id,
+    name: srv.name,
+    isLocal: Boolean(srv.isLocal),
+    selected: srv.id === s.selectedID,
+  }));
+}
+
 function settingsState() {
   const list = store.list();
   const remoteServers = list.servers.map((saved) => ({
@@ -456,6 +503,8 @@ function settingsState() {
     customName: saved.server.name,
     url: saved.server.url,
     directAddress: saved.server.directAddress,
+    fallbackURL: saved.server.fallbackURL ?? "",
+    hasAccessToken: Boolean(saved.accessToken),
     tailscaleOnly: saved.server.tailscaleOnly,
     routes: routesFor(saved.server).map(describeRoute),
     tokenSuffix: saved.token.slice(-4),
@@ -468,6 +517,8 @@ function settingsState() {
       customName: localHost.configStore.current.hostName,
       url: localHost.loopbackOrigin,
       directAddress: "",
+      fallbackURL: "",
+      hasAccessToken: false,
       tailscaleOnly: false,
       routes: localHostRoutesSummary(),
       tokenSuffix: localHost.token.slice(-4),
@@ -487,6 +538,7 @@ function settingsState() {
 
 function pushSettingsState(): void {
   settingsWindow?.webContents.send("gateway:servers", settingsState());
+  mainWindow?.webContents.send("gateway:servers-summary", serverSummaries());
 }
 
 /** Connects to the selected Mac or local Windows host: the main window starts fresh. */
@@ -524,8 +576,22 @@ function registerIPC(): void {
       ? {
         key: GATEWAY_KEY, version: app.getVersion(), platform: process.platform, status,
         server: pairing ? displayName(pairing.server) : "", focused: mainWindow?.isFocused() ?? true,
+        servers: serverSummaries(),
       }
       : null;
+  });
+  ipcMain.handle("gateway:switch-server", (event, id: unknown) => {
+    const frame = event.senderFrame;
+    if (!mainWindow || event.sender !== mainWindow.webContents || !frame || frame.parent || !isHostURL(frame.url)) {
+      throw new Error("Not allowed.");
+    }
+    try {
+      store.select(String(id));
+      activateSelection("switched server from sidebar");
+      return { ok: true, servers: serverSummaries() };
+    } catch (error) {
+      return userError(error);
+    }
   });
   ipcMain.on("gateway:open-settings", (event: IpcMainEvent) => {
     if (mainWindow && event.sender === mainWindow.webContents) openSettings();
@@ -559,7 +625,16 @@ function registerIPC(): void {
     fromSettings(event);
     try {
       const parsed = parsePairingLink(String(link ?? ""));
-      return { server: { name: parsed.name, url: parsed.url, directAddress: parsed.directAddress, tailscaleOnly: parsed.tailscaleOnly }, token: parsed.token };
+      return {
+        server: {
+          name: parsed.name,
+          url: parsed.url,
+          directAddress: parsed.directAddress,
+          fallbackURL: parsed.fallbackURL ?? "",
+          tailscaleOnly: parsed.tailscaleOnly,
+        },
+        token: parsed.token,
+      };
     } catch (error) {
       return userError(error);
     }
@@ -567,8 +642,8 @@ function registerIPC(): void {
   ipcMain.handle("gateway:test", async (event, form: unknown) => {
     fromSettings(event);
     try {
-      const { server, token } = readForm(form);
-      return { checks: await checkRoutes(server, token) };
+      const { server, token, accessToken } = readForm(form);
+      return { checks: await checkRoutes(server, token, accessToken) };
     } catch (error) {
       return userError(error);
     }
@@ -576,14 +651,23 @@ function registerIPC(): void {
   ipcMain.handle("gateway:probe-servers", async (event) => {
     fromSettings(event);
     const list = store.list();
+    const byId = new Map(list.servers.map((saved) => [saved.id, saved]));
     const targets = list.servers
       .filter((saved) => saved.id !== list.selectedID)
       .map((saved) => ({ id: saved.id, routes: routesFor(saved.server), token: saved.token }));
     return probeAllServers(
       targets,
-      (route, request, token) => route.kind === "direct"
-        ? sendOverPSK(route, token, request, { connectTimeoutMs: 3000, idleTimeoutMs: 3000 })
-        : sendOverHTTPS(route.origin, request, net.fetch.bind(net), 3000),
+      (route, request, token, targetID) => {
+        if (route.kind === "direct") {
+          return sendOverPSK(route, token, request, { connectTimeoutMs: 3000, idleTimeoutMs: 3000 });
+        }
+        const owner = route.kind === "fallback" ? byId.get(targetID) : undefined;
+        return sendOverHTTPS(route.origin, request, net.fetch.bind(net), {
+          headersTimeoutMs: 3000,
+          extraHeaders: owner ? routeAccessHeaders(route, request.path, owner.server, owner.accessToken) : undefined,
+          isFallbackOrAccessScoped: route.kind === "fallback",
+        });
+      },
       (id, result) => {
         settingsWindow?.webContents.send("gateway:server-reachability", { id, ...result });
       },
@@ -592,23 +676,54 @@ function registerIPC(): void {
   ipcMain.handle("gateway:add", async (event, form: unknown) => {
     fromSettings(event);
     try {
-      const { server, token } = readForm(form);
-      const checks = await checkRoutes(server, token);
-      if (!checks.some((check) => check.ok)) return { checks, error: "Nothing was saved: none of the routes reached the Mac with this token." };
+      const { server, token, accessToken } = readForm(form);
+      const checks = await checkRoutes(server, token, accessToken);
+      if (!checks.some((check) => check.ok)) return { checks, error: "Nothing was saved: none of the routes reached the host with this token." };
       const firstMac = store.list().selectedID === null;
       // A selection this account can't decrypt counts as none, so the new Mac takes over.
-      const saved = store.add(server, token, { select: firstMac });
-      log(`saved a Mac: ${checks.map((check) => `${check.route} ${check.ok ? "ok" : "failed"}`).join("; ")}`);
+      const saved = store.add(server, token, { select: firstMac, accessToken });
+      log(`saved a server: ${checks.map((check) => `${check.route} ${check.ok ? "ok" : "failed"}`).join("; ")}`);
       if (firstMac || pairing === null) {
-        activateSelection("connected to the new Mac");
+        activateSelection("connected to the new server");
         // First pairing: the app replaces the pairing window.
         if (firstMac) settingsWindow?.close();
       } else if (store.list().selectedID === saved.id) {
-        // The selected Mac's own entry changed (new token or name): reconnect with it.
-        activateSelection("updated the selected Mac");
+        // The selected server's own entry changed (new token, fallback URL, or name): reconnect with it.
+        activateSelection("updated the selected server");
       }
       pushSettingsState();
       return { checks, saved: true, id: saved.id, selected: store.list().selectedID === saved.id };
+    } catch (error) {
+      return userError(error);
+    }
+  });
+  ipcMain.handle("gateway:update-fallback", async (event, input: unknown) => {
+    fromSettings(event);
+    try {
+      const data = (input ?? {}) as {
+        id?: unknown;
+        fallbackURL?: unknown;
+        cfAccessClientId?: unknown;
+        cfAccessClientSecret?: unknown;
+        clearAccessToken?: unknown;
+      };
+      const id = String(data.id ?? "");
+      if (!id || id === LOCAL_HOST_ID) return { error: "Fallback remote settings only apply to paired remote hosts." };
+      const fallbackURL = String(data.fallbackURL ?? "");
+      const hasAccessInput = Boolean(String(data.cfAccessClientId ?? "").trim() || String(data.cfAccessClientSecret ?? "").trim());
+      const accessToken = hasAccessInput
+        ? validateAccessToken(String(data.cfAccessClientId ?? ""), String(data.cfAccessClientSecret ?? ""))
+        : undefined;
+      const updated = store.updateFallback(id, fallbackURL, {
+        accessToken,
+        clearAccessToken: data.clearAccessToken === true,
+      });
+      if (!selectedIsLocal && store.list().selectedID === updated.id) {
+        activateSelection("updated fallback remote settings");
+      } else {
+        pushSettingsState();
+      }
+      return { ok: true, state: settingsState() };
     } catch (error) {
       return userError(error);
     }
@@ -768,7 +883,7 @@ async function adoptPairingToken(token: string, body: unknown): Promise<{ status
   try {
     if (!selectedID || !previous) throw new Error("No Mac is selected.");
     store.setToken(selectedID, validateToken(token));
-    pairing = { server: previous.server, token };
+    pairing = { ...previous, token };
     configureRouter();
   } catch (error) {
     log("settings: couldn't save the replaced pairing token");

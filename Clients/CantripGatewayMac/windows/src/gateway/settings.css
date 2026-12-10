@@ -49,6 +49,12 @@
 .mac-summary { max-width: 55%; }
 .mac-result { display: flex; flex-direction: column; gap: 6px; margin-top: 2px; padding: 8px 10px; border-radius: 8px; background: var(--field); }
 .mac-copy { min-width: 0; overflow-wrap: anywhere; font-size: 11.5px; }
+.mac-qr-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 0 4px; }
+.mac-qr-frame { padding: 10px; border-radius: 12px; background: #fff; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25); line-height: 0; }
+.mac-qr { width: 220px; height: 220px; display: block; }
+.server-entry + .server-entry { border-top: 0.5px solid var(--separator); }
+.fallback-editor { display: flex; flex-direction: column; gap: 8px; padding: 10px 14px 12px; background: rgba(255, 255, 255, 0.025); border-top: 0.5px solid var(--separator); }
+.fallback-editor .btn.small { min-height: 28px; padding: 3px 10px; }
 /* A section opened as its own page: back to the page it came from (Alt+Left, Esc, Backspace, mouse back). */
 .settings-back-row { margin-bottom: 10px; }
 .settings-back { display: inline-flex; align-items: center; gap: 4px; margin-left: -6px; color: var(--accent); font-size: 13px; }

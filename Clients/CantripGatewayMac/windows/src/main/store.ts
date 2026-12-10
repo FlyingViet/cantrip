@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
-import { ServerConfig, validateServer, validateToken } from "./pairing";
+import { AccessServiceToken, normalizeFallbackURL, ServerConfig, validateAccessToken, validateServer, validateToken } from "./pairing";
 
 /** Electron's safeStorage (DPAPI on Windows, Keychain on macOS); injected so tests can fake it. */
 export interface SecretBox {
@@ -15,6 +15,8 @@ export const LOCAL_HOST_ID = "this-pc";
 export interface Pairing {
   server: ServerConfig;
   token: string;
+  /** Optional Cloudflare Access Service Token scoped strictly to `server.fallbackURL`. */
+  accessToken?: AccessServiceToken | null;
 }
 
 /** One saved Mac, like the Mac app's saved Cantrip Remote servers. */
@@ -35,6 +37,8 @@ interface StoredServer {
   server: ServerConfig;
   /** base64 of the encrypted token; never the token itself. */
   token: string;
+  /** base64 of encrypted JSON `{ clientID, clientSecret }`, strictly bound to `server.fallbackURL`. */
+  accessToken?: string;
 }
 
 interface StoredFileV1 {
@@ -91,10 +95,22 @@ export class SettingsStore {
     let unreadable = 0;
     for (const entry of stored.servers) {
       try {
+        const server = validateServer(entry.server);
+        const token = validateToken(this.box.decryptString(Buffer.from(entry.token, "base64")));
+        let accessToken: AccessServiceToken | null = null;
+        if (entry.accessToken && server.fallbackURL) {
+          try {
+            const parsed = JSON.parse(this.box.decryptString(Buffer.from(entry.accessToken, "base64"))) as Partial<AccessServiceToken>;
+            accessToken = validateAccessToken(parsed.clientID, parsed.clientSecret);
+          } catch {
+            accessToken = null;
+          }
+        }
         servers.push({
           id: String(entry.id),
-          server: validateServer(entry.server),
-          token: validateToken(this.box.decryptString(Buffer.from(entry.token, "base64"))),
+          server,
+          token,
+          ...(accessToken ? { accessToken } : {}),
         });
       } catch {
         unreadable++;
@@ -111,7 +127,9 @@ export class SettingsStore {
     const list = this.list();
     if (list.selectedID === LOCAL_HOST_ID) return null;
     const selected = list.servers.find((server) => server.id === list.selectedID);
-    return selected ? { server: selected.server, token: selected.token } : null;
+    return selected
+      ? { server: selected.server, token: selected.token, ...(selected.accessToken ? { accessToken: selected.accessToken } : {}) }
+      : null;
   }
 
   private encrypt(token: string): string {
@@ -121,18 +139,44 @@ export class SettingsStore {
     return this.box.encryptString(validateToken(token)).toString("base64");
   }
 
+  private encryptAccessToken(token: AccessServiceToken): string {
+    if (!this.box.isEncryptionAvailable()) {
+      throw new Error("Windows can't encrypt the Access Service Token for this account, so it wasn't saved.");
+    }
+    const validated = validateAccessToken(token.clientID, token.clientSecret);
+    if (!validated) throw new Error("Access Service Token is empty.");
+    return this.box.encryptString(JSON.stringify(validated)).toString("base64");
+  }
+
   /**
    * Adds a Mac, or updates the saved one with the same addresses. It becomes the selected Mac when
    * asked to or when nothing is selected.
    */
-  add(server: ServerConfig, token: string, options: { select?: boolean } = {}): SavedServer {
+  add(
+    server: ServerConfig,
+    token: string,
+    options: { select?: boolean; accessToken?: AccessServiceToken | null } = {},
+  ): SavedServer {
     const stored = this.readFile();
     const config = validateServer(server);
-    const entry: StoredServer = { id: randomUUID().toUpperCase(), server: config, token: this.encrypt(token) };
+    const validatedAccess = config.fallbackURL && options.accessToken
+      ? validateAccessToken(options.accessToken.clientID, options.accessToken.clientSecret)
+      : null;
+    const entry: StoredServer = {
+      id: randomUUID().toUpperCase(),
+      server: config,
+      token: this.encrypt(token),
+      ...(validatedAccess ? { accessToken: this.encryptAccessToken(validatedAccess) } : {}),
+    };
     const same = stored.servers.findIndex((item) =>
       item.server.url === config.url && item.server.directAddress === config.directAddress);
     if (same >= 0) {
-      entry.id = stored.servers[same].id;
+      const existing = stored.servers[same];
+      entry.id = existing.id;
+      // Preserve an existing Access token only if fallbackURL is unchanged and no replacement was supplied.
+      if (!entry.accessToken && options.accessToken === undefined && config.fallbackURL && existing.server.fallbackURL === config.fallbackURL && existing.accessToken) {
+        entry.accessToken = existing.accessToken;
+      }
       stored.servers[same] = entry;
     } else {
       stored.servers.push(entry);
@@ -141,7 +185,42 @@ export class SettingsStore {
       stored.selectedID = entry.id;
     }
     this.writeFile(stored);
-    return { id: entry.id, server: config, token: validateToken(token) };
+    const reloaded = this.list().servers.find((item) => item.id === entry.id);
+    return reloaded ?? { id: entry.id, server: config, token: validateToken(token), ...(validatedAccess ? { accessToken: validatedAccess } : {}) };
+  }
+
+  /**
+   * Updates a saved server's fallback HTTPS URL and/or Cloudflare Access Service Token in place
+   * without unpairing. Changing or clearing `fallbackURL` automatically clears any prior Access token
+   * unless a new token is explicitly supplied for the new URL.
+   */
+  updateFallback(
+    id: string,
+    rawFallbackURL: string,
+    options: { accessToken?: AccessServiceToken | null; clearAccessToken?: boolean } = {},
+  ): SavedServer {
+    const stored = this.readFile();
+    const entry = stored.servers.find((item) => item.id === id);
+    if (!entry) throw new Error("That saved server no longer exists.");
+    const nextFallback = normalizeFallbackURL(rawFallbackURL);
+    const nextServer = validateServer({ ...entry.server, fallbackURL: nextFallback });
+    const prevFallback = entry.server.fallbackURL ?? "";
+    const urlChanged = prevFallback !== (nextServer.fallbackURL ?? "");
+    entry.server = nextServer;
+
+    if (!nextServer.fallbackURL || options.clearAccessToken) {
+      delete entry.accessToken;
+    } else if (options.accessToken) {
+      entry.accessToken = this.encryptAccessToken(options.accessToken);
+    } else if (urlChanged) {
+      // Never re-bind previously saved Access credentials to a different fallback origin.
+      delete entry.accessToken;
+    }
+
+    this.writeFile(stored);
+    const updated = this.list().servers.find((item) => item.id === id);
+    if (!updated) throw new Error("Could not read back the updated server.");
+    return updated;
   }
 
   /** Replaces a saved Mac's token, keeping its addresses and ID (the Mac replaced its pairing token). */

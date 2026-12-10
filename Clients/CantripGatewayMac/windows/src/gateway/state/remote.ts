@@ -2,15 +2,21 @@
 // the tab list every 1.5 s while busy / 5 s idle / 15 s behind other windows, the shown session's
 // transcript only when its historyRevision changes, and Home's tasks, artifacts and Upcoming with revisions.
 import { batch, computed, signal } from "@preact/signals";
-import { api, APIError, childConversation as fetchChildConversation, clearRevalidatedReads, onWritesChanged, pathComponent } from "../api/client";
+import {
+  api, APIError, captureGoalTelemetry as apiCaptureGoalTelemetry, childConversation as fetchChildConversation,
+  clearRevalidatedReads, goalAction as apiGoalAction, homeDecisions as apiHomeDecisions, homeGoals as apiHomeGoals,
+  homeLeases as apiHomeLeases, onWritesChanged, pathComponent, releaseLease as apiReleaseLease,
+  resolveDecision as apiResolveDecision,
+} from "../api/client";
 import type {
-  ChildTabAction, DeleteMessageRequest, ForkQueuedResponse, HomeArtifactsResponse, HomeArtifactsSnapshot, HomeBackgroundSnapshot, HomeInputGroup, HomeTasksResponse,
-  HomeUpcomingItem, HomeViewSummary,
+  CantripGoal, ChildTabAction, DeleteMessageRequest, ForkQueuedResponse, GoalDecision, HomeArtifactsResponse,
+  HomeArtifactsSnapshot, HomeBackgroundSnapshot, HomeInputGroup, HomeTasksResponse, HomeUpcomingItem, HomeViewSummary,
   HomeTasksSnapshot, InputAnswerRequest, MoveTabResponse, PagedRemoteSessionDetail, RemoteMessage, RemoteReasoningStep,
-  RemoteSessionSummary, SendMessageRequest, SessionResponse, SessionsListResponse, SessionUpdateResponse,
-  SubagentCancelResponse, TabSection, TabSectionsResponse,
+  RemoteSessionSummary, ResourceDefinition, ResourceLease, ResourceMemoryStatus, SendMessageRequest, SessionResponse,
+  SessionsListResponse, SessionUpdateResponse, SubagentCancelResponse, TabSection, TabSectionsResponse,
 } from "../api/types";
-import { bridge, type HostStatus } from "../bridge";
+import { bridge, type HostStatus, type HostSummary } from "../bridge";
+import { parseDecisionsResponse, parseGoalsResponse, parseLeasesResponse, pendingDecisionsOf } from "./autonomy";
 import { deletedSet, isDeleted, withoutDeleted } from "./deleteMessage";
 import { settleBackgroundAgents } from "./backgroundAgents";
 import { movedSections } from "./sections";
@@ -31,6 +37,9 @@ export const connection = signal<{ state: ConnectionState; route: string; messag
   state: "connecting", route: bridge.status.route, message: "",
 });
 export const hostStatus = signal<HostStatus>(bridge.status);
+export const hostServers = signal<HostSummary[]>(bridge.servers ?? []);
+export const isLocalHost = computed(() => Boolean(hostStatus.value.isLocal));
+export const isFallbackRoute = computed(() => Boolean(hostStatus.value.isFallback));
 export const sessions = signal<RemoteSessionSummary[]>([]);
 /** Sections the Mac groups its tabs into, in order (empty: one flat list). */
 export const tabSections = signal<TabSection[]>([]);
@@ -63,6 +72,22 @@ export const homeUpcomingError = signal<string | null>(null);
 export const homeArtifactsError = signal<string | null>(null);
 export const homeBackground = signal<HomeBackgroundSnapshot | null>(null);
 export const homeBackgroundError = signal<string | null>(null);
+/** Goal-Driven Autonomy (Phase 1 & Phase 2: Goals, Decisions, Resource Leases). */
+export const homeGoals = signal<CantripGoal[]>([]);
+export const homeGoalsSupported = signal(false);
+export const homeGoalsError = signal<string | null>(null);
+export const homeGoalChangingID = signal<string | null>(null);
+export const homeDecisions = signal<GoalDecision[]>([]);
+export const homeDecisionsSupported = signal(false);
+export const homeDecisionsError = signal<string | null>(null);
+export const homeDecisionResolvingID = signal<string | null>(null);
+export const pendingDecisionsCount = computed(() => pendingDecisionsOf(homeDecisions.value).length);
+export const homeLeases = signal<ResourceLease[]>([]);
+export const homeLeaseDefinitions = signal<ResourceDefinition[]>([]);
+export const homeLeaseMemory = signal<ResourceMemoryStatus | null>(null);
+export const homeLeasesSupported = signal(false);
+export const homeLeasesError = signal<string | null>(null);
+export const homeLeaseReleasingID = signal<string | null>(null);
 /** Per session: loading older history, or why it failed (automatic loading then waits for Retry). */
 export const historyState = signal<ReadonlyMap<string, { loading: boolean; error: string | null }>>(new Map());
 /** Sessions whose older history the user loaded; polls then keep it instead of trimming. */
@@ -72,10 +97,12 @@ const answeredHomeInputs = new Map<string, number>();
 
 onWritesChanged((count) => { pendingWrites.value = count; });
 bridge.onStatus((status) => { hostStatus.value = status; });
+bridge.onServers?.((servers) => { hostServers.value = servers; });
 
-/** "127.0.0.1:58741" or "my-mac.tailnet.ts.net": the Mac's address on the route in use. */
+/** "This PC" or "my-mac.tailnet.ts.net": the active host/route label shown in the sidebar footer. */
 export const endpointHost = computed(() => {
   const status = hostStatus.value;
+  if (status.isLocal) return status.server || "This PC";
   const match = /\(([^)]+)\)\s*$/.exec(status.route);
   return match ? match[1] : status.server || "Your Mac";
 });
@@ -425,18 +452,31 @@ let tasksRevision: string | null = null;
 let artifactsRevision: string | null = null;
 let viewsRevision: string | null = null;
 let upcomingRevision: string | null = null;
-/** Upcoming polls only while Tasks shows. */
+let goalsRevision: string | null = null;
+let decisionsRevision: string | null = null;
+let leasesRevision: string | null = null;
+/** Upcoming/Goals/Leases poll only while Tasks shows. */
 let upcomingWanted = false;
-/** A Mac without Upcoming (404) is asked again only after this. */
+/** Hosts without an optional endpoint (404/405) are asked again only after this. */
 let upcomingRetryAt = 0;
+let goalsRetryAt = 0;
+let decisionsRetryAt = 0;
+let leasesRetryAt = 0;
 const UPCOMING_RETRY_MS = 5 * 60_000;
 /** Bumped by every list an action answers, so a poll that started before it can't put the old list back. */
 let upcomingGeneration = 0;
+let goalsGeneration = 0;
+let decisionsGeneration = 0;
+let leasesGeneration = 0;
 
 export async function refreshHomeData(): Promise<void> {
   await Promise.all([
-    refreshTasks().then(() => Promise.all([refreshViews(), refreshLiveCards()])), refreshArtifacts(),
+    refreshTasks().then(() => Promise.all([refreshViews(), refreshLiveCards()])),
+    refreshArtifacts(),
+    refreshDecisions(),
     upcomingWanted ? refreshUpcoming() : null,
+    upcomingWanted ? refreshGoals() : null,
+    upcomingWanted ? refreshLeases() : null,
   ]);
   const home = details.value.get(homeID.value ?? "") ?? homeSummary.value;
   if ((home?.backgroundInputCount ?? 0) > 0 || homeBackground.value?.runs.some(needsInput)) await refreshBackground();
@@ -558,6 +598,185 @@ export function needsInput(run: HomeBackgroundSnapshot["runs"][number]): boolean
   return run.status === "running" && ((run.inputs ?? []).length > 0 || run.activity === "Needs your input");
 }
 
+// MARK: Goal-Driven Autonomy (Goals, Decisions, Resource Leases)
+
+export async function refreshGoals(): Promise<void> {
+  if (Date.now() < goalsRetryAt) return;
+  const generation = goalsGeneration;
+  try {
+    const rev = homeGoalsSupported.value ? goalsRevision : null;
+    const parsed = parseGoalsResponse(await apiHomeGoals(rev), rev);
+    if (generation !== goalsGeneration) return;
+    goalsRevision = parsed.revision;
+    batch(() => {
+      homeGoalsSupported.value = true;
+      homeGoalsError.value = null;
+      if (!parsed.unchanged) homeGoals.value = parsed.goals;
+    });
+  } catch (error) {
+    if (generation !== goalsGeneration) return;
+    if (error instanceof APIError && (error.status === 404 || error.status === 405)) {
+      goalsRetryAt = Date.now() + UPCOMING_RETRY_MS;
+      goalsRevision = null;
+      batch(() => {
+        homeGoalsSupported.value = false;
+        homeGoals.value = [];
+        homeGoalsError.value = null;
+      });
+      return;
+    }
+    homeGoalsError.value = `Couldn't load goals: ${(error as Error).message}`;
+  }
+}
+
+export async function refreshDecisions(): Promise<void> {
+  if (Date.now() < decisionsRetryAt) return;
+  const generation = decisionsGeneration;
+  try {
+    const rev = homeDecisionsSupported.value ? decisionsRevision : null;
+    const parsed = parseDecisionsResponse(await apiHomeDecisions(rev), rev);
+    if (generation !== decisionsGeneration) return;
+    decisionsRevision = parsed.revision;
+    batch(() => {
+      homeDecisionsSupported.value = true;
+      homeDecisionsError.value = null;
+      if (!parsed.unchanged) homeDecisions.value = parsed.decisions;
+    });
+  } catch (error) {
+    if (generation !== decisionsGeneration) return;
+    if (error instanceof APIError && (error.status === 404 || error.status === 405)) {
+      decisionsRetryAt = Date.now() + UPCOMING_RETRY_MS;
+      decisionsRevision = null;
+      batch(() => {
+        homeDecisionsSupported.value = false;
+        homeDecisions.value = [];
+        homeDecisionsError.value = null;
+      });
+      return;
+    }
+    homeDecisionsError.value = `Couldn't load decisions: ${(error as Error).message}`;
+  }
+}
+
+export async function refreshLeases(): Promise<void> {
+  if (Date.now() < leasesRetryAt) return;
+  const generation = leasesGeneration;
+  try {
+    const rev = homeLeasesSupported.value ? leasesRevision : null;
+    const parsed = parseLeasesResponse(await apiHomeLeases(rev), rev);
+    if (generation !== leasesGeneration) return;
+    leasesRevision = parsed.revision;
+    batch(() => {
+      homeLeasesSupported.value = true;
+      homeLeasesError.value = null;
+      if (!parsed.unchanged) {
+        homeLeases.value = parsed.leases;
+        homeLeaseDefinitions.value = parsed.definitions;
+        homeLeaseMemory.value = parsed.memory;
+      }
+    });
+  } catch (error) {
+    if (generation !== leasesGeneration) return;
+    if (error instanceof APIError && (error.status === 404 || error.status === 405)) {
+      leasesRetryAt = Date.now() + UPCOMING_RETRY_MS;
+      leasesRevision = null;
+      batch(() => {
+        homeLeasesSupported.value = false;
+        homeLeases.value = [];
+        homeLeaseDefinitions.value = [];
+        homeLeaseMemory.value = null;
+        homeLeasesError.value = null;
+      });
+      return;
+    }
+    homeLeasesError.value = `Couldn't load resource leases: ${(error as Error).message}`;
+  }
+}
+
+async function runGoalLifecycle(id: string, action: "pause" | "resume" | "cancel", reason?: string): Promise<void> {
+  homeGoalChangingID.value = id;
+  try {
+    const parsed = parseGoalsResponse(await mutate(() => apiGoalAction(id, action, reason)), null);
+    goalsGeneration += 1;
+    goalsRevision = parsed.revision;
+    batch(() => {
+      homeGoalsSupported.value = true;
+      homeGoals.value = parsed.goals;
+      homeGoalsError.value = null;
+    });
+    if (action === "cancel") void refreshLeases();
+  } catch (error) {
+    homeGoalsError.value = `Couldn't ${action} goal: ${(error as Error).message}`;
+    throw error;
+  } finally {
+    if (homeGoalChangingID.value === id) homeGoalChangingID.value = null;
+  }
+}
+
+export const pauseGoal = (id: string) => runGoalLifecycle(id, "pause");
+export const resumeGoal = (id: string) => runGoalLifecycle(id, "resume");
+export const cancelGoal = (id: string) => runGoalLifecycle(id, "cancel");
+
+export async function captureGoalTelemetry(id: string, milestoneID?: string): Promise<void> {
+  homeGoalChangingID.value = id;
+  try {
+    const parsed = parseGoalsResponse(await mutate(() => apiCaptureGoalTelemetry(id, milestoneID)), null);
+    goalsGeneration += 1;
+    goalsRevision = parsed.revision;
+    batch(() => {
+      homeGoalsSupported.value = true;
+      homeGoals.value = parsed.goals;
+      homeGoalsError.value = null;
+    });
+  } catch (error) {
+    homeGoalsError.value = `Couldn't check KPIs: ${(error as Error).message}`;
+    throw error;
+  } finally {
+    if (homeGoalChangingID.value === id) homeGoalChangingID.value = null;
+  }
+}
+
+export async function resolveDecision(id: string, optionID: string, source = "Cantrip Windows"): Promise<void> {
+  homeDecisionResolvingID.value = id;
+  try {
+    const parsed = parseDecisionsResponse(await mutate(() => apiResolveDecision(id, optionID, source)), null);
+    decisionsGeneration += 1;
+    decisionsRevision = parsed.revision;
+    batch(() => {
+      homeDecisionsSupported.value = true;
+      homeDecisions.value = parsed.decisions;
+      homeDecisionsError.value = null;
+    });
+    void refreshGoals();
+  } catch (error) {
+    homeDecisionsError.value = `Couldn't apply choice: ${(error as Error).message}`;
+    throw error;
+  } finally {
+    if (homeDecisionResolvingID.value === id) homeDecisionResolvingID.value = null;
+  }
+}
+
+export async function releaseLease(id: string): Promise<void> {
+  homeLeaseReleasingID.value = id;
+  try {
+    const parsed = parseLeasesResponse(await mutate(() => apiReleaseLease(id)), null);
+    leasesGeneration += 1;
+    leasesRevision = parsed.revision;
+    batch(() => {
+      homeLeasesSupported.value = true;
+      homeLeases.value = parsed.leases;
+      homeLeaseDefinitions.value = parsed.definitions;
+      homeLeaseMemory.value = parsed.memory;
+      homeLeasesError.value = null;
+    });
+  } catch (error) {
+    homeLeasesError.value = `Couldn't release lease: ${(error as Error).message}`;
+    throw error;
+  } finally {
+    if (homeLeaseReleasingID.value === id) homeLeaseReleasingID.value = null;
+  }
+}
+
 // MARK: Mutations (one at a time, never retried: a lost reply may still have reached the Mac)
 
 export async function mutate<T>(work: () => Promise<T>): Promise<T> {
@@ -586,6 +805,9 @@ export async function sendMessage(id: string, body: SendMessageRequest): Promise
   if (!body.inputRequestID && !body.location && !trimmed.startsWith("/") && !trimmed.startsWith("!")) {
     const location = await messageLocation();
     if (location) body = { ...body, location };
+  }
+  if (!body.clientMessageID && typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    body = { ...body, clientMessageID: crypto.randomUUID().toUpperCase() };
   }
   return mutate(() => sessionAction(id, "messages", body)).finally(() => schedule());
 }
@@ -841,6 +1063,17 @@ export function reset(): void {
     homeUpcoming.value = null;
     homeUpcomingError.value = null;
     homeBackground.value = null;
+    homeGoals.value = [];
+    homeGoalsSupported.value = false;
+    homeGoalsError.value = null;
+    homeDecisions.value = [];
+    homeDecisionsSupported.value = false;
+    homeDecisionsError.value = null;
+    homeLeases.value = [];
+    homeLeaseDefinitions.value = [];
+    homeLeaseMemory.value = null;
+    homeLeasesSupported.value = false;
+    homeLeasesError.value = null;
     listed.value = false;
   });
   expanded.clear();
@@ -849,7 +1082,16 @@ export function reset(): void {
   artifactsRevision = null;
   viewsRevision = null;
   upcomingRevision = null;
+  goalsRevision = null;
+  decisionsRevision = null;
+  leasesRevision = null;
   upcomingRetryAt = 0;
+  goalsRetryAt = 0;
+  decisionsRetryAt = 0;
+  leasesRetryAt = 0;
   upcomingGeneration += 1;
+  goalsGeneration += 1;
+  decisionsGeneration += 1;
+  leasesGeneration += 1;
   reportedSettings = "";
 }

@@ -9,6 +9,7 @@ import type {
 } from "../../api/types";
 import { Icon } from "../icons";
 import { confirmDialog, FormSection, Spinner } from "../kit";
+import { encodeQR, qrSvgPath } from "./qr";
 import {
   actionRequest, changeRequest, choiceToken, coerceValue, fieldDOMID, fieldsByKey, isUnchanged, keepRequest, needsReload,
   numberText, pendingSecondsLeft, pendingText, portText, revertRequest, sameValue, secretStatus, settingsFailure, settingsValues,
@@ -343,14 +344,15 @@ export function MacSettingsBanner(props: { model: MacSettingsModel; showLoadErro
   const answering = pending ? model.busy.has(`pending:${pending.id}`) : false;
   const loadError = props.showLoadError && model.phase === "error";
   if (!pending && !model.notice && !loadError) return null;
+  const hostName = model.manifest?.local ? "This PC" : model.manifest?.mac || "the Mac";
   return (
     <div class="mac-banners">
       {pending ? (
         <div class="mac-pending" role="group" aria-label={`Keep ${pending.summary}?`}>
           <Icon name="clock" class="orange" />
           <span class="grow" aria-hidden="true">{pendingText(pending, seconds ?? 0)}</span>
-          <span class="sr-only" role="status">{`Keep ${pending.summary}? The Mac undoes it in ${pending.secondsLeft} seconds unless you keep it.`}</span>
-          {answering ? <Spinner size="small" label="Waiting for the Mac" /> : null}
+          <span class="sr-only" role="status">{`Keep ${pending.summary}? ${hostName} undoes it in ${pending.secondsLeft} seconds unless you keep it.`}</span>
+          {answering ? <Spinner size="small" label={`Waiting for ${hostName}`} /> : null}
           <button type="button" class="btn primary small" disabled={answering} onClick={() => model.answer("keep")}>Keep</button>
           <button type="button" class="btn small" disabled={answering} onClick={() => model.answer("revert")}>Undo</button>
         </div>
@@ -365,7 +367,7 @@ export function MacSettingsBanner(props: { model: MacSettingsModel; showLoadErro
       {loadError ? (
         <div class="mac-notice alert-text" role="alert">
           <Icon name="exclamationmark.triangle" size={14} />
-          <span class="grow">Couldn't load the Mac's settings{model.loadError ? `: ${model.loadError}` : "."}</span>
+          <span class="grow">Couldn't load {hostName}'s settings{model.loadError ? `: ${model.loadError}` : "."}</span>
           <button type="button" class="btn small" onClick={() => model.reload()}>Try Again</button>
         </div>
       ) : null}
@@ -699,6 +701,14 @@ export function ActionResult(props: { result: SettingsActionResult; onOpen: (url
     }
   };
   const web = result.link !== undefined && /^https?:\/\//i.test(result.link);
+  let qrSvg: { viewBoxSize: number; path: string } | null = null;
+  if (result.qr && result.link) {
+    try {
+      qrSvg = qrSvgPath(encodeQR(result.link));
+    } catch {
+      qrSvg = null;
+    }
+  }
   return (
     <div class="mac-result" role="status">
       <div class="row">
@@ -708,6 +718,22 @@ export function ActionResult(props: { result: SettingsActionResult; onOpen: (url
         </span>
         <button type="button" class="icon-btn" aria-label="Dismiss" title="Dismiss" onClick={props.onDone}><Icon name="xmark" size={14} /></button>
       </div>
+      {qrSvg ? (
+        <div class="mac-qr-wrap">
+          <div class="mac-qr-frame">
+            <svg
+              class="mac-qr"
+              viewBox={`0 0 ${qrSvg.viewBoxSize} ${qrSvg.viewBoxSize}`}
+              role="img"
+              aria-label="Pairing QR code"
+            >
+              <rect width={qrSvg.viewBoxSize} height={qrSvg.viewBoxSize} fill="#ffffff" />
+              <path d={qrSvg.path} fill="#000000" />
+            </svg>
+          </div>
+          <span class="caption muted">Scan with Cantrip Agent on iPhone or another Cantrip client</span>
+        </div>
+      ) : null}
       {result.copy ? (
         <div class="row">
           <code class="mono selectable grow mac-copy">{result.copy}</code>

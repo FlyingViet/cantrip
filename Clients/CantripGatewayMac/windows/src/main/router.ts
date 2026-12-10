@@ -3,20 +3,24 @@ import { HostRequest, HostResponse, TransportError } from "./transport";
 
 export type Route =
   | { kind: "direct"; address: string; host: string; port: number }
-  | { kind: "https"; origin: string };
+  | { kind: "https"; origin: string }
+  | { kind: "fallback"; origin: string };
 
-/** The encrypted direct (TLS-PSK) route first: it works without Tailscale on the home network. */
+/** Ordered failover: encrypted direct (LAN TLS-PSK) -> Primary HTTPS (Tailscale) -> Fallback HTTPS. */
 export function routesFor(server: ServerConfig): Route[] {
   const routes: Route[] = [];
   if (server.directAddress && !server.tailscaleOnly) {
     routes.push({ kind: "direct", address: server.directAddress, ...splitDirectAddress(server.directAddress) });
   }
   if (server.url) routes.push({ kind: "https", origin: server.url });
+  if (server.fallbackURL) routes.push({ kind: "fallback", origin: server.fallbackURL });
   return routes;
 }
 
 export function describeRoute(route: Route): string {
-  return route.kind === "direct" ? `Direct, encrypted (${route.address})` : `HTTPS (${new URL(route.origin).host})`;
+  if (route.kind === "direct") return `Direct, encrypted (${route.address})`;
+  if (route.kind === "fallback") return `Fallback HTTPS (${new URL(route.origin).host})`;
+  return `HTTPS (${new URL(route.origin).host})`;
 }
 
 export type Send = (route: Route, request: HostRequest) => Promise<HostResponse>;

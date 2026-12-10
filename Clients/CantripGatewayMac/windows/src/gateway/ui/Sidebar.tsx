@@ -11,7 +11,7 @@ import * as nav from "../state/nav";
 import * as remote from "../state/remote";
 import { collapsedSections, LOOSE_ID, sectionDropPosition, tabGroups, toggleCollapsed, visibleTabs, type TabGroup } from "../state/sections";
 import { Icon, StatusIcon } from "./icons";
-import { confirmDialog, openMenu, Spinner, toast, type MenuEntry } from "./kit";
+import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "./kit";
 import { currentActivity, displayName, resolveMood } from "./pip/mascot";
 import { Pip } from "./pip/Pip";
 import { mascotName, mascotOutfit } from "./pip/prefs";
@@ -71,7 +71,7 @@ function SidebarHeader(): JSX.Element {
 function sectionBadge(id: nav.Section): number {
   const home = remote.isHomeSelected.value ? remote.selectedSession.value : remote.homeSummary.value;
   if (id === "chat") return home?.isCantripHome ? home.pendingInputCount ?? 0 : 0;
-  if (id === "tasks") return runningTasks(remote.homeTasks.value?.tasks);
+  if (id === "tasks") return runningTasks(remote.homeTasks.value?.tasks) + remote.pendingDecisionsCount.value;
   return 0;
 }
 
@@ -347,18 +347,61 @@ function TabRow(props: {
 function SidebarFooter(): JSX.Element {
   const connection = remote.connection.value;
   const host = remote.hostStatus.value;
+  const servers = remote.hostServers.value;
+  const isLocal = remote.isLocalHost.value;
+  const isFallback = remote.isFallbackRoute.value;
   const connected = connection.state === "connected";
   const where = remote.endpointHost.value;
   const text = connected ? where : connection.state === "connecting" ? "Connecting…" : "Reconnecting…";
+  const hostLabel = host.server || (isLocal ? "This PC" : "your Mac");
+  const hasMenu = servers.length > 0 && typeof bridge.switchServer === "function";
+
+  const hostMenuEntries = (): MenuEntry[] => [
+    { kind: "header", label: "Switch Cantrip Host" },
+    ...servers.map<MenuEntry>((srv) => ({
+      label: srv.name,
+      icon: srv.isLocal ? "desktopcomputer" : "server",
+      checked: srv.selected,
+      onSelect: () => {
+        if (srv.selected) return;
+        void bridge.switchServer?.(srv.id).then((res) => {
+          if (res?.error) toast(`Couldn't switch host: ${res.error}`);
+        });
+      },
+    })),
+    { kind: "separator" },
+    { label: "Connection & Host Settings…", icon: "gearshape", onSelect: () => bridge.openSettings() },
+  ];
+
+  const triggerLabel = `Cantrip host: ${connected ? "Connected" : "Not connected"}, ${where}${isFallback ? ", Fallback HTTPS" : ""}`;
+  const triggerTitle = connected ? `Connected to ${hostLabel} · ${host.route}` : connection.message || `Can't reach ${hostLabel}`;
+  const triggerBody = (
+    <>
+      <span class={`dot ${connected ? "green" : "gray"}`} />
+      <span class="truncate grow" style={{ textAlign: "left" }}>{text}</span>
+      {connected && isFallback ? <span class="route-badge fallback" title="Connected via Fallback HTTPS">Fallback</span> : null}
+      {hasMenu ? <Icon name="arrow.up.arrow.down" size={12} class="muted" /> : null}
+    </>
+  );
+
   return (
     <div class="sidebar-footer">
-      <button type="button" class="connection btn plain" style={{ justifyContent: "flex-start" }}
-        title={connected ? `Connected to ${host.server || "your Mac"} · ${host.route}` : connection.message || "Can't reach the Mac"}
-        aria-label={`Cantrip server: ${connected ? "Connected" : "Not connected"}, ${where}`}
-        onClick={() => bridge.openSettings()}>
-        <span class={`dot ${connected ? "green" : "gray"}`} />
-        <span class="truncate">{text}</span>
-      </button>
+      {hasMenu ? (
+        <MenuButton
+          class="connection btn plain"
+          label={triggerLabel}
+          title={triggerTitle}
+          align="start"
+          entries={hostMenuEntries}
+        >
+          {triggerBody}
+        </MenuButton>
+      ) : (
+        <button type="button" class="connection btn plain" style={{ justifyContent: "flex-start" }}
+          title={triggerTitle} aria-label={triggerLabel} onClick={() => bridge.openSettings()}>
+          {triggerBody}
+        </button>
+      )}
       {!connected && connection.state === "reconnecting" ? (
         <button type="button" class="btn link" style={{ justifyContent: "flex-start", fontSize: "12px" }} onClick={() => bridge.openSettings()}>
           <Icon name="antenna.radiowaves.left.and.right" size={14} /> Connection Settings…

@@ -25,7 +25,7 @@ export interface HostResponse {
   body: Buffer;
 }
 
-export type FailureKind = "connect" | "handshake" | "timeout" | "protocol";
+export type FailureKind = "connect" | "handshake" | "timeout" | "protocol" | "access";
 
 export class TransportError extends Error {
   constructor(
@@ -195,28 +195,120 @@ export const NOT_SENT = /ERR_(NAME_NOT_RESOLVED|CONNECTION_REFUSED|ADDRESS_UNREA
  */
 export type FetchLike = (url: string, init: RequestInit) => Promise<Response>;
 
+/**
+ * Detects Cloudflare Access login redirects (302), 403 denials, and HTML sign-in pages so clients
+ * surface actionable Access Service Token errors instead of cryptic JSON parse failures, while
+ * preserving genuine Cantrip JSON 403s and HTML artifact downloads.
+ */
+export function detectCloudflareAccessError(
+  status: number,
+  headers: Record<string, string>,
+  body: Buffer,
+  isFallbackOrAccessScoped: boolean,
+  isArtifactDownload = false,
+  allowHTML = false,
+): string | null {
+  const contentType = (headers["content-type"] ?? "").toLowerCase();
+  const location = (headers.location ?? "").toLowerCase();
+  const hasCloudflareHeader = Boolean(headers["cf-ray"] || headers["cf-access-domain"]);
+  const snippet = body.subarray(0, 2048).toString("utf8").toLowerCase();
+  const looksLikeAccessLogin =
+    location.includes("cloudflareaccess.com")
+    || location.includes("/cdn-cgi/access/")
+    || snippet.includes("cloudflareaccess.com")
+    || snippet.includes("/cdn-cgi/access/")
+    || snippet.includes("cloudflare access");
+
+  if (status === 301 || status === 302 || status === 303 || status === 307 || status === 308) {
+    if (looksLikeAccessLogin || isFallbackOrAccessScoped) {
+      return "Cloudflare Access redirected this request to a sign-in page. Check or renew your Access Service Token in Settings › Connection.";
+    }
+    return null;
+  }
+
+  if (status === 403) {
+    let isCantripJSON = false;
+    if (contentType.includes("application/json")) {
+      try {
+        const parsed = JSON.parse(body.toString("utf8")) as { error?: unknown };
+        if (typeof parsed?.error === "string") isCantripJSON = true;
+      } catch { /* not JSON */ }
+    }
+    if (!isCantripJSON && (hasCloudflareHeader || looksLikeAccessLogin || contentType.includes("text/html") || isFallbackOrAccessScoped)) {
+      return "Cloudflare Access rejected this request (HTTP 403). Check your Access Service Token (Client ID and Secret) in Settings › Connection.";
+    }
+    return null;
+  }
+
+  if (status >= 200 && status < 300 && contentType.includes("text/html")) {
+    const disposition = (headers["content-disposition"] ?? "").toLowerCase();
+    if (isArtifactDownload && disposition.includes("attachment")) return null;
+    if (looksLikeAccessLogin) {
+      return "Cloudflare Access returned a sign-in page instead of Cantrip data. Check your Access Service Token in Settings › Connection.";
+    }
+    if (!isArtifactDownload && !allowHTML && isFallbackOrAccessScoped) {
+      return "Cloudflare Access returned a sign-in page instead of Cantrip data. Check your Access Service Token in Settings › Connection.";
+    }
+  }
+
+  return null;
+}
+
+export interface HTTPSOptions {
+  headersTimeoutMs?: number;
+  /** Additional headers strictly scoped by caller (e.g. Cloudflare Access headers on the fallback origin only). */
+  extraHeaders?: Record<string, string>;
+  /** True when hitting a fallback URL or attaching Access Service Token headers. */
+  isFallbackOrAccessScoped?: boolean;
+  /** True for artifact downloads where genuine HTML attachments with Content-Disposition: attachment are valid. */
+  isArtifactDownload?: boolean;
+  /** True for endpoints that legitimately serve 2xx HTML (e.g. /mcp-app/* views); only explicit Access login pages fail. */
+  allowHTML?: boolean;
+}
+
+const REDIRECT_CANCELLED = /redirect was cancelled|attempted to redirect/i;
+
 export async function sendOverHTTPS(
   origin: string,
   request: HostRequest,
   fetchImpl: FetchLike,
-  headersTimeoutMs = 20000,
+  timeoutOrOptions: number | HTTPSOptions = 20000,
 ): Promise<HostResponse> {
+  const opts: HTTPSOptions = typeof timeoutOrOptions === "number" ? { headersTimeoutMs: timeoutOrOptions } : timeoutOrOptions;
+  const headersTimeoutMs = opts.headersTimeoutMs ?? 20000;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), headersTimeoutMs);
   const idempotent = request.method === "GET" || request.method === "HEAD";
+  const targetURL = new URL(request.path.replace(/^\//, ""), origin).toString();
+  const mergedHeaders: Record<string, string> = opts.extraHeaders
+    ? { ...request.headers, ...opts.extraHeaders }
+    : request.headers;
+  const scoped = Boolean(opts.isFallbackOrAccessScoped || (opts.extraHeaders && Object.keys(opts.extraHeaders).length > 0));
   let response: Response;
   try {
-    response = await fetchImpl(new URL(request.path.replace(/^\//, ""), origin).toString(), {
+    response = await fetchImpl(targetURL, {
       method: request.method,
-      headers: request.headers,
+      headers: mergedHeaders,
       body: request.body && request.body.length ? new Uint8Array(request.body) : undefined,
       signal: controller.signal,
       redirect: "manual",
+      credentials: "omit",
     });
   } catch (error) {
     const text = `${(error as Error).message} ${String((error as { cause?: { code?: string } }).cause?.code ?? "")}`;
     if (controller.signal.aborted) {
       throw new TransportError(`${new URL(origin).host} didn't answer in time.`, !idempotent, "timeout");
+    }
+    // Electron 41 net.fetch with redirect:"manual" rejects with "Redirect was cancelled" instead of returning 302.
+    if (REDIRECT_CANCELLED.test(text)) {
+      if (scoped) {
+        throw new TransportError(
+          "Cloudflare Access redirected this request to a sign-in page. Check or renew your Access Service Token in Settings › Connection.",
+          false,
+          "access",
+        );
+      }
+      throw new TransportError(`${new URL(origin).host} redirected this request unexpectedly.`, false, "protocol");
     }
     throw new TransportError(`Couldn't reach ${new URL(origin).host} (${(error as Error).message}).`, !NOT_SENT.test(text), "connect");
   } finally {
@@ -226,5 +318,17 @@ export async function sendOverHTTPS(
   response.headers.forEach((value, name) => {
     if (!DROPPED_RESPONSE_HEADERS.has(name)) headers[name] = value;
   });
-  return { status: response.status, headers, body: Buffer.from(await response.arrayBuffer()) };
+  const body = Buffer.from(await response.arrayBuffer());
+  const accessProblem = detectCloudflareAccessError(
+    response.status,
+    headers,
+    body,
+    scoped,
+    Boolean(opts.isArtifactDownload),
+    Boolean(opts.allowHTML),
+  );
+  if (accessProblem) {
+    throw new TransportError(accessProblem, false, "access");
+  }
+  return { status: response.status, headers, body };
 }

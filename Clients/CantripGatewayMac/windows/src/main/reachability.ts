@@ -71,7 +71,7 @@ export interface ProbeTarget {
 /** Probes every target server in parallel and reports each server as soon as its probe settles. */
 export async function probeAllServers(
   targets: ProbeTarget[],
-  send: (route: Route, request: HostRequest, token: string) => Promise<HostResponse>,
+  send: (route: Route, request: HostRequest, token: string, targetID: string) => Promise<HostResponse>,
   onResult?: (id: string, result: ServerReachability) => void,
 ): Promise<Record<string, ServerReachability>> {
   const results: Record<string, ServerReachability> = {};
@@ -79,7 +79,7 @@ export async function probeAllServers(
     const result = await probeServerRoutes(
       target.routes,
       target.token,
-      (route, request) => send(route, request, target.token),
+      (route, request) => send(route, request, target.token, target.id),
     );
     results[target.id] = result;
     onResult?.(target.id, result);

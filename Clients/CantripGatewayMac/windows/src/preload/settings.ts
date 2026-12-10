@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld("gatewaySettings", {
   test: (form: unknown) => ipcRenderer.invoke("gateway:test", form),
   probeServers: () => ipcRenderer.invoke("gateway:probe-servers"),
   add: (form: unknown) => ipcRenderer.invoke("gateway:add", form),
+  updateFallback: (input: unknown) => ipcRenderer.invoke("gateway:update-fallback", input),
   select: (id: string) => ipcRenderer.invoke("gateway:select", id),
   remove: (id: string) => ipcRenderer.invoke("gateway:remove", id),
   openLog: () => ipcRenderer.invoke("gateway:open-log"),

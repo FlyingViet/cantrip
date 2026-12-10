@@ -97,12 +97,18 @@ function Notices(): JSX.Element | null {
   const session = remote.selectedSession.value;
   const idle = session && !session.isStreaming && session.status?.trim() ? session.status.trim() : null;
   const delivery = session?.deliveryStatus;
+  const fallbackRoute = remote.isConnected.value && remote.isFallbackRoute.value;
   const error = remote.errorMessage.value;
   const detailError = remote.detailError.value;
-  if (!idle && !delivery && !error && !detailError) return null;
+  if (!idle && !delivery && !fallbackRoute && !error && !detailError) return null;
   return (
     <div class="notice-bar" role="status">
       <div>
+        {fallbackRoute ? (
+          <div class="caption muted row" style={{ gap: "5px" }}>
+            <Icon name="link" size={12} class="orange" />Using Fallback HTTPS ({remote.endpointHost.value})
+          </div>
+        ) : null}
         {idle ? <div class="caption muted truncate">{idle}</div> : null}
         {delivery ? <div class="caption muted">{delivery}</div> : null}
         {error ? <div class="alert-text selectable"><Icon name="exclamationmark.triangle" size={14} />{error}</div> : null}
