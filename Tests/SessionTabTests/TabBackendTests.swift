@@ -161,6 +161,85 @@ extension SessionTabTests {
         precondition(both.0 == 200 && chat.effectiveBackendKind == .claudeCode && chat.modelSelection.model == "claude-example-1", "\(both)")
         let tab = (try await request(path: "")).1["session"] as? [String: Any]
         precondition(tab?["backend"] as? String == "Claude Code" && tab?["hasOwnBackend"] as? Bool == true, "the tab says where it runs")
-        print("Tab backend: per-tab backend saved with the tab, runs, previews, backups, API and Cantrip Home passed")
+        try await testContinueAfterBackendSwitch()
+        print("Tab backend: per-tab backend saved with the tab, runs, previews, backups, API, Continue-after-switch and Cantrip Home passed")
+    }
+
+    /// Switching either a tab's backend or the Mac's default backend while a failed run waits for
+    /// Continue redirects Continue onto the newly chosen backend (and survives a restart).
+    @MainActor
+    static func testContinueAfterBackendSwitch() async throws {
+        let settings = AppSettings.shared
+        let savedBackend = settings.backend
+        let savedFallbacks = settings.limitFallbackBackends
+        defer {
+            settings.backend = savedBackend
+            settings.limitFallbackBackends = savedFallbacks
+        }
+        settings.limitFallbackBackends = []
+        settings.backend = .copilot
+
+        // 1. Per-tab switch: fail on Copilot, switch tab to Claude Code, Continue runs on Claude Code.
+        let copilot = TabBackendFixture(), claude = TabBackendFixture(), agy = TabBackendFixture()
+        let chat = ChatSession(copilotBackend: copilot, backendOverrides: [.claudeCode: claude, .antigravity: agy])
+        defer { chat.cancel() }
+        chat.submitRemote("Finish the patch", mode: .queue)
+        try await waitForJournalTest { copilot.requests.count == 1 }
+        copilot.sink?(.failure("Temporary backend outage."))
+        try await waitForJournalTest { !chat.isStreaming && chat.canResume }
+        guard let failed = chat.messages.last(where: { $0.role == .error }) else { preconditionFailure() }
+        try chat.updateModelSettings(nil, revision: chat.modelSettingsRevision, backend: .backend(.claudeCode), keepsSelection: true)
+        precondition(chat.continueFailedRun(from: failed.id, includesAmbientContext: false) == nil)
+        try await waitForJournalTest { claude.requests.count == 1 }
+        precondition(copilot.requests.count == 1 && claude.requests[0].prompt.contains("Finish the patch"),
+                     "Continue after per-tab backend switch runs on Claude Code: claude=\(claude.requests.count)")
+        claude.sink?(.done)
+        try await waitForJournalTest { !chat.isStreaming }
+
+        // 2. Restart persistence: fail on Claude Code, switch tab back to Mac (Copilot), flush &
+        // reload the session, then tap Continue -> resumes on Copilot.
+        chat.submitRemote("Second task across restart", mode: .queue)
+        try await waitForJournalTest { claude.requests.count == 2 }
+        claude.sink?(.failure("Another error."))
+        try await waitForJournalTest { !chat.isStreaming && chat.canResume }
+        try chat.updateModelSettings(nil, revision: chat.modelSettingsRevision, backend: .mac, keepsSelection: true)
+        try await chat.flushJournal()
+
+        let copilotAfterRestart = TabBackendFixture(), claudeAfterRestart = TabBackendFixture()
+        let reloaded = ChatSession(id: chat.id, copilotBackend: copilotAfterRestart,
+                                   backendOverrides: [.claudeCode: claudeAfterRestart])
+        defer { reloaded.cancel() }
+        reloaded.continueAfterLaunch()
+        try await Task.sleep(nanoseconds: 150_000_000)
+        precondition(copilotAfterRestart.requests.isEmpty && claudeAfterRestart.requests.isEmpty && reloaded.canResume,
+                     "A paused failed run stays paused after relaunch even after backend_switched")
+        guard let reloadedErr = reloaded.continuableMessageIDs.first else { preconditionFailure() }
+        precondition(reloaded.continueFailedRun(from: reloadedErr, includesAmbientContext: false) == nil)
+        try await waitForJournalTest { copilotAfterRestart.requests.count == 1 }
+        precondition(claudeAfterRestart.requests.isEmpty
+                     && copilotAfterRestart.requests[0].prompt.contains("Second task across restart"),
+                     "Switched backend survives restart and Continue runs on Copilot")
+        copilotAfterRestart.sink?(.done)
+        try await waitForJournalTest { !reloaded.isStreaming }
+
+        // 3. Mac default backend switch (e.g. Cantrip Home / tab following Mac's backend): fail on
+        // Antigravity, change settings.backend to Copilot, Continue runs on Copilot.
+        settings.backend = .antigravity
+        let homeCopilot = TabBackendFixture(), homeAgy = TabBackendFixture()
+        let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: homeCopilot,
+                               backendOverrides: [.antigravity: homeAgy])
+        defer { home.cancel() }
+        home.submitRemote("Check build progress", mode: .queue)
+        try await waitForJournalTest { homeAgy.requests.count == 1 }
+        homeAgy.sink?(.failure("Antigravity error."))
+        try await waitForJournalTest { !home.isStreaming && home.canResume }
+        guard let homeFailed = home.messages.last(where: { $0.role == .error }) else { preconditionFailure() }
+        settings.backend = .copilot
+        precondition(home.continueFailedRun(from: homeFailed.id, includesAmbientContext: false) == nil)
+        try await waitForJournalTest { homeCopilot.requests.count == 1 }
+        precondition(homeAgy.requests.count == 1 && homeCopilot.requests[0].prompt.contains("Check build progress"),
+                     "Continue after switching Mac default backend runs on Copilot")
+        homeCopilot.sink?(.done)
+        try await waitForJournalTest { !home.isStreaming }
     }
 }

@@ -16,6 +16,7 @@ final class RunJournal {
         case messageRouted = "message_routed"
         case steeringDelivery = "steering_delivery"
         case attempt
+        case backendSwitched = "backend_switched"
         case usage
         case interruption
         case approval
@@ -169,7 +170,7 @@ final class RunJournal {
         let prompt: String
         let mode: Mode
         let backends: [String]
-        let backend: String?
+        var backend: String?
         let workdir: String
         let includesAmbientContext: Bool
         let startedAt: Date
@@ -836,8 +837,11 @@ final class RunJournal {
                     recovered.attemptNumber,
                     event.attemptNumber ?? recovered.attemptNumber
                 )
+                if let backend = event.backend, !backend.isEmpty { recovered.backend = backend }
                 if event.reason == Self.launchResumeReason { recovered.launchResumes += 1 }
                 recovered.stoppedOnFailure = false
+            case .backendSwitched:
+                if let backend = event.backend, !backend.isEmpty { recovered.backend = backend }
             case .interruption:
                 recovered.lastInterruptionReason = event.reason
                 if event.reason != Self.exitInterruptionReason { recovered.stoppedOnFailure = true }

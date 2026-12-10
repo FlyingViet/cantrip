@@ -356,6 +356,7 @@ final class ChatSession: ObservableObject {
     let deviceLogin = RemoteDeviceLogin()
     let shell = PersistentShell()
     var shellObservation: AnyCancellable?
+    var backendSettingObservation: AnyCancellable?
 
     var currentActivity: ToolActivity? {
         for message in messages.reversed() {
@@ -430,6 +431,24 @@ final class ChatSession: ObservableObject {
         }
         shellObservation = shell.objectWillChange
             .sink { [weak self] _ in self?.objectWillChange.send() }
+        backendSettingObservation = settings.$backend
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] newBackend in
+                let apply: @MainActor () -> Void = {
+                    guard let self, !self.isLocalPrivate, !self.isStreaming,
+                          self.specialistAgent?.privacyMode != "localOnly",
+                          self.tabMetadata.backend == nil,
+                          self.currentRunBackend != nil,
+                          self.currentRunBackend != newBackend else { return }
+                    self.recordPausedRunBackendSwitch(newBackend)
+                }
+                if Thread.isMainThread {
+                    MainActor.assumeIsolated(apply)
+                } else {
+                    Task { @MainActor in apply() }
+                }
+            }
         loadTranscript()
         tabMetadata = SessionTabMetadata.load(id: id)
         applyModelSelection()

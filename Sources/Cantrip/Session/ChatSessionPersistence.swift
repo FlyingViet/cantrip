@@ -524,7 +524,23 @@ extension ChatSession {
             kind: .attempt
         )
         event.attemptNumber = currentAttempt
+        event.backend = currentRunBackend?.rawValue
         event.reason = reason
+        appendRunEvent(event, durable: true)
+    }
+
+    /// Updates a paused/interrupted run's target backend after an explicit backend switch so
+    /// tapping Continue (even after a Cantrip restart) resumes on the newly selected backend.
+    func recordPausedRunBackendSwitch(_ backend: BackendKind) {
+        currentRunBackend = backend
+        currentRunFallback = nil
+        guard let runID = currentRunID else { return }
+        var event = RunJournal.Event(
+            sessionID: id,
+            runID: runID,
+            kind: .backendSwitched
+        )
+        event.backend = backend.rawValue
         appendRunEvent(event, durable: true)
     }
 

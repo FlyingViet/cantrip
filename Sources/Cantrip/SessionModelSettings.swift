@@ -233,6 +233,10 @@ extension ChatSession {
             Log.write("tab \(id.uuidString.prefix(8)): backend \(updated.backend?.rawValue ?? "Mac's (\(settings.backend.rawValue))")")
         }
         try saveTabMetadata(updated)
+        // An explicit switch outranks the interrupted run's backend: Continue runs on the new one.
+        if change != .unchanged, currentRunBackend != nil {
+            recordPausedRunBackendSwitch(runsOn)
+        }
         applyModelSelection()
     }
 }
