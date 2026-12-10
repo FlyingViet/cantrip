@@ -180,52 +180,76 @@ extension CantripRemoteAPI {
         _ text: String, mode: CantripDeliveryMode, sessionID: String,
         images: [ChatImageAttachment], videoID: String? = nil, fileIDs: [String] = [],
         inputRequestID: UUID? = nil, location: CantripClientLocation? = nil,
-        macContext: CantripMacContext? = nil, replyTo: CantripMessageBody.ReplyTo? = nil
+        macContext: CantripMacContext? = nil, replyTo: CantripMessageBody.ReplyTo? = nil,
+        clientMessageID: UUID? = nil
     ) async throws -> Data {
         guard images.count <= ImageAttachmentProcessor.maximumCount else {
             throw ImageAttachmentError.tooMany
         }
         // Confirm reachability and capabilities on the route that will receive the write.
         let host = try await session(id: sessionID)
-        if let inputRequestID {
-            guard mode == .auto, host.supportsChatInputReplies == true else {
-                throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to send chat replies with attachments.")
+        return try encodeMessageBody(
+            text, mode: mode, host: host, images: images, videoID: videoID, fileIDs: fileIDs,
+            inputRequestID: inputRequestID, location: location, macContext: macContext,
+            replyTo: replyTo, clientMessageID: clientMessageID
+        )
+    }
+
+    /// Validates capabilities against a known session snapshot and encodes the `POST /messages` body.
+    /// Outbox idempotent sends use this directly when cached capabilities are known, avoiding an extra
+    /// full-history `GET` round trip over weak cellular links.
+    func encodeMessageBody(
+        _ text: String, mode: CantripDeliveryMode, host: CantripRemoteSession?,
+        images: [ChatImageAttachment] = [], videoID: String? = nil, fileIDs: [String] = [],
+        inputRequestID: UUID? = nil, location: CantripClientLocation? = nil,
+        macContext: CantripMacContext? = nil, replyTo: CantripMessageBody.ReplyTo? = nil,
+        clientMessageID: UUID? = nil
+    ) throws -> Data {
+        guard images.count <= ImageAttachmentProcessor.maximumCount else {
+            throw ImageAttachmentError.tooMany
+        }
+        if let host {
+            if let inputRequestID {
+                guard mode == .auto, host.supportsChatInputReplies == true else {
+                    throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to send chat replies with attachments.")
+                }
+                guard host.pendingInputs?.contains(where: {
+                    $0.id == inputRequestID && $0.kind == "question" && $0.expiresAt > Date().timeIntervalSince1970
+                }) == true else {
+                    throw CantripRemoteError.http(409, "This question was already answered, cancelled or expired. Your reply was not queued.")
+                }
             }
-            guard host.pendingInputs?.contains(where: {
-                $0.id == inputRequestID && $0.kind == "question" && $0.expiresAt > Date().timeIntervalSince1970
-            }) == true else {
-                throw CantripRemoteError.http(409, "This question was already answered, cancelled or expired. Your reply was not queued.")
+            if replyTo != nil, host.supportsMessageReplies != true {
+                throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to reply to specific responses.")
             }
-        }
-        if replyTo != nil, host.supportsMessageReplies != true {
-            throw ServerConfigurationError(message: "Update and reopen Cantrip on the Mac to reply to specific responses.")
-        }
-        guard images.isEmpty || host.supportsImageAttachments == true else {
-            throw CantripRemoteError.imagesUnsupported
-        }
-        guard videoID == nil || host.supportsVideoAttachments == true else {
-            throw CantripRemoteError.videosUnsupported
-        }
-        guard fileIDs.isEmpty || host.supportsFileAttachments == true else {
-            throw FileAttachmentError.unsupportedHost
+            guard images.isEmpty || host.supportsImageAttachments == true else {
+                throw CantripRemoteError.imagesUnsupported
+            }
+            guard videoID == nil || host.supportsVideoAttachments == true else {
+                throw CantripRemoteError.videosUnsupported
+            }
+            guard fileIDs.isEmpty || host.supportsFileAttachments == true else {
+                throw FileAttachmentError.unsupportedHost
+            }
+            guard videoID == nil || images.isEmpty || host.supportsMixedAttachments == true else {
+                throw VideoAttachmentError.mixedAttachments
+            }
+            guard mode != .auto || host.supportsAutoDelivery == true else {
+                throw CantripRemoteError.autoDeliveryUnsupported
+            }
         }
         guard fileIDs.count <= FileAttachmentProcessor.maximumCount else { throw FileAttachmentError.tooMany }
-        guard videoID == nil || images.isEmpty || host.supportsMixedAttachments == true else {
-            throw VideoAttachmentError.mixedAttachments
-        }
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard (videoID == nil && fileIDs.isEmpty) || (!trimmed.hasPrefix("/") && !trimmed.hasPrefix("!")) else {
             throw VideoAttachmentError.command
         }
-        guard mode != .auto || host.supportsAutoDelivery == true else {
-            throw CantripRemoteError.autoDeliveryUnsupported
-        }
         let (wireText, context) = Self.macContextRoute(text, context: macContext, isOwnMac: isOwnMac,
-                                                       supported: host.supportsMacContext == true)
+                                                       supported: host?.supportsMacContext == true)
         return try JSONEncoder().encode(CantripMessageBody(text: wireText, mode: mode, images: images,
                                                          videoID: videoID, fileIDs: fileIDs,
                                                          inputRequestID: inputRequestID, location: location,
-                                                         macContext: context, replyTo: replyTo))
+                                                         macContext: context, replyTo: replyTo,
+                                                         clientMessageID: clientMessageID))
     }
 
     /// This client is Cantrip's own app on the Mac it talks to (loopback with the local key).
@@ -300,13 +324,61 @@ extension CantripRemoteAPI {
         guard response.ready else { throw CantripRemoteError.invalidResponse }
     }
 
-    func sendMessage(_ body: Data, sessionID: String) async throws -> CantripRemoteSession {
+    func sendMessage(_ body: Data, sessionID: String, clientMessageID: UUID? = nil) async throws -> CantripRemoteSession {
+        var extraHeaders: [String: String] = [:]
+        if let clientMessageID {
+            extraHeaders["Idempotency-Key"] = clientMessageID.uuidString
+        }
         let response: CantripSessionResponse = try await request(
             path: "/api/v1/sessions/\(sessionID)/messages",
             method: "POST",
-            body: body, includeRecentExchanges: true
+            body: body,
+            includeRecentExchanges: true,
+            extraHeaders: extraHeaders
         )
         return response.session
+    }
+
+    /// Sends a message requesting the lightweight compact ACK (`?ack=compact`, `X-Cantrip-Ack: compact`)
+    /// so sends over weak cellular links do not transfer full tab history in the write reply.
+    /// Falls back cleanly to decoding a full `CantripSessionResponse` if an older Mac ignores `?ack=compact`.
+    func sendMessageCompact(
+        _ body: Data,
+        sessionID: String,
+        clientMessageID: UUID? = nil
+    ) async throws -> CantripMessageAckResponse {
+        var extraHeaders = ["X-Cantrip-Ack": "compact"]
+        if let clientMessageID {
+            extraHeaders["Idempotency-Key"] = clientMessageID.uuidString
+        }
+        let (data, _) = try await requestData(
+            path: "/api/v1/sessions/\(sessionID)/messages?ack=compact",
+            method: "POST",
+            body: body,
+            includeRecentExchanges: false,
+            revalidating: nil,
+            extraHeaders: extraHeaders
+        )
+        if let ack = try? JSONDecoder().decode(CantripMessageAckResponse.self, from: data), ack.ok {
+            return ack
+        }
+        if let full = try? JSONDecoder().decode(CantripSessionResponse.self, from: data) {
+            let latestUserID = full.session.messages?.last(where: { $0.role == "user" })?.id
+            return CantripMessageAckResponse(
+                ok: true,
+                accepted: true,
+                deduplicated: false,
+                sessionID: full.session.id,
+                clientMessageID: clientMessageID?.uuidString,
+                messageID: latestUserID,
+                queued: full.session.queuedCount > 0 && latestUserID == nil,
+                isStreaming: full.session.isStreaming,
+                queuedCount: full.session.queuedCount,
+                historyRevision: full.session.historyRevision,
+                fallbackSession: full.session
+            )
+        }
+        throw CantripRemoteError.decoding
     }
 
     func action(_ action: String, sessionID: String) async throws -> CantripRemoteSession {
@@ -730,11 +802,13 @@ extension CantripRemoteAPI {
         body: Data? = nil,
         includeRecentExchanges: Bool = false,
         revalidating revalidatedPart: String? = nil,
-        keepAs keptPart: ((Response) -> String?)? = nil
+        keepAs keptPart: ((Response) -> String?)? = nil,
+        extraHeaders: [String: String] = [:]
     ) async throws -> Response {
         let (data, etag) = try await requestData(path: path, method: method, body: body,
                                                  includeRecentExchanges: includeRecentExchanges,
-                                                 revalidating: method == "GET" ? revalidatedPart : nil)
+                                                 revalidating: method == "GET" ? revalidatedPart : nil,
+                                                 extraHeaders: extraHeaders)
         let response: Response
         do {
             response = try JSONDecoder().decode(Response.self, from: data)
@@ -747,12 +821,32 @@ extension CantripRemoteAPI {
         return response
     }
 
+    private var effectiveReadRetryLimit: Int {
+        if let readRetryLimit { return max(0, readRetryLimit) }
+        if urlSession != nil {
+            return networkProfile.usesWeakSignalTuning ? 2 : 0
+        }
+        return networkProfile.usesWeakSignalTuning ? 2 : 1
+    }
+
+    private static func isFastTransientURLError(_ code: URLError.Code) -> Bool {
+        switch code {
+        case .networkConnectionLost, .cannotConnectToHost, .cannotFindHost,
+             .dnsLookupFailed, .secureConnectionFailed, .notConnectedToInternet,
+             .internationalRoamingOff, .dataNotAllowed:
+            return true
+        default:
+            return false
+        }
+    }
+
     func requestData(
         path: String,
         method: String,
         body: Data?,
         includeRecentExchanges: Bool,
-        revalidating revalidatedPart: String?
+        revalidating revalidatedPart: String?,
+        extraHeaders: [String: String] = [:]
     ) async throws -> (Data, String?) {
         try Task.checkCancellation()
         guard var target = URLComponents(string: path), target.host == nil else {
@@ -770,12 +864,27 @@ extension CantripRemoteAPI {
         guard let path = target.string else { throw CantripRemoteError.invalidResponse }
         if case .lan(let endpoint) = transport {
             // The local network is fast: no revalidation, but full answers are still kept.
-            return (try await requestLAN(
-                endpoint: endpoint,
-                path: path,
-                method: method,
-                body: body
-            ), nil)
+            let maxAttempts = method == "GET" ? 1 + (networkProfile.usesWeakSignalTuning ? effectiveReadRetryLimit : 0) : 1
+            var attempt = 0
+            while true {
+                attempt += 1
+                do {
+                    return (try await requestLAN(
+                        endpoint: endpoint,
+                        path: path,
+                        method: method,
+                        body: body,
+                        extraHeaders: extraHeaders
+                    ), nil)
+                } catch {
+                    if attempt < maxAttempts, method == "GET", CantripRemoteError.isRouteFailure(error) {
+                        // check:allow-timer: bounded silent GET retry backoff on direct LAN/cellular route
+                        try await Task.sleep(nanoseconds: 300_000_000)
+                        continue
+                    }
+                    throw error
+                }
+            }
         }
         guard case .remote(let baseURL) = transport else {
             throw CantripRemoteError.invalidResponse
@@ -784,11 +893,14 @@ extension CantripRemoteAPI {
         let isImageUpload = (body?.count ?? 0) > 256 * 1024 || (method != "GET" && Self.isUploadRoute(path))
         let isContentRead = Self.isContentRead(method: method, path: path)
         let isSlowWrite = Self.isSlowWrite(method: method, path: path)
+        let limits = networkProfile.limits
+        let requestTimeout = method == "GET"
+            ? (isContentRead ? limits.contentStall : limits.readStall)
+            : (isImageUpload || isSlowWrite ? 95 : limits.writeStall)
         var request = URLRequest(
             url: url,
             cachePolicy: .reloadIgnoringLocalCacheData,
-            timeoutInterval: method == "GET" ? (isContentRead ? Limits.contentStall : Limits.readStall)
-                : (isImageUpload || isSlowWrite ? 95 : Limits.writeStall)
+            timeoutInterval: requestTimeout
         )
         request.httpMethod = method
         request.httpBody = body
@@ -801,55 +913,98 @@ extension CantripRemoteAPI {
             request.setValue(method == "PUT" && Self.isUploadRoute(path) ? "application/octet-stream" : "application/json",
                              forHTTPHeaderField: "Content-Type")
         }
+        for (name, value) in extraHeaders {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         let held = revalidatedPart.flatMap { savedCopy?.store.entry($0) }
         if let tag = held?.etag {
             request.setValue(tag, forHTTPHeaderField: "If-None-Match")
         }
 
-        let data: Data
-        let response: URLResponse
-        do {
-            let session = urlSession ?? (method == "GET"
-                ? (isContentRead ? Self.contentSession : Self.readSession)
-                : (isImageUpload || isSlowWrite ? Self.imageSession : Self.session))
-            (data, response) = try await session.data(for: request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch let error as URLError where error.code == .cancelled {
-            throw CancellationError()
-        } catch let error as URLError {
-            throw CantripRemoteError.transport(error.localizedDescription)
-        }
+        let maxAttempts = method == "GET" ? 1 + effectiveReadRetryLimit : 1
+        let startedAt = Date()
+        let totalBudget = isContentRead ? limits.contentTotal : limits.readTotal
+        var attempt = 0
+        while true {
+            attempt += 1
+            let data: Data
+            let response: URLResponse
+            do {
+                let pool: URLSession
+                if let urlSession {
+                    pool = urlSession
+                } else if method == "GET" {
+                    if networkProfile.usesWeakSignalTuning {
+                        pool = isContentRead ? Self.cellularContentSession : Self.cellularReadSession
+                    } else {
+                        pool = isContentRead ? Self.contentSession : Self.readSession
+                    }
+                } else if isImageUpload || isSlowWrite {
+                    pool = Self.imageSession
+                } else {
+                    pool = networkProfile.usesWeakSignalTuning ? Self.cellularWriteSession : Self.session
+                }
+                (data, response) = try await pool.data(for: request)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where error.code == .cancelled {
+                throw CancellationError()
+            } catch let error as URLError {
+                let canRetryTimeout = error.code == .timedOut
+                    && (networkProfile.usesWeakSignalTuning || readRetryLimit != nil)
+                    && Date().timeIntervalSince(startedAt) + requestTimeout <= totalBudget
+                if attempt < maxAttempts, method == "GET",
+                   Self.isFastTransientURLError(error.code) || canRetryTimeout {
+                    if error.code == .networkConnectionLost, urlSession == nil {
+                        Self.flushIdleConnections()
+                    }
+                    let delayNs: UInt64 = urlSession != nil ? 25_000_000 : (attempt == 1 ? 300_000_000 : 800_000_000)
+                    // check:allow-timer: bounded silent GET retry backoff after transient socket failure
+                    try await Task.sleep(nanoseconds: delayNs)
+                    continue
+                }
+                throw CantripRemoteError.transport(error.localizedDescription)
+            }
 
-        guard let http = response as? HTTPURLResponse else {
-            throw CantripRemoteError.invalidResponse
+            guard let http = response as? HTTPURLResponse else {
+                throw CantripRemoteError.invalidResponse
+            }
+            if http.statusCode == 401 {
+                throw CantripRemoteError.authentication
+            }
+            if http.statusCode == 304, let held, held.etag != nil {
+                return (held.body, held.etag)
+            }
+            if attempt < maxAttempts, method == "GET", [502, 503, 504].contains(http.statusCode) {
+                let delayNs: UInt64 = urlSession != nil ? 25_000_000 : (attempt == 1 ? 300_000_000 : 800_000_000)
+                // check:allow-timer: bounded silent GET retry backoff after transient gateway error
+                try await Task.sleep(nanoseconds: delayNs)
+                continue
+            }
+            guard (200..<300).contains(http.statusCode) else {
+                let serverMessage = (try? JSONDecoder().decode(CantripErrorResponse.self, from: data))?.error
+                    ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+                throw CantripRemoteError.http(http.statusCode, serverMessage)
+            }
+            return (data, http.value(forHTTPHeaderField: "ETag"))
         }
-        if http.statusCode == 401 {
-            throw CantripRemoteError.authentication
-        }
-        if http.statusCode == 304, let held, held.etag != nil {
-            return (held.body, held.etag)
-        }
-        guard (200..<300).contains(http.statusCode) else {
-            let serverMessage = (try? JSONDecoder().decode(CantripErrorResponse.self, from: data))?.error
-                ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-            throw CantripRemoteError.http(http.statusCode, serverMessage)
-        }
-        return (data, http.value(forHTTPHeaderField: "ETag"))
     }
 
     func requestLAN(
         endpoint: NWEndpoint,
         path: String,
         method: String,
-        body: Data?
+        body: Data?,
+        extraHeaders: [String: String] = [:]
     ) async throws -> Data {
         let response = try await CantripLANRequest(
             endpoint: endpoint,
             token: token,
             method: method,
             path: path,
-            body: body
+            body: body,
+            extraHeaders: extraHeaders,
+            networkProfile: networkProfile
         ).run()
         if response.statusCode == 401 {
             throw CantripRemoteError.authentication

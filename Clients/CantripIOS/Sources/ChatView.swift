@@ -1408,7 +1408,9 @@ struct ChatView: View {
                     })
                 }
             }
-            if vm.turns.isEmpty { emptyState }
+            let hasOutboxItems = vm.activeLane.usesCantripRemote
+                && remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
+            if vm.turns.isEmpty && !hasOutboxItems { emptyState }
             let threadLines = vm.activeLane.usesCantripRemote
                 ? CantripThreadLine.lines(in: remote.selectedSession?.transcript ?? []) : [:]
             let canReply = vm.activeLane.usesCantripRemote
@@ -1447,6 +1449,7 @@ struct ChatView: View {
                 }
             }
             if vm.activeLane.usesCantripRemote {
+                CantripOutboxTranscript(model: remote, sessionID: remote.selectedSessionID, style: .cantrip)
                 CantripInputTranscript(model: remote)
             }
         }

@@ -1413,22 +1413,86 @@ extension RemoteControlServer {
                 sendError(400, "mode must be auto, queue, interrupt, or inject", on: connection)
                 return
             }
+            let compactAck = request.query("ack")?.lowercased() == "compact"
+                || request.headers["x-cantrip-ack"]?.lowercased() == "compact"
+            let clientMessageID: UUID?
+            do {
+                let bodyID: UUID?
+                if let value = body["clientMessageID"], !(value is NSNull) {
+                    guard let raw = value as? String, let parsed = UUID(uuidString: raw) else {
+                        sendError(400, "clientMessageID must be a UUID.", on: connection)
+                        return
+                    }
+                    bodyID = parsed
+                } else {
+                    bodyID = nil
+                }
+                let headerID: UUID?
+                if let rawHeader = request.headers["idempotency-key"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                   !rawHeader.isEmpty {
+                    guard let parsed = UUID(uuidString: rawHeader) else {
+                        sendError(400, "Idempotency-Key must be a UUID.", on: connection)
+                        return
+                    }
+                    headerID = parsed
+                } else {
+                    headerID = nil
+                }
+                if let bodyID, let headerID, bodyID != headerID {
+                    sendError(400, "clientMessageID and Idempotency-Key must match.", on: connection)
+                    return
+                }
+                clientMessageID = bodyID ?? headerID
+            }
+            let replyAccepted: (UUID?, Bool, Bool) -> Void = { messageID, wasQueued, deduplicated in
+                if compactAck {
+                    self.sendCompactMessageAck(
+                        session,
+                        clientMessageID: clientMessageID,
+                        messageID: messageID,
+                        queued: wasQueued,
+                        deduplicated: deduplicated,
+                        on: connection
+                    )
+                } else {
+                    self.sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+                }
+            }
+            var idempotencyToken: RemoteMessageIdempotencyStore.Token?
+            let failAndSend: (Int, String) -> Void = { status, message in
+                if let token = idempotencyToken {
+                    self.messageIdempotency.fail(token, status: status, message: message)
+                    idempotencyToken = nil
+                }
+                self.sendError(status, message, on: connection)
+            }
+            let recordAcceptedAndReply: (Set<UUID>, Set<UUID>) -> Void = { beforeRecentUserIDs, beforeQueuedIDs in
+                let newQueued = session.queued.last(where: { !beforeQueuedIDs.contains($0.id) })
+                let wasQueued = newQueued != nil
+                let acceptedMessageID: UUID? = newQueued?.id
+                    ?? session.messages.suffix(16).last(where: { $0.role == .user && !beforeRecentUserIDs.contains($0.id) })?.id
+                if let token = idempotencyToken {
+                    let persist = !session.isPrivate && !session.isLocalPrivate
+                    let record = self.messageIdempotency.complete(
+                        token, messageID: acceptedMessageID, queued: wasQueued, persist: persist
+                    )
+                    idempotencyToken = nil
+                    replyAccepted(record.messageID, record.queued, false)
+                } else {
+                    replyAccepted(acceptedMessageID, wasQueued, false)
+                }
+            }
             do {
                 let inputRequestID: UUID?
                 if let value = body["inputRequestID"] {
-                    guard let raw = value as? String, let id = UUID(uuidString: raw), mode == .auto else {
+                    guard let raw = value as? String, let parsed = UUID(uuidString: raw), mode == .auto else {
                         sendError(400, "A chat reply requires an input request UUID and auto delivery.", on: connection)
                         return
                     }
-                    try session.validateChatInput(id: id)
-                    inputRequestID = id
+                    inputRequestID = parsed
                 } else { inputRequestID = nil }
                 let images = try RemoteImageAttachments.decode(body["images"])
                 let replyRequest = try MessageReplyRequest.parse(body["replyTo"])
-                let replyTo = try replyRequest.map { try session.resolveReplyReference($0) }
-                // Where the device is, when its "Share location" setting is on; nil means the Mac's
-                // location stands in. Only the message's backend prompt carries it.
-                let location = try RemoteClientLocation.parse(body["location"])
                 // Cantrip's own panel on this Mac (the background agents' app): the selected text and
                 // screenshots it took, so the message runs like one typed into the panel.
                 let sendsMacContext = body["macContext"] != nil
@@ -1436,8 +1500,6 @@ extension RemoteControlServer {
                     sendError(403, "Only Cantrip on this Mac can send what's on its screen.", on: connection)
                     return
                 }
-                let macContext = sendsMacContext
-                    ? try RemoteMacContext.parse(body["macContext"], captureDirectory: CantripPaths.cache) : nil
                 var videoID: UUID?
                 if let value = body["videoID"] {
                     guard let raw = value as? String, let uploadID = UUID(uuidString: raw) else {
@@ -1456,20 +1518,60 @@ extension RemoteControlServer {
                         return
                     }
                 }
+                if let clientMessageID {
+                    let digest = RemoteMessageIdempotencyStore.requestDigest(
+                        text: text,
+                        mode: mode,
+                        inputRequestID: inputRequestID,
+                        replyRequest: replyRequest,
+                        images: images,
+                        videoID: videoID,
+                        fileIDs: fileIDs,
+                        sendsMacContext: sendsMacContext
+                    )
+                    switch messageIdempotency.begin(sessionID: id, clientMessageID: clientMessageID, digest: digest) {
+                    case .reserved(let token):
+                        idempotencyToken = token
+                    case .completed(let existing):
+                        replyAccepted(existing.messageID, existing.queued, true)
+                        return
+                    case .awaiting(let waiter):
+                        Task { @MainActor in
+                            switch await waiter.wait() {
+                            case .success(let existing):
+                                replyAccepted(existing.messageID, existing.queued, true)
+                            case .failure(let error):
+                                self.sendError(error.status, error.message, on: connection)
+                            }
+                        }
+                        return
+                    case .conflict:
+                        sendError(409, "clientMessageID was already used for a different message.", on: connection)
+                        return
+                    }
+                }
+                if let inputRequestID {
+                    try session.validateChatInput(id: inputRequestID)
+                }
+                let replyTo = try replyRequest.map { try session.resolveReplyReference($0) }
+                // Where the device is, when its "Share location" setting is on; nil means the Mac's
+                // location stands in. Only the message's backend prompt carries it.
+                let location = try RemoteClientLocation.parse(body["location"])
+                let macContext = sendsMacContext
+                    ? try RemoteMacContext.parse(body["macContext"], captureDirectory: CantripPaths.cache) : nil
                 if videoID != nil || !fileIDs.isEmpty {
                     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                     guard session.supportsRemoteImages else {
-                        sendError(409, videoID != nil
-                                  ? "The selected backend does not support video analysis."
-                                  : "The selected backend can't read attached files.", on: connection)
+                        failAndSend(409, videoID != nil
+                                    ? "The selected backend does not support video analysis."
+                                    : "The selected backend can't read attached files.")
                         return
                     }
                     guard !trimmed.hasPrefix("!"), !trimmed.hasPrefix("/") else {
-                        sendError(400, "Attach videos and files to an agent prompt, not a shell or slash command.",
-                                  on: connection)
+                        failAndSend(400, "Attach videos and files to an agent prompt, not a shell or slash command.")
                         return
                     }
-                    Task {
+                    Task { @MainActor in
                         do {
                             var video: String?
                             if let videoID {
@@ -1481,13 +1583,15 @@ extension RemoteControlServer {
                             }
                             guard manager.managedSession(id: id) === session, !session.isPrivate,
                                   session.supportsRemoteImages else {
-                                sendError(409, "The session changed before the attachments could be sent.", on: connection)
+                                failAndSend(409, "The session changed before the attachments could be sent.")
                                 return
                             }
                             let prompt = try RemoteImageAttachments.preparePrompt(
                                 RemoteFileAttachments.prompt(trimmed, video: video, files: files, imageCount: images.count),
                                 images: images, sessionID: session.id
                             )
+                            let beforeRecentUserIDs = Set(session.messages.suffix(16).map(\.id))
+                            let beforeQueuedIDs = Set(session.queued.map(\.id))
                             if let inputRequestID { try session.respondInChat(id: inputRequestID, text: prompt) }
                             else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext, replyTo: replyTo) }
                             // A paired client's queued message may auto-fork, like one sent with Auto.
@@ -1495,79 +1599,84 @@ extension RemoteControlServer {
                                 let client = RemoteClientMessage(location: await location?.named())
                                 session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true, replyTo: replyTo)
                             }
-                            sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+                            recordAcceptedAndReply(beforeRecentUserIDs, beforeQueuedIDs)
                         } catch let error as InputRequestError {
-                            sendError(error == .unavailable ? 409 : 400, error.localizedDescription, on: connection)
+                            failAndSend(error == .unavailable ? 409 : 400, error.localizedDescription)
                         } catch let error as RemoteVideoError {
-                            sendError(error.status, error.message, on: connection)
+                            failAndSend(error.status, error.message)
                         } catch let error as RemoteImageAttachmentError {
-                            sendError(400, error.localizedDescription, on: connection)
+                            failAndSend(400, error.localizedDescription)
                         } catch {
                             Log.write("remote-control: attachment claim failed: \(error.localizedDescription)")
-                            sendError(500, "Could not retain the attachments for this session.", on: connection)
+                            failAndSend(500, "Could not retain the attachments for this session.")
                         }
                     }
                     return
                 }
                 guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                         || !images.isEmpty else {
-                    sendError(400, "message text or images are required", on: connection)
+                    failAndSend(400, "message text or images are required")
                     return
                 }
                 guard images.isEmpty || session.supportsRemoteImages else {
-                    sendError(409, "The selected Cantrip backend does not support image attachments.", on: connection)
+                    failAndSend(409, "The selected Cantrip backend does not support image attachments.")
                     return
                 }
                 let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard images.isEmpty || (!trimmed.hasPrefix("!") && !trimmed.hasPrefix("/")) else {
-                    sendError(400, "Attach images to an agent prompt, not a shell or slash command.", on: connection)
+                    failAndSend(400, "Attach images to an agent prompt, not a shell or slash command.")
                     return
                 }
                 let prompt = try RemoteImageAttachments.preparePrompt(
                     text, images: images, sessionID: session.id
                 )
+                let beforeRecentUserIDs = Set(session.messages.suffix(16).map(\.id))
+                let beforeQueuedIDs = Set(session.queued.map(\.id))
                 if let inputRequestID { try session.respondInChat(id: inputRequestID, text: prompt) }
                 else if let macContext { session.submitFromMac(prompt, mode: mode, context: macContext, replyTo: replyTo) }
                 else if let location, location.label == nil {
                     // Name the place first (a browser or Windows PC sends coordinates only).
-                    Task {
+                    Task { @MainActor in
                         let client = RemoteClientMessage(location: await location.named())
-                        guard manager.managedSession(id: id) === session else {
-                            sendError(409, "The session closed before the message could be sent.", on: connection)
+                        guard manager.managedSession(id: id) === session, !session.isPrivate else {
+                            failAndSend(409, "The session closed before the message could be sent.")
                             return
                         }
+                        let asyncBeforeUserIDs = Set(session.messages.suffix(16).map(\.id))
+                        let asyncBeforeQueuedIDs = Set(session.queued.map(\.id))
                         session.submitRemote(prompt, mode: mode, autoForkEligible: true, client: client, fromUser: true, replyTo: replyTo)
-                        sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
+                        recordAcceptedAndReply(asyncBeforeUserIDs, asyncBeforeQueuedIDs)
                     }
                     return
                 } else {
                     session.submitRemote(prompt, mode: mode, autoForkEligible: true,
                                          client: RemoteClientMessage(location: location), fromUser: true, replyTo: replyTo)
                 }
+                recordAcceptedAndReply(beforeRecentUserIDs, beforeQueuedIDs)
+                return
             } catch let error as MessageReplyRequest.Invalid {
-                sendError(400, error.localizedDescription, on: connection)
+                failAndSend(400, error.localizedDescription)
                 return
             } catch let error as SessionModelSettingsError {
-                sendError(error.status, error.message, on: connection)
+                failAndSend(error.status, error.message)
                 return
             } catch let error as RemoteClientLocation.Invalid {
-                sendError(400, error.localizedDescription, on: connection)
+                failAndSend(400, error.localizedDescription)
                 return
             } catch let error as RemoteMacContext.Invalid {
-                sendError(400, error.localizedDescription, on: connection)
+                failAndSend(400, error.localizedDescription)
                 return
             } catch let error as InputRequestError {
-                sendError(error == .unavailable ? 409 : 400, error.localizedDescription, on: connection)
+                failAndSend(error == .unavailable ? 409 : 400, error.localizedDescription)
                 return
             } catch let error as RemoteImageAttachmentError {
-                sendError(400, error.localizedDescription, on: connection)
+                failAndSend(400, error.localizedDescription)
                 return
             } catch {
                 Log.write("remote-control: image storage failed: \(error.localizedDescription)")
-                sendError(500, "Could not save the attached images on the Mac.", on: connection)
+                failAndSend(500, "Could not save the attached images on the Mac.")
                 return
             }
-            sendSession(session, status: 202, recentExchanges: recentExchanges, on: connection)
         case "cancel":
             // Stop: the running turn ends and the queue waits, paused, for resumeQueue.
             session.stop()

@@ -62,7 +62,8 @@ enum FamiliarChatPresentation {
     static func headerStatusSubtitle(
         session: CantripRemoteSession?,
         isConnected: Bool,
-        serverName: String?
+        serverName: String?,
+        connectionState: CantripRemoteConnectionState? = nil
     ) -> String {
         let queued = session?.queuedCount ?? 0
         if session?.queuePaused == true, queued > 0 {
@@ -74,7 +75,13 @@ enum FamiliarChatPresentation {
         if queued > 0 {
             return "\(queued) queued"
         }
-        return isConnected ? "Connected to \(serverName ?? "Mac")" : "Offline"
+        if isConnected {
+            return "Connected to \(serverName ?? "Mac")"
+        }
+        if connectionState == .reconnecting {
+            return "Reconnecting…"
+        }
+        return "Offline"
     }
 }
 
@@ -149,7 +156,8 @@ struct FamiliarChatView: View {
     }
 
     private var hasNoticeBanner: Bool {
-        !(remote.detailError ?? remote.errorMessage ?? "").isEmpty
+        remote.showsSavedCopy
+            || !(remote.detailError ?? remote.errorMessage ?? "").isEmpty
             || !(remote.selectedSession?.deliveryStatus ?? "").isEmpty
             || idleStatusText != nil
     }
@@ -265,7 +273,8 @@ struct FamiliarChatView: View {
                      ?? FamiliarChatPresentation.headerStatusSubtitle(
                         session: remote.selectedSession,
                         isConnected: remote.isConnected,
-                        serverName: remote.servers.selected?.name
+                        serverName: remote.servers.selected?.name,
+                        connectionState: remote.connectionState
                      ))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -347,6 +356,7 @@ struct FamiliarChatView: View {
 
     private var noticeBanner: some View {
         VStack(alignment: .leading, spacing: 6) {
+            CantripSavedCopyNotice(model: remote, scope: .chat, inBand: true)
             if let status = idleStatusText {
                 Text(status)
                     .font(.caption)
@@ -407,7 +417,9 @@ struct FamiliarChatView: View {
             } else if remote.selectedSession?.hasOlderMessages == true {
                 olderMessagesRow
             }
-            if messages.isEmpty {
+            let activeSessionID = remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
+            let hasOutboxItems = !remote.outboxItems(forSession: activeSessionID).isEmpty
+            if messages.isEmpty && !hasOutboxItems {
                 chatEmptyState
             } else {
                 let canReply = remote.selectedSession?.supportsMessageReplies == true
@@ -439,6 +451,11 @@ struct FamiliarChatView: View {
                     .id(message.id)
                 }
             }
+            CantripOutboxTranscript(
+                model: remote,
+                sessionID: activeSessionID,
+                style: .familiar
+            )
             if hasInlineInputRequests {
                 CantripInputTranscript(model: remote)
             }
@@ -490,12 +507,13 @@ struct FamiliarChatView: View {
                FamiliarChatPresentation.showsDeliveryPicker(
                    session: remote.selectedSession,
                    deliveryMode: deliveryMode
-               ) || !remote.isConnected {
+               ) || (!remote.isConnected && !remote.isRetryingTransientBlip) {
                 HStack(spacing: 8) {
                     Text(FamiliarChatPresentation.headerStatusSubtitle(
                         session: remote.selectedSession,
                         isConnected: remote.isConnected,
-                        serverName: remote.servers.selected?.name
+                        serverName: remote.servers.selected?.name,
+                        connectionState: remote.connectionState
                     ))
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -651,19 +669,32 @@ struct FamiliarChatView: View {
         scrollToLatestRequest += 1
         Task {
             defer { isSending = false }
-            if remote.selectedSession == nil || (!remote.isFamiliarSelected && !remote.isHomeSelected) {
+            if remote.selectedSession == nil && !remote.isFamiliarSelected && !remote.isHomeSelected {
                 await remote.selectFamiliar()
             }
             let targetID = remote.selectedSession?.id ?? remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
-            let sent = await remote.send(text, mode: mode, sessionID: targetID, replyTo: pendingReply?.wirePayload)
-            if !sent {
+            let replyPreview = pendingReply.map {
+                CantripOutboxReplyPreview(author: $0.displayAuthor, excerpt: $0.excerpt)
+            }
+            let outcome = await remote.sendWithOutbox(
+                text,
+                mode: mode,
+                sessionID: targetID,
+                replyTo: pendingReply?.wirePayload,
+                replyPreview: replyPreview
+            )
+            switch outcome {
+            case .enqueued:
+                deliveryMode = .auto
+                scrollToLatestRequest += 1
+            case .sentImmediately:
+                deliveryMode = .auto
+                await store.refreshAll(silent: true)
+            case .failed:
                 if draft.isEmpty { draft = text }
                 if replyDraft == nil { replyDraft = pendingReply }
                 store.showToast(remote.errorMessage ?? remote.detailError ?? "Couldn't send message")
-                return
             }
-            deliveryMode = .auto
-            await store.refreshAll(silent: true)
         }
     }
 }

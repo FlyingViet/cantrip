@@ -97,6 +97,48 @@ extension RemoteControlServer {
         }
     }
 
+    /// Lightweight `POST /messages?ack=compact` reply so weak cellular links confirm acceptance
+    /// in a few hundred bytes instead of transferring the tab's recent transcript in the write reply.
+    @MainActor
+    func sendCompactMessageAck(
+        _ session: ChatSession,
+        clientMessageID: UUID?,
+        messageID: UUID?,
+        queued: Bool,
+        deduplicated: Bool,
+        on connection: RemoteRequestConnection
+    ) {
+        connection.trace.enter(.journalWait)
+        Task {
+            do {
+                try await session.flushJournal()
+                guard !session.isPrivate else {
+                    sendError(404, "session not found", on: connection)
+                    return
+                }
+                let summary = snapshot(session, includeMessages: false, on: connection)
+                var payload: [String: Any] = [
+                    "ok": true,
+                    "accepted": true,
+                    "deduplicated": deduplicated,
+                    "sessionID": session.id.uuidString,
+                    "queued": queued,
+                    "isStreaming": session.isStreaming,
+                    "queuedCount": session.queued.count,
+                ]
+                if let clientMessageID { payload["clientMessageID"] = clientMessageID.uuidString }
+                if let messageID { payload["messageID"] = messageID.uuidString }
+                if let historyRevision = summary["historyRevision"] as? String {
+                    payload["historyRevision"] = historyRevision
+                }
+                sendJSON(payload, status: 202, on: connection)
+            } catch {
+                requestLog("remote-request: id=\(connection.trace.id) outcome=journal_error")
+                sendError(500, "The action may have applied, but run history could not be saved. Check the session before retrying.", on: connection)
+            }
+        }
+    }
+
     /// `GET/POST /api/v1/settings` (`SettingsManifest`). Cantrip's own windows on this Mac send
     /// `LocalClientKey`, which adds the app's settings and the ones paired devices only see.
     @MainActor
@@ -215,6 +257,7 @@ extension RemoteControlServer {
             "supportsQueueRemoval": true,
             "supportsQueueSendNow": true,
             "supportsPagedHistory": true,
+            "supportsIdempotentSend": true,
             "supportsStartFresh": session.supportsStartFresh,
             // GET /api/v1/sessions/{id}/commands: the backend's slash commands and skills.
             "supportsBackendCommands": true,

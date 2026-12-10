@@ -229,9 +229,19 @@ struct CantripSavedCopyNotice: View {
         }
     }
 
+    private var noticeLabel: String {
+        if model.errorMessage != nil || (scope == .chat && model.detailError != nil) {
+            return "Saved copy · Can't reach your Mac"
+        }
+        if model.connectionState == .reconnecting || model.isRetryingTransientBlip {
+            return "Saved copy · Reconnecting…"
+        }
+        return "Saved copy · Updating…"
+    }
+
     var body: some View {
         if shown {
-            Label(model.errorMessage == nil ? "Saved copy · Updating…" : "Saved copy · Can't reach your Mac",
+            Label(noticeLabel,
                   systemImage: "clock.arrow.circlepath")
                 .font(.caption)
                 .foregroundStyle(.secondary)

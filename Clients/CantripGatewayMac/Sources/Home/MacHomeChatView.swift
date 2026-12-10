@@ -150,7 +150,8 @@ struct MacHomeChatView: View {
                let child = session.child, let parentID = session.parentID {
                 CantripChildTabBanner(child: child, onOpenParent: { navigation.openTab(parentID) })
             }
-            if vm.turns.isEmpty { emptyState }
+            let hasOutboxItems = remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
+            if vm.turns.isEmpty && !hasOutboxItems { emptyState }
             let threadLines = CantripThreadLine.lines(in: remote.selectedSession?.transcript ?? [])
             let canReply = remote.selectedSession?.supportsMessageReplies == true
             ForEach(vm.turns) { turn in
@@ -185,6 +186,7 @@ struct MacHomeChatView: View {
                     )
                 }
             }
+            CantripOutboxTranscript(model: remote, sessionID: remote.selectedSessionID, style: .cantrip)
             CantripInputTranscript(model: remote)
         }
         // Mentions of open tabs open them in the sidebar's Tabs section.

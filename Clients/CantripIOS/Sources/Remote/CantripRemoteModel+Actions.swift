@@ -165,9 +165,10 @@ extension CantripRemoteModel {
         // Large history downloads must not hold the polling/mutation request gate.
         let reader = router.independentReader()
         let saved = savedCopyUse
+        let profile = networkMonitor.currentProfile
         let (transport, result) = try await reader.perform(readOnly: true) { transport in
             let value = try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
-                                                             savedCopy: saved))
+                                                             savedCopy: saved, networkProfile: profile))
             return (transport, value)
         }
         try Task.checkCancellation()
@@ -190,8 +191,10 @@ extension CantripRemoteModel {
         updateRoutes()
         let writer = router.independentReader()
         let session = urlSession
+        let profile = networkMonitor.currentProfile
         let result = try await writer.perform(readOnly: false) { transport in
-            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session))
+            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session,
+                                                 networkProfile: profile))
         }
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }
@@ -594,14 +597,17 @@ extension CantripRemoteModel {
         }
         // Settings › Location: where this device is, for this message only (nil while it's off).
         let location = question == nil ? await CantripLocationSharing.provider() : nil
+        let targetSupportsIdempotency = (selectedSession?.id == sessionID ? selectedSession : detailCache[sessionID])?.supportsIdempotentSend == true
+        let clientMessageID: UUID? = targetSupportsIdempotency ? UUID() : nil
         guard let session = await mutate(prepare: { api in
             try await api.prepareMessage(trimmed, mode: mode, sessionID: sessionID, images: images,
                                          videoID: video?.id.uuidString, fileIDs: files.map(\.id.uuidString),
                                          inputRequestID: question?.id, location: location,
                                          macContext: question == nil ? macContext : nil,
-                                         replyTo: question == nil ? replyTo : nil)
+                                         replyTo: question == nil ? replyTo : nil,
+                                         clientMessageID: clientMessageID)
         }, { api, body in
-            try await api.sendMessage(body, sessionID: sessionID)
+            try await api.sendMessage(body, sessionID: sessionID, clientMessageID: clientMessageID)
         }) else { return false }
         guard selectedSessionID == sessionID else { return true }
         apply(session)
@@ -1184,13 +1190,14 @@ extension CantripRemoteModel {
             let result = try await requestGate.withLock {
                 guard generation == self.configurationGeneration else { throw CancellationError() }
                 self.updateRoutes()
+                let profile = self.networkMonitor.currentProfile
                 return try await self.router.performMutation(prepare: { transport in
                     try await prepare(CantripRemoteAPI(
-                        transport: transport, token: token, urlSession: self.urlSession
+                        transport: transport, token: token, urlSession: self.urlSession, networkProfile: profile
                     ))
                 }, operation: { transport, prepared in
                     try await operation(CantripRemoteAPI(
-                        transport: transport, token: token, urlSession: self.urlSession
+                        transport: transport, token: token, urlSession: self.urlSession, networkProfile: profile
                     ), prepared)
                 })
             }

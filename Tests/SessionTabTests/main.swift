@@ -353,6 +353,11 @@ struct SessionTabTests {
             try await testChildConversationAndMessageReplies()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "idempotency" {
+            try await testRemoteMessageIdempotency()
+            print("Remote idempotency & compact ACK tests passed")
+            return
+        }
 
         var metadata = SessionTabMetadata()
         try metadata.rename("  Work\n  tab  ")
@@ -444,6 +449,7 @@ struct SessionTabTests {
         try await testRemoteDesktop()
         try await testPrivateLocal()
         try await testRemoteRequestIsolation()
+        try await testRemoteMessageIdempotency()
         try await testRemoteHistory()
         try await testRemoteCompression()
         try await testRemoteEntityTags()

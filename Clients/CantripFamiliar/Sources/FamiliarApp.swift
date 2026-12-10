@@ -12,12 +12,14 @@ struct FamiliarApp: App {
     @State private var remoteModel = CantripRemoteModel(
         liveStatus: .shared,
         savedCopy: .onDevice(),
+        outboxStore: .shared,
         authorizeSensitiveAction: CantripUITestFixtures.authorizeSensitiveAction
     )
     #else
     @State private var remoteModel = CantripRemoteModel(
         liveStatus: .shared,
-        savedCopy: .onDevice()
+        savedCopy: .onDevice(),
+        outboxStore: .shared
     )
     #endif
 

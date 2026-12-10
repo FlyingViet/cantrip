@@ -155,7 +155,7 @@ struct CantripMacContext: Encodable, Equatable {
 }
 
 struct CantripMessageBody: Encodable {
-    struct ReplyTo: Encodable, Equatable {
+    struct ReplyTo: Codable, Equatable, Sendable {
         let messageID: String
         var quote: String? = nil
         var sourceSessionID: String? = nil
@@ -174,6 +174,8 @@ struct CantripMessageBody: Encodable {
     let macContext: CantripMacContext?
     /// Explicit quote-reply to a specific earlier response; omitted when not replying.
     let replyTo: ReplyTo?
+    /// Client-generated UUID for host-side idempotent deduplication across retries.
+    let clientMessageID: UUID?
 
     struct ImageUpload: Encodable {
         let data: Data
@@ -181,7 +183,8 @@ struct CantripMessageBody: Encodable {
 
     init(text: String, mode: CantripDeliveryMode, images: [ChatImageAttachment], videoID: String? = nil,
          fileIDs: [String] = [], inputRequestID: UUID? = nil, location: CantripClientLocation? = nil,
-         macContext: CantripMacContext? = nil, replyTo: ReplyTo? = nil) {
+         macContext: CantripMacContext? = nil, replyTo: ReplyTo? = nil,
+         clientMessageID: UUID? = nil) {
         self.text = text
         self.mode = mode.rawValue
         self.images = images.isEmpty ? nil : images.map { ImageUpload(data: $0.data) }
@@ -191,5 +194,6 @@ struct CantripMessageBody: Encodable {
         self.location = location
         self.macContext = macContext
         self.replyTo = replyTo
+        self.clientMessageID = clientMessageID
     }
 }

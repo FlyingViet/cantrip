@@ -155,6 +155,18 @@ final class CantripRemoteModel: ObservableObject {
     @Published var errorMessage: String?
     var isRefreshing = false
     @Published var isMutating = false
+    /// Locally queued/sending user prompts for weak-signal resilience (persisted per pairing;
+    /// memory-only for Private Local sessions).
+    @Published var outboxItems: [CantripOutboxItem] = []
+    /// True while 1–2 transient cellular poll blips are being absorbed quietly on cached content.
+    @Published var isRetryingTransientBlip = false
+    var transientPollFailures = 0
+    var transientDetailFailures = 0
+    var outboxFlushTask: Task<Void, Never>?
+    var outboxRetryTask: Task<Void, Never>?
+    var backgroundedAt: Date?
+    var backgroundInterfaceGeneration: Int?
+    static let backgroundSocketFlushThreshold: TimeInterval = 25
     @Published var videoUploadProgress: VideoUploadProgress?
     var videoUploadTask: Task<Void, Error>?
     var isUploadingVideo: Bool { videoUploadTask != nil }
@@ -339,6 +351,11 @@ final class CantripRemoteModel: ObservableObject {
     let lanBrowser = CantripLANBrowser()
     let requestGate = CantripRequestGate()
     let router = CantripRemoteRouter()
+    let networkMonitor: CantripNetworkMonitor
+    var networkObserverID: UUID?
+    let outboxStore: CantripOutboxStore
+    var now: () -> Date = Date.init
+    var onFlushIdleConnections: () -> Void = { CantripRemoteAPI.flushIdleConnections() }
     let urlSession: URLSession?
     let imageCache: NSCache<NSString, UIImage> = {
         let cache = NSCache<NSString, UIImage>()
@@ -354,9 +371,13 @@ final class CantripRemoteModel: ObservableObject {
          completionAlerts: CantripNotifications? = nil,
          liveStatus: CantripLiveStatusController? = nil,
          savedCopy: CantripSavedCopy? = nil,
+         outboxStore: CantripOutboxStore? = nil,
+         networkMonitor: CantripNetworkMonitor? = nil,
          authorizeSensitiveAction: @escaping (String) async throws -> Void = CantripBiometrics.authorize) {
         self.urlSession = urlSession
         self.savedCopy = savedCopy ?? CantripSavedCopy(directory: nil)
+        self.outboxStore = outboxStore ?? CantripOutboxStore(directory: nil)
+        self.networkMonitor = networkMonitor ?? .shared
         self.liveStatus = liveStatus
         self.authorizeSensitiveAction = authorizeSensitiveAction
         self.completionAlerts = completionAlerts ?? .shared
@@ -411,6 +432,13 @@ final class CantripRemoteModel: ObservableObject {
             syncLiveStatusPairing()
         }
         bindHostMascotStore()
+        startNetworkMonitoring()
+    }
+
+    deinit {
+        if let observerID = networkObserverID {
+            networkMonitor.removeObserver(observerID)
+        }
     }
 
     /// Shares the selected pairing with the widget (nil clears it).
@@ -473,7 +501,11 @@ final class CantripRemoteModel: ObservableObject {
         guard !isMutating, !isUploadingVideo, !isUpdatingNotifications else {
             throw ServerConfigurationError(message: "Wait for the current request to finish before changing servers.")
         }
+        let previousPairing = selectedServerID == server.id ? savedCopyPairing : nil
         try servers.replaceCredential(credential, for: server)
+        if let previousPairing {
+            outboxStore.discard(pairing: previousPairing)
+        }
         try await connect(to: server)
     }
 
@@ -568,11 +600,13 @@ final class CantripRemoteModel: ObservableObject {
                 throw ServerConfigurationError(message: errorMessage ?? "Could not disconnect the server.")
             }
         } else if let credential = try? servers.storedCredential(for: server) {
-            savedCopy.discard(pairing: CantripSavedCopy.pairingKey(
+            let key = CantripSavedCopy.pairingKey(
                 url: (try? Self.normalizedBaseURL(server.url))??.absoluteString ?? "",
                 directAddress: (try? CantripDirectAddress.normalized(server.directAddress)) ?? nil,
                 token: credential
-            ))
+            )
+            savedCopy.discard(pairing: key)
+            outboxStore.discard(pairing: key)
         }
         serverReachabilityTasks.removeValue(forKey: server.id)?.cancel()
         serverReachabilityProbeIDs.removeValue(forKey: server.id)
@@ -591,7 +625,18 @@ final class CantripRemoteModel: ObservableObject {
         guard appIsActive != active else { return }
         appIsActive = active
         if active {
+            let currentGeneration = networkMonitor.currentProfile.interfaceGeneration
+            let backgroundDuration = backgroundedAt.map { now().timeIntervalSince($0) } ?? 0
+            let pathChangedWhileBackgrounded = backgroundInterfaceGeneration.map { $0 != currentGeneration } ?? false
+            backgroundedAt = nil
+            backgroundInterfaceGeneration = nil
+            if backgroundDuration >= Self.backgroundSocketFlushThreshold || pathChangedWhileBackgrounded {
+                onFlushIdleConnections()
+            }
             reconnectAttempts = 0
+            transientPollFailures = 0
+            transientDetailFailures = 0
+            isRetryingTransientBlip = false
             router.clearCooldowns()
             if isConfigured, lastAuthenticatedAt != nil, connectionState == .disconnected {
                 connectionState = .reconnecting
@@ -601,13 +646,20 @@ final class CantripRemoteModel: ObservableObject {
             refreshCompletionNotificationRegistration(force: false)
             reportAppOpened()
             markVisibleTabSeen()
+            if hasPendingOutboxItems {
+                flushOutbox(immediate: true)
+            }
         } else {
+            backgroundedAt = now()
+            backgroundInterfaceGeneration = networkMonitor.currentProfile.interfaceGeneration
             videoUploadTask?.cancel()
+            outboxRetryTask?.cancel()
+            outboxRetryTask = nil
             lanBrowser.stop()
             stopPolling()
             cancelServerReachabilityProbes()
-            CantripRemoteAPI.flushIdleConnections()
             savedCopy.writePending()
+            outboxStore.flush()
         }
     }
 
@@ -968,10 +1020,18 @@ final class CantripRemoteModel: ObservableObject {
         }
         do {
             try CantripRemoteCredentials.removeToken()
-            if let savedCopyPairing { savedCopy.discard(pairing: savedCopyPairing) }
+            if let savedCopyPairing {
+                savedCopy.discard(pairing: savedCopyPairing)
+                outboxStore.discard(pairing: savedCopyPairing)
+            }
             savedCopyPairing = nil
             savedCopy.open(pairing: nil)
             savedCopyParts = []
+            cancelOutboxTasks()
+            outboxItems = []
+            transientPollFailures = 0
+            transientDetailFailures = 0
+            isRetryingTransientBlip = false
             stopPolling()
             lanBrowser.stop()
             cancelServerReachabilityProbes()
@@ -1199,6 +1259,7 @@ final class CantripRemoteModel: ObservableObject {
             return
         } catch {
             guard selectedSessionID == id, selection == selectionRevision else { return }
+            if shouldAbsorbTransientFailure(error, detailOnly: true) { return }
             detailError = "Could not update this conversation. \(error.localizedDescription)"
             errorMessage = error.localizedDescription
             handleReadFailure(error, detailOnly: true)
@@ -1295,12 +1356,17 @@ final class CantripRemoteModel: ObservableObject {
             savedCopyPairing = nil
             savedCopy.open(pairing: nil)
             if !savedCopyParts.isEmpty { savedCopyParts = [] }
+            cancelOutboxTasks()
+            if !outboxItems.isEmpty { outboxItems = [] }
             return
         }
         let key = CantripSavedCopy.pairingKey(url: baseURL?.absoluteString ?? "", directAddress: directAddress, token: token)
         let changed = key != savedCopyPairing
         savedCopyPairing = key
         let saved = savedCopy.open(pairing: key)
+        if changed {
+            openOutbox(forPairing: key)
+        }
         guard changed else { return }
         typealias Part = CantripSavedCopy.Part
         var parts: Set<String> = []
@@ -1435,6 +1501,7 @@ final class CantripRemoteModel: ObservableObject {
             await selectHome()
         } catch {
             guard isFamiliarSelected, selection == selectionRevision else { return }
+            if shouldAbsorbTransientFailure(error, detailOnly: true) { return }
             detailError = "Familiar chat is unavailable. \(error.localizedDescription)"
             errorMessage = error.localizedDescription
             handleReadFailure(error, detailOnly: true)

@@ -538,7 +538,8 @@ struct FamiliarTopBar: View {
         FamiliarChatPresentation.headerStatusSubtitle(
             session: remote.selectedSession,
             isConnected: remote.isConnected,
-            serverName: remote.servers.selected?.name
+            serverName: remote.servers.selected?.name,
+            connectionState: remote.connectionState
         )
     }
 

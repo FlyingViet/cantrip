@@ -170,6 +170,7 @@ extension CantripRemoteModel {
                                     self.detailError = "This background run has finished. Its report is in Home's Background list."
                                     return
                                 }
+                                if self.shouldAbsorbTransientFailure(error, detailOnly: true) { return }
                                 self.detailError = "Could not update this conversation. \(error.localizedDescription)"
                                 self.handleReadFailure(error, detailOnly: true)
                             }
@@ -190,6 +191,7 @@ extension CantripRemoteModel {
             return
         } catch {
             guard revision == mutationRevision, selection == selectionRevision else { return }
+            if shouldAbsorbTransientFailure(error, detailOnly: false) { return }
             errorMessage = error.localizedDescription
             handleReadFailure(error, detailOnly: false)
         }
@@ -231,9 +233,10 @@ extension CantripRemoteModel {
     ) async throws -> T {
         guard generation == configurationGeneration else { throw CancellationError() }
         updateRoutes()
+        let profile = networkMonitor.currentProfile
         return try await router.perform(readOnly: allowFallback) { transport in
             let api = CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
-                                       savedCopy: self.savedCopyUse)
+                                       savedCopy: self.savedCopyUse, networkProfile: profile)
             return try await operation(api)
         }
     }
@@ -250,9 +253,10 @@ extension CantripRemoteModel {
     func recoverTailscale() {
         // Tailscale-only skips Bonjour but keeps a saved direct address, which can become preferred.
         guard appIsActive, let token, !tailscaleOnly || directEndpoint != nil else { return }
+        let profile = networkMonitor.currentProfile
         router.recoverTailscale { [urlSession] transport in
             _ = try await CantripRemoteAPI(
-                transport: transport, token: token, urlSession: urlSession
+                transport: transport, token: token, urlSession: urlSession, networkProfile: profile
             ).sessions()
         }
     }
@@ -309,6 +313,7 @@ extension CantripRemoteModel {
         if let index = sessions.firstIndex(where: { $0.id == session.id }) {
             sessions[index] = session
         }
+        reconcileOutbox(with: session)
     }
 
     static func historySuffix(_ messages: [CantripRemoteMessage], groups: Int) -> [CantripRemoteMessage] {
@@ -407,9 +412,15 @@ extension CantripRemoteModel {
         let completedAt = Date()
         lastAuthenticatedAt = completedAt
         reconnectAttempts = 0
+        transientPollFailures = 0
+        transientDetailFailures = 0
+        if isRetryingTransientBlip { isRetryingTransientBlip = false }
         if connectionState != .connected { connectionState = .connected }
         if let selectedServerID { servers.markConnected(selectedServerID, at: completedAt) }
         refreshCompletionNotificationRegistration()
+        if hasPendingOutboxItems {
+            flushOutbox(immediate: true)
+        }
         staleTask?.cancel()
         staleTask = Task { [weak self] in
             while true {

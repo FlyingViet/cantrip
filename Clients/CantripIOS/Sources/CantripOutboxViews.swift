@@ -1,0 +1,227 @@
+import SwiftUI
+
+/// Inline user-message bubbles for prompts currently in the local weak-signal Outbox
+/// (`Sending…`, `Queued · Waiting for signal` / `Waiting to send`, `Sent · Syncing…`, or
+/// failed with Retry / Discard).
+struct CantripOutboxTranscript: View {
+    enum Style {
+        case cantrip
+        case familiar
+    }
+
+    @ObservedObject var model: CantripRemoteModel
+    let sessionID: String?
+    var style: Style = .cantrip
+
+    private var items: [CantripOutboxItem] {
+        guard let sessionID else { return [] }
+        return model.outboxItems(forSession: sessionID)
+    }
+
+    private var waitingForSignal: Bool {
+        let profile = model.networkMonitor.currentProfile
+        return !profile.isSatisfied || profile.usesWeakSignalTuning
+    }
+
+    var body: some View {
+        if !items.isEmpty {
+            ForEach(items) { item in
+                CantripOutboxRow(
+                    item: item,
+                    style: style,
+                    waitingForSignal: waitingForSignal,
+                    onRetry: { model.retryOutboxItem(id: item.id) },
+                    onDiscard: { model.discardOutboxItem(id: item.id) }
+                )
+                .id("outbox:\(item.id.uuidString)")
+            }
+        }
+    }
+}
+
+private struct CantripOutboxRow: View {
+    let item: CantripOutboxItem
+    let style: CantripOutboxTranscript.Style
+    let waitingForSignal: Bool
+    let onRetry: () -> Void
+    let onDiscard: () -> Void
+
+    @State private var confirmDiscard = false
+
+    private var bubbleFill: Color {
+        switch style {
+        case .cantrip: CantripHomeTheme.userBubbleSurface
+        case .familiar: Color(red: 0.24, green: 0.34, blue: 0.62)
+        }
+    }
+
+    private var actionAccent: Color {
+        switch style {
+        case .cantrip: .accentColor
+        case .familiar: Color(red: 0.96, green: 0.76, blue: 0.42)
+        }
+    }
+
+    private var isDimmed: Bool {
+        !item.isAcceptedOnHost && item.status != .failed
+    }
+
+    private var maxBubbleWidth: CGFloat {
+        switch style {
+        case .cantrip: 640
+        case .familiar: 720
+        }
+    }
+
+    private var quotedReplyModel: CantripRemoteMessageReply? {
+        guard let preview = item.replyPreview else { return nil }
+        return CantripRemoteMessageReply(
+            messageID: item.replyTo?.messageID ?? item.id.uuidString,
+            excerpt: preview.excerpt,
+            author: preview.author,
+            sourceSessionID: item.replyTo?.sourceSessionID,
+            quote: item.replyTo?.quote
+        )
+    }
+
+    var body: some View {
+        HStack {
+            Spacer(minLength: style == .cantrip ? 40 : 44)
+            VStack(alignment: .trailing, spacing: 5) {
+                if let quotedReply = quotedReplyModel {
+                    CantripQuotedReplyView(replyTo: quotedReply)
+                }
+
+                bubbleContent
+                    .frame(maxWidth: maxBubbleWidth, alignment: .trailing)
+
+                statusRow
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("outbox.item.\(item.status.rawValue)")
+        .confirmationDialog(
+            "Discard unsent message?",
+            isPresented: $confirmDiscard,
+            titleVisibility: .visible
+        ) {
+            Button("Discard Message", role: .destructive) {
+                onDiscard()
+            }
+            Button("Keep Waiting", role: .cancel) {}
+        } message: {
+            Text("This prompt hasn't reached your Mac yet and will be removed.")
+        }
+    }
+
+    @ViewBuilder
+    private var bubbleContent: some View {
+        switch style {
+        case .cantrip:
+            let shape = UnevenRoundedRectangle(
+                topLeadingRadius: 16,
+                bottomLeadingRadius: 16,
+                bottomTrailingRadius: 5,
+                topTrailingRadius: 16,
+                style: .continuous
+            )
+            PromptTextView(text: item.visibleText, mentionStyle: .onAccent)
+                .foregroundStyle(.white)
+                .padding(.horizontal, 15)
+                .padding(.vertical, 10)
+                .background(bubbleFill.opacity(isDimmed ? 0.82 : 1.0), in: shape)
+                .overlay(
+                    shape.strokeBorder(
+                        item.status == .failed ? Color.orange.opacity(0.8) : CantripHomeTheme.userBubbleBorder,
+                        lineWidth: item.status == .failed ? 1.2 : 1
+                    )
+                )
+        case .familiar:
+            let shape = RoundedRectangle(cornerRadius: 18, style: .continuous)
+            Text(CantripTabMentions.plain(item.visibleText))
+                .font(.system(size: 15))
+                .foregroundStyle(.white)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(bubbleFill.opacity(isDimmed ? 0.82 : 1.0), in: shape)
+                .overlay {
+                    if item.status == .failed {
+                        shape.strokeBorder(Color.orange.opacity(0.8), lineWidth: 1.2)
+                    }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var statusRow: some View {
+        if item.isAcceptedOnHost {
+            HStack(spacing: 5) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                Text("Sent · Syncing…")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        } else {
+            switch item.status {
+            case .sending:
+                HStack(spacing: 6) {
+                    ProgressView()
+                        .controlSize(.mini)
+                    Text("Sending…")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            case .queued:
+                VStack(alignment: .trailing, spacing: 2) {
+                    Label(
+                        waitingForSignal ? "Queued · Waiting for signal" : "Queued · Waiting to send",
+                        systemImage: "clock.arrow.circlepath"
+                    )
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    actionButtons(retryTitle: "Retry", discardTitle: "Discard")
+                }
+            case .failed:
+                VStack(alignment: .trailing, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Text(item.lastError ?? "Couldn't send message.")
+                            .font(.caption)
+                            .foregroundStyle(.primary)
+                            .multilineTextAlignment(.trailing)
+                    }
+                    actionButtons(retryTitle: "Retry", discardTitle: "Discard")
+                }
+            }
+        }
+    }
+
+    private func actionButtons(retryTitle: String, discardTitle: String) -> some View {
+        HStack(spacing: 12) {
+            Button(retryTitle) {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                onRetry()
+            }
+            .font(.caption.weight(.semibold))
+            .buttonStyle(.plain)
+            .foregroundStyle(actionAccent)
+            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            .contentShape(Rectangle())
+
+            Button(discardTitle, role: .destructive) {
+                guard CantripSwipeTaps.allowsTap() else { return }
+                confirmDiscard = true
+            }
+            .font(.caption)
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+            .contentShape(Rectangle())
+        }
+    }
+}

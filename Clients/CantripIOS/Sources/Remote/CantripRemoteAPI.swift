@@ -12,6 +12,10 @@ struct CantripRemoteAPI {
     var urlSession: URLSession?
     /// Where the full answers the launch screens draw first are kept, and the pairing they belong to.
     var savedCopy: (store: CantripSavedCopy, pairing: String)? = nil
+    /// Active network profile (defaults to live `NWPathMonitor`); tests may inject `.cellular` or `.normal`.
+    var networkProfile: CantripNetworkProfile = CantripNetworkMonitor.shared.currentProfile
+    /// Optional override for silent transient GET retries (`nil` uses adaptive policy).
+    var readRetryLimit: Int? = nil
 
     /// Chunked video and file uploads: raw bytes, a longer deadline, and the upload session.
     static func isUploadRoute(_ path: String) -> Bool {
@@ -136,19 +140,62 @@ struct CantripRemoteAPI {
     static let probeSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = 3
-        configuration.timeoutIntervalForResource = 4
+        configuration.timeoutIntervalForRequest = CantripNetworkLimits.normal.probeStall
+        configuration.timeoutIntervalForResource = CantripNetworkLimits.normal.probeTotal
         configuration.waitsForConnectivity = false
         return URLSession(configuration: configuration)
     }()
 
-    /// Drops idle keep-alive sockets when backgrounding so foreground resume opens a fresh
-    /// connection immediately instead of stalling on a background-killed TCP flow.
+    /// Cellular / constrained-path pools: wider stall & resource budgets for DERP/TLS handshakes,
+    /// with `waitsForConnectivity = true` on idempotent read/content sessions so brief cell handoffs
+    /// wait cleanly inside the bounded resource deadline instead of failing immediately.
+    static let cellularReadSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.readStall
+        configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.readTotal
+        configuration.waitsForConnectivity = true
+        return URLSession(configuration: configuration)
+    }()
+
+    static let cellularContentSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.contentStall
+        configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.contentTotal
+        configuration.waitsForConnectivity = true
+        return URLSession(configuration: configuration)
+    }()
+
+    static let cellularWriteSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.writeStall
+        configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.writeTotal
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
+    static let cellularProbeSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.probeStall
+        configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.probeTotal
+        configuration.waitsForConnectivity = false
+        return URLSession(configuration: configuration)
+    }()
+
+    /// Drops idle keep-alive sockets after extended backgrounding or path switches so recovery
+    /// opens a fresh connection immediately instead of stalling on a dead TCP flow.
     static func flushIdleConnections() {
         readSession.flush {}
         contentSession.flush {}
         session.flush {}
         probeSession.flush {}
+        cellularReadSession.flush {}
+        cellularContentSession.flush {}
+        cellularWriteSession.flush {}
+        cellularProbeSession.flush {}
     }
 
     /// Lightweight reachability check (`GET /health`). Over LAN/direct TLS-PSK the handshake also
@@ -156,6 +203,7 @@ struct CantripRemoteAPI {
     /// with `{"status":"ok"}`.
     func probeHealth() async -> Bool {
         struct HealthPayload: Decodable { let status: String }
+        let limits = networkProfile.limits
         switch transport {
         case .lan(let endpoint):
             do {
@@ -164,7 +212,8 @@ struct CantripRemoteAPI {
                     token: token,
                     method: "GET",
                     path: "/health",
-                    body: nil
+                    body: nil,
+                    networkProfile: networkProfile
                 ).run()
                 guard response.statusCode == 200,
                       let payload = try? JSONDecoder().decode(HealthPayload.self, from: response.body) else {
@@ -180,7 +229,7 @@ struct CantripRemoteAPI {
                 var request = URLRequest(
                     url: url,
                     cachePolicy: .reloadIgnoringLocalCacheData,
-                    timeoutInterval: 3
+                    timeoutInterval: limits.probeStall
                 )
                 request.httpMethod = "GET"
                 request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
@@ -188,7 +237,8 @@ struct CantripRemoteAPI {
                 if let localKey = CantripLocalClientKey.key(for: url) {
                     request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
                 }
-                let (data, response) = try await (urlSession ?? Self.probeSession).data(for: request)
+                let probePool = networkProfile.usesWeakSignalTuning ? Self.cellularProbeSession : Self.probeSession
+                let (data, response) = try await (urlSession ?? probePool).data(for: request)
                 guard let http = response as? HTTPURLResponse,
                       http.statusCode == 200,
                       let payload = try? JSONDecoder().decode(HealthPayload.self, from: data) else {

@@ -6,7 +6,7 @@ enum CantripRemoteConnectionState: Equatable {
     case connected
 }
 
-enum CantripDeliveryMode: String, CaseIterable, Identifiable {
+enum CantripDeliveryMode: String, CaseIterable, Identifiable, Codable, Sendable {
     case auto
     case queue
     case interrupt
@@ -798,6 +798,8 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// The section this tab is filed under; nil shows it under Tabs.
     var sectionID: String? = nil
     var supportsPagedHistory: Bool? = nil
+    /// Mac host deduplicates `POST /messages` by `clientMessageID` and supports `?ack=compact`.
+    var supportsIdempotentSend: Bool? = nil
     var supportsVideoAttachments: Bool? = nil
     /// Any document as an attachment; absent from Macs before file uploads.
     var supportsFileAttachments: Bool? = nil
@@ -1424,6 +1426,27 @@ struct CantripTabSectionsResponse: Decodable {
 
 struct CantripSessionResponse: Decodable {
     let session: CantripRemoteSession
+}
+
+/// Lightweight reply from `POST /api/v1/sessions/{id}/messages?ack=compact`.
+struct CantripMessageAckResponse: Decodable, Equatable, Sendable {
+    let ok: Bool
+    let accepted: Bool
+    let deduplicated: Bool
+    let sessionID: String
+    let clientMessageID: String?
+    let messageID: String?
+    let queued: Bool
+    let isStreaming: Bool
+    let queuedCount: Int
+    let historyRevision: String?
+    /// Present only if an older host ignored `?ack=compact` and returned the full session payload.
+    var fallbackSession: CantripRemoteSession? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case ok, accepted, deduplicated, sessionID, clientMessageID, messageID,
+             queued, isStreaming, queuedCount, historyRevision
+    }
 }
 
 struct CantripChildForkResponse: Decodable {

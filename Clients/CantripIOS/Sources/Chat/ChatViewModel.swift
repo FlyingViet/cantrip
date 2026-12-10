@@ -227,6 +227,28 @@ final class ChatViewModel: ObservableObject {
         if speakReply { voice.beginReply() }
 
         scrollToLatestRequest += 1
+        let usesOutbox = images.isEmpty && video == nil && files.isEmpty && macContext == nil
+            && !(remoteDeliveryMode == .auto && targetSessionID == remote.selectedSessionID && remote.chatInputRequest != nil)
+            && remote.supportsOutbox(forSession: targetSessionID)
+        if usesOutbox {
+            let outboxPreview = replyPreview.map {
+                CantripOutboxReplyPreview(author: $0.author ?? "Cantrip", excerpt: $0.excerpt)
+            }
+            let outcome = await remote.sendWithOutbox(
+                text,
+                mode: remoteDeliveryMode,
+                sessionID: targetSessionID,
+                replyTo: replyTo,
+                replyPreview: outboxPreview
+            )
+            if case .enqueued = outcome {
+                remoteDeliveryMode = .auto
+                scrollToLatestRequest += 1
+                return true
+            }
+            return outcome == .sentImmediately
+        }
+
         let isQueuedSend = (remoteDeliveryMode == .queue || remoteDeliveryMode == .auto)
             && remote.selectedSession?.isStreaming == true
         if !isQueuedSend {

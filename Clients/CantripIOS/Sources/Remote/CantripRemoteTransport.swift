@@ -383,6 +383,7 @@ final class CantripLANRequest: @unchecked Sendable {
     let token: String
     let requestData: Data
     let timeout: TimeInterval
+    let connectTimeout: TimeInterval
     let isDirect: Bool
     let queue = DispatchQueue(label: "com.cantrip.remote-request")
     var connection: NWConnection?
@@ -392,17 +393,36 @@ final class CantripLANRequest: @unchecked Sendable {
     var isComplete = false
     var isReady = false
 
-    init(endpoint: NWEndpoint, token: String, method: String, path: String, body: Data?) {
+    init(endpoint: NWEndpoint, token: String, method: String, path: String, body: Data?,
+         extraHeaders: [String: String] = [:],
+         networkProfile: CantripNetworkProfile = CantripNetworkMonitor.shared.currentProfile) {
         self.endpoint = endpoint
         self.token = token
         let payload = body ?? Data()
+        let limits = networkProfile.limits
         // Bonjour peers are `.service` endpoints on this Wi-Fi. A saved direct address (`.hostPort`)
-        // may cross a Tailscale subnet route, so it gets the Tailscale HTTPS route's 3s deadlines.
+        // may cross a Tailscale subnet route (or cellular DERP), so its connect/read deadlines scale
+        // with the active network profile.
         if case .hostPort = endpoint { isDirect = true } else { isDirect = false }
+        connectTimeout = isDirect ? limits.lanDirectConnect : 2
         timeout = method == "GET"
-            ? (CantripRemoteAPI.isContentRead(method: method, path: path) ? 20 : isDirect ? 3 : 2)
+            ? (CantripRemoteAPI.isContentRead(method: method, path: path) ? limits.contentStall : isDirect ? limits.lanDirectRead : 2)
             : (payload.count > 256 * 1024 || CantripRemoteAPI.isUploadRoute(path) ? 60
-                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 95 : 12)
+                : CantripRemoteAPI.isSlowWrite(method: method, path: path) ? 95 : limits.writeStall)
+        let reservedHeaders: Set<String> = [
+            "host", "authorization", "accept", "accept-encoding", "content-type", "content-length", "connection",
+        ]
+        var extra = ""
+        for (name, value) in extraHeaders.sorted(by: { $0.key < $1.key }) {
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmedName.isEmpty,
+                  !reservedHeaders.contains(trimmedName.lowercased()),
+                  trimmedName.unicodeScalars.allSatisfy({
+                      $0.isASCII && ($0.value >= 0x21 && $0.value <= 0x7E) && !"()<>@,;:\\\"/[]?={}".unicodeScalars.contains($0)
+                  }) else { continue }
+            let safeValue = value.replacingOccurrences(of: "\r", with: "").replacingOccurrences(of: "\n", with: "")
+            extra += "\(trimmedName): \(safeValue)\r\n"
+        }
         let header = """
         \(method) \(path) HTTP/1.1\r
         Host: cantrip.local\r
@@ -411,7 +431,7 @@ final class CantripLANRequest: @unchecked Sendable {
         Accept-Encoding: gzip\r
         Content-Type: \(method == "PUT" && CantripRemoteAPI.isUploadRoute(path) ? "application/octet-stream" : "application/json")\r
         Content-Length: \(payload.count)\r
-        Connection: close\r
+        \(extra)Connection: close\r
         \r
 
         """
@@ -471,7 +491,7 @@ final class CantripLANRequest: @unchecked Sendable {
             }
         }
         connection.start(queue: queue)
-        queue.asyncAfter(deadline: .now() + (isDirect ? 3 : 2)) { [weak self] in
+        queue.asyncAfter(deadline: .now() + connectTimeout) { [weak self] in
             guard let self, !self.isReady, !self.isComplete else { return }
             self.finish(.failure(CantripRemoteError.transport(
                 "The local connection timed out."

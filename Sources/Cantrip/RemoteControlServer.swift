@@ -57,6 +57,11 @@ final class RemoteControlServer {
     /// Single-use MCP App view addresses (main actor), valid for a minute.
     var mcpAppViewTokens: [String: (sessionID: UUID, appID: String, expires: Date)] = [:]
     let desktopOverride: RemoteDesktop?
+    let messageIdempotencyOverride: RemoteMessageIdempotencyStore?
+    @MainActor
+    var messageIdempotency: RemoteMessageIdempotencyStore {
+        messageIdempotencyOverride ?? .shared
+    }
     let notificationLifecycleLock = NSLock()
     var notificationLifecycleTask: Task<Void, Never>?
     let liveStatusLifecycleLock = NSLock()
@@ -78,6 +83,7 @@ final class RemoteControlServer {
          liveStatus: RemoteLiveStatus = RemoteLiveStatus(),
          maintenance: RemoteMaintenance? = nil,
          desktop: RemoteDesktop? = nil,
+         messageIdempotency: RemoteMessageIdempotencyStore? = nil,
          voiceVocabulary: VoiceVocabularyService? = nil,
          watchDevices: WatchDeviceRegistry = .shared,
          encodingQueue: DispatchQueue = DispatchQueue(label: "cantrip.remote-encoding", qos: .userInitiated),
@@ -91,6 +97,7 @@ final class RemoteControlServer {
         self.liveStatus = liveStatus
         self.maintenance = maintenance
         desktopOverride = desktop
+        messageIdempotencyOverride = messageIdempotency
         self.voiceVocabulary = voiceVocabulary ?? VoiceVocabularyService(log: requestLog)
         self.encodingQueue = encodingQueue
         self.sendTimeout = sendTimeout

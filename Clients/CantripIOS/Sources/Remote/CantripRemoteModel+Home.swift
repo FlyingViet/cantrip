@@ -33,6 +33,7 @@ extension CantripRemoteModel {
         } catch {
             await lists
             guard isHomeSelected, selection == selectionRevision else { return }
+            if shouldAbsorbTransientFailure(error, detailOnly: true) { return }
             detailError = "Cantrip Home is unavailable. \(error.localizedDescription)"
             errorMessage = error.localizedDescription
             handleReadFailure(error, detailOnly: true)
