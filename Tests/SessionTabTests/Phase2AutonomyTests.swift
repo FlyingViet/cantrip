@@ -148,6 +148,117 @@ extension SessionTabTests {
             child.lastGateDiagnostic = "unit test failed"
             child.heldSignature = "\(ChildTabMerge.preMergeCheckSignaturePrefix)deadbeef"
             precondition((child.autoFixTurnsUsed ?? 0) < RepoPreMergeGateConfig.maximumAutoFixTurns, "bounded auto-fix respects maxAutoFixTurns")
+
+            // End-to-end worktree rebase -> pre-merge gate (.cantrip/gate.json) -> heldSignature dedupe -> fix -> auto-merge!
+            let e2eRepo = root.appendingPathComponent("e2e-rebase-gate", isDirectory: true)
+            let e2eWorktree = root.appendingPathComponent("e2e-rebase-gate-wt", isDirectory: true)
+            let gateRunsFile = root.appendingPathComponent("gate-runs.log")
+            try fm.createDirectory(at: e2eRepo.appendingPathComponent(".cantrip", isDirectory: true), withIntermediateDirectories: true)
+            try fm.createDirectory(at: e2eRepo.appendingPathComponent("scripts", isDirectory: true), withIntermediateDirectories: true)
+
+            let e2eEnv = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+            func runGit(_ dir: String, _ args: [String]) throws {
+                let res = try ProcessRunner.run("/usr/bin/git", ["-C", dir] + args, environment: e2eEnv)
+                precondition(res.succeeded, "git \(args.joined(separator: " ")) failed: \(res.text)")
+            }
+            try runGit(e2eRepo.path, ["init", "-b", "main", "-q"])
+            try runGit(e2eRepo.path, ["config", "user.email", "test@example.com"])
+            try runGit(e2eRepo.path, ["config", "user.name", "Test"])
+
+            // Gate script records each execution and requires BOTH the rebased main file
+            // (`parent_update.txt`) AND `feature.txt == PASS`, proving gate runs AFTER rebase!
+            let e2eGateScript = e2eRepo.appendingPathComponent("scripts/gate.sh")
+            let gateScriptBody = """
+            #!/bin/sh
+            echo run >> "\(gateRunsFile.path)"
+            if [ ! -f parent_update.txt ]; then
+              echo "MISSING parent_update.txt (worktree not rebased onto main)"
+              exit 1
+            fi
+            if [ "$(cat feature.txt 2>/dev/null)" != "PASS" ]; then
+              echo "FEATURE_GATE_FAILED: feature.txt is not PASS"
+              exit 1
+            fi
+            exit 0
+            """
+            try gateScriptBody.write(to: e2eGateScript, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: e2eGateScript.path)
+            try #"{"label":"e2e gate","script":"./scripts/gate.sh","timeoutSeconds":30,"autoFixOnFailure":true,"maxAutoFixTurns":1}"#.write(
+                to: e2eRepo.appendingPathComponent(".cantrip/gate.json"),
+                atomically: true,
+                encoding: .utf8
+            )
+            try "base\n".write(to: e2eRepo.appendingPathComponent("base.txt"), atomically: true, encoding: .utf8)
+            try runGit(e2eRepo.path, ["add", "."])
+            try runGit(e2eRepo.path, ["commit", "-q", "-m", "Base commit with gate.json"])
+            let baseCommit = ChildTabGit.head(e2eRepo.path)!
+
+            // Create child worktree branch at baseCommit and commit failing feature.txt
+            try runGit(e2eRepo.path, ["worktree", "add", "-q", "-b", "cantrip/child/e2e", e2eWorktree.path, baseCommit])
+            try "FAIL".write(to: e2eWorktree.appendingPathComponent("feature.txt"), atomically: true, encoding: .utf8)
+            try runGit(e2eWorktree.path, ["add", "feature.txt"])
+            try runGit(e2eWorktree.path, ["commit", "-q", "-m", "Child initial failing commit"])
+
+            // Advance main AFTER child forked so rebase is required before gate & merge!
+            try "from-main\n".write(to: e2eRepo.appendingPathComponent("parent_update.txt"), atomically: true, encoding: .utf8)
+            try runGit(e2eRepo.path, ["add", "parent_update.txt"])
+            try runGit(e2eRepo.path, ["commit", "-q", "-m", "Main advanced commit"])
+            let movedMainHead = ChildTabGit.head(e2eRepo.path)!
+
+            let savedCheckEnabled = ChildTabMerge.preMergeCheckEnabled
+            let savedCheckOverride = ChildTabMerge.preMergeCheckOverride
+            ChildTabMerge.preMergeCheckEnabled = true
+            ChildTabMerge.preMergeCheckOverride = nil
+            defer {
+                ChildTabMerge.preMergeCheckEnabled = savedCheckEnabled
+                ChildTabMerge.preMergeCheckOverride = savedCheckOverride
+            }
+
+            let e2eRecord = ChildTab(
+                id: UUID(),
+                parentID: UUID(),
+                queueItemID: UUID(),
+                title: "E2E gate child",
+                prompt: "Add feature",
+                parentTitle: "Main",
+                repoRoot: e2eRepo.path,
+                worktree: e2eWorktree.path,
+                branch: "cantrip/child/e2e",
+                baseBranch: "main",
+                baseCommit: baseCommit,
+                createdAt: Date(),
+                updatedAt: Date()
+            )
+
+            // 1) First perform(): rebases onto movedMainHead, runs gate ONCE, holds merge with exact diagnostic + heldSignature!
+            let held1 = ChildTabMerge.perform(e2eRecord)
+            precondition(held1.state == .finished, "Failing gate must hold merge in .finished")
+            precondition(held1.baseCommit == movedMainHead, "Child worktree must be rebased onto moved main HEAD before running gate")
+            precondition(held1.lastGateLabel == "e2e gate", "Exact gate label recorded")
+            precondition(held1.lastGateDiagnostic?.contains("FEATURE_GATE_FAILED") == true, "Exact gate diagnostic recorded (and parent_update.txt was present after rebase!)")
+            let expectedSig = ChildTabMerge.preMergeCheckSignature(tip: ChildTabGit.commit(e2eRepo.path, "cantrip/child/e2e")!)
+            precondition(held1.heldSignature == expectedSig, "heldSignature must record check:<rebasedTip>")
+            precondition(ChildTabGit.head(e2eRepo.path) == movedMainHead, "Main branch must remain untouched while gate fails")
+            let runsAfterFirst = (try String(contentsOf: gateRunsFile, encoding: .utf8)).split(separator: "\n").count
+            precondition(runsAfterFirst == 1, "Gate ran exactly once")
+
+            // 2) Second perform() on unchanged failing tip: heldSignature dedupe skips re-running gate!
+            let held2 = ChildTabMerge.perform(held1)
+            precondition(held2.state == .finished && held2.heldSignature == expectedSig, "Unchanged tip stays held")
+            let runsAfterRetry = (try String(contentsOf: gateRunsFile, encoding: .utf8)).split(separator: "\n").count
+            precondition(runsAfterRetry == 1, "heldSignature dedupe must prevent re-running gate on unchanged failing tip")
+
+            // 3) Child commits fix -> perform() re-runs gate on rebased worktree, passes, and auto-merges into main!
+            try "PASS".write(to: e2eWorktree.appendingPathComponent("feature.txt"), atomically: true, encoding: .utf8)
+            try runGit(e2eWorktree.path, ["add", "feature.txt"])
+            try runGit(e2eWorktree.path, ["commit", "-q", "-m", "Fix feature gate"])
+            let mergedRecord = ChildTabMerge.perform(held2)
+            precondition(mergedRecord.state == .merged, "Passing gate must auto-merge into main, got \(mergedRecord.state) (\(mergedRecord.note ?? ""))")
+            let runsAfterFix = (try String(contentsOf: gateRunsFile, encoding: .utf8)).split(separator: "\n").count
+            precondition(runsAfterFix == 2, "Gate re-ran once on new fix commit")
+            let landedFeature = try String(contentsOf: e2eRepo.appendingPathComponent("feature.txt"), encoding: .utf8)
+            precondition(landedFeature == "PASS", "Merged feature.txt landed on main")
+            precondition(fm.fileExists(atPath: e2eRepo.appendingPathComponent("parent_update.txt").path), "Main commit preserved alongside merged child")
         }
 
         // MARK: 2. Typed Telemetry Collectors & Auto-Regression Guard + Phase-1 Backwards Compatibility

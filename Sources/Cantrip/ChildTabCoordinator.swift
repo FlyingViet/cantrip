@@ -585,7 +585,7 @@ final class ChildTabCoordinator {
         if record.state == .finished,
            let sig = record.heldSignature, sig.hasPrefix(ChildTabMerge.preMergeCheckSignaturePrefix),
            let worktree = record.worktree,
-           let gate = try? PreMergeGateLoader.resolve(in: worktree),
+           let gate = try? PreMergeGateLoader.resolve(in: worktree, baseCommit: record.baseCommit),
            gate.autoFixOnFailure,
            (record.autoFixTurnsUsed ?? 0) < gate.maxAutoFixTurns,
            let childSession = manager?.sessions.first(where: { $0.id == record.id }),
@@ -1456,9 +1456,10 @@ enum ChildTabMerge {
             record.note = "\(name) is on \(current) now, not \(baseBranch). Switch back and choose Try Again, or merge \(branch) yourself."
             return record
         }
+        var effectiveBase = base
         if option == nil {
-            let tip = ChildTabGit.commit(repo, branch)
-            let checkSig = tip.map(preMergeCheckSignature)
+            var tip = ChildTabGit.commit(repo, branch)
+            var checkSig = tip.map(preMergeCheckSignature)
             if record.state == .finished, record.note != nil, let checkSig, record.heldSignature == checkSig {
                 return record
             }
@@ -1478,8 +1479,36 @@ enum ChildTabMerge {
                 record.note = "Git couldn't check the merge: \(text.prefix(200))"
                 return record
             }
+            // Rebase the child worktree onto current HEAD before running the repo's pre-merge gate
+            // so the gate validates the exact combined tree that will land on the target branch.
+            if let worktree = record.worktree, let head = ChildTabGit.head(repo),
+               !ChildTabGit.isAncestor(repo, head, of: branch) {
+                switch ChildTabGit.rebase(worktree: worktree, onto: head, option: nil, parentLabel: current) {
+                case .rebased:
+                    effectiveBase = head
+                    record.baseCommit = head
+                    record.files = ChildTabGit.numstat(repo: repo, base: head, branch: branch)
+                    tip = ChildTabGit.commit(repo, branch)
+                    checkSig = tip.map(preMergeCheckSignature)
+                    if record.state == .finished, record.note != nil, let checkSig, record.heldSignature == checkSig {
+                        return record
+                    }
+                case .conflict(let files, let excerpt):
+                    record.state = .conflict
+                    record.conflictFiles = files
+                    record.conflictExcerpt = excerpt
+                    record.cleanFileCount = max(0, record.files.count - files.count)
+                    record.note = nil
+                    record.heldSignature = nil
+                    return record
+                case .failed(let text):
+                    record.state = .unmerged
+                    record.note = "Git couldn't rebase \(branch) onto \(current): \(text.prefix(200))"
+                    return record
+                }
+            }
             if let worktree = record.worktree,
-               case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: base) {
+               case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: effectiveBase) {
                 Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
                 record.state = .finished
                 record.lastGateLabel = label
@@ -1586,15 +1615,37 @@ enum ChildTabMerge {
             return hold("the parent tab has uncommitted changes to \(fileList(clashing)), which this merge changes. "
                         + busyRetryNote, signature: signature)
         }
+        var effectiveBase = base
+        var effectiveCheckSig = checkSig
+        if let worktree = record.worktree, let head = ChildTabGit.head(repo),
+           !ChildTabGit.isAncestor(repo, head, of: branch) {
+            switch ChildTabGit.rebase(worktree: worktree, onto: head, option: nil, parentLabel: current) {
+            case .rebased:
+                effectiveBase = head
+                record.baseCommit = head
+                record.files = ChildTabGit.numstat(repo: repo, base: head, branch: branch)
+                effectiveCheckSig = ChildTabGit.commit(repo, branch).map(preMergeCheckSignature)
+                if record.state == .finished, record.note != nil,
+                   let effectiveCheckSig, record.heldSignature == effectiveCheckSig {
+                    return record
+                }
+            case .conflict(let files, _):
+                return hold("merging it now would conflict in \(files.isEmpty ? "some files" : fileList(files)), so nothing was changed. "
+                            + "Cantrip tries again when the parent tab commits, and when it's idle shows the choices if it still conflicts.",
+                            signature: signature)
+            case .failed(let text):
+                return hold("Git couldn't rebase the child branch (\(text.prefix(160))). \(busyRetryNote)", signature: signature)
+            }
+        }
         if let worktree = record.worktree,
-           case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: base) {
+           case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: effectiveBase) {
             Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
             record.lastGateLabel = label
             record.lastGateDiagnostic = detail
             return hold("pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again.",
-                        signature: checkSig ?? signature)
+                        signature: effectiveCheckSig ?? signature)
         }
-        record.commits = ChildTabGit.commitLines(repo, base: base, branch: branch, limit: commitLimit)
+        record.commits = ChildTabGit.commitLines(repo, base: effectiveBase, branch: branch, limit: commitLimit)
         switch ChildTabGit.merge(repo: repo, branch: branch, message: "Merge child tab: \(record.title)") {
         case .merged(let commit):
             var done = merged(record, commit: commit, repo: repo, branch: branch)
@@ -1686,6 +1737,23 @@ enum ChildTabMerge {
                 return record
             }
             record.files = ChildTabGit.numstat(repo: worktree, base: target.trackingRef, branch: branch)
+            if option == nil {
+                let rebasedTip = ChildTabGit.commit(worktree, branch)
+                let checkSig = rebasedTip.map(preMergeCheckSignature)
+                if record.state == .finished, record.note != nil, let checkSig, record.heldSignature == checkSig {
+                    return record
+                }
+                let targetBase = ChildTabGit.commit(worktree, target.trackingRef) ?? base
+                if case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: targetBase) {
+                    Log.write("child-tabs: pre-merge check (\(label)) failed before remote push for \"\(record.title)\": \(detail)")
+                    record.state = .finished
+                    record.lastGateLabel = label
+                    record.lastGateDiagnostic = detail
+                    record.note = "Waiting: pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again."
+                    record.heldSignature = checkSig
+                    return record
+                }
+            }
             switch ChildTabGit.push(worktree: worktree, branch: branch, to: target) {
             case .pushed:
                 return merged(record, commit: ChildTabGit.commit(worktree, branch), repo: repo, branch: branch, landed: true)
