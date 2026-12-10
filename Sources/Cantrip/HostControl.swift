@@ -33,6 +33,8 @@ final class HostControl {
             return TabInsight.handle(request, manager: manager)
         case "schedule":
             return HomeUpcoming.shared.handle(request)
+        case "lease":
+            return ResourceLeaseManager.shared.handleCLI(request)
         case "handoffs":
             switch request["action"] as? String {
             case "fork": return forkHandoff(request)

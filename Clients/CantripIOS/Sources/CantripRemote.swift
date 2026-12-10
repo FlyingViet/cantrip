@@ -133,6 +133,21 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeUpcomingError: String?
     /// The item a cancel or resume is being sent for.
     @Published var homeUpcomingChangingID: String?
+    /// Phase-1 Goal Engine & Resource Lease state (`/api/v1/home/goals` & `/api/v1/home/leases`).
+    @Published var homeGoals: [CantripGoal] = []
+    @Published var homeGoalsSupported = false
+    @Published var homeGoalsError: String?
+    @Published var homeGoalChangingID: String?
+    @Published var homeLeases: [CantripResourceLease] = []
+    @Published var homeLeaseDefinitions: [CantripResourceDefinition] = []
+    @Published var homeLeaseMemory: CantripResourceMemoryStatus?
+    @Published var homeLeasesSupported = false
+    @Published var homeLeasesError: String?
+    @Published var homeLeaseChangingID: String?
+    var homeGoalsFetched: (revision: String, goals: [CantripGoal])?
+    var homeGoalsRefreshInFlight = false
+    var homeLeasesFetched: (revision: String, leases: [CantripResourceLease])?
+    var homeLeasesRefreshInFlight = false
     @Published var homeBackground: CantripHomeBackgroundSnapshot?
     /// The hidden run (by session ID) the Background sheet should reveal, e.g. from a push.
     @Published var homeBackgroundFocus: String?
@@ -946,6 +961,7 @@ final class CantripRemoteModel: ObservableObject {
             homeViewThumbnails = [:]
             homeViewThumbnailsFetchedAt = [:]
             resetHomeUpcoming()
+            resetAutonomyState()
             homeBuilds = nil
             homeBuildsError = nil
             homeBackground = nil
@@ -1086,6 +1102,7 @@ final class CantripRemoteModel: ObservableObject {
             homeViewThumbnails = [:]
             homeViewThumbnailsFetchedAt = [:]
             resetHomeUpcoming()
+            resetAutonomyState()
             homeBuilds = nil
             homeBuildsError = nil
             homeBackground = nil

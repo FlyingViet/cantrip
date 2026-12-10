@@ -13,6 +13,7 @@ struct CantripHomeBlock: Equatable {
         case suggestion = "cantrip-suggestion"
         case rule = "cantrip-rule"
         case agent = "cantrip-agent"
+        case goal = "cantrip-goal"
 
         var item: String {
             switch self {
@@ -26,6 +27,7 @@ struct CantripHomeBlock: Equatable {
             case .suggestion: return "suggestion"
             case .rule: return "shared rule"
             case .agent: return "specialist agent"
+            case .goal: return "goal"
             }
         }
     }
@@ -229,6 +231,8 @@ enum CantripHomeProtocol {
             return .rule
         case "cantrip-agent", "cantrip-agents", "cantrip-specialist-agent", "cantrip-specialist-agents":
             return .agent
+        case "cantrip-goal", "cantrip-goals":
+            return .goal
         default:
             return nil
         }
@@ -454,6 +458,8 @@ enum CantripHomeProtocol {
             return #"{"id":null or "rule UUID","delete":false,"title":"short title","instruction":"rule text","kind":"guidance|guardrail","category":"safety|privacy|style|travel|finance|career|health|general","enabled":true,"autoAttachToNewAgents":false,"guardrailSpec":null or {"preset":"approvalBeforeSpending|approvalBeforeBooking|approvalBeforeMessaging|readOnlyMCP|noShell|noFileWrites|noExternalNetwork|custom","mcpServers":["optional"]},"clearGuardrailSpec":false,"assignedAgentIDs":["optional agent UUID or exact name"]}"#
         case .agent:
             return ##"{"id":null or "agent UUID","delete":false,"name":"Agent Name","subtitle":"short role","icon":"SF Symbol","accent":"#4C9DFF","expertise":"domain brief","sharedRuleLinks":[{"ruleID":"rule UUID or exact title","paused":false}],"customRules":[{"instruction":"agent-only rule","kind":"guidance|guardrail","category":"general","enabled":true,"guardrailSpec":null}],"allowedMCPServers":["personal"],"ownedSpaceIDs":["space UUID"],"ownedTaskIDs":["task UUID"],"collaborateWithAgents":true,"allowedCollaborators":["agent UUID or exact name"],"showInCantrip":true,"canAccessCodingProjects":false,"modelTier":"auto|fast|standard|deep|local","privacyMode":"cloudAllowed|localOnly","notificationTarget":"familiar|cantrip|both"}"##
+        case .goal:
+            return #"{"id":null or "existing goal UUID","action":null or "pause|resume|cancel","title":"short goal title","summary":"concise objective","budget":{"maxIterations":12,"maxWallMinutes":120,"maxConsecutiveSameError":3},"milestones":[{"id":"m1","title":"Milestone title","summary":"what this stage delivers","dependsOn":[],"requiredLeases":["build-slot"],"targetTabID":null,"workdir":null,"handoffPrompt":null,"predicates":[{"id":"p1","kind":"commandExit|jsonMetric|handoffComplete|waiterComplete","label":"Exit check","executable":null,"arguments":null,"jsonPath":null,"fieldPath":null,"op":null,"expectedNumber":null}]}]}"#
         case .delegate:
             return #"{"tabID":"tab UUID from the list" (or "agentID":"specialist agent UUID from the list", or only when the user asked for a new tab, "newTab":{"title":"tab name","section":"section name or null","folder":"existing absolute folder or null"}),"summary":"short label","goal":"what the tab or specialist should achieve","context":["facts, names, paths and IDs it needs"],"constraints":["limits"],"doneWhen":"what finished looks like","dependsOn":"other work in that tab it must wait for, or null","prompt":"optional extra instructions"}"#
         }

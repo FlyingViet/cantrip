@@ -2543,6 +2543,7 @@ extension ChatSession {
         To change an existing task, use its UUID in `id`; omit `title`
         or `prompt` to keep the saved ones. A schedule you send replaces the old one, so list
         every run time the task should keep (for example add 22:00 to an existing 08:30).
+        \(GoalEngine.homeProtocolGuidance)
         Background tasks run in parallel. When a task summarizes or depends on other tasks'
         results (for example a briefing that reviews the trackers), list those task UUIDs in
         `runsAfter`: it then starts after their runs due at or before it finish, waiting at most
@@ -2744,7 +2745,7 @@ extension ChatSession {
                 notices.append(try saveCantripHomeBlock(block, lintBlocking: lintBlocking, messageIndex: index))
             } catch {
                 let message = CantripHomeProtocol.describe(error)
-                let item = [.artifact, .muse, .view, .space, .suggestion].contains(block.kind) ? block.kind.item : "task"
+                let item = [.artifact, .muse, .view, .space, .suggestion, .goal].contains(block.kind) ? block.kind.item : "task"
                 let notice = "Could not save \(item): \(message)"
                 if CantripHomeProtocol.isCorrectable(error) {
                     failures.append(.init(kind: block.kind, payload: block.payload, message: message, notice: notice))
@@ -2799,6 +2800,10 @@ extension ChatSession {
             let proposal = try CantripHomeProtocol.decode(HomeSuggestionProposal.self, from: block.payload)
             let applied = try HomeSuggestions.shared.apply(proposal, sourceTaskID: cantripHomeTask?.id)
             return applied.notice
+        case .goal:
+            return try GoalEngine.shared.applyHomeBlockPayload(
+                block.payload, allowed: isAttendedHomeOrFamiliar, originSessionID: id
+            )
         case .records:
             let batch = try CantripHomeProtocol.decode(CantripHomeTaskRecordBatch.self, from: block.payload)
             let result = try store.apply(batch)

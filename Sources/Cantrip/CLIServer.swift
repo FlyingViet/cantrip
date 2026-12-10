@@ -162,6 +162,13 @@ final class CLIServer {
                 }
                 return
             }
+            if obj["command"] as? String == "goal" {
+                Task { @MainActor [weak self] in
+                    let reply = await GoalEngine.shared.handleCLI(obj)
+                    self?.send(reply, on: connection, close: true)
+                }
+                return
+            }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 let reply = MainActor.assumeIsolated { self.controlHandler?(obj) }

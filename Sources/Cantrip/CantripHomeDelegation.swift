@@ -648,6 +648,12 @@ final class CantripHomeDelegations {
                         if next.isAgent != true {
                             updatedProjectHandoffs.append(next)
                         }
+                        if current.isActive && !next.isActive {
+                            let settled = next
+                            Task { @MainActor in
+                                await GoalEngine.shared.handleDelegationSettled(settled)
+                            }
+                        }
                     }
                     if next.isAgent == true, (next != current || needsAgentDelivery) {
                         pendingAgentDeliveries.append(next)

@@ -747,7 +747,7 @@ enum SpecialistAgentReportBack {
             2. Highlight the top concrete findings, numbers, trade-offs, file/path citations, or action items strictly from the agent report (never invent facts).
             3. Keep it scannable and concise — the user can tap the collapsed card above to read the full report, so synthesize rather than copy-pasting the whole output.
             4. End with the clearest concrete next step (or one concise confirmation question if spending, booking, code changes, or external action needs approval).
-            5. CRITICAL: Do NOT delegate again, do NOT emit `cantrip-delegate`, `cantrip-agent`, `cantrip-rule`, `cantrip-task`, or `cantrip-space` blocks, and do NOT run tools to redo the agent's work.\(firewallNote)
+            5. CRITICAL: Do NOT delegate again, do NOT emit `cantrip-delegate`, `cantrip-agent`, `cantrip-rule`, `cantrip-task`, `cantrip-goal`, or `cantrip-space` blocks, and do NOT run tools to redo the agent's work.\(firewallNote)
             """
         } else {
             header = """
@@ -763,7 +763,7 @@ enum SpecialistAgentReportBack {
             3. Preserve concrete numbers, prices, dates, names, and findings strictly from the agent reports (never invent facts).
             4. If any agent failed or stopped, briefly call out the gap or caveat and keep the recommendation grounded in what succeeded.
             5. End with the clearest concrete next step (or one concise confirmation question if spending, booking, messaging, or external action needs user approval).
-            6. CRITICAL: Do NOT delegate again, do NOT emit `cantrip-delegate`, `cantrip-agent`, `cantrip-rule`, `cantrip-task`, or `cantrip-space` blocks, and do NOT run tools to redo the agents' work.\(firewallNote)
+            6. CRITICAL: Do NOT delegate again, do NOT emit `cantrip-delegate`, `cantrip-agent`, `cantrip-rule`, `cantrip-task`, `cantrip-goal`, or `cantrip-space` blocks, and do NOT run tools to redo the agents' work.\(firewallNote)
             """
         }
         var lines: [String] = [header]

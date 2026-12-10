@@ -180,6 +180,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripHomeRevampTests.swift
       - path: ../CantripIOS/Tests/CantripServerReachabilityTests.swift
       - path: ../CantripIOS/Tests/CantripResilienceTests.swift
+      - path: ../CantripIOS/Tests/CantripAutonomyTests.swift
       - path: ../CantripIOS/Tests/VoiceAuthorizationTests.swift
     dependencies:
       - target: CantripGatewayMac

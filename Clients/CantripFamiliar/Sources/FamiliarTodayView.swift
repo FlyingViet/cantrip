@@ -23,6 +23,8 @@ struct FamiliarTodayView: View {
             VStack(alignment: .leading, spacing: 22) {
                 headerSection
                 suggestionsSection
+                CantripGoalsSectionView(remote: remote, style: .familiar, twoColumn: displayTraits.isUnfoldedDuo)
+                CantripLeasesSectionView(remote: remote, style: .familiar, twoColumn: displayTraits.isUnfoldedDuo)
                 pinnedSpacesSection
                 if !remote.homeViews.isEmpty {
                     nativeViewsSection

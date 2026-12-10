@@ -78,11 +78,17 @@ extension CantripRemoteModel {
         let orderRevision = homeTaskOrderRevision
         let tasksRevision = homeTasksFetched.flatMap { $0.tasks == homeTasks ? $0.revision : nil }
         let artifactsRevision = homeArtifactsFetched.flatMap { $0.artifacts == homeArtifacts ? $0.revision : nil }
-        // Views, Upcoming and live run cards, when this Mac is known to serve them, load alongside the lists.
+        // Views, Upcoming, Goals, Leases and live run cards load alongside the lists.
         let views = homeViewsSupported ? Task { await self.refreshHomeViews() } : nil
         let upcoming = homeUpcomingViewers > 0 ? Task { await self.refreshHomeUpcoming() } : nil
+        let goalsTask = Task { await self.refreshHomeGoals() }
+        let leasesTask = Task { await self.refreshHomeLeases() }
         let liveCards = CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards)
             ? Task { await self.refreshHomeLiveCards() } : nil
+        defer {
+            _ = goalsTask
+            _ = leasesTask
+        }
         defer {
             if let views, Task.isCancelled { views.cancel() }
             if let upcoming, Task.isCancelled { upcoming.cancel() }
@@ -259,8 +265,10 @@ extension CantripRemoteModel {
         guard isConfigured, homeInspectorViewers > 0 else { return }
         async let spaces: Void = homeSpacesSupported ? refreshHomeSpaces() : ()
         async let upcoming: Void = refreshHomeUpcoming()
+        async let goals: Void = refreshHomeGoals()
+        async let leases: Void = refreshHomeLeases()
         async let background: Void = refreshHomeBackground()
-        _ = await (spaces, upcoming, background)
+        _ = await (spaces, upcoming, goals, leases, background)
     }
 
     /// Upcoming, sent with its revision while the shown list is still the one fetched. An older Mac

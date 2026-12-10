@@ -358,6 +358,11 @@ struct SessionTabTests {
             print("Remote idempotency & compact ACK tests passed")
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "autonomy" {
+            try await testGoalEngineAndResourceLeases()
+            print("Goal Engine, Circuit Breakers & Resource Lease tests passed")
+            return
+        }
 
         var metadata = SessionTabMetadata()
         try metadata.rename("  Work\n  tab  ")
@@ -450,6 +455,7 @@ struct SessionTabTests {
         try await testPrivateLocal()
         try await testRemoteRequestIsolation()
         try await testRemoteMessageIdempotency()
+        try await testGoalEngineAndResourceLeases()
         try await testRemoteHistory()
         try await testRemoteCompression()
         try await testRemoteEntityTags()

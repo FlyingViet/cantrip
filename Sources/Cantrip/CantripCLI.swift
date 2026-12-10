@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "sim", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "sim", "lease", "goal", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -21,6 +21,8 @@ enum CantripCLI {
             case "tab", "tabs": return try tab(Array(arguments.dropFirst()))
             case "handoffs": return try handoffs(Array(arguments.dropFirst()))
             case "sim": return try sim(Array(arguments.dropFirst()))
+            case "lease": return try lease(Array(arguments.dropFirst()))
+            case "goal": return try goal(Array(arguments.dropFirst()))
             case "mcp": return try mcp(Array(arguments.dropFirst()))
             case "api": try api(Array(arguments.dropFirst()))
             case "skills": return try skills(Array(arguments.dropFirst()))
@@ -93,6 +95,10 @@ enum CantripCLI {
                                   for simulatorPoolIdleMinutes, delete members the pool no longer keeps once free,
                                   and old temporary copies; prints the space freed
       cantrip build-queue         Builds running and waiting for a slot (buildQueueEnabled, buildQueueSlots)
+      cantrip goal list|show|create|pause|resume|cancel|evaluate|advance
+                                  Manage multi-milestone Goal DAGs, exit predicates, and circuit breakers (`cantrip goal help`)
+      cantrip lease acquire|release|renew|list|status
+                                  Lease exclusive or counted-slot shared resources with RAM-pressure admission (`cantrip lease help`)
       cantrip schedule add --at TIME --title "What it will do" [--when-home-quiet] [--deadline TIME]
                                   [--tab ID] -- MESSAGE
                                   At TIME ("22:35", "2026-11-20 08:00", "+2h") Cantrip queues MESSAGE in the tab

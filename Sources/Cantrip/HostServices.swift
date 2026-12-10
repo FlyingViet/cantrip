@@ -163,6 +163,11 @@ final class HostServices {
             }
         }
         self.remoteControlServer = remoteControlServer
+        GoalEngine.shared.attachHost(
+            manager: manager,
+            remote: remoteControlServer,
+            postsMacNotifications: postsMacNotifications
+        )
         CodeModeHost.manager = manager
         MCPHost.shared.start(remote: remoteControlServer, postsMacNotifications: postsMacNotifications)
         BackendStatusMonitor.shared.remote = remoteControlServer

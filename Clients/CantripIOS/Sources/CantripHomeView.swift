@@ -376,6 +376,7 @@ struct CantripHomeTasksView: View {
     @State private var deleting: CantripHomeTask?
     @State private var supportsReordering: Bool
     @State private var isMutating: Bool
+    @State private var hasAutonomyContent: Bool
 
     init(remote: CantripRemoteModel, openChat: @escaping (String?) -> Void,
          openRun: ((String) -> Void)? = nil, showChat: (() -> Void)? = nil) {
@@ -394,6 +395,7 @@ struct CantripHomeTasksView: View {
         _upcomingChangingID = State(initialValue: remote.homeUpcomingChangingID)
         _supportsReordering = State(initialValue: remote.homeTasksSupportReordering)
         _isMutating = State(initialValue: remote.isMutating)
+        _hasAutonomyContent = State(initialValue: !remote.homeGoals.isEmpty || !remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || remote.homeGoalsError != nil || remote.homeLeasesError != nil)
         _homeDataError = State(initialValue: remote.homeDataError)
         _isLoadingHomeData = State(initialValue: remote.isLoadingHomeData)
         _homeAvailable = State(initialValue: remote.selectedSession?.isCantripHome == true)
@@ -419,7 +421,7 @@ struct CantripHomeTasksView: View {
                     description: Text(detailError
                         ?? "Enable Cantrip Home in the Mac app's settings.")
                 )
-            } else if tasks.isEmpty, shownViews.isEmpty, upcoming.isEmpty, !isLoadingHomeData {
+            } else if tasks.isEmpty, shownViews.isEmpty, upcoming.isEmpty, !hasAutonomyContent, !isLoadingHomeData {
                 ContentUnavailableView {
                     Label("No tasks yet", systemImage: "checklist")
                 } description: {
@@ -435,6 +437,13 @@ struct CantripHomeTasksView: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
+                    Section {
+                        CantripGoalsSectionView(remote: remote, style: .inspector, inList: true)
+                        CantripLeasesSectionView(remote: remote, style: .inspector, inList: true)
+                    }
+                    #if os(iOS)
+                    .listRowBackground(Color.clear)
+                    #endif
                     if shownViews.isEmpty, !upcomingSupported {
                         taskRows
                             #if os(iOS)
@@ -527,7 +536,8 @@ struct CantripHomeTasksView: View {
             upcoming: $upcoming,
             upcomingSupported: $upcomingSupported,
             upcomingError: $upcomingError,
-            upcomingChangingID: $upcomingChangingID
+            upcomingChangingID: $upcomingChangingID,
+            hasAutonomyContent: $hasAutonomyContent
         ))
         .modifier(CantripHomeTasksStatusSyncModifier(
             remote: remote,
@@ -783,6 +793,12 @@ private struct CantripHomeTasksViewsUpcomingSyncModifier: ViewModifier {
     @Binding var upcomingSupported: Bool
     @Binding var upcomingError: String?
     @Binding var upcomingChangingID: String?
+    @Binding var hasAutonomyContent: Bool
+
+    private func recomputeAutonomy() {
+        hasAutonomyContent = (remote.homeGoalsSupported && (!remote.homeGoals.isEmpty || remote.homeGoalsError != nil))
+            || (remote.homeLeasesSupported && (!remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || remote.homeLeasesError != nil))
+    }
 
     func body(content: Content) -> some View {
         content
@@ -794,6 +810,13 @@ private struct CantripHomeTasksViewsUpcomingSyncModifier: ViewModifier {
             .onReceive(remote.$homeUpcomingSupported.removeDuplicates()) { upcomingSupported = $0 }
             .onReceive(remote.$homeUpcomingError.removeDuplicates()) { upcomingError = $0 }
             .onReceive(remote.$homeUpcomingChangingID.removeDuplicates()) { upcomingChangingID = $0 }
+            .onReceive(remote.$homeGoals.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeGoalsSupported.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeGoalsError.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeLeases.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeLeaseMemory.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeLeasesSupported.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeLeasesError.removeDuplicates()) { _ in recomputeAutonomy() }
     }
 }
 

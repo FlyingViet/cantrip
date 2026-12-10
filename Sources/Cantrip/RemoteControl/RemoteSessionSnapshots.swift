@@ -311,6 +311,10 @@ extension RemoteControlServer {
             if !background.isEmpty { result["backgroundTaskCount"] = background.count }
             result["backgroundTaskIDs"] = background.map(\.id)
         }
+        if session.isCantripHome || session.isFamiliar {
+            result["supportsGoals"] = true
+            result["supportsLeases"] = true
+        }
         if session.isCantripHome {
             // Drives the Background button badge without fetching the run list.
             result["supportsBackgroundRuns"] = true

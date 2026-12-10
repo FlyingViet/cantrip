@@ -271,6 +271,24 @@ enum DuplexVoiceToolPolicy {
         case "sim":
             guard rest.first?.lowercased() == "list" else { return false }
             return rest.dropFirst().allSatisfy { $0 == "--json" }
+        case "goal":
+            let action = rest.first?.lowercased() ?? "list"
+            if action == "list" {
+                return rest.dropFirst().allSatisfy { $0 == "--json" }
+            }
+            if action == "show" {
+                return rest.count >= 2 && rest.dropFirst(2).allSatisfy { $0 == "--json" }
+            }
+            return false
+        case "lease":
+            let action = rest.first?.lowercased() ?? "list"
+            if action == "list" {
+                return rest.dropFirst().allSatisfy { $0 == "--json" }
+            }
+            if action == "status" {
+                return rest.dropFirst().allSatisfy { $0 == "--json" || !$0.hasPrefix("-") }
+            }
+            return false
         case "mascot":
             let action = rest.first?.lowercased() ?? "list"
             guard action == "list" || action == "status" else { return false }

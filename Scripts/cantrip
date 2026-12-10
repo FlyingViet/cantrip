@@ -14,6 +14,7 @@ Usage:
   cantrip pair | status | config | doctor | cleanup  (see `cantrip help`)
   cantrip secret list | sync | run NAME... -- cmd     (secrets broker)
   cantrip privacy report|test · muse feeds|log|requests · handoffs · sim acquire|release
+          · goal list|create|pause|resume · lease acquire|release|list|status
           · api · weather [PLACE] · build-queue · seed-worktree PATH   (see `cantrip help`)
   cantrip schedule add|wait|describe|list|cancel|resume   (Home's Upcoming: steps for later)
 
@@ -265,6 +266,8 @@ COMMAND_ACTIONS = {
     "privacy": {"report", "test", "help"},
     "muse": {"feeds", "log", "requests", "send", "status", "help"},
     "sim": {"acquire", "release", "list", "adopt", "tidy", "help"},
+    "goal": {"list", "show", "create", "pause", "resume", "cancel", "evaluate", "advance", "record-failure", "help"},
+    "lease": {"acquire", "release", "renew", "list", "status", "help"},
     "api": {"key", "help"},
     "handoffs": {"fork", "help"},
     "build-queue": {"run", "status", "list", "help"},

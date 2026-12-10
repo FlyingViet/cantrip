@@ -278,6 +278,7 @@ extension RemoteControlServer {
     .upcoming-text{display:grid;flex:1;gap:2px;min-width:0}.upcoming-title{font-size:14px;font-weight:600;overflow-wrap:anywhere}.upcoming-meta,.upcoming-detail{color:var(--secondary);font-size:12px;line-height:1.35;overflow-wrap:anywhere}
     #tasksPanel .upcoming-action{flex:none;min-height:34px;padding:4px 12px;font-size:13px}#tasksPanel .upcoming-action[aria-busy=true]{opacity:.55;cursor:progress}#tasksPanel .upcoming-more{min-height:34px;margin-top:6px;padding:4px 12px;font-size:13px}
     .upcoming-note{margin:0 0 10px;padding:7px 10px;border-radius:8px;background:var(--surface-2);font-size:13px;overflow-wrap:anywhere}.upcoming-empty{margin:0 0 6px;padding:4px 2px;font-size:14px}
+    \(RemoteControlServer.autonomyWebStyles)
     .views-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none}.view-thumb{position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:196px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}.views-grid.narrow .view-thumb{height:176px}.view-thumb:hover{background:var(--surface-2)}
     .view-thumb-open{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}.view-thumb-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     .view-thumb-body{display:flex;flex:1;flex-direction:column;min-height:0;pointer-events:none}.view-thumb-top{display:flex;align-items:center;gap:6px;min-width:0;padding:0 2px}.view-thumb-icon{width:17px;height:17px;color:var(--accent)}.view-thumb-name{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:650}.view-thumb-badge{width:13px;height:13px;color:var(--secondary)}
@@ -2508,11 +2509,11 @@ extension RemoteControlServer {
       return text.includes("reject")||text.includes("declin")?"rejected":text.includes("offer")?"offer":text==="applied"||text==="application received"?"applied":""}
     function openTasks(){closeTasks();tasksState={token,taskID:null,tasks:[],workspaceCards:{},recordCards:new Map(),revision:null,loaded:false,failed:false,loading:false,openRecords:new Set(),
         views:[],viewsRevision:null,viewsSupported:false,viewsLoading:false,viewID:null,view:null,viewFailed:false,viewFetchedAt:0,
-        upcoming:null,upcomingRevision:null,upcomingLoading:false,upcomingUnsupported:false,upcomingShowAll:false,upcomingBusy:null,upcomingNote:"",upcomingNoteTimer:null,upcomingGeneration:0,
+        upcoming:null,upcomingRevision:null,upcomingLoading:false,upcomingUnsupported:false,upcomingShowAll:false,upcomingBusy:null,upcomingNote:"",upcomingNoteTimer:null,upcomingGeneration:0,goals:null,goalsRevision:null,goalsLoading:false,goalsUnsupported:false,goalsBusy:null,leases:null,leaseDefinitions:[],leaseMemory:null,leasesRevision:null,leasesLoading:false,leasesUnsupported:false,leasesBusy:null,
         timer:setInterval(()=>{loadTasks();refreshOpenRecordCards()},10000)};
       $("tasksSearch").value="";setText($("tasksError"),"");renderTasks();$("tasksPanel").showModal();loadTasks()}
     function closeTasks(){if(tasksState){clearInterval(tasksState.timer);clearTimeout(tasksState.upcomingNoteTimer)}tasksState=null}
-    async function loadTasks(){const state=tasksState;if(!state||state.loading)return;state.loading=true;loadUpcoming();
+    async function loadTasks(){const state=tasksState;if(!state||state.loading)return;state.loading=true;loadUpcoming();loadGoals();loadLeases();
       // Live run cards (forecasts the Mac keeps current) come as stored; loadLiveCards has their current versions.
       try{const data=await api("/api/v1/home/tasks?liveCards=separate"+(state.loaded&&state.revision?`&revision=${encodeURIComponent(state.revision)}`:""));if(state!==tasksState)return;state.failed=false;
         if(data.unchanged){setText($("tasksError"),"");if(state.viewsSupported)loadViews();loadLiveCards(state);return}
@@ -2555,11 +2556,11 @@ extension RemoteControlServer {
     function showTask(id){if(!tasksState)return;const previous=tasksState.taskID;tasksState.taskID=id;tasksState.openRecords.clear();$("tasksSearch").value="";setText($("tasksStatus"),"");renderTasks();$("tasksPanel").scrollTop=0;
       if(id)$("tasksTitle").focus();else Array.from($("tasksBody").querySelectorAll("[data-focus-key]")).find(node=>node.dataset.focusKey===`task:${previous}`)?.focus()}
     function taskListView(state){if(!state.loaded)return homeNode("p","muted tasks-empty","Loading tasks…");
-      const views=viewListSection(state),upcoming=upcomingSection(state),emptyText=state.failed?"Tasks are unavailable right now.":"No tasks yet. Ask Cantrip Home to track or schedule something.";
-      if(!views&&!upcoming){if(!state.tasks.length)return homeNode("p","muted tasks-empty",emptyText);const list=homeNode("ul","task-list");taskListItems(state,list);return list}
+      const views=viewListSection(state),goals=goalsSection(state),leases=leasesSection(state),upcoming=upcomingSection(state),emptyText=state.failed?"Tasks are unavailable right now.":"No tasks yet. Ask Cantrip Home to track or schedule something.";
+      if(!views&&!goals&&!leases&&!upcoming){if(!state.tasks.length)return homeNode("p","muted tasks-empty",emptyText);const list=homeNode("ul","task-list");taskListItems(state,list);return list}
       const box=homeNode("div"),collapsed=homeSectionCollapsed("tasks"),body=homeNode(state.tasks.length?"ul":"div",state.tasks.length?"task-list":"");
       if(!collapsed){if(state.tasks.length)taskListItems(state,body);else body.append(homeNode("p","muted tasks-empty",emptyText))}
-      box.append(...[views,upcoming].filter(Boolean),homeSection("tasks","Tasks",state.tasks.length,"task",body));return box}
+      box.append(...[views,goals,leases,upcoming].filter(Boolean),homeSection("tasks","Tasks",state.tasks.length,"task",body));return box}
     function taskListItems(state,list){
       for(const task of state.tasks){const item=homeNode("li"),card=homeNode("button","task-card");card.type="button";card.dataset.focusKey=`task:${task.id}`;
         const meta=[task.hasSchedule===false?"No schedule":task.enabled?task.schedule.summary:`Paused · ${task.schedule.summary}`];
@@ -2627,9 +2628,10 @@ extension RemoteControlServer {
     // The Mac's message shows for a few seconds; the status region reads it out.
     function showUpcomingNote(state,message){clearTimeout(state.upcomingNoteTimer);state.upcomingNote=message;setText($("tasksStatus"),message);
       state.upcomingNoteTimer=message?setTimeout(()=>{if(state!==tasksState)return;state.upcomingNote="";if(!state.taskID&&!state.viewID)renderTasks()},6000):null}
+    \(RemoteControlServer.autonomyWebScript)
     // Views (docs/views.md): Home's saved screens, pinned first, as a grid of thumbnails. Cantrip sends each as a card built from its sources.
-    // Each Views/Upcoming/Tasks heading collapses its section; this browser remembers it ("1" collapsed).
-    const homeSectionKeys={views:"cantrip.home.views.collapsed",upcoming:"cantrip.home.upcoming.collapsed",tasks:"cantrip.home.tasks.collapsed"},viewThumbs=new Map(),viewThumbsLoading=new Set();
+    // Each Views/Goals/Leases/Upcoming/Tasks heading collapses its section; this browser remembers it ("1" collapsed).
+    const homeSectionKeys={views:"cantrip.home.views.collapsed",goals:"cantrip.home.goals.collapsed",leases:"cantrip.home.leases.collapsed",upcoming:"cantrip.home.upcoming.collapsed",tasks:"cantrip.home.tasks.collapsed"},viewThumbs=new Map(),viewThumbsLoading=new Set();
     let viewsGridWidth=0,viewsGridObserver=null,lastViewsWide=false;
     function homeSectionCollapsed(name){try{return localStorage.getItem(homeSectionKeys[name])==="1"}catch{return false}}
     function setHomeSectionCollapsed(name,collapsed){try{localStorage.setItem(homeSectionKeys[name],collapsed?"1":"0")}catch{}}

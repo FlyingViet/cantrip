@@ -63,6 +63,12 @@ final class HomeUpcoming {
 
     var store = UpcomingStore.standard
     private(set) var records = UpcomingRecords()
+    struct FinishedWait {
+        let exitCode: Int?
+        let summary: String
+        let finishedAt: Date
+    }
+    private var finishedWaits: [UUID: FinishedWait] = [:]
     private weak var manager: SessionManager?
     private var timer: Timer?
     /// When Home last had no background runs, for steps that wait for a quiet Home.
@@ -112,6 +118,18 @@ final class HomeUpcoming {
         }
         if changed { persist() }
         reapWaits()
+        _ = ResourceLeaseManager.shared.reapExpiredAndDead()
+        Task { @MainActor in
+            await GoalEngine.shared.tick()
+        }
+    }
+
+    func hasActiveWait(id: UUID) -> Bool {
+        records.waits.contains { $0.id == id }
+    }
+
+    func finishedWaitSnapshot(id: UUID) -> FinishedWait? {
+        finishedWaits[id]
     }
 
     private func deliver(_ step: ScheduledStep, homeStillBusy: Bool) -> Bool {
@@ -161,6 +179,19 @@ final class HomeUpcoming {
         persist()
         for (wait, how) in ended {
             Log.write("upcoming: wait \(Self.short(wait.id)) ended: \(how)")
+            let exitCode: Int? = wait.statusPath
+                .flatMap { Self.waitFile($0) }
+                .flatMap { try? String(contentsOfFile: $0, encoding: .utf8) }
+                .flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            finishedWaits[wait.id] = FinishedWait(exitCode: exitCode, summary: how, finishedAt: date)
+            if finishedWaits.count > 128 {
+                let oldest = finishedWaits.sorted { $0.value.finishedAt < $1.value.finishedAt }.prefix(finishedWaits.count - 128)
+                for (oldID, _) in oldest { finishedWaits.removeValue(forKey: oldID) }
+            }
+            let waitID = wait.id
+            Task { @MainActor in
+                await GoalEngine.shared.handleWaiterFinished(waitID: waitID, exitCode: exitCode, summary: how)
+            }
             wake(wait, how: how)
         }
     }

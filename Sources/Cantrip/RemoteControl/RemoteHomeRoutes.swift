@@ -759,6 +759,10 @@ extension RemoteControlServer {
             handleHomeSuggestions(request, json: json, parts: parts, manager: manager, on: connection)
         case "upcoming":
             handleHomeUpcoming(request, json: json, parts: parts, on: connection)
+        case "goals":
+            handleHomeGoals(request, json: json, parts: parts, on: connection)
+        case "leases":
+            handleHomeLeases(request, json: json, parts: parts, on: connection)
         case "background":
             if parts.count == 6, parts[5] == "stop" {
                 // POST /api/v1/home/background/<run id>/stop

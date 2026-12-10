@@ -69,6 +69,31 @@
       }
     },
     {
+      "id": "macos-goal-engine",
+      "platform": "macos",
+      "title": "Goal Engine, Milestone DAG, Stuck-Loop Circuit Breakers & Resource Leases",
+      "ownerPaths": [
+        "Sources/Cantrip/GoalEngine.swift",
+        "Sources/Cantrip/GoalPredicates.swift",
+        "Sources/Cantrip/ResourceLeases.swift",
+        "Sources/Cantrip/GoalAndLeaseCLI.swift",
+        "Sources/Cantrip/RemoteControl/RemoteAutonomyRoutes.swift",
+        "Clients/CantripIOS/Sources/CantripAutonomyViews.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripAutonomyModels.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Autonomy.swift"
+      ],
+      "navigation": "Use `cantrip goal` / `cantrip lease` CLI, emit a `cantrip-goal` block in Cantrip Home, or open Live Inspector (macOS/iOS), Today (Familiar), or Tasks (Web) to view Goals & Resource Leases.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["env", "CANTRIP_TAB_TEST_ONLY=autonomy", "make", "test-session-tabs"]
+      },
+      "proof": {
+        "assertions": [
+          "Goal Engine DAG validation, predicate evaluation, circuit-breaker fingerprinting, Resource Lease admission/reclamation, and /api/v1/home/goals + /api/v1/home/leases routes pass"
+        ]
+      }
+    },
+    {
       "id": "macos-watch-route",
       "platform": "macos",
       "title": "Apple Watch Voice-Only Listener & Tailscale Funnel Scoping",

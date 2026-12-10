@@ -590,3 +590,31 @@ id), builds newest first, with install links taken from each build's own
 `manifest.plist`, plus `GET /api/v1/home/builds/{bundle id}/{folder}/icon`.
 Folders without readable metadata, manifest or `app.ipa` are skipped and
 counted; symlinks are never followed. Publishing and removal stay on the Mac.
+
+## Goals, Circuit Breakers, and Resource Leases
+
+Multi-stage work can be coordinated as a durable **Goal** (`~/.cache/Cantrip/home/goals.json`)
+with a milestone DAG, deterministic exit predicates, stuck-loop circuit breakers, and shared
+resource leases (`~/.cache/Cantrip/resource-leases.json`):
+
+- **Home protocol (`cantrip-goal`) & CLI (`cantrip goal`):** Attended Home or Familiar chat can
+  emit a fenced `cantrip-goal` JSON object (or run `cantrip goal create|list|show|pause|resume|cancel|evaluate|advance`)
+  defining milestones (`dependsOn`, cycle-checked via Kahn's topological sort), `requiredLeases`,
+  and exit predicates (`commandExit` with validated non-shell executable + argv, `jsonMetric` dot-path
+  threshold checks, `handoffComplete`, and `waiterComplete`). Goals never bypass `AgentPolicyGate` or
+  approval prompts; delegated milestones run through normal tab handoffs.
+- **Stuck-Loop Detector & budgets:** Every goal and milestone enforces `maxIterations`,
+  `maxWallMinutes`, and `maxConsecutiveSameError`. Volatile runtime strings (timestamps, UUIDs,
+  PIDs, hex addresses, temp paths, durations) are normalized before SHA-256 error fingerprinting;
+  hitting a limit trips the goal to `blocked` or `paused`, releases active leases, and notifies
+  Home/Familiar.
+- **Resource Leases (`cantrip lease acquire|release|renew|list|status`):** Manages exclusive
+  (`capacity: 1`, e.g. `remote-gpu`, `shared-repo`) and counted-slot (`capacity: N`, e.g.
+  `build-slot`) resources with TTL and owner PID/tab liveness reclamation. Memory-guarded
+  resources (`build-slot`, `--memory-guarded`) evaluate macOS `memory_pressure` and free/compressible
+  headroom (`kern.memorystatus_vm_pressure_level` / `kern.memorystatus_level`) before admission.
+- **Host API:** `GET|POST /api/v1/home/goals`, `GET|DELETE /api/v1/home/goals/<id>`,
+  `POST /api/v1/home/goals/<id>/(pause|resume|cancel|evaluate|advance)`,
+  `GET /api/v1/home/leases`, `POST /api/v1/home/leases/acquire`, and
+  `POST /api/v1/home/leases/<id>/(release|renew)`.
+

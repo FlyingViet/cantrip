@@ -62,6 +62,16 @@ final class RemoteControlServer {
     var messageIdempotency: RemoteMessageIdempotencyStore {
         messageIdempotencyOverride ?? .shared
     }
+    let goalEngineOverride: GoalEngine?
+    @MainActor
+    var goalEngine: GoalEngine {
+        goalEngineOverride ?? .shared
+    }
+    let resourceLeasesOverride: ResourceLeaseManager?
+    @MainActor
+    var resourceLeases: ResourceLeaseManager {
+        resourceLeasesOverride ?? .shared
+    }
     let notificationLifecycleLock = NSLock()
     var notificationLifecycleTask: Task<Void, Never>?
     let liveStatusLifecycleLock = NSLock()
@@ -84,6 +94,8 @@ final class RemoteControlServer {
          maintenance: RemoteMaintenance? = nil,
          desktop: RemoteDesktop? = nil,
          messageIdempotency: RemoteMessageIdempotencyStore? = nil,
+         goalEngine: GoalEngine? = nil,
+         resourceLeases: ResourceLeaseManager? = nil,
          voiceVocabulary: VoiceVocabularyService? = nil,
          watchDevices: WatchDeviceRegistry = .shared,
          encodingQueue: DispatchQueue = DispatchQueue(label: "cantrip.remote-encoding", qos: .userInitiated),
@@ -98,6 +110,8 @@ final class RemoteControlServer {
         self.maintenance = maintenance
         desktopOverride = desktop
         messageIdempotencyOverride = messageIdempotency
+        goalEngineOverride = goalEngine
+        resourceLeasesOverride = resourceLeases
         self.voiceVocabulary = voiceVocabulary ?? VoiceVocabularyService(log: requestLog)
         self.encodingQueue = encodingQueue
         self.sendTimeout = sendTimeout
