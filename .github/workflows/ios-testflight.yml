@@ -34,12 +34,12 @@ env:
 
 jobs:
   testflight:
-    # Self-hosted Apple Silicon Mac with Xcode 27.1 (Duo SDK).
-    # Requiring the `xcode-27.1` runner label prevents Xcode-27.2-only runners
+    # Self-hosted Apple Silicon Mac with Xcode 27.2 (Duo SDK).
+    # Requiring the `xcode-27.2` runner label prevents Xcode-27.1-only runners
     # from claiming TestFlight jobs and failing toolchain selection.
     # If other self-hosted runners share the machine, build serially (concurrent
     # codesign collides on the login keychain).
-    runs-on: [self-hosted, macOS, xcode-27.1]
+    runs-on: [self-hosted, macOS, xcode-27.2]
     timeout-minutes: 40
     environment: testflight
     defaults:
@@ -56,7 +56,7 @@ jobs:
 
       - name: Select Duo toolchain for this job
         run: |
-          REQUIRED_SDK="27.1"
+          REQUIRED_SDK="27.2"
           SELECTED=""
           CHECKED=""
           candidates=()
@@ -90,7 +90,7 @@ jobs:
       - name: Toolchain versions
         run: |
           xcodebuild -version
-          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "27.1"
+          test "$(xcrun --sdk iphoneos --show-sdk-version)" = "27.2"
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
           xcodegen --version
 
@@ -133,7 +133,7 @@ jobs:
           SDK=$(/usr/libexec/PlistBuddy -c 'Print :DTSDKName' "$INFO")
           MINIMUM=$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$INFO")
           echo "Archived SDK: $SDK; minimum iOS: $MINIMUM"
-          test "$SDK" = "iphoneos27.1"
+          test "$SDK" = "iphoneos27.2"
           test "$MINIMUM" = "26.0"
 
       - name: Release launch smoke & arm64 stack safety check
