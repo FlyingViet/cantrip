@@ -1,6 +1,6 @@
 import {
-  app, BrowserWindow, dialog, Menu, MenuItemConstructorOptions, ipcMain, IpcMainEvent, IpcMainInvokeEvent,
-  nativeTheme, net, protocol, safeStorage, session, shell,
+  app, BrowserWindow, clipboard, dialog, Menu, MenuItemConstructorOptions, ipcMain, IpcMainEvent, IpcMainInvokeEvent,
+  nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray,
 } from "electron";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -9,11 +9,12 @@ import { backendsBridgeRequest } from "./backendsBridge";
 import { artifactSaveRequest, DownloadResult, downloadError, downloadOverHTTPS, downloadOverPSK } from "./download";
 import { mcpBridgeRequest } from "./mcpBridge";
 import { hooksBridgeRequest } from "./hooksBridge";
+import { LOCAL_CLIENT_KEY_HEADER, WindowsHostServer } from "./host/server";
 import { PairingError, ServerConfig, displayName, parsePairingLink, validateServer, validateToken } from "./pairing";
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
 import { probeAllServers } from "./reachability";
 import { keepNewToken, settingsBridgeRequest, settingsRevisionInfo, takePairingToken } from "./settingsBridge";
-import { Pairing, SettingsStore } from "./store";
+import { LOCAL_HOST_ID, Pairing, SettingsStore } from "./store";
 import { HostRequest, HostResponse, LocalFileError, forwardedHeaders, sendOverHTTPS, sendOverPSK } from "./transport";
 
 const HOST_SCHEME = "cantrip-host";
@@ -56,10 +57,14 @@ protocol.registerSchemesAsPrivileged([{
 if (process.env.CANTRIP_GATEWAY_USER_DATA) app.setPath("userData", process.env.CANTRIP_GATEWAY_USER_DATA);
 
 let store: SettingsStore;
+let localHost: WindowsHostServer | null = null;
+let selectedIsLocal = false;
 let pairing: Pairing | null = null;
 let router: HostRouter | null = null;
 let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quitting = false;
 let pendingLink: string | null = null;
 let pendingNotice: string | null = null;
 let status = { connected: false, route: "", message: "", server: "", connectionID: "" };
@@ -103,19 +108,47 @@ function downloadRoute(route: Route, request: HostRequest, destination: string):
     : downloadOverHTTPS(route.origin, request, net.fetch.bind(net), destination);
 }
 
+function localHostPairing(): Pairing | null {
+  if (!localHost || !localHost.loopbackPort) return null;
+  return {
+    server: {
+      name: `${localHost.configStore.current.hostName} (This PC)`,
+      url: localHost.loopbackOrigin,
+      directAddress: "",
+      tailscaleOnly: true,
+    },
+    token: localHost.token,
+  };
+}
+
+function loadActiveSelection(): { pairing: Pairing | null; isLocal: boolean } {
+  const list = store.list();
+  if (list.selectedID === LOCAL_HOST_ID || (list.selectedID === null && list.servers.length === 0)) {
+    const local = localHostPairing();
+    if (local) return { pairing: local, isLocal: true };
+  }
+  const remote = store.load();
+  if (remote) return { pairing: remote, isLocal: false };
+  const fallback = localHostPairing();
+  return fallback ? { pairing: fallback, isLocal: true } : { pairing: null, isLocal: false };
+}
+
 function configureRouter(): void {
   const selectedPairing = pairing;
+  const isLocal = selectedIsLocal;
   router = selectedPairing
     ? new HostRouter(routesFor(selectedPairing.server), (route, request) => sendRoute(route, request, selectedPairing.token), (route) => {
       if (pairing !== selectedPairing) return;
       log(`route: ${describeRoute(route)}`);
-      updateStatus({ route: describeRoute(route) });
+      updateStatus({ route: isLocal ? `This PC (127.0.0.1:${localHost?.loopbackPort ?? ""})` : describeRoute(route) });
     })
     : null;
   status = {
-    connected: false, route: router ? describeRoute(router.current) : "", message: "",
+    connected: false,
+    route: isLocal && localHost ? `This PC (127.0.0.1:${localHost.loopbackPort})` : router ? describeRoute(router.current) : "",
+    message: "",
     server: pairing ? displayName(pairing.server) : "",
-    connectionID: store.list().selectedID ?? "",
+    connectionID: isLocal ? LOCAL_HOST_ID : (store.list().selectedID ?? ""),
   };
 }
 
@@ -163,7 +196,10 @@ async function handleHostRequest(request: Request): Promise<Response> {
   const requestedRouter = router;
   const headers = forwardedHeaders(request.headers);
   delete headers.authorization;
-  if (isAPI && request.headers.get("x-cantrip-gateway") === GATEWAY_KEY) headers.authorization = `Bearer ${pairing.token}`;
+  if (isAPI && request.headers.get("x-cantrip-gateway") === GATEWAY_KEY) {
+    headers.authorization = `Bearer ${pairing.token}`;
+    if (selectedIsLocal && localHost) headers[LOCAL_CLIENT_KEY_HEADER] = localHost.localKey;
+  }
   const hostRequest: HostRequest = {
     method: request.method,
     path: url.pathname + url.search,
@@ -257,8 +293,12 @@ function createMainWindow(): void {
   mainWindow = window;
   window.on("page-title-updated", (event) => event.preventDefault());
   window.once("ready-to-show", () => window.show());
-  window.on("close", () => {
+  window.on("close", (event) => {
     try { writeFileSync(windowStateFile(), JSON.stringify(window.getNormalBounds())); } catch { /* best effort */ }
+    if (!quitting && localHost?.configStore.current.keepRunningInBackground) {
+      event.preventDefault();
+      window.hide();
+    }
   });
   window.on("closed", () => { if (mainWindow === window) mainWindow = null; });
   window.on("focus", () => window.webContents.send("gateway:active", true));
@@ -397,20 +437,46 @@ function userError(error: unknown): { error: string } {
   return { error: error instanceof PairingError || error instanceof Error ? error.message : String(error) };
 }
 
+function localHostRoutesSummary(): string[] {
+  if (!localHost) return ["Local host unavailable"];
+  const s = localHost.listenerStatus();
+  const routes = [`Local (127.0.0.1:${s.loopbackPort})`];
+  if (localHost.configStore.current.remoteAccessEnabled) {
+    if (s.lanPort && s.lanAddresses[0]) routes.push(`LAN TLS-PSK (${s.lanAddresses[0]}:${s.lanPort})`);
+    if (s.tailscaleURL) routes.push(`HTTPS (${new URL(s.tailscaleURL).host})`);
+  }
+  return routes;
+}
+
 function settingsState() {
   const list = store.list();
+  const remoteServers = list.servers.map((saved) => ({
+    id: saved.id,
+    name: displayName(saved.server),
+    customName: saved.server.name,
+    url: saved.server.url,
+    directAddress: saved.server.directAddress,
+    tailscaleOnly: saved.server.tailscaleOnly,
+    routes: routesFor(saved.server).map(describeRoute),
+    tokenSuffix: saved.token.slice(-4),
+    isLocal: false,
+  }));
+  const localEntry = localHost && localHost.loopbackPort
+    ? [{
+      id: LOCAL_HOST_ID,
+      name: `${localHost.configStore.current.hostName} (This PC)`,
+      customName: localHost.configStore.current.hostName,
+      url: localHost.loopbackOrigin,
+      directAddress: "",
+      tailscaleOnly: false,
+      routes: localHostRoutesSummary(),
+      tokenSuffix: localHost.token.slice(-4),
+      isLocal: true,
+    }]
+    : [];
   return {
-    servers: list.servers.map((saved) => ({
-      id: saved.id,
-      name: displayName(saved.server),
-      customName: saved.server.name,
-      url: saved.server.url,
-      directAddress: saved.server.directAddress,
-      tailscaleOnly: saved.server.tailscaleOnly,
-      routes: routesFor(saved.server).map(describeRoute),
-      tokenSuffix: saved.token.slice(-4),
-    })),
-    selectedID: list.selectedID,
+    servers: [...localEntry, ...remoteServers],
+    selectedID: selectedIsLocal ? LOCAL_HOST_ID : list.selectedID,
     unreadable: list.unreadable,
     status,
     version: app.getVersion(),
@@ -423,17 +489,19 @@ function pushSettingsState(): void {
   settingsWindow?.webContents.send("gateway:servers", settingsState());
 }
 
-/** Connects to the selected Mac (or disconnects when none is): the main window starts fresh. */
+/** Connects to the selected Mac or local Windows host: the main window starts fresh. */
 function activateSelection(source: string): void {
-  pairing = store.load();
+  const next = loadActiveSelection();
+  pairing = next.pairing;
+  selectedIsLocal = next.isLocal;
   configureRouter();
   mainWindow?.webContents.send("gateway:status", status);
   macSettings = null;
   settingsWindow?.webContents.send("gateway:settings-revision", null);
-  log(`${source}: ${pairing ? `routes ${routesFor(pairing.server).map(describeRoute).join(", ")}` : "no Mac selected"}`);
+  log(`${source}: ${selectedIsLocal ? `This PC (127.0.0.1:${localHost?.loopbackPort ?? ""})` : pairing ? `routes ${routesFor(pairing.server).map(describeRoute).join(", ")}` : "no host selected"}`);
   if (pairing) {
     if (mainWindow) {
-      mainWindow.setTitle(`Cantrip Gateway · ${displayName(pairing.server)}`);
+      mainWindow.setTitle(`Cantrip · ${displayName(pairing.server)}`);
       mainWindow.webContents.reloadIgnoringCache();
     } else {
       createMainWindow();
@@ -444,6 +512,7 @@ function activateSelection(source: string): void {
     if (!settingsWindow) openSettings();
     old.destroy();
   }
+  updateTrayMenu();
   pushSettingsState();
 }
 
@@ -557,7 +626,8 @@ function registerIPC(): void {
   ipcMain.handle("gateway:remove", async (event, id: unknown) => {
     fromSettings(event);
     try {
-      const wasSelected = store.list().selectedID === id;
+      if (String(id) === LOCAL_HOST_ID) return { error: "This PC's local host cannot be removed." };
+      const wasSelected = !selectedIsLocal && store.list().selectedID === id;
       store.remove(String(id));
       if (wasSelected) {
         await session.fromPartition(HOST_PARTITION).clearCache();
@@ -665,16 +735,21 @@ async function settingsHostRequest(
   }
 }
 
-/** One request to the Mac with the current token: its status and JSON (null when it isn't JSON). Throws when no route reaches it. */
+/** One request to the Mac (or local Windows host) with the current token. */
 async function sendToMac(path: string, request: { method: "GET" | "POST"; body?: string }): Promise<{ status: number; body: unknown }> {
   if (!router || !pairing) throw new Error("This PC isn't paired with a Mac yet.");
   const headers: Record<string, string> = { accept: "application/json", authorization: `Bearer ${pairing.token}` };
+  if (selectedIsLocal && localHost) headers[LOCAL_CLIENT_KEY_HEADER] = localHost.localKey;
   if (request.body) headers["content-type"] = "application/json";
   const response = await router.request({
     method: request.method, path, headers,
     body: request.body ? Buffer.from(request.body) : undefined,
   });
-  updateStatus({ connected: true, route: describeRoute(router.current), message: "" });
+  updateStatus({
+    connected: true,
+    route: selectedIsLocal && localHost ? `This PC (127.0.0.1:${localHost.loopbackPort})` : describeRoute(router.current),
+    message: "",
+  });
   let body: unknown = null;
   try { body = JSON.parse(response.body.toString("utf8")); } catch { /* not JSON */ }
   return { status: response.status, body };
@@ -787,16 +862,113 @@ function buildMenu(): void {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
+function createTray(): void {
+  if (tray) return;
+  const iconPath = join(__dirname, "../../assets/icon.png");
+  const loaded = nativeImage.createFromPath(iconPath);
+  const icon = loaded.isEmpty() ? nativeImage.createEmpty() : loaded.resize({ width: 16, height: 16 });
+  tray = new Tray(icon);
+  tray.setToolTip("Cantrip");
+  tray.on("click", () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
+      mainWindow.focus();
+    } else {
+      createMainWindow();
+    }
+  });
+  updateTrayMenu();
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const remoteOn = Boolean(localHost?.configStore.current.remoteAccessEnabled);
+  const hostStatusLabel = localHost
+    ? remoteOn
+      ? `Host active · remote access on (:${localHost.loopbackPort})`
+      : `Host active · local only (:${localHost.loopbackPort})`
+    : "Host inactive";
+  const items: MenuItemConstructorOptions[] = [
+    {
+      label: "Open Cantrip",
+      click: () => {
+        if (mainWindow) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.show();
+          mainWindow.focus();
+        } else {
+          createMainWindow();
+        }
+      },
+    },
+    { label: hostStatusLabel, enabled: false },
+    { type: "separator" },
+    {
+      label: "Switch to This PC",
+      enabled: Boolean(localHost) && !selectedIsLocal,
+      click: () => {
+        store.select(LOCAL_HOST_ID);
+        activateSelection("tray switched to This PC");
+      },
+    },
+    {
+      label: "Copy Pairing Link",
+      enabled: Boolean(localHost && remoteOn),
+      click: () => {
+        if (localHost) clipboard.writeText(localHost.pairingLink());
+      },
+    },
+    { label: "Settings…", click: () => openSettings() },
+    { type: "separator" },
+    {
+      label: "Quit Cantrip",
+      click: () => {
+        quitting = true;
+        app.quit();
+      },
+    },
+  ];
+  tray.setContextMenu(Menu.buildFromTemplate(items));
+}
+
+function syncHostLifecycle(): void {
+  if (!localHost) return;
+  const cfg = localHost.configStore.current;
+  if (app.isPackaged && IS_WINDOWS) {
+    try {
+      app.setLoginItemSettings({ openAtLogin: cfg.launchAtLogin });
+    } catch { /* best effort */ }
+  }
+  // If local token rotated while connected to This PC, refresh our local in-memory pairing token.
+  if (selectedIsLocal && pairing && pairing.token !== localHost.token) {
+    pairing = localHostPairing();
+    configureRouter();
+  }
+  updateTrayMenu();
+  pushSettingsState();
+}
+
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
+  app.on("before-quit", () => {
+    quitting = true;
+    void localHost?.stop();
+  });
+  app.on("window-all-closed", () => {
+    if (!localHost?.configStore.current.keepRunningInBackground || quitting) {
+      app.quit();
+    }
+  });
   app.on("second-instance", (_event, argv) => {
     const link = linkFrom(argv);
     if (link) openSettings(link);
     else if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.show();
       mainWindow.focus();
-    } else openSettings();
+    } else createMainWindow();
   });
   app.on("open-url", (event, url) => {
     event.preventDefault();
@@ -804,20 +976,37 @@ if (!app.requestSingleInstanceLock()) {
     else pendingLink = url;
   });
 
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     app.setAppUserModelId(APP_ID);
     if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
     nativeTheme.themeSource = "dark";
     store = new SettingsStore(join(app.getPath("userData"), "settings.json"), safeStorage);
+
+    // Boot the embedded local Windows Cantrip Host so "This PC" is immediately available alongside remote Macs.
+    localHost = new WindowsHostServer({
+      dataDir: join(app.getPath("userData"), "host"),
+      secretBox: safeStorage,
+      onSettingsChanged: () => syncHostLifecycle(),
+      log,
+    });
+    try {
+      await localHost.start();
+    } catch (error) {
+      log(`host: failed to start local host: ${error instanceof Error ? error.message : String(error)}`);
+      localHost = null;
+    }
+
     // Development and automated QA only (ignored in installed builds): pair from a link.
     const qaLink = process.env.CANTRIP_GATEWAY_QA_PAIR_LINK;
     if (qaLink && !app.isPackaged) {
       const parsed = parsePairingLink(qaLink);
       store.add({ name: parsed.name, url: parsed.url, directAddress: parsed.directAddress, tailscaleOnly: parsed.tailscaleOnly }, parsed.token, { select: true });
     }
-    pairing = store.load();
+    const active = loadActiveSelection();
+    pairing = active.pairing;
+    selectedIsLocal = active.isLocal;
     configureRouter();
-    log(`start ${app.getVersion()} on ${process.platform}-${process.arch}; ${pairing ? `paired, routes: ${routesFor(pairing.server).map(describeRoute).join(", ")}` : "not paired"}`);
+    log(`start ${app.getVersion()} on ${process.platform}-${process.arch}; ${selectedIsLocal ? `local host :${localHost?.loopbackPort ?? "?"}` : pairing ? `paired, routes: ${routesFor(pairing.server).map(describeRoute).join(", ")}` : "not paired"}`);
 
     const hostSession = session.fromPartition(HOST_PARTITION);
     hostSession.protocol.handle(HOST_SCHEME, handleHostRequest);
@@ -852,6 +1041,8 @@ if (!app.requestSingleInstanceLock()) {
           : ["notifications", "fullscreen"].includes(permission));
     registerIPC();
     buildMenu();
+    createTray();
+    syncHostLifecycle();
 
     const link = linkFrom(process.argv) ?? pendingLink ?? undefined;
     if (pairing) createMainWindow();

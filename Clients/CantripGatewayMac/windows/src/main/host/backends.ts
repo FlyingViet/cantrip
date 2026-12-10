@@ -1,0 +1,1091 @@
+import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { AgyHookServer, installAgyHook } from "./agyHookServer";
+import { killTree, stripAnsi, type CommandSpec, type HostBackendMonitor } from "./cliDiscovery";
+import type { HostBackendKind, HostConfig } from "./hostConfig";
+import type { ActionKind, NormalizedToolAction } from "./policyAndHooks";
+
+export interface BackendTurnHistory {
+  role: "user" | "assistant";
+  text: string;
+}
+
+export interface BackendActivityEvent {
+  id: string;
+  title: string;
+  toolName: string;
+  state: "running" | "succeeded" | "failed" | "cancelled";
+  input?: string;
+  output?: string;
+}
+
+export type BackendRunEvent =
+  | { type: "session"; sessionID: string }
+  | { type: "status"; text: string }
+  | { type: "thinkingDelta"; text: string }
+  | { type: "textDelta"; text: string }
+  | { type: "activity"; activity: BackendActivityEvent }
+  | { type: "usage"; inputTokens: number; outputTokens: number; cachedInputTokens?: number }
+  | { type: "done" }
+  | { type: "failure"; message: string };
+
+export interface ToolDecision {
+  allow: boolean;
+  reason?: string;
+  decidedBy?: string;
+  additionalContext?: string;
+}
+
+export interface BackendRunRequest {
+  tabID: string;
+  backend: HostBackendKind;
+  prompt: string;
+  workdir: string;
+  model: string;
+  effort: string;
+  contextTier: string;
+  allowActions: boolean;
+  resumeSessionID?: string;
+  attachmentPaths?: string[];
+  previousTurns: BackendTurnHistory[];
+  config: HostConfig;
+  localAPIKey: string;
+  hostDataDir: string;
+  homeDirOverride?: string;
+  checkTool: (action: NormalizedToolAction) => Promise<ToolDecision>;
+}
+
+export interface BackendRunHandle {
+  cancel(): void;
+}
+
+export interface HostBackendRuntime {
+  run(request: BackendRunRequest, onEvent: (event: BackendRunEvent) => void): BackendRunHandle;
+}
+
+const AGY_SUPPORTED_EFFORTS = new Set(["none", "low", "medium", "high", "xhigh", "max"]);
+const AGY_EMBEDDED_SUFFIXES = ["xhigh", "high", "medium", "low", "none", "max"];
+
+/** Avoids agy CLI `--model ... conflicts with --effort=...` rejections. */
+export function effectiveAgyEffortFlag(model: string, effort: string): string | null {
+  const norm = effort.trim().toLowerCase();
+  if (!AGY_SUPPORTED_EFFORTS.has(norm)) return null;
+  const lowerModel = model.trim().toLowerCase();
+  if (lowerModel && lowerModel !== "auto") {
+    for (const suffix of AGY_EMBEDDED_SUFFIXES) {
+      if (lowerModel.endsWith(`-${suffix}`)) {
+        return suffix === norm ? norm : null;
+      }
+    }
+  }
+  return norm;
+}
+
+function extractPaths(args: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  const add = (val: unknown) => {
+    if (typeof val === "string" && val.trim()) out.push(val.trim());
+    else if (Array.isArray(val)) {
+      for (const item of val) {
+        if (typeof item === "string" && item.trim()) out.push(item.trim());
+        else if (item && typeof item === "object") {
+          const nested = (item as Record<string, unknown>).path ?? (item as Record<string, unknown>).file_path;
+          if (typeof nested === "string" && nested.trim()) out.push(nested.trim());
+        }
+      }
+    }
+  };
+  for (const key of [
+    "file_path", "filePath", "path", "Path", "TargetFile", "AbsolutePath",
+    "DirectoryPath", "SearchDirectory", "destination", "notebook_path", "paths", "files", "changes",
+  ]) {
+    if (args[key] !== undefined) add(args[key]);
+  }
+  return [...new Set(out)];
+}
+
+export function normalizeToolAction(toolName: string, args: Record<string, unknown>, workdir: string): NormalizedToolAction {
+  const lower = toolName.toLowerCase();
+  if (lower === "bash" || lower === "run_command" || lower === "shell" || lower === "powershell" || lower === "command_execution") {
+    const command = String(args.command ?? args.CommandLine ?? args.cmd ?? "");
+    const cwd = typeof (args.cwd ?? args.Cwd) === "string" ? String(args.cwd ?? args.Cwd) : workdir;
+    return { kind: "shell", toolName, command, cwd, paths: [], readOnly: false };
+  }
+  if (
+    lower === "write" || lower === "edit" || lower === "multiedit" || lower === "create" || lower === "notebookedit"
+    || lower === "write_file" || lower === "edit_file" || lower === "write_to_file"
+    || lower === "replace_file_content" || lower === "multi_replace_file_content"
+    || lower === "file_change"
+  ) {
+    return { kind: "write", toolName, command: "", paths: extractPaths(args), readOnly: false };
+  }
+  if (
+    lower === "read" || lower === "view" || lower === "glob" || lower === "grep" || lower === "ls"
+    || lower === "read_file" || lower === "view_file" || lower === "list_dir"
+    || lower === "find_by_name" || lower === "grep_search" || lower === "list_permissions"
+  ) {
+    return { kind: "read", toolName, command: "", paths: extractPaths(args), readOnly: true };
+  }
+  if (lower === "webfetch" || lower === "websearch" || lower === "search_web" || lower === "read_url_content") {
+    const url = String(args.url ?? args.Url ?? args.query ?? args.Query ?? "");
+    return { kind: "url", toolName, command: "", paths: [], url, readOnly: true };
+  }
+  if (lower.startsWith("mcp__") || lower === "call_mcp_tool") {
+    const parts = lower.startsWith("mcp__") ? toolName.split("__") : [];
+    const server = String(args.ServerName ?? args.server ?? parts[1] ?? "");
+    const tool = String(args.ToolName ?? args.tool ?? (parts.length > 2 ? parts.slice(2).join("__") : toolName));
+    return {
+      kind: "mcp",
+      toolName,
+      command: "",
+      paths: [],
+      server: server || undefined,
+      tool,
+      argsSummary: summarizeArgs(args),
+      readOnly: false,
+    };
+  }
+  if (lower === "manage_task" || lower === "manage_subagents") {
+    const action = String(args.Action ?? args.action ?? "").toLowerCase();
+    const readOnly = action === "list" || action === "status";
+    return { kind: "other", toolName, command: "", paths: [], argsSummary: summarizeArgs(args), readOnly };
+  }
+  return { kind: "other" as ActionKind, toolName, command: "", paths: [], argsSummary: summarizeArgs(args), readOnly: false };
+}
+
+function summarizeArgs(args: Record<string, unknown>): string {
+  try {
+    const raw = JSON.stringify(args);
+    return raw.length > 300 ? `${raw.slice(0, 297)}…` : raw;
+  } catch {
+    return "";
+  }
+}
+
+function activityTitle(toolName: string, args: Record<string, unknown>): string {
+  const cmd = args.command ?? args.CommandLine ?? args.cmd;
+  if (typeof cmd === "string" && cmd.trim()) {
+    const one = cmd.trim().split(/\r?\n/)[0];
+    return one.length > 90 ? `${one.slice(0, 87)}…` : one;
+  }
+  const file = args.file_path ?? args.path ?? args.Path ?? args.TargetFile ?? args.AbsolutePath;
+  if (typeof file === "string" && file.trim()) return `${toolName}: ${file.trim()}`;
+  const query = args.pattern ?? args.query ?? args.Query ?? args.url ?? args.Url;
+  if (typeof query === "string" && query.trim()) return `${toolName}: ${query.trim().slice(0, 80)}`;
+  return toolName;
+}
+
+function safeWriteLine(child: ChildProcessWithoutNullStreams | null, payload: unknown): boolean {
+  if (!child || child.killed || child.exitCode !== null) return false;
+  try {
+    child.stdin.write(`${JSON.stringify(payload)}\n`, "utf8");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function withAttachmentNote(prompt: string, attachments: string[] | undefined): string {
+  if (!attachments?.length) return prompt;
+  return `${prompt}\n\nAttached files:\n${attachments.map((p) => `- ${p}`).join("\n")}`;
+}
+
+export class StandardHostBackendRuntime implements HostBackendRuntime {
+  constructor(private readonly monitor: HostBackendMonitor) {}
+
+  run(request: BackendRunRequest, onEvent: (event: BackendRunEvent) => void): BackendRunHandle {
+    if (request.backend === "Local Model") {
+      return runLocalOpenAI(request, onEvent);
+    }
+
+    let cancelled = false;
+    let innerHandle: BackendRunHandle | null = null;
+    const cancel = () => {
+      cancelled = true;
+      innerHandle?.cancel();
+    };
+
+    void this.monitor.resolveBackendCLI(request.backend).then((spec) => {
+      if (cancelled) return;
+      if (!spec) {
+        onEvent({
+          type: "failure",
+          message: `${request.backend} CLI was not found on this PC. Install it or set its path in Settings → Models.`,
+        });
+        return;
+      }
+      switch (request.backend) {
+        case "Claude Code":
+          innerHandle = runClaudeStream(spec, request, onEvent);
+          break;
+        case "Antigravity":
+          innerHandle = runAntigravityStream(spec, request, onEvent);
+          break;
+        case "Codex":
+          innerHandle = runCodexStream(spec, request, onEvent);
+          break;
+        case "Copilot":
+          innerHandle = runCopilotStream(spec, request, onEvent);
+          break;
+      }
+    }).catch((error) => {
+      if (!cancelled) onEvent({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+    });
+
+    return { cancel };
+  }
+}
+
+// MARK: - 1. Claude Code (stream-json + can_use_tool approvals + --resume)
+
+function runClaudeStream(
+  spec: CommandSpec,
+  req: BackendRunRequest,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const args = [
+    "-p",
+    "--input-format", "stream-json",
+    "--output-format", "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool", "stdio",
+  ];
+  if (req.resumeSessionID) args.push("--resume", req.resumeSessionID);
+  if (req.model && req.model !== "default") args.push("--model", req.model);
+  if (req.effort) args.push("--effort", req.effort);
+
+  const cwd = existsSync(req.workdir) ? req.workdir : homedir();
+  const child = spawn(spec.executable, [...spec.prefixArgs, ...args], {
+    cwd,
+    env: { ...process.env, NO_COLOR: "1", CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1" },
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  let finished = false;
+  let sawText = false;
+  let buffer = "";
+  let stderr = "";
+  const activeTools = new Map<string, BackendActivityEvent>();
+
+  const finish = (event: BackendRunEvent) => {
+    if (finished) return;
+    finished = true;
+    onEvent(event);
+  };
+
+  child.stdin.on("error", () => { /* ignore EPIPE */ });
+  child.stderr.on("data", (chunk: Buffer) => {
+    if (stderr.length < 16_000) stderr += chunk.toString("utf8");
+  });
+
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let nl = buffer.indexOf("\n");
+    while (nl !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      nl = buffer.indexOf("\n");
+      if (!line) continue;
+      handleLine(line);
+    }
+  });
+
+  const handleLine = (line: string) => {
+    let obj: Record<string, unknown>;
+    try {
+      obj = JSON.parse(line) as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const type = String(obj.type ?? "");
+    if (typeof obj.session_id === "string" && obj.session_id) {
+      onEvent({ type: "session", sessionID: obj.session_id });
+    }
+
+    if (type === "control_request") {
+      const requestID = String(obj.request_id ?? "");
+      const inner = (obj.request ?? {}) as Record<string, unknown>;
+      if (inner.subtype === "can_use_tool") {
+        const toolName = String(inner.tool_name ?? "tool");
+        const input = (inner.input ?? {}) as Record<string, unknown>;
+        const action = normalizeToolAction(toolName, input, cwd);
+        void req.checkTool(action)
+          .then((decision) => {
+            const response = decision.allow
+              ? { behavior: "allow", updatedInput: input }
+              : { behavior: "deny", message: decision.reason || "Blocked by Cantrip policy." };
+            safeWriteLine(child, {
+              type: "control_response",
+              response: { subtype: "success", request_id: requestID, response },
+            });
+          })
+          .catch(() => {
+            safeWriteLine(child, {
+              type: "control_response",
+              response: { subtype: "success", request_id: requestID, response: { behavior: "deny", message: "Cantrip policy check failed." } },
+            });
+          });
+      }
+      return;
+    }
+
+    if (type === "stream_event") {
+      const event = (obj.event ?? {}) as Record<string, unknown>;
+      if (event.type === "content_block_delta") {
+        const delta = (event.delta ?? {}) as Record<string, unknown>;
+        if (delta.type === "text_delta" && typeof delta.text === "string" && delta.text) {
+          sawText = true;
+          onEvent({ type: "textDelta", text: delta.text });
+        } else if (delta.type === "thinking_delta" && typeof delta.thinking === "string" && delta.thinking) {
+          onEvent({ type: "thinkingDelta", text: delta.thinking });
+        }
+      }
+      return;
+    }
+
+    if (type === "assistant") {
+      const msg = (obj.message ?? {}) as Record<string, unknown>;
+      const content = Array.isArray(msg.content) ? msg.content : [];
+      for (const block of content) {
+        const b = block as Record<string, unknown>;
+        if (b.type === "tool_use" && typeof b.id === "string") {
+          const toolName = String(b.name ?? "Tool");
+          const input = (b.input ?? {}) as Record<string, unknown>;
+          const act: BackendActivityEvent = {
+            id: b.id,
+            title: activityTitle(toolName, input),
+            toolName,
+            state: "running",
+            input: summarizeArgs(input),
+          };
+          activeTools.set(b.id, act);
+          onEvent({ type: "activity", activity: act });
+          onEvent({ type: "status", text: act.title });
+        } else if (b.type === "text" && typeof b.text === "string" && b.text && !sawText) {
+          sawText = true;
+          onEvent({ type: "textDelta", text: b.text });
+        }
+      }
+      return;
+    }
+
+    if (type === "user") {
+      const msg = (obj.message ?? {}) as Record<string, unknown>;
+      const content = Array.isArray(msg.content) ? msg.content : [];
+      for (const block of content) {
+        const b = block as Record<string, unknown>;
+        if (b.type === "tool_result" && typeof b.tool_use_id === "string") {
+          const prev = activeTools.get(b.tool_use_id);
+          if (prev) {
+            const done: BackendActivityEvent = {
+              ...prev,
+              state: b.is_error === true ? "failed" : "succeeded",
+              output: typeof b.content === "string" ? b.content.slice(0, 4000) : undefined,
+            };
+            activeTools.delete(b.tool_use_id);
+            onEvent({ type: "activity", activity: done });
+          }
+        }
+      }
+      return;
+    }
+
+    if (type === "result") {
+      const usage = (obj.usage ?? {}) as Record<string, unknown>;
+      if (typeof usage.input_tokens === "number" || typeof usage.output_tokens === "number") {
+        onEvent({
+          type: "usage",
+          inputTokens: Number(usage.input_tokens ?? 0),
+          outputTokens: Number(usage.output_tokens ?? 0),
+          cachedInputTokens: Number(usage.cache_read_input_tokens ?? 0),
+        });
+      }
+      if (!sawText && typeof obj.result === "string" && obj.result) {
+        sawText = true;
+        onEvent({ type: "textDelta", text: obj.result });
+      }
+      if (obj.is_error === true) {
+        finish({ type: "failure", message: String(obj.result ?? "Claude Code reported an error.") });
+      } else {
+        finish({ type: "done" });
+      }
+      try { child.stdin.end(); } catch { /* ignore */ }
+    }
+  };
+
+  child.on("error", (error) => finish({ type: "failure", message: `Failed to start Claude Code: ${error.message}` }));
+  child.on("close", (code) => {
+    if (finished) return;
+    if (code === 0) finish({ type: "done" });
+    else finish({ type: "failure", message: stripAnsi(stderr).trim() || `Claude Code exited with code ${code ?? "?"}.` });
+  });
+
+  const sent = safeWriteLine(child, {
+    type: "user",
+    message: { role: "user", content: withAttachmentNote(req.prompt, req.attachmentPaths) },
+  });
+  if (!sent) finish({ type: "failure", message: "Could not send prompt to Claude Code." });
+
+  return {
+    cancel() {
+      if (!finished) finished = true;
+      killTree(child, "SIGTERM");
+    },
+  };
+}
+
+// MARK: - 2. Antigravity (stream-json + loopback PreToolUse hook server + --conversation)
+
+function runAntigravityStream(
+  spec: CommandSpec,
+  req: BackendRunRequest,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const cwd = existsSync(req.workdir) ? req.workdir : homedir();
+  let child: ChildProcessWithoutNullStreams | null = null;
+  let hookServer: AgyHookServer | null = null;
+  let finished = false;
+  let cancelled = false;
+
+  const finish = (event: BackendRunEvent) => {
+    if (finished) return;
+    finished = true;
+    hookServer?.stop();
+    hookServer = null;
+    onEvent(event);
+  };
+
+  void (async () => {
+    try {
+      installAgyHook({
+        helperDir: join(req.hostDataDir, "hooks-bin"),
+        homeDir: req.homeDirOverride,
+      });
+      const deniedReasons = new Map<string, string>();
+      let hookRequestCount = 0;
+      let hookedToolSteps = 0;
+      hookServer = new AgyHookServer(async (payload) => {
+        hookRequestCount += 1;
+        const toolCall = (payload.toolCall ?? {}) as Record<string, unknown>;
+        const toolName = String(toolCall.name ?? "");
+        const args = (toolCall.args ?? {}) as Record<string, unknown>;
+        if (!toolName) return { decision: "deny", reason: "Cantrip couldn't read this tool call." };
+        const action = normalizeToolAction(toolName, args, cwd);
+        const decision = await req.checkTool(action);
+        if (!decision.allow) {
+          const reason = decision.reason || "Blocked by Cantrip policy.";
+          deniedReasons.set(toolName, reason);
+          return { decision: "deny", reason };
+        }
+        return { decision: "auto_approve" };
+      });
+      await hookServer.start();
+      if (cancelled) {
+        hookServer.stop();
+        return;
+      }
+
+      const args = ["--input-format", "stream-json", "--output-format", "stream-json"];
+      if (req.resumeSessionID) args.push("--conversation", req.resumeSessionID);
+      const model = req.model.trim();
+      if (model && model !== "auto") args.push("--model", model);
+      const effortFlag = effectiveAgyEffortFlag(model, req.effort);
+      if (effortFlag) args.push("--effort", effortFlag);
+      // PreToolUse hook enforces Cantrip's policy and approvals; skip agy's internal interactive prompts.
+      args.push("--dangerously-skip-permissions");
+
+      const proc = spawn(spec.executable, [...spec.prefixArgs, ...args], {
+        cwd,
+        env: { ...process.env, NO_COLOR: "1", ...hookServer.env() },
+        windowsHide: true,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      child = proc;
+
+      let buffer = "";
+      let stderr = "";
+      let sawText = false;
+      const activeTools = new Map<string, BackendActivityEvent>();
+
+      proc.stdin.on("error", () => { /* ignore EPIPE */ });
+      proc.stderr.on("data", (chunk: Buffer) => {
+        if (stderr.length < 16_000) stderr += chunk.toString("utf8");
+      });
+      proc.stdout.on("data", (chunk: Buffer) => {
+        buffer += chunk.toString("utf8");
+        let nl = buffer.indexOf("\n");
+        while (nl !== -1) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          nl = buffer.indexOf("\n");
+          if (!line) continue;
+          try {
+            const obj = JSON.parse(line) as Record<string, unknown>;
+            const ev = String(obj.event ?? "");
+            if (typeof obj.conversation_id === "string" && obj.conversation_id) {
+              onEvent({ type: "session", sessionID: obj.conversation_id });
+            }
+            if (ev === "step_update" && obj.step_update && typeof obj.step_update === "object") {
+              const step = obj.step_update as Record<string, unknown>;
+              const state = String(step.state ?? "").toUpperCase();
+              const stepType = String(step.step_type ?? "").toLowerCase();
+              if (stepType === "agent_response") {
+                const thinking = step.thinking_delta ?? step.thinking;
+                if (typeof thinking === "string" && thinking) onEvent({ type: "thinkingDelta", text: thinking });
+                if (typeof step.text_delta === "string" && step.text_delta) {
+                  sawText = true;
+                  onEvent({ type: "textDelta", text: step.text_delta });
+                }
+              } else if (stepType === "tool" || step.tool_info || step.tool_name) {
+                const info = (step.tool_info ?? {}) as Record<string, unknown>;
+                const toolName = String(info.name ?? step.tool_name ?? "Tool");
+                const params = (info.parameters ?? {}) as Record<string, unknown>;
+                const toolID = step.step_index !== undefined ? `step-${step.step_index}` : `tool-${toolName}`;
+                if (state === "ACTIVE") {
+                  const act: BackendActivityEvent = {
+                    id: toolID,
+                    title: activityTitle(toolName, params),
+                    toolName,
+                    state: "running",
+                    input: summarizeArgs(params),
+                  };
+                  activeTools.set(toolID, act);
+                  onEvent({ type: "activity", activity: act });
+                  onEvent({ type: "status", text: act.title });
+                } else if (state === "DONE" || state === "ERROR" || state === "CANCELED") {
+                  const prev = activeTools.get(toolID) ?? {
+                    id: toolID,
+                    title: activityTitle(toolName, params),
+                    toolName,
+                    state: "running" as const,
+                  };
+                  activeTools.delete(toolID);
+                  const denial = deniedReasons.get(toolName);
+                  if (denial) deniedReasons.delete(toolName);
+                  const failed = state !== "DONE" || Boolean(info.error) || Boolean(denial);
+                  onEvent({
+                    type: "activity",
+                    activity: {
+                      ...prev,
+                      state: failed ? "failed" : "succeeded",
+                      output: denial ?? (typeof info.output === "string" ? info.output.slice(0, 4000) : undefined),
+                    },
+                  });
+                  if (stepType === "tool") {
+                    hookedToolSteps += 1;
+                    if (hookedToolSteps > hookRequestCount) {
+                      killTree(proc, "SIGTERM");
+                      finish({
+                        type: "failure",
+                        message: `Antigravity ran ${toolName} without asking Cantrip's PreToolUse hook first, so Cantrip stopped it.`,
+                      });
+                      return;
+                    }
+                  }
+                }
+              }
+            } else if (ev === "result") {
+              const res = (obj.result ?? obj) as Record<string, unknown>;
+              if (typeof res.conversation_id === "string" && res.conversation_id) {
+                onEvent({ type: "session", sessionID: res.conversation_id });
+              }
+              const usage = (res.usage ?? {}) as Record<string, unknown>;
+              if (typeof usage.input_tokens === "number" || typeof usage.output_tokens === "number") {
+                onEvent({
+                  type: "usage",
+                  inputTokens: Number(usage.input_tokens ?? 0),
+                  outputTokens: Number(usage.output_tokens ?? 0),
+                  cachedInputTokens: Number(usage.cache_read_tokens ?? 0),
+                });
+              }
+              if (!sawText && typeof res.response === "string" && res.response) {
+                sawText = true;
+                onEvent({ type: "textDelta", text: res.response });
+              }
+              const status = String(res.status ?? "SUCCESS").toUpperCase();
+              if (status === "SUCCESS" || status === "CANCELED" || status === "INTERRUPTED") {
+                finish({ type: "done" });
+              } else {
+                finish({ type: "failure", message: String(res.error ?? res.response ?? `Antigravity ended with ${status}.`) });
+              }
+              try { proc.stdin.end(); } catch { /* ignore */ }
+            }
+          } catch { /* ignore non-JSON */ }
+        }
+      });
+
+      proc.on("error", (error) => finish({ type: "failure", message: `Failed to start Antigravity: ${error.message}` }));
+      proc.on("close", (code) => {
+        if (finished) return;
+        if (code === 0) finish({ type: "done" });
+        else finish({ type: "failure", message: stripAnsi(stderr).trim() || `Antigravity exited with code ${code ?? "?"}.` });
+      });
+
+      safeWriteLine(proc, {
+        event: "user",
+        message: { content: withAttachmentNote(req.prompt, req.attachmentPaths) },
+      });
+    } catch (error) {
+      finish({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+    }
+  })();
+
+  return {
+    cancel() {
+      cancelled = true;
+      if (!finished) finished = true;
+      hookServer?.stop();
+      hookServer = null;
+      if (child) killTree(child, "SIGTERM");
+    },
+  };
+}
+
+// MARK: - 3. OpenAI Codex (`codex app-server --listen stdio://` JSON-RPC with per-tool policy/hook approvals)
+
+function runCodexStream(
+  spec: CommandSpec,
+  req: BackendRunRequest,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const cwd = existsSync(req.workdir) ? req.workdir : homedir();
+  const prompt = withAttachmentNote(req.prompt, req.attachmentPaths);
+  const child = spawn(spec.executable, [...spec.prefixArgs, "app-server", "--listen", "stdio://"], {
+    cwd,
+    env: { ...process.env, NO_COLOR: "1" },
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+
+  let finished = false;
+  let buffer = "";
+  let stderr = "";
+  let nextID = 1;
+  let threadID = req.resumeSessionID ?? "";
+  const pendingRPC = new Map<number, { resolve: (res: Record<string, unknown>) => void; reject: (err: Error) => void }>();
+  const itemPaths = new Map<string, string[]>();
+
+  const finish = (event: BackendRunEvent) => {
+    if (finished) return;
+    finished = true;
+    for (const p of pendingRPC.values()) p.reject(new Error("Codex session ended."));
+    pendingRPC.clear();
+    onEvent(event);
+    killTree(child, "SIGTERM");
+  };
+
+  const rpc = (method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> =>
+    new Promise((resolvePromise, rejectPromise) => {
+      const id = nextID++;
+      pendingRPC.set(id, { resolve: resolvePromise, reject: rejectPromise });
+      if (!safeWriteLine(child, { jsonrpc: "2.0", id, method, params })) {
+        pendingRPC.delete(id);
+        rejectPromise(new Error("Could not write to codex app-server."));
+      }
+    });
+
+  const respondRPC = (id: unknown, result: Record<string, unknown>) => {
+    safeWriteLine(child, { jsonrpc: "2.0", id, result });
+  };
+
+  child.stdin.on("error", () => { /* ignore EPIPE */ });
+  child.stderr.on("data", (chunk: Buffer) => {
+    if (stderr.length < 16_000) stderr += chunk.toString("utf8");
+  });
+
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let nl = buffer.indexOf("\n");
+    while (nl !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      nl = buffer.indexOf("\n");
+      if (!line) continue;
+      let msg: Record<string, unknown>;
+      try {
+        msg = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      // Response to one of our JSON-RPC requests
+      if (msg.id !== undefined && msg.method === undefined) {
+        const waiter = pendingRPC.get(Number(msg.id));
+        if (waiter) {
+          pendingRPC.delete(Number(msg.id));
+          if (msg.error && typeof msg.error === "object") {
+            waiter.reject(new Error(String((msg.error as { message?: string }).message ?? "Codex RPC error.")));
+          } else {
+            waiter.resolve((msg.result ?? {}) as Record<string, unknown>);
+          }
+        }
+        continue;
+      }
+
+      const method = String(msg.method ?? "");
+      const params = (msg.params ?? {}) as Record<string, unknown>;
+
+      // Server-initiated approval requests -> route through AgentPolicyStore + CantripHookEngine + user approval!
+      if (msg.id !== undefined && method) {
+        handleCodexApproval(msg.id, method, params);
+        continue;
+      }
+
+      // Streaming notifications
+      if (method === "item/agentMessage/delta" && typeof params.delta === "string") {
+        onEvent({ type: "textDelta", text: params.delta });
+      } else if ((method === "item/reasoning/textDelta" || method === "item/reasoning/summaryTextDelta") && typeof params.delta === "string") {
+        onEvent({ type: "thinkingDelta", text: params.delta });
+      } else if (method === "item/started" || method === "item/completed") {
+        const item = (params.item ?? {}) as Record<string, unknown>;
+        const itemType = String(item.type ?? "");
+        const itemID = String(item.id ?? randomUUID());
+        if (itemType === "commandExecution") {
+          const cmd = String(item.command ?? "shell");
+          onEvent({
+            type: "activity",
+            activity: {
+              id: itemID,
+              title: cmd.slice(0, 90),
+              toolName: "shell",
+              state: method === "item/started" ? "running" : item.status === "failed" ? "failed" : "succeeded",
+              input: cmd,
+              output: typeof item.aggregatedOutput === "string" ? item.aggregatedOutput.slice(0, 4000) : undefined,
+            },
+          });
+        } else if (itemType === "fileChange") {
+          const paths = extractPaths(item);
+          if (paths.length) itemPaths.set(itemID, paths);
+          onEvent({
+            type: "activity",
+            activity: {
+              id: itemID,
+              title: paths.length ? `edit: ${paths[0]}` : "File edits",
+              toolName: "edit",
+              state: method === "item/started" ? "running" : item.status === "failed" ? "failed" : "succeeded",
+            },
+          });
+        }
+      } else if (method === "thread/tokenUsage/updated") {
+        const usage = ((params.tokenUsage as { last?: Record<string, unknown> } | undefined)?.last ?? {}) as Record<string, unknown>;
+        onEvent({
+          type: "usage",
+          inputTokens: Number(usage.inputTokens ?? 0),
+          outputTokens: Number(usage.outputTokens ?? 0),
+          cachedInputTokens: Number(usage.cachedInputTokens ?? 0),
+        });
+      } else if (method === "turn/completed") {
+        const turn = (params.turn ?? {}) as Record<string, unknown>;
+        if (turn.status === "failed") {
+          const err = (turn.error ?? {}) as { message?: string };
+          finish({ type: "failure", message: err.message ?? "Codex could not finish this turn." });
+        } else {
+          finish({ type: "done" });
+        }
+      }
+    }
+  });
+
+  const handleCodexApproval = (id: unknown, method: string, params: Record<string, unknown>) => {
+    let action: NormalizedToolAction;
+    let accept: Record<string, unknown> = { decision: "accept" };
+    let decline: Record<string, unknown> = { decision: "decline" };
+    const itemID = typeof params.itemId === "string" ? params.itemId : "";
+
+    if (method === "item/commandExecution/requestApproval" || method === "execCommandApproval") {
+      const cmd = Array.isArray(params.command) ? params.command.join(" ") : String(params.command ?? "");
+      action = normalizeToolAction("run_command", { CommandLine: cmd }, cwd);
+    } else if (method === "item/fileChange/requestApproval" || method === "applyPatchApproval") {
+      const paths = [...extractPaths(params), ...(itemID ? (itemPaths.get(itemID) ?? []) : [])];
+      action = { kind: "write", toolName: "edit", command: "", paths: [...new Set(paths)], readOnly: false };
+    } else if (method === "mcpServer/elicitation/request") {
+      const meta = (params._meta ?? {}) as Record<string, unknown>;
+      if (meta.codex_approval_kind !== "mcp_tool_call") {
+        respondRPC(id, { action: "decline" });
+        return;
+      }
+      action = normalizeToolAction("call_mcp_tool", {
+        ServerName: params.serverName ?? "mcp",
+        ToolName: meta.tool_name ?? meta.toolName ?? "tool",
+        ...(typeof meta.arguments === "object" && meta.arguments ? (meta.arguments as Record<string, unknown>) : {}),
+      }, cwd);
+      accept = { action: "accept", content: {} };
+      decline = { action: "decline" };
+    } else {
+      respondRPC(id, decline);
+      return;
+    }
+
+    void req.checkTool(action)
+      .then((decision) => respondRPC(id, decision.allow ? accept : decline))
+      .catch(() => respondRPC(id, decline));
+  };
+
+  child.on("error", (error) => finish({ type: "failure", message: `Failed to start Codex app-server: ${error.message}` }));
+  child.on("close", (code) => {
+    if (finished) return;
+    if (code === 0) finish({ type: "done" });
+    else finish({ type: "failure", message: stripAnsi(stderr).trim() || `Codex exited with code ${code ?? "?"}.` });
+  });
+
+  void (async () => {
+    try {
+      await rpc("initialize", { clientInfo: { name: "cantrip-windows-host", version: "1.0" }, capabilities: {} });
+      safeWriteLine(child, { jsonrpc: "2.0", method: "initialized", params: {} });
+      // Always use approvalPolicy "untrusted" so every mutating command/edit passes through req.checkTool().
+      const threadParams: Record<string, unknown> = {
+        cwd,
+        approvalPolicy: "untrusted",
+        sandbox: req.allowActions ? "workspace-write" : "read-only",
+        ...(req.model ? { model: req.model } : {}),
+      };
+      const threadRes = threadID
+        ? await rpc("thread/resume", { ...threadParams, threadId: threadID }).catch(() => rpc("thread/start", threadParams))
+        : await rpc("thread/start", threadParams);
+      const startedID = String((threadRes.thread as { id?: string } | undefined)?.id ?? threadRes.threadId ?? "");
+      if (startedID) {
+        threadID = startedID;
+        onEvent({ type: "session", sessionID: startedID });
+      }
+      await rpc("turn/start", {
+        threadId: threadID,
+        input: [{ type: "text", text: prompt }],
+        ...(req.model ? { model: req.model } : {}),
+        ...(req.effort ? { effort: req.effort } : {}),
+      });
+    } catch (error) {
+      finish({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+    }
+  })();
+
+  return {
+    cancel() {
+      if (!finished) finished = true;
+      killTree(child, "SIGTERM");
+    },
+  };
+}
+
+// MARK: - 4. GitHub Copilot CLI (JSONL events + --resume; fail-closed read-only mode until native SDK bridge)
+
+function runCopilotStream(
+  spec: CommandSpec,
+  req: BackendRunRequest,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const cwd = existsSync(req.workdir) ? req.workdir : homedir();
+  // Fail-closed invariant: never pass --allow-all-tools without per-tool AgentPolicyStore + CantripHookEngine gating.
+  // Until the Copilot SDK adapter lands on Windows, Copilot CLI stays strictly in read-only `--mode plan`.
+  const args = [
+    "--prompt", req.prompt,
+    "--output-format", "json",
+    "--no-color",
+    "--no-ask-user",
+    "--mode", "plan",
+  ];
+  if (req.resumeSessionID) args.push(`--resume=${req.resumeSessionID}`);
+  if (req.model) args.push("--model", req.model);
+  if (req.effort) args.push("--reasoning-effort", req.effort);
+  if (req.contextTier && req.contextTier !== "default") args.push("--context", req.contextTier);
+  for (const file of req.attachmentPaths ?? []) args.push("--attachment", file);
+
+  const child = spawn(spec.executable, [...spec.prefixArgs, ...args], {
+    cwd,
+    env: { ...process.env, NO_COLOR: "1", COPILOT_CLI_DISABLE_MEMORY: "1" },
+    windowsHide: true,
+    stdio: ["pipe", "pipe", "pipe"],
+  });
+  child.stdin.end();
+
+  let finished = false;
+  let buffer = "";
+  let stderr = "";
+  let sawDelta = false;
+  const activeTools = new Map<string, BackendActivityEvent>();
+
+  const finish = (event: BackendRunEvent) => {
+    if (finished) return;
+    finished = true;
+    onEvent(event);
+  };
+
+  child.stderr.on("data", (chunk: Buffer) => {
+    if (stderr.length < 16_000) stderr += chunk.toString("utf8");
+  });
+  child.stdout.on("data", (chunk: Buffer) => {
+    buffer += chunk.toString("utf8");
+    let nl = buffer.indexOf("\n");
+    while (nl !== -1) {
+      const line = buffer.slice(0, nl).trim();
+      buffer = buffer.slice(nl + 1);
+      nl = buffer.indexOf("\n");
+      if (!line) continue;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line) as Record<string, unknown>;
+      } catch {
+        sawDelta = true;
+        onEvent({ type: "textDelta", text: `${stripAnsi(line)}\n` });
+        continue;
+      }
+      const type = String(obj.type ?? "");
+      const data = (obj.data ?? obj) as Record<string, unknown>;
+      const sid = data.sessionId ?? obj.sessionId ?? obj.session_id;
+      if (typeof sid === "string" && sid) onEvent({ type: "session", sessionID: sid });
+
+      if (type === "assistant.message_delta" && typeof data.deltaContent === "string") {
+        sawDelta = true;
+        onEvent({ type: "textDelta", text: data.deltaContent });
+      } else if (type === "assistant.reasoning_delta" && typeof data.deltaContent === "string") {
+        onEvent({ type: "thinkingDelta", text: data.deltaContent });
+      } else if (type === "assistant.message" && !sawDelta && typeof data.content === "string" && data.content) {
+        sawDelta = true;
+        onEvent({ type: "textDelta", text: data.content });
+      } else if (type === "tool.execution_start") {
+        const id = String(data.toolCallId ?? randomUUID());
+        const toolName = String(data.toolName ?? "Tool");
+        const toolArgs = (data.arguments ?? {}) as Record<string, unknown>;
+        const act: BackendActivityEvent = {
+          id,
+          title: activityTitle(toolName, toolArgs),
+          toolName,
+          state: "running",
+          input: summarizeArgs(toolArgs),
+        };
+        activeTools.set(id, act);
+        onEvent({ type: "activity", activity: act });
+      } else if (type === "tool.execution_complete") {
+        const id = String(data.toolCallId ?? "");
+        const prev = activeTools.get(id);
+        if (prev) {
+          activeTools.delete(id);
+          onEvent({
+            type: "activity",
+            activity: {
+              ...prev,
+              state: data.success === false ? "failed" : "succeeded",
+              output: typeof data.result === "string" ? data.result.slice(0, 4000) : undefined,
+            },
+          });
+        }
+      } else if (type === "session.error") {
+        finish({ type: "failure", message: String(data.message ?? "Copilot reported an error.") });
+      }
+    }
+  });
+
+  child.on("error", (error) => finish({ type: "failure", message: `Failed to start Copilot CLI: ${error.message}` }));
+  child.on("close", (code) => {
+    if (finished) return;
+    if (code === 0) finish({ type: "done" });
+    else finish({ type: "failure", message: stripAnsi(stderr).trim() || `Copilot exited with code ${code ?? "?"}.` });
+  });
+
+  return {
+    cancel() {
+      if (!finished) finished = true;
+      killTree(child, "SIGTERM");
+    },
+  };
+}
+
+// MARK: - 5. Local OpenAI-Compatible Streaming Backend (/v1/chat/completions)
+
+function runLocalOpenAI(
+  req: BackendRunRequest,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const controller = new AbortController();
+  let finished = false;
+  const finish = (event: BackendRunEvent) => {
+    if (finished) return;
+    finished = true;
+    onEvent(event);
+  };
+
+  void (async () => {
+    const base = req.config.localBaseURL.trim().replace(/\/+$/, "");
+    const model = (req.model || req.config.localModel).trim();
+    if (!base) {
+      finish({ type: "failure", message: "Configure a Local Model Base URL in Settings → Models first." });
+      return;
+    }
+    if (!model) {
+      finish({ type: "failure", message: "Configure a Local Model name in Settings → Models first." });
+      return;
+    }
+    const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+    const messages = [
+      ...req.previousTurns.slice(-20).map((t) => ({ role: t.role, content: t.text })),
+      { role: "user", content: req.prompt },
+    ];
+    const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
+    if (req.localAPIKey) headers.authorization = `Bearer ${req.localAPIKey}`;
+
+    try {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ model, messages, stream: true }),
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        const text = await response.text().catch(() => "");
+        finish({ type: "failure", message: `Local model returned HTTP ${response.status}${text ? `: ${text.slice(0, 240)}` : ""}` });
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf("\n");
+        while (nl !== -1) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          nl = buffer.indexOf("\n");
+          if (!line.startsWith("data:")) continue;
+          const payload = line.slice(5).trim();
+          if (payload === "[DONE]") {
+            finish({ type: "done" });
+            return;
+          }
+          try {
+            const parsed = JSON.parse(payload) as {
+              choices?: Array<{ delta?: { content?: string; reasoning_content?: string } }>;
+              usage?: { prompt_tokens?: number; completion_tokens?: number };
+            };
+            const delta = parsed.choices?.[0]?.delta;
+            if (delta?.reasoning_content) onEvent({ type: "thinkingDelta", text: delta.reasoning_content });
+            if (delta?.content) onEvent({ type: "textDelta", text: delta.content });
+            if (parsed.usage) {
+              onEvent({
+                type: "usage",
+                inputTokens: parsed.usage.prompt_tokens ?? 0,
+                outputTokens: parsed.usage.completion_tokens ?? 0,
+              });
+            }
+          } catch { /* partial chunk */ }
+        }
+      }
+      finish({ type: "done" });
+    } catch (error) {
+      if (controller.signal.aborted) finish({ type: "done" });
+      else finish({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+    }
+  })();
+
+  return {
+    cancel() {
+      finished = true;
+      controller.abort();
+    },
+  };
+}

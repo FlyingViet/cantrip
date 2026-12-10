@@ -29,6 +29,7 @@ interface SavedMac {
   tailscaleOnly: boolean;
   routes: string[];
   tokenSuffix: string;
+  isLocal?: boolean;
 }
 
 interface Status { connected: boolean; route: string; message: string; server: string }
@@ -422,11 +423,12 @@ function Connection(props: { state: State; setState: (state: State) => void; not
           {!state.servers.length ? <FormRow><span class="muted">No saved Macs</span></FormRow> : null}
           {state.servers.map((server) => {
             const isSelected = server.id === state.selectedID;
-            const isOnline = isSelected ? status.connected : reachability[server.id]?.online === true;
+            const isOnline = server.isLocal === true || (isSelected ? status.connected : reachability[server.id]?.online === true);
             const statusText = isSelected
               ? (status.connected ? "Connected" : "Selected")
-              : isOnline ? "Online" : null;
+              : isOnline ? (server.isLocal ? "Ready locally" : "Online") : null;
             const remove = async () => {
+              if (server.isLocal) return;
               const ok = await confirmDialog({
                 title: "Remove server?", confirm: `Remove ${server.name}`, destructive: true,
                 message: "Only this saved configuration and its credential will be removed. An active connection to it will disconnect.",
@@ -439,7 +441,11 @@ function Connection(props: { state: State; setState: (state: State) => void; not
               <div key={server.id} class="form-row server-row">
                 <button type="button" class="server-select" aria-pressed={isSelected} disabled={busy || selecting !== null}
                   title={isSelected ? "Selected" : `Connect to ${server.name}`}
-                  onContextMenu={(event) => { event.preventDefault(); openMenu({ x: event.clientX, y: event.clientY }, [{ label: "Remove Server", icon: "trash", destructive: true, onSelect: () => void remove() }]); }}
+                  onContextMenu={(event) => {
+                    if (server.isLocal) return;
+                    event.preventDefault();
+                    openMenu({ x: event.clientX, y: event.clientY }, [{ label: "Remove Server", icon: "trash", destructive: true, onSelect: () => void remove() }]);
+                  }}
                   onClick={async () => {
                     if (isSelected) return;
                     setSelecting(server.id);
@@ -457,9 +463,11 @@ function Connection(props: { state: State; setState: (state: State) => void; not
                   </span>
                   {selecting === server.id ? <Spinner size="small" /> : isSelected ? <Icon name="checkmark.circle" class="accent" size={18} /> : null}
                 </button>
-                <button type="button" class="icon-btn" aria-label={`Remove ${server.name}`} title="Remove Server" disabled={busy || selecting !== null} onClick={() => void remove()}>
-                  <Icon name="trash" size={14} />
-                </button>
+                {!server.isLocal ? (
+                  <button type="button" class="icon-btn" aria-label={`Remove ${server.name}`} title="Remove Server" disabled={busy || selecting !== null} onClick={() => void remove()}>
+                    <Icon name="trash" size={14} />
+                  </button>
+                ) : null}
               </div>
             );
           })}

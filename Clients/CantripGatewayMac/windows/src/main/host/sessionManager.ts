@@ -1,0 +1,1477 @@
+import { createHash, randomUUID, type Hash } from "node:crypto";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { basename, join, resolve, sep } from "node:path";
+import type { BackendActivityEvent, BackendRunHandle, BackendTurnHistory, HostBackendRuntime, ToolDecision } from "./backends";
+import type { HostBackendMonitor } from "./cliDiscovery";
+import { HOST_BACKENDS, type HostBackendKind, type HostConfigStore } from "./hostConfig";
+import type { AgentPolicyStore, CantripHookEngine, NormalizedToolAction } from "./policyAndHooks";
+import { HostRunJournal, runJournalDir } from "./runJournal";
+import { HostTerminalSession } from "./terminal";
+
+export const HOME_SESSION_ID = "7EAE0CE5-8C8B-4652-9FD0-214867A90E5D";
+export const HOME_BG_SESSION_ID = "231C484E-0E50-43E0-9ADF-4295F3AC8956";
+
+export interface ModelSelectionState {
+  model: string;
+  effort: string;
+  contextTier: string;
+}
+
+export interface HostMessage {
+  id: string;
+  role: "user" | "assistant" | "error" | "handoff" | "freshStart";
+  text: string;
+  thinking: string;
+  activities: BackendActivityEvent[];
+  runID?: string;
+  threadID?: string;
+  continuesRunID?: string;
+  displayText?: string;
+  images?: Array<{ id: string; altText?: string }>;
+  replyTo?: { messageID: string; excerpt: string; author?: string; quote?: string; sourceSessionID?: string };
+  promptUsage?: { modelCalls: number; inputTokens: number; cachedInputTokens: number; outputTokens: number };
+}
+
+export interface HostQueuedItem {
+  id: string;
+  text: string;
+  displayText?: string;
+  images?: Array<{ id: string; altText?: string }>;
+  attachmentPaths?: string[];
+  replyTo?: HostMessage["replyTo"];
+}
+
+export interface HostInputRequest {
+  id: string;
+  kind: "approval" | "question" | "secret" | "login" | "localAction";
+  source: string;
+  title: string;
+  detail: string;
+  choices: string[];
+  allowsFreeform: boolean;
+  expiresAt: number;
+  scope?: string;
+  askEveryTime?: boolean;
+  resolve: (answer: { decision: "approve" | "deny" | "submit" | "cancel"; text?: string }) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
+export interface HostTabSection {
+  id: string;
+  name: string;
+}
+
+interface PersistedSessionMetadata {
+  id: string;
+  title: string;
+  customTitle: string;
+  isLocked: boolean;
+  workdir: string;
+  sectionID?: string | null;
+  backend?: HostBackendKind | null;
+  modelSettings: Partial<Record<HostBackendKind, ModelSelectionState>>;
+  backendSessionIDs: Partial<Record<HostBackendKind, string>>;
+  lastActivityAt?: number;
+  deletedMessageIDs?: string[];
+}
+
+interface PersistedIndex {
+  version: 1;
+  tabOrder: string[];
+  sections: HostTabSection[];
+}
+
+export interface PendingFileUpload {
+  id: string;
+  name: string;
+  totalBytes: number;
+  sha256: string;
+  receivedBytes: number;
+  claimed: boolean;
+  filePath: string;
+  hash: Hash;
+}
+
+const VALID_UPLOAD_ID = /^[0-9a-fA-F-]{8,64}$/;
+const WINDOWS_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i;
+
+function sanitizeUploadName(raw: string): string | null {
+  const cleaned = raw.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (!cleaned || cleaned.length > 160) return null;
+  if (cleaned.includes("/") || cleaned.includes("\\")) return null;
+  if (cleaned === "." || cleaned === "..") return null;
+  if (WINDOWS_RESERVED_NAMES.test(cleaned)) return null;
+  const base = basename(cleaned);
+  if (!base || base === "." || base === "..") return null;
+  return base;
+}
+
+function nowUnix(): number {
+  return Date.now() / 1000;
+}
+
+function cleanTitle(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().slice(0, 80);
+}
+
+export class HostSession {
+  readonly id: string;
+  readonly isCantripHome: boolean;
+  readonly isCantripHomeBackground: boolean;
+  title: string;
+  customTitle: string;
+  isLocked: boolean;
+  workdir: string;
+  sectionID: string | null;
+  ownBackend: HostBackendKind | null;
+  modelSettings: Partial<Record<HostBackendKind, ModelSelectionState>>;
+  backendSessionIDs: Partial<Record<HostBackendKind, string>>;
+  messages: HostMessage[] = [];
+  queued: HostQueuedItem[] = [];
+  deletedMessageIDs: string[] = [];
+  lastActivityAt?: number;
+
+  isStreaming = false;
+  canResume = false;
+  queuePaused = false;
+  statusText?: string;
+  deliveryStatus?: string;
+
+  currentRunID?: string;
+  currentRunPrompt?: string;
+  currentRunBackend?: HostBackendKind;
+  runningBackendKind?: HostBackendKind;
+  interruptionAwaitsResume = false;
+  private activeHandle: BackendRunHandle | null = null;
+  private runGeneration = 0;
+  private pendingInputs = new Map<string, HostInputRequest>();
+  private approvedScopes = new Set<string>();
+  private uploads = new Map<string, PendingFileUpload>();
+  private mutationCounter = 1;
+  private modelSettingsRevCounter = 1;
+  readonly journal: HostRunJournal;
+  readonly terminal: HostTerminalSession;
+
+  constructor(
+    meta: PersistedSessionMetadata,
+    private readonly hostDataDir: string,
+    private readonly configStore: HostConfigStore,
+    private readonly policyStore: AgentPolicyStore,
+    private readonly hookEngine: CantripHookEngine,
+    private readonly backendRuntime: HostBackendRuntime,
+    private readonly monitor: HostBackendMonitor,
+    private readonly onChanged: () => void,
+    flags: { isCantripHome?: boolean; isCantripHomeBackground?: boolean } = {},
+  ) {
+    this.id = meta.id;
+    this.isCantripHome = Boolean(flags.isCantripHome);
+    this.isCantripHomeBackground = Boolean(flags.isCantripHomeBackground);
+    this.title = meta.title || (this.isCantripHome ? "Cantrip Home" : "New chat");
+    this.customTitle = meta.customTitle || "";
+    this.isLocked = Boolean(meta.isLocked || this.isCantripHome || this.isCantripHomeBackground);
+    this.workdir = meta.workdir || configStore.current.defaultWorkdir || homedir();
+    this.sectionID = meta.sectionID ?? null;
+    this.ownBackend = meta.backend ?? null;
+    this.modelSettings = { ...(meta.modelSettings ?? {}) };
+    this.backendSessionIDs = { ...(meta.backendSessionIDs ?? {}) };
+    this.lastActivityAt = meta.lastActivityAt;
+    this.deletedMessageIDs = [...(meta.deletedMessageIDs ?? [])];
+
+    this.journal = new HostRunJournal(this.id, runJournalDir(hostDataDir));
+    this.terminal = new HostTerminalSession(this.workdir);
+    this.loadTranscript();
+    this.restoreFromJournal();
+  }
+
+  get effectiveBackend(): HostBackendKind {
+    return this.ownBackend ?? this.configStore.current.backend;
+  }
+
+  get modelSettingsRevision(): string {
+    return `${this.id.slice(0, 8)}-${this.modelSettingsRevCounter}-${this.configStore.revision}`;
+  }
+
+  get historyRevision(): string {
+    const hash = createHash("sha256")
+      .update(
+        JSON.stringify([
+          this.mutationCounter,
+          this.title,
+          this.customTitle,
+          this.isLocked,
+          this.sectionID,
+          this.effectiveBackend,
+          this.isStreaming,
+          this.canResume,
+          this.queuePaused,
+          this.statusText ?? "",
+          this.deliveryStatus ?? "",
+          this.messages.length,
+          this.messages[this.messages.length - 1]?.text.length ?? 0,
+          this.messages[this.messages.length - 1]?.activities.length ?? 0,
+          this.queued.length,
+          this.pendingInputs.size,
+          this.deletedMessageIDs.length,
+          this.terminal.isRunning,
+        ]),
+      )
+      .digest("hex");
+    return hash;
+  }
+
+  private transcriptPath(): string {
+    const dir = join(this.hostDataDir, "chats");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return join(dir, `${this.id}.json`);
+  }
+
+  private metadataPath(): string {
+    const dir = join(this.hostDataDir, "tabs");
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    return join(dir, `${this.id}.json`);
+  }
+
+  private touch(persist = true): void {
+    this.mutationCounter += 1;
+    if (persist) {
+      this.saveMetadata();
+      this.saveTranscript();
+    }
+    this.onChanged();
+  }
+
+  saveMetadata(): void {
+    const payload: PersistedSessionMetadata = {
+      id: this.id,
+      title: this.title,
+      customTitle: this.customTitle,
+      isLocked: this.isLocked,
+      workdir: this.workdir,
+      sectionID: this.sectionID,
+      backend: this.ownBackend,
+      modelSettings: this.modelSettings,
+      backendSessionIDs: this.backendSessionIDs,
+      lastActivityAt: this.lastActivityAt,
+      deletedMessageIDs: this.deletedMessageIDs.slice(-200),
+    };
+    const path = this.metadataPath();
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    renameSync(tmp, path);
+  }
+
+  saveTranscript(): void {
+    const path = this.transcriptPath();
+    const tmp = `${path}.tmp`;
+    writeFileSync(tmp, JSON.stringify(this.messages.slice(-200), null, 2), { mode: 0o600 });
+    renameSync(tmp, path);
+  }
+
+  private loadTranscript(): void {
+    const path = this.transcriptPath();
+    if (!existsSync(path)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(path, "utf8"));
+      if (Array.isArray(parsed)) this.messages = parsed as HostMessage[];
+    } catch {
+      this.messages = [];
+    }
+  }
+
+  private restoreFromJournal(): void {
+    const state = this.journal.recoveryState();
+    if (!state) return;
+    if (state.queued.length) {
+      this.queued = state.queued.map((q) => ({ id: q.id, text: q.text, replyTo: q.replyTo }));
+    }
+    if (!state.activeRun) return;
+    const run = state.activeRun;
+    this.currentRunID = run.id;
+    this.currentRunPrompt = run.prompt;
+    if (run.backend && HOST_BACKENDS.includes(run.backend as HostBackendKind)) {
+      this.currentRunBackend = run.backend as HostBackendKind;
+    }
+    for (const recovered of run.messages) {
+      const idx = this.messages.findIndex((m) => m.id === recovered.id);
+      if (idx >= 0) {
+        if (recovered.text.length > this.messages[idx].text.length) {
+          this.messages[idx].text = recovered.text;
+        }
+        if (recovered.activities.length > this.messages[idx].activities.length) {
+          this.messages[idx].activities = recovered.activities;
+        }
+      } else {
+        this.messages.push({
+          id: recovered.id,
+          role: recovered.role,
+          text: recovered.text,
+          thinking: recovered.thinking,
+          activities: recovered.activities,
+          runID: run.id,
+        });
+      }
+    }
+    const notice = "Run interrupted when Cantrip exited. Tap Continue to pick up where it left off.";
+    if (!this.messages.some((m) => m.runID === run.id && m.role === "error")) {
+      this.messages.push({
+        id: randomUUID().toUpperCase(),
+        role: "error",
+        text: notice,
+        thinking: "",
+        activities: [],
+        runID: run.id,
+      });
+    }
+    this.canResume = true;
+    this.interruptionAwaitsResume = true;
+  }
+
+  /** Called when the user switches the tab's backend or the host's default backend while paused. */
+  recordBackendSwitchIfPaused(nextBackend: HostBackendKind): void {
+    if (this.isStreaming || !this.currentRunBackend || this.currentRunBackend === nextBackend) return;
+    this.currentRunBackend = nextBackend;
+    if (this.currentRunID) {
+      this.journal.append({ runID: this.currentRunID, kind: "backend_switched", backend: nextBackend }, true);
+    }
+    this.touch();
+  }
+
+  continuableMessageIDs(): string[] {
+    if (this.isStreaming) return [];
+    let start = 0;
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      if (this.messages[i].role === "freshStart") {
+        start = i + 1;
+        break;
+      }
+    }
+    const continued = new Set(this.messages.map((m) => m.continuesRunID).filter((v): v is string => Boolean(v)));
+    const lastByRun = new Map<string, HostMessage>();
+    const lastErrByRun = new Map<string, string>();
+    for (const msg of this.messages.slice(start)) {
+      if (!msg.runID || continued.has(msg.runID)) continue;
+      if (msg.role === "assistant" && !msg.text && !msg.activities.length) continue;
+      lastByRun.set(msg.runID, msg);
+      if (msg.role === "error") lastErrByRun.set(msg.runID, msg.id);
+    }
+    const ids: string[] = [];
+    for (const [runID, msg] of lastByRun) {
+      if (runID === this.currentRunID && this.interruptionAwaitsResume) {
+        if (this.canResume && lastErrByRun.has(runID)) ids.push(lastErrByRun.get(runID)!);
+      } else if (msg.role === "error") {
+        ids.push(msg.id);
+      }
+    }
+    return ids;
+  }
+
+  // MARK: - Sending, Queueing, Streaming & Approvals
+
+  sendMessage(input: {
+    text: string;
+    mode?: "auto" | "queue" | "interrupt" | "inject";
+    images?: Array<{ data: string }>;
+    fileIDs?: string[];
+    inputRequestID?: string;
+    replyTo?: { messageID: string; quote?: string; sourceSessionID?: string };
+    location?: { latitude: number; longitude: number; timeZone?: string; label?: string };
+  }): { queued: boolean; messageID?: string; error?: string; status?: number } {
+    if (input.inputRequestID) {
+      const answered = this.answerInput(input.inputRequestID, { decision: "submit", text: input.text });
+      if ("error" in answered) return { queued: false, error: answered.error, status: answered.status };
+      return { queued: false };
+    }
+
+    const text = input.text.trim();
+    const attachmentPaths: string[] = [];
+    const imageRefs: Array<{ id: string; altText?: string }> = [];
+
+    if (input.images?.length) {
+      const batchID = randomUUID().toUpperCase();
+      const dir = join(this.hostDataDir, "attachments", this.id, batchID);
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      for (let i = 0; i < Math.min(4, input.images.length); i++) {
+        const raw = Buffer.from(input.images[i].data, "base64");
+        if (raw.length > 2 * 1024 * 1024) return { queued: false, error: "Image exceeds 2 MiB limit.", status: 400 };
+        const fileName = `image-${i + 1}.jpg`;
+        const filePath = join(dir, fileName);
+        writeFileSync(filePath, raw, { mode: 0o600 });
+        attachmentPaths.push(filePath);
+        imageRefs.push({ id: `${batchID}/${fileName}` });
+      }
+    }
+
+    if (input.fileIDs?.length) {
+      for (const fileID of input.fileIDs.slice(0, 5)) {
+        const upload = this.uploads.get(fileID);
+        if (!upload || upload.receivedBytes !== upload.totalBytes) {
+          return { queued: false, error: `File upload ${fileID} is not complete.`, status: 400 };
+        }
+        upload.claimed = true;
+        attachmentPaths.push(upload.filePath);
+      }
+    }
+
+    if (!text && !attachmentPaths.length) {
+      return { queued: false, error: "Message text or attachment is required.", status: 400 };
+    }
+
+    // Direct `!command` runs inside the tab's persistent PowerShell / shell session.
+    if (text.startsWith("!") && text.length > 1) {
+      const cmd = text.slice(1).trim();
+      const userMsg: HostMessage = { id: randomUUID().toUpperCase(), role: "user", text, thinking: "", activities: [] };
+      const replyMsg: HostMessage = { id: randomUUID().toUpperCase(), role: "assistant", text: "", thinking: "", activities: [] };
+      this.messages.push(userMsg, replyMsg);
+      this.lastActivityAt = nowUnix();
+      this.isStreaming = true;
+      this.statusText = `Running ${cmd.slice(0, 60)}`;
+      this.touch();
+      const beforeEnd = this.terminal.snapshot().end;
+      void this.terminal.run(cmd).then((exitCode) => {
+        const snap = this.terminal.snapshot({ from: beforeEnd, epoch: this.terminal.snapshot().epoch });
+        replyMsg.text = `\`\`\`\n${snap.text.trim() || `(exited with code ${exitCode})`}\n\`\`\``;
+        this.isStreaming = false;
+        this.statusText = undefined;
+        this.lastActivityAt = nowUnix();
+        this.touch();
+      });
+      return { queued: false, messageID: userMsg.id };
+    }
+
+    if (text === "/clear") {
+      this.startFresh();
+      return { queued: false };
+    }
+
+    let replyTo: HostMessage["replyTo"];
+    if (input.replyTo?.messageID) {
+      const ref = this.messages.find((m) => m.id === input.replyTo!.messageID);
+      replyTo = {
+        messageID: input.replyTo.messageID,
+        excerpt: (input.replyTo.quote ?? ref?.text ?? "").slice(0, 180),
+        quote: input.replyTo.quote,
+        sourceSessionID: input.replyTo.sourceSessionID,
+      };
+    }
+
+    let effectivePrompt = text;
+    if (input.location) {
+      const loc = input.location;
+      const locLine = `(Context: user location ${loc.label ? `${loc.label} ` : ""}(${loc.latitude.toFixed(3)}, ${loc.longitude.toFixed(3)})${loc.timeZone ? `, tz ${loc.timeZone}` : ""}.)`;
+      effectivePrompt = `${locLine}\n\n${effectivePrompt}`;
+    }
+
+    const mode = input.mode ?? "auto";
+    if (this.isStreaming || this.queuePaused || this.interruptionAwaitsResume) {
+      if (mode === "interrupt" && this.isStreaming) {
+        this.cancelRun(true);
+      } else {
+        const qItem: HostQueuedItem = {
+          id: randomUUID().toUpperCase(),
+          text: effectivePrompt,
+          displayText: text || "(attachment)",
+          images: imageRefs.length ? imageRefs : undefined,
+          attachmentPaths: attachmentPaths.length ? attachmentPaths : undefined,
+          replyTo,
+        };
+        this.queued.push(qItem);
+        this.journal.append({ runID: this.currentRunID ?? randomUUID().toUpperCase(), kind: "queue_added", queueItem: { id: qItem.id, text: qItem.text, replyTo } });
+        this.deliveryStatus = "Queued behind the current run.";
+        this.touch();
+        return { queued: true, messageID: qItem.id };
+      }
+    }
+
+    const msgID = this.startRun({
+      prompt: effectivePrompt,
+      displayText: text || undefined,
+      images: imageRefs.length ? imageRefs : undefined,
+      attachmentPaths,
+      replyTo,
+    });
+    return { queued: false, messageID: msgID };
+  }
+
+  private startRun(options: {
+    prompt: string;
+    displayText?: string;
+    images?: Array<{ id: string; altText?: string }>;
+    attachmentPaths?: string[];
+    replyTo?: HostMessage["replyTo"];
+    isResume?: boolean;
+    continuingRunID?: string;
+    queueItemID?: string;
+  }): string {
+    const config = this.configStore.current;
+    const backend = options.isResume ? (this.currentRunBackend ?? this.effectiveBackend) : this.effectiveBackend;
+    const runID = options.isResume && this.currentRunID ? this.currentRunID : randomUUID().toUpperCase();
+
+    if (!options.isResume) {
+      this.currentRunID = runID;
+      this.currentRunPrompt = options.prompt;
+      this.currentRunBackend = backend;
+      this.approvedScopes.clear();
+      this.journal.append(
+        {
+          runID,
+          kind: "turn_started",
+          prompt: options.prompt,
+          backend,
+          workdir: this.workdir,
+          queueItemID: options.queueItemID,
+        },
+        true,
+      );
+    } else {
+      this.journal.append({ runID, kind: "attempt", backend, reason: "manual-resume" }, true);
+    }
+
+    this.runningBackendKind = backend;
+    this.isStreaming = true;
+    this.canResume = false;
+    this.interruptionAwaitsResume = false;
+    this.statusText = "Thinking…";
+    this.deliveryStatus = undefined;
+    this.lastActivityAt = nowUnix();
+
+    if (this.title === "New chat" && !this.isCantripHome) {
+      this.title = cleanTitle(options.displayText ?? options.prompt).slice(0, 34) || "New chat";
+    }
+
+    const previousTurns: BackendTurnHistory[] = this.messages
+      .filter((m) => m.role === "user" || m.role === "assistant")
+      .map((m) => ({ role: m.role as "user" | "assistant", text: m.text }));
+
+    const userMsgID = randomUUID().toUpperCase();
+    const userMsg: HostMessage = {
+      id: userMsgID,
+      role: "user",
+      text: options.displayText ?? options.prompt,
+      thinking: "",
+      activities: [],
+      runID,
+      threadID: userMsgID,
+      continuesRunID: options.continuingRunID,
+      displayText: options.images?.length ? (options.displayText ?? options.prompt) : undefined,
+      images: options.images,
+      replyTo: options.replyTo,
+    };
+    const replyMsgID = randomUUID().toUpperCase();
+    const replyMsg: HostMessage = {
+      id: replyMsgID,
+      role: "assistant",
+      text: "",
+      thinking: "",
+      activities: [],
+      runID,
+      threadID: userMsgID,
+    };
+    this.messages.push(userMsg, replyMsg);
+    this.journal.append({ runID, kind: "message_started", messageID: userMsgID, role: "user", text: userMsg.text, queueItemID: options.queueItemID });
+    this.journal.append({ runID, kind: "message_started", messageID: replyMsgID, role: "assistant", text: "" });
+    this.touch();
+
+    const sel = this.effectiveSelection(backend);
+    const policyCtx = {
+      tabID: this.id,
+      workdir: this.workdir,
+      backend,
+      tabKind: this.isCantripHome ? ("home" as const) : ("regular" as const),
+      allowActions: config.allowActions,
+    };
+
+    const checkTool = async (action: NormalizedToolAction): Promise<ToolDecision> => {
+      const outcome = await this.hookEngine.evaluatePreToolUse(action, policyCtx, this.policyStore);
+      if (outcome.kind === "allow") {
+        return { allow: true, decidedBy: outcome.by, additionalContext: outcome.additionalContext };
+      }
+      if (outcome.kind === "deny") {
+        this.journal.append({ runID, kind: "approval", tool: action.toolName, decision: "denied", decidedBy: outcome.by });
+        return { allow: false, reason: outcome.reason, decidedBy: outcome.by };
+      }
+      if (!outcome.askEveryTime && this.approvedScopes.has(outcome.scope)) {
+        return { allow: true, decidedBy: "Earlier approval" };
+      }
+      const answer = await this.requestUserApproval({
+        kind: "approval",
+        source: outcome.source,
+        title: outcome.title,
+        detail: outcome.detail,
+        scope: outcome.scope,
+        askEveryTime: outcome.askEveryTime,
+      });
+      if (answer.decision === "approve") {
+        if (!outcome.askEveryTime) this.approvedScopes.add(outcome.scope);
+        this.journal.append({ runID, kind: "approval", tool: action.toolName, decision: "approved", decidedBy: "User" });
+        this.hookEngine.fireAsyncEvent("OnApproval", policyCtx, `${action.toolName}: approved`);
+        return { allow: true, decidedBy: "User" };
+      }
+      this.journal.append({ runID, kind: "approval", tool: action.toolName, decision: "denied", decidedBy: "User" });
+      return { allow: false, reason: "The user denied this action in Cantrip. Skip it and continue if possible.", decidedBy: "User" };
+    };
+
+    const generation = ++this.runGeneration;
+    const handle = this.backendRuntime.run(
+      {
+        tabID: this.id,
+        backend,
+        prompt: options.prompt,
+        workdir: this.workdir,
+        model: sel.model,
+        effort: sel.effort,
+        contextTier: sel.contextTier,
+        allowActions: config.allowActions,
+        resumeSessionID: this.backendSessionIDs[backend],
+        attachmentPaths: options.attachmentPaths,
+        previousTurns,
+        config,
+        localAPIKey: this.configStore.apiKey,
+        hostDataDir: this.hostDataDir,
+        checkTool,
+      },
+      (event) => {
+        if (this.runGeneration !== generation) return;
+        switch (event.type) {
+          case "session":
+            this.backendSessionIDs[backend] = event.sessionID;
+            this.saveMetadata();
+            break;
+          case "status":
+            this.statusText = event.text;
+            this.touch(false);
+            break;
+          case "thinkingDelta":
+            replyMsg.thinking += event.text;
+            this.journal.append({ runID, kind: "output", messageID: replyMsgID, role: "assistant", thinking: event.text });
+            this.touch(false);
+            break;
+          case "textDelta":
+            replyMsg.text += event.text;
+            this.journal.append({ runID, kind: "output", messageID: replyMsgID, role: "assistant", text: event.text });
+            this.touch(false);
+            break;
+          case "activity": {
+            const idx = replyMsg.activities.findIndex((a) => a.id === event.activity.id);
+            if (idx >= 0) replyMsg.activities[idx] = event.activity;
+            else replyMsg.activities.push(event.activity);
+            this.journal.append({ runID, kind: "tool_activity", messageID: replyMsgID, activity: event.activity });
+            this.touch(false);
+            break;
+          }
+          case "usage":
+            userMsg.promptUsage = {
+              modelCalls: (userMsg.promptUsage?.modelCalls ?? 0) + 1,
+              inputTokens: (userMsg.promptUsage?.inputTokens ?? 0) + event.inputTokens,
+              cachedInputTokens: (userMsg.promptUsage?.cachedInputTokens ?? 0) + (event.cachedInputTokens ?? 0),
+              outputTokens: (userMsg.promptUsage?.outputTokens ?? 0) + event.outputTokens,
+            };
+            this.touch(false);
+            break;
+          case "done":
+            this.activeHandle = null;
+            this.cancelAllInputs();
+            this.isStreaming = false;
+            this.statusText = undefined;
+            this.lastActivityAt = nowUnix();
+            for (const act of replyMsg.activities) {
+              if (act.state === "running") act.state = "succeeded";
+            }
+            this.journal.append({ runID, kind: "result", status: "succeeded" }, true);
+            this.currentRunID = undefined;
+            this.currentRunPrompt = undefined;
+            this.currentRunBackend = undefined;
+            this.runningBackendKind = undefined;
+            this.hookEngine.fireAsyncEvent("OnDone", policyCtx, replyMsg.text.slice(0, 300));
+            this.touch();
+            this.drainQueueIfReady();
+            break;
+          case "failure":
+            this.activeHandle = null;
+            this.cancelAllInputs();
+            this.isStreaming = false;
+            this.statusText = undefined;
+            this.lastActivityAt = nowUnix();
+            for (const act of replyMsg.activities) {
+              if (act.state === "running") act.state = "failed";
+            }
+            this.messages.push({
+              id: randomUUID().toUpperCase(),
+              role: "error",
+              text: event.message,
+              thinking: "",
+              activities: [],
+              runID,
+              threadID: userMsgID,
+            });
+            this.journal.append({ runID, kind: "interruption", reason: event.message }, true);
+            this.canResume = true;
+            this.interruptionAwaitsResume = true;
+            this.runningBackendKind = undefined;
+            this.hookEngine.fireAsyncEvent("OnFailure", policyCtx, event.message);
+            this.touch();
+            break;
+        }
+      },
+    );
+    this.activeHandle = this.isStreaming && this.runGeneration === generation ? handle : null;
+    return userMsgID;
+  }
+
+  private requestUserApproval(spec: {
+    kind: HostInputRequest["kind"];
+    source: string;
+    title: string;
+    detail: string;
+    choices?: string[];
+    allowsFreeform?: boolean;
+    scope?: string;
+    askEveryTime?: boolean;
+  }): Promise<{ decision: "approve" | "deny" | "submit" | "cancel"; text?: string }> {
+    return new Promise((resolvePromise) => {
+      const id = randomUUID().toUpperCase();
+      const timeoutSec = 600;
+      const expiresAt = nowUnix() + timeoutSec;
+      const finish = (answer: { decision: "approve" | "deny" | "submit" | "cancel"; text?: string }) => {
+        const entry = this.pendingInputs.get(id);
+        if (!entry) return;
+        clearTimeout(entry.timer);
+        this.pendingInputs.delete(id);
+        if (this.pendingInputs.size === 0 && this.statusText === "Waiting for your input") {
+          this.statusText = "Thinking…";
+        }
+        this.touch(false);
+        resolvePromise(answer);
+      };
+      const timer = setTimeout(() => finish({ decision: "cancel" }), timeoutSec * 1000);
+      timer.unref();
+      this.pendingInputs.set(id, {
+        id,
+        kind: spec.kind,
+        source: spec.source.slice(0, 160),
+        title: spec.title.slice(0, 240),
+        detail: spec.detail,
+        choices: spec.choices ?? [],
+        allowsFreeform: spec.allowsFreeform ?? false,
+        expiresAt,
+        scope: spec.scope,
+        askEveryTime: spec.askEveryTime,
+        resolve: finish,
+        timer,
+      });
+      this.statusText = "Waiting for your input";
+      this.touch(false);
+    });
+  }
+
+  pendingInputSnapshots(): Record<string, unknown>[] {
+    return [...this.pendingInputs.values()].map((r) => ({
+      id: r.id,
+      kind: r.kind,
+      source: r.source,
+      title: r.title,
+      detail: r.detail,
+      choices: r.choices,
+      allowsFreeform: r.allowsFreeform,
+      expiresAt: r.expiresAt,
+    }));
+  }
+
+  answerInput(requestID: string, answer: { decision: string; text?: string }): { accepted: true } | { error: string; status: number } {
+    const req = this.pendingInputs.get(requestID.toUpperCase()) ?? this.pendingInputs.get(requestID);
+    if (!req) return { error: "That input request is no longer waiting.", status: 404 };
+    if (!["approve", "deny", "submit", "cancel"].includes(answer.decision)) {
+      return { error: "Decision must be approve, deny, submit, or cancel.", status: 400 };
+    }
+    req.resolve({ decision: answer.decision as "approve" | "deny" | "submit" | "cancel", text: answer.text });
+    return { accepted: true };
+  }
+
+  private cancelAllInputs(): void {
+    for (const req of [...this.pendingInputs.values()]) {
+      req.resolve({ decision: "cancel" });
+    }
+  }
+
+  cancelRun(keepQueue = false): void {
+    this.runGeneration += 1;
+    const handle = this.activeHandle;
+    this.activeHandle = null;
+    handle?.cancel();
+    this.cancelAllInputs();
+    if (this.currentRunID) {
+      this.journal.append({ runID: this.currentRunID, kind: "cancelled", reason: "cancelled by user" }, true);
+    }
+    this.isStreaming = false;
+    this.statusText = undefined;
+    this.runningBackendKind = undefined;
+    if (!keepQueue) {
+      this.queued = [];
+      this.queuePaused = false;
+      this.journal.append({ runID: this.currentRunID ?? randomUUID().toUpperCase(), kind: "queue_cleared" });
+    }
+    this.touch();
+  }
+
+  stopRun(): void {
+    const hadQueue = this.queued.length > 0;
+    this.cancelRun(true);
+    if (hadQueue) {
+      this.queuePaused = true;
+      this.deliveryStatus = "Queue paused. Click Resume Queue to continue.";
+      this.touch();
+    }
+  }
+
+  resumeQueue(): void {
+    this.queuePaused = false;
+    this.deliveryStatus = undefined;
+    this.touch();
+    this.drainQueueIfReady();
+  }
+
+  resumeInterrupted(messageID?: string): { error?: string; status?: number } {
+    if (this.isStreaming) return { error: "Wait for the current run to finish first.", status: 409 };
+    if (messageID) {
+      const msg = this.messages.find((m) => m.id === messageID);
+      if (!msg || msg.role !== "error") return { error: "That failed run can't be continued anymore.", status: 404 };
+      if (msg.runID === this.currentRunID && this.canResume && this.currentRunPrompt) {
+        const prompt = `(My previous request was interrupted mid-run. Original request: "${this.currentRunPrompt.slice(0, 1000)}"\nResume from where you left off without redoing completed work.)\n\nContinue from where you left off.`;
+        this.startRun({ prompt, displayText: "Continue from where you left off.", isResume: true });
+        return {};
+      }
+      const rootPrompt = this.messages.find((m) => m.runID === msg.runID && m.role === "user")?.text;
+      if (!rootPrompt) return { error: "Original request not found.", status: 404 };
+      const prompt = `(Continuing an earlier failed run. Original request: "${rootPrompt.slice(0, 1000)}")\n\nContinue from where you left off.`;
+      this.startRun({ prompt, displayText: "Continue from where you left off.", continuingRunID: msg.runID });
+      return {};
+    }
+    if (!this.canResume || !this.currentRunPrompt) {
+      return { error: "Nothing to resume in this tab.", status: 409 };
+    }
+    const prompt = `(My previous request was interrupted mid-run. Original request: "${this.currentRunPrompt.slice(0, 1000)}")\n\nContinue from where you left off.`;
+    this.startRun({ prompt, displayText: "Continue from where you left off.", isResume: true });
+    return {};
+  }
+
+  removeQueued(queuedID: string): boolean {
+    const idx = this.queued.findIndex((q) => q.id === queuedID);
+    if (idx < 0) return false;
+    this.queued.splice(idx, 1);
+    this.journal.append({ runID: this.currentRunID ?? randomUUID().toUpperCase(), kind: "queue_removed", queueItemID: queuedID });
+    this.touch();
+    return true;
+  }
+
+  sendQueuedNow(queuedID: string): { error?: string; status?: number } {
+    const idx = this.queued.findIndex((q) => q.id === queuedID);
+    if (idx < 0) return { error: "Queued message not found.", status: 404 };
+    const [item] = this.queued.splice(idx, 1);
+    if (this.isStreaming) this.cancelRun(true);
+    this.queuePaused = false;
+    this.interruptionAwaitsResume = false;
+    this.startRun({
+      prompt: item.text,
+      displayText: item.displayText,
+      images: item.images,
+      attachmentPaths: item.attachmentPaths,
+      replyTo: item.replyTo,
+      queueItemID: item.id,
+    });
+    return {};
+  }
+
+  private drainQueueIfReady(): void {
+    if (this.isStreaming || this.queuePaused || this.interruptionAwaitsResume || !this.queued.length) return;
+    const next = this.queued.shift()!;
+    this.startRun({
+      prompt: next.text,
+      displayText: next.displayText,
+      images: next.images,
+      attachmentPaths: next.attachmentPaths,
+      replyTo: next.replyTo,
+      queueItemID: next.id,
+    });
+  }
+
+  newConversation(): void {
+    this.cancelRun(false);
+    this.messages = [];
+    this.backendSessionIDs = {};
+    this.currentRunID = undefined;
+    this.currentRunPrompt = undefined;
+    this.currentRunBackend = undefined;
+    this.canResume = false;
+    this.interruptionAwaitsResume = false;
+    if (!this.isCantripHome) this.title = "New chat";
+    this.journal.append({ runID: randomUUID().toUpperCase(), kind: "conversation_reset" }, true);
+    this.touch();
+  }
+
+  startFresh(): void {
+    if (this.isStreaming) return;
+    this.backendSessionIDs = {};
+    this.currentRunID = undefined;
+    this.currentRunPrompt = undefined;
+    this.currentRunBackend = undefined;
+    this.canResume = false;
+    this.interruptionAwaitsResume = false;
+    this.messages.push({
+      id: randomUUID().toUpperCase(),
+      role: "freshStart",
+      text: "Started fresh",
+      thinking: "",
+      activities: [],
+    });
+    this.touch();
+  }
+
+  deleteMessage(messageID: string): { error?: string; status?: number } {
+    if (this.isStreaming) return { error: "Wait until the current run finishes before deleting messages.", status: 409 };
+    const idx = this.messages.findIndex((m) => m.id === messageID);
+    if (idx < 0) return { error: "Message not found.", status: 404 };
+    const target = this.messages[idx];
+    const idsToDrop = new Set<string>([target.id]);
+    if (target.threadID) {
+      for (const m of this.messages) {
+        if (m.threadID === target.threadID) idsToDrop.add(m.id);
+      }
+    }
+    this.messages = this.messages.filter((m) => !idsToDrop.has(m.id));
+    for (const dropped of idsToDrop) {
+      if (!this.deletedMessageIDs.includes(dropped)) this.deletedMessageIDs.push(dropped);
+    }
+    this.backendSessionIDs = {};
+    this.touch();
+    return {};
+  }
+
+  // MARK: - Model Settings
+
+  defaultSelection(backend: HostBackendKind): ModelSelectionState {
+    const c = this.configStore.current;
+    switch (backend) {
+      case "Claude Code": return { model: c.claudeModel, effort: c.claudeEffort, contextTier: "" };
+      case "Copilot": return { model: c.copilotModel, effort: c.copilotEffort, contextTier: c.copilotContextTier };
+      case "Codex": return { model: c.codexModel, effort: c.codexEffort, contextTier: "" };
+      case "Antigravity": return { model: c.agyModel, effort: c.agyEffort, contextTier: "" };
+      case "Local Model": return { model: c.localModel, effort: "", contextTier: "" };
+    }
+  }
+
+  effectiveSelection(backend: HostBackendKind): ModelSelectionState {
+    return this.modelSettings[backend] ?? this.defaultSelection(backend);
+  }
+
+  modelSettingsSnapshot(previewBackend?: string | null): Record<string, unknown> {
+    const runsOn: HostBackendKind = previewBackend === "mac"
+      ? this.configStore.current.backend
+      : previewBackend && HOST_BACKENDS.includes(previewBackend as HostBackendKind)
+        ? (previewBackend as HostBackendKind)
+        : this.effectiveBackend;
+    const defaults = this.defaultSelection(runsOn);
+    const own = this.modelSettings[runsOn];
+    const healthSnap = this.monitor.snapshot() as { backends: Array<{ id: string; state: string }> };
+    const choices = this.isCantripHome
+      ? []
+      : HOST_BACKENDS.map((id) => {
+        const cliKey = id === "Claude Code" ? "claude" : id === "Copilot" ? "copilot" : id === "Codex" ? "codex" : id === "Antigravity" ? "antigravity" : null;
+        const h = cliKey ? healthSnap.backends.find((b) => b.id === cliKey) : null;
+        const available = cliKey === null ? Boolean(this.configStore.current.localBaseURL) : h?.state !== "notInstalled";
+        return { id, label: id, available, note: available ? null : "Not installed" };
+      });
+    return {
+      backend: runsOn,
+      ...(this.ownBackend ? { ownBackend: this.ownBackend } : {}),
+      macBackend: this.configStore.current.backend,
+      backends: choices,
+      ...(this.isStreaming ? { backendUnavailableReason: "Wait for the current run to finish before switching backends." } : {}),
+      selection: own ?? defaults,
+      defaults,
+      usesDefaults: !own,
+      revision: this.modelSettingsRevision,
+      models: this.monitor.modelsFor(runsOn),
+      ...(this.isStreaming ? { unavailableReason: "Wait for the current run to finish before changing models." } : {}),
+      isRefreshing: false,
+    };
+  }
+
+  updateModelSettings(body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+    if (body.revision !== this.modelSettingsRevision) {
+      return { status: 409, body: { error: "Model settings changed. Reload before saving." } };
+    }
+    if (this.isStreaming) {
+      return { status: 409, body: { error: "Wait for the current run to finish first." } };
+    }
+    const backendSpecified = "backend" in body;
+    let nextOwnBackend = this.ownBackend;
+    if (backendSpecified) {
+      if (this.isCantripHome) {
+        return { status: 409, body: { error: "Cantrip Home follows this PC's default backend. Change it in Settings." } };
+      }
+      if (body.backend === null) {
+        nextOwnBackend = null;
+      } else if (typeof body.backend === "string" && HOST_BACKENDS.includes(body.backend as HostBackendKind)) {
+        nextOwnBackend = body.backend as HostBackendKind;
+      } else {
+        return { status: 400, body: { error: `Unknown backend '${String(body.backend)}'.` } };
+      }
+    }
+
+    const runsOn = nextOwnBackend ?? this.configStore.current.backend;
+    if (body.usesDefaults === true) {
+      delete this.modelSettings[runsOn];
+    } else if (body.usesDefaults === false) {
+      this.modelSettings[runsOn] = {
+        model: String(body.model ?? "").trim(),
+        effort: String(body.effort ?? "").trim(),
+        contextTier: String(body.contextTier ?? "").trim(),
+      };
+    }
+
+    this.ownBackend = nextOwnBackend;
+    this.modelSettingsRevCounter += 1;
+    this.saveMetadata();
+    if (backendSpecified) {
+      this.recordBackendSwitchIfPaused(runsOn);
+    } else {
+      this.touch(false);
+    }
+    return { status: 200, body: this.modelSettingsSnapshot() };
+  }
+
+  // MARK: - Uploads & Attachments
+
+  handleFileChunk(uploadID: string, query: URLSearchParams, body: Buffer): { status: number; body: Record<string, unknown> } {
+    if (!VALID_UPLOAD_ID.test(uploadID)) {
+      return { status: 400, body: { error: "Invalid upload ID." } };
+    }
+    const offset = Number(query.get("offset") ?? "-1");
+    const totalBytes = Number(query.get("totalBytes") ?? "-1");
+    const name = sanitizeUploadName(query.get("name") ?? "file.bin");
+    const sha256 = (query.get("sha256") ?? "").toLowerCase();
+    if (!name || !Number.isInteger(offset) || offset < 0 || !Number.isInteger(totalBytes) || totalBytes < 1 || totalBytes > 100 * 1024 * 1024 || !/^[a-f0-9]{64}$/.test(sha256)) {
+      return { status: 400, body: { error: "Invalid upload parameters." } };
+    }
+    const dir = resolve(join(this.hostDataDir, "uploads", this.id));
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    let upload = this.uploads.get(uploadID);
+    if (!upload) {
+      if (offset !== 0) return { status: 409, body: { error: "Upload must start at offset 0." } };
+      const filePath = resolve(join(dir, `${uploadID}-${name}`));
+      if (!filePath.startsWith(dir + sep)) {
+        return { status: 400, body: { error: "Upload path escaped session directory." } };
+      }
+      upload = { id: uploadID, name, totalBytes, sha256, receivedBytes: 0, claimed: false, filePath, hash: createHash("sha256") };
+      writeFileSync(upload.filePath, Buffer.alloc(0), { mode: 0o600 });
+      this.uploads.set(uploadID, upload);
+    }
+    if (offset !== upload.receivedBytes) {
+      return { status: 409, body: { error: `Expected offset ${upload.receivedBytes}.` } };
+    }
+    if (upload.receivedBytes + body.length > upload.totalBytes) {
+      return { status: 400, body: { error: "Upload exceeded totalBytes." } };
+    }
+    appendFileSync(upload.filePath, body, { mode: 0o600 });
+    upload.hash.update(body);
+    upload.receivedBytes += body.length;
+    if (upload.receivedBytes === upload.totalBytes) {
+      const actual = upload.hash.digest("hex");
+      if (actual !== upload.sha256) {
+        rmSync(upload.filePath, { force: true });
+        this.uploads.delete(uploadID);
+        return { status: 400, body: { error: "Uploaded file SHA-256 mismatch." } };
+      }
+    }
+    return {
+      status: 200,
+      body: {
+        upload: {
+          totalBytes: upload.totalBytes,
+          name: upload.name,
+          sha256: upload.sha256,
+          receivedBytes: upload.receivedBytes,
+          claimed: upload.claimed,
+        },
+      },
+    };
+  }
+
+  getUploadStatus(uploadID: string): PendingFileUpload | undefined {
+    return this.uploads.get(uploadID);
+  }
+
+  readAttachment(relPath: string): Buffer | null {
+    const base = resolve(join(this.hostDataDir, "attachments", this.id));
+    const target = resolve(join(base, relPath));
+    if (!target.startsWith(base + sep) || !existsSync(target)) return null;
+    return readFileSync(target);
+  }
+
+  // MARK: - Snapshots
+
+  summary(): Record<string, unknown> {
+    const lastReply = [...this.messages].reverse().find((m) => m.role === "assistant" && m.text.trim());
+    const preview = !this.isStreaming && !this.isCantripHome && lastReply
+      ? lastReply.text.replace(/\s+/g, " ").trim().slice(0, 140)
+      : undefined;
+    const continuable = this.continuableMessageIDs();
+    return {
+      id: this.id,
+      title: this.title,
+      customTitle: this.customTitle,
+      isLocked: this.isLocked,
+      isLocalPrivate: false,
+      isCantripHome: this.isCantripHome,
+      isCantripHomeBackground: this.isCantripHomeBackground,
+      workdir: this.workdir,
+      isStreaming: this.isStreaming,
+      canResume: this.canResume,
+      councilMode: false,
+      queuedCount: this.queued.length,
+      queuePaused: this.queuePaused,
+      ...(this.statusText ? { status: this.statusText } : {}),
+      ...(this.deliveryStatus ? { deliveryStatus: this.deliveryStatus } : {}),
+      pendingInputCount: this.pendingInputs.size,
+      pendingInputs: this.pendingInputSnapshots(),
+      modelSettingsRevision: this.modelSettingsRevision,
+      backend: this.effectiveBackend,
+      hasOwnBackend: this.ownBackend !== null,
+      historyRevision: this.historyRevision,
+      ...(this.lastActivityAt ? { lastActivityAt: this.lastActivityAt } : {}),
+      ...(preview ? { preview } : {}),
+      ...(this.sectionID ? { sectionID: this.sectionID } : {}),
+      supportsPrivateLocalSettings: false,
+      supportsInputRequests: true,
+      supportsChatInputReplies: true,
+      supportsTabMetadata: !this.isCantripHome && !this.isCantripHomeBackground,
+      supportsTabReordering: !this.isCantripHome && !this.isCantripHomeBackground,
+      supportsTabSections: !this.isCantripHome && !this.isCantripHomeBackground,
+      supportsModelSettings: !this.isCantripHomeBackground,
+      supportsImageAttachments: true,
+      supportsVideoAttachments: false,
+      supportsFileAttachments: true,
+      supportsMixedAttachments: true,
+      supportsAutoDelivery: true,
+      supportsQueueRemoval: true,
+      supportsQueueSendNow: true,
+      supportsPagedHistory: true,
+      supportsStartFresh: !this.isCantripHome && !this.isCantripHomeBackground,
+      supportsContinueFromMessage: true,
+      ...(continuable.length ? { continuableMessageIDs: continuable } : {}),
+      supportsDeleteMessage: true,
+      ...(this.deletedMessageIDs.length ? { deletedMessageIDs: this.deletedMessageIDs } : {}),
+      supportsTerminal: true,
+      terminalBusy: this.terminal.isRunning,
+      supportsBackendCommands: true,
+      supportsChildTabs: false,
+      supportsMessageReplies: true,
+      supportsClientLocation: true,
+      ...(this.isCantripHome ? { supportsBackgroundRuns: true, backgroundActiveCount: 0, backgroundInputCount: 0 } : {}),
+    };
+  }
+
+  detail(options: { before?: string; recentExchanges?: number } = {}): Record<string, unknown> {
+    let slice = this.messages;
+    if (options.before) {
+      const idx = slice.findIndex((m) => m.id === options.before);
+      if (idx >= 0) slice = slice.slice(Math.max(0, idx - 30), idx);
+    } else if (options.recentExchanges && options.recentExchanges > 0) {
+      let count = 0;
+      let startIdx = 0;
+      for (let i = slice.length - 1; i >= 0; i--) {
+        if (slice[i].role === "user") {
+          count += 1;
+          if (count >= options.recentExchanges) {
+            startIdx = i;
+            break;
+          }
+        }
+      }
+      slice = slice.slice(startIdx);
+    }
+
+    const firstOverall = this.messages[0]?.id ?? "empty";
+    const hasOlderMessages = slice.length > 0 && slice[0].id !== firstOverall;
+
+    return {
+      ...this.summary(),
+      messages: slice.map((m) => ({
+        id: m.id,
+        role: m.role,
+        text: m.text,
+        thinking: m.thinking,
+        activities: m.activities,
+        isLocalPrivate: false,
+        ...(m.threadID ? { threadID: m.threadID } : {}),
+        ...(m.displayText ? { displayText: m.displayText } : {}),
+        ...(m.images?.length ? { images: m.images } : {}),
+        ...(m.replyTo ? { replyTo: m.replyTo } : {}),
+        ...(m.promptUsage ? { promptUsage: m.promptUsage } : {}),
+      })),
+      queued: this.queued.map((q) => ({
+        id: q.id,
+        text: q.text,
+        displayText: q.displayText ?? q.text,
+        images: q.images ?? [],
+      })),
+      historyStartID: firstOverall,
+      hasOlderMessages,
+    };
+  }
+
+  dispose(): void {
+    this.cancelRun(true);
+    this.terminal.dispose();
+  }
+}
+
+export class HostSessionManager {
+  readonly homeSession: HostSession;
+  readonly homeBackgroundSession: HostSession;
+  private tabs: HostSession[] = [];
+  private sections: HostTabSection[] = [];
+  private readonly indexPath: string;
+  private onChange: (() => void) | null = null;
+
+  constructor(
+    private readonly hostDataDir: string,
+    private readonly configStore: HostConfigStore,
+    private readonly policyStore: AgentPolicyStore,
+    private readonly hookEngine: CantripHookEngine,
+    private readonly backendRuntime: HostBackendRuntime,
+    private readonly monitor: HostBackendMonitor,
+  ) {
+    mkdirSync(hostDataDir, { recursive: true, mode: 0o700 });
+    this.indexPath = join(hostDataDir, "sessions-index.json");
+    this.homeSession = this.createOrLoadSession(HOME_SESSION_ID, { isCantripHome: true });
+    this.homeBackgroundSession = this.createOrLoadSession(HOME_BG_SESSION_ID, { isCantripHomeBackground: true });
+    this.loadIndex();
+    if (this.tabs.length === 0) {
+      this.createTab();
+    }
+  }
+
+  setOnChange(cb: (() => void) | null): void {
+    this.onChange = cb;
+  }
+
+  private createOrLoadSession(
+    id: string,
+    flags: { isCantripHome?: boolean; isCantripHomeBackground?: boolean; workdir?: string; sectionID?: string | null; title?: string } = {},
+  ): HostSession {
+    const metaFile = join(this.hostDataDir, "tabs", `${id}.json`);
+    let meta: PersistedSessionMetadata = {
+      id,
+      title: flags.title ?? (flags.isCantripHome ? "Cantrip Home" : flags.isCantripHomeBackground ? "Background Log" : "New chat"),
+      customTitle: "",
+      isLocked: Boolean(flags.isCantripHome || flags.isCantripHomeBackground),
+      workdir: flags.workdir || this.configStore.current.defaultWorkdir || homedir(),
+      sectionID: flags.sectionID ?? null,
+      backend: null,
+      modelSettings: {},
+      backendSessionIDs: {},
+    };
+    if (existsSync(metaFile)) {
+      try {
+        const parsed = JSON.parse(readFileSync(metaFile, "utf8")) as Partial<PersistedSessionMetadata>;
+        meta = { ...meta, ...parsed, id };
+      } catch { /* fallback to defaults */ }
+    }
+    return new HostSession(
+      meta,
+      this.hostDataDir,
+      this.configStore,
+      this.policyStore,
+      this.hookEngine,
+      this.backendRuntime,
+      this.monitor,
+      () => this.onChange?.(),
+      flags,
+    );
+  }
+
+  private loadIndex(): void {
+    if (!existsSync(this.indexPath)) return;
+    try {
+      const parsed = JSON.parse(readFileSync(this.indexPath, "utf8")) as Partial<PersistedIndex>;
+      if (Array.isArray(parsed.sections)) this.sections = parsed.sections;
+      if (Array.isArray(parsed.tabOrder)) {
+        for (const id of parsed.tabOrder) {
+          if (id === HOME_SESSION_ID || id === HOME_BG_SESSION_ID) continue;
+          this.tabs.push(this.createOrLoadSession(id));
+        }
+      }
+    } catch {
+      this.tabs = [];
+      this.sections = [];
+    }
+  }
+
+  private saveIndex(): void {
+    const payload: PersistedIndex = {
+      version: 1,
+      tabOrder: this.tabs.map((t) => t.id),
+      sections: this.sections,
+    };
+    const tmp = `${this.indexPath}.tmp`;
+    writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    renameSync(tmp, this.indexPath);
+    this.onChange?.();
+  }
+
+  /** Propagates a host default backend change to paused sessions following the host default. */
+  notifyDefaultBackendChanged(nextBackend: HostBackendKind): void {
+    for (const s of [this.homeSession, ...this.tabs]) {
+      if (s.ownBackend === null) s.recordBackendSwitchIfPaused(nextBackend);
+    }
+  }
+
+  get allTabs(): HostSession[] {
+    return [...this.tabs];
+  }
+
+  get allSections(): HostTabSection[] {
+    return [...this.sections];
+  }
+
+  getSession(id: string): HostSession | null {
+    const upper = id.toUpperCase();
+    if (upper === HOME_SESSION_ID) return this.homeSession;
+    if (upper === HOME_BG_SESSION_ID) return this.homeBackgroundSession;
+    return this.tabs.find((t) => t.id.toUpperCase() === upper) ?? null;
+  }
+
+  createTab(options: { sectionID?: string | null; workdir?: string; title?: string } = {}): HostSession {
+    const id = randomUUID().toUpperCase();
+    const session = this.createOrLoadSession(id, {
+      sectionID: options.sectionID ?? null,
+      workdir: options.workdir,
+      title: options.title,
+    });
+    session.saveMetadata();
+    this.tabs.push(session);
+    this.saveIndex();
+    return session;
+  }
+
+  closeTab(id: string): { error?: string; status?: number } {
+    const idx = this.tabs.findIndex((t) => t.id.toUpperCase() === id.toUpperCase());
+    if (idx < 0) return { error: "Session not found.", status: 404 };
+    const tab = this.tabs[idx];
+    if (tab.isLocked) return { error: "Unlock this tab before closing it.", status: 409 };
+    if (tab.isStreaming) return { error: "Wait for this tab's run to finish before closing it.", status: 409 };
+    tab.dispose();
+    this.tabs.splice(idx, 1);
+    if (this.tabs.length === 0) this.createTab();
+    else this.saveIndex();
+    return {};
+  }
+
+  moveTab(id: string, targetID: string, placement: "before" | "after"): { error?: string; status?: number } {
+    const fromIdx = this.tabs.findIndex((t) => t.id.toUpperCase() === id.toUpperCase());
+    const targetIdx = this.tabs.findIndex((t) => t.id.toUpperCase() === targetID.toUpperCase());
+    if (fromIdx < 0 || targetIdx < 0) return { error: "Tab not found.", status: 404 };
+    if (fromIdx === targetIdx) return {};
+    const [tab] = this.tabs.splice(fromIdx, 1);
+    const newTargetIdx = this.tabs.findIndex((t) => t.id.toUpperCase() === targetID.toUpperCase());
+    const insertAt = placement === "after" ? newTargetIdx + 1 : newTargetIdx;
+    this.tabs.splice(insertAt, 0, tab);
+    this.saveIndex();
+    return {};
+  }
+
+  setTabSection(id: string, sectionID: string | null): { error?: string; status?: number } {
+    const tab = this.tabs.find((t) => t.id.toUpperCase() === id.toUpperCase());
+    if (!tab) return { error: "Tab not found.", status: 404 };
+    if (sectionID !== null && !this.sections.some((s) => s.id === sectionID)) {
+      return { error: "Section not found.", status: 404 };
+    }
+    tab.sectionID = sectionID;
+    tab.saveMetadata();
+    this.saveIndex();
+    return {};
+  }
+
+  createSection(name: string): { section?: HostTabSection; error?: string; status?: number } {
+    const cleaned = cleanTitle(name);
+    if (!cleaned) return { error: "Provide a section name.", status: 400 };
+    const section: HostTabSection = { id: randomUUID().toUpperCase(), name: cleaned };
+    this.sections.push(section);
+    this.saveIndex();
+    return { section };
+  }
+
+  updateSection(id: string, patch: { name?: string; position?: number }): { error?: string; status?: number } {
+    const idx = this.sections.findIndex((s) => s.id === id);
+    if (idx < 0) return { error: "Section not found.", status: 404 };
+    if (patch.name !== undefined) {
+      const cleaned = cleanTitle(patch.name);
+      if (!cleaned) return { error: "Section name cannot be empty.", status: 400 };
+      this.sections[idx].name = cleaned;
+    }
+    if (typeof patch.position === "number" && Number.isInteger(patch.position)) {
+      const [sec] = this.sections.splice(idx, 1);
+      const clamped = Math.max(0, Math.min(this.sections.length, patch.position));
+      this.sections.splice(clamped, 0, sec);
+    }
+    this.saveIndex();
+    return {};
+  }
+
+  deleteSection(id: string): { error?: string; status?: number } {
+    const idx = this.sections.findIndex((s) => s.id === id);
+    if (idx < 0) return { error: "Section not found.", status: 404 };
+    this.sections.splice(idx, 1);
+    for (const tab of this.tabs) {
+      if (tab.sectionID === id) {
+        tab.sectionID = null;
+        tab.saveMetadata();
+      }
+    }
+    this.saveIndex();
+    return {};
+  }
+
+  listSnapshot(): Record<string, unknown> {
+    return {
+      sessions: this.tabs.map((t) => t.summary()),
+      uiRevision: "windows-host-v1",
+      home: this.homeSession.summary(),
+      sections: this.sections,
+      supportsTabSections: true,
+      supportsSettings: true,
+      settingsRevision: this.configStore.revision,
+    };
+  }
+
+  liveStatusSnapshot(): Record<string, unknown> {
+    const all = [this.homeSession, ...this.tabs];
+    const running = all.filter((s) => s.isStreaming).length;
+    const needsInput = all.filter((s) => s.pendingInputSnapshots().length > 0).length;
+    return {
+      version: 1,
+      generatedAt: nowUnix(),
+      hostName: this.configStore.current.hostName,
+      running,
+      needsInput,
+      total: all.length,
+      tabs: all.slice(0, 8).map((s) => ({
+        id: s.id,
+        title: (s.customTitle || s.title).slice(0, 48),
+        state: s.pendingInputSnapshots().length > 0 ? "input" : s.isStreaming ? "running" : "idle",
+        startedAt: s.isStreaming ? (s.lastActivityAt ?? nowUnix()) : null,
+        finishedAt: !s.isStreaming ? (s.lastActivityAt ?? null) : null,
+        detail: s.statusText?.slice(0, 72) ?? null,
+        queued: s.queued.length,
+        subagents: 0,
+      })),
+    };
+  }
+
+  disposeAll(): void {
+    this.homeSession.dispose();
+    this.homeBackgroundSession.dispose();
+    for (const tab of this.tabs) tab.dispose();
+  }
+}

@@ -10,6 +10,8 @@ export interface SecretBox {
   decryptString(data: Buffer): string;
 }
 
+export const LOCAL_HOST_ID = "this-pc";
+
 export interface Pairing {
   server: ServerConfig;
   token: string;
@@ -98,13 +100,16 @@ export class SettingsStore {
         unreadable++;
       }
     }
-    const selectedID = servers.some((server) => server.id === stored.selectedID) ? stored.selectedID : null;
+    const selectedID = stored.selectedID === LOCAL_HOST_ID || servers.some((server) => server.id === stored.selectedID)
+      ? stored.selectedID
+      : null;
     return { servers, selectedID, unreadable };
   }
 
   /** The selected Mac's pairing, or null. */
   load(): Pairing | null {
     const list = this.list();
+    if (list.selectedID === LOCAL_HOST_ID) return null;
     const selected = list.servers.find((server) => server.id === list.selectedID);
     return selected ? { server: selected.server, token: selected.token } : null;
   }
@@ -150,7 +155,9 @@ export class SettingsStore {
 
   select(id: string | null): void {
     const stored = this.readFile();
-    if (id !== null && !stored.servers.some((item) => item.id === id)) throw new Error("That saved Mac no longer exists.");
+    if (id !== null && id !== LOCAL_HOST_ID && !stored.servers.some((item) => item.id === id)) {
+      throw new Error("That saved Mac no longer exists.");
+    }
     stored.selectedID = id;
     this.writeFile(stored);
   }

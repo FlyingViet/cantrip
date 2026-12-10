@@ -1,6 +1,6 @@
 {
   "name": "cantrip-gateway-windows",
-  "version": "0.2.38",
+  "version": "0.3.0",
   "productName": "Cantrip Gateway",
   "private": true,
   "description": "Cantrip Gateway for Windows: Cantrip Home, project tabs, tasks, artifacts and voice from a Cantrip Mac",
@@ -42,6 +42,7 @@
     },
     "files": [
       "dist/**/*",
+      "assets/icon.png",
       "package.json"
     ],
     "protocols": [
