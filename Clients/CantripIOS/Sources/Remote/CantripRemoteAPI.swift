@@ -16,6 +16,9 @@ struct CantripRemoteAPI {
     var networkProfile: CantripNetworkProfile = CantripNetworkMonitor.shared.currentProfile
     /// Optional override for silent transient GET retries (`nil` uses adaptive policy).
     var readRetryLimit: Int? = nil
+    /// Optional origin-scoped Cloudflare Access Service Token (`CF-Access-Client-Id` / `Secret`).
+    /// Attached ONLY when the request URL's exact `(https, host, port)` matches `targetOrigin`.
+    var accessToken: CantripScopedAccessToken? = nil
 
     /// Chunked video and file uploads: raw bytes, a longer deadline, and the upload session.
     static func isUploadRoute(_ path: String) -> Bool {
@@ -95,7 +98,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = Limits.readStall
         configuration.timeoutIntervalForResource = Limits.readTotal
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     static let contentSession: URLSession = {
@@ -104,7 +107,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = Limits.contentStall
         configuration.timeoutIntervalForResource = Limits.contentTotal
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     static let session: URLSession = {
@@ -113,7 +116,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = Limits.writeStall
         configuration.timeoutIntervalForResource = Limits.writeTotal
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     /// Artifact downloads: a stall (no bytes for 30 s) fails, a long transfer doesn't.
@@ -123,7 +126,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60 * 60
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     static let imageSession: URLSession = {
@@ -132,7 +135,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = 95
         configuration.timeoutIntervalForResource = 120
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     /// Short-timeout session for background server reachability probes so offline machines settle
@@ -143,7 +146,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = CantripNetworkLimits.normal.probeStall
         configuration.timeoutIntervalForResource = CantripNetworkLimits.normal.probeTotal
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     /// Cellular / constrained-path pools: wider stall & resource budgets for DERP/TLS handshakes,
@@ -155,7 +158,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.readStall
         configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.readTotal
         configuration.waitsForConnectivity = true
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     static let cellularContentSession: URLSession = {
@@ -164,7 +167,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.contentStall
         configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.contentTotal
         configuration.waitsForConnectivity = true
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     static let cellularWriteSession: URLSession = {
@@ -173,7 +176,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.writeStall
         configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.writeTotal
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     static let cellularProbeSession: URLSession = {
@@ -182,7 +185,7 @@ struct CantripRemoteAPI {
         configuration.timeoutIntervalForRequest = CantripNetworkLimits.cellular.probeStall
         configuration.timeoutIntervalForResource = CantripNetworkLimits.cellular.probeTotal
         configuration.waitsForConnectivity = false
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
     }()
 
     /// Drops idle keep-alive sockets after extended backgrounding or path switches so recovery
@@ -223,7 +226,7 @@ struct CantripRemoteAPI {
             } catch {
                 return false
             }
-        case .remote(let baseURL):
+        case .remote(let baseURL), .fallbackRemote(let baseURL):
             do {
                 let url = try endpoint(path: "/health", baseURL: baseURL)
                 var request = URLRequest(
@@ -237,6 +240,11 @@ struct CantripRemoteAPI {
                 if let localKey = CantripLocalClientKey.key(for: url) {
                     request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
                 }
+                if let accessToken {
+                    for (header, value) in accessToken.headers(for: url) {
+                        request.setValue(value, forHTTPHeaderField: header)
+                    }
+                }
                 let probePool = networkProfile.usesWeakSignalTuning ? Self.cellularProbeSession : Self.probeSession
                 let (data, response) = try await (urlSession ?? probePool).data(for: request)
                 guard let http = response as? HTTPURLResponse,
@@ -248,6 +256,82 @@ struct CantripRemoteAPI {
             } catch {
                 return false
             }
+        }
+    }
+
+    /// Calm background `/health` check used by failback probes (single request). Succeeds on HTTP 200
+    /// `{"status":"ok"}`, fails fast on transport/auth/5xx errors, and falls back to `/api/v1/sessions`
+    /// only if an older host answers 404 on `/health`.
+    func probeRouteHealth() async throws {
+        struct HealthPayload: Decodable { let status: String }
+        switch transport {
+        case .lan(let endpoint):
+            let response = try await CantripLANRequest(
+                endpoint: endpoint,
+                token: token,
+                method: "GET",
+                path: "/health",
+                body: nil,
+                networkProfile: networkProfile
+            ).run()
+            if response.statusCode == 200,
+               let payload = try? JSONDecoder().decode(HealthPayload.self, from: response.body),
+               payload.status == "ok" {
+                return
+            }
+            if response.statusCode == 404 {
+                _ = try await sessions()
+                return
+            }
+            throw CantripRemoteError.transport("Local route health check returned HTTP \(response.statusCode).")
+        case .remote(let baseURL), .fallbackRemote(let baseURL):
+            let url = try endpoint(path: "/health", baseURL: baseURL)
+            var request = URLRequest(
+                url: url,
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                timeoutInterval: networkProfile.limits.probeStall
+            )
+            request.httpMethod = "GET"
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/json", forHTTPHeaderField: "Accept")
+            if let localKey = CantripLocalClientKey.key(for: url) {
+                request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
+            }
+            if let accessToken {
+                for (header, value) in accessToken.headers(for: url) {
+                    request.setValue(value, forHTTPHeaderField: header)
+                }
+            }
+            let probePool = networkProfile.usesWeakSignalTuning ? Self.cellularProbeSession : Self.probeSession
+            let (data, response): (Data, URLResponse)
+            do {
+                (data, response) = try await (urlSession ?? probePool).data(for: request)
+            } catch let error as URLError {
+                throw CantripRemoteError.transport(error.localizedDescription)
+            }
+            guard let http = response as? HTTPURLResponse else {
+                throw CantripRemoteError.invalidResponse
+            }
+            let isFallbackOrScoped = transport.isFallbackRemote || accessToken?.matches(url) == true
+            if let accessErr = CantripCloudflareAccessDetector.accessError(
+                http: http, data: data, isFallbackOrAccessScoped: isFallbackOrScoped
+            ) {
+                throw accessErr
+            }
+            if http.statusCode == 200,
+               let payload = try? JSONDecoder().decode(HealthPayload.self, from: data),
+               payload.status == "ok" {
+                return
+            }
+            if http.statusCode == 200,
+               (try? JSONDecoder().decode(CantripSessionsResponse.self, from: data)) != nil {
+                return
+            }
+            if http.statusCode == 404 {
+                _ = try await sessions()
+                return
+            }
+            throw CantripRemoteError.transport("Higher-priority route health check returned HTTP \(http.statusCode).")
         }
     }
 
@@ -950,12 +1034,18 @@ struct CantripRemoteAPI {
             status = response.statusCode
             disposition = response.fields["content-disposition"]
             errorBody = response.errorBody
-        case .remote(let baseURL):
+        case .remote(let baseURL), .fallbackRemote(let baseURL):
+            let url = try endpoint(path: path, baseURL: baseURL)
             var request = URLRequest(
-                url: try endpoint(path: path, baseURL: baseURL),
+                url: url,
                 cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 30
             )
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            if let accessToken {
+                for (header, value) in accessToken.headers(for: url) {
+                    request.setValue(value, forHTTPHeaderField: header)
+                }
+            }
             let temporary: URL
             let response: URLResponse
             do {
@@ -971,13 +1061,26 @@ struct CantripRemoteAPI {
                 try? FileManager.default.removeItem(at: temporary)
                 throw CantripRemoteError.invalidResponse
             }
+            let isFallbackOrScoped = transport.isFallbackRemote || accessToken?.matches(url) == true
             status = http.statusCode
             disposition = http.value(forHTTPHeaderField: "Content-Disposition")
             if (200..<300).contains(status) {
+                let preview = (try? Data(contentsOf: temporary, options: .mappedIfSafe).prefix(2048)) ?? Data()
+                if let accessErr = CantripCloudflareAccessDetector.accessError(
+                    http: http, data: preview, isFallbackOrAccessScoped: isFallbackOrScoped, isArtifactDownload: true
+                ) {
+                    try? FileManager.default.removeItem(at: temporary)
+                    throw accessErr
+                }
                 try FileManager.default.moveItem(at: temporary, to: partial)
             } else {
                 errorBody = (try? Data(contentsOf: temporary, options: .mappedIfSafe).prefix(64 * 1024)) ?? Data()
                 try? FileManager.default.removeItem(at: temporary)
+                if let accessErr = CantripCloudflareAccessDetector.accessError(
+                    http: http, data: errorBody, isFallbackOrAccessScoped: isFallbackOrScoped, isArtifactDownload: true
+                ) {
+                    throw accessErr
+                }
             }
         }
         if status == 401 { throw CantripRemoteError.authentication }

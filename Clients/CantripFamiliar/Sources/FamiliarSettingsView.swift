@@ -22,7 +22,7 @@ struct FamiliarSettingsView: View {
                         HStack {
                             Label(remote.servers.selected?.name ?? "Pair a Mac", systemImage: "desktopcomputer")
                             Spacer()
-                            Text(remote.isConnected ? "Connected" : (remote.isConfigured ? "Offline" : "Not paired"))
+                            Text(remote.isConnected ? remote.routeLabel : (remote.isConfigured ? "Offline" : "Not paired"))
                                 .font(.caption)
                                 .foregroundStyle(remote.isConnected ? .green : .secondary)
                         }

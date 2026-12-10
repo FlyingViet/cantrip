@@ -192,6 +192,7 @@ struct SettingsMacDetail: View {
     @State private var error: String?
     @State private var reentering = false
     @State private var token = ""
+    @State private var editingFallback = false
     @State private var confirmingRemove = false
 
     init(remote: CantripRemoteModel, macID: UUID, canChange: Bool = true) {
@@ -239,12 +240,20 @@ struct SettingsMacDetail: View {
                     }
                     Section {
                         LabeledContent("Address", value: mac.url.isEmpty ? "Local network discovery" : mac.url)
+                        LabeledContent("Fallback HTTPS", value: mac.fallbackURL ?? "None")
+                        LabeledContent("Access Service Token",
+                                       value: servers.hasStoredAccessToken(for: mac) ? "Saved in Keychain" : "None")
                         LabeledContent("Direct address", value: mac.directAddress ?? "None")
                         LabeledContent("Tailscale only", value: mac.tailscaleOnly ? "On" : "Off")
+                        Button("Edit Fallback Remote & Access…", systemImage: "network.badge.shield.half.filled") {
+                            editingFallback = true
+                        }
+                        .disabled(!canChange || working)
+                        .accessibilityIdentifier("settings.mac.editFallback")
                     } header: {
-                        Text("Advanced")
+                        Text("Routing & Fallback")
                     } footer: {
-                        Text("How this device reaches the Mac. To change them, remove the Mac and pair it again.")
+                        Text("Cantrip automatically routes Home LAN → Primary Remote → Fallback HTTPS and fails back when a higher-priority route recovers. Access Service Token headers stay in Keychain and are sent only to the exact configured HTTPS host.")
                     }
                     Section {
                         Button("Remove Mac…", systemImage: "trash", role: .destructive) { confirmingRemove = true }
@@ -276,6 +285,11 @@ struct SettingsMacDetail: View {
             Button("Cancel", role: .cancel) { token = "" }
         } message: {
             Text("Find it in Cantrip's Settings › Remote control on the Mac. It stays in this device's Keychain.")
+        }
+        .sheet(isPresented: $editingFallback) {
+            if let mac {
+                SettingsFallbackRemoteSheet(remote: remote, mac: mac)
+            }
         }
         .confirmationDialog("Remove \(mac?.name ?? "this Mac")?", isPresented: $confirmingRemove, titleVisibility: .visible) {
             Button("Remove", role: .destructive, action: remove)
@@ -361,6 +375,19 @@ struct SettingsPairMacSheet: View {
                 }
                 Section {
                     DisclosureGroup("Advanced", isExpanded: $showsAdvanced) {
+                        TextField("Fallback HTTPS URL, e.g. https://cantrip.example.com", text: $form.draft.fallbackURL)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .keyboardType(.URL)
+                            .accessibilityIdentifier("pair.fallbackURL")
+                        TextField("Access Client ID (optional)", text: $form.draft.accessClientID)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("pair.accessClientID")
+                        SecureField("Access Client Secret (optional)", text: $form.draft.accessClientSecret)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                            .accessibilityIdentifier("pair.accessClientSecret")
                         TextField("Direct address, e.g. \(CantripDirectAddress.example)", text: $form.draft.directAddress)
                             .textInputAutocapitalization(.never)
                             .autocorrectionDisabled()
@@ -369,7 +396,7 @@ struct SettingsPairMacSheet: View {
                         Toggle("Tailscale only (skip the local network)", isOn: $form.draft.tailscaleOnly)
                     }
                 } footer: {
-                    Text("A direct address reaches the Mac without Tailscale, still encrypted, wherever this device can route to it, such as through a home router's Tailscale subnet route.")
+                    Text("Fallback HTTPS (such as a Cloudflare Tunnel with an Access Service Token) takes over automatically when LAN and Tailscale are blocked. Access credentials stay in Keychain and are sent only to that HTTPS host.")
                 }
                 Section {
                     Button("Pair", systemImage: "checkmark.circle", action: pair)
@@ -415,6 +442,131 @@ struct SettingsPairMacSheet: View {
                 }
             } else {
                 paired = "Saved \(added.name). Open it in Macs to switch to it."
+            }
+        }
+    }
+}
+
+/// Edits a saved Mac's optional HTTPS Fallback Remote URL and Keychain Cloudflare Access Service
+/// Token in place without unpairing or clearing history, Saved copy, or Outbox.
+struct SettingsFallbackRemoteSheet: View {
+    @ObservedObject var remote: CantripRemoteModel
+    let mac: SavedServer
+    @Environment(\.dismiss) private var dismiss
+    @State private var fallbackURL: String
+    @State private var accessClientID = ""
+    @State private var accessClientSecret = ""
+    @State private var clearAccessToken = false
+    @State private var saving = false
+    @State private var error: String?
+
+    private var hasExistingToken: Bool {
+        remote.servers.hasStoredAccessToken(for: mac)
+    }
+
+    init(remote: CantripRemoteModel, mac: SavedServer) {
+        self.remote = remote
+        self.mac = mac
+        _fallbackURL = State(initialValue: mac.fallbackURL ?? "")
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("https://cantrip.example.com", text: $fallbackURL)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .keyboardType(.URL)
+                        .accessibilityIdentifier("fallback.url")
+                } header: {
+                    Text("Fallback Remote URL (HTTPS)")
+                } footer: {
+                    Text("Used automatically when Home LAN and Primary Remote are unavailable (for example on restrictive Wi-Fi). Leave blank to disable fallback.")
+                }
+
+                Section {
+                    if hasExistingToken && !clearAccessToken {
+                        LabeledContent("Current token", value: "Saved in Keychain")
+                        Button("Remove Saved Access Token", role: .destructive) {
+                            clearAccessToken = true
+                            accessClientID = ""
+                            accessClientSecret = ""
+                        }
+                        .accessibilityIdentifier("fallback.clearToken")
+                    }
+                    if !clearAccessToken {
+                        TextField(
+                            hasExistingToken ? "New Access Client ID (leave blank to keep)" : "Access Client ID (CF-Access-Client-Id)",
+                            text: $accessClientID
+                        )
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("fallback.clientID")
+                        SecureField(
+                            hasExistingToken ? "New Access Client Secret (leave blank to keep)" : "Access Client Secret (CF-Access-Client-Secret)",
+                            text: $accessClientSecret
+                        )
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityIdentifier("fallback.clientSecret")
+                    } else {
+                        Label("Saved Access Service Token will be removed on Save.", systemImage: "key.slash")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                        Button("Keep Saved Access Token") {
+                            clearAccessToken = false
+                        }
+                    }
+                } header: {
+                    Text("Cloudflare Access Service Token (Optional)")
+                } footer: {
+                    Text("Stored only in this device's Keychain (never synced or exported) and attached strictly to requests matching the exact HTTPS fallback host above. Changing or clearing the fallback host removes a previously saved token unless you enter a new one.")
+                }
+
+                if let error {
+                    Section {
+                        Label(error, systemImage: "exclamationmark.triangle")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Fallback Remote")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(saving)
+                        .accessibilityIdentifier("fallback.save")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 440)
+        #endif
+    }
+
+    private func save() {
+        saving = true
+        error = nil
+        Task {
+            defer { saving = false }
+            do {
+                try await remote.updateServerFallback(
+                    for: mac,
+                    fallbackURL: fallbackURL,
+                    accessClientID: accessClientID,
+                    accessClientSecret: accessClientSecret,
+                    clearAccessToken: clearAccessToken
+                )
+                dismiss()
+            } catch {
+                self.error = error.localizedDescription
             }
         }
     }

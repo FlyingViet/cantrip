@@ -30,6 +30,7 @@ extension CantripRemoteModel {
         if connectionState == .disconnected {
             connectionState = .reconnecting
         }
+        recoverTailscale()
         if hasPendingOutboxItems {
             flushOutbox(immediate: true)
         }
@@ -264,6 +265,9 @@ extension CantripRemoteModel {
             guard let index = outboxItems.firstIndex(where: { item in
                 guard !item.isAcceptedOnHost, item.status != .failed else { return false }
                 if ignoreBackoff { return true }
+                // Items paused on a Cloudflare Access auth error wait until the token is updated,
+                // the user taps Retry, or failback/NWPathMonitor triggers an immediate flush.
+                if item.lastError != nil && item.nextRetryAt == nil { return false }
                 return item.nextRetryAt.map { $0 <= currentTime } ?? true
             }) else {
                 break
@@ -299,6 +303,18 @@ extension CantripRemoteModel {
                 guard let idx = outboxItems.firstIndex(where: { $0.id == itemID && !$0.isAcceptedOnHost }) else {
                     continue
                 }
+                if case CantripRemoteError.accessAuthentication(let message) = error {
+                    // Cloudflare Access rejected the tunnel token: keep the prompt queued and
+                    // paused with the exact same clientMessageID so updating the token or failing
+                    // back to LAN/Primary retries cleanly without burning idempotency keys.
+                    outboxItems[idx].status = .queued
+                    outboxItems[idx].lastError = message
+                    outboxItems[idx].nextRetryAt = nil
+                    saveOutbox()
+                    errorMessage = message
+                    markDisconnected()
+                    break
+                }
                 let targetSupportsIdempotency = cachedSession(for: item.sessionID)?.supportsIdempotentSend == true
                 if Self.isRetryableOutboxError(error, hostSupportsIdempotency: targetSupportsIdempotency) {
                     let nextAttempt = outboxItems[idx].attemptCount + 1
@@ -333,6 +349,7 @@ extension CantripRemoteModel {
         let cached = cachedSession(for: item.sessionID)
         let canFailoverAcrossRoutes = cached?.supportsIdempotentSend == true
         let profile = networkMonitor.currentProfile
+        let access = scopedAccessToken
 
         return try await requestGate.withLock {
             guard generation == self.configurationGeneration else { throw CancellationError() }
@@ -343,7 +360,8 @@ extension CantripRemoteModel {
                     token: token,
                     urlSession: self.urlSession,
                     savedCopy: self.savedCopyUse,
-                    networkProfile: profile
+                    networkProfile: profile,
+                    accessToken: access
                 )
                 let body = try api.encodeMessageBody(
                     item.text,

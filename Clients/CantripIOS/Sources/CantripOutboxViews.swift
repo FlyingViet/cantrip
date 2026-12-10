@@ -176,12 +176,24 @@ private struct CantripOutboxRow: View {
                 }
             case .queued:
                 VStack(alignment: .trailing, spacing: 2) {
-                    Label(
-                        waitingForSignal ? "Queued · Waiting for signal" : "Queued · Waiting to send",
-                        systemImage: "clock.arrow.circlepath"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    if let pausedReason = item.lastError, !pausedReason.isEmpty {
+                        HStack(alignment: .firstTextBaseline, spacing: 5) {
+                            Image(systemName: "lock.trianglebadge.exclamationmark")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                            Text("Paused · \(pausedReason)")
+                                .font(.caption)
+                                .foregroundStyle(.primary)
+                                .multilineTextAlignment(.trailing)
+                        }
+                    } else {
+                        Label(
+                            waitingForSignal ? "Queued · Waiting for signal" : "Queued · Waiting to send",
+                            systemImage: "clock.arrow.circlepath"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    }
                     actionButtons(retryTitle: "Retry", discardTitle: "Discard")
                 }
             case .failed:

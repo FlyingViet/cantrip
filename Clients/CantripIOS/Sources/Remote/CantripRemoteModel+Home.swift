@@ -440,14 +440,18 @@ extension CantripRemoteModel {
         updateRoutes()
         let writer = router.independentReader()
         let session = urlSession
+        let access = scopedAccessToken
+        let profile = networkMonitor.currentProfile
         let result = try await writer.performMutation(prepare: { transport in
-            guard let listed = try await CantripRemoteAPI(transport: transport, token: token, urlSession: session)
+            guard let listed = try await CantripRemoteAPI(transport: transport, token: token, urlSession: session,
+                                                          networkProfile: profile, accessToken: access)
                 .homeViews(ifChangedFrom: nil) else { throw CantripRemoteError.invalidResponse }
             guard listed.views.contains(where: { $0.id == id }) else {
                 throw CantripRemoteError.rejected("This view is no longer on the Mac.")
             }
         }, operation: { transport, _ in
-            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session))
+            try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session,
+                                                 networkProfile: profile, accessToken: access))
         })
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }

@@ -234,30 +234,36 @@ extension CantripRemoteModel {
         guard generation == configurationGeneration else { throw CancellationError() }
         updateRoutes()
         let profile = networkMonitor.currentProfile
+        let access = scopedAccessToken
         return try await router.perform(readOnly: allowFallback) { transport in
             let api = CantripRemoteAPI(transport: transport, token: token, urlSession: self.urlSession,
-                                       savedCopy: self.savedCopyUse, networkProfile: profile)
+                                       savedCopy: self.savedCopyUse, networkProfile: profile,
+                                       accessToken: access)
             return try await operation(api)
         }
     }
 
-    /// Tailscale URL first, then Bonjour peers on this network, then the saved direct address
-    /// (an explicit choice, so Tailscale-only mode keeps it; it only skips Bonjour discovery).
+    /// Ordered failover priority: Home LAN/Bonjour -> Primary Remote (e.g., Tailscale) ->
+    /// Direct TLS-PSK address -> Fallback Remote (e.g., Cloudflare Tunnel HTTPS).
     func updateRoutes() {
         let discovered = tailscaleOnly ? [] : lanEndpoints.filter { $0 != directEndpoint }
-        router.available = (baseURL.map { [.remote($0)] } ?? [])
-            + discovered.map(CantripTransport.lan)
+        router.available = discovered.map(CantripTransport.lan)
+            + (baseURL.map { [.remote($0)] } ?? [])
             + (directEndpoint.map { [.lan($0)] } ?? [])
+            + (fallbackBaseURL.map { [.fallbackRemote($0)] } ?? [])
     }
 
+    /// Calm background `/health` probe of higher-priority routes (Home LAN / Primary Remote) while
+    /// riding on Fallback Remote or Direct, automatically promoting back after 2 healthy probes.
     func recoverTailscale() {
-        // Tailscale-only skips Bonjour but keeps a saved direct address, which can become preferred.
-        guard appIsActive, let token, !tailscaleOnly || directEndpoint != nil else { return }
+        guard appIsActive, let token, router.available.count >= 2 else { return }
         let profile = networkMonitor.currentProfile
-        router.recoverTailscale { [urlSession] transport in
-            _ = try await CantripRemoteAPI(
-                transport: transport, token: token, urlSession: urlSession, networkProfile: profile
-            ).sessions()
+        let access = scopedAccessToken
+        router.recoverHigherPriorityRoute { [urlSession] transport in
+            try await CantripRemoteAPI(
+                transport: transport, token: token, urlSession: urlSession,
+                networkProfile: profile, accessToken: access
+            ).probeRouteHealth()
         }
     }
 
@@ -463,6 +469,8 @@ extension CantripRemoteModel {
     func handleReadFailure(_ error: Error, detailOnly: Bool) {
         if case CantripRemoteError.authentication = error {
             markDisconnected()
+        } else if case CantripRemoteError.accessAuthentication = error {
+            markDisconnected()
         } else if !detailOnly, CantripRemoteError.isRouteFailure(error) {
             reconnectAttempts += 1
             connectionState = .reconnecting
@@ -525,6 +533,18 @@ extension CantripRemoteModel {
         components.fragment = nil
         guard let url = components.url else {
             throw CantripRemoteError.invalidURL("Enter a valid HTTPS URL.")
+        }
+        return url
+    }
+
+    /// Validates an optional Fallback Remote URL (e.g., Cloudflare Tunnel). Strictly requires HTTPS
+    /// with the same host/path/credential restrictions as `normalizedBaseURL`.
+    static func normalizedFallbackURL(_ rawValue: String?) throws -> URL? {
+        let trimmed = (rawValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let url = try normalizedBaseURL(trimmed)
+        guard let url, url.scheme?.lowercased() == "https" else {
+            throw CantripRemoteError.invalidURL("Fallback Remote URL must use HTTPS (for example https://cantrip.example.com).")
         }
         return url
     }

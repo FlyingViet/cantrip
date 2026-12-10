@@ -166,9 +166,11 @@ extension CantripRemoteModel {
         let reader = router.independentReader()
         let saved = savedCopyUse
         let profile = networkMonitor.currentProfile
+        let access = scopedAccessToken
         let (transport, result) = try await reader.perform(readOnly: true) { transport in
             let value = try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
-                                                             savedCopy: saved, networkProfile: profile))
+                                                             savedCopy: saved, networkProfile: profile,
+                                                             accessToken: access))
             return (transport, value)
         }
         try Task.checkCancellation()
@@ -192,9 +194,10 @@ extension CantripRemoteModel {
         let writer = router.independentReader()
         let session = urlSession
         let profile = networkMonitor.currentProfile
+        let access = scopedAccessToken
         let result = try await writer.perform(readOnly: false) { transport in
             try await operation(CantripRemoteAPI(transport: transport, token: token, urlSession: session,
-                                                 networkProfile: profile))
+                                                 networkProfile: profile, accessToken: access))
         }
         try Task.checkCancellation()
         guard generation == configurationGeneration else { throw CancellationError() }
@@ -204,8 +207,14 @@ extension CantripRemoteModel {
     /// Builds an authenticated WebSocket URLRequest for `/api/v1/voice/duplex` on the active Mac host.
     func duplexVoiceWebSocketRequest() -> URLRequest? {
         guard let token, !token.isEmpty else { return nil }
-        let raw = configuredURL.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !raw.isEmpty, var components = URLComponents(string: raw),
+        let activeOrigin: URL?
+        if case .fallbackRemote(let url) = activeTransport {
+            activeOrigin = url
+        } else {
+            activeOrigin = baseURL ?? fallbackBaseURL
+        }
+        guard let origin = activeOrigin,
+              var components = URLComponents(url: origin, resolvingAgainstBaseURL: false),
               let scheme = components.scheme?.lowercased() else { return nil }
         switch scheme {
         case "https": components.scheme = "wss"
@@ -221,6 +230,11 @@ extension CantripRemoteModel {
         guard let url = components.url else { return nil }
         var req = URLRequest(url: url)
         req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let access = scopedAccessToken {
+            for (header, value) in access.headers(for: origin) {
+                req.setValue(value, forHTTPHeaderField: header)
+            }
+        }
         req.timeoutInterval = 15
         return req
     }
@@ -259,8 +273,11 @@ extension CantripRemoteModel {
         let generation = configurationGeneration
         updateRoutes()
         let writer = router.independentReader()
+        let access = scopedAccessToken
+        let profile = networkMonitor.currentProfile
         let result = try await writer.perform(readOnly: false) { transport in
-            try await CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession)
+            try await CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
+                                       networkProfile: profile, accessToken: access)
                 .terminal(action, command: command, sessionID: sessionID, from: from, epoch: epoch)
         }
         guard generation == configurationGeneration else { throw CancellationError() }
@@ -1191,13 +1208,16 @@ extension CantripRemoteModel {
                 guard generation == self.configurationGeneration else { throw CancellationError() }
                 self.updateRoutes()
                 let profile = self.networkMonitor.currentProfile
+                let access = self.scopedAccessToken
                 return try await self.router.performMutation(prepare: { transport in
                     try await prepare(CantripRemoteAPI(
-                        transport: transport, token: token, urlSession: self.urlSession, networkProfile: profile
+                        transport: transport, token: token, urlSession: self.urlSession,
+                        networkProfile: profile, accessToken: access
                     ))
                 }, operation: { transport, prepared in
                     try await operation(CantripRemoteAPI(
-                        transport: transport, token: token, urlSession: self.urlSession, networkProfile: profile
+                        transport: transport, token: token, urlSession: self.urlSession,
+                        networkProfile: profile, accessToken: access
                     ), prepared)
                 })
             }

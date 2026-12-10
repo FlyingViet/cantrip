@@ -287,13 +287,19 @@ struct MacHomeChatView: View {
     private var hasNotices: Bool {
         // Unpaired, the empty state already explains what to do.
         guard remote.isConfigured else { return false }
-        return idleStatus != nil || remote.selectedSession?.deliveryStatus != nil
+        return remote.isUsingFallbackRemote
+            || idleStatus != nil || remote.selectedSession?.deliveryStatus != nil
             || remote.errorMessage != nil || remote.detailError != nil
     }
 
     @ViewBuilder private var notices: some View {
         if hasNotices {
             VStack(spacing: 6) {
+                if remote.isUsingFallbackRemote {
+                    Label("Using Fallback HTTPS", systemImage: "network")
+                        .font(.caption).foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
                 if let status = idleStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                         .frame(maxWidth: .infinity, alignment: .leading)

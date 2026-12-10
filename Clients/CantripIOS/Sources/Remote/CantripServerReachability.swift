@@ -93,6 +93,9 @@ enum CantripServerReachabilityProber {
         if let directEndpoint {
             result.append(Candidate(transport: .lan(directEndpoint), routeLabel: "Direct"))
         }
+        if let fallbackURL = try? CantripRemoteModel.normalizedFallbackURL(server.fallbackURL) {
+            result.append(Candidate(transport: .fallbackRemote(fallbackURL), routeLabel: "Fallback HTTPS"))
+        }
         return result
     }
 
@@ -106,6 +109,7 @@ enum CantripServerReachabilityProber {
     static func probe(
         candidates routes: [Candidate],
         token: String,
+        accessToken: CantripScopedAccessToken? = nil,
         urlSession: URLSession?
     ) async -> CantripServerReachability {
         guard !routes.isEmpty else { return .offline }
@@ -116,7 +120,8 @@ enum CantripServerReachabilityProber {
                     let api = CantripRemoteAPI(
                         transport: candidate.transport,
                         token: token,
-                        urlSession: urlSession
+                        urlSession: urlSession,
+                        accessToken: accessToken
                     )
                     let ok = await api.probeHealth()
                     return ok ? candidate.routeLabel : nil
@@ -213,6 +218,10 @@ extension CantripRemoteModel {
                 isLocal: isLocal,
                 bonjourEndpoints: bonjour
             )
+            let serverAccessToken = (try? servers.accessToken(for: server)).flatMap { token -> CantripScopedAccessToken? in
+                guard let fallback = try? Self.normalizedFallbackURL(server.fallbackURL) else { return nil }
+                return CantripScopedAccessToken(targetOrigin: fallback, token: token)
+            }
             let session = urlSession
 
             serverReachabilityTasks[id]?.cancel()
@@ -222,6 +231,7 @@ extension CantripRemoteModel {
                 let result = await CantripServerReachabilityProber.probe(
                     candidates: candidates,
                     token: credential,
+                    accessToken: serverAccessToken,
                     urlSession: session
                 )
                 guard !Task.isCancelled, let self, self.serverReachabilityProbeIDs[id] == probeID else {

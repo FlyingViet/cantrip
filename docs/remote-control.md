@@ -42,6 +42,40 @@ The host must run the updated build. Pages opened before this feature need
 updates are automatic. The same host-served fix covers Mac Remote without a
 separate client rebuild. Older hosts without `uiRevision` keep normal polling.
 
+## Fallback Remote URL & Cloudflare Access Service Tokens
+
+Each paired Mac profile supports an optional HTTPS **Fallback Remote URL** (for
+example, an authenticated tunnel at `https://cantrip.example.com`) and optional
+Keychain-stored Cloudflare Access Service Token headers (`CF-Access-Client-Id`
+and `CF-Access-Client-Secret`), editable anytime under **Settings › Macs ›
+[Mac] › Edit Fallback Remote & Access…** on Cantrip Agent iOS, Familiar iOS, and
+Cantrip Home Window (macOS) without unpairing or losing history, Saved copy, or
+Outbox items.
+
+- **Ordered failover & sticky routes:** Requests automatically try routes in
+  priority order: **Home LAN / Bonjour → Primary Remote (e.g. Tailscale) →
+  Direct address → Fallback Remote**. On route failures (transport drop,
+  timeout, invalid response, or HTTP `502`/`503`/`504`), Cantrip fails over
+  immediately and sticks to the working route so subsequent requests do not
+  re-pay dead-route timeouts.
+- **Automatic failback:** On `NWPathMonitor` network path changes and calm
+  periodic `GET /health` probes, higher-priority routes (Home LAN or Primary
+  Remote) are probed in the background and promoted back after two consecutive
+  healthy replies without interrupting active traffic.
+- **Strict credential scoping & redirect protection:** Access Service Token
+  values are stored per server profile in Keychain (`AfterFirstUnlockThisDeviceOnly`,
+  never in `UserDefaults`, Saved copy, logs, or exports) and attached **only**
+  to requests matching the exact configured HTTPS fallback `(host, port)`.
+  Changing or clearing the fallback host removes any previously saved token
+  unless a new token is entered for the new host. Automatic HTTP redirects are
+  disabled on remote HTTP and duplex-voice WebSocket sessions so credentials
+  never cross origins.
+- **Cloudflare Access error handling:** HTTP `302` login redirects, `403` Access
+  denials, and HTML sign-in pages surface a clear actionable Access Service Token
+  error instead of a JSON decoding error, pausing queued Outbox prompts with
+  their existing `clientMessageID` intact until the token is updated or a
+  higher-priority route recovers.
+
 ## Persistent Private Local tab
 
 **Private Local** is always present in the host's tabs and its paired Remote

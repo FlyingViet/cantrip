@@ -70,7 +70,9 @@ final class CantripRemoteModel: ObservableObject {
     @Published var sectionDeletion: CantripTabSection?
     @Published var connectionState: CantripRemoteConnectionState = .disconnected
     @Published var configuredURL: String
+    @Published var configuredFallbackURL: String = ""
     @Published var hasStoredToken: Bool
+    @Published var hasStoredAccessToken: Bool = false
     @Published var sessions: [CantripRemoteSession] = []
     @Published var selectedSessionID: String? {
         // The anchor belongs to the conversation that loaded older history; left set, it would
@@ -270,23 +272,40 @@ final class CantripRemoteModel: ObservableObject {
         let delay = viewedBusy || detailError != nil || !isConnected ? Self.pollInterval : .seconds(5)
         return isFrontmost ? delay : max(delay, Self.backgroundPollInterval)
     }
-    var hasConfiguration: Bool { baseURL != nil || token != nil }
+    var hasConfiguration: Bool { baseURL != nil || fallbackBaseURL != nil || token != nil }
     var isConfigured: Bool {
-        token != nil && (baseURL != nil || directEndpoint != nil || (!tailscaleOnly && !lanEndpoints.isEmpty))
+        token != nil && (baseURL != nil || fallbackBaseURL != nil || directEndpoint != nil || (!tailscaleOnly && !lanEndpoints.isEmpty))
+    }
+
+    var isUsingFallbackRemote: Bool {
+        isConnected && activeTransport?.isFallbackRemote == true
+    }
+
+    /// Scopes the saved Cloudflare Access Service Token strictly to the configured HTTPS Fallback
+    /// Remote origin. Never falls back to the primary URL, LAN, Direct, or plaintext HTTP.
+    var scopedAccessToken: CantripScopedAccessToken? {
+        guard let accessServiceToken,
+              let fallbackBaseURL,
+              fallbackBaseURL.scheme?.lowercased() == "https" else { return nil }
+        return CantripScopedAccessToken(targetOrigin: fallbackBaseURL, token: accessServiceToken)
     }
 
     var endpointHost: String {
         if case .lan(let endpoint) = activeTransport {
             return endpoint == directEndpoint ? directAddress ?? "Direct address" : "Local network"
         }
+        if case .fallbackRemote(let url) = activeTransport {
+            if let port = url.port { return "\(url.host ?? url.absoluteString):\(port)" }
+            return url.host ?? url.absoluteString
+        }
         if activeTransport == nil, isLocalNetworkAvailable {
             return "Local network"
         }
-        guard let baseURL else { return directAddress ?? "Not configured" }
-        if let port = baseURL.port {
-            return "\(baseURL.host ?? baseURL.absoluteString):\(port)"
+        guard let effectiveURL = baseURL ?? fallbackBaseURL else { return directAddress ?? "Not configured" }
+        if let port = effectiveURL.port {
+            return "\(effectiveURL.host ?? effectiveURL.absoluteString):\(port)"
         }
-        return baseURL.host ?? baseURL.absoluteString
+        return effectiveURL.host ?? effectiveURL.absoluteString
     }
 
     /// How this device reaches the Mac now, for Settings' status card.
@@ -295,17 +314,21 @@ final class CantripRemoteModel: ObservableObject {
         if case .lan(let endpoint) = activeTransport {
             return endpoint == directEndpoint ? "Direct address, encrypted" : "Local network, encrypted"
         }
+        if case .fallbackRemote = activeTransport {
+            return "Fallback HTTPS"
+        }
         guard let host = baseURL?.host?.lowercased() else { return "Connected" }
         return host.hasSuffix(".ts.net") || host.hasPrefix("100.") ? "Tailscale" : "HTTPS"
     }
 
     /// The Mac's browser remote opened on one tab, for clients without Remote tabs of their own.
     /// Nil when the Mac is paired only over the local network, which browsers can't reach.
-    var canOpenWebTabs: Bool { baseURL != nil }
+    var canOpenWebTabs: Bool { baseURL != nil || fallbackBaseURL != nil }
 
     func webTabURL(_ tabID: String) -> URL? {
-        guard let baseURL, UUID(uuidString: tabID) != nil,
-              var components = URLComponents(url: baseURL, resolvingAgainstBaseURL: false) else { return nil }
+        guard let remoteURL = (activeTransport?.isFallbackRemote == true ? fallbackBaseURL : baseURL) ?? baseURL ?? fallbackBaseURL,
+              UUID(uuidString: tabID) != nil,
+              var components = URLComponents(url: remoteURL, resolvingAgainstBaseURL: false) else { return nil }
         components.path = "/"
         components.fragment = "tab=\(tabID.uppercased())"
         return components.url
@@ -319,6 +342,8 @@ final class CantripRemoteModel: ObservableObject {
     static let backgroundPollInterval: Duration = .seconds(15)
 
     var baseURL: URL?
+    var fallbackBaseURL: URL?
+    var accessServiceToken: CantripAccessServiceToken?
     var token: String?
     var appIsActive = false
     /// The tab on screen; while the app is active its alerts stop counting toward the badge.
@@ -412,9 +437,17 @@ final class CantripRemoteModel: ObservableObject {
                 tailscaleOnly = server.tailscaleOnly
                 directAddress = try CantripDirectAddress.normalized(server.directAddress)
                 directEndpoint = CantripDirectAddress.endpoint(directAddress)
+                fallbackBaseURL = try Self.normalizedFallbackURL(server.fallbackURL)
+                configuredFallbackURL = fallbackBaseURL?.absoluteString ?? ""
+                accessServiceToken = try? self.servers.accessToken(for: server)
+                hasStoredAccessToken = accessServiceToken != nil
                 selectedServerID = server.id
             } else if self.servers.hasSavedState {
                 configuredURL = ""
+                configuredFallbackURL = ""
+                fallbackBaseURL = nil
+                accessServiceToken = nil
+                hasStoredAccessToken = false
                 token = nil
                 tailscaleOnly = false
             }
@@ -429,6 +462,10 @@ final class CantripRemoteModel: ObservableObject {
             openSavedCopy()
         } catch {
             baseURL = nil
+            fallbackBaseURL = nil
+            configuredFallbackURL = ""
+            accessServiceToken = nil
+            hasStoredAccessToken = false
             token = nil
             hasStoredToken = false
             errorMessage = error.localizedDescription
@@ -535,11 +572,14 @@ final class CantripRemoteModel: ObservableObject {
 
     func connect(to server: SavedServer) async throws {
         let credential = try servers.credential(for: server)
+        let accessToken = try? servers.accessToken(for: server)
         let previousServerID = selectedServerID
         let previousRoute = isConnected ? routeLabel : nil
         guard await configure(
             url: server.url, pairingToken: credential, tailscaleOnly: server.tailscaleOnly,
             directAddress: server.directAddress,
+            fallbackURL: server.fallbackURL,
+            accessToken: accessToken,
             startPollingImmediately: false
         ) else {
             throw ServerConfigurationError(message: errorMessage ?? "Could not select the server.")
@@ -886,11 +926,51 @@ final class CantripRemoteModel: ObservableObject {
         }
     }
 
+    /// Updates a saved Mac's optional HTTPS Fallback Remote URL and Keychain Cloudflare Access
+    /// Service Token in place, keeping history, Saved copy, and Outbox continuous.
+    func updateServerFallback(
+        for server: SavedServer,
+        fallbackURL rawFallbackURL: String,
+        accessClientID: String?,
+        accessClientSecret: String?,
+        clearAccessToken: Bool = false
+    ) async throws {
+        guard server.id != localServerID else {
+            throw ServerConfigurationError(message: "This Mac's own Cantrip connects directly on this Mac.")
+        }
+        let updated = try servers.updateFallback(
+            for: server,
+            fallbackURL: rawFallbackURL,
+            accessClientID: accessClientID,
+            accessClientSecret: accessClientSecret,
+            clearAccessToken: clearAccessToken
+        )
+        if selectedServerID == updated.id {
+            fallbackBaseURL = try Self.normalizedFallbackURL(updated.fallbackURL)
+            configuredFallbackURL = fallbackBaseURL?.absoluteString ?? ""
+            accessServiceToken = try? servers.accessToken(for: updated)
+            hasStoredAccessToken = accessServiceToken != nil
+            router.clearCooldowns()
+            updateRoutes()
+            if errorMessage?.contains("Cloudflare Access") == true {
+                errorMessage = nil
+            }
+            if hasPendingOutboxItems {
+                flushOutbox(immediate: true)
+            }
+            if appIsActive {
+                Task { [weak self] in await self?.refresh() }
+            }
+        }
+    }
+
     func configure(
         url rawURL: String,
         pairingToken rawToken: String,
         tailscaleOnly: Bool = false,
         directAddress rawDirectAddress: String? = nil,
+        fallbackURL rawFallbackURL: String? = nil,
+        accessToken rawAccessToken: CantripAccessServiceToken? = nil,
         startPollingImmediately: Bool = true
     ) async -> Bool {
         guard !isMutating, !isUploadingVideo, !isUpdatingNotifications else {
@@ -899,9 +979,13 @@ final class CantripRemoteModel: ObservableObject {
         }
         do {
             let normalized = try Self.normalizedBaseURL(rawURL)
+            let normalizedFallback = try Self.normalizedFallbackURL(rawFallbackURL)
+            if let normalized, let normalizedFallback, normalized == normalizedFallback {
+                throw CantripRemoteError.invalidURL("Fallback Remote URL must be different from the primary address.")
+            }
             let direct = try CantripDirectAddress.normalized(rawDirectAddress)
-            guard !tailscaleOnly || normalized != nil else {
-                throw CantripRemoteError.invalidURL("Enter a Tailscale URL to use Tailscale only.")
+            guard !tailscaleOnly || normalized != nil || normalizedFallback != nil else {
+                throw CantripRemoteError.invalidURL("Enter a Tailscale or Fallback HTTPS URL to skip local discovery.")
             }
             let enteredToken = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
             let effectiveToken = enteredToken.isEmpty ? token : enteredToken
@@ -924,6 +1008,10 @@ final class CantripRemoteModel: ObservableObject {
             resetHistory()
             router.reset()
             baseURL = normalized
+            fallbackBaseURL = normalizedFallback
+            configuredFallbackURL = normalizedFallback?.absoluteString ?? ""
+            accessServiceToken = rawAccessToken
+            hasStoredAccessToken = rawAccessToken != nil
             directAddress = direct
             directEndpoint = CantripDirectAddress.endpoint(direct)
             self.tailscaleOnly = tailscaleOnly
@@ -1067,6 +1155,10 @@ final class CantripRemoteModel: ObservableObject {
             UserDefaults.standard.removeObject(forKey: Self.tailscaleOnlyKey)
             tailscaleOnly = false
             baseURL = nil
+            fallbackBaseURL = nil
+            configuredFallbackURL = ""
+            accessServiceToken = nil
+            hasStoredAccessToken = false
             directAddress = nil
             directEndpoint = nil
             token = nil
@@ -1148,11 +1240,15 @@ final class CantripRemoteModel: ObservableObject {
         let generation = configurationGeneration
         updateRoutes()
         let reader = router.independentReader()
+        let accessToken = scopedAccessToken
+        let profile = networkMonitor.currentProfile
         let result = try await reader.performMutation { transport in
-            try await CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession).maintenance()
+            try await CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
+                                       networkProfile: profile, accessToken: accessToken).maintenance()
         } operation: { transport, _ in
             guard generation == self.configurationGeneration else { throw CancellationError() }
-            return try await CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession).maintenance(request)
+            return try await CantripRemoteAPI(transport: transport, token: token, urlSession: urlSession,
+                                              networkProfile: profile, accessToken: accessToken).maintenance(request)
         }
         guard generation == configurationGeneration else { throw CancellationError() }
         return result
@@ -1369,7 +1465,7 @@ final class CantripRemoteModel: ObservableObject {
     /// the tab list, Home and the tabs last open, Tasks, artifacts and views. Each part stays marked
     /// (`savedCopyParts`) until the Mac confirms or replaces it; sending still needs the Mac.
     func openSavedCopy() {
-        guard let token, baseURL != nil || directEndpoint != nil else {
+        guard let token, baseURL != nil || directEndpoint != nil || fallbackBaseURL != nil else {
             savedCopyPairing = nil
             savedCopy.open(pairing: nil)
             if !savedCopyParts.isEmpty { savedCopyParts = [] }
@@ -1377,7 +1473,9 @@ final class CantripRemoteModel: ObservableObject {
             if !outboxItems.isEmpty { outboxItems = [] }
             return
         }
-        let key = CantripSavedCopy.pairingKey(url: baseURL?.absoluteString ?? "", directAddress: directAddress, token: token)
+        let primaryOrFallbackURL = baseURL?.absoluteString
+            ?? (directEndpoint == nil ? (fallbackBaseURL?.absoluteString ?? "") : "")
+        let key = CantripSavedCopy.pairingKey(url: primaryOrFallbackURL, directAddress: directAddress, token: token)
         let changed = key != savedCopyPairing
         savedCopyPairing = key
         let saved = savedCopy.open(pairing: key)

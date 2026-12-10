@@ -19,11 +19,18 @@ struct SavedServer: Codable, Identifiable, Equatable {
     /// Cantrip only: host:port of the Mac's encrypted LAN listener, tried when Bonjour can't see
     /// it (e.g. through a Tailscale subnet router). Absent in profiles saved by older builds.
     var directAddress: String? = nil
+    /// Cantrip only: optional HTTPS Fallback Remote URL (e.g., an authenticated tunnel used when
+    /// Home LAN and Primary Remote are blocked or unreachable). Absent in older profiles.
+    var fallbackURL: String? = nil
     /// When this device last reached it ("Last seen" in Settings); absent until it connects once.
     var lastConnectedAt: Date? = nil
 
     var address: String {
-        let parts = [url.isEmpty ? nil : url, directAddress.map { "Direct \($0)" }].compactMap { $0 }
+        let parts = [
+            url.isEmpty ? nil : url,
+            fallbackURL.flatMap { $0.isEmpty ? nil : "Fallback \($0)" },
+            directAddress.map { "Direct \($0)" },
+        ].compactMap { $0 }
         return parts.isEmpty ? "Local network discovery" : parts.joined(separator: " · ")
     }
 }
@@ -132,20 +139,91 @@ final class ServerProfiles: ObservableObject {
         markCredential(missing: false, for: server.id)
     }
 
+    /// Reads the per-server Keychain Cloudflare Access Service Token, or `nil` when none is saved.
+    func accessToken(for server: SavedServer) throws -> CantripAccessServiceToken? {
+        guard servers.contains(where: { $0.id == server.id }) else {
+            throw ServerConfigurationError(message: "This server is no longer saved.")
+        }
+        let id = try credentials.read(accessClientIDAccount(for: server.id))
+        let secret = try credentials.read(accessClientSecretAccount(for: server.id))
+        let cleanID = (id ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanSecret = (secret ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanID.isEmpty, !cleanSecret.isEmpty else { return nil }
+        return CantripAccessServiceToken(clientID: cleanID, clientSecret: cleanSecret)
+    }
+
+    func hasStoredAccessToken(for server: SavedServer) -> Bool {
+        (try? accessToken(for: server)) != nil
+    }
+
+    /// Updates a saved Cantrip Mac's optional HTTPS Fallback Remote URL and Keychain-stored Access
+    /// Service Token in place, preserving its server ID, Saved copy, and Outbox continuity.
+    @discardableResult
+    func updateFallback(
+        for server: SavedServer,
+        fallbackURL rawFallbackURL: String,
+        accessClientID: String?,
+        accessClientSecret: String?,
+        clearAccessToken: Bool = false
+    ) throws -> SavedServer {
+        try ensureLoaded()
+        guard kind == .cantrip, let index = servers.firstIndex(where: { $0.id == server.id }) else {
+            throw ServerConfigurationError(message: "This server is no longer saved.")
+        }
+        let current = servers[index]
+        let normalizedFallback = try CantripRemoteModel.normalizedFallbackURL(rawFallbackURL)?.absoluteString
+        if let normalizedFallback, !current.url.isEmpty, normalizedFallback == current.url {
+            throw ServerConfigurationError(message: "Fallback Remote URL must be different from the primary address.")
+        }
+        let enteredToken = clearAccessToken
+            ? nil
+            : try CantripAccessServiceToken.validated(clientID: accessClientID, clientSecret: accessClientSecret)
+        if enteredToken != nil, normalizedFallback == nil {
+            throw ServerConfigurationError(message: "Enter an HTTPS Fallback Remote URL to save an Access Service Token.")
+        }
+        let fallbackOriginChanged = current.fallbackURL != normalizedFallback
+        var updated = servers
+        updated[index].fallbackURL = normalizedFallback
+        let snapshot = Snapshot(servers: updated, selectedID: selectedID)
+        let data = try JSONEncoder().encode(snapshot)
+        // Clear any saved Access token when explicitly cleared, when Fallback Remote is disabled,
+        // or when the Fallback host changed without re-entering a token for the new host.
+        if clearAccessToken || normalizedFallback == nil || (fallbackOriginChanged && enteredToken == nil) {
+            try credentials.remove(accessClientIDAccount(for: server.id))
+            try credentials.remove(accessClientSecretAccount(for: server.id))
+        } else if let enteredToken {
+            try saveAccessTokenPair(enteredToken, for: server.id)
+        }
+        commit(snapshot, data: data)
+        return updated[index]
+    }
+
     @discardableResult
     func add(_ draft: ServerDraft, usesLegacyHistory: Bool = false) throws -> SavedServer {
         try ensureLoaded()
         let secret = draft.credential.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !secret.isEmpty else { throw ServerConfigurationError(message: missingCredentialPrompt) }
         let url = try normalizedURL(draft.url)
-        guard kind != .cantrip || !draft.tailscaleOnly || !url.isEmpty else {
-            throw ServerConfigurationError(message: "Enter a Tailscale URL to use Tailscale only.")
+        let fallbackURL = kind == .cantrip
+            ? try CantripRemoteModel.normalizedFallbackURL(draft.fallbackURL)?.absoluteString
+            : nil
+        if let fallbackURL, !url.isEmpty, fallbackURL == url {
+            throw ServerConfigurationError(message: "Fallback Remote URL must be different from the primary address.")
+        }
+        let accessToken = kind == .cantrip
+            ? try CantripAccessServiceToken.validated(clientID: draft.accessClientID, clientSecret: draft.accessClientSecret)
+            : nil
+        if accessToken != nil, fallbackURL == nil {
+            throw ServerConfigurationError(message: "Enter an HTTPS Fallback Remote URL to use an Access Service Token.")
+        }
+        guard kind != .cantrip || !draft.tailscaleOnly || !url.isEmpty || fallbackURL != nil else {
+            throw ServerConfigurationError(message: "Enter a Tailscale or Fallback HTTPS URL to skip local discovery.")
         }
         let direct = kind == .cantrip ? try CantripDirectAddress.normalized(draft.directAddress) : nil
         // A same-route entry without a credential (e.g. after moving to a new device) is repaired
         // in place rather than duplicated, so it keeps its ID, history and selection.
         var stale: SavedServer?
-        for existing in servers where existing.url == url && existing.directAddress == direct {
+        for existing in servers where existing.url == url && existing.directAddress == direct && existing.fallbackURL == fallbackURL {
             guard let saved = try storedCredential(for: existing) else {
                 stale = stale ?? existing
                 continue
@@ -160,13 +238,15 @@ final class ServerProfiles: ObservableObject {
         guard name.count <= 80 else {
             throw ServerConfigurationError(message: "Use a server name of 80 characters or fewer.")
         }
+        let fallbackHost = fallbackURL.flatMap { URL(string: $0)?.host }
         let server = SavedServer(
             id: stale?.id ?? UUID(),
-            name: name.isEmpty ? (stale?.name ?? URL(string: url)?.host ?? direct ?? "Cantrip on LAN") : name,
+            name: name.isEmpty ? (stale?.name ?? URL(string: url)?.host ?? fallbackHost ?? direct ?? "Cantrip on LAN") : name,
             url: url,
             tailscaleOnly: kind == .cantrip && draft.tailscaleOnly,
             usesLegacyHistory: stale?.usesLegacyHistory ?? usesLegacyHistory,
-            directAddress: direct
+            directAddress: direct,
+            fallbackURL: fallbackURL
         )
         var updated = servers
         if let index = updated.firstIndex(where: { $0.id == server.id }) {
@@ -177,6 +257,9 @@ final class ServerProfiles: ObservableObject {
         let snapshot = Snapshot(servers: updated, selectedID: selectedID)
         let data = try JSONEncoder().encode(snapshot)
         try credentials.write(account(for: server.id), secret)
+        if let accessToken {
+            try saveAccessTokenPair(accessToken, for: server.id)
+        }
         commit(snapshot, data: data)
         markCredential(missing: false, for: server.id)
         return server
@@ -208,6 +291,8 @@ final class ServerProfiles: ObservableObject {
         )
         let data = try JSONEncoder().encode(snapshot)
         try credentials.remove(account(for: server.id))
+        try credentials.remove(accessClientIDAccount(for: server.id))
+        try credentials.remove(accessClientSecretAccount(for: server.id))
         commit(snapshot, data: data)
         markCredential(missing: false, for: server.id)
     }
@@ -250,6 +335,26 @@ final class ServerProfiles: ObservableObject {
         "\(kind.rawValue).server.\(id.uuidString).credential"
     }
 
+    private func accessClientIDAccount(for id: UUID) -> String {
+        "\(kind.rawValue).server.\(id.uuidString).access-client-id"
+    }
+
+    private func accessClientSecretAccount(for id: UUID) -> String {
+        "\(kind.rawValue).server.\(id.uuidString).access-client-secret"
+    }
+
+    private func saveAccessTokenPair(_ token: CantripAccessServiceToken, for id: UUID) throws {
+        let idAccount = accessClientIDAccount(for: id)
+        let secretAccount = accessClientSecretAccount(for: id)
+        try credentials.write(idAccount, token.clientID)
+        do {
+            try credentials.write(secretAccount, token.clientSecret)
+        } catch {
+            try? credentials.remove(idAccount)
+            throw error
+        }
+    }
+
     private var missingCredentialPrompt: String {
         kind == .hermes ? "Enter the gateway API key." : "Enter the pairing token."
     }
@@ -277,6 +382,12 @@ struct ServerDraft: Equatable {
     var tailscaleOnly = false
     /// Cantrip only: host:port of the Mac's encrypted LAN listener.
     var directAddress = ""
+    /// Cantrip only: optional HTTPS Fallback Remote URL (e.g. Cloudflare Tunnel).
+    var fallbackURL = ""
+    /// Cantrip only: optional Keychain-stored Cloudflare Access Service Token Client ID.
+    var accessClientID = ""
+    /// Cantrip only: optional Keychain-stored Cloudflare Access Service Token Client Secret.
+    var accessClientSecret = ""
 }
 
 @MainActor

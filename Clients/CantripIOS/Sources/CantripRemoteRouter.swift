@@ -107,17 +107,20 @@ final class CantripRemoteRouter {
         // Cooldowns protect a working alternative, not a completely disconnected client.
         if candidates.isEmpty, readOnly, !recoverAll {
             let cooling = available.sorted {
-                (retryAfter[$0] ?? .distantPast) < (retryAfter[$1] ?? .distantPast)
+                let lhsRetry = retryAfter[$0] ?? .distantPast
+                let rhsRetry = retryAfter[$1] ?? .distantPast
+                if lhsRetry != rhsRetry { return lhsRetry < rhsRetry }
+                return $0.priorityRank < $1.priorityRank
             }
             candidates = Array(cooling.prefix(1))
         }
-        candidates.sort { !isLAN($0) && isLAN($1) }
+        candidates.sort { $0.priorityRank < $1.priorityRank }
         if let preferred, let index = candidates.firstIndex(of: preferred) {
             candidates.insert(candidates.remove(at: index), at: 0)
         }
         if recoverAll {
             let cooling = available.filter { !candidates.contains($0) }
-                .sorted { !isLAN($0) && isLAN($1) }
+                .sorted { $0.priorityRank < $1.priorityRank }
             candidates += cooling
         }
         if !readOnly { candidates = Array(candidates.prefix(1)) }
@@ -171,13 +174,16 @@ final class CantripRemoteRouter {
         throw lastError
     }
 
+    /// Probes the highest-priority route ranked above the currently active `preferred` route
+    /// (e.g. Bonjour LAN or Primary Remote while riding on Fallback Remote or Direct) without
+    /// interrupting active traffic. Promotes back after 2 consecutive healthy probes spaced 3s apart.
     @discardableResult
-    func recoverTailscale(probe: @escaping (CantripTransport) async throws -> Void) -> Task<Void, Never>? {
+    func recoverHigherPriorityRoute(probe: @escaping (CantripTransport) async throws -> Void) -> Task<Void, Never>? {
         guard probeTask == nil,
-              isLAN(preferred),
-              let route = available.first(where: {
-                  !isLAN($0) && (retryAfter[$0] ?? .distantPast) <= now()
-              })
+              let current = preferred,
+              let route = available
+                  .filter({ $0.priorityRank < current.priorityRank && (retryAfter[$0] ?? .distantPast) <= now() })
+                  .min(by: { $0.priorityRank < $1.priorityRank })
         else { return nil }
         let generation = generation
         let revision = routeRevisions[route, default: 0]
@@ -189,8 +195,10 @@ final class CantripRemoteRouter {
             do {
                 try await probe(route)
                 try Task.checkCancellation()
-                guard generation == self.generation, self.available.contains(route),
-                      self.isLAN(self.preferred),
+                guard generation == self.generation,
+                      self.available.contains(route),
+                      let livePreferred = self.preferred,
+                      route.priorityRank < livePreferred.priorityRank,
                       self.routeRevisions[route, default: 0] == revision else { return }
                 self.routeRevisions[route, default: 0] += 1
                 self.recoverySuccesses[route, default: 0] += 1
@@ -205,12 +213,17 @@ final class CantripRemoteRouter {
                 return
             } catch {
                 guard generation == self.generation else { return }
-                // A recovery probe must not interrupt the working LAN connection.
-                print("[CantripRemote] Tailscale recovery probe failed; backing off: \(error.localizedDescription)")
+                // A recovery probe must not interrupt the working route.
+                print("[CantripRemote] Higher-priority route recovery probe failed; backing off: \(error.localizedDescription)")
                 self.failed(route, revision: revision)
             }
         }
         return probeTask
+    }
+
+    @discardableResult
+    func recoverTailscale(probe: @escaping (CantripTransport) async throws -> Void) -> Task<Void, Never>? {
+        recoverHigherPriorityRoute(probe: probe)
     }
 
     private func failed(_ route: CantripTransport, revision: Int) {

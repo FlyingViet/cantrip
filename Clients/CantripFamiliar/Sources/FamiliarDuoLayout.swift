@@ -539,7 +539,8 @@ struct FamiliarTopBar: View {
             session: remote.selectedSession,
             isConnected: remote.isConnected,
             serverName: remote.servers.selected?.name,
-            connectionState: remote.connectionState
+            connectionState: remote.connectionState,
+            routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
         )
     }
 

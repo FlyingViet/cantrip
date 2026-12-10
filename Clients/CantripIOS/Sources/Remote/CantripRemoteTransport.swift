@@ -8,6 +8,7 @@ enum CantripRemoteError: LocalizedError {
     case missingToken
     case keychain(String)
     case authentication
+    case accessAuthentication(String)
     case transport(String)
     case notSent(String)
     case http(Int, String)
@@ -59,6 +60,8 @@ enum CantripRemoteError: LocalizedError {
             return message
         case .authentication:
             return "Cantrip rejected the pairing token. Open Remote settings and enter the current token."
+        case .accessAuthentication(let message):
+            return message
         case .transport(let message):
             return "Could not reach Cantrip. \(message)"
         case .notSent(let message):
@@ -226,6 +229,33 @@ actor CantripRequestGate {
 enum CantripTransport: Hashable {
     case lan(NWEndpoint)
     case remote(URL)
+    case fallbackRemote(URL)
+
+    /// True for Bonjour-discovered local Wi-Fi endpoints (`.service`), false for saved direct
+    /// `.hostPort` addresses or HTTPS remotes.
+    var isBonjourLAN: Bool {
+        if case .lan(.service) = self { return true }
+        return false
+    }
+
+    var isFallbackRemote: Bool {
+        if case .fallbackRemote = self { return true }
+        return false
+    }
+
+    /// Priority rank (lower is preferred):
+    /// 0: Home LAN / Bonjour (`.lan(.service)`)
+    /// 1: Primary Remote (`.remote`, e.g. Tailscale HTTPS)
+    /// 2: Direct TLS-PSK address (`.lan(.hostPort)`)
+    /// 3: Fallback Remote (`.fallbackRemote`, e.g. Cloudflare Tunnel HTTPS)
+    var priorityRank: Int {
+        switch self {
+        case .lan(.service): return 0
+        case .remote: return 1
+        case .lan: return 2
+        case .fallbackRemote: return 3
+        }
+    }
 }
 
 /// A Mac's encrypted (TLS-PSK) LAN listener saved as host:port, e.g. "203.0.113.10:8766" for

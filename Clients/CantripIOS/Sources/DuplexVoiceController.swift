@@ -155,7 +155,7 @@ final class DuplexVoiceController: ObservableObject {
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = 60
         config.timeoutIntervalForResource = 3_600
-        self.wsSession = URLSession(configuration: config)
+        self.wsSession = URLSession(configuration: config, delegate: CantripNoRedirectDelegate.shared, delegateQueue: nil)
         wireAudioCallbacks()
     }
 

@@ -63,7 +63,8 @@ enum FamiliarChatPresentation {
         session: CantripRemoteSession?,
         isConnected: Bool,
         serverName: String?,
-        connectionState: CantripRemoteConnectionState? = nil
+        connectionState: CantripRemoteConnectionState? = nil,
+        routeLabel: String? = nil
     ) -> String {
         let queued = session?.queuedCount ?? 0
         if session?.queuePaused == true, queued > 0 {
@@ -76,6 +77,9 @@ enum FamiliarChatPresentation {
             return "\(queued) queued"
         }
         if isConnected {
+            if let routeLabel, !routeLabel.isEmpty {
+                return "Connected · \(routeLabel)"
+            }
             return "Connected to \(serverName ?? "Mac")"
         }
         if connectionState == .reconnecting {
@@ -274,7 +278,8 @@ struct FamiliarChatView: View {
                         session: remote.selectedSession,
                         isConnected: remote.isConnected,
                         serverName: remote.servers.selected?.name,
-                        connectionState: remote.connectionState
+                        connectionState: remote.connectionState,
+                        routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
                      ))
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -513,7 +518,8 @@ struct FamiliarChatView: View {
                         session: remote.selectedSession,
                         isConnected: remote.isConnected,
                         serverName: remote.servers.selected?.name,
-                        connectionState: remote.connectionState
+                        connectionState: remote.connectionState,
+                        routeLabel: remote.isUsingFallbackRemote ? remote.routeLabel : nil
                     ))
                     .font(.caption)
                     .foregroundStyle(.secondary)

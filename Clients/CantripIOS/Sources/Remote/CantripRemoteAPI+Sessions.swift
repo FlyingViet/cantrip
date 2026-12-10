@@ -886,7 +886,11 @@ extension CantripRemoteAPI {
                 }
             }
         }
-        guard case .remote(let baseURL) = transport else {
+        let baseURL: URL
+        switch transport {
+        case .remote(let url), .fallbackRemote(let url):
+            baseURL = url
+        case .lan:
             throw CantripRemoteError.invalidResponse
         }
         let url = try endpoint(path: path, baseURL: baseURL)
@@ -909,6 +913,11 @@ extension CantripRemoteAPI {
         if let localKey = CantripLocalClientKey.key(for: url) {
             request.setValue(localKey, forHTTPHeaderField: "X-Cantrip-Local-Key")
         }
+        if let accessToken {
+            for (header, value) in accessToken.headers(for: url) {
+                request.setValue(value, forHTTPHeaderField: header)
+            }
+        }
         if body != nil {
             request.setValue(method == "PUT" && Self.isUploadRoute(path) ? "application/octet-stream" : "application/json",
                              forHTTPHeaderField: "Content-Type")
@@ -916,6 +925,7 @@ extension CantripRemoteAPI {
         for (name, value) in extraHeaders {
             request.setValue(value, forHTTPHeaderField: name)
         }
+        let isFallbackOrAccessScoped = transport.isFallbackRemote || accessToken?.matches(url) == true
         let held = revalidatedPart.flatMap { savedCopy?.store.entry($0) }
         if let tag = held?.etag {
             request.setValue(tag, forHTTPHeaderField: "If-None-Match")
@@ -968,6 +978,11 @@ extension CantripRemoteAPI {
 
             guard let http = response as? HTTPURLResponse else {
                 throw CantripRemoteError.invalidResponse
+            }
+            if let accessError = CantripCloudflareAccessDetector.accessError(
+                http: http, data: data, isFallbackOrAccessScoped: isFallbackOrAccessScoped
+            ) {
+                throw accessError
             }
             if http.statusCode == 401 {
                 throw CantripRemoteError.authentication

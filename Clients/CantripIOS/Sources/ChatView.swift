@@ -1095,6 +1095,7 @@ struct ChatView: View {
 
     var hasRemoteNotices: Bool {
         remote.showsSavedCopy
+            || remote.isUsingFallbackRemote
             || remoteIdleStatus != nil
             || remote.selectedSession?.deliveryStatus != nil
             || remote.errorMessage != nil
@@ -1105,6 +1106,13 @@ struct ChatView: View {
         if hasRemoteNotices {
             VStack(spacing: 8) {
                 CantripSavedCopyNotice(model: remote, scope: .chat, inBand: true)
+                if remote.isUsingFallbackRemote {
+                    Label("Using Fallback HTTPS", systemImage: "network")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .accessibilityIdentifier("remote.fallbackRoute")
+                }
                 if let status = remoteIdleStatus {
                     Text(status)
                         .font(.caption)
