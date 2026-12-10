@@ -99,8 +99,10 @@ function extractPaths(args: Record<string, unknown>): string[] {
     }
   };
   for (const key of [
-    "file_path", "filePath", "path", "Path", "TargetFile", "AbsolutePath",
-    "DirectoryPath", "SearchDirectory", "destination", "notebook_path", "paths", "files", "changes",
+    "file_path", "filePath", "fileName", "path", "Path", "TargetFile", "AbsolutePath",
+    "DirectoryPath", "SearchDirectory", "source", "src", "dest", "destination",
+    "old_path", "new_path", "oldPath", "newPath", "target", "targetPath",
+    "notebook_path", "paths", "files", "changes",
   ]) {
     if (args[key] !== undefined) add(args[key]);
   }
@@ -228,7 +230,7 @@ export class StandardHostBackendRuntime implements HostBackendRuntime {
           innerHandle = runCodexStream(spec, request, onEvent);
           break;
         case "Copilot":
-          innerHandle = runCopilotStream(spec, request, onEvent);
+          innerHandle = runCopilotACP(spec, request, onEvent);
           break;
       }
     }).catch((error) => {
@@ -871,28 +873,81 @@ function runCodexStream(
   };
 }
 
-// MARK: - 4. GitHub Copilot CLI (JSONL events + --resume; fail-closed read-only mode until native SDK bridge)
+// MARK: - 4. GitHub Copilot CLI via ACP JSON-RPC 2.0 (--acp --stdio) with per-tool policy/hook approval gating
 
-function runCopilotStream(
+function acpContentText(value: unknown): string {
+  if (!value) return "";
+  if (typeof value === "string") return value;
+  if (Array.isArray(value)) return value.map(acpContentText).filter(Boolean).join("");
+  if (typeof value === "object") {
+    const obj = value as Record<string, unknown>;
+    if (typeof obj.text === "string") return obj.text;
+    if (obj.content !== undefined) return acpContentText(obj.content);
+  }
+  return "";
+}
+
+/** Converts an ACP `toolCall` object into a normalized Cantrip action for AgentPolicyStore + CantripHookEngine. */
+export function acpToolToAction(tool: Record<string, unknown>, workdir: string): NormalizedToolAction {
+  const raw = (tool.rawInput && typeof tool.rawInput === "object" ? tool.rawInput : {}) as Record<string, unknown>;
+  const locations = Array.isArray(tool.locations)
+    ? (tool.locations as Array<Record<string, unknown>>).map((l) => String(l?.path ?? "")).filter(Boolean)
+    : [];
+  const rawPaths = extractPaths(raw);
+  const paths = [...new Set([...locations, ...rawPaths])];
+  const kind = String(tool.kind ?? "").toLowerCase();
+  const title = String(tool.title ?? kind ?? "tool");
+
+  if (kind === "execute") {
+    const baseCmd = String(raw.command ?? raw.fullCommandText ?? raw.cmd ?? title);
+    const extraArgs = Array.isArray(raw.args)
+      ? raw.args.map(String).join(" ")
+      : Array.isArray(raw.arguments)
+        ? raw.arguments.map(String).join(" ")
+        : typeof raw.args === "string"
+          ? raw.args
+          : "";
+    const cmd = extraArgs ? `${baseCmd} ${extraArgs}`.trim() : baseCmd;
+    const execCwd = typeof raw.cwd === "string" && raw.cwd.trim() ? raw.cwd.trim() : "";
+    const effective = normalizeToolAction("run_command", { CommandLine: cmd }, workdir);
+    return execCwd ? { ...effective, paths: [...new Set([...effective.paths, execCwd])] } : effective;
+  }
+  if (kind === "edit" || kind === "move") {
+    return { kind: "write", toolName: title || "edit", command: "", paths, readOnly: false, argsSummary: summarizeArgs(raw) };
+  }
+  if (kind === "delete") {
+    const quoted = paths.map((p) => `'${p.replace(/'/g, "'\\''")}'`).join(" ");
+    const shell = normalizeToolAction("run_command", { CommandLine: `rm -- ${quoted || title}` }, workdir);
+    return { ...shell, paths, argsSummary: summarizeArgs(raw) };
+  }
+  if (kind === "fetch") {
+    const url = String(raw.url ?? raw.uri ?? raw.Url ?? title);
+    return { kind: "url", toolName: title || "fetch", command: "", paths, url, readOnly: true, argsSummary: summarizeArgs(raw) };
+  }
+  if (kind === "read" || kind === "search" || kind === "think") {
+    return { kind: "read", toolName: title || kind, command: "", paths, readOnly: true, argsSummary: summarizeArgs(raw) };
+  }
+  return {
+    kind: "mcp",
+    toolName: title || "other",
+    tool: title || "other",
+    command: "",
+    paths,
+    readOnly: false,
+    argsSummary: summarizeArgs(raw),
+  };
+}
+
+export function runCopilotACP(
   spec: CommandSpec,
   req: BackendRunRequest,
   onEvent: (event: BackendRunEvent) => void,
 ): BackendRunHandle {
   const cwd = existsSync(req.workdir) ? req.workdir : homedir();
-  // Fail-closed invariant: never pass --allow-all-tools without per-tool AgentPolicyStore + CantripHookEngine gating.
-  // Until the Copilot SDK adapter lands on Windows, Copilot CLI stays strictly in read-only `--mode plan`.
-  const args = [
-    "--prompt", req.prompt,
-    "--output-format", "json",
-    "--no-color",
-    "--no-ask-user",
-    "--mode", "plan",
-  ];
-  if (req.resumeSessionID) args.push(`--resume=${req.resumeSessionID}`);
+  const args = ["--acp", "--stdio"];
   if (req.model) args.push("--model", req.model);
   if (req.effort) args.push("--reasoning-effort", req.effort);
   if (req.contextTier && req.contextTier !== "default") args.push("--context", req.contextTier);
-  for (const file of req.attachmentPaths ?? []) args.push("--attachment", file);
 
   const child = spawn(spec.executable, [...spec.prefixArgs, ...args], {
     cwd,
@@ -900,23 +955,146 @@ function runCopilotStream(
     windowsHide: true,
     stdio: ["pipe", "pipe", "pipe"],
   });
-  child.stdin.end();
 
   let finished = false;
   let buffer = "";
   let stderr = "";
-  let sawDelta = false;
+  let nextID = 1;
+  let sessionID: string | null = null;
   const activeTools = new Map<string, BackendActivityEvent>();
+  const pendingRPC = new Map<number, { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }>();
 
   const finish = (event: BackendRunEvent) => {
     if (finished) return;
     finished = true;
+    for (const waiter of pendingRPC.values()) waiter.reject(new Error("Copilot ACP session ended."));
+    pendingRPC.clear();
+    killTree(child, "SIGTERM");
     onEvent(event);
   };
 
+  const rpc = (method: string, params: Record<string, unknown>, timeoutMs = 30_000): Promise<Record<string, unknown>> =>
+    new Promise((resolvePromise, rejectPromise) => {
+      const id = nextID++;
+      const timer = setTimeout(() => {
+        if (!pendingRPC.delete(id)) return;
+        rejectPromise(new Error(`Copilot ACP timed out waiting for ${method}.`));
+      }, timeoutMs);
+      timer.unref();
+      pendingRPC.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolvePromise(v); },
+        reject: (e) => { clearTimeout(timer); rejectPromise(e); },
+      });
+      if (!safeWriteLine(child, { jsonrpc: "2.0", id, method, params })) {
+        clearTimeout(timer);
+        pendingRPC.delete(id);
+        rejectPromise(new Error("Could not write to Copilot ACP process."));
+      }
+    });
+
+  const respondRPC = (id: unknown, result: Record<string, unknown>) => {
+    safeWriteLine(child, { jsonrpc: "2.0", id, result });
+  };
+
+  const respondRPCError = (id: unknown, code: number, message: string) => {
+    safeWriteLine(child, { jsonrpc: "2.0", id, error: { code, message } });
+  };
+
+  const handlePermission = (id: unknown, params: Record<string, unknown>) => {
+    const options = Array.isArray(params.options) ? (params.options as Array<Record<string, unknown>>) : [];
+    const toolCall = (params.toolCall && typeof params.toolCall === "object" ? params.toolCall : {}) as Record<string, unknown>;
+    const action = acpToolToAction(toolCall, cwd);
+
+    const pickOption = (approved: boolean): Record<string, unknown> => {
+      // Never fall back to allow_always so future tool calls cannot bypass per-tool policy/hook checks.
+      const preferred = approved ? ["allow_once"] : ["reject_once", "reject_always"];
+      for (const kind of preferred) {
+        const match = options.find((opt) => opt.kind === kind && typeof opt.optionId === "string");
+        if (match) return { outcome: "selected", optionId: String(match.optionId) };
+      }
+      return { outcome: "cancelled" };
+    };
+
+    void req.checkTool(action)
+      .then((decision) => {
+        if (finished) return;
+        const approved = decision.allow === true;
+        respondRPC(id, { outcome: pickOption(approved) });
+        if (!approved) {
+          onEvent({
+            type: "activity",
+            activity: {
+              id: String(toolCall.toolCallId ?? randomUUID()),
+              title: `Denied: ${action.command || action.paths[0] || action.toolName}`,
+              toolName: action.toolName,
+              state: "failed",
+              output: decision.reason ?? "Blocked by Cantrip policy.",
+            },
+          });
+        }
+      })
+      .catch((error) => {
+        if (finished) return;
+        respondRPC(id, { outcome: pickOption(false) });
+        onEvent({
+          type: "activity",
+          activity: {
+            id: String(toolCall.toolCallId ?? randomUUID()),
+            title: `Denied: ${action.toolName}`,
+            toolName: action.toolName,
+            state: "failed",
+            output: error instanceof Error ? error.message : "Permission check failed.",
+          },
+        });
+      });
+  };
+
+  const handleUpdate = (update: Record<string, unknown>) => {
+    const kind = String(update.sessionUpdate ?? "");
+    if (kind === "agent_message_chunk") {
+      const text = acpContentText(update.content);
+      if (text) onEvent({ type: "textDelta", text });
+    } else if (kind === "agent_thought_chunk") {
+      const text = acpContentText(update.content);
+      if (text) onEvent({ type: "thinkingDelta", text });
+    } else if (kind === "tool_call") {
+      const id = String(update.toolCallId ?? randomUUID());
+      const toolName = String(update.kind ?? "tool");
+      const raw = (update.rawInput && typeof update.rawInput === "object" ? update.rawInput : {}) as Record<string, unknown>;
+      const act: BackendActivityEvent = {
+        id,
+        title: String(update.title ?? activityTitle(toolName, raw)).slice(0, 100),
+        toolName,
+        state: update.status === "completed" ? "succeeded" : "running",
+        input: summarizeArgs(raw),
+      };
+      activeTools.set(id, act);
+      onEvent({ type: "activity", activity: act });
+    } else if (kind === "tool_call_update") {
+      const id = String(update.toolCallId ?? "");
+      if (!id) return;
+      const prev = activeTools.get(id) ?? { id, title: "Tool", toolName: "tool", state: "running" as const };
+      const st = String(update.status ?? "");
+      const state: BackendActivityEvent["state"] =
+        st === "completed" ? "succeeded" : st === "failed" ? "failed" : st === "cancelled" ? "cancelled" : prev.state;
+      const out = acpContentText(update.content);
+      const next: BackendActivityEvent = { ...prev, state, ...(out ? { output: out.slice(0, 4000) } : {}) };
+      activeTools.set(id, next);
+      onEvent({ type: "activity", activity: next });
+    } else if (kind === "plan" && Array.isArray(update.entries)) {
+      const entries = update.entries as Array<Record<string, unknown>>;
+      const cur = entries.find((e) => e.status === "in_progress") ?? entries[0];
+      if (typeof cur?.content === "string" && cur.content) {
+        onEvent({ type: "status", text: cur.content.slice(0, 80) });
+      }
+    }
+  };
+
+  child.stdin.on("error", () => { /* ignore EPIPE */ });
   child.stderr.on("data", (chunk: Buffer) => {
     if (stderr.length < 16_000) stderr += chunk.toString("utf8");
   });
+
   child.stdout.on("data", (chunk: Buffer) => {
     buffer += chunk.toString("utf8");
     let nl = buffer.indexOf("\n");
@@ -925,70 +1103,86 @@ function runCopilotStream(
       buffer = buffer.slice(nl + 1);
       nl = buffer.indexOf("\n");
       if (!line) continue;
-      let obj: Record<string, unknown>;
+      let msg: Record<string, unknown>;
       try {
-        obj = JSON.parse(line) as Record<string, unknown>;
+        msg = JSON.parse(line) as Record<string, unknown>;
       } catch {
-        sawDelta = true;
-        onEvent({ type: "textDelta", text: `${stripAnsi(line)}\n` });
         continue;
       }
-      const type = String(obj.type ?? "");
-      const data = (obj.data ?? obj) as Record<string, unknown>;
-      const sid = data.sessionId ?? obj.sessionId ?? obj.session_id;
-      if (typeof sid === "string" && sid) onEvent({ type: "session", sessionID: sid });
-
-      if (type === "assistant.message_delta" && typeof data.deltaContent === "string") {
-        sawDelta = true;
-        onEvent({ type: "textDelta", text: data.deltaContent });
-      } else if (type === "assistant.reasoning_delta" && typeof data.deltaContent === "string") {
-        onEvent({ type: "thinkingDelta", text: data.deltaContent });
-      } else if (type === "assistant.message" && !sawDelta && typeof data.content === "string" && data.content) {
-        sawDelta = true;
-        onEvent({ type: "textDelta", text: data.content });
-      } else if (type === "tool.execution_start") {
-        const id = String(data.toolCallId ?? randomUUID());
-        const toolName = String(data.toolName ?? "Tool");
-        const toolArgs = (data.arguments ?? {}) as Record<string, unknown>;
-        const act: BackendActivityEvent = {
-          id,
-          title: activityTitle(toolName, toolArgs),
-          toolName,
-          state: "running",
-          input: summarizeArgs(toolArgs),
-        };
-        activeTools.set(id, act);
-        onEvent({ type: "activity", activity: act });
-      } else if (type === "tool.execution_complete") {
-        const id = String(data.toolCallId ?? "");
-        const prev = activeTools.get(id);
-        if (prev) {
-          activeTools.delete(id);
-          onEvent({
-            type: "activity",
-            activity: {
-              ...prev,
-              state: data.success === false ? "failed" : "succeeded",
-              output: typeof data.result === "string" ? data.result.slice(0, 4000) : undefined,
-            },
-          });
+      if (msg.id !== undefined && msg.method === undefined) {
+        const waiter = pendingRPC.get(Number(msg.id));
+        if (waiter) {
+          pendingRPC.delete(Number(msg.id));
+          if (msg.error && typeof msg.error === "object") {
+            waiter.reject(new Error(String((msg.error as { message?: string }).message ?? "Copilot ACP RPC error.")));
+          } else {
+            waiter.resolve((msg.result ?? {}) as Record<string, unknown>);
+          }
         }
-      } else if (type === "session.error") {
-        finish({ type: "failure", message: String(data.message ?? "Copilot reported an error.") });
+        continue;
+      }
+      const method = String(msg.method ?? "");
+      const params = (msg.params ?? {}) as Record<string, unknown>;
+      if (method === "session/update") {
+        handleUpdate((params.update ?? {}) as Record<string, unknown>);
+      } else if (method === "session/request_permission" && msg.id !== undefined) {
+        handlePermission(msg.id, params);
+      } else if (msg.id !== undefined) {
+        respondRPCError(msg.id, -32601, `Cantrip does not expose client method '${method}'`);
       }
     }
   });
 
-  child.on("error", (error) => finish({ type: "failure", message: `Failed to start Copilot CLI: ${error.message}` }));
+  child.on("error", (error) => finish({ type: "failure", message: `Failed to start Copilot ACP: ${error.message}` }));
   child.on("close", (code) => {
     if (finished) return;
     if (code === 0) finish({ type: "done" });
-    else finish({ type: "failure", message: stripAnsi(stderr).trim() || `Copilot exited with code ${code ?? "?"}.` });
+    else finish({ type: "failure", message: stripAnsi(stderr).trim() || `Copilot ACP exited with code ${code ?? "?"}.` });
   });
+
+  // Build prompt including prior turns when switching backends or starting a fresh ACP process.
+  const promptText = req.previousTurns.length
+    ? `${req.previousTurns.slice(-8).map((t) => `${t.role === "user" ? "User" : "Assistant"}: ${t.text}`).join("\n\n")}\n\nUser: ${req.prompt}`
+    : req.prompt;
+
+  void (async () => {
+    try {
+      await rpc("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+        clientInfo: { name: "Cantrip", version: "1.0" },
+      }, 15_000);
+      const created = await rpc("session/new", { cwd, mcpServers: [] }, 30_000);
+      sessionID = typeof created.sessionId === "string" ? created.sessionId : null;
+      if (!sessionID) throw new Error("Copilot ACP did not return a sessionId.");
+      onEvent({ type: "session", sessionID });
+
+      const promptParts: Array<Record<string, unknown>> = [{ type: "text", text: promptText }];
+      if (req.attachmentPaths?.length) {
+        promptParts[0] = {
+          type: "text",
+          text: `${promptText}\n\nAttached files:\n${req.attachmentPaths.map((p) => `- ${p}`).join("\n")}`,
+        };
+      }
+      const res = await rpc("session/prompt", { sessionId: sessionID, prompt: promptParts }, 1_200_000);
+      const stopReason = typeof res.stopReason === "string" ? res.stopReason : "";
+      if (stopReason && !["end_turn", "completed", "endturn"].includes(stopReason.toLowerCase())) {
+        onEvent({ type: "status", text: `Stopped: ${stopReason}` });
+      }
+      finish({ type: "done" });
+    } catch (error) {
+      finish({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+    }
+  })();
 
   return {
     cancel() {
-      if (!finished) finished = true;
+      if (!finished) {
+        finished = true;
+        if (sessionID) {
+          safeWriteLine(child, { jsonrpc: "2.0", method: "session/cancel", params: { sessionId: sessionID } });
+        }
+      }
       killTree(child, "SIGTERM");
     },
   };

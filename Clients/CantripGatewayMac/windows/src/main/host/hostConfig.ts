@@ -24,6 +24,7 @@ export interface HostConfig {
   backend: HostBackendKind;
   allowActions: boolean;
   defaultWorkdir: string;
+  memoryDir: string;
   claudePath: string;
   claudeModel: string;
   claudeEffort: string;
@@ -83,6 +84,7 @@ export function defaultHostConfig(): HostConfig {
     backend: "Claude Code",
     allowActions: false,
     defaultWorkdir: homedir(),
+    memoryDir: join(homedir(), "Cantrip Memory"),
     claudePath: "",
     claudeModel: "",
     claudeEffort: "",
@@ -515,6 +517,15 @@ export class HostConfigStore {
                 type: "path",
                 label: "Default working folder",
                 value: c.defaultWorkdir,
+              },
+              {
+                key: "memoryDir",
+                type: "path",
+                label: "Cantrip Memory folder",
+                help: "Read-only Markdown vault surfaced in Cantrip Memory (MEMORY.md, USER.md, notes/, sessions/).",
+                readOnly: !local,
+                readOnlyReason: "Memory folder path can only be changed directly on this Windows PC.",
+                value: c.memoryDir,
                 maxLength: 512,
               },
             ],
@@ -758,6 +769,15 @@ export class HostConfigStore {
           if (typeof raw !== "string" || raw.length > 512) errors[key] = "API key must be at most 512 characters.";
           else if (raw && !this.box.isEncryptionAvailable()) errors[key] = "OS secret encryption (DPAPI) is unavailable on this account, so API keys cannot be saved.";
           else localAPIKey = raw;
+          break;
+        case "memoryDir":
+          if (!local) {
+            errors[key] = "Memory folder path can only be changed directly on this Windows PC.";
+          } else if (typeof raw !== "string" || raw.length > 512) {
+            errors[key] = "Expected a folder path (at most 512 characters).";
+          } else {
+            updates.memoryDir = raw.trim();
+          }
           break;
         case "defaultWorkdir":
         case "claudePath":

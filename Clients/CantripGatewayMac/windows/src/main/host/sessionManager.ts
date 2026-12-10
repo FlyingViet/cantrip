@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import type { BackendActivityEvent, BackendRunHandle, BackendTurnHistory, HostBackendRuntime, ToolDecision } from "./backends";
+import { ChildWorktreeCoordinator, type ChildWorktreeInfo } from "./childWorktrees";
 import type { HostBackendMonitor } from "./cliDiscovery";
 import { HOST_BACKENDS, type HostBackendKind, type HostConfigStore } from "./hostConfig";
 import type { AgentPolicyStore, CantripHookEngine, NormalizedToolAction } from "./policyAndHooks";
@@ -31,6 +32,33 @@ export interface HostMessage {
   images?: Array<{ id: string; altText?: string }>;
   replyTo?: { messageID: string; excerpt: string; author?: string; quote?: string; sourceSessionID?: string };
   promptUsage?: { modelCalls: number; inputTokens: number; cachedInputTokens: number; outputTokens: number };
+  childResult?: HostChildResult;
+}
+
+export interface HostChildResult {
+  id: string;
+  parentID: string;
+  title: string;
+  prompt: string;
+  parentTitle: string;
+  state: "working" | "needsInput" | "merging" | "merged" | "conflict" | "held" | "left" | "discarded" | "failed" | "done";
+  statusLine: string;
+  summary: string;
+  replies: string[];
+  files: Array<{ path: string; added: number; removed: number }>;
+  added: number;
+  removed: number;
+  branch?: string;
+  baseBranch?: string;
+  repoName?: string;
+  mergeCommit?: string;
+  conflictFiles?: string[];
+  conflictExcerpt?: string;
+  note?: string;
+  lastGateLabel?: string;
+  lastGateDiagnostic?: string;
+  autoFixTurnsUsed?: number;
+  actions: string[];
 }
 
 export interface HostQueuedItem {
@@ -145,9 +173,13 @@ export class HostSession {
   interruptionAwaitsResume = false;
   private activeHandle: BackendRunHandle | null = null;
   private runGeneration = 0;
+  parentID?: string;
+  worktreeInfo?: ChildWorktreeInfo;
+  private onRunSettled: ((ok: boolean, summary: string) => void) | null = null;
   private pendingInputs = new Map<string, HostInputRequest>();
   private approvedScopes = new Set<string>();
   private uploads = new Map<string, PendingFileUpload>();
+  private recentClientMessageIDs = new Map<string, { messageID: string; queued: boolean }>();
   private mutationCounter = 1;
   private modelSettingsRevCounter = 1;
   readonly journal: HostRunJournal;
@@ -376,7 +408,26 @@ export class HostSession {
     inputRequestID?: string;
     replyTo?: { messageID: string; quote?: string; sourceSessionID?: string };
     location?: { latitude: number; longitude: number; timeZone?: string; label?: string };
-  }): { queued: boolean; messageID?: string; error?: string; status?: number } {
+    clientMessageID?: string;
+  }): { queued: boolean; messageID?: string; deduplicated?: boolean; error?: string; status?: number } {
+    const clientMsgID = typeof input.clientMessageID === "string" && input.clientMessageID.trim() ? input.clientMessageID.trim() : "";
+    if (clientMsgID) {
+      const prior = this.recentClientMessageIDs.get(clientMsgID);
+      if (prior) {
+        return { queued: prior.queued, messageID: prior.messageID, deduplicated: true };
+      }
+    }
+    const recordClientID = (res: { queued: boolean; messageID?: string }): { queued: boolean; messageID?: string } => {
+      if (clientMsgID && res.messageID) {
+        this.recentClientMessageIDs.set(clientMsgID, { messageID: res.messageID, queued: res.queued });
+        if (this.recentClientMessageIDs.size > 256) {
+          const first = this.recentClientMessageIDs.keys().next().value;
+          if (first) this.recentClientMessageIDs.delete(first);
+        }
+      }
+      return res;
+    };
+
     if (input.inputRequestID) {
       const answered = this.answerInput(input.inputRequestID, { decision: "submit", text: input.text });
       if ("error" in answered) return { queued: false, error: answered.error, status: answered.status };
@@ -479,7 +530,7 @@ export class HostSession {
         this.journal.append({ runID: this.currentRunID ?? randomUUID().toUpperCase(), kind: "queue_added", queueItem: { id: qItem.id, text: qItem.text, replyTo } });
         this.deliveryStatus = "Queued behind the current run.";
         this.touch();
-        return { queued: true, messageID: qItem.id };
+        return recordClientID({ queued: true, messageID: qItem.id });
       }
     }
 
@@ -490,7 +541,7 @@ export class HostSession {
       attachmentPaths,
       replyTo,
     });
-    return { queued: false, messageID: msgID };
+    return recordClientID({ queued: false, messageID: msgID });
   }
 
   private startRun(options: {
@@ -577,7 +628,7 @@ export class HostSession {
       tabID: this.id,
       workdir: this.workdir,
       backend,
-      tabKind: this.isCantripHome ? ("home" as const) : ("regular" as const),
+      tabKind: this.parentID ? ("child" as const) : this.isCantripHome ? ("home" as const) : ("regular" as const),
       allowActions: config.allowActions,
     };
 
@@ -684,6 +735,7 @@ export class HostSession {
             this.runningBackendKind = undefined;
             this.hookEngine.fireAsyncEvent("OnDone", policyCtx, replyMsg.text.slice(0, 300));
             this.touch();
+            this.onRunSettled?.(true, replyMsg.text);
             this.drainQueueIfReady();
             break;
           case "failure":
@@ -710,12 +762,43 @@ export class HostSession {
             this.runningBackendKind = undefined;
             this.hookEngine.fireAsyncEvent("OnFailure", policyCtx, event.message);
             this.touch();
+            this.onRunSettled?.(false, event.message);
             break;
         }
       },
     );
     this.activeHandle = this.isStreaming && this.runGeneration === generation ? handle : null;
     return userMsgID;
+  }
+
+  setOnRunSettled(cb: ((ok: boolean, summary: string) => void) | null): void {
+    this.onRunSettled = cb;
+  }
+
+  getQueuedItem(promptID: string): HostQueuedItem | undefined {
+    return this.queued.find((q) => q.id === promptID);
+  }
+
+  upsertChildResult(result: HostChildResult): void {
+    const existing = this.messages.find((m) => m.childResult?.id === result.id);
+    if (existing) {
+      existing.childResult = result;
+      existing.text = result.summary || result.statusLine;
+    } else {
+      this.messages.push({
+        id: randomUUID().toUpperCase(),
+        role: "assistant",
+        text: result.summary || result.statusLine,
+        thinking: "",
+        activities: [],
+        childResult: result,
+      });
+    }
+    this.touch();
+  }
+
+  getChildResult(childID: string): HostChildResult | undefined {
+    return this.messages.find((m) => m.childResult?.id === childID)?.childResult;
   }
 
   private requestUserApproval(spec: {
@@ -1141,6 +1224,18 @@ export class HostSession {
       ...(this.lastActivityAt ? { lastActivityAt: this.lastActivityAt } : {}),
       ...(preview ? { preview } : {}),
       ...(this.sectionID ? { sectionID: this.sectionID } : {}),
+      ...(this.parentID ? { parentID: this.parentID } : {}),
+      ...(this.worktreeInfo ? {
+        child: {
+          parentID: this.parentID ?? "",
+          parentTitle: "Parent tab",
+          branch: this.worktreeInfo.branch,
+          baseBranch: this.worktreeInfo.baseBranch,
+          repoName: this.worktreeInfo.repoName,
+          state: this.isStreaming ? "working" : "done",
+          statusLine: this.isStreaming ? "Working in worktree…" : "Finished",
+        },
+      } : {}),
       supportsPrivateLocalSettings: false,
       supportsInputRequests: true,
       supportsChatInputReplies: true,
@@ -1164,7 +1259,7 @@ export class HostSession {
       supportsTerminal: true,
       terminalBusy: this.terminal.isRunning,
       supportsBackendCommands: true,
-      supportsChildTabs: false,
+      supportsChildTabs: !this.isCantripHome && !this.isCantripHomeBackground && !this.parentID,
       supportsMessageReplies: true,
       supportsClientLocation: true,
       ...(this.isCantripHome ? { supportsBackgroundRuns: true, backgroundActiveCount: 0, backgroundInputCount: 0 } : {}),
@@ -1208,6 +1303,7 @@ export class HostSession {
         ...(m.images?.length ? { images: m.images } : {}),
         ...(m.replyTo ? { replyTo: m.replyTo } : {}),
         ...(m.promptUsage ? { promptUsage: m.promptUsage } : {}),
+        ...(m.childResult ? { childResult: m.childResult } : {}),
       })),
       queued: this.queued.map((q) => ({
         id: q.id,
@@ -1229,8 +1325,10 @@ export class HostSession {
 export class HostSessionManager {
   readonly homeSession: HostSession;
   readonly homeBackgroundSession: HostSession;
+  readonly worktrees: ChildWorktreeCoordinator;
   private tabs: HostSession[] = [];
   private sections: HostTabSection[] = [];
+  private readonly archivedChildren = new Map<string, { parentID: string; session: HostSession }>();
   private readonly indexPath: string;
   private onChange: (() => void) | null = null;
 
@@ -1243,6 +1341,7 @@ export class HostSessionManager {
     private readonly monitor: HostBackendMonitor,
   ) {
     mkdirSync(hostDataDir, { recursive: true, mode: 0o700 });
+    this.worktrees = new ChildWorktreeCoordinator(hostDataDir);
     this.indexPath = join(hostDataDir, "sessions-index.json");
     this.homeSession = this.createOrLoadSession(HOME_SESSION_ID, { isCantripHome: true });
     this.homeBackgroundSession = this.createOrLoadSession(HOME_BG_SESSION_ID, { isCantripHomeBackground: true });
@@ -1361,6 +1460,11 @@ export class HostSessionManager {
     const tab = this.tabs[idx];
     if (tab.isLocked) return { error: "Unlock this tab before closing it.", status: 409 };
     if (tab.isStreaming) return { error: "Wait for this tab's run to finish before closing it.", status: 409 };
+    if (tab.worktreeInfo && !this.archivedChildren.has(tab.id)) {
+      const wt = tab.worktreeInfo;
+      tab.worktreeInfo = undefined;
+      void this.worktrees.cleanupWorktree(wt, true);
+    }
     tab.dispose();
     this.tabs.splice(idx, 1);
     if (this.tabs.length === 0) this.createTab();
@@ -1466,6 +1570,265 @@ export class HostSessionManager {
         queued: s.queued.length,
         subagents: 0,
       })),
+    };
+  }
+
+  // MARK: - Child Tabs & Git Worktrees
+
+  async forkQueuedToChild(parentID: string, promptID: string): Promise<{ childID?: string; session?: Record<string, unknown>; error?: string; status?: number }> {
+    const parent = this.getSession(parentID);
+    if (!parent || parent.isCantripHome || parent.isCantripHomeBackground || parent.parentID) {
+      return { error: "This session does not support child tabs.", status: 400 };
+    }
+    const item = parent.getQueuedItem(promptID);
+    if (!item) return { error: "Queued message not found.", status: 404 };
+    parent.removeQueued(promptID);
+
+    const childID = randomUUID().toUpperCase();
+    const wt = await this.worktrees.createWorktree(parent.workdir, childID);
+    const childWorkdir = wt?.worktreePath ?? parent.workdir;
+    const childTitle = cleanTitle(item.displayText || item.text).slice(0, 60) || "Child tab";
+    const child = this.createTab({
+      workdir: childWorkdir,
+      title: childTitle,
+      sectionID: parent.sectionID,
+    });
+    // Place the child tab right after its parent.
+    this.moveTab(child.id, parent.id, "after");
+    child.parentID = parent.id;
+    child.worktreeInfo = wt ?? undefined;
+
+    const parentTitle = parent.customTitle || parent.title;
+    const baseResult = (): HostChildResult => ({
+      id: child.id,
+      parentID: parent.id,
+      title: child.title,
+      prompt: item.displayText || item.text,
+      parentTitle,
+      state: "working",
+      statusLine: wt ? `Working on ${wt.branch}…` : "Working in child tab…",
+      summary: "",
+      replies: [],
+      files: [],
+      added: 0,
+      removed: 0,
+      branch: wt?.branch,
+      baseBranch: wt?.baseBranch,
+      repoName: wt?.repoName,
+      actions: ["open", "discard"],
+    });
+    parent.upsertChildResult(baseResult());
+
+    child.setOnRunSettled((ok, text) => {
+      void this.onChildRunSettled(parent, child, ok, text);
+    });
+    child.sendMessage({ text: item.text, mode: "auto", replyTo: item.replyTo });
+    return { childID: child.id, session: parent.detail({ recentExchanges: 3 }) };
+  }
+
+  private async onChildRunSettled(parent: HostSession, child: HostSession, ok: boolean, summaryText: string): Promise<void> {
+    const existing = parent.getChildResult(child.id);
+    if (!existing) return;
+    const replies = child.messages.filter((m) => m.role === "assistant" && m.text.trim()).map((m) => m.text).slice(-4);
+    const summary = summaryText.trim().slice(0, 400);
+    if (!ok) {
+      parent.upsertChildResult({
+        ...existing,
+        state: "failed",
+        statusLine: "Failed",
+        summary,
+        replies,
+        actions: ["open", "discard"],
+      });
+      return;
+    }
+    const wt = child.worktreeInfo;
+    if (!wt) {
+      parent.upsertChildResult({
+        ...existing,
+        state: "done",
+        statusLine: "Done",
+        summary,
+        replies,
+        actions: ["open", "discard"],
+      });
+      return;
+    }
+    const diff = await this.worktrees.inspectDiff(wt.worktreePath, wt.baseCommit);
+    parent.upsertChildResult({
+      ...existing,
+      state: "merging",
+      statusLine: "Checking pre-merge gate…",
+      summary,
+      replies,
+      files: diff.files,
+      added: diff.added,
+      removed: diff.removed,
+      actions: ["open"],
+    });
+    await this.attemptChildMerge(parent, child);
+  }
+
+  private async attemptChildMerge(parent: HostSession, child: HostSession): Promise<void> {
+    const existing = parent.getChildResult(child.id);
+    const wt = child.worktreeInfo;
+    if (!existing || !wt) return;
+
+    const gate = await this.worktrees.runPreMergeGate(wt, this.policyStore, this.hookEngine, child.id);
+    if (!gate.passed) {
+      parent.upsertChildResult({
+        ...existing,
+        state: "held",
+        statusLine: `Held by pre-merge gate${gate.label ? ` (${gate.label})` : ""}`,
+        lastGateLabel: gate.label,
+        lastGateDiagnostic: gate.diagnostic,
+        actions: ["open", "retry", "leave", "discard"],
+      });
+      return;
+    }
+
+    const merged = await this.worktrees.mergeChild(wt, child.title);
+    if (merged.status === "merged") {
+      child.worktreeInfo = undefined;
+      parent.upsertChildResult({
+        ...existing,
+        state: "merged",
+        statusLine: `Merged${merged.mergeCommit ? ` (${merged.mergeCommit})` : ""}`,
+        mergeCommit: merged.mergeCommit,
+        lastGateLabel: undefined,
+        lastGateDiagnostic: undefined,
+        actions: ["open"],
+      });
+      this.archivedChildren.set(child.id, { parentID: parent.id, session: child });
+      this.closeTab(child.id);
+    } else if (merged.status === "conflict") {
+      parent.upsertChildResult({
+        ...existing,
+        state: "conflict",
+        statusLine: "Merge conflict — needs your choice",
+        conflictFiles: merged.conflictFiles,
+        conflictExcerpt: merged.conflictExcerpt,
+        actions: ["keepParent", "keepChild", "leave", "open"],
+      });
+    } else {
+      parent.upsertChildResult({
+        ...existing,
+        state: "held",
+        statusLine: "Merge held",
+        note: merged.error,
+        actions: ["open", "retry", "leave", "discard"],
+      });
+    }
+  }
+
+  async handleChildAction(
+    parentID: string,
+    childID: string,
+    action: string,
+    options: { local?: boolean; sha256?: string } = {},
+  ): Promise<{ session?: Record<string, unknown>; error?: string; status?: number }> {
+    const parent = this.getSession(parentID);
+    if (!parent) return { error: "Parent session not found.", status: 404 };
+    const existing = parent.getChildResult(childID);
+    if (!existing) return { error: "Child tab record not found.", status: 404 };
+    const liveChild = this.tabs.find((t) => t.id === childID);
+    const archived = this.archivedChildren.get(childID)?.session;
+    const child = liveChild ?? archived;
+
+    if (action === "trust-gate") {
+      if (!options.local) return { error: "Approving a repository pre-merge gate is only allowed directly on this Windows PC.", status: 403 };
+      if (!child?.worktreeInfo) return { error: "Child worktree is no longer active.", status: 409 };
+      const inspected = await this.worktrees.computeGateTrustSHA(child.worktreeInfo);
+      if (!inspected || "error" in inspected) {
+        return { error: inspected ? inspected.error : "No pre-merge gate found.", status: 400 };
+      }
+      if (options.sha256 && options.sha256.toLowerCase() !== inspected.sha256) {
+        return { error: "Gate SHA-256 mismatch — reload and review the current gate file.", status: 409 };
+      }
+      this.worktrees.trustGate(child.worktreeInfo.repoRoot, inspected.sha256);
+      await this.attemptChildMerge(parent, child);
+      return { session: parent.detail({ recentExchanges: 3 }) };
+    }
+
+    if (action === "open") {
+      if (!liveChild && archived) {
+        this.tabs.push(archived);
+        this.moveTab(archived.id, parent.id, "after");
+        this.saveIndex();
+      }
+      return { session: parent.detail({ recentExchanges: 3 }) };
+    }
+    if (action === "discard") {
+      if (child?.worktreeInfo) {
+        await this.worktrees.cleanupWorktree(child.worktreeInfo, true);
+        child.worktreeInfo = undefined;
+      }
+      if (liveChild) {
+        this.archivedChildren.set(liveChild.id, { parentID: parent.id, session: liveChild });
+        this.closeTab(liveChild.id);
+      }
+      parent.upsertChildResult({ ...existing, state: "discarded", statusLine: "Discarded", actions: [] });
+      return { session: parent.detail({ recentExchanges: 3 }) };
+    }
+    if (action === "requeue") {
+      if (child?.worktreeInfo) {
+        await this.worktrees.cleanupWorktree(child.worktreeInfo, true);
+        child.worktreeInfo = undefined;
+      }
+      if (liveChild) this.closeTab(liveChild.id);
+      parent.upsertChildResult({ ...existing, state: "discarded", statusLine: "Moved back to parent", actions: [] });
+      parent.sendMessage({ text: existing.prompt, mode: "queue" });
+      return { session: parent.detail({ recentExchanges: 3 }) };
+    }
+    if (action === "merge" || action === "retry" || action === "resolve") {
+      if (!child?.worktreeInfo) return { error: "Child worktree is no longer active.", status: 409 };
+      await this.attemptChildMerge(parent, child);
+      return { session: parent.detail({ recentExchanges: 3 }) };
+    }
+    if (action === "keepParent" || action === "keepChild" || action === "leave") {
+      if (!child?.worktreeInfo) return { error: "Child worktree is no longer active.", status: 409 };
+      const outcome = await this.worktrees.resolveConflict(child.worktreeInfo, action, child.title);
+      if (outcome.status === "merged") {
+        child.worktreeInfo = undefined;
+        parent.upsertChildResult({
+          ...existing,
+          state: "merged",
+          statusLine: `Merged${outcome.mergeCommit ? ` (${outcome.mergeCommit})` : ""}`,
+          mergeCommit: outcome.mergeCommit,
+          conflictFiles: undefined,
+          conflictExcerpt: undefined,
+          actions: ["open"],
+        });
+        if (liveChild) {
+          this.archivedChildren.set(liveChild.id, { parentID: parent.id, session: liveChild });
+          this.closeTab(liveChild.id);
+        }
+      } else {
+        parent.upsertChildResult({
+          ...existing,
+          state: action === "leave" ? "left" : "held",
+          statusLine: action === "leave" ? "Left unmerged on branch" : "Conflict resolution failed",
+          note: outcome.error,
+          conflictFiles: undefined,
+          conflictExcerpt: undefined,
+          actions: ["open", "merge", "discard"],
+        });
+      }
+      return { session: parent.detail({ recentExchanges: 3 }) };
+    }
+    return { error: `Unknown child action '${action}'.`, status: 400 };
+  }
+
+  childConversation(parentID: string, childID: string): Record<string, unknown> | null {
+    const child = this.tabs.find((t) => t.id === childID && t.parentID === parentID)
+      ?? (this.archivedChildren.get(childID)?.parentID === parentID ? this.archivedChildren.get(childID)?.session : undefined);
+    if (!child) return null;
+    const det = child.detail();
+    return {
+      id: child.id,
+      parentID,
+      title: child.title,
+      messages: det.messages,
     };
   }
 

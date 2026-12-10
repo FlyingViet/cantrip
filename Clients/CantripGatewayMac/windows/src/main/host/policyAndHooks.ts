@@ -238,7 +238,7 @@ export class AgentPolicyStore {
     const hostStateDir = dirname(this.filePath);
     const agyHooksDir = join(homedir(), ".gemini", "config");
     const protectedDirs = [hostStateDir, agyHooksDir];
-    if (action.kind === "write") {
+    if (!action.readOnly && action.paths.length > 0) {
       for (const p of action.paths) {
         const resolvedPath = isAbsolute(p) ? p : resolve(context.workdir, p);
         if (protectedDirs.some((d) => isInsideDir(resolvedPath, d))) {
@@ -305,8 +305,19 @@ export class AgentPolicyStore {
       return { kind: "allow", by: "Read-only tool" };
     }
 
-    // Outside-workspace writes require confirmation even when allowActions is on.
-    if (action.kind === "write" && action.paths.length > 0) {
+    // Outside-workspace mutations require confirmation even when allowActions is on.
+    // Fail closed if a write/delete tool provided no inspectable target paths.
+    if (action.kind === "write" && action.paths.length === 0) {
+      return {
+        kind: "ask",
+        title: `Allow ${action.toolName} with unspecified target path?`,
+        detail: action.argsSummary || action.toolName,
+        scope: `unknown-write:${action.toolName}:${randomUUID()}`,
+        source: "Cantrip Policy",
+        askEveryTime: true,
+      };
+    }
+    if (!action.readOnly && action.paths.length > 0) {
       const outside = action.paths.filter((p) => {
         const abs = isAbsolute(p) ? p : resolve(context.workdir, p);
         return !isInsideDir(abs, context.workdir);
@@ -834,6 +845,31 @@ export class CantripHookEngine {
       }
     }
     return { ...core, additionalContext: snippets.length ? snippets.join("\n") : undefined };
+  }
+
+  /** Evaluates PreMerge hooks for a child worktree before merging back to the parent branch. */
+  async evaluatePreMerge(context: PolicyContext, detail: string): Promise<{ allow: boolean; reason?: string; by?: string }> {
+    if (this.loadError !== null) {
+      return { allow: false, by: "Cantrip hooks", reason: `Cantrip hooks.json could not be loaded (${this.loadError}).` };
+    }
+    if (!this.globalDoc.enabled) return { allow: true };
+    const payload: HookPayload = {
+      tabID: context.tabID,
+      project: basename(context.workdir) || context.workdir,
+      workdir: context.workdir,
+      backend: context.backend,
+      tabKind: context.tabKind,
+      event: "PreMerge",
+      promptPreview: redactSecrets(detail.slice(0, 400)),
+    };
+    const hooks = this.globalDoc.hooks.filter((h) => h.enabled && h.events.includes("PreMerge"));
+    for (const hook of hooks) {
+      const res = await this.executeHook(hook, "global", undefined, "PreMerge", payload);
+      if (res.decision !== "allow") {
+        return { allow: false, by: `Cantrip hook (${hook.id})`, reason: res.reason || `Blocked by PreMerge hook '${hook.name}'.` };
+      }
+    }
+    return { allow: true };
   }
 
   fireAsyncEvent(event: "OnDone" | "OnFailure" | "OnApproval", context: PolicyContext, detail?: string): void {

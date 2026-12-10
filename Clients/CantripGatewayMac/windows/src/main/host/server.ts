@@ -5,7 +5,10 @@ import { gzipSync } from "node:zlib";
 import type { SecretBox } from "../store";
 import { PSK_CIPHERS, PSK_IDENTITY, pskKey } from "../transport";
 import { StandardHostBackendRuntime, type HostBackendRuntime } from "./backends";
+import { HostAutonomyEngine } from "./autonomyEngine";
 import { HostBackendMonitor } from "./cliDiscovery";
+import { HostHomeEngine } from "./homeEngine";
+import { HostMCPStore, HostMemoryReader, HostSkillsStore } from "./hostExtras";
 import {
   HostConfigStore,
   buildPairingLink,
@@ -49,6 +52,11 @@ export class WindowsHostServer {
   readonly hookEngine: CantripHookEngine;
   readonly monitor: HostBackendMonitor;
   readonly sessions: HostSessionManager;
+  readonly autonomy: HostAutonomyEngine;
+  readonly home: HostHomeEngine;
+  readonly memory: HostMemoryReader;
+  readonly mcp: HostMCPStore;
+  readonly skills: HostSkillsStore;
   readonly localKey = randomBytes(32).toString("base64url");
 
   private httpServer: http.Server | null = null;
@@ -74,6 +82,18 @@ export class WindowsHostServer {
       runtime,
       this.monitor,
     );
+    this.autonomy = new HostAutonomyEngine(options.dataDir);
+    this.home = new HostHomeEngine(
+      options.dataDir,
+      this.configStore,
+      this.policyStore,
+      this.hookEngine,
+      runtime,
+      HOME_BG_SESSION_ID,
+    );
+    this.memory = new HostMemoryReader(() => this.configStore.current.memoryDir);
+    this.mcp = new HostMCPStore(options.dataDir);
+    this.skills = new HostSkillsStore(options.dataDir);
     this.configStore.setOnMutate(() => this.options.onSettingsChanged?.());
   }
 
@@ -140,6 +160,8 @@ export class WindowsHostServer {
       if (url) this.detectedTailscaleURL = url;
     });
     this.monitor.start();
+    this.autonomy.start();
+    this.home.start();
   }
 
   async syncLANListener(): Promise<void> {
@@ -198,6 +220,8 @@ export class WindowsHostServer {
 
   async stop(): Promise<void> {
     this.monitor.stop();
+    this.autonomy.stop();
+    this.home.stop();
     this.configStore.clearPending();
     this.sessions.disposeAll();
     await this.stopLANListener();
@@ -365,7 +389,7 @@ export class WindowsHostServer {
       }
 
       if (pathname === "/api/v1/home" || pathname.startsWith("/api/v1/home/")) {
-        this.handleHomeRoutes(req, res, method, pathname, url.searchParams);
+        await this.handleHomeRoutes(req, res, method, pathname, url.searchParams);
         return;
       }
 
@@ -425,16 +449,46 @@ export class WindowsHostServer {
         return;
       }
 
-      if (pathname === "/api/v1/mcp" && method === "GET") {
-        this.sendJSON(req, res, 200, { servers: [], revision: "win-phase1" });
+      if (pathname === "/api/v1/mcp") {
+        if (method === "GET") {
+          this.sendJSON(req, res, 200, this.mcp.snapshot());
+          return;
+        }
+        if (method === "POST") {
+          const body = await this.readJSON(req);
+          if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+          const reply = this.mcp.handleAction(body, this.isLocalClient(req));
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        this.sendError(req, res, 405, "Method not allowed.");
         return;
       }
-      if (pathname === "/api/v1/skills" && method === "GET") {
-        this.sendJSON(req, res, 200, { skills: [], rules: [], drift: [] });
+      if (pathname === "/api/v1/skills") {
+        if (method === "GET") {
+          this.sendJSON(req, res, 200, this.skills.snapshot());
+          return;
+        }
+        if (method === "POST") {
+          const body = await this.readJSON(req);
+          if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+          const reply = this.skills.handleAction(body);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        this.sendError(req, res, 405, "Method not allowed.");
         return;
       }
       if (pathname === "/api/v1/memory" && method === "GET") {
-        this.sendJSON(req, res, 200, { enabled: false, exists: false, documents: [] });
+        this.sendJSON(req, res, 200, this.memory.catalog(url.searchParams.get("q") ?? "", url.searchParams.get("after")));
+        return;
+      }
+      if (pathname === "/api/v1/memory/document" && method === "GET") {
+        const id = url.searchParams.get("id") ?? "";
+        const offset = Number.parseInt(url.searchParams.get("offset") ?? "0", 10);
+        const rev = url.searchParams.get("revision");
+        const reply = this.memory.readDocument(id, Number.isFinite(offset) ? offset : 0, rev);
+        this.sendJSON(req, res, reply.status, reply.body);
         return;
       }
       if (pathname === "/api/v1/copilot/usage" && method === "GET") {
@@ -504,13 +558,14 @@ export class WindowsHostServer {
           inputRequestID: typeof body.inputRequestID === "string" ? body.inputRequestID : undefined,
           replyTo: body.replyTo && typeof body.replyTo === "object" ? (body.replyTo as { messageID: string; quote?: string; sourceSessionID?: string }) : undefined,
           location: body.location && typeof body.location === "object" ? (body.location as { latitude: number; longitude: number; timeZone?: string; label?: string }) : undefined,
+          clientMessageID: typeof body.clientMessageID === "string" ? body.clientMessageID : undefined,
         });
         if (result.error) return this.sendError(req, res, result.status ?? 400, result.error);
         if (query.get("ack") === "compact") {
           this.sendJSON(req, res, 202, {
             ok: true,
             accepted: true,
-            deduplicated: false,
+            deduplicated: Boolean(result.deduplicated),
             sessionID: session.id,
             queued: result.queued,
             isStreaming: session.isStreaming,
@@ -622,10 +677,35 @@ export class WindowsHostServer {
         this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
         return;
       }
-      if (method === "POST" && rest[3] === "send-now") {
+      if (method === "POST" && (rest[3] === "send-now" || rest[3] === "send")) {
         const err = session.sendQueuedNow(rest[2]);
         if (err.error) return this.sendError(req, res, err.status ?? 400, err.error);
         this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
+        return;
+      }
+      if (method === "POST" && rest[3] === "fork") {
+        const forked = await this.sessions.forkQueuedToChild(session.id, rest[2]);
+        if (forked.error) return this.sendError(req, res, forked.status ?? 400, forked.error);
+        this.sendJSON(req, res, 201, { childID: forked.childID, session: forked.session });
+        return;
+      }
+    }
+
+    if (sub === "children" && rest[2]) {
+      if (method === "GET" && rest[3] === "conversation") {
+        const conv = this.sessions.childConversation(session.id, rest[2]);
+        if (!conv) return this.sendError(req, res, 404, "Child conversation not found.");
+        this.sendJSON(req, res, 200, { conversation: conv });
+        return;
+      }
+      if (method === "POST" && rest[3]) {
+        const body = await this.readJSON(req);
+        const acted = await this.sessions.handleChildAction(session.id, rest[2], rest[3], {
+          local: this.isLocalClient(req),
+          sha256: typeof body?.sha256 === "string" ? body.sha256 : undefined,
+        });
+        if (acted.error) return this.sendError(req, res, acted.status ?? 400, acted.error);
+        this.sendJSON(req, res, 200, { session: acted.session });
         return;
       }
     }
@@ -770,15 +850,14 @@ export class WindowsHostServer {
     this.sendError(req, res, 405, "Method not allowed.");
   }
 
-  private handleHomeRoutes(
+  private async handleHomeRoutes(
     req: http.IncomingMessage,
     res: http.ServerResponse,
     method: string,
     pathname: string,
     query: URLSearchParams,
-  ): void {
-    if (method !== "GET") return this.sendError(req, res, 405, "Method not allowed.");
-    if (pathname === "/api/v1/home") {
+  ): Promise<void> {
+    if (pathname === "/api/v1/home" && method === "GET") {
       const rev = query.get("revision");
       if (rev && rev === this.sessions.homeSession.historyRevision) {
         this.sendJSON(req, res, 200, { unchanged: true });
@@ -787,30 +866,196 @@ export class WindowsHostServer {
       this.sendJSON(req, res, 200, { session: this.sessions.homeSession.detail({ recentExchanges: 3 }) });
       return;
     }
-    if (pathname === "/api/v1/home/tasks") {
-      this.sendJSON(req, res, 200, { tasks: [], revision: "win-home-1", supportsReordering: true });
+
+    const parts = pathname.slice("/api/v1/home/".length).split("/").filter(Boolean).map(decodeURIComponent);
+    const root = parts[0];
+
+    // Goals & Telemetry
+    if (root === "goals") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.autonomy.goalsSnapshot(query.get("revision")));
+        return;
+      }
+      if (parts.length === 1 && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.autonomy.createGoal(body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && method === "POST") {
+        const body = await this.readJSON(req);
+        if (parts[2] === "telemetry") {
+          const reply = this.autonomy.recordTelemetry(parts[1], (body ?? {}) as never);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        const reply = this.autonomy.goalAction(parts[1], parts[2], typeof body?.reason === "string" ? body.reason : undefined);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Non-Blocking Decision Queue
+    if (root === "decisions") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.autonomy.decisionsSnapshot(query.get("revision")));
+        return;
+      }
+      if (parts.length === 1 && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.autonomy.enqueueDecision(body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "resolve" && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body || typeof body.optionID !== "string") return this.sendError(req, res, 400, "Provide optionID.");
+        const reply = this.autonomy.resolveDecision(parts[1], body.optionID, typeof body.source === "string" ? body.source : "User");
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Resource Leases
+    if (root === "leases") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.autonomy.leasesSnapshot(query.get("revision")));
+        return;
+      }
+      if (parts.length === 2 && parts[1] === "acquire" && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body || typeof body.resource !== "string") return this.sendError(req, res, 400, "Provide resource.");
+        const reply = this.autonomy.acquireLease(body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "release" && method === "POST") {
+        const reply = this.autonomy.releaseLease(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Home Tasks
+    if (root === "tasks") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.home.tasksSnapshot(query.get("revision")));
+        return;
+      }
+      if (parts.length === 1 && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.home.createTask(body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 2 && (method === "PATCH" || method === "POST")) {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.home.updateTask(parts[1], body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 2 && method === "DELETE") {
+        const reply = this.home.deleteTask(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "move" && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body || typeof body.targetID !== "string" || (body.placement !== "before" && body.placement !== "after")) {
+          return this.sendError(req, res, 400, "Provide targetID and placement (before|after).");
+        }
+        const reply = this.home.moveTask(parts[1], body.targetID, body.placement);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "run" && method === "POST") {
+        const reply = this.home.runTaskNow(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Artifacts
+    if (root === "artifacts") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.home.artifactsSnapshot(query.get("revision")));
+        return;
+      }
+      if (parts.length === 1 && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.home.registerArtifact(body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 2 && method === "GET") {
+        const reply = this.home.readArtifactPreview(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 2 && method === "DELETE") {
+        const reply = this.home.deleteArtifact(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "file" && method === "GET") {
+        if (!this.home.streamArtifactFile(parts[1], res)) {
+          this.sendError(req, res, 404, "Artifact file not found.");
+        }
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Background Runs
+    if (root === "background") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.home.backgroundSnapshot());
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "stop" && method === "POST") {
+        const reply = this.home.stopBackgroundRun(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Upcoming
+    if (root === "upcoming") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.home.upcomingSnapshot(query.get("revision")));
+        return;
+      }
+      if (parts.length === 1 && method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.home.addUpcoming(body as never);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && parts[2] === "cancel" && method === "POST") {
+        const reply = this.home.cancelUpcoming(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Views
+    if (root === "views" && parts.length === 1 && method === "GET") {
+      this.sendJSON(req, res, 200, this.home.viewsSnapshot(query.get("revision")));
       return;
     }
-    if (pathname === "/api/v1/home/artifacts") {
-      this.sendJSON(req, res, 200, { artifacts: [], revision: "win-home-1", supportsDownloads: true });
-      return;
-    }
-    if (pathname === "/api/v1/home/background") {
-      this.sendJSON(req, res, 200, {
-        sessionID: HOME_BG_SESSION_ID,
-        runs: [],
-        queued: [],
-        revision: "win-home-1",
-        maxParallel: 3,
-        runningCount: 0,
-        supportsStop: true,
-      });
-      return;
-    }
-    if (pathname === "/api/v1/home/upcoming") {
-      this.sendJSON(req, res, 200, { items: [], revision: "win-home-1" });
-      return;
-    }
+
     this.sendError(req, res, 404, "Not found.");
   }
 
