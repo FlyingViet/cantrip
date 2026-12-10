@@ -35,6 +35,82 @@ struct CantripGoalMilestone: Decodable, Equatable, Identifiable, Sendable {
     var decisionItemID: String? = nil
 }
 
+struct CantripGoalTelemetryCollector: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    var unit: String? = nil
+    let direction: String
+    let tolerancePercent: Double
+    let onRegression: String
+    var fieldPath: String? = nil
+}
+
+struct CantripGoalTelemetrySample: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { collectorID }
+    let collectorID: String
+    let label: String
+    var unit: String? = nil
+    let direction: String
+    let value: Double
+    var baselineValue: Double? = nil
+    var previousValue: Double? = nil
+    var deltaPercent: Double? = nil
+    let regressed: Bool
+    var reason: String? = nil
+}
+
+struct CantripGoalTelemetrySnapshot: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    var milestoneID: String? = nil
+    var commitSHA: String? = nil
+    let capturedAt: Double
+    let samples: [CantripGoalTelemetrySample]
+    let hasRegression: Bool
+    let summary: String
+}
+
+struct CantripGoalDecisionOption: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    var detail: String? = nil
+    var recommended: Bool? = nil
+}
+
+struct CantripGoalDecision: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let goalID: String
+    let goalTitle: String
+    let milestoneID: String
+    let title: String
+    let contextSummary: String
+    let options: [CantripGoalDecisionOption]
+    var recommendedOptionID: String? = nil
+    let riskLevel: String
+    var allowTimeoutDefault: Bool = false
+    var timeoutMinutes: Int? = nil
+    var expiresAt: Double? = nil
+    let status: String
+    var selectedOptionID: String? = nil
+    var selectedBy: String? = nil
+    let createdAt: Double
+    var resolvedAt: Double? = nil
+
+    var isPending: Bool { status == "pending" }
+    var canAutoDefault: Bool { riskLevel == "low" && allowTimeoutDefault && expiresAt != nil }
+}
+
+struct CantripDecisionsResponse: Decodable, Equatable, Sendable {
+    var decisions: [CantripGoalDecision]? = nil
+    var decision: CantripGoalDecision? = nil
+    var revision: String? = nil
+    var unchanged: Bool? = nil
+}
+
+struct CantripDecisionsSnapshot: Equatable, Sendable {
+    let decisions: [CantripGoalDecision]
+    let revision: String?
+}
+
 struct CantripGoal: Decodable, Equatable, Identifiable, Sendable {
     let id: String
     var schemaVersion: Int? = nil
@@ -54,10 +130,24 @@ struct CantripGoal: Decodable, Equatable, Identifiable, Sendable {
     let updatedAt: Double
     var startedAt: Double? = nil
     var finishedAt: Double? = nil
-    // Phase-2 forward-compatibility slots
+    // Phase-2 fields (optional for backwards compatibility with Phase-1 servers)
     var preMergePolicyRef: String? = nil
     var telemetryBaselineRef: String? = nil
     var pendingDecisionIDs: [String]? = nil
+    var telemetryCollectors: [CantripGoalTelemetryCollector]? = nil
+    var telemetrySnapshots: [CantripGoalTelemetrySnapshot]? = nil
+    var decisions: [CantripGoalDecision]? = nil
+
+    var latestTelemetrySnapshot: CantripGoalTelemetrySnapshot? {
+        telemetrySnapshots?.last
+    }
+
+    var pendingDecisionsCount: Int {
+        if let decisions {
+            return decisions.filter(\.isPending).count
+        }
+        return pendingDecisionIDs?.count ?? 0
+    }
 
     var isTerminal: Bool {
         status == "completed" || status == "failed" || status == "cancelled"

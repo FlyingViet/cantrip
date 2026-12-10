@@ -71,25 +71,31 @@
     {
       "id": "macos-goal-engine",
       "platform": "macos",
-      "title": "Goal Engine, Milestone DAG, Stuck-Loop Circuit Breakers & Resource Leases",
+      "title": "Goal Engine, Pre-Merge Gates, Telemetry Guard, Decision Queue & Resource Leases",
       "ownerPaths": [
         "Sources/Cantrip/GoalEngine.swift",
+        "Sources/Cantrip/GoalEngine+Phase2.swift",
         "Sources/Cantrip/GoalPredicates.swift",
+        "Sources/Cantrip/GoalTelemetry.swift",
+        "Sources/Cantrip/GoalDecisions.swift",
+        "Sources/Cantrip/PreMergeGate.swift",
         "Sources/Cantrip/ResourceLeases.swift",
         "Sources/Cantrip/GoalAndLeaseCLI.swift",
         "Sources/Cantrip/RemoteControl/RemoteAutonomyRoutes.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebAppAutonomy.swift",
         "Clients/CantripIOS/Sources/CantripAutonomyViews.swift",
         "Clients/CantripIOS/Sources/Remote/CantripAutonomyModels.swift",
-        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Autonomy.swift"
+        "Clients/CantripIOS/Sources/Remote/CantripRemoteModel+Autonomy.swift",
+        "Clients/CantripIOS/Watch/WatchDecisions.swift"
       ],
-      "navigation": "Use `cantrip goal` / `cantrip lease` CLI, emit a `cantrip-goal` block in Cantrip Home, or open Live Inspector (macOS/iOS), Today (Familiar), or Tasks (Web) to view Goals & Resource Leases.",
+      "navigation": "Use `cantrip goal` / `cantrip lease` CLI, emit a `cantrip-goal` block in Cantrip Home, or open Live Inspector (macOS/iOS), Today (Familiar), Tasks (Web), or Apple Watch to view Decisions Waiting, Goals with KPI Telemetry, and Resource Leases.",
       "driver": "shell-test",
       "spec": {
         "command": ["env", "CANTRIP_TAB_TEST_ONLY=autonomy", "make", "test-session-tabs"]
       },
       "proof": {
         "assertions": [
-          "Goal Engine DAG validation, predicate evaluation, circuit-breaker fingerprinting, Resource Lease admission/reclamation, and /api/v1/home/goals + /api/v1/home/leases routes pass"
+          "Goal Engine DAG validation, Phase-2 Pre-Merge Gate (.cantrip/gate.json + auto-fix cap), Typed Telemetry regression guard, Non-Blocking Decision Queue (including low-risk timeout safety & Watch signed routes), and Resource Leases pass"
         ]
       }
     },

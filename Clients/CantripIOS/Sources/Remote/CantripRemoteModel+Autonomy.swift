@@ -18,6 +18,13 @@ extension CantripRemoteModel {
         homeLeaseChangingID = nil
         homeLeasesFetched = nil
         homeLeasesRefreshInFlight = false
+
+        homeDecisions = []
+        homeDecisionsSupported = false
+        homeDecisionsError = nil
+        homeDecisionResolvingID = nil
+        homeDecisionsFetched = nil
+        homeDecisionsRefreshInFlight = false
     }
 
     func refreshHomeGoals(force: Bool = false) async {
@@ -92,6 +99,84 @@ extension CantripRemoteModel {
     @discardableResult
     func evaluateGoal(id: String) async -> Bool {
         await performGoalAction(id: id, action: "evaluate")
+    }
+
+    @discardableResult
+    func captureGoalTelemetry(id: String, milestoneID: String? = nil) async -> Bool {
+        guard homeGoalChangingID == nil else { return false }
+        homeGoalChangingID = id
+        defer { homeGoalChangingID = nil }
+        do {
+            let snapshot = try await performIndependentWrite { api in
+                try await api.captureGoalTelemetry(id: id, milestoneID: milestoneID)
+            }
+            applyGoalsSnapshot(snapshot)
+            homeGoalsError = nil
+            await refreshHomeDecisions(force: true)
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            homeGoalsError = error.localizedDescription
+            return false
+        }
+    }
+
+    func refreshHomeDecisions(force: Bool = false) async {
+        guard isConfigured, !homeDecisionsRefreshInFlight, homeDecisionResolvingID == nil else { return }
+        homeDecisionsRefreshInFlight = true
+        defer { homeDecisionsRefreshInFlight = false }
+        let revision = force ? nil : homeDecisionsFetched.flatMap { $0.decisions == homeDecisions ? $0.revision : nil }
+        do {
+            let snapshot = try await performHistoryRead { try await $0.homeDecisions(ifChangedFrom: revision) }
+            if let snapshot {
+                applyDecisionsSnapshot(snapshot)
+            }
+            if !homeDecisionsSupported { homeDecisionsSupported = true }
+            if homeDecisionsError != nil { homeDecisionsError = nil }
+        } catch is CancellationError {
+            return
+        } catch CantripRemoteError.http(404, _) {
+            homeDecisionsSupported = false
+            homeDecisions = []
+            homeDecisionsFetched = nil
+            homeDecisionsError = nil
+        } catch {
+            if homeDecisionsSupported {
+                homeDecisionsError = error.localizedDescription
+            }
+        }
+    }
+
+    @discardableResult
+    func resolveDecision(id: String, optionID: String, source: String) async -> Bool {
+        guard homeDecisionResolvingID == nil else { return false }
+        homeDecisionResolvingID = id
+        defer { homeDecisionResolvingID = nil }
+        do {
+            let snapshot = try await performIndependentWrite { api in
+                try await api.resolveDecision(id: id, optionID: optionID, source: source)
+            }
+            applyDecisionsSnapshot(snapshot)
+            homeDecisionsError = nil
+            await refreshHomeGoals(force: true)
+            await refreshHomeLeases(force: true)
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            homeDecisionsError = error.localizedDescription
+            return false
+        }
+    }
+
+    private func applyDecisionsSnapshot(_ snapshot: CantripDecisionsSnapshot) {
+        if homeDecisions != snapshot.decisions {
+            homeDecisions = snapshot.decisions
+        }
+        if let rev = snapshot.revision {
+            homeDecisionsFetched = (rev, snapshot.decisions)
+        }
     }
 
     private func performGoalAction(id: String, action: String) async -> Bool {

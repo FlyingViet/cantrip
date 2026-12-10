@@ -266,7 +266,7 @@ COMMAND_ACTIONS = {
     "privacy": {"report", "test", "help"},
     "muse": {"feeds", "log", "requests", "send", "status", "help"},
     "sim": {"acquire", "release", "list", "adopt", "tidy", "help"},
-    "goal": {"list", "show", "create", "pause", "resume", "cancel", "evaluate", "advance", "record-failure", "help"},
+    "goal": {"list", "show", "create", "pause", "resume", "cancel", "evaluate", "advance", "decisions", "decide", "telemetry", "gate-check", "record-failure", "help"},
     "lease": {"acquire", "release", "renew", "list", "status", "help"},
     "api": {"key", "help"},
     "handoffs": {"fork", "help"},

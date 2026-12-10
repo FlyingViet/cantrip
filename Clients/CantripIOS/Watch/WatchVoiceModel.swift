@@ -71,6 +71,9 @@ final class WatchVoiceModel: ObservableObject {
     /// Live declarative Watch Surfaces (approvals, ask_user choices, weather, places, cards, micro-spaces).
     @Published private(set) var surfaces: [WatchSurface] = []
     @Published private(set) var busySurfaceIDs: Set<String> = []
+    /// Non-blocking Goal Decision Queue items awaiting a 1-tap choice.
+    @Published private(set) var pendingDecisions: [WatchPendingDecision] = []
+    @Published private(set) var busyDecisionIDs: Set<String> = []
     @Published private(set) var surfaceFeedback: String?
     @Published private(set) var isCelebrating = false
     /// Incremented whenever a surface is newly presented or re-pushed so WatchActiveFaceView scrolls to it.
@@ -100,11 +103,11 @@ final class WatchVoiceModel: ObservableObject {
     }
 
     var hasPendingApproval: Bool {
-        surfaces.contains(where: \.isPendingApprovalOrQuestion)
+        surfaces.contains(where: \.isPendingApprovalOrQuestion) || !pendingDecisions.isEmpty
     }
 
     var hasActiveSurfaces: Bool {
-        surfaces.contains(where: \.isActive)
+        surfaces.contains(where: \.isActive) || !pendingDecisions.isEmpty
     }
 
     var mascotMood: WatchMascotMood {
@@ -636,6 +639,30 @@ final class WatchVoiceModel: ObservableObject {
         scheduleAutoReturnToClockIfIdle()
     }
 
+    func resolveDecision(id: String, optionID: String) {
+        guard !busyDecisionIDs.contains(id), isSetUp, let client = try? currentClient() else { return }
+        busyDecisionIDs.insert(id)
+        Task {
+            defer { busyDecisionIDs.remove(id) }
+            do {
+                let response = try await client.resolveDecision(id: id, optionID: optionID)
+                if let remaining = response.decisions {
+                    pendingDecisions = remaining
+                } else {
+                    pendingDecisions.removeAll { $0.id == id }
+                }
+                WKInterfaceDevice.current().play(.success)
+                showFeedback("Decision sent")
+                scheduleAutoReturnToClockIfIdle()
+            } catch CantripWatchError.unauthorized {
+                needsSetupAgain = true
+            } catch {
+                WKInterfaceDevice.current().play(.failure)
+                showFeedback(error.localizedDescription)
+            }
+        }
+    }
+
     func syncSurfaces() async {
         guard isSetUp, let client = try? currentClient() else { return }
         do {
@@ -643,6 +670,14 @@ final class WatchVoiceModel: ObservableObject {
             if let working = response.workingTabCount { workingTabCount = working }
             if let total = response.totalTabCount { totalTabCount = total }
             mergeFetchedSurfaces(response.surfaces)
+            if let decisionResp = try? await client.fetchPendingDecisions() {
+                let hadPending = !pendingDecisions.isEmpty
+                pendingDecisions = decisionResp.decisions
+                if !decisionResp.decisions.isEmpty, !hadPending {
+                    isCardModeExpanded = true
+                    WKInterfaceDevice.current().play(.notification)
+                }
+            }
         } catch CantripWatchError.unauthorized {
             needsSetupAgain = true
         } catch {

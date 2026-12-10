@@ -273,7 +273,7 @@ enum DuplexVoiceToolPolicy {
             return rest.dropFirst().allSatisfy { $0 == "--json" }
         case "goal":
             let action = rest.first?.lowercased() ?? "list"
-            if action == "list" {
+            if action == "list" || action == "decisions" {
                 return rest.dropFirst().allSatisfy { $0 == "--json" }
             }
             if action == "show" {

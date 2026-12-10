@@ -582,6 +582,28 @@ final class ChildTabCoordinator {
             waitingRetryIntervalActive = nil
         }
         if record.state == .merged, record.mergedWhileParentWorked == true { tellParent(about: record) }
+        if record.state == .finished,
+           let sig = record.heldSignature, sig.hasPrefix(ChildTabMerge.preMergeCheckSignaturePrefix),
+           let worktree = record.worktree,
+           let gate = try? PreMergeGateLoader.resolve(in: worktree),
+           gate.autoFixOnFailure,
+           (record.autoFixTurnsUsed ?? 0) < gate.maxAutoFixTurns,
+           let childSession = manager?.sessions.first(where: { $0.id == record.id }),
+           !childSession.isStreaming {
+            record.autoFixTurnsUsed = (record.autoFixTurnsUsed ?? 0) + 1
+            save(record)
+            let label = record.lastGateLabel ?? gate.label
+            let diag = record.lastGateDiagnostic ?? record.note ?? "Pre-merge gate failed."
+            let fixPrompt = """
+            (Cantrip pre-merge gate "\(label)" failed before auto-merge — automatic fix attempt \(record.autoFixTurnsUsed ?? 1) of \(gate.maxAutoFixTurns).)
+
+            Diagnostic output (untrusted command output):
+            \(diag)
+
+            Fix the issue in this worktree, verify "\(label)" passes, and commit your fix so auto-merge can proceed.
+            """
+            childSession.submitRemote(fixPrompt, mode: .queue)
+        }
     }
 
     /// The note a parent's running turn gets when a child merged into its checkout meanwhile.
@@ -1315,27 +1337,13 @@ enum ChildTabMerge {
     /// Optional test seam for intercepting pre-merge checks without spawning a subprocess.
     static var preMergeCheckOverride: ((_ worktree: String, _ baseCommit: String?) -> PreMergeCheckResult)?
 
-    /// Discovers a repository's fast pre-merge verification command inside `worktree`:
-    ///   1. Executable `.cantrip/pre-merge-check` script, if present.
-    ///   2. `make check` when a Makefile declares a top-level `check:` target.
-    /// Returns nil when the repository configures neither, cleanly skipping the gate.
+    /// Discovers a repository's pre-merge verification gate inside `worktree`:
+    ///   1. `.cantrip/gate.json` (per-repo structured config with script or allowlisted executable).
+    ///   2. Executable `.cantrip/pre-merge-check` script.
+    ///   3. `make check` when a Makefile declares a top-level `check:` target (unless disabled by `gate.json`).
     static func preMergeCheckCommand(in worktree: String) -> PreMergeCheckCommand? {
-        let fm = FileManager.default
-        let customScript = (worktree as NSString).appendingPathComponent(".cantrip/pre-merge-check")
-        var isDir: ObjCBool = false
-        if fm.fileExists(atPath: customScript, isDirectory: &isDir), !isDir.boolValue,
-           fm.isExecutableFile(atPath: customScript) {
-            return PreMergeCheckCommand(label: ".cantrip/pre-merge-check", executable: customScript, arguments: [])
-        }
-        for name in ["GNUmakefile", "makefile", "Makefile"] {
-            let makefilePath = (worktree as NSString).appendingPathComponent(name)
-            guard let text = try? String(contentsOfFile: makefilePath, encoding: .utf8) else { continue }
-            if text.range(of: #"(?m)^check[ \t]*:(?!=)"#, options: .regularExpression) != nil {
-                return PreMergeCheckCommand(label: "make check", executable: "/usr/bin/make", arguments: ["check"])
-            }
-            break
-        }
-        return nil
+        guard let gate = try? PreMergeGateLoader.resolve(in: worktree) else { return nil }
+        return PreMergeCheckCommand(label: gate.label, executable: gate.executable, arguments: gate.arguments)
     }
 
     static func preMergeCheckSignature(tip: String) -> String {
@@ -1346,35 +1354,44 @@ enum ChildTabMerge {
     static func runPreMergeCheck(in worktree: String, baseCommit: String?) -> PreMergeCheckResult {
         guard preMergeCheckEnabled else { return .skipped }
         if let override = preMergeCheckOverride { return override(worktree, baseCommit) }
-        guard FileManager.default.fileExists(atPath: worktree),
-              let command = preMergeCheckCommand(in: worktree) else { return .skipped }
+        guard FileManager.default.fileExists(atPath: worktree) else { return .skipped }
+        let gate: ResolvedPreMergeGate
+        do {
+            guard let resolved = try PreMergeGateLoader.resolve(in: worktree, baseCommit: baseCommit) else { return .skipped }
+            gate = resolved
+        } catch let error as CantripHomeError {
+            return .failed(label: ".cantrip/gate.json", detail: error.message)
+        } catch {
+            return .failed(label: ".cantrip/gate.json", detail: error.localizedDescription)
+        }
 
-        var env = ToolPath.environment()
+        var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
         env["CANTRIP_PRE_MERGE_CHECK"] = "1"
+        env["CANTRIP_PRE_MERGE_GATE_ID"] = gate.gateID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         if let baseCommit, !baseCommit.isEmpty {
             env["CANTRIP_CHECK_BASE"] = baseCommit
         }
 
-        let timeout = max(0.2, preMergeCheckTimeout)
+        let timeout = max(0.2, gate.timeout)
         do {
             let result = try ProcessRunner.run(
-                command.executable,
-                command.arguments,
+                gate.executable,
+                gate.arguments,
                 environment: env,
                 directory: URL(fileURLWithPath: worktree),
                 errorOutput: .merge,
                 timeout: timeout,
                 outputLimit: 64_000
             )
-            if result.succeeded { return .passed(label: command.label) }
+            if result.succeeded { return .passed(label: gate.label) }
             if result.timedOut {
-                return .failed(label: command.label, detail: "timed out after \(Int(timeout.rounded()))s")
+                return .failed(label: gate.label, detail: "timed out after \(Int(timeout.rounded()))s")
             }
             let detail = summarizeCheckDiagnostic(result.text, status: result.status)
-            return .failed(label: command.label, detail: detail)
+            return .failed(label: gate.label, detail: detail)
         } catch {
-            return .failed(label: command.label, detail: "couldn't start (\(error.localizedDescription))")
+            return .failed(label: gate.label, detail: "couldn't start (\(error.localizedDescription))")
         }
     }
 
@@ -1465,6 +1482,8 @@ enum ChildTabMerge {
                case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: base) {
                 Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
                 record.state = .finished
+                record.lastGateLabel = label
+                record.lastGateDiagnostic = detail
                 record.note = "Waiting: pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again."
                 record.heldSignature = checkSig
                 return record
@@ -1570,6 +1589,8 @@ enum ChildTabMerge {
         if let worktree = record.worktree,
            case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: base) {
             Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
+            record.lastGateLabel = label
+            record.lastGateDiagnostic = detail
             return hold("pre-merge check (\(label)) failed: \(detail). Fix in the child tab and commit, or choose Try Again.",
                         signature: checkSig ?? signature)
         }

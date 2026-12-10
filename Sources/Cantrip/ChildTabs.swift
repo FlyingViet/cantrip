@@ -82,6 +82,11 @@ struct ChildTab: Codable, Equatable, Identifiable {
     /// (`ChildTabGit.checkoutSignature`): it's tried again once that changes (a commit, a file
     /// edited or added) or the parent is idle.
     var heldSignature: String?
+    /// Last pre-merge verification gate label and failure diagnostic, when held on a gate failure.
+    var lastGateLabel: String?
+    var lastGateDiagnostic: String?
+    /// Bounded automatic fix turns spawned by `.cantrip/gate.json` (`autoFixOnFailure: true`).
+    var autoFixTurnsUsed: Int?
     /// Merged while its parent was working (its running turn was told, or its next message is).
     var mergedWhileParentWorked: Bool?
     let createdAt: Date

@@ -19,6 +19,10 @@ extension RemoteControlServer {
                 handleWatchLocation(request, on: connection)
                 return
             }
+            if request.path == "/api/v1/watch/decisions" || request.path.hasPrefix("/api/v1/watch/decisions/") {
+                handleWatchDecisions(request, json: json, on: connection)
+                return
+            }
             handleVoice(request, on: connection, voiceOnly: true)
             return
         }
@@ -66,6 +70,21 @@ extension RemoteControlServer {
                 }
             }
             handleWatchLocation(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/watch/decisions" || request.path.hasPrefix("/api/v1/watch/decisions/") {
+            if !authorized(request.headers["authorization"]) {
+                guard WatchDeviceRegistry.isSigned(request.headers) else {
+                    sendError(401, "invalid pairing token", on: connection)
+                    return
+                }
+                if case .failure(let failure) = watchDevices.verify(method: request.method, target: request.rawTarget ?? request.target,
+                                                                     headers: request.headers, body: request.body) {
+                    sendError(401, failure.localizedDescription, on: connection)
+                    return
+                }
+            }
+            handleWatchDecisions(request, json: json, on: connection)
             return
         }
         if request.path == "/api/v1/watch/devices" || request.path.hasPrefix("/api/v1/watch/devices/") {

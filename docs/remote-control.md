@@ -964,7 +964,7 @@ current Cantrip Agent, Cantrip Gateway Mac and Mac Remote builds. Older
 clients keep receiving uncompressed responses.
 
 `GET /api/v1/home/tasks`, `GET /api/v1/home/artifacts`, `GET /api/v1/home/upcoming`,
-`GET /api/v1/home/goals` and `GET /api/v1/home/leases`
+`GET /api/v1/home/goals`, `GET /api/v1/home/decisions` and `GET /api/v1/home/leases`
 (see [Upcoming](cantrip-home.md#upcoming) and [Goals, Circuit Breakers, and Resource Leases](cantrip-home.md#goals-circuit-breakers-and-resource-leases)) accept `?revision=<revision>` from their last response. While nothing has changed
 they reply `{"unchanged":true,"revision":"…"}` instead of the full list (about
 640 KB for a large tracker workspace), as tab reads already do. A storage

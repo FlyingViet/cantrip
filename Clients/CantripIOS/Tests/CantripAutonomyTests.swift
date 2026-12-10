@@ -246,9 +246,160 @@ final class CantripAutonomyTests: XCTestCase {
         }
         await model.refreshHomeGoals()
         await model.refreshHomeLeases()
+        await model.refreshHomeDecisions()
         XCTAssertFalse(model.homeGoalsSupported)
         XCTAssertFalse(model.homeLeasesSupported)
+        XCTAssertFalse(model.homeDecisionsSupported)
         XCTAssertNil(model.homeGoalsError)
         XCTAssertNil(model.homeLeasesError)
+        XCTAssertNil(model.homeDecisionsError)
+    }
+
+    func testPhase2DecisionQueueAndTelemetryFlow() async throws {
+        let (model, client) = try await makeModel()
+        defer { client.invalidateAndCancel() }
+
+        let decisionID = "CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC"
+        var decisionPending = true
+        var decisionRev = "d1"
+        var sawDecisionRevision = false
+        var sawTelemetryCapture = false
+
+        func decisionsPayload(pending: Bool, revision: String) -> Data {
+            let items: [[String: Any]] = pending ? [[
+                "id": decisionID,
+                "goalID": goalID,
+                "goalTitle": "Build & verify pipeline",
+                "milestoneID": "m2",
+                "title": "Choose test verbosity",
+                "contextSummary": "Verbose logs make triage faster.",
+                "options": [
+                    ["id": "verbose", "label": "Verbose", "detail": "Include stdout", "recommended": true],
+                    ["id": "quiet", "label": "Quiet", "recommended": false],
+                ],
+                "recommendedOptionID": "verbose",
+                "riskLevel": "low",
+                "timeoutMinutes": 15,
+                "allowTimeoutDefault": true,
+                "expiresAt": 1_900_000_000,
+                "status": "pending",
+                "createdAt": 1_700_000_000,
+            ]] : []
+            return try! JSONSerialization.data(withJSONObject: [
+                "revision": revision,
+                "decisions": items,
+            ])
+        }
+
+        func telemetryGoalsPayload(captured: Bool) -> Data {
+            let samples: [[String: Any]] = [[
+                "collectorID": "fps",
+                "label": "Frame Rate",
+                "unit": "fps",
+                "direction": "higherIsBetter",
+                "value": captured ? 52.0 : 60.0,
+                "baselineValue": 60.0,
+                "deltaPercent": captured ? -13.3 : 0.0,
+                "regressed": captured,
+            ]]
+            let goalObj: [String: Any] = [
+                "id": goalID,
+                "schemaVersion": 2,
+                "title": "Build & verify pipeline",
+                "summary": "Multi-stage milestone DAG",
+                "status": captured ? "blocked" : "active",
+                "iterations": 2,
+                "consecutiveSameErrorCount": 0,
+                "passedCount": 1,
+                "totalMilestones": 2,
+                "tripReason": captured ? "telemetryRegression" : NSNull(),
+                "tripDetail": captured ? "Telemetry regression: Frame Rate: 52.0 fps (-13.3%)" : NSNull(),
+                "createdAt": 1_700_000_000,
+                "updatedAt": 1_700_000_120,
+                "budget": ["maxIterations": 12, "maxWallMinutes": 120, "maxConsecutiveSameError": 3],
+                "milestones": [[
+                    "id": "m2",
+                    "title": "Verify",
+                    "summary": "Run checks",
+                    "dependsOn": [],
+                    "status": decisionPending ? "waitingDecision" : "running",
+                    "requiredLeases": [],
+                    "activeLeaseIDs": [],
+                    "iterations": 0,
+                    "consecutiveSameErrorCount": 0,
+                ]],
+                "telemetryCollectors": [[
+                    "id": "fps",
+                    "label": "Frame Rate",
+                    "unit": "fps",
+                    "direction": "higherIsBetter",
+                    "tolerancePercent": 5.0,
+                    "onRegression": "tripMilestone",
+                    "fieldPath": "perf.fps",
+                ]],
+                "telemetrySnapshots": [[
+                    "id": "DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD",
+                    "milestoneID": "m2",
+                    "commitSHA": "abc1234",
+                    "capturedAt": 1_700_000_120,
+                    "samples": samples,
+                    "hasRegression": captured,
+                    "summary": captured ? "Regression: Frame Rate" : "Frame Rate: 60.0 fps",
+                ]],
+            ]
+            return try! JSONSerialization.data(withJSONObject: [
+                "revision": captured ? "g-tel-2" : "g-tel-1",
+                "goals": [goalObj],
+            ])
+        }
+
+        AutonomyTestURLProtocol.handler = { [weak self] request in
+            guard let self, let url = request.url else {
+                return .init(status: 500, body: Data())
+            }
+            let path = url.path
+            let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+            if request.httpMethod == "GET", path == "/api/v1/home/decisions" {
+                if query.first(where: { $0.name == "revision" })?.value == decisionRev {
+                    sawDecisionRevision = true
+                    return .init(status: 200, body: Data(#"{"unchanged":true,"revision":"\#(decisionRev)"}"#.utf8))
+                }
+                return .init(status: 200, body: decisionsPayload(pending: decisionPending, revision: decisionRev))
+            }
+            if request.httpMethod == "POST", path == "/api/v1/home/decisions/\(decisionID)/resolve" {
+                decisionPending = false
+                decisionRev = "d2"
+                return .init(status: 200, body: decisionsPayload(pending: false, revision: decisionRev))
+            }
+            if request.httpMethod == "GET", path == "/api/v1/home/goals" {
+                return .init(status: 200, body: telemetryGoalsPayload(captured: sawTelemetryCapture))
+            }
+            if request.httpMethod == "POST", path == "/api/v1/home/goals/\(self.goalID)/telemetry" {
+                sawTelemetryCapture = true
+                return .init(status: 200, body: telemetryGoalsPayload(captured: true))
+            }
+            if request.httpMethod == "GET", path == "/api/v1/home/leases" {
+                return .init(status: 200, body: self.leasesPayload(includeLease: false, revision: "l0"))
+            }
+            return .init(status: 404, body: Data(#"{"error":"not found"}"#.utf8))
+        }
+
+        await model.refreshHomeDecisions()
+        XCTAssertTrue(model.homeDecisionsSupported)
+        XCTAssertEqual(model.homeDecisions.count, 1)
+        XCTAssertEqual(model.homeDecisions.first?.canAutoDefault, true)
+
+        await model.refreshHomeDecisions()
+        XCTAssertTrue(sawDecisionRevision, "Unchanged Decisions poll must send ?revision= and handle unchanged:true")
+
+        let resolved = await model.resolveDecision(id: decisionID, optionID: "verbose", source: "Familiar")
+        XCTAssertTrue(resolved)
+        XCTAssertTrue(model.homeDecisions.isEmpty)
+        XCTAssertEqual(model.homeGoals.first?.milestones.first?.status, "running")
+
+        let captured = await model.captureGoalTelemetry(id: goalID)
+        XCTAssertTrue(captured)
+        XCTAssertEqual(model.homeGoals.first?.latestTelemetrySnapshot?.hasRegression, true)
+        XCTAssertEqual(model.homeGoals.first?.tripReason, "telemetryRegression")
     }
 }

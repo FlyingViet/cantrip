@@ -5,10 +5,13 @@ import Foundation
 extension GoalEngine {
     static let homeProtocolGuidance = """
     When the user asks to orchestrate a multi-stage autonomous goal with milestone dependencies, \
-    machine-checkable exit criteria (`commandExit`, `jsonMetric`, `handoffComplete`, or \
-    `waiterComplete`), resource leases (`build-slot`, `remote-gpu`, `shared-repo`), or retry \
-    budgets, end the reply with a fenced `cantrip-goal` JSON object matching \
-    \(CantripHomeProtocol.schema(for: .goal)). Never bypass approvals or safety guardrails.
+    machine-checkable exit criteria (`jsonMetric`, `handoffComplete`, or `waiterComplete`), \
+    typed KPI telemetry regression guards (`telemetryCollectors`), non-blocking async human \
+    decisions (`decisions` that pause only dependent milestones while parallel tracks keep \
+    running), resource leases (`build-slot`, `remote-gpu`, `shared-repo`), or retry budgets, end \
+    the reply with a fenced `cantrip-goal` JSON object matching \
+    \(CantripHomeProtocol.schema(for: .goal)). Never bypass approvals or safety guardrails, and \
+    never request timeout auto-defaults for spending, booking, outbound messaging, or destructive choices.
     """
 
     func applyHomeBlockPayload(_ payload: String, allowed: Bool, originSessionID: UUID) throws -> String {
@@ -142,6 +145,38 @@ extension GoalEngine {
                 }
             }
         }
+
+        onDecisionRequested = { [weak manager, weak remote] item, originID in
+            let title = "Decision: \(item.title)"
+            let body = "\(item.goalTitle) · \(item.options.map(\.label).joined(separator: " / "))"
+            Log.write("goals: queued decision \(item.id.uuidString.prefix(8)) for goal \(item.goalID.uuidString.prefix(8))")
+            guard let manager else { return }
+            let origin: ChatSession = (originID == ChatSession.familiarID)
+                ? manager.familiarSession
+                : manager.homeSession
+            let isFamiliar = origin.isFamiliar
+            let topic = isFamiliar ? RemotePushTopic.familiar : RemotePushTopic.cantripAgent
+            remote?.notify(
+                RemoteCompletion(
+                    id: item.id,
+                    sessionID: origin.id,
+                    title: title,
+                    summary: RemoteCompletion.preview(body),
+                    completedAt: Date()
+                ),
+                topics: [topic],
+                seen: false
+            )
+            if !isFamiliar, postsMacNotifications {
+                MacNotices.post(MacNotice(
+                    id: "decision-\(item.id.uuidString)",
+                    title: "Cantrip — \(title)",
+                    body: item.contextSummary.isEmpty ? body : item.contextSummary,
+                    sessionID: origin.id.uuidString,
+                    sound: true
+                ))
+            }
+        }
     }
 }
 
@@ -194,6 +229,28 @@ extension CantripCLI {
             payload["id"] = rest[0]
             payload["milestoneID"] = rest[1]
             payload["errorText"] = rest.dropFirst(2).joined(separator: " ")
+        case "decisions":
+            break
+        case "decide":
+            guard rest.count >= 2, UUID(uuidString: rest[0]) != nil else {
+                throw Failure(message: "Usage: cantrip goal decide <decision-uuid> <option-id> [--json]")
+            }
+            payload["id"] = rest[0]
+            payload["optionID"] = rest[1]
+            payload["source"] = "CLI"
+        case "telemetry":
+            guard let id = rest.first, UUID(uuidString: id) != nil else {
+                throw Failure(message: "Usage: cantrip goal telemetry <goal-uuid> [--milestone ID] [--commit SHA] [--json]")
+            }
+            payload["id"] = id
+            if let idx = rest.firstIndex(of: "--milestone"), idx + 1 < rest.count {
+                payload["milestoneID"] = rest[idx + 1]
+            }
+            if let idx = rest.firstIndex(of: "--commit"), idx + 1 < rest.count {
+                payload["commitSHA"] = rest[idx + 1]
+            }
+        case "gate-check":
+            payload["path"] = rest.first ?? FileManager.default.currentDirectoryPath
         default:
             throw Failure(message: "Unknown goal subcommand '\(action)'. Run `cantrip goal help`.")
         }
@@ -220,6 +277,29 @@ extension CantripCLI {
                 }
             }
             return 0
+        }
+        if action == "decisions", let decisions = reply["decisions"] as? [[String: Any]] {
+            if decisions.isEmpty {
+                print("No pending decisions.")
+            } else {
+                for d in decisions {
+                    let id = (d["id"] as? String ?? "").prefix(8)
+                    let status = d["status"] as? String ?? "?"
+                    let title = d["title"] as? String ?? "Untitled"
+                    let opts = (d["options"] as? [[String: Any]] ?? [])
+                        .compactMap { $0["id"] as? String }
+                        .joined(separator: "|")
+                    print("\(id)  [\(status)]  \(title)  (\(opts))")
+                }
+            }
+            return 0
+        }
+        if action == "gate-check" {
+            let status = reply["status"] as? String ?? "?"
+            let label = reply["label"] as? String ?? "pre-merge gate"
+            let detail = reply["detail"] as? String
+            print("\(label): \(status)" + (detail.map { " — \($0)" } ?? ""))
+            return (reply["ok"] as? Bool == false) ? 1 : 0
         }
         if let goal = reply["goal"] as? [String: Any] {
             let id = goal["id"] as? String ?? ""
@@ -454,6 +534,10 @@ extension CantripCLI {
       cantrip goal cancel <goal-uuid> [--json]
       cantrip goal evaluate <goal-uuid> [--milestone ID] [--json]
       cantrip goal advance <goal-uuid> [--json]
+      cantrip goal decisions [--json]
+      cantrip goal decide <decision-uuid> <option-id> [--json]
+      cantrip goal telemetry <goal-uuid> [--milestone ID] [--commit SHA] [--json]
+      cantrip goal gate-check [REPO_PATH] [--json]
       cantrip goal record-failure <goal-uuid> <milestone-id> <error-text> [--json]
     """
 

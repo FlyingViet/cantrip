@@ -23,6 +23,12 @@ struct FamiliarTodayView: View {
             VStack(alignment: .leading, spacing: 22) {
                 headerSection
                 suggestionsSection
+                CantripDecisionQueueSectionView(
+                    remote: remote,
+                    style: .familiar,
+                    twoColumn: displayTraits.isUnfoldedDuo,
+                    sourceLabel: "Familiar"
+                )
                 CantripGoalsSectionView(remote: remote, style: .familiar, twoColumn: displayTraits.isUnfoldedDuo)
                 CantripLeasesSectionView(remote: remote, style: .familiar, twoColumn: displayTraits.isUnfoldedDuo)
                 pinnedSpacesSection

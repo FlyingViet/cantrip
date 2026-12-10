@@ -82,11 +82,13 @@ extension CantripRemoteModel {
         let views = homeViewsSupported ? Task { await self.refreshHomeViews() } : nil
         let upcoming = homeUpcomingViewers > 0 ? Task { await self.refreshHomeUpcoming() } : nil
         let goalsTask = Task { await self.refreshHomeGoals() }
+        let decisionsTask = Task { await self.refreshHomeDecisions() }
         let leasesTask = Task { await self.refreshHomeLeases() }
         let liveCards = CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards)
             ? Task { await self.refreshHomeLiveCards() } : nil
         defer {
             _ = goalsTask
+            _ = decisionsTask
             _ = leasesTask
         }
         defer {
@@ -266,9 +268,10 @@ extension CantripRemoteModel {
         async let spaces: Void = homeSpacesSupported ? refreshHomeSpaces() : ()
         async let upcoming: Void = refreshHomeUpcoming()
         async let goals: Void = refreshHomeGoals()
+        async let decisions: Void = refreshHomeDecisions()
         async let leases: Void = refreshHomeLeases()
         async let background: Void = refreshHomeBackground()
-        _ = await (spaces, upcoming, goals, leases, background)
+        _ = await (spaces, upcoming, goals, decisions, leases, background)
     }
 
     /// Upcoming, sent with its revision while the shown list is still the one fetched. An older Mac

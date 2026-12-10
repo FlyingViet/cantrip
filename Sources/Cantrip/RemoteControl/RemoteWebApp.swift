@@ -2509,11 +2509,11 @@ extension RemoteControlServer {
       return text.includes("reject")||text.includes("declin")?"rejected":text.includes("offer")?"offer":text==="applied"||text==="application received"?"applied":""}
     function openTasks(){closeTasks();tasksState={token,taskID:null,tasks:[],workspaceCards:{},recordCards:new Map(),revision:null,loaded:false,failed:false,loading:false,openRecords:new Set(),
         views:[],viewsRevision:null,viewsSupported:false,viewsLoading:false,viewID:null,view:null,viewFailed:false,viewFetchedAt:0,
-        upcoming:null,upcomingRevision:null,upcomingLoading:false,upcomingUnsupported:false,upcomingShowAll:false,upcomingBusy:null,upcomingNote:"",upcomingNoteTimer:null,upcomingGeneration:0,goals:null,goalsRevision:null,goalsLoading:false,goalsUnsupported:false,goalsBusy:null,leases:null,leaseDefinitions:[],leaseMemory:null,leasesRevision:null,leasesLoading:false,leasesUnsupported:false,leasesBusy:null,
+        upcoming:null,upcomingRevision:null,upcomingLoading:false,upcomingUnsupported:false,upcomingShowAll:false,upcomingBusy:null,upcomingNote:"",upcomingNoteTimer:null,upcomingGeneration:0,decisions:null,decisionsRevision:null,decisionsLoading:false,decisionsUnsupported:false,decisionsBusy:null,goals:null,goalsRevision:null,goalsLoading:false,goalsUnsupported:false,goalsBusy:null,leases:null,leaseDefinitions:[],leaseMemory:null,leasesRevision:null,leasesLoading:false,leasesUnsupported:false,leasesBusy:null,
         timer:setInterval(()=>{loadTasks();refreshOpenRecordCards()},10000)};
       $("tasksSearch").value="";setText($("tasksError"),"");renderTasks();$("tasksPanel").showModal();loadTasks()}
     function closeTasks(){if(tasksState){clearInterval(tasksState.timer);clearTimeout(tasksState.upcomingNoteTimer)}tasksState=null}
-    async function loadTasks(){const state=tasksState;if(!state||state.loading)return;state.loading=true;loadUpcoming();loadGoals();loadLeases();
+    async function loadTasks(){const state=tasksState;if(!state||state.loading)return;state.loading=true;loadUpcoming();loadDecisions();loadGoals();loadLeases();
       // Live run cards (forecasts the Mac keeps current) come as stored; loadLiveCards has their current versions.
       try{const data=await api("/api/v1/home/tasks?liveCards=separate"+(state.loaded&&state.revision?`&revision=${encodeURIComponent(state.revision)}`:""));if(state!==tasksState)return;state.failed=false;
         if(data.unchanged){setText($("tasksError"),"");if(state.viewsSupported)loadViews();loadLiveCards(state);return}
@@ -2556,11 +2556,11 @@ extension RemoteControlServer {
     function showTask(id){if(!tasksState)return;const previous=tasksState.taskID;tasksState.taskID=id;tasksState.openRecords.clear();$("tasksSearch").value="";setText($("tasksStatus"),"");renderTasks();$("tasksPanel").scrollTop=0;
       if(id)$("tasksTitle").focus();else Array.from($("tasksBody").querySelectorAll("[data-focus-key]")).find(node=>node.dataset.focusKey===`task:${previous}`)?.focus()}
     function taskListView(state){if(!state.loaded)return homeNode("p","muted tasks-empty","Loading tasks…");
-      const views=viewListSection(state),goals=goalsSection(state),leases=leasesSection(state),upcoming=upcomingSection(state),emptyText=state.failed?"Tasks are unavailable right now.":"No tasks yet. Ask Cantrip Home to track or schedule something.";
-      if(!views&&!goals&&!leases&&!upcoming){if(!state.tasks.length)return homeNode("p","muted tasks-empty",emptyText);const list=homeNode("ul","task-list");taskListItems(state,list);return list}
+      const views=viewListSection(state),decisions=decisionsSection(state),goals=goalsSection(state),leases=leasesSection(state),upcoming=upcomingSection(state),emptyText=state.failed?"Tasks are unavailable right now.":"No tasks yet. Ask Cantrip Home to track or schedule something.";
+      if(!views&&!decisions&&!goals&&!leases&&!upcoming){if(!state.tasks.length)return homeNode("p","muted tasks-empty",emptyText);const list=homeNode("ul","task-list");taskListItems(state,list);return list}
       const box=homeNode("div"),collapsed=homeSectionCollapsed("tasks"),body=homeNode(state.tasks.length?"ul":"div",state.tasks.length?"task-list":"");
       if(!collapsed){if(state.tasks.length)taskListItems(state,body);else body.append(homeNode("p","muted tasks-empty",emptyText))}
-      box.append(...[views,goals,leases,upcoming].filter(Boolean),homeSection("tasks","Tasks",state.tasks.length,"task",body));return box}
+      box.append(...[views,decisions,goals,leases,upcoming].filter(Boolean),homeSection("tasks","Tasks",state.tasks.length,"task",body));return box}
     function taskListItems(state,list){
       for(const task of state.tasks){const item=homeNode("li"),card=homeNode("button","task-card");card.type="button";card.dataset.focusKey=`task:${task.id}`;
         const meta=[task.hasSchedule===false?"No schedule":task.enabled?task.schedule.summary:`Paused · ${task.schedule.summary}`];
@@ -2631,7 +2631,7 @@ extension RemoteControlServer {
     __AUTONOMY_WEB_SCRIPT__
     // Views (docs/views.md): Home's saved screens, pinned first, as a grid of thumbnails. Cantrip sends each as a card built from its sources.
     // Each Views/Goals/Leases/Upcoming/Tasks heading collapses its section; this browser remembers it ("1" collapsed).
-    const homeSectionKeys={views:"cantrip.home.views.collapsed",goals:"cantrip.home.goals.collapsed",leases:"cantrip.home.leases.collapsed",upcoming:"cantrip.home.upcoming.collapsed",tasks:"cantrip.home.tasks.collapsed"},viewThumbs=new Map(),viewThumbsLoading=new Set();
+    const homeSectionKeys={views:"cantrip.home.views.collapsed",decisions:"cantrip.home.decisions.collapsed",goals:"cantrip.home.goals.collapsed",leases:"cantrip.home.leases.collapsed",upcoming:"cantrip.home.upcoming.collapsed",tasks:"cantrip.home.tasks.collapsed"},viewThumbs=new Map(),viewThumbsLoading=new Set();
     let viewsGridWidth=0,viewsGridObserver=null,lastViewsWide=false;
     function homeSectionCollapsed(name){try{return localStorage.getItem(homeSectionKeys[name])==="1"}catch{return false}}
     function setHomeSectionCollapsed(name,collapsed){try{localStorage.setItem(homeSectionKeys[name],collapsed?"1":"0")}catch{}}

@@ -314,6 +314,8 @@ extension RemoteControlServer {
         if session.isCantripHome || session.isFamiliar {
             result["supportsGoals"] = true
             result["supportsLeases"] = true
+            result["supportsDecisions"] = true
+            result["supportsTelemetry"] = true
         }
         if session.isCantripHome {
             // Drives the Background button badge without fetching the run list.

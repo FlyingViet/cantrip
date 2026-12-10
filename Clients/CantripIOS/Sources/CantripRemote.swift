@@ -135,7 +135,7 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeUpcomingError: String?
     /// The item a cancel or resume is being sent for.
     @Published var homeUpcomingChangingID: String?
-    /// Phase-1 Goal Engine & Resource Lease state (`/api/v1/home/goals` & `/api/v1/home/leases`).
+    /// Phase-1 & Phase-2 Goal Engine, Decision Queue & Resource Lease state.
     @Published var homeGoals: [CantripGoal] = []
     @Published var homeGoalsSupported = false
     @Published var homeGoalsError: String?
@@ -146,10 +146,16 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeLeasesSupported = false
     @Published var homeLeasesError: String?
     @Published var homeLeaseChangingID: String?
+    @Published var homeDecisions: [CantripGoalDecision] = []
+    @Published var homeDecisionsSupported = false
+    @Published var homeDecisionsError: String?
+    @Published var homeDecisionResolvingID: String?
     var homeGoalsFetched: (revision: String, goals: [CantripGoal])?
     var homeGoalsRefreshInFlight = false
     var homeLeasesFetched: (revision: String, leases: [CantripResourceLease])?
     var homeLeasesRefreshInFlight = false
+    var homeDecisionsFetched: (revision: String, decisions: [CantripGoalDecision])?
+    var homeDecisionsRefreshInFlight = false
     @Published var homeBackground: CantripHomeBackgroundSnapshot?
     /// The hidden run (by session ID) the Background sheet should reveal, e.g. from a push.
     @Published var homeBackgroundFocus: String?

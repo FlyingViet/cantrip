@@ -142,7 +142,7 @@ struct GoalPredicateContext {
     var lookupHandoff: @MainActor (UUID) -> HandoffSnapshot? = { _ in nil }
     var lookupWaiter: @MainActor (UUID) -> WaiterSnapshot? = { _ in nil }
     var runCommand: @Sendable (_ executable: String, _ arguments: [String], _ workdir: String?, _ timeoutSeconds: Int) async -> CommandResult
-        = GoalPredicateEvaluator.defaultRunCommand
+        = { await GoalPredicateEvaluator.defaultRunCommand(executable: $0, arguments: $1, workdir: $2, timeoutSeconds: $3) }
 }
 
 /// Evaluates deterministic milestone exit predicates safely without bypassing Cantrip's command
@@ -196,9 +196,24 @@ enum GoalPredicateEvaluator {
         }
     }
 
+    /// Trusted system/developer executable prefixes; prevents basename spoofing via `/tmp/evil/true`
+    /// or worktree-local scripts masquerading as allowlisted tool names.
+    private static let trustedExecutablePrefixes: [String] = [
+        "/usr/bin/",
+        "/bin/",
+        "/opt/homebrew/bin/",
+        "/opt/homebrew/opt/",
+        "/usr/local/bin/",
+        "/Applications/Xcode",
+        "/Library/Developer/CommandLineTools/",
+    ]
+
     static func validateExecutable(_ rawPath: String, arguments: [String], workdir: String? = nil) throws -> String {
         let canonicalExe = try canonicalPath(rawPath)
         try assertNotInCantripState(canonicalExe, label: "Predicate executable")
+        guard trustedExecutablePrefixes.contains(where: { canonicalExe.hasPrefix($0) }) else {
+            throw CantripHomeError(403, "Executable '\(canonicalExe)' is outside trusted system tool paths.")
+        }
         let base = URL(fileURLWithPath: canonicalExe).lastPathComponent.lowercased()
         guard allowedBasenames.contains(base) else {
             throw CantripHomeError(403, "Predicate executable '\(base)' is not in the permitted verification allowlist.")
@@ -583,6 +598,21 @@ enum GoalPredicateEvaluator {
         )
     }
 
+    /// Minimal scrubbed subprocess environment so verification gates and predicates never inherit
+    /// host secret tokens or private credentials from the Cantrip process environment.
+    static func scrubbedCommandEnvironment() -> [String: String] {
+        let parentEnv = ProcessInfo.processInfo.environment
+        var safeEnv: [String: String] = [
+            "PATH": parentEnv["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
+            "HOME": parentEnv["HOME"] ?? NSHomeDirectory(),
+            "LANG": parentEnv["LANG"] ?? "en_US.UTF-8",
+            "TMPDIR": parentEnv["TMPDIR"] ?? NSTemporaryDirectory(),
+        ]
+        if let devDir = parentEnv["DEVELOPER_DIR"] { safeEnv["DEVELOPER_DIR"] = devDir }
+        if let user = parentEnv["USER"] { safeEnv["USER"] = user }
+        return safeEnv
+    }
+
     static func defaultRunCommand(
         executable: String,
         arguments: [String],
@@ -594,17 +624,7 @@ enum GoalPredicateEvaluator {
                 let process = Process()
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = arguments
-                // Pass a minimal scrubbed environment so subprocesses never inherit secret tokens.
-                let parentEnv = ProcessInfo.processInfo.environment
-                var safeEnv: [String: String] = [
-                    "PATH": parentEnv["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
-                    "HOME": parentEnv["HOME"] ?? NSHomeDirectory(),
-                    "LANG": parentEnv["LANG"] ?? "en_US.UTF-8",
-                    "TMPDIR": parentEnv["TMPDIR"] ?? NSTemporaryDirectory(),
-                ]
-                if let devDir = parentEnv["DEVELOPER_DIR"] { safeEnv["DEVELOPER_DIR"] = devDir }
-                if let user = parentEnv["USER"] { safeEnv["USER"] = user }
-                process.environment = safeEnv
+                process.environment = scrubbedCommandEnvironment()
                 if let workdir, !workdir.isEmpty {
                     process.currentDirectoryURL = URL(fileURLWithPath: workdir)
                 }

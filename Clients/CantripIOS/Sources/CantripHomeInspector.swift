@@ -373,6 +373,7 @@ struct CantripHomeInspectorView: View {
                 if !attentionItems.isEmpty {
                     attentionSection
                 }
+                CantripDecisionQueueSectionView(remote: remote, style: .inspector, sourceLabel: "Home Window")
                 CantripGoalsSectionView(remote: remote, style: .inspector)
                 CantripLeasesSectionView(remote: remote, style: .inspector)
                 pinnedSpacesSection

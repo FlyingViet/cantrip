@@ -395,7 +395,7 @@ struct CantripHomeTasksView: View {
         _upcomingChangingID = State(initialValue: remote.homeUpcomingChangingID)
         _supportsReordering = State(initialValue: remote.homeTasksSupportReordering)
         _isMutating = State(initialValue: remote.isMutating)
-        _hasAutonomyContent = State(initialValue: !remote.homeGoals.isEmpty || !remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || remote.homeGoalsError != nil || remote.homeLeasesError != nil)
+        _hasAutonomyContent = State(initialValue: !remote.homeGoals.isEmpty || remote.homeDecisions.contains(where: \.isPending) || !remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || remote.homeGoalsError != nil || remote.homeDecisionsError != nil || remote.homeLeasesError != nil)
         _homeDataError = State(initialValue: remote.homeDataError)
         _isLoadingHomeData = State(initialValue: remote.isLoadingHomeData)
         _homeAvailable = State(initialValue: remote.selectedSession?.isCantripHome == true)
@@ -438,6 +438,7 @@ struct CantripHomeTasksView: View {
                             .foregroundStyle(.orange)
                     }
                     Section {
+                        CantripDecisionQueueSectionView(remote: remote, style: .inspector, sourceLabel: "Cantrip")
                         CantripGoalsSectionView(remote: remote, style: .inspector, inList: true)
                         CantripLeasesSectionView(remote: remote, style: .inspector, inList: true)
                     }
@@ -797,6 +798,7 @@ private struct CantripHomeTasksViewsUpcomingSyncModifier: ViewModifier {
 
     private func recomputeAutonomy() {
         hasAutonomyContent = (remote.homeGoalsSupported && (!remote.homeGoals.isEmpty || remote.homeGoalsError != nil))
+            || (remote.homeDecisionsSupported && (remote.homeDecisions.contains(where: \.isPending) || remote.homeDecisionsError != nil))
             || (remote.homeLeasesSupported && (!remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || remote.homeLeasesError != nil))
     }
 
@@ -813,6 +815,9 @@ private struct CantripHomeTasksViewsUpcomingSyncModifier: ViewModifier {
             .onReceive(remote.$homeGoals.removeDuplicates()) { _ in recomputeAutonomy() }
             .onReceive(remote.$homeGoalsSupported.removeDuplicates()) { _ in recomputeAutonomy() }
             .onReceive(remote.$homeGoalsError.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeDecisions.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeDecisionsSupported.removeDuplicates()) { _ in recomputeAutonomy() }
+            .onReceive(remote.$homeDecisionsError.removeDuplicates()) { _ in recomputeAutonomy() }
             .onReceive(remote.$homeLeases.removeDuplicates()) { _ in recomputeAutonomy() }
             .onReceive(remote.$homeLeaseMemory.removeDuplicates()) { _ in recomputeAutonomy() }
             .onReceive(remote.$homeLeasesSupported.removeDuplicates()) { _ in recomputeAutonomy() }

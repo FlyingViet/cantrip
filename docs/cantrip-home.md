@@ -613,8 +613,28 @@ resource leases (`~/.cache/Cantrip/resource-leases.json`):
   `build-slot`) resources with TTL and owner PID/tab liveness reclamation. Memory-guarded
   resources (`build-slot`, `--memory-guarded`) evaluate macOS `memory_pressure` and free/compressible
   headroom (`kern.memorystatus_vm_pressure_level` / `kern.memorystatus_level`) before admission.
+- **Pre-Merge Gates (`.cantrip/gate.json`, `cantrip goal gate-check`):** Before
+  `ChildTabMerge` auto-merges a rebased child worktree into `main`, Cantrip resolves a
+  repo-declared gate from `.cantrip/gate.json` (command argv + bounded timeout + opt-in
+  bounded `autoFixOnFailure` / `maxAutoFixTurns` + optional `fallbackToMakeCheck`),
+  falling back to `.cantrip/pre-merge-check`. Gate scripts must stay inside the worktree
+  and pass `AgentPolicyGate`. On failure, the merge is held with exact diagnostics and
+  `heldSignature` deduplication so identical failures never loop infinitely.
+- **Typed Telemetry & Auto-Regression Guard (`cantrip goal telemetry <id>`):** Goals can
+  attach typed KPI collectors (JSON file path, allowlisted command, or read-only MCP tool
+  JSON path + `higherIsBetter`/`lowerIsBetter` direction + tolerance threshold + regression
+  action `tripMilestone`/`warnOnly`/`triggerDiagnostic`). Snapshots persist per commit and
+  milestone in `goals.json` (backwards-compatible with Phase 1 files) and automatically flag
+  or trip regressions against the baseline or previous snapshot.
+- **Non-Blocking Decision Queue (`cantrip goal decisions`, `cantrip goal decide <id> <option>`):**
+  Milestones can emit async 1-tap decision items (choices, recommended option, context summary,
+  risk level, and strictly opt-in low-risk timeout auto-default). Pending decisions pause only
+  their dependent milestone while unblocked parallel tracks keep running, and never auto-default
+  for spending, booking, outbound messaging, deletion, or production actions.
 - **Host API:** `GET|POST /api/v1/home/goals`, `GET|DELETE /api/v1/home/goals/<id>`,
-  `POST /api/v1/home/goals/<id>/(pause|resume|cancel|evaluate|advance)`,
+  `POST /api/v1/home/goals/<id>/(pause|resume|cancel|evaluate|advance|telemetry)`,
+  `GET /api/v1/home/decisions`, `POST /api/v1/home/decisions/<id>/resolve`,
+  Watch P-256 signed `GET /api/v1/watch/decisions` & `POST /api/v1/watch/decisions/<id>/resolve`,
   `GET /api/v1/home/leases`, `POST /api/v1/home/leases/acquire`, and
   `POST /api/v1/home/leases/<id>/(release|renew)`.
 

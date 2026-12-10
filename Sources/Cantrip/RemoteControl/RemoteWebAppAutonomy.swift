@@ -7,16 +7,32 @@ extension RemoteControlServer {
             .replacingOccurrences(of: "__AUTONOMY_WEB_SCRIPT__", with: autonomyWebScript)
     }
 
-    /// CSS rules for the Goals & Resource Leases sections inside `#tasksPanel`.
+    /// CSS rules for the Decisions, Goals (with Telemetry diffs) & Resource Leases sections inside `#tasksPanel`.
     static let autonomyWebStyles = """
-    .goals-section .home-section-count,.leases-section .home-section-count{color:var(--secondary)}
-    .goal-list,.lease-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
-    .goal-card,.lease-row{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+    .decisions-section .home-section-count,.goals-section .home-section-count,.leases-section .home-section-count{color:var(--secondary)}
+    .decision-list,.goal-list,.lease-list{display:grid;gap:8px;margin:0;padding:0;list-style:none}
+    .decision-card,.goal-card,.lease-row{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+    .decision-card{border-color:color-mix(in srgb,var(--orange) 55%,var(--line))}
+    .decision-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:11.5px;color:var(--secondary)}
+    .decision-timeout{font-size:11.5px;padding:4px 8px;border-radius:7px;background:color-mix(in srgb,var(--orange) 14%,transparent);color:var(--text)}
+    .decision-options{display:grid;gap:6px;margin-top:2px}
+    .decision-option{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:44px;padding:8px 12px;border-radius:9px;border:1px solid var(--line);background:var(--surface-2);color:var(--text);text-align:left;cursor:pointer;font-size:13px;font-weight:600}
+    .decision-option.recommended{background:#2563eb;border-color:#2563eb;color:#fff}
+    .decision-option:disabled{opacity:.6;cursor:default}
+    .decision-option-sub{display:block;font-size:11.5px;font-weight:400;margin-top:2px}
+    .decision-rec-tag{font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px;background:rgba(0,0,0,.28);color:#fff;white-space:nowrap;flex-shrink:0}
+    .decision-risk-high{font-size:11.5px;font-weight:650;padding:4px 8px;border-radius:7px;background:color-mix(in srgb,#dc2626 16%,transparent);border:1px solid color-mix(in srgb,#dc2626 42%,transparent);color:var(--text)}
+    @media(prefers-color-scheme:dark){.decision-option.recommended{background:#6b8cff;border-color:#6b8cff;color:#0b1020}.decision-rec-tag{background:rgba(11,16,32,.18);color:#0b1020}}
     .goal-head,.lease-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.goal-title{font-size:14px;font-weight:600;flex:1;min-width:0;overflow-wrap:anywhere}
     .goal-pill{font-size:11px;font-weight:650;padding:2px 8px;border-radius:999px;background:#f2f4f7;color:#344054;text-transform:capitalize}
-    .goal-pill.active,.goal-pill.running{color:#1e40af}.goal-pill.completed,.goal-pill.passed{color:#166534}.goal-pill.paused,.goal-pill.blocked{color:#9a4d00}.goal-pill.failed{color:#b91c1c}
-    @media(prefers-color-scheme:dark){.goal-pill{background:rgba(255,255,255,.10);color:rgba(255,255,255,.86)}.goal-pill.active,.goal-pill.running{color:#93c5fd}.goal-pill.completed,.goal-pill.passed{color:#4ade80}.goal-pill.paused,.goal-pill.blocked{color:#fbbf24}.goal-pill.failed{color:#fca5a5}}
+    .goal-pill.active,.goal-pill.running{color:#1e40af}.goal-pill.completed,.goal-pill.passed{color:#166534}.goal-pill.paused,.goal-pill.blocked,.goal-pill.waitingDecision{color:#9a4d00}.goal-pill.failed{color:#b91c1c}
+    @media(prefers-color-scheme:dark){.goal-pill{background:rgba(255,255,255,.10);color:rgba(255,255,255,.86)}.goal-pill.active,.goal-pill.running{color:#93c5fd}.goal-pill.completed,.goal-pill.passed{color:#4ade80}.goal-pill.paused,.goal-pill.blocked,.goal-pill.waitingDecision{color:#fbbf24}.goal-pill.failed{color:#fca5a5}}
     .goal-progress{height:5px;border-radius:999px;background:var(--surface-2);overflow:hidden}.goal-progress>span{display:block;height:100%;background:var(--accent)}
+    .goal-telemetry{display:grid;gap:4px;padding:7px 9px;border-radius:8px;background:var(--surface-2);font-size:12px}
+    .goal-telemetry.regressed{background:color-mix(in srgb,#dc2626 14%,transparent);border:1px solid color-mix(in srgb,#dc2626 38%,transparent)}
+    .goal-telemetry-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-variant-numeric:tabular-nums}
+    .goal-telemetry-delta{font-size:11px;font-weight:650;padding:1px 6px;border-radius:999px;background:rgba(127,127,127,.16);color:var(--text)}
+    .goal-telemetry-delta.regressed{background:color-mix(in srgb,#dc2626 24%,transparent)}
     .goal-trip{padding:6px 8px;border-radius:8px;background:color-mix(in srgb,var(--orange) 14%,transparent);font-size:12px;line-height:1.35;color:var(--text)}
     .goal-milestones{display:grid;gap:4px;margin:2px 0 0;padding:0;list-style:none;font-size:12px;color:var(--secondary)}
     .goal-actions,.lease-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:2px}
@@ -24,8 +40,44 @@ extension RemoteControlServer {
     .control.danger{background:#b91c1c;border-color:#b91c1c;color:#fff}@media(prefers-color-scheme:dark){.control.danger{background:#dc2626;border-color:#dc2626;color:#fff}}
     """
 
-    /// JS handlers for Goals (`/api/v1/home/goals`) and Resource Leases (`/api/v1/home/leases`).
+    /// JS handlers for Decisions (`/api/v1/home/decisions`), Goals & Telemetry (`/api/v1/home/goals`), and Resource Leases (`/api/v1/home/leases`).
     static let autonomyWebScript = #"""
+    async function loadDecisions(){const state=tasksState;if(!state||state.decisionsLoading||state.decisionsUnsupported)return;state.decisionsLoading=true;
+      try{const data=await api("/api/v1/home/decisions"+(state.decisionsRevision?`?revision=${encodeURIComponent(state.decisionsRevision)}`:""));if(state!==tasksState||data.unchanged)return;
+        if(Array.isArray(data.decisions)){state.decisions=data.decisions;state.decisionsRevision=data.revision||null;if(!state.taskID&&!state.viewID)renderTasks()}}
+      catch(error){if(state===tasksState){if(error.status===404||error.status===405)state.decisionsUnsupported=true;else setText($("tasksError"),`Couldn't load decisions: ${error.message}`)}}
+      finally{state.decisionsLoading=false}}
+    async function resolveDecisionWeb(decision,option){const state=tasksState;if(!state||state.decisionsBusy)return;state.decisionsBusy=decision.id;setText($("tasksError"),"");renderTasks();
+      try{const data=await api(`/api/v1/home/decisions/${encodeURIComponent(decision.id)}/resolve`,{method:"POST",body:JSON.stringify({optionID:option.id,source:"Web"})});if(state!==tasksState)return;
+        if(Array.isArray(data.decisions)){state.decisions=data.decisions;state.decisionsRevision=data.revision||null}loadGoals();loadLeases()}
+      catch(error){if(state===tasksState)setText($("tasksError"),`Couldn't submit decision: ${error.message}`)}
+      finally{if(state===tasksState){state.decisionsBusy=null;if(!state.taskID&&!state.viewID)renderTasks()}}}
+    function confirmDecisionHighRisk(decision,option,control){const dialog=$("viewConfirm"),message=$("viewConfirmMessage"),keep=$("viewConfirmCancel"),go=$("viewConfirmGo");
+      setText($("viewConfirmTitle"),`Confirm high-risk choice “${option.label||option.id}”?`);setText(message,`Applies to ${decision.goalTitle||"Goal"} (${decision.title||"Decision"}).`);message.hidden=false;go.textContent="Confirm Choice";go.classList.add("danger");keep.textContent="Cancel";dialog.returnValue="";
+      dialog.onclose=()=>{dialog.onclose=null;go.classList.remove("danger");keep.textContent="Cancel";if(control.isConnected)control.focus();if(dialog.returnValue==="go")resolveDecisionWeb(decision,option)};dialog.showModal();keep.focus()}
+    function decisionsSection(state){const items=(Array.isArray(state.decisions)?state.decisions:[]).filter(d=>d.status==="pending");if(!items.length)return null;const body=homeNode("div");
+      if(!homeSectionCollapsed("decisions")){const list=homeNode("ul","decision-list");
+        for(const d of items){const li=homeNode("li","decision-card"),meta=homeNode("div","decision-meta");
+          meta.append(homeNode("span","",d.goalTitle||"Goal"));
+          if(d.milestoneID)meta.append(homeNode("span","",`· Pauses ${d.milestoneID} only`));
+          li.append(meta,homeNode("strong","goal-title",d.title||"Decision needed"));
+          if(d.contextSummary)li.append(homeNode("div","upcoming-detail",d.contextSummary));
+          if(d.riskLevel==="low"&&d.allowTimeoutDefault&&d.expiresAt){const mins=Math.max(0,Math.round(((d.expiresAt||0)-Date.now()/1000)/60));
+            const rec=(d.options||[]).find(o=>o.id===d.recommendedOptionID)||d.options?.[0];
+            li.append(homeNode("div","decision-timeout",`⏱ Low-risk auto-default: “${rec?.label||"default"}” in ${mins}m`))}
+          else if(d.riskLevel==="high"){li.append(homeNode("div","decision-risk-high","⚠ High risk · confirm before applying"))}
+          else if(d.riskLevel==="low"){li.append(homeNode("div","decision-meta","Low risk · reversible"))}
+          else{li.append(homeNode("div","decision-meta","Requires explicit tap · no auto-default"))}
+          const opts=homeNode("div","decision-options");
+          for(const opt of (d.options||[])){const isRec=opt.recommended===true||opt.id===d.recommendedOptionID;
+            const btn=homeNode("button",`decision-option${isRec?" recommended":""}`);btn.type="button";btn.disabled=state.decisionsBusy===d.id;
+            const textWrap=homeNode("span");textWrap.append(homeNode("span","",opt.label||opt.id));
+            if(opt.detail)textWrap.append(homeNode("span","decision-option-sub",opt.detail));
+            btn.append(textWrap);
+            if(isRec)btn.append(homeNode("span","decision-rec-tag","Recommended"));
+            btn.onclick=()=>d.riskLevel==="high"?confirmDecisionHighRisk(d,opt,btn):resolveDecisionWeb(d,opt);opts.append(btn)}
+          li.append(opts);list.append(li)}body.append(list)}
+      return homeSection("decisions","Decisions Waiting",items.length,"decision",body,true)}
     async function loadGoals(){const state=tasksState;if(!state||state.goalsLoading||state.goalsUnsupported)return;state.goalsLoading=true;
       try{const data=await api("/api/v1/home/goals"+(state.goalsRevision?`?revision=${encodeURIComponent(state.goalsRevision)}`:""));if(state!==tasksState||data.unchanged)return;
         if(Array.isArray(data.goals)){state.goals=data.goals;state.goalsRevision=data.revision||null;if(!state.taskID&&!state.viewID)renderTasks()}}
@@ -33,24 +85,42 @@ extension RemoteControlServer {
       finally{state.goalsLoading=false}}
     async function runGoalAction(goal,action){const state=tasksState;if(!state||state.goalsBusy)return;state.goalsBusy=goal.id;setText($("tasksError"),"");renderTasks();
       try{const data=await api(`/api/v1/home/goals/${encodeURIComponent(goal.id)}/${action}`,{method:"POST"});if(state!==tasksState)return;
-        if(Array.isArray(data.goals)){state.goals=data.goals;state.goalsRevision=data.revision||null}loadLeases()}
+        if(Array.isArray(data.goals)){state.goals=data.goals;state.goalsRevision=data.revision||null}loadDecisions();loadLeases()}
       catch(error){if(state===tasksState)setText($("tasksError"),`Couldn't ${action} goal: ${error.message}`)}
+      finally{if(state===tasksState){state.goalsBusy=null;if(!state.taskID&&!state.viewID)renderTasks()}}}
+    async function captureTelemetryWeb(goal){const state=tasksState;if(!state||state.goalsBusy)return;state.goalsBusy=goal.id;setText($("tasksError"),"");renderTasks();
+      try{const data=await api(`/api/v1/home/goals/${encodeURIComponent(goal.id)}/telemetry`,{method:"POST"});if(state!==tasksState)return;
+        if(Array.isArray(data.goals)){state.goals=data.goals;state.goalsRevision=data.revision||null}loadDecisions()}
+      catch(error){if(state===tasksState)setText($("tasksError"),`Couldn't capture telemetry: ${error.message}`)}
       finally{if(state===tasksState){state.goalsBusy=null;if(!state.taskID&&!state.viewID)renderTasks()}}}
     function confirmGoalCancel(goal,control){const dialog=$("viewConfirm"),message=$("viewConfirmMessage"),keep=$("viewConfirmCancel"),go=$("viewConfirmGo");
       setText($("viewConfirmTitle"),`Cancel goal “${goal.title||"Untitled"}”?`);setText(message,"Cancelling releases its active leases and stops remaining milestones.");message.hidden=false;go.textContent="Cancel Goal";go.classList.add("danger");keep.textContent="Keep";dialog.returnValue="";
       dialog.onclose=()=>{dialog.onclose=null;go.classList.remove("danger");keep.textContent="Cancel";if(control.isConnected)control.focus();if(dialog.returnValue==="go")runGoalAction(goal,"cancel")};dialog.showModal();keep.focus()}
+    function formatMetricNum(v){if(typeof v!=="number"||!Number.isFinite(v))return "err";return Math.round(v)===v&&Math.abs(v)<1e6?String(Math.round(v)):v.toFixed(1)}
     function goalsSection(state){const items=state.goals;if(!Array.isArray(items)||!items.length)return null;const body=homeNode("div");
       if(!homeSectionCollapsed("goals")){const list=homeNode("ul","goal-list");
         for(const goal of items){const li=homeNode("li","goal-card"),head=homeNode("div","goal-head");
           head.append(homeNode("strong","goal-title",goal.title||"Untitled"),homeNode("span",`goal-pill ${goal.status||""}`,goal.status||"active"),homeNode("span","muted",`${goal.passedCount||0}/${goal.totalMilestones||0}`));li.append(head);
           if(goal.summary)li.append(homeNode("div","upcoming-detail",goal.summary));
           const bar=homeNode("div","goal-progress"),fill=homeNode("span");const pct=goal.totalMilestones>0?Math.round(((goal.passedCount||0)/goal.totalMilestones)*100):0;fill.style.width=`${pct}%`;bar.append(fill);li.append(bar);
+          const snaps=Array.isArray(goal.telemetrySnapshots)?goal.telemetrySnapshots:[];const latest=snaps.length?snaps[snaps.length-1]:null;
+          if(latest&&Array.isArray(latest.samples)&&latest.samples.length){const box=homeNode("div",`goal-telemetry${latest.hasRegression?" regressed":""}`);
+            box.append(homeNode("strong","",latest.hasRegression?"⚠ Telemetry regression detected":"✓ Telemetry KPIs"));
+            for(const s of latest.samples){const row=homeNode("div","goal-telemetry-row");
+              const unit=s.unit?` ${s.unit}`:"";const valText=typeof s.value==="number"?`${formatMetricNum(s.value)}${unit}`:"err";
+              const glyph=s.regressed?"⚠":(typeof s.deltaPercent==="number"?(Math.abs(s.deltaPercent)<0.05?"=":(s.deltaPercent>0?"▲":"▼")):"✓");
+              row.append(homeNode("span","",`${glyph} ${s.label||s.collectorID}`));
+              const right=homeNode("span");right.append(homeNode("span","",valText+" "));
+              if(typeof s.deltaPercent==="number"){const sign=s.deltaPercent>0?"+":"";const suffix=s.regressed?" Regressed":"";right.append(homeNode("span",`goal-telemetry-delta${s.regressed?" regressed":""}`,`${sign}${s.deltaPercent.toFixed(1)}%${suffix}`))}
+              else if(s.regressed){right.append(homeNode("span","goal-telemetry-delta regressed","Regressed"))}
+              row.append(right);box.append(row)}li.append(box)}
           if(goal.tripDetail&&(goal.status==="blocked"||goal.status==="paused"))li.append(homeNode("div","goal-trip",goal.tripDetail));
           if(Array.isArray(goal.milestones)&&goal.milestones.length){const mlist=homeNode("ul","goal-milestones");
-            for(const m of goal.milestones){const leaseTag=Array.isArray(m.requiredLeases)&&m.requiredLeases.length?` · leases: ${m.requiredLeases.join(", ")}`:"";const waitTag=m.waitingReason?` · ${m.waitingReason}`:"";mlist.append(homeNode("li","",`[${m.status||"pending"}] ${m.title||m.id}${leaseTag}${waitTag}`))}li.append(mlist)}
+            for(const m of goal.milestones){const stLabel=m.status==="waitingDecision"?"waiting decision":(m.status||"pending");const leaseTag=Array.isArray(m.requiredLeases)&&m.requiredLeases.length?` · leases: ${m.requiredLeases.join(", ")}`:"";const waitTag=m.waitingReason?` · ${m.waitingReason}`:"";mlist.append(homeNode("li","",`[${stLabel}] ${m.title||m.id}${leaseTag}${waitTag}`))}li.append(mlist)}
           if(goal.status==="active"||goal.status==="paused"||goal.status==="blocked"){const actions=homeNode("div","goal-actions");
             if(goal.status==="active"){const b=homeNode("button","control","Pause");b.type="button";b.disabled=state.goalsBusy===goal.id;b.onclick=()=>runGoalAction(goal,"pause");actions.append(b)}
             if(goal.status==="paused"||goal.status==="blocked"){const b=homeNode("button","control","Resume");b.type="button";b.disabled=state.goalsBusy===goal.id;b.onclick=()=>runGoalAction(goal,"resume");actions.append(b)}
+            if(Array.isArray(goal.telemetryCollectors)&&goal.telemetryCollectors.length){const k=homeNode("button","control","Check KPIs");k.type="button";k.disabled=state.goalsBusy===goal.id;k.onclick=()=>captureTelemetryWeb(goal);actions.append(k)}
             const c=homeNode("button","control","Cancel");c.type="button";c.disabled=state.goalsBusy===goal.id;c.onclick=()=>confirmGoalCancel(goal,c);actions.append(c);li.append(actions)}
           list.append(li)}body.append(list)}
       return homeSection("goals","Goals",items.length,"goal",body,true)}

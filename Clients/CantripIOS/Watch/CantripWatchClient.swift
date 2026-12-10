@@ -194,6 +194,29 @@ actor CantripWatchClient {
         return try JSONDecoder().decode(WatchInputResponse.self, from: data)
     }
 
+    /// Fetches pending non-blocking Goal decisions (`GET /api/v1/watch/decisions`).
+    /// Returns an empty list on 404 (older Mac host).
+    func fetchPendingDecisions() async throws -> WatchDecisionsResponse {
+        do {
+            let data = try await perform(method: "GET", target: "/api/v1/watch/decisions", body: Data(),
+                                         contentType: nil, timeout: 8, idempotent: true)
+            return try JSONDecoder().decode(WatchDecisionsResponse.self, from: data)
+        } catch CantripWatchError.server(404, _) {
+            return WatchDecisionsResponse(decisions: [])
+        }
+    }
+
+    /// Submits a P-256 signed 1-tap decision resolution (`POST /api/v1/watch/decisions/<id>/resolve`).
+    func resolveDecision(id: String, optionID: String) async throws -> WatchDecisionResolveResponse {
+        guard let target = CantripWatchURL.decisionResolveTarget(id: id) else {
+            throw CantripWatchError.failed("Invalid decision ID.")
+        }
+        let body = try JSONSerialization.data(withJSONObject: ["optionID": optionID, "source": "Watch"])
+        let data = try await perform(method: "POST", target: target, body: body,
+                                     contentType: "application/json", timeout: 15, idempotent: false)
+        return try JSONDecoder().decode(WatchDecisionResolveResponse.self, from: data)
+    }
+
     /// Invokes a P-256 signed interactive action (toggle, checklist item, stepper, choice, button, dismiss)
     /// on an active Watch Surface.
     func invokeSurfaceAction(

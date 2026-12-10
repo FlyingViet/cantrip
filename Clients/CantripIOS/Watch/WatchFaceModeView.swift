@@ -763,6 +763,9 @@ struct WatchActiveFaceView: View {
         if let delegation = model.duplexDelegation, !delegation.isEmpty {
             return delegation
         }
+        if let topDecision = model.pendingDecisions.first {
+            return topDecision.title
+        }
         if model.hasPendingApproval, let top = model.surfaces.first(where: \.isPendingApprovalOrQuestion) {
             return top.title
         }
@@ -778,6 +781,7 @@ struct WatchActiveFaceView: View {
     var body: some View {
         ZStack {
             WatchCosmicBackdropView(tint: ambientTint, showStars: false)
+                .ignoresSafeArea(.container, edges: .bottom)
 
             VStack(spacing: 4) {
                 activeTopHeader
@@ -806,6 +810,21 @@ struct WatchActiveFaceView: View {
                             if model.needsSetupAgain {
                                 Button("Set Up Again") { model.setUp() }
                                     .disabled(model.isSettingUp)
+                            }
+
+                            if !model.pendingDecisions.isEmpty {
+                                VStack(spacing: 8) {
+                                    ForEach(model.pendingDecisions) { decision in
+                                        WatchDecisionCardView(
+                                            decision: decision,
+                                            isBusy: model.busyDecisionIDs.contains(decision.id),
+                                            onSelect: { optionID in
+                                                model.resolveDecision(id: decision.id, optionID: optionID)
+                                            }
+                                        )
+                                        .id("decision-\(decision.id)")
+                                    }
+                                }
                             }
 
                             if !model.surfaces.isEmpty {
@@ -875,9 +894,9 @@ struct WatchActiveFaceView: View {
                                 .foregroundStyle(.white.opacity(0.54))
                                 .multilineTextAlignment(.center)
                                 .padding(.top, 2)
-                                .padding(.bottom, 12)
+                                .padding(.bottom, 22)
                         }
-                        .padding(.horizontal, 6)
+                        .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity)
                     }
                     .onChange(of: model.surfaces.first?.id) { _, topID in
@@ -895,7 +914,6 @@ struct WatchActiveFaceView: View {
                 }
             }
         }
-        .ignoresSafeArea(.container, edges: .bottom)
     }
 
     private var activeTopHeader: some View {

@@ -653,7 +653,11 @@ final class RemoteControlServer {
     /// location-update endpoints are reachable there (all requiring P-256 `cantrip-device-v1`
     /// signatures); general host admin routes and config mutation endpoints always return 404.
     static func isAllowedVoiceOnlyPath(_ path: String) -> Bool {
-        if path == "/api/v1/watch/location" { return true }
+        if path == "/api/v1/watch/location" || path == "/api/v1/watch/decisions" { return true }
+        if path.hasPrefix("/api/v1/watch/decisions/") {
+            let parts = path.split(separator: "/").map(String.init)
+            return parts.count == 6 && UUID(uuidString: parts[4]) != nil && parts[5] == "resolve"
+        }
         guard path.hasPrefix("/api/v1/voice/") else { return false }
         let parts = path.split(separator: "/").dropFirst(3).map(String.init)
         switch (parts.count, parts.first) {

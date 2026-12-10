@@ -20,6 +20,7 @@ enum MilestoneStatus: String, Codable, Equatable, Sendable {
     case pending
     case ready
     case running
+    case waitingDecision
     case passed
     case blocked
     case failed
@@ -30,6 +31,7 @@ enum CircuitBreakerTripReason: String, Codable, Equatable, Sendable {
     case iterationBudgetExceeded
     case wallTimeBudgetExceeded
     case consecutiveSameErrorLimit
+    case telemetryRegression
     case dependencyFailed
     case manualPause
 }
@@ -181,10 +183,13 @@ struct GoalRecord: Codable, Equatable, Identifiable, Sendable {
     var originSessionID: UUID?
     var attempts: [GoalAttemptRecord]
 
-    // Phase-2 forward-compatibility slots
+    // Phase-2 forward-compatibility & live Phase-2 attachments
     var preMergePolicyRef: String?
     var telemetryBaselineRef: String?
     var pendingDecisionIDs: [UUID]?
+    var telemetryCollectors: [GoalTelemetryCollector]?
+    var telemetrySnapshots: [GoalTelemetrySnapshot]?
+    var decisions: [GoalDecisionItem]?
     var metadata: [String: String]?
 
     var passedCount: Int { milestones.filter { $0.status == .passed }.count }
@@ -215,6 +220,15 @@ struct GoalRecord: Codable, Equatable, Identifiable, Sendable {
         if let preMergePolicyRef { obj["preMergePolicyRef"] = preMergePolicyRef }
         if let telemetryBaselineRef { obj["telemetryBaselineRef"] = telemetryBaselineRef }
         if let pendingDecisionIDs { obj["pendingDecisionIDs"] = pendingDecisionIDs.map(\.uuidString) }
+        if let telemetryCollectors, !telemetryCollectors.isEmpty {
+            obj["telemetryCollectors"] = telemetryCollectors.map(\.json)
+        }
+        if let telemetrySnapshots, !telemetrySnapshots.isEmpty {
+            obj["telemetrySnapshots"] = telemetrySnapshots.suffix(10).map(\.json)
+        }
+        if let decisions, !decisions.isEmpty {
+            obj["decisions"] = decisions.map(\.json)
+        }
         if let metadata { obj["metadata"] = metadata }
         return obj
     }
@@ -251,6 +265,8 @@ struct GoalProposal: Decodable {
     var budget: GoalBudget?
     var preMergePolicyRef: String?
     var telemetryBaselineRef: String?
+    var telemetryCollectors: [GoalTelemetryCollector]?
+    var decisions: [GoalDecisionProposal]?
     var metadata: [String: String]?
 }
 
@@ -280,26 +296,31 @@ final class GoalEngine {
     /// (preserving all `AgentPolicyGate` and approval guardrails). Returns the created delegation ID.
     typealias MilestoneDispatcher = @MainActor (GoalRecord, GoalMilestone) -> UUID?
     typealias EscalationHandler = @MainActor (EscalationEvent) -> Void
+    typealias DecisionRequestedHandler = @MainActor (GoalDecisionItem, UUID?) -> Void
 
-    private let fileURL: URL?
+    let fileURL: URL?
     let leases: ResourceLeaseManager
-    private let now: () -> Date
+    let now: () -> Date
     var predicateContextProvider: () -> GoalPredicateContext
+    var telemetryContextProvider: () -> GoalTelemetryContext
     var dispatcher: MilestoneDispatcher?
     var onEscalate: EscalationHandler?
+    var onDecisionRequested: DecisionRequestedHandler?
 
-    private(set) var goals: [GoalRecord] = []
+    var goals: [GoalRecord] = []
 
     init(
         fileURL: URL? = nil,
         leases: ResourceLeaseManager? = nil,
         now: @escaping () -> Date = Date.init,
-        predicateContextProvider: (() -> GoalPredicateContext)? = nil
+        predicateContextProvider: (() -> GoalPredicateContext)? = nil,
+        telemetryContextProvider: (() -> GoalTelemetryContext)? = nil
     ) {
         self.fileURL = fileURL
         self.leases = leases ?? ResourceLeaseManager(fileURL: nil)
         self.now = now
         self.predicateContextProvider = predicateContextProvider ?? { GoalPredicateContext(now: now) }
+        self.telemetryContextProvider = telemetryContextProvider ?? { GoalTelemetryContext(now: now) }
         load()
     }
 
@@ -386,6 +407,8 @@ final class GoalEngine {
         allowCommandPredicates: Bool = true,
         preMergePolicyRef: String? = nil,
         telemetryBaselineRef: String? = nil,
+        telemetryCollectors: [GoalTelemetryCollector]? = nil,
+        decisions initialDecisions: [GoalDecisionProposal]? = nil,
         metadata: [String: String]? = nil
     ) throws -> GoalRecord {
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -431,15 +454,52 @@ final class GoalEngine {
             )
         }
         try Self.validateDAG(milestones, allowCommandPredicates: allowCommandPredicates)
+        if let telemetryCollectors {
+            guard telemetryCollectors.count <= GoalTelemetryEvaluator.maximumCollectorsPerGoal else {
+                throw CantripHomeError(400, "At most \(GoalTelemetryEvaluator.maximumCollectorsPerGoal) telemetry collectors per goal.")
+            }
+            var seenCollectorIDs = Set<String>()
+            for collector in telemetryCollectors {
+                guard seenCollectorIDs.insert(collector.id).inserted else {
+                    throw CantripHomeError(400, "Duplicate telemetry collector id '\(collector.id)'.")
+                }
+                try GoalTelemetryEvaluator.validate(collector, allowCommandExecution: allowCommandPredicates)
+            }
+        }
 
         let createdAt = now()
+        let recordID = UUID()
+        var preparedMilestones = milestones
+        var validatedDecisions: [GoalDecisionItem] = []
+        var pendingDecisionIDs: [UUID] = []
+        if let initialDecisions, !initialDecisions.isEmpty {
+            for proposal in initialDecisions {
+                guard let mIdx = preparedMilestones.firstIndex(where: { $0.id == proposal.milestoneID }) else {
+                    throw CantripHomeError(404, "Milestone '\(proposal.milestoneID)' not found in goal.")
+                }
+                let item = try GoalDecisionPolicy.validate(
+                    proposal: proposal,
+                    goalID: recordID,
+                    goalTitle: cleanTitle,
+                    now: createdAt
+                )
+                validatedDecisions.append(item)
+                pendingDecisionIDs.append(item.id)
+                if preparedMilestones[mIdx].decisionItemID == nil {
+                    preparedMilestones[mIdx].decisionItemID = item.id
+                }
+                preparedMilestones[mIdx].status = .waitingDecision
+                preparedMilestones[mIdx].waitingReason = "Waiting for decision: \(item.title)"
+            }
+        }
+
         let record = GoalRecord(
-            id: UUID(),
+            id: recordID,
             schemaVersion: GoalRecord.currentSchemaVersion,
             title: cleanTitle,
             summary: cleanSummary,
             status: .active,
-            milestones: milestones,
+            milestones: preparedMilestones,
             budget: budget.validated(),
             iterations: 0,
             consecutiveSameErrorCount: 0,
@@ -454,7 +514,10 @@ final class GoalEngine {
             attempts: [],
             preMergePolicyRef: preMergePolicyRef,
             telemetryBaselineRef: telemetryBaselineRef,
-            pendingDecisionIDs: nil,
+            pendingDecisionIDs: pendingDecisionIDs.isEmpty ? nil : pendingDecisionIDs,
+            telemetryCollectors: telemetryCollectors?.isEmpty == true ? nil : telemetryCollectors,
+            telemetrySnapshots: nil,
+            decisions: validatedDecisions.isEmpty ? nil : validatedDecisions,
             metadata: metadata
         )
         goals.insert(record, at: 0)
@@ -462,6 +525,9 @@ final class GoalEngine {
             goals = Array(goals.prefix(Self.maximumGoals))
         }
         persist()
+        for item in validatedDecisions {
+            onDecisionRequested?(item, originSessionID)
+        }
         return record
     }
 
@@ -497,6 +563,8 @@ final class GoalEngine {
             allowCommandPredicates: allowCommandPredicates,
             preMergePolicyRef: proposal.preMergePolicyRef,
             telemetryBaselineRef: proposal.telemetryBaselineRef,
+            telemetryCollectors: proposal.telemetryCollectors,
+            decisions: proposal.decisions,
             metadata: proposal.metadata
         )
         return (goal, "Created goal **\(goal.title)** · \(goal.milestones.count) milestone\(goal.milestones.count == 1 ? "" : "s")")
@@ -558,10 +626,18 @@ final class GoalEngine {
         goals[idx].finishedAt = ts
         goals[idx].updatedAt = ts
         for mIdx in goals[idx].milestones.indices {
-            if [.pending, .ready, .running, .blocked].contains(goals[idx].milestones[mIdx].status) {
+            if [.pending, .ready, .running, .waitingDecision, .blocked].contains(goals[idx].milestones[mIdx].status) {
                 goals[idx].milestones[mIdx].status = .cancelled
                 goals[idx].milestones[mIdx].finishedAt = ts
             }
+        }
+        if var decisions = goals[idx].decisions {
+            for dIdx in decisions.indices where decisions[dIdx].status == .pending {
+                decisions[dIdx].status = .cancelled
+                decisions[dIdx].resolvedAt = ts
+            }
+            goals[idx].decisions = decisions
+            goals[idx].pendingDecisionIDs = nil
         }
         releaseAllLeases(forGoalIndex: idx)
         persist()
@@ -676,6 +752,12 @@ final class GoalEngine {
             releaseMilestoneLeases(goalIndex: liveGIdx, milestoneIndex: liveMIdx)
             refreshUnblockedMilestones(forGoalIndex: liveGIdx)
             persist()
+            if !(goals[liveGIdx].telemetryCollectors ?? []).isEmpty {
+                let (_, afterTelemetry) = try await captureTelemetry(goalID: goalID, milestoneID: milestoneID)
+                if afterTelemetry.status != .active {
+                    return afterTelemetry
+                }
+            }
             return try await advance(goalID: goalID)
         } else {
             let failing = results.filter { !$0.passed }
@@ -838,9 +920,10 @@ final class GoalEngine {
         }
     }
 
-    /// Periodic sweep: checks wall-clock budgets on active goals and tries advancing milestones
-    /// waiting on freed leases or recovered RAM pressure.
+    /// Periodic sweep: processes low-risk decision timeouts, checks wall-clock budgets on active
+    /// goals, and tries advancing milestones waiting on freed leases or recovered RAM pressure.
     func tick() async {
+        await processDecisionTimeouts()
         let activeIDs = goals.filter { $0.status == .active }.map(\.id)
         for id in activeIDs {
             _ = try? await advance(goalID: id)
@@ -923,6 +1006,47 @@ final class GoalEngine {
                 }
                 let updated = try recordFailedAttempt(goalID: id, milestoneID: milestoneID, errorText: errorText)
                 return ["ok": true, "goal": updated.json]
+            case "decisions":
+                return decisionsSnapshotPayload()
+            case "decide":
+                guard let raw = request["id"] as? String, let decisionID = UUID(uuidString: raw),
+                      let optionID = request["optionID"] as? String else {
+                    return ["error": "Provide decision UUID and optionID."]
+                }
+                let source = (request["source"] as? String) ?? "CLI"
+                let (decision, goal) = try await resolveDecision(decisionID: decisionID, optionID: optionID, selectedBy: source)
+                return ["ok": true, "decision": decision.json, "goal": goal.json]
+            case "telemetry":
+                guard let raw = request["id"] as? String, let id = UUID(uuidString: raw) else {
+                    return ["error": "Provide a goal UUID."]
+                }
+                let (snapshot, goal) = try await captureTelemetry(
+                    goalID: id,
+                    milestoneID: request["milestoneID"] as? String,
+                    commitSHA: request["commitSHA"] as? String
+                )
+                return ["ok": true, "snapshot": snapshot.json, "goal": goal.json]
+            case "gate-check":
+                let rawPath = (request["path"] as? String) ?? FileManager.default.currentDirectoryPath
+                let canonicalRepo = try GoalPredicateEvaluator.canonicalPath(rawPath)
+                try GoalPredicateEvaluator.assertNotInCantripState(canonicalRepo, label: "Pre-merge gate repository")
+                guard let headCommit = ChildTabGit.head(canonicalRepo), !headCommit.isEmpty else {
+                    return ["ok": false, "error": "gate-check requires a valid git repository with a committed HEAD."]
+                }
+                if let gate = try PreMergeGateLoader.resolve(in: canonicalRepo, baseCommit: headCommit) {
+                    let result = await Task.detached(priority: .utility) {
+                        ChildTabMerge.runPreMergeCheck(in: canonicalRepo, baseCommit: headCommit)
+                    }.value
+                    switch result {
+                    case .passed(let label):
+                        return ["ok": true, "status": "passed", "gateID": gate.gateID, "label": label]
+                    case .failed(let label, let detail):
+                        return ["ok": false, "status": "failed", "gateID": gate.gateID, "label": label, "detail": detail]
+                    case .skipped:
+                        return ["ok": true, "status": "skipped", "gateID": gate.gateID, "label": gate.label]
+                    }
+                }
+                return ["ok": true, "status": "none", "detail": "No .cantrip/gate.json, .cantrip/pre-merge-check, or Makefile check: target found."]
             default:
                 return ["error": "Unknown goal action '\(action)'."]
             }
@@ -1122,7 +1246,21 @@ final class GoalEngine {
         }
     }
 
-    private func persist() {
+    func tripGoalForPhase2(
+        goalIndex gIdx: Int,
+        milestoneIndex mIdx: Int?,
+        newStatus: GoalStatus,
+        reason: CircuitBreakerTripReason,
+        detail: String
+    ) {
+        tripGoal(goalIndex: gIdx, milestoneIndex: mIdx, newStatus: newStatus, reason: reason, detail: detail)
+    }
+
+    func releaseMilestoneLeasesForPhase2(goalIndex gIdx: Int, milestoneIndex mIdx: Int) {
+        releaseMilestoneLeases(goalIndex: gIdx, milestoneIndex: mIdx)
+    }
+
+    func persist() {
         guard let fileURL else { return }
         do {
             try PrivateFile.write(goals, to: fileURL)

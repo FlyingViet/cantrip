@@ -296,6 +296,11 @@ enum CantripWatchURL {
               surfaceID.unicodeScalars.allSatisfy(allowed.contains) else { return nil }
         return "/api/v1/voice/surfaces/\(surfaceID)/action"
     }
+
+    static func decisionResolveTarget(id: String) -> String? {
+        guard UUID(uuidString: id) != nil else { return nil }
+        return "/api/v1/watch/decisions/\(id)/resolve"
+    }
 }
 
 /// Decides when a recording should stop, from the microphone's average power (dBFS).
