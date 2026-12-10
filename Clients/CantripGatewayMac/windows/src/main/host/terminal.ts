@@ -8,6 +8,32 @@ const MAX_BUFFER_CHARS = 180_000;
 const SENTINEL_PREFIX = "__CANTRIP_EXIT_";
 const SENTINEL_REGEX = /__CANTRIP_EXIT_(-?\d+)__/g;
 
+// Windows PowerShell 5.1 buffers redirected stdin under `-Command -`, so run a tiny UTF-8
+// line-buffered read-eval loop that receives one Base64-encoded command per line.
+const WINDOWS_SHELL_LOOP = [
+  "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
+  "while (($__line = [Console]::In.ReadLine()) -ne $null) {",
+  "  if (-not $__line) { continue }",
+  "  $__cmd = [System.Text.Encoding]::UTF8.GetString([System.Convert]::FromBase64String($__line))",
+  "  $global:LASTEXITCODE = $null",
+  "  $__errBefore = $error.Count",
+  "  $__ce = 0",
+  "  try {",
+  "    Invoke-Expression $__cmd | ForEach-Object {",
+  "      if ($_ -is [string]) { [Console]::Out.WriteLine($_) }",
+  "      else { ($_ | Out-String).TrimEnd() | ForEach-Object { [Console]::Out.WriteLine($_) } }",
+  "      [Console]::Out.Flush()",
+  "    }",
+  "    $__ce = if ($null -ne $LASTEXITCODE) { [int]$LASTEXITCODE } elseif ($error.Count -gt $__errBefore) { 1 } else { 0 }",
+  "  } catch {",
+  "    [Console]::Error.WriteLine($_.ToString())",
+  "    $__ce = 1",
+  "  }",
+  `  [Console]::Out.WriteLine("${SENTINEL_PREFIX}" + $__ce + "__")`,
+  "  [Console]::Out.Flush()",
+  "}",
+].join("\n");
+
 export interface HostTerminalSnapshot {
   epoch: string;
   start: number;
@@ -51,7 +77,9 @@ export class HostTerminalSession {
     if (this.child && !this.child.killed && this.child.exitCode === null) return;
     const isWin = process.platform === "win32";
     const executable = isWin ? "powershell.exe" : "/bin/sh";
-    const args = isWin ? ["-NoLogo", "-NoProfile", "-NoExit", "-Command", "-"] : [];
+    const args = isWin
+      ? ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(WINDOWS_SHELL_LOOP, "utf16le").toString("base64")]
+      : [];
     const cwd = existsSync(this.workdir) ? this.workdir : homedir();
 
     const proc = spawn(executable, args, {
@@ -140,7 +168,7 @@ export class HostTerminalSession {
 
     const isWin = process.platform === "win32";
     const wrapped = isWin
-      ? `$global:LASTEXITCODE = $null\r\n${trimmed}\r\n$__ce = if ($null -ne $LASTEXITCODE) { $LASTEXITCODE } elseif ($?) { 0 } else { 1 }; Write-Output "${SENTINEL_PREFIX}$($__ce)__"\r\n`
+      ? `${Buffer.from(trimmed, "utf8").toString("base64")}\n`
       : `${trimmed}\nprintf '${SENTINEL_PREFIX}%d__\\n' $?\n`;
 
     return new Promise<number>((resolve) => {
@@ -201,7 +229,10 @@ export class HostTerminalSession {
     this.child = null;
     this.running = false;
     this.flushPendingCompletions(1);
-    if (old) killTree(old, "SIGTERM");
+    if (old) {
+      try { old.stdin.end(); } catch { /* ignore */ }
+      killTree(old, "SIGTERM");
+    }
   }
 
   snapshot(query?: { from?: number; epoch?: string }): HostTerminalSnapshot {

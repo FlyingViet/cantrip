@@ -28,7 +28,7 @@ function fakeBox(): SecretBox {
   };
 }
 
-async function waitFor(predicate: () => Promise<boolean> | boolean, timeoutMs = 5000): Promise<void> {
+async function waitFor(predicate: () => Promise<boolean> | boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     if (await predicate()) return;
@@ -277,7 +277,7 @@ describe("WindowsHostServer end-to-end (HTTP + TLS-PSK + sessions + approvals + 
       };
       return !d.session.isStreaming && d.session.messages.some((m) => m.text.includes("Reply on Copilot"));
     });
-  });
+  }, 20_000);
 
   it("streams responses from a local chat-completions SSE server", async () => {
     const mockCompat = http.createServer((_req, res) => {

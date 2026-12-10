@@ -53,6 +53,7 @@ export class WindowsHostServer {
 
   private httpServer: http.Server | null = null;
   private lanServer: tls.Server | null = null;
+  private readonly lanSockets = new Set<tls.TLSSocket>();
   private actualLoopbackPort = 0;
   private actualLANPort: number | null = null;
   private detectedTailscaleURL = "";
@@ -163,6 +164,8 @@ export class WindowsHostServer {
       },
     });
     tlsServer.on("secureConnection", (socket) => {
+      this.lanSockets.add(socket);
+      socket.once("close", () => this.lanSockets.delete(socket));
       this.httpServer?.emit("connection", socket);
     });
     tlsServer.on("tlsClientError", () => { /* bad PSK or probe */ });
@@ -185,6 +188,10 @@ export class WindowsHostServer {
     const srv = this.lanServer;
     this.lanServer = null;
     this.actualLANPort = null;
+    for (const sock of this.lanSockets) {
+      try { sock.destroy(); } catch { /* ignore */ }
+    }
+    this.lanSockets.clear();
     if (!srv) return;
     await new Promise<void>((resolve) => srv.close(() => resolve()));
   }
@@ -198,7 +205,10 @@ export class WindowsHostServer {
     this.httpServer = null;
     this.actualLoopbackPort = 0;
     if (srv) {
-      await new Promise<void>((resolve) => srv.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        srv.close(() => resolve());
+        srv.closeAllConnections?.();
+      });
     }
   }
 
