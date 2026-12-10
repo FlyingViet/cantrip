@@ -198,10 +198,16 @@ describe("WindowsHostServer end-to-end (HTTP + TLS-PSK + sessions + approvals + 
       body: JSON.stringify({ command: "echo hello-win-terminal" }),
     });
     expect(termRun.status).toBe(200);
-    await waitFor(async () => {
-      const snap = await (await fetch(`${base}/api/v1/sessions/${tabID}/terminal`, { headers: authHeaders })).json() as { text: string; isRunning: boolean };
-      return !snap.isRunning && snap.text.includes("hello-win-terminal");
-    });
+    let lastTermSnap: { text: string; isRunning: boolean } | null = null;
+    try {
+      await waitFor(async () => {
+        const snap = await (await fetch(`${base}/api/v1/sessions/${tabID}/terminal`, { headers: authHeaders })).json() as { text: string; isRunning: boolean };
+        lastTermSnap = snap;
+        return !snap.isRunning && snap.text.includes("hello-win-terminal");
+      });
+    } catch (err) {
+      throw new Error(`Terminal wait timed out: ${JSON.stringify(lastTermSnap)} (${String(err)})`);
+    }
 
     // 6. File chunk upload with SHA-256 verification + path traversal / reserved filename rejection.
     const fileBytes = Buffer.from("cantrip-windows-host-upload-payload", "utf8");
