@@ -288,23 +288,28 @@ describe("Phase 4: Maintenance, Builds, CLI Pipe, Usage Fallback, Private Local 
     expect(existsSync(ep)).toBe(false);
   }, 15_000);
 
-  it("migrates legacy Cantrip Gateway settings.json and host/ once without overwriting existing data", () => {
+  it("migrates legacy Cantrip Gateway settings.json, Local State, and host/ once without overwriting existing data", () => {
     const root = makeTempDir("cantrip-migrate-");
     const legacy = join(root, "Cantrip Gateway");
     const target = join(root, "Cantrip");
     mkdirSync(join(legacy, "host"), { recursive: true });
+    mkdirSync(target, { recursive: true });
+    writeFileSync(join(legacy, "Local State"), '{"os_crypt":{"encrypted_key":"LEGACY"}}', "utf8");
+    writeFileSync(join(target, "Local State"), '{"os_crypt":{"encrypted_key":"OLD_CANTRIP"}}', "utf8");
     writeFileSync(join(legacy, "settings.json"), '{"version":2,"selectedID":"A","servers":[]}', "utf8");
     writeFileSync(join(legacy, "host", "host-config.json"), '{"version":1}', "utf8");
 
     const first = migrateLegacyGatewayUserData(target, legacy);
-    expect(first).toEqual({ migratedSettings: true, migratedHost: true });
+    expect(first).toEqual({ migratedSettings: true, migratedHost: true, migratedLocalState: true });
     expect(readFileSync(join(target, "settings.json"), "utf8")).toContain('"selectedID":"A"');
+    expect(readFileSync(join(target, "Local State"), "utf8")).toContain('"LEGACY"');
+    expect(readFileSync(join(target, "Local State.pre-migration.bak"), "utf8")).toContain('"OLD_CANTRIP"');
     expect(existsSync(join(target, "host", "host-config.json"))).toBe(true);
 
     // Modifying target and running again MUST NOT overwrite target files.
     writeFileSync(join(target, "settings.json"), '{"version":2,"selectedID":"NEW","servers":[]}', "utf8");
     const second = migrateLegacyGatewayUserData(target, legacy);
-    expect(second).toEqual({ migratedSettings: false, migratedHost: false });
+    expect(second).toEqual({ migratedSettings: false, migratedHost: false, migratedLocalState: false });
     expect(readFileSync(join(target, "settings.json"), "utf8")).toContain('"selectedID":"NEW"');
   });
 });

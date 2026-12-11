@@ -62,6 +62,12 @@ protocol.registerSchemesAsPrivileged([{
 // End-to-end tests run against a throwaway profile.
 if (process.env.CANTRIP_GATEWAY_USER_DATA) app.setPath("userData", process.env.CANTRIP_GATEWAY_USER_DATA);
 
+// Run legacy Cantrip Gateway -> Cantrip userData migration BEFORE app.whenReady() so Chromium
+// loads the migrated Local State (os_crypt.encrypted_key) needed to decrypt safeStorage tokens.
+const earlyMigration = !process.argv.includes("--cli")
+  ? migrateLegacyGatewayUserData(app.getPath("userData"))
+  : { migratedSettings: false, migratedHost: false, migratedLocalState: false };
+
 let store: SettingsStore;
 let localHost: WindowsHostServer | null = null;
 let selectedIsLocal = false;
@@ -1151,9 +1157,8 @@ if (process.argv.includes("--cli")) {
     app.setAppUserModelId(APP_ID);
     if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
     nativeTheme.themeSource = "dark";
-    const migrated = migrateLegacyGatewayUserData(app.getPath("userData"));
-    if (migrated.migratedSettings || migrated.migratedHost) {
-      log(`migrated legacy Cantrip Gateway userData (settings=${migrated.migratedSettings}, host=${migrated.migratedHost})`);
+    if (earlyMigration.migratedSettings || earlyMigration.migratedHost || earlyMigration.migratedLocalState) {
+      log(`migrated legacy Cantrip Gateway userData (settings=${earlyMigration.migratedSettings}, host=${earlyMigration.migratedHost}, localState=${earlyMigration.migratedLocalState})`);
     }
     store = new SettingsStore(join(app.getPath("userData"), "settings.json"), safeStorage);
 

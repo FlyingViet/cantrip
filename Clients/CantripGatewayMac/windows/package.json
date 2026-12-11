@@ -1,6 +1,6 @@
 {
   "name": "cantrip-gateway-windows",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "productName": "Cantrip",
   "private": true,
   "description": "Cantrip for Windows: full local Cantrip host and remote client for Mac/Windows Cantrip hosts",
