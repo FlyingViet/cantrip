@@ -4,11 +4,13 @@ import * as tls from "node:tls";
 import { gzipSync } from "node:zlib";
 import type { SecretBox } from "../store";
 import { PSK_CIPHERS, PSK_IDENTITY, pskKey } from "../transport";
-import { StandardHostBackendRuntime, type HostBackendRuntime } from "./backends";
+import { listPrivateLocalModels, scopedLocalAPIKey, StandardHostBackendRuntime, type HostBackendRuntime } from "./backends";
 import { HostAutonomyEngine } from "./autonomyEngine";
+import { HostCliPipeServer } from "./cliPipe";
 import { HostBackendMonitor } from "./cliDiscovery";
 import { HostHomeEngine } from "./homeEngine";
 import { HostMCPStore, HostMemoryReader, HostSkillsStore } from "./hostExtras";
+import { HostBuildsMonitor, HostMaintenanceEngine } from "./hostOps";
 import {
   HostConfigStore,
   buildPairingLink,
@@ -29,12 +31,21 @@ const MAX_CHUNK_BODY_BYTES = 16 * 1024 * 1024;
 export interface WindowsHostOptions {
   dataDir: string;
   secretBox: SecretBox;
+  /** App version reported in `/api/v1/maintenance` and `cantrip status`. */
+  appVersion?: string;
+  isPackaged?: boolean;
   /** Optional custom backend runtime (for deterministic tests). */
   backendRuntime?: HostBackendRuntime;
   /** Override loopback bind port (0 = ephemeral in tests). */
   loopbackPortOverride?: number;
-  /** Called when host settings affecting tray/login-item change. */
+  /** Called when host settings affecting tray/login-item/hotkey change. */
   onSettingsChanged?: () => void;
+  /** Called when Maintenance triggers an app restart. */
+  onRestart?: () => void;
+  /** Called when Maintenance has verified and staged a Windows release installer. */
+  onInstallUpdate?: (installerPath: string) => void;
+  /** Optional fetch override for Maintenance tests. */
+  fetchImpl?: typeof fetch;
   /** Optional log sink (never logs secrets or message content). */
   log?: (line: string) => void;
 }
@@ -57,6 +68,9 @@ export class WindowsHostServer {
   readonly memory: HostMemoryReader;
   readonly mcp: HostMCPStore;
   readonly skills: HostSkillsStore;
+  readonly builds: HostBuildsMonitor;
+  readonly maintenance: HostMaintenanceEngine;
+  readonly cliPipe: HostCliPipeServer;
   readonly localKey = randomBytes(32).toString("base64url");
 
   private httpServer: http.Server | null = null;
@@ -94,6 +108,17 @@ export class WindowsHostServer {
     this.memory = new HostMemoryReader(() => this.configStore.current.memoryDir);
     this.mcp = new HostMCPStore(options.dataDir);
     this.skills = new HostSkillsStore(options.dataDir);
+    this.builds = new HostBuildsMonitor(() => this.sessions.allTabs.map((t) => t.workdir));
+    this.maintenance = new HostMaintenanceEngine(options.dataDir, {
+      version: options.appVersion ?? "0.4.0",
+      isPackaged: Boolean(options.isPackaged),
+      busySessionsCount: () => this.sessions.allTabs.filter((t) => t.isStreaming || t.terminal.isRunning).length
+        + (this.sessions.homeSession.isStreaming ? 1 : 0),
+      fetchImpl: options.fetchImpl,
+      onRestart: options.onRestart,
+      onInstallUpdate: options.onInstallUpdate,
+    });
+    this.cliPipe = new HostCliPipeServer(options.dataDir, (cmd, args, body) => this.handleCliCommand(cmd, args, body));
     this.configStore.setOnMutate(() => this.options.onSettingsChanged?.());
   }
 
@@ -162,6 +187,11 @@ export class WindowsHostServer {
     this.monitor.start();
     this.autonomy.start();
     this.home.start();
+    try {
+      await this.cliPipe.start();
+    } catch (error) {
+      this.log(`host: CLI pipe start skipped: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   async syncLANListener(): Promise<void> {
@@ -222,6 +252,7 @@ export class WindowsHostServer {
     this.monitor.stop();
     this.autonomy.stop();
     this.home.stop();
+    await this.cliPipe.stop();
     this.configStore.clearPending();
     this.sessions.disposeAll();
     await this.stopLANListener();
@@ -370,6 +401,7 @@ export class WindowsHostServer {
             sectionID: typeof body.sectionID === "string" ? body.sectionID : null,
             workdir: typeof body.workdir === "string" ? body.workdir : undefined,
             title: typeof body.title === "string" ? body.title : undefined,
+            isLocalPrivate: body.privateLocal === true || body.isLocalPrivate === true,
           });
           this.sendJSON(req, res, 201, { session: tab.detail() });
           return;
@@ -491,25 +523,46 @@ export class WindowsHostServer {
         this.sendJSON(req, res, reply.status, reply.body);
         return;
       }
+      if (pathname === "/api/v1/usage-fallback") {
+        if (method === "GET") {
+          this.sendJSON(req, res, 200, this.configStore.usageFallbackSnapshot());
+          return;
+        }
+        if (method === "POST") {
+          const body = await this.readJSON(req);
+          if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+          const reply = this.configStore.updateUsageFallback(body);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        this.sendError(req, res, 405, "Method not allowed.");
+        return;
+      }
       if (pathname === "/api/v1/copilot/usage" && method === "GET") {
-        this.sendJSON(req, res, 200, { isRefreshing: false, activeBackend: this.configStore.current.backend });
+        this.sendJSON(req, res, 200, {
+          isRefreshing: false,
+          activeBackend: this.configStore.current.backend,
+          checkedAt: new Date().toISOString(),
+        });
         return;
       }
       if (pathname === "/api/v1/github/builds" && method === "GET") {
-        this.sendJSON(req, res, 200, { repositories: [], isRefreshing: false });
+        this.sendJSON(req, res, 200, this.builds.snapshot());
         return;
       }
-      if (pathname === "/api/v1/maintenance" && method === "GET") {
-        this.sendJSON(req, res, 200, {
-          revision: "00000000-0000-0000-0000-000000000001",
-          available: false,
-          unavailableReason: "Windows host updates use the Windows installer (Phase 4 adds in-app auto-updates).",
-          runningBuild: "windows-host",
-          busySessions: this.sessions.allTabs.filter((t) => t.isStreaming).length,
-          acceptedRequestIDs: [],
-          install: "release",
-          actions: [],
-        });
+      if (pathname === "/api/v1/maintenance") {
+        if (method === "GET") {
+          this.sendJSON(req, res, 200, this.maintenance.snapshot());
+          return;
+        }
+        if (method === "POST") {
+          const body = await this.readJSON(req);
+          if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+          const reply = this.maintenance.submit(body);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        this.sendError(req, res, 405, "Method not allowed.");
         return;
       }
 
@@ -585,7 +638,7 @@ export class WindowsHostServer {
           this.sendJSON(req, res, 200, { reasoning: msg.thinking ? [{ title: "Reasoning", text: msg.thinking, number: 1 }] : [] });
           return;
         }
-        this.sendJSON(req, res, 200, { message: { ...msg, isLocalPrivate: false } });
+        this.sendJSON(req, res, 200, { message: { ...msg, isLocalPrivate: session.isLocalPrivate } });
         return;
       }
     }
@@ -723,6 +776,37 @@ export class WindowsHostServer {
         this.sendJSON(req, res, 200, ans);
         return;
       }
+    }
+
+    if (sub === "private-settings") {
+      if (!session.isLocalPrivate) return this.sendError(req, res, 400, "Not a Private Local session.");
+      if (method === "GET") {
+        this.sendJSON(req, res, 200, session.privateSettingsSnapshot());
+        return;
+      }
+      if (method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = session.updatePrivateSettings(body);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+    }
+
+    if (sub === "private-models" && method === "GET") {
+      if (!session.isLocalPrivate) return this.sendError(req, res, 400, "Not a Private Local session.");
+      const baseURL = query.get("baseURL") || session.privateLocal.baseURL;
+      const api = query.get("api") === "openai" ? "openai" : query.get("api") === "ollama" ? "ollama" : session.privateLocal.api;
+      const scopedKey = scopedLocalAPIKey(baseURL, this.configStore.current.localBaseURL, this.configStore.apiKey);
+      const reply = await listPrivateLocalModels(baseURL, api, scopedKey, this.options.fetchImpl);
+      this.sendJSON(req, res, reply.status, reply.body);
+      return;
+    }
+
+    if (sub === "private-tools" && method === "GET") {
+      if (!session.isLocalPrivate) return this.sendError(req, res, 400, "Not a Private Local session.");
+      this.sendJSON(req, res, 200, { servers: [] });
+      return;
     }
 
     if (sub === "model-settings") {
@@ -958,12 +1042,16 @@ export class WindowsHostServer {
         const body = await this.readJSON(req);
         if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
         const reply = this.home.updateTask(parts[1], body as never);
-        this.sendJSON(req, res, reply.status, reply.body);
+        if (reply.status === 200 && reply.body.task) {
+          this.sendJSON(req, res, 200, reply.body.task);
+        } else {
+          this.sendJSON(req, res, reply.status, reply.body);
+        }
         return;
       }
       if (parts.length === 2 && method === "DELETE") {
         const reply = this.home.deleteTask(parts[1]);
-        this.sendJSON(req, res, reply.status, reply.body);
+        this.sendJSON(req, res, reply.status, reply.status === 200 ? { deleted: true, ...reply.body } : reply.body);
         return;
       }
       if (parts.length === 3 && parts[2] === "move" && method === "POST") {
@@ -1006,6 +1094,11 @@ export class WindowsHostServer {
         this.sendJSON(req, res, reply.status, reply.body);
         return;
       }
+      if (parts.length === 3 && parts[2] === "thumbnail" && method === "GET") {
+        const reply = this.home.readArtifactThumbnail(parts[1]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
       if (parts.length === 3 && parts[2] === "file" && method === "GET") {
         if (!this.home.streamArtifactFile(parts[1], res)) {
           this.sendError(req, res, 404, "Artifact file not found.");
@@ -1042,8 +1135,16 @@ export class WindowsHostServer {
         this.sendJSON(req, res, reply.status, reply.body);
         return;
       }
-      if (parts.length === 3 && parts[2] === "cancel" && method === "POST") {
-        const reply = this.home.cancelUpcoming(parts[1]);
+      if (parts.length === 2 && (parts[1] === "cancel" || parts[1] === "resume") && method === "POST") {
+        const body = await this.readJSON(req);
+        const itemID = typeof body?.id === "string" ? body.id : "";
+        if (!itemID) return this.sendError(req, res, 400, "Provide upcoming item id.");
+        const reply = parts[1] === "cancel" ? this.home.cancelUpcoming(itemID) : this.home.resumeUpcoming(itemID);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (parts.length === 3 && (parts[2] === "cancel" || parts[2] === "resume") && method === "POST") {
+        const reply = parts[2] === "cancel" ? this.home.cancelUpcoming(parts[1]) : this.home.resumeUpcoming(parts[1]);
         this.sendJSON(req, res, reply.status, reply.body);
         return;
       }
@@ -1198,6 +1299,124 @@ export class WindowsHostServer {
     }
 
     this.sendJSON(req, res, 200, this.configStore.buildManifest(local, this.listenerStatus()));
+  }
+
+  // MARK: - Local CLI Pipe Dispatch (`cantrip status|pair|hooks|goal|lease|tab|config`)
+
+  private async handleCliCommand(
+    command: string,
+    args: string[],
+    _body?: Record<string, unknown>,
+  ): Promise<{ ok: boolean; data?: unknown; error?: string }> {
+    const sub = (args[0] ?? "list").toLowerCase();
+    if (command === "status") {
+      const s = this.listenerStatus();
+      return {
+        ok: true,
+        data: {
+          status: "ready",
+          host: "windows",
+          version: this.options.appVersion ?? "0.4.0",
+          hostName: this.configStore.current.hostName,
+          loopbackPort: s.loopbackPort,
+          remoteAccessEnabled: this.configStore.current.remoteAccessEnabled,
+          lanPort: s.lanPort,
+          lanAddresses: s.lanAddresses,
+          tailscaleURL: s.tailscaleURL,
+          backend: this.configStore.current.backend,
+          tabs: this.sessions.allTabs.length,
+          running: this.sessions.allTabs.filter((t) => t.isStreaming).length,
+          pid: process.pid,
+        },
+      };
+    }
+
+    if (command === "pair") {
+      if (!this.configStore.current.remoteAccessEnabled) {
+        return { ok: false, error: "Remote access is off. Enable 'Allow remote connections' in Settings → Host & Pairing first." };
+      }
+      const s = this.listenerStatus();
+      const directAddress = s.lanPort && s.lanAddresses[0] ? `${s.lanAddresses[0]}:${s.lanPort}` : "";
+      return {
+        ok: true,
+        data: {
+          hostName: this.configStore.current.hostName,
+          remoteAccessEnabled: true,
+          directAddress,
+          tailscaleURL: s.tailscaleURL,
+          link: this.pairingLink(),
+        },
+      };
+    }
+
+    if (command === "hooks") {
+      if (sub === "logs") {
+        const snap = this.hookEngine.snapshot();
+        return { ok: true, data: { logs: snap.logs } };
+      }
+      if (sub === "enable" || sub === "disable") {
+        return { ok: false, error: "Enable or disable Cantrip Hooks from Settings → Tools & sign-ins." };
+      }
+      return { ok: true, data: this.hookEngine.snapshot() };
+    }
+
+    if (command === "goal") {
+      if (sub === "list") return { ok: true, data: this.autonomy.goalsSnapshot() };
+      if ((sub === "pause" || sub === "resume" || sub === "cancel") && args[1]) {
+        const reply = this.autonomy.goalAction(args[1], sub, args.slice(2).join(" ") || undefined);
+        return reply.status < 300 ? { ok: true, data: reply.body } : { ok: false, error: String(reply.body.error ?? "Goal action failed.") };
+      }
+      return { ok: false, error: "Usage: cantrip goal [list|pause|resume|cancel] [id]" };
+    }
+
+    if (command === "lease") {
+      if (sub === "list") return { ok: true, data: this.autonomy.leasesSnapshot() };
+      if (sub === "release" && args[1]) {
+        const reply = this.autonomy.releaseLease(args[1]);
+        return reply.status < 300 ? { ok: true, data: reply.body } : { ok: false, error: String(reply.body.error ?? "Lease release failed.") };
+      }
+      return { ok: false, error: "Usage: cantrip lease [list|release] [id]" };
+    }
+
+    if (command === "tab") {
+      if (sub === "list") {
+        return { ok: true, data: { sessions: this.sessions.allTabs.map((t) => ({ id: t.id, title: t.customTitle || t.title, backend: t.effectiveBackend, isStreaming: t.isStreaming })) } };
+      }
+      if (sub === "new") {
+        const tab = this.sessions.createTab({ title: args.slice(1).join(" ") || undefined });
+        return { ok: true, data: { id: tab.id, title: tab.title } };
+      }
+      return { ok: false, error: "Usage: cantrip tab [list|new]" };
+    }
+
+    if (command === "config") {
+      const cfg = this.configStore.current as unknown as Record<string, unknown>;
+      if (sub === "list" || !args[0]) return { ok: true, data: cfg };
+      if (sub === "get" && args[1]) {
+        if (!Object.prototype.hasOwnProperty.call(cfg, args[1])) return { ok: false, error: `Unknown config key '${args[1]}'.` };
+        return { ok: true, data: { [args[1]]: cfg[args[1]] } };
+      }
+      if (sub === "set" && args[1] && args[2] !== undefined) {
+        const key = args[1];
+        const UI_ONLY_KEYS = new Set([
+          "allowActions", "remoteAccessEnabled", "memoryDir", "localBaseURL", "localAPIKey",
+          "claudePath", "copilotPath", "codexPath", "agyPath",
+        ]);
+        if (UI_ONLY_KEYS.has(key)) {
+          return { ok: false, error: `'${key}' is security-sensitive and can only be changed in the Settings window on this PC.` };
+        }
+        const raw = args.slice(2).join(" ");
+        const parsed = raw === "true" ? true : raw === "false" ? false : /^\d+$/.test(raw) ? Number(raw) : raw;
+        const { updates, errors } = this.configStore.validateChanges({ [key]: parsed }, true);
+        if (Object.keys(errors).length) return { ok: false, error: Object.values(errors).join("; ") };
+        this.configStore.update(updates);
+        if ("lanPort" in updates) await this.syncLANListener();
+        return { ok: true, data: { [key]: (this.configStore.current as unknown as Record<string, unknown>)[key] } };
+      }
+      return { ok: false, error: "Usage: cantrip config [list|get KEY|set KEY VALUE]" };
+    }
+
+    return { ok: false, error: `Unknown command '${command}'. Run 'cantrip help'.` };
   }
 }
 

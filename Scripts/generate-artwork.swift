@@ -211,5 +211,5 @@ for frame in frames { ico.append(frame) }
 try png(render(size: 1024, desktop: true)).write(to: resources.appendingPathComponent("AppIcon.png"), options: .atomic)
 try png(render(size: 1024, desktop: false)).write(to: resources.appendingPathComponent("CantripIcon.png"), options: .atomic)
 try svg.write(to: resources.appendingPathComponent("Cantrip.svg"), atomically: true, encoding: .utf8)
-try ico.write(to: root.appendingPathComponent("windows/assets/Cantrip.ico"), options: .atomic)
+try ico.write(to: root.appendingPathComponent("Clients/CantripGatewayMac/windows/assets/Cantrip.ico"), options: .atomic)
 print("Generated Cantrip SVG, desktop PNG, opaque iOS PNG, and seven-size Windows ICO.")

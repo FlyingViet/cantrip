@@ -74,9 +74,8 @@ connect to the same live sessions over LAN or Tailscale.
 | **Cantrip** (host + embedded Home window) | macOS 14+ (Home window: macOS 26+), Universal | [`Sources/Cantrip/`](Sources/Cantrip/) · [`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/) |
 | **Cantrip Agent** | iPhone, iPhone Duo, iPad (iOS 26+), Apple Watch | [`Clients/CantripIOS/`](Clients/CantripIOS/) |
 | **Familiar** | iPhone, iPhone Duo, iPad (iOS 26+) | [`Clients/CantripFamiliar/`](Clients/CantripFamiliar/) |
-| **Cantrip Gateway for Windows** | Windows 10/11 x64 | [`Clients/CantripGatewayMac/windows/`](Clients/CantripGatewayMac/windows/) |
-| **Cantrip for Windows** | Windows 10/11 x64 | [`windows/`](windows/) |
-| **Browser remote** | Any modern browser | Served by the Mac host |
+| **Cantrip for Windows** (unified local host + remote client) | Windows 10/11 x64 | [`Clients/CantripGatewayMac/windows/`](Clients/CantripGatewayMac/windows/) |
+| **Browser remote** | Any modern browser | Served by Mac or Windows host |
 
 - **Cantrip** embeds the native 3-column **Home Window** (`CantripHomeWindow.bundle`,
   built from `Clients/CantripGatewayMac/` sharing `Clients/CantripIOS` Swift code)
@@ -90,12 +89,16 @@ connect to the same live sessions over LAN or Tailscale.
 - **Familiar** is the dedicated personal companion app (`Chat`, `Today`,
   `Spaces`) built on the same Mac host, with proactive `For You` cards,
   interactive Spaces, and strict separation from coding tabs.
-- **Windows:** Cantrip for Windows supports the launcher, math,
-  Claude/Copilot/Codex/Antigravity, screen capture, plugins, and read-only
-  paired Cantrip Home; **Cantrip Gateway for Windows** is the full desktop
-  client for a Mac host. See the
-  [feature comparison](docs/windows.md#what-is-and-is-not-available) and
-  [macOS version support](docs/updating-and-troubleshooting.md#macos-26-and-27-support).
+- **Windows:** **Cantrip for Windows** (`Clients/CantripGatewayMac/windows/`)
+  unifies full local Windows hosting (multi-tab sessions, durable JSONL run
+  journals, Claude Code / Copilot ACP / Codex app-server / Antigravity / Private
+  Local backends, persistent PowerShell terminal, Agent Policy & Cantrip Hooks,
+  Autonomy Goals/Decisions/Leases, Home scheduler & Artifacts, Memory, MCP,
+  Skills, Git worktree child tabs + Pre-Merge Gates, encrypted LAN TLS-PSK &
+  Tailscale HTTPS remote pairing, `Alt+Space` global shortcut, System Tray,
+  verified in-app updates, and local `cantrip` CLI) with full remote client
+  access to paired Macs or other Windows hosts. See [Windows setup](docs/windows.md)
+  and [macOS version support](docs/updating-and-troubleshooting.md#macos-26-and-27-support).
 
 ## Features (macOS & Harness)
 
@@ -311,9 +314,9 @@ the phone apps, [approvals and secure input](docs/remote-control.md#remote-appro
 | Mac host ([`Sources/Cantrip/`](Sources/Cantrip/)) | From the repo root: `make build`, `make test`, `make check`, `make check-formal` (TLA+ protocol models) |
 | Cantrip Agent ([`Clients/CantripIOS/`](Clients/CantripIOS/)) | XcodeGen iOS & watchOS project; see its README |
 | Familiar ([`Clients/CantripFamiliar/`](Clients/CantripFamiliar/)) | XcodeGen iOS personal companion project sharing `Clients/CantripIOS` |
-| Cantrip Home Window (macOS) ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | Built into `Cantrip.app` via `make home-window` / `make app`; run unit tests from its folder with `make test`. Gateway for Windows: `windows/` in that folder |
-| Windows ([`windows/`](windows/)) | From `windows/`: `npm ci`, then `npm run build` / `npm test` |
-| Feature-mapped QA ([`docs/feature-map.json`](docs/feature-map.json)) | `make verify` / `Scripts/cantrip-verify` runs targeted host, client, simulator, and iOS Release launch checks for changed files |
+| Cantrip Home Window (macOS) ([`Clients/CantripGatewayMac/`](Clients/CantripGatewayMac/)) | Built into `Cantrip.app` via `make home-window` / `make app`; run unit tests from its folder with `make test` |
+| Cantrip for Windows ([`Clients/CantripGatewayMac/windows/`](Clients/CantripGatewayMac/windows/)) | From `Clients/CantripGatewayMac/windows/`: `npm ci`, then `npm run typecheck`, `npm test`, `npm run build` |
+| Feature-mapped QA ([`docs/feature-map.json`](docs/feature-map.json)) | `make verify` / `Scripts/cantrip-verify` runs targeted host, client, simulator, Windows, and iOS Release launch checks for changed files |
 
 See the [plugin reference](PLUGINS.md), [backend onboarding guide](BACKEND-ONBOARDING.md),
-[Windows parity checklist](windows/PARITY.md) and [app artwork](Resources/README.md).
+[Windows setup](docs/windows.md) and [app artwork](Resources/README.md).

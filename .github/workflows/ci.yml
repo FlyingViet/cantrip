@@ -1,7 +1,7 @@
 name: Cantrip CI
 
 # Fast deterministic push & PR checks for Cantrip host, cross-platform contracts, and linter rules.
-# Windows builds run in gateway-windows.yml and release-windows.yml; TestFlight is manual in ios-testflight.yml.
+# Unified Windows builds & releases run in gateway-windows.yml; TestFlight is manual in ios-testflight.yml.
 
 on:
   push:

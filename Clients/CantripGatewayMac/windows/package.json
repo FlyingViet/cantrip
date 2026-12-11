@@ -1,9 +1,9 @@
 {
   "name": "cantrip-gateway-windows",
-  "version": "0.3.2",
-  "productName": "Cantrip Gateway",
+  "version": "0.4.0",
+  "productName": "Cantrip",
   "private": true,
-  "description": "Cantrip Gateway for Windows: Cantrip Home, project tabs, tasks, artifacts and voice from a Cantrip Mac",
+  "description": "Cantrip for Windows: full local Cantrip host and remote client for Mac/Windows Cantrip hosts",
   "main": "dist/main/main.js",
   "author": "FlyingViet",
   "license": "MIT",
@@ -32,10 +32,10 @@
     "vitest": "4.1.11"
   },
   "build": {
-    "appId": "com.itzhoang.cantripgateway.windows",
-    "productName": "Cantrip Gateway",
-    "executableName": "CantripGateway",
-    "artifactName": "CantripGateway-Setup-${version}-${arch}.${ext}",
+    "appId": "dev.flyingviet.cantrip.windows",
+    "productName": "Cantrip",
+    "executableName": "Cantrip",
+    "artifactName": "Cantrip-Setup-${version}-${arch}.${ext}",
     "directories": {
       "output": "release",
       "buildResources": "assets"
@@ -43,8 +43,19 @@
     "files": [
       "dist/**/*",
       "assets/icon.png",
+      "assets/Cantrip.ico",
       "package.json"
     ],
+    "extraResources": [
+      {
+        "from": "assets/cantrip.cmd",
+        "to": "bin/cantrip.cmd"
+      }
+    ],
+    "publish": {
+      "provider": "generic",
+      "url": "https://github.com/FlyingViet/cantrip/releases/download/windows-v${version}"
+    },
     "protocols": [
       {
         "name": "Cantrip pairing link",
@@ -54,7 +65,7 @@
       }
     ],
     "win": {
-      "icon": "assets/icon.png",
+      "icon": "assets/Cantrip.ico",
       "target": "nsis"
     },
     "nsis": {
@@ -63,7 +74,9 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Cantrip Gateway"
+      "shortcutName": "Cantrip",
+      "installerIcon": "assets/Cantrip.ico",
+      "uninstallerIcon": "assets/Cantrip.ico"
     }
   }
 }

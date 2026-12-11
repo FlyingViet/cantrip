@@ -33,7 +33,7 @@ import urllib.request
 from typing import Any, Iterable
 
 
-VALID_PLATFORMS = {"macos", "ios", "duo", "familiar", "watch"}
+VALID_PLATFORMS = {"macos", "ios", "duo", "familiar", "watch", "windows"}
 VALID_DRIVERS = {"host-smoke", "shell-test", "xcuitest", "sim-launch", "maestro"}
 VALID_SIM_DEVICES = {"iPhone", "iPhone Duo", "iPad", "Apple Watch", "Apple TV"}
 UDID_RE = re.compile(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b", re.IGNORECASE)

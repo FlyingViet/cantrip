@@ -560,13 +560,10 @@ def check_windows_typecheck(
         p.startswith("Clients/CantripGatewayMac/windows/") or p in mascot_swift_triggers
         for p in changed
     )
-    host_win_changed = force or any(p.startswith("windows/") for p in changed)
 
     targets: list[tuple[str, Path]] = []
     if gateway_changed and (root / "Clients/CantripGatewayMac/windows/package.json").exists():
         targets.append(("Clients/CantripGatewayMac/windows", root / "Clients/CantripGatewayMac/windows"))
-    if host_win_changed and (root / "windows/package.json").exists():
-        targets.append(("windows", root / "windows"))
 
     for rel, pkg_dir in targets:
         if not (pkg_dir / "node_modules").is_dir():

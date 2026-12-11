@@ -826,6 +826,33 @@
           "Familiar Edit Agent screen renders identity, expertise, standing rules, scoped chips, collaboration/firewall/notification toggles cleanly"
         ]
       }
+    },
+    {
+      "id": "windows-unified-host-client",
+      "platform": "windows",
+      "title": "Unified Cantrip for Windows (Full Local Host + Remote Client Parity)",
+      "ownerPaths": [
+        "Clients/CantripGatewayMac/windows/src/main/main.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/server.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/backends.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/autonomyEngine.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/homeEngine.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/childWorktrees.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/hostOps.ts",
+        "Clients/CantripGatewayMac/windows/src/main/host/cliPipe.ts",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/home/AutonomyViews.tsx",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/settings/qr.ts"
+      ],
+      "navigation": "Launch Cantrip on Windows (Alt+Space or tray); switch between This PC local host and paired Mac/Windows hosts via sidebar footer; manage Host & Pairing, Autonomy Goals/Decisions/Leases, Hooks, Memory, MCP, Skills, Child Worktrees, and Maintenance in-app or via cantrip CLI.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["npm", "--prefix", "Clients/CantripGatewayMac/windows", "test"]
+      },
+      "proof": {
+        "assertions": [
+          "Windows typecheck, vitest host+client suites, and build pass across loopback HTTP, LAN TLS-PSK, Copilot ACP gating, Git worktree pre-merge gates, Autonomy/Home/Memory/MCP/Skills, Maintenance, and CLI pipe"
+        ]
+      }
     }
   ]
 }

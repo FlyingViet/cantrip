@@ -55,9 +55,9 @@ provider limits, and operating-system permission names can change independently
 of Cantrip.
 
 For implementation details rather than user instructions, see the
-[repository overview](../README.md), [plugin reference](../PLUGINS.md),
-[backend onboarding guide](../BACKEND-ONBOARDING.md), and
-[Windows parity checklist](../windows/PARITY.md). The iPhone/iPad/Watch client is
+[repository overview](../README.md), [plugin reference](../PLUGINS.md), and
+[backend onboarding guide](../BACKEND-ONBOARDING.md). The iPhone/iPad/Watch client is
 [Cantrip Agent](../Clients/CantripIOS/), the personal companion app is
-[Familiar](../Clients/CantripFamiliar/), and the embedded macOS Home Window (plus
-Gateway for Windows) lives in [Clients/CantripGatewayMac](../Clients/CantripGatewayMac/).
+[Familiar](../Clients/CantripFamiliar/), and the embedded macOS Home Window plus
+unified **Cantrip for Windows** (full local Windows host + remote client) live in
+[Clients/CantripGatewayMac](../Clients/CantripGatewayMac/).

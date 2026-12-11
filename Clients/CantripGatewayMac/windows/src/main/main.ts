@@ -1,7 +1,8 @@
 import {
-  app, BrowserWindow, clipboard, dialog, Menu, MenuItemConstructorOptions, ipcMain, IpcMainEvent, IpcMainInvokeEvent,
+  app, BrowserWindow, clipboard, dialog, globalShortcut, Menu, MenuItemConstructorOptions, ipcMain, IpcMainEvent, IpcMainInvokeEvent,
   nativeImage, nativeTheme, net, protocol, safeStorage, session, shell, Tray,
 } from "electron";
+import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { appendFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, extname, join, resolve, sep } from "node:path";
@@ -9,7 +10,9 @@ import { backendsBridgeRequest } from "./backendsBridge";
 import { artifactSaveRequest, DownloadResult, downloadError, downloadOverHTTPS, downloadOverPSK } from "./download";
 import { mcpBridgeRequest } from "./mcpBridge";
 import { hooksBridgeRequest } from "./hooksBridge";
+import { runCantripCli } from "./host/cantripCli";
 import { LOCAL_CLIENT_KEY_HEADER, WindowsHostServer } from "./host/server";
+import { migrateLegacyGatewayUserData } from "./migration";
 import {
   AccessServiceToken, PairingError, ServerConfig, displayName, parsePairingLink, scopedAccessHeaders,
   validateAccessToken, validateServer, validateToken,
@@ -26,7 +29,7 @@ const HOST_ORIGIN = `${HOST_SCHEME}://mac/`;
 // pairing token; the DPAPI-encrypted settings file is its only copy.
 const HOST_PARTITION = "persist:cantrip-gateway";
 const LINK_SCHEME = "cantripagent";
-const APP_ID = "com.itzhoang.cantripgateway.windows";
+const APP_ID = "dev.flyingviet.cantrip.windows";
 const GATEWAY_SOURCE = "https://github.com/FlyingViet/cantrip/tree/main/Clients/CantripGatewayMac";
 /** The bundled Gateway interface (Preact), served from the same origin as the Mac's API. */
 const GATEWAY_ROOT = resolve(__dirname, "../gateway");
@@ -68,6 +71,8 @@ let mainWindow: BrowserWindow | null = null;
 let settingsWindow: BrowserWindow | null = null;
 let tray: Tray | null = null;
 let quitting = false;
+let registeredHotkey: string | null = null;
+let hotkeyConflict = false;
 let pendingLink: string | null = null;
 let pendingNotice: string | null = null;
 let status = { connected: false, route: "", message: "", server: "", connectionID: "", isLocal: false, isFallback: false };
@@ -996,6 +1001,42 @@ function createTray(): void {
   updateTrayMenu();
 }
 
+function toggleMainWindow(): void {
+  if (mainWindow && mainWindow.isVisible() && mainWindow.isFocused() && !mainWindow.isMinimized()) {
+    mainWindow.hide();
+    return;
+  }
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    createMainWindow();
+  }
+}
+
+function registerGlobalHotkey(): void {
+  globalShortcut.unregisterAll();
+  registeredHotkey = null;
+  hotkeyConflict = false;
+  const preferred = localHost?.configStore.current.globalHotkey ?? "Alt+Space";
+  if (preferred === "Off") return;
+
+  const candidates = preferred === "Alt+Space" ? ["Alt+Space", "Control+Space"] : ["Control+Space"];
+  for (const accel of candidates) {
+    try {
+      if (globalShortcut.register(accel, () => toggleMainWindow())) {
+        registeredHotkey = accel === "Control+Space" ? "Ctrl+Space" : accel;
+        hotkeyConflict = preferred === "Alt+Space" && accel !== "Alt+Space";
+        log(`hotkey: registered ${registeredHotkey}${hotkeyConflict ? " (fallback; Alt+Space was taken)" : ""}`);
+        return;
+      }
+    } catch { /* try fallback */ }
+  }
+  hotkeyConflict = true;
+  log(`hotkey: could not register ${preferred}`);
+}
+
 function updateTrayMenu(): void {
   if (!tray) return;
   const remoteOn = Boolean(localHost?.configStore.current.remoteAccessEnabled);
@@ -1004,6 +1045,11 @@ function updateTrayMenu(): void {
       ? `Host active · remote access on (:${localHost.loopbackPort})`
       : `Host active · local only (:${localHost.loopbackPort})`
     : "Host inactive";
+  const hotkeyLabel = registeredHotkey
+    ? `Shortcut: ${registeredHotkey}`
+    : localHost?.configStore.current.globalHotkey === "Off"
+      ? "Shortcut: Off"
+      : "Shortcut unavailable";
   const items: MenuItemConstructorOptions[] = [
     {
       label: "Open Cantrip",
@@ -1018,6 +1064,10 @@ function updateTrayMenu(): void {
       },
     },
     { label: hostStatusLabel, enabled: false },
+    { label: hotkeyLabel, enabled: false },
+    ...(hotkeyConflict
+      ? [{ label: "Retry Alt+Space", click: () => { registerGlobalHotkey(); updateTrayMenu(); } }]
+      : []),
     { type: "separator" },
     {
       label: "Switch to This PC",
@@ -1055,6 +1105,7 @@ function syncHostLifecycle(): void {
       app.setLoginItemSettings({ openAtLogin: cfg.launchAtLogin });
     } catch { /* best effort */ }
   }
+  registerGlobalHotkey();
   // If local token rotated while connected to This PC, refresh our local in-memory pairing token.
   if (selectedIsLocal && pairing && pairing.token !== localHost.token) {
     pairing = localHostPairing();
@@ -1064,11 +1115,16 @@ function syncHostLifecycle(): void {
   pushSettingsState();
 }
 
-if (!app.requestSingleInstanceLock()) {
+// CLI mode: `Cantrip.exe --cli status|pair|hooks|goal|lease|tab|config` runs without launching windows.
+if (process.argv.includes("--cli")) {
+  const cliArgs = process.argv.slice(process.argv.indexOf("--cli") + 1);
+  void runCantripCli(cliArgs).then((code) => app.exit(code));
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   app.on("before-quit", () => {
     quitting = true;
+    globalShortcut.unregisterAll();
     void localHost?.stop();
   });
   app.on("window-all-closed", () => {
@@ -1095,13 +1151,41 @@ if (!app.requestSingleInstanceLock()) {
     app.setAppUserModelId(APP_ID);
     if (app.isPackaged) app.setAsDefaultProtocolClient(LINK_SCHEME);
     nativeTheme.themeSource = "dark";
+    const migrated = migrateLegacyGatewayUserData(app.getPath("userData"));
+    if (migrated.migratedSettings || migrated.migratedHost) {
+      log(`migrated legacy Cantrip Gateway userData (settings=${migrated.migratedSettings}, host=${migrated.migratedHost})`);
+    }
     store = new SettingsStore(join(app.getPath("userData"), "settings.json"), safeStorage);
 
     // Boot the embedded local Windows Cantrip Host so "This PC" is immediately available alongside remote Macs.
     localHost = new WindowsHostServer({
       dataDir: join(app.getPath("userData"), "host"),
       secretBox: safeStorage,
+      appVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
       onSettingsChanged: () => syncHostLifecycle(),
+      onRestart: () => {
+        quitting = true;
+        globalShortcut.unregisterAll();
+        void (localHost?.stop().catch(() => {}) ?? Promise.resolve()).finally(() => {
+          app.relaunch();
+          app.exit(0);
+        });
+      },
+      onInstallUpdate: (installerPath) => {
+        if (!IS_WINDOWS) return;
+        quitting = true;
+        globalShortcut.unregisterAll();
+        void (localHost?.stop().catch(() => {}) ?? Promise.resolve()).finally(() => {
+          try {
+            const child = spawn(installerPath, ["/S"], { detached: true, stdio: "ignore", windowsHide: true });
+            child.unref();
+          } catch (err) {
+            log(`maintenance: failed to launch update installer: ${err instanceof Error ? err.message : String(err)}`);
+          }
+          app.exit(0);
+        });
+      },
       log,
     });
     try {
@@ -1163,6 +1247,4 @@ if (!app.requestSingleInstanceLock()) {
     if (pairing) createMainWindow();
     if (!pairing || link) openSettings(link);
   });
-
-  app.on("window-all-closed", () => app.quit());
 }

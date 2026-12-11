@@ -2,117 +2,100 @@
 
 # Install and use Cantrip on Windows
 
-**You need:** Windows 10/11 x64 and one installed, authenticated CLI backend.
-The Windows source workflow requires Node.js 20.19+.
-Cantrip for Windows is not yet a full copy of the Mac app.
+**You need:** Windows 10/11 x64 and either a local CLI backend (Claude Code,
+GitHub Copilot CLI, Codex CLI, Antigravity, or a local Ollama/OpenAI-compatible
+model server) or a paired remote Mac/Windows Cantrip host. Building from source
+requires Node.js 24+.
+
+**Cantrip for Windows** (`Clients/CantripGatewayMac/windows/`) is one unified
+desktop app combining a **full local Cantrip Host** ("This PC") and a **remote
+client** for paired Macs or other Windows hosts, replacing the retired legacy
+`windows/` launcher and standalone `Cantrip Gateway` packaging. Existing
+DPAPI-encrypted pairings and host config in `%APPDATA%\Cantrip Gateway\` migrate
+automatically into `%APPDATA%\Cantrip\` on first launch.
 
 ## Install a release
 
 1. Open [Cantrip Releases](https://github.com/FlyingViet/cantrip/releases).
-2. Download `Cantrip-Setup-<version>.exe` from the newest **Cantrip for
-   Windows** release (tagged `windows-v<version>`; the `v<version>` releases
-   are the Mac app).
-3. Run the installer and open Cantrip.
-4. Install and sign in to one backend using
-   [the backend guide](backends.md#install-and-sign-in-to-a-cloud-backend).
-5. Press **Alt+Space**, open the **gear**, and select that backend.
-6. Keep **Allow agent actions** off initially.
-7. Ask `Explain what a working directory is in two sentences.`
+2. Download `Cantrip-Setup-<version>-x64.exe` from the newest **Cantrip for
+   Windows** release (tagged `windows-v<version>`; `v<version>` releases are
+   the macOS app).
+3. Run the installer and open **Cantrip**.
+4. Press **Alt+Space** (or click the tray icon) to toggle the window from
+   anywhere on Windows.
+5. Use the bottom-left **Host Switcher** in the sidebar to choose **This PC**
+   (local Windows host) or pair/switch to a remote Mac or Windows host.
 
-**Expected result:** the answer streams into the panel.
 Locally built/unsigned installers may show a SmartScreen warning. Verify the
-download's source and publisher before deciding whether to run it; do not
-disable Windows security protections globally.
+download's source and SHA-256 before running; do not disable Windows security
+protections globally.
 
 ## Run from source instead
 
-Install Git and Node.js 20.19+, then run in PowerShell:
+Install Git and Node.js 24+, then run in PowerShell:
 
 ```powershell
 git clone https://github.com/FlyingViet/cantrip.git
-cd cantrip\windows
+cd cantrip\Clients\CantripGatewayMac\windows
 npm ci
-npm run dev
+npm run start
 ```
 
-Leave that development command running while using the app. If the checkout
-already exists, use it rather than cloning over it.
+## Host Cantrip from Windows and pair remote devices
 
-## Handle a shortcut conflict
+Cantrip runs an embedded local host automatically (`http://127.0.0.1:8765`,
+tokens encrypted with Windows DPAPI). To reach your Windows PC from **Cantrip
+Agent on iPhone/iPad**, **Cantrip Home Window on macOS**, or another PC:
 
-If another launcher owns **Alt+Space**, Cantrip reports the conflict and uses
-**Ctrl+Space**. Change or disable the other app's shortcut, then use
-**Retry Alt+Space** in Cantrip or its tray menu.
+1. Switch to **This PC** and open **Settings → Host & Pairing**.
+2. Turn on **Allow remote connections**.
+   - Direct LAN access starts an encrypted **TLS-PSK** listener
+     (`ECDHE-PSK-CHACHA20-POLY1305`, identity `cantrip-remote-v1`) interoperable
+     with Apple and Windows clients.
+   - Click **Configure Tailscale Serve** for away-from-home HTTPS access.
+3. Click **Show Pairing Link & QR** (or run `cantrip pair` from the CLI) and
+   scan the QR code in Cantrip Agent or paste the `cantripagent://pair?...` link.
+4. Keep **Keep hosting in system tray when window closes** enabled so closing
+   the window leaves active runs and remote pairing alive in the system tray.
 
-## Everyday controls
+## Pair with a remote Mac or Fallback HTTPS tunnel
 
-| Goal | What to do |
-|---|---|
-| Launch an app | Type its name, select the suggestion, press Enter |
-| Force an AI question instead of launching a suggestion | Press **Ctrl+Enter** |
-| Calculate/convert | Type `142 * 8.5` or `10 km to miles` |
-| Run a PowerShell command directly | Type `!git status` in the intended working directory |
-| Change backend/model/effort | Open the **gear** |
-| Let the agent make changes | Review and enable **Allow agent actions** in Settings |
-| Update an installed release | **Settings > Updates** |
-| See Cantrip Home from your Mac | Click the **house** button, or **Cantrip Home** in the tray menu |
+1. Open **Settings → Connection** and paste a `cantripagent://pair?...` link or
+   enter the host's direct LAN address, Tailscale HTTPS URL, and optional
+   **Fallback Remote URL** (HTTPS-only) with optional DPAPI-encrypted
+   **Cloudflare Access Service Token** (`CF-Access-Client-Id` /
+   `CF-Access-Client-Secret`).
+2. Cantrip tries **Direct LAN (TLS-PSK) → Primary HTTPS → Fallback HTTPS** in
+   order and automatically promotes back when a faster route returns.
+3. Update a server's Fallback Remote URL or Access token in place without
+   unpairing via the link button on its row in **Settings → Connection**.
 
-Direct `!` commands are explicit execution requests, not safe-mode previews.
-Agent action mode grants autonomous CLI permissions; enable it only for work
-you trust.
+## Command line (`cantrip`)
 
-## Capture your screen
+Installed copies include `resources\bin\cantrip.cmd` (or run
+`Cantrip.exe --cli <command>`), talking over a per-launch user-scoped local
+Named Pipe (never storing pairing tokens in plaintext):
 
-1. Arrange the windows you want to share.
-2. Click the **screen-capture** control (the square/screen icon).
-3. Review the display previews and remove any you do not want.
-4. Add your question, then send it.
-
-Cantrip captures available displays for that request and removes its transient
-capture files after completion/cancellation, quit, or startup cleanup after a
-crash. This is separate from any retention by your backend/provider.
-Clipboard/drop file attachments are not yet implemented on Windows.
-
-## Install plugins
-
-Open the **Extensions** control, then **Settings > Plugins** to open the
-plugins folder, rescan, review declarations, approve, and enable a plugin.
-Windows dashboards open in a separate sandboxed window, not a Mac-style side
-pane. Follow the [Windows plugin guide](../windows/PLUGINS.md).
-
-## View Cantrip Home from your Mac
-
-Cantrip Home runs on your Mac. The **Cantrip Home** window shows it on this PC,
-read-only: Home's latest conversation, **Background** runs with their cards
-(a run's forecast, a calendar list) and the **Full Log**, and **Tasks** with each
-task's latest run, its workspace (for example bills due in the next 7 days) and
-a record's forecast and venue.
-
-1. On the Mac, run `cantrip pair` and copy the `cantripagent://pair` link it
-   prints. A link made for Cantrip Gateway works too.
-2. Open the window with the **house** button in the launcher, or **Cantrip
-   Home** in the tray menu.
-3. Paste the link and select **Pair**.
-
-The pairing token is stored encrypted for your Windows account and is sent only
-to your Mac, over its encrypted home-network connection or its Tailscale HTTPS
-address; nothing goes through a public link. **Unpair** deletes it. To message
-Home, change tasks, stop runs or download artifacts, use Cantrip Gateway for
-Windows or Cantrip on your iPhone or Mac.
+- `cantrip status [--json]` — host version, ports, backend, active tabs
+- `cantrip pair [--no-qr] [--json]` — `cantripagent://pair` link + terminal QR
+- `cantrip hooks [list|enable|disable|logs]` — inspect/toggle Cantrip Hooks
+- `cantrip goal [list|pause|resume|cancel] [id]` — manage Autonomy Goals
+- `cantrip lease [list|release] [id]` — inspect/release Resource Leases
+- `cantrip tab [list|new]` — list or create tabs
+- `cantrip config [list|get KEY|set KEY VALUE]` — view or update host config
 
 ## What is and is not available
 
-| Available now | Not yet available on Windows |
+| Available on Windows | macOS-only / OS-specific |
 |---|---|
-| App launching, math, conversions | Indexed file search |
-| Claude, Copilot, and Codex CLI backends | Local OpenAI-compatible backend |
-| Streaming output and cancellation | Persistent session tabs/history and durable run recovery |
-| Explicit PowerShell commands | Persistent session terminal |
-| Screen context with previews | Clipboard/drop file attachments |
-| Approved plugins and some MCP integration | Mac Remote control/image-upload hosting |
-| Settings, launch at login, in-app updates | Memory vault, voice, council, tutorial overlays, slash skills, CLI bridge |
-| Cantrip Home from your Mac (read-only) | Messaging Home, task edits, artifacts (use Cantrip Gateway) |
+| Full local hosting ("This PC") + remote Mac/PC switching | Apple Watch P-256 companion & Watch Surfaces |
+| Claude Code, Copilot ACP, Codex `app-server`, Antigravity, Local & Private Local (Ollama + OpenAI-compatible) | macOS Keychain / Face ID / Screen Recording View Mac |
+| Persistent tabs, sections, durable JSONL RunJournal, Continue-after-backend-switch, idempotent sends | Xcode / iOS simulator pool (`cantrip sim`) |
+| Agent Policy Gate, host-owned Cantrip Hooks (composite repo script SHA-256 pinning), live approvals | macOS Spotlight app/file index |
+| Persistent PowerShell terminal, file/image uploads, Git worktree child tabs + `.cantrip/gate.json` Pre-Merge Gates | Studio duplex voice worker (Windows uses local WebAssembly STT + Web Speech TTS) |
+| Home Tasks + 30s scheduler, Upcoming, Artifacts streaming, Views, Autonomy Goals/Decisions/Leases | |
+| Read-only Cantrip Memory vault, shared MCP Servers, Skills library, GitHub Builds, Usage Fallback chain | |
+| Encrypted LAN TLS-PSK + Tailscale Serve HTTPS + Fallback HTTPS + Cloudflare Access tokens | |
+| `Alt+Space` global shortcut, System Tray, launch at login, verified SHA-512 in-app updates, local `cantrip` CLI | |
 
-For implementation status, see the [parity checklist](../windows/PARITY.md).
-For a failure in the core workflow, see
-[troubleshooting](updating-and-troubleshooting.md).
+For troubleshooting, see [updating and troubleshooting](updating-and-troubleshooting.md).

@@ -1545,13 +1545,15 @@ and progress indicators; no Cantrip Agent update is needed.
 
 Use **Change server** to configure a different host.
 
-## 2c. Connect from a Windows PC
+## 2c. Connect from (or host on) a Windows PC
 
-[Cantrip Gateway for Windows](../Clients/CantripGatewayMac/windows/)
-shows this web client (Home chat, project tabs, Tasks and Artifacts) in a Windows
-app that connects over the encrypted LAN listener. On the Mac, run
-`cantrip pair --direct` and paste the printed link into the app's **Connection
-settings**, or enter the Mac's address, the encrypted port shown under
+[Cantrip for Windows](../Clients/CantripGatewayMac/windows/) unifies full local
+Windows hosting (sessions, CLI backends, terminal, Home, Autonomy, Hooks, Memory,
+and remote pairing over encrypted LAN TLS-PSK or Tailscale HTTPS) with remote
+client access to paired Macs or other Windows PCs. On another host, run
+`cantrip pair --direct` and paste the printed link into **Settings → Connection**,
+or enable **Allow remote connections** under **Settings → Host & Pairing** on
+your Windows PC to pair iPhone, macOS, or another PC with it.
 **Settings > Remote control** and the pairing token. The Windows app doesn't use
 Bonjour, so set a fixed **Encrypted LAN port** if you don't want to re-enter it
 after Cantrip restarts.
@@ -2328,8 +2330,8 @@ Windows in Settings, and the browser Remote with the location button beside
 Tailscale address).
 Clients ask for location only while the app is in use, never in the background. The Mac app's own Remote tab
 shows the browser setting, but its embedded web view may not get a location from
-macOS; its messages then go without one. Cantrip for Windows, which runs backends
-on the PC itself, has its own **Settings → Location** (see `windows/README.md`).
+macOS; its messages then go without one. Cantrip for Windows has its own
+**Settings → Location** (for both local Windows hosting and remote Macs).
 
 While it's on, each message you send carries the device's location, rounded to
 about 1 km unless you also turn on **Precise location**, its time zone, and a

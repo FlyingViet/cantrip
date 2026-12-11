@@ -528,25 +528,40 @@ export class HostHomeEngine {
         kind: u.kind,
         title: u.title,
         detail: u.detail ?? "",
-        dueAt: u.dueAt,
-        source: u.source ?? "Scheduled",
-        cancellable: u.cancellable,
+        nextRunAt: u.dueAt,
+        schedule: u.kind === "waiter" ? "Waiter" : "Once",
+        owner: u.source ?? "Scheduled",
+        state: "scheduled",
+        group: u.kind === "waiter" ? "waiting" : "next",
+        cancelLabel: u.cancellable ? "Cancel" : undefined,
+        canResume: false,
       });
     }
     for (const t of this.doc.tasks) {
-      if (t.enabled && t.hasSchedule !== false && typeof t.nextRunAt === "number") {
-        items.push({
-          id: `task:${t.id}`,
-          kind: "task",
-          title: t.title,
-          detail: "Scheduled Home task",
-          dueAt: t.nextRunAt + APPLE_EPOCH_OFFSET,
-          source: "Home Task",
-          cancellable: false,
-        });
-      }
+      if (t.hasSchedule === false) continue;
+      const nextUnix = typeof t.nextRunAt === "number" ? t.nextRunAt + APPLE_EPOCH_OFFSET : undefined;
+      const schedLabel = t.schedule.kind === "interval"
+        ? `Every ${t.schedule.intervalMinutes ?? 60} min`
+        : t.schedule.kind === "weekdays"
+          ? "Scheduled daily"
+          : t.schedule.kind === "monthly"
+            ? "Monthly"
+            : "Once";
+      items.push({
+        id: `task:${t.id}`,
+        kind: "task",
+        title: t.title,
+        detail: t.enabled ? "Scheduled Home task" : "Paused Home task",
+        ...(nextUnix !== undefined ? { nextRunAt: nextUnix } : {}),
+        schedule: schedLabel,
+        owner: "Home Task",
+        state: t.enabled ? "scheduled" : "paused",
+        group: !t.enabled ? "paused" : t.schedule.kind === "once" ? "next" : "repeating",
+        cancelLabel: t.enabled ? "Pause" : undefined,
+        canResume: !t.enabled,
+      });
     }
-    items.sort((a, b) => Number(a.dueAt ?? 0) - Number(b.dueAt ?? 0));
+    items.sort((a, b) => Number(a.nextRunAt ?? Number.MAX_SAFE_INTEGER) - Number(b.nextRunAt ?? Number.MAX_SAFE_INTEGER));
     return { items, revision: this.doc.revision };
   }
 
@@ -567,11 +582,27 @@ export class HostHomeEngine {
   }
 
   cancelUpcoming(id: string): { status: number; body: Record<string, unknown> } {
+    if (id.startsWith("task:")) {
+      const taskID = id.slice(5);
+      const updated = this.updateTask(taskID, { enabled: false });
+      if (updated.status !== 200) return updated;
+      return { status: 200, body: { ...this.upcomingSnapshot(), message: "Paused scheduled task." } };
+    }
     const before = this.doc.upcoming.length;
     this.doc.upcoming = this.doc.upcoming.filter((u) => u.id.toUpperCase() !== id.toUpperCase());
     if (this.doc.upcoming.length === before) return { status: 404, body: { error: "Upcoming item not found." } };
     this.save();
-    return { status: 200, body: this.upcomingSnapshot() };
+    return { status: 200, body: { ...this.upcomingSnapshot(), message: "Cancelled upcoming item." } };
+  }
+
+  resumeUpcoming(id: string): { status: number; body: Record<string, unknown> } {
+    if (id.startsWith("task:")) {
+      const taskID = id.slice(5);
+      const updated = this.updateTask(taskID, { enabled: true });
+      if (updated.status !== 200) return updated;
+      return { status: 200, body: { ...this.upcomingSnapshot(), message: "Resumed scheduled task." } };
+    }
+    return { status: 400, body: { error: "Only paused scheduled tasks can be resumed." } };
   }
 
   // MARK: - Artifacts (Containment-checked previews & streaming downloads)
@@ -672,13 +703,26 @@ export class HostHomeEngine {
     return true;
   }
 
+  readArtifactThumbnail(id: string): { status: number; body: Record<string, unknown> } {
+    const found = this.resolveArtifactFile(id);
+    if (!found || !found.artifact.mimeType.startsWith("image/")) {
+      return { status: 404, body: { error: "Thumbnail unavailable." } };
+    }
+    const st = statSync(found.filePath);
+    if (st.size > 5 * 1024 * 1024) return { status: 413, body: { error: "Image too large for thumbnail." } };
+    return {
+      status: 200,
+      body: { data: readFileSync(found.filePath).toString("base64"), mimeType: found.artifact.mimeType },
+    };
+  }
+
   deleteArtifact(id: string): { status: number; body: Record<string, unknown> } {
     const found = this.resolveArtifactFile(id);
     if (!found) return { status: 404, body: { error: "Artifact not found." } };
     try { unlinkSync(found.filePath); } catch { /* ignore */ }
     this.doc.artifacts = this.doc.artifacts.filter((a) => a.id.toUpperCase() !== id.toUpperCase());
     this.save();
-    return { status: 200, body: this.artifactsSnapshot() };
+    return { status: 200, body: { deleted: true, ...this.artifactsSnapshot() } };
   }
 
   // MARK: - Views

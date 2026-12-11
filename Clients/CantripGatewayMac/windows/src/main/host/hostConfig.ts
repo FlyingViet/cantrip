@@ -12,6 +12,15 @@ const execFileAsync = promisify(execFile);
 export const HOST_BACKENDS = ["Claude Code", "Copilot", "Codex", "Antigravity", "Local Model"] as const;
 export type HostBackendKind = (typeof HOST_BACKENDS)[number];
 
+export interface HostUsageFallbackEntry {
+  backend: HostBackendKind;
+  model: string;
+  effort: string;
+}
+
+export const HOTKEY_CHOICES = ["Alt+Space", "Ctrl+Space", "Off"] as const;
+export type HostGlobalHotkey = (typeof HOTKEY_CHOICES)[number];
+
 export interface HostConfig {
   hostEnabled: boolean;
   remoteAccessEnabled: boolean;
@@ -21,6 +30,7 @@ export interface HostConfig {
   hostName: string;
   keepRunningInBackground: boolean;
   launchAtLogin: boolean;
+  globalHotkey: HostGlobalHotkey;
   backend: HostBackendKind;
   allowActions: boolean;
   defaultWorkdir: string;
@@ -41,6 +51,7 @@ export interface HostConfig {
   localBaseURL: string;
   localModel: string;
   backendAutoUpdate: boolean;
+  usageFallback: HostUsageFallbackEntry[];
 }
 
 interface StoredHostConfig {
@@ -81,6 +92,7 @@ export function defaultHostConfig(): HostConfig {
     hostName: cleanName(hostname()) || "Windows PC",
     keepRunningInBackground: true,
     launchAtLogin: false,
+    globalHotkey: "Alt+Space",
     backend: "Claude Code",
     allowActions: false,
     defaultWorkdir: homedir(),
@@ -101,6 +113,7 @@ export function defaultHostConfig(): HostConfig {
     localBaseURL: "http://127.0.0.1:11434/v1",
     localModel: "",
     backendAutoUpdate: true,
+    usageFallback: [],
   };
 }
 
@@ -474,6 +487,14 @@ export class HostConfigStore {
           label: "Start Cantrip when signing in to Windows",
           value: c.launchAtLogin,
         },
+        {
+          key: "globalHotkey",
+          type: "choice",
+          label: "Quick-open global shortcut",
+          help: "Opens or hides Cantrip from anywhere on Windows (falls back to Ctrl+Space if Alt+Space is taken).",
+          value: c.globalHotkey,
+          choices: HOTKEY_CHOICES.map((value) => ({ value, label: value })),
+        },
       );
     }
 
@@ -722,6 +743,13 @@ export class HostConfigStore {
             updates.backend = raw as HostBackendKind;
           }
           break;
+        case "globalHotkey":
+          if (typeof raw !== "string" || !HOTKEY_CHOICES.includes(raw as HostGlobalHotkey)) {
+            errors[key] = `Choose one of: ${HOTKEY_CHOICES.join(", ")}.`;
+          } else {
+            updates.globalHotkey = raw as HostGlobalHotkey;
+          }
+          break;
         case "hostName":
           if (typeof raw !== "string" || !cleanName(raw)) errors[key] = "Enter a host name (1–80 characters).";
           else updates.hostName = cleanName(raw);
@@ -753,9 +781,11 @@ export class HostConfigStore {
           } else {
             try {
               const parsed = new URL(raw.trim());
-              if (!["http:", "https:"].includes(parsed.protocol)) {
+              if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+                errors[key] = "URL cannot contain credentials, query parameters, or fragments.";
+              } else if (!["http:", "https:"].includes(parsed.protocol)) {
                 errors[key] = "Use http:// (loopback) or https://.";
-              } else if (parsed.protocol === "http:" && !["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsed.hostname)) {
+              } else if (parsed.protocol === "http:" && !["127.0.0.1", "localhost", "::1", "[::1]"].includes(parsed.hostname.toLowerCase())) {
                 errors[key] = "Plain http:// is allowed only for loopback addresses; use https:// for remote hosts.";
               } else {
                 updates.localBaseURL = raw.trim().replace(/\/+$/, "");
@@ -806,6 +836,73 @@ export class HostConfigStore {
     }
 
     return { updates, localAPIKey, errors, guardedKeys };
+  }
+  // MARK: - Usage Fallback Chain (/api/v1/usage-fallback)
+
+  usageFallbackSnapshot(): Record<string, unknown> {
+    const c = this.config;
+    const entries = (c.usageFallback ?? []).map((e) => ({
+      backend: e.backend,
+      model: e.model,
+      effort: e.effort,
+      label: [e.backend, e.model, e.effort].filter(Boolean).join(" · "),
+    }));
+    const choices = HOST_BACKENDS
+      .filter((b) => b !== c.backend)
+      .map((id) => ({ id, label: id }));
+    return {
+      backend: entries[0]?.backend ?? "",
+      backends: entries.map((e) => e.backend),
+      entries,
+      primary: c.backend,
+      choices,
+      primaryChoice: { id: c.backend, label: c.backend },
+      limited: [],
+      limitedModels: [],
+      revision: this.revision,
+    };
+  }
+
+  updateUsageFallback(body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+    if (typeof body.revision !== "string" || body.revision !== this.revision) {
+      return { status: 409, body: { error: "Usage fallback changed elsewhere. Reloaded latest.", ...this.usageFallbackSnapshot() } };
+    }
+    if (body.resetLimits === true) {
+      return { status: 200, body: this.usageFallbackSnapshot() };
+    }
+    let nextEntries: HostUsageFallbackEntry[] | null = null;
+    if (Array.isArray(body.entries)) {
+      nextEntries = [];
+      for (const raw of body.entries as Array<Record<string, unknown>>) {
+        const b = String(raw?.backend ?? "") as HostBackendKind;
+        if (!HOST_BACKENDS.includes(b)) {
+          return { status: 422, body: { error: `Unknown fallback backend '${b}'.` } };
+        }
+        nextEntries.push({
+          backend: b,
+          model: typeof raw.model === "string" ? raw.model.trim().slice(0, 128) : "",
+          effort: typeof raw.effort === "string" ? raw.effort.trim().slice(0, 32) : "",
+        });
+      }
+    } else if (Array.isArray(body.backends)) {
+      nextEntries = [];
+      for (const raw of body.backends) {
+        const b = String(raw ?? "") as HostBackendKind;
+        if (!HOST_BACKENDS.includes(b)) return { status: 422, body: { error: `Unknown fallback backend '${b}'.` } };
+        nextEntries.push({ backend: b, model: "", effort: "" });
+      }
+    } else if (typeof body.backend === "string") {
+      if (!body.backend) nextEntries = [];
+      else if (HOST_BACKENDS.includes(body.backend as HostBackendKind)) {
+        nextEntries = [{ backend: body.backend as HostBackendKind, model: "", effort: "" }];
+      } else {
+        return { status: 422, body: { error: `Unknown fallback backend '${body.backend}'.` } };
+      }
+    } else {
+      return { status: 400, body: { error: "Provide entries, backends, backend, or resetLimits." } };
+    }
+    this.update({ usageFallback: nextEntries.slice(0, 8) });
+    return { status: 200, body: this.usageFallbackSnapshot() };
   }
 }
 

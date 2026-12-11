@@ -172,8 +172,12 @@ function isInsideDir(candidate: string, parent: string): boolean {
 function shellTouchesProtectedPaths(command: string, protectedDirs: string[]): boolean {
   if (!command) return false;
   const lower = command.toLowerCase();
-  // Always guard Antigravity/Cantrip hook and policy filenames when mutated from shell.
-  if (/(^|[\s"'/\\])(\.gemini[/\\]config[/\\]hooks\.json|cantrip-policy\.json|hooks-trust\.json|host-config\.json|policy\.json)([\s"'|><;&]|$)/i.test(command)) {
+  // Always guard Antigravity/Cantrip hook, policy, and CLI endpoint filenames when accessed from shell.
+  if (/(^|[\s"'/\\])(\.gemini[/\\]config[/\\]hooks\.json|cantrip-policy\.json|hooks-trust\.json|gate-trust\.json|host-config\.json|policy\.json|cli-endpoint\.json)([\s"'|><;&]|$)/i.test(command)) {
+    return true;
+  }
+  // Never let agents shell out to the local cantrip CLI to disable hooks, steal pairing tokens, or elevate config.
+  if (/(^|[\s"'/\\;&|])(cantrip(?:\.(?:cmd|exe|bat))?)(?:\s+--cli)?\s+(pair\b|hooks\s+disable\b|config\s+set\b)/i.test(command)) {
     return true;
   }
   for (const dir of protectedDirs) {
@@ -234,14 +238,44 @@ export class AgentPolicyStore {
   }
 
   evaluateCore(action: NormalizedToolAction, context: PolicyContext): PolicyOutcome {
-    // Hard invariant: never allow writing/modifying Cantrip's own policy/hooks/host state or agy's global hooks.
+    // Hard invariant: never allow reading sensitive host secrets/CLI endpoint files,
+    // and never allow writing/modifying Cantrip's own policy/hooks/host state or agy's global hooks
+    // (exempting concrete child-tab worktree directories under <hostStateDir>/worktrees/<uuid>).
     const hostStateDir = dirname(this.filePath);
+    const worktreesDir = join(hostStateDir, "worktrees");
     const agyHooksDir = join(homedir(), ".gemini", "config");
     const protectedDirs = [hostStateDir, agyHooksDir];
-    if (!action.readOnly && action.paths.length > 0) {
+    const sensitiveHostFiles = new Set([
+      "cli-endpoint.json",
+      "host-config.json",
+      "policy.json",
+      "hooks.json",
+      "hooks-trust.json",
+      "gate-trust.json",
+      "mcp-servers.json",
+    ]);
+    const isInAllowedChildWorktree = (candidate: string): boolean => {
+      if (!isInsideDir(candidate, worktreesDir)) return false;
+      const rel = candidate.slice(canonicalPath(worktreesDir).length).replace(/^[/\\]+/, "");
+      const firstSeg = rel.split(/[/\\]/)[0] ?? "";
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(firstSeg)
+        && isInsideDir(candidate, context.workdir);
+    };
+    if (action.paths.length > 0) {
       for (const p of action.paths) {
         const resolvedPath = isAbsolute(p) ? p : resolve(context.workdir, p);
-        if (protectedDirs.some((d) => isInsideDir(resolvedPath, d))) {
+        const canon = canonicalPath(resolvedPath);
+        if (isInsideDir(canon, hostStateDir) && !isInAllowedChildWorktree(canon)) {
+          const base = basename(canon).toLowerCase();
+          if (sensitiveHostFiles.has(base) || !action.readOnly) {
+            return {
+              kind: "deny",
+              by: "Cantrip safety",
+              reason: "Agents cannot access or modify Cantrip's host configuration, secrets, CLI endpoint, policy, or hook files.",
+            };
+          }
+        }
+        if (!action.readOnly && isInsideDir(canon, agyHooksDir)) {
           return {
             kind: "deny",
             by: "Cantrip safety",

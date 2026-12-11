@@ -2,7 +2,7 @@ import { createHash, randomUUID, type Hash } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
-import type { BackendActivityEvent, BackendRunHandle, BackendTurnHistory, HostBackendRuntime, ToolDecision } from "./backends";
+import { validatePrivateLocalURL, type BackendActivityEvent, type BackendRunHandle, type BackendTurnHistory, type HostBackendRuntime, type PrivateLocalConfig, type ToolDecision } from "./backends";
 import { ChildWorktreeCoordinator, type ChildWorktreeInfo } from "./childWorktrees";
 import type { HostBackendMonitor } from "./cliDiscovery";
 import { HOST_BACKENDS, type HostBackendKind, type HostConfigStore } from "./hostConfig";
@@ -95,6 +95,8 @@ interface PersistedSessionMetadata {
   title: string;
   customTitle: string;
   isLocked: boolean;
+  isLocalPrivate?: boolean;
+  privateLocal?: PrivateLocalConfig;
   workdir: string;
   sectionID?: string | null;
   backend?: HostBackendKind | null;
@@ -147,6 +149,8 @@ export class HostSession {
   readonly id: string;
   readonly isCantripHome: boolean;
   readonly isCantripHomeBackground: boolean;
+  readonly isLocalPrivate: boolean;
+  privateLocal: PrivateLocalConfig;
   title: string;
   customTitle: string;
   isLocked: boolean;
@@ -199,7 +203,15 @@ export class HostSession {
     this.id = meta.id;
     this.isCantripHome = Boolean(flags.isCantripHome);
     this.isCantripHomeBackground = Boolean(flags.isCantripHomeBackground);
-    this.title = meta.title || (this.isCantripHome ? "Cantrip Home" : "New chat");
+    this.isLocalPrivate = Boolean(meta.isLocalPrivate);
+    this.privateLocal = meta.privateLocal ?? {
+      baseURL: configStore.current.localBaseURL || "http://127.0.0.1:11434",
+      model: configStore.current.localModel || "",
+      contextWindow: 8192,
+      systemPrompt: "",
+      api: (configStore.current.localBaseURL || "").endsWith("/v1") ? "openai" : "ollama",
+    };
+    this.title = meta.title || (this.isCantripHome ? "Cantrip Home" : this.isLocalPrivate ? "Private Local" : "New chat");
     this.customTitle = meta.customTitle || "";
     this.isLocked = Boolean(meta.isLocked || this.isCantripHome || this.isCantripHomeBackground);
     this.workdir = meta.workdir || configStore.current.defaultWorkdir || homedir();
@@ -279,6 +291,7 @@ export class HostSession {
       title: this.title,
       customTitle: this.customTitle,
       isLocked: this.isLocked,
+      ...(this.isLocalPrivate ? { isLocalPrivate: true, privateLocal: this.privateLocal } : {}),
       workdir: this.workdir,
       sectionID: this.sectionID,
       backend: this.ownBackend,
@@ -679,6 +692,7 @@ export class HostSession {
         config,
         localAPIKey: this.configStore.apiKey,
         hostDataDir: this.hostDataDir,
+        ...(this.isLocalPrivate ? { privateLocal: this.privateLocal } : {}),
         checkTool,
       },
       (event) => {
@@ -733,7 +747,9 @@ export class HostSession {
             this.currentRunPrompt = undefined;
             this.currentRunBackend = undefined;
             this.runningBackendKind = undefined;
-            this.hookEngine.fireAsyncEvent("OnDone", policyCtx, replyMsg.text.slice(0, 300));
+            if (!this.isLocalPrivate) {
+              this.hookEngine.fireAsyncEvent("OnDone", policyCtx, replyMsg.text.slice(0, 300));
+            }
             this.touch();
             this.onRunSettled?.(true, replyMsg.text);
             this.drainQueueIfReady();
@@ -760,7 +776,9 @@ export class HostSession {
             this.canResume = true;
             this.interruptionAwaitsResume = true;
             this.runningBackendKind = undefined;
-            this.hookEngine.fireAsyncEvent("OnFailure", policyCtx, event.message);
+            if (!this.isLocalPrivate) {
+              this.hookEngine.fireAsyncEvent("OnFailure", policyCtx, event.message);
+            }
             this.touch();
             this.onRunSettled?.(false, event.message);
             break;
@@ -1080,6 +1098,9 @@ export class HostSession {
   }
 
   updateModelSettings(body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+    if (this.isLocalPrivate) {
+      return { status: 400, body: { error: "Private Local tabs use Private Local settings and cannot switch to a cloud backend." } };
+    }
     if (body.revision !== this.modelSettingsRevision) {
       return { status: 409, body: { error: "Model settings changed. Reload before saving." } };
     }
@@ -1191,6 +1212,36 @@ export class HostSession {
     return readFileSync(target);
   }
 
+  privateSettingsSnapshot(): Record<string, unknown> {
+    return {
+      revision: this.modelSettingsRevision,
+      configuration: { ...this.privateLocal },
+    };
+  }
+
+  updatePrivateSettings(body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
+    if (!this.isLocalPrivate) return { status: 400, body: { error: "Not a Private Local session." } };
+    if (typeof body.revision === "string" && body.revision !== this.modelSettingsRevision) {
+      return { status: 409, body: { error: "Private Local settings changed elsewhere.", ...this.privateSettingsSnapshot() } };
+    }
+    const cfg = (body.configuration && typeof body.configuration === "object" ? body.configuration : body) as Record<string, unknown>;
+    const nextBase = typeof cfg.baseURL === "string" ? cfg.baseURL.trim() : this.privateLocal.baseURL;
+    const checked = validatePrivateLocalURL(nextBase);
+    if (!checked.ok) return { status: 422, body: { error: checked.error } };
+    const nextModel = typeof cfg.model === "string" ? cfg.model.trim().slice(0, 200) : this.privateLocal.model;
+    const nextAPI = cfg.api === "openai" || cfg.api === "ollama" ? cfg.api : this.privateLocal.api;
+    const nextCtx = typeof cfg.contextWindow === "number" && Number.isFinite(cfg.contextWindow)
+      ? Math.max(1024, Math.min(262_144, Math.round(cfg.contextWindow)))
+      : this.privateLocal.contextWindow;
+    const nextSys = typeof cfg.systemPrompt === "string" ? cfg.systemPrompt.slice(0, 8000) : this.privateLocal.systemPrompt;
+
+    this.privateLocal = { baseURL: checked.url, model: nextModel, contextWindow: nextCtx, systemPrompt: nextSys, api: nextAPI };
+    this.modelSettingsRevCounter += 1;
+    this.saveMetadata();
+    this.touch(false);
+    return { status: 200, body: this.privateSettingsSnapshot() };
+  }
+
   // MARK: - Snapshots
 
   summary(): Record<string, unknown> {
@@ -1204,7 +1255,7 @@ export class HostSession {
       title: this.title,
       customTitle: this.customTitle,
       isLocked: this.isLocked,
-      isLocalPrivate: false,
+      isLocalPrivate: this.isLocalPrivate,
       isCantripHome: this.isCantripHome,
       isCantripHomeBackground: this.isCantripHomeBackground,
       workdir: this.workdir,
@@ -1218,7 +1269,7 @@ export class HostSession {
       pendingInputCount: this.pendingInputs.size,
       pendingInputs: this.pendingInputSnapshots(),
       modelSettingsRevision: this.modelSettingsRevision,
-      backend: this.effectiveBackend,
+      backend: this.isLocalPrivate ? "Private Local" : this.effectiveBackend,
       hasOwnBackend: this.ownBackend !== null,
       historyRevision: this.historyRevision,
       ...(this.lastActivityAt ? { lastActivityAt: this.lastActivityAt } : {}),
@@ -1236,7 +1287,7 @@ export class HostSession {
           statusLine: this.isStreaming ? "Working in worktree…" : "Finished",
         },
       } : {}),
-      supportsPrivateLocalSettings: false,
+      supportsPrivateLocalSettings: this.isLocalPrivate,
       supportsInputRequests: true,
       supportsChatInputReplies: true,
       supportsTabMetadata: !this.isCantripHome && !this.isCantripHomeBackground,
@@ -1258,8 +1309,8 @@ export class HostSession {
       ...(this.deletedMessageIDs.length ? { deletedMessageIDs: this.deletedMessageIDs } : {}),
       supportsTerminal: true,
       terminalBusy: this.terminal.isRunning,
-      supportsBackendCommands: true,
-      supportsChildTabs: !this.isCantripHome && !this.isCantripHomeBackground && !this.parentID,
+      supportsBackendCommands: !this.isLocalPrivate,
+      supportsChildTabs: !this.isCantripHome && !this.isCantripHomeBackground && !this.parentID && !this.isLocalPrivate,
       supportsMessageReplies: true,
       supportsClientLocation: true,
       ...(this.isCantripHome ? { supportsBackgroundRuns: true, backgroundActiveCount: 0, backgroundInputCount: 0 } : {}),
@@ -1297,7 +1348,7 @@ export class HostSession {
         text: m.text,
         thinking: m.thinking,
         activities: m.activities,
-        isLocalPrivate: false,
+        isLocalPrivate: this.isLocalPrivate,
         ...(m.threadID ? { threadID: m.threadID } : {}),
         ...(m.displayText ? { displayText: m.displayText } : {}),
         ...(m.images?.length ? { images: m.images } : {}),
@@ -1357,14 +1408,15 @@ export class HostSessionManager {
 
   private createOrLoadSession(
     id: string,
-    flags: { isCantripHome?: boolean; isCantripHomeBackground?: boolean; workdir?: string; sectionID?: string | null; title?: string } = {},
+    flags: { isCantripHome?: boolean; isCantripHomeBackground?: boolean; isLocalPrivate?: boolean; workdir?: string; sectionID?: string | null; title?: string } = {},
   ): HostSession {
     const metaFile = join(this.hostDataDir, "tabs", `${id}.json`);
     let meta: PersistedSessionMetadata = {
       id,
-      title: flags.title ?? (flags.isCantripHome ? "Cantrip Home" : flags.isCantripHomeBackground ? "Background Log" : "New chat"),
+      title: flags.title ?? (flags.isCantripHome ? "Cantrip Home" : flags.isCantripHomeBackground ? "Background Log" : flags.isLocalPrivate ? "Private Local" : "New chat"),
       customTitle: "",
       isLocked: Boolean(flags.isCantripHome || flags.isCantripHomeBackground),
+      ...(flags.isLocalPrivate ? { isLocalPrivate: true } : {}),
       workdir: flags.workdir || this.configStore.current.defaultWorkdir || homedir(),
       sectionID: flags.sectionID ?? null,
       backend: null,
@@ -1441,12 +1493,13 @@ export class HostSessionManager {
     return this.tabs.find((t) => t.id.toUpperCase() === upper) ?? null;
   }
 
-  createTab(options: { sectionID?: string | null; workdir?: string; title?: string } = {}): HostSession {
+  createTab(options: { sectionID?: string | null; workdir?: string; title?: string; isLocalPrivate?: boolean } = {}): HostSession {
     const id = randomUUID().toUpperCase();
     const session = this.createOrLoadSession(id, {
       sectionID: options.sectionID ?? null,
       workdir: options.workdir,
       title: options.title,
+      isLocalPrivate: options.isLocalPrivate,
     });
     session.saveMetadata();
     this.tabs.push(session);
@@ -1577,7 +1630,7 @@ export class HostSessionManager {
 
   async forkQueuedToChild(parentID: string, promptID: string): Promise<{ childID?: string; session?: Record<string, unknown>; error?: string; status?: number }> {
     const parent = this.getSession(parentID);
-    if (!parent || parent.isCantripHome || parent.isCantripHomeBackground || parent.parentID) {
+    if (!parent || parent.isCantripHome || parent.isCantripHomeBackground || parent.parentID || parent.isLocalPrivate) {
       return { error: "This session does not support child tabs.", status: 400 };
     }
     const item = parent.getQueuedItem(promptID);

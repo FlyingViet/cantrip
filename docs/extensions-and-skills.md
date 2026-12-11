@@ -319,5 +319,6 @@ were answered from the cache. Avoid it for servers whose tools change while
 they run or that must do work at startup; they need to start with the session.
 
 For manifests, tool configuration, and dashboard APIs, use the
-[plugin developer reference](../PLUGINS.md). Windows uses the same manifest
-format but a different host; follow [Windows plugins](../windows/PLUGINS.md).
+[plugin developer reference](../PLUGINS.md). Cantrip for Windows shares the
+same Skills library (`<dataDir>/skills` & `~/.agents/skills`), Cantrip Hooks,
+and shared MCP server hub via the unified Windows host.

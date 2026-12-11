@@ -39,6 +39,14 @@ export interface ToolDecision {
   additionalContext?: string;
 }
 
+export interface PrivateLocalConfig {
+  baseURL: string;
+  model: string;
+  contextWindow: number;
+  systemPrompt: string;
+  api: "ollama" | "openai";
+}
+
 export interface BackendRunRequest {
   tabID: string;
   backend: HostBackendKind;
@@ -55,6 +63,8 @@ export interface BackendRunRequest {
   localAPIKey: string;
   hostDataDir: string;
   homeDirOverride?: string;
+  /** When set, runs strictly against this self-hosted Private Local server (never cloud). */
+  privateLocal?: PrivateLocalConfig;
   checkTool: (action: NormalizedToolAction) => Promise<ToolDecision>;
 }
 
@@ -199,6 +209,9 @@ export class StandardHostBackendRuntime implements HostBackendRuntime {
   constructor(private readonly monitor: HostBackendMonitor) {}
 
   run(request: BackendRunRequest, onEvent: (event: BackendRunEvent) => void): BackendRunHandle {
+    if (request.privateLocal) {
+      return runPrivateLocal(request, request.privateLocal, onEvent);
+    }
     if (request.backend === "Local Model") {
       return runLocalOpenAI(request, onEvent);
     }
@@ -1188,10 +1201,180 @@ export function runCopilotACP(
   };
 }
 
-// MARK: - 5. Local OpenAI-Compatible Streaming Backend (/v1/chat/completions)
+// MARK: - 5. Local OpenAI-Compatible & Private Local (Ollama + OpenAI-compatible) Backends
+
+/** Strict URL policy for Private Local: HTTPS anywhere, plaintext HTTP only on loopback. */
+export function validatePrivateLocalURL(raw: string): { ok: true; url: string } | { ok: false; error: string } {
+  const trimmed = raw.trim().replace(/\/+$/, "");
+  if (!trimmed) return { ok: false, error: "Enter your self-hosted server URL." };
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "Invalid server URL." };
+  }
+  if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+    return { ok: false, error: "Server URL cannot contain credentials, query parameters, or fragments." };
+  }
+  const host = parsed.hostname.toLowerCase();
+  const isLoopback = host === "127.0.0.1" || host === "localhost" || host === "::1" || host === "[::1]";
+  if (parsed.protocol === "https:") return { ok: true, url: trimmed };
+  if (parsed.protocol === "http:" && isLoopback) return { ok: true, url: trimmed };
+  return { ok: false, error: "Use https:// for remote self-hosted servers; plain http:// is allowed only on loopback (127.0.0.1 / localhost)." };
+}
+
+export async function listPrivateLocalModels(
+  baseURL: string,
+  api: "ollama" | "openai",
+  apiKey?: string,
+  fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis),
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const checked = validatePrivateLocalURL(baseURL);
+  if (!checked.ok) return { status: 422, body: { error: checked.error } };
+  const endpoint = api === "ollama"
+    ? `${checked.url}/api/tags`
+    : checked.url.endsWith("/models") ? checked.url : `${checked.url}/models`;
+  try {
+    const headers: Record<string, string> = { accept: "application/json" };
+    if (api === "openai" && apiKey) headers.authorization = `Bearer ${apiKey}`;
+    const res = await fetchImpl(endpoint, { method: "GET", headers, redirect: "manual", credentials: "omit", signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return { status: 502, body: { error: `Self-hosted server returned HTTP ${res.status}.` } };
+    const json = await res.json() as { models?: Array<{ name?: string; id?: string }>; data?: Array<{ id?: string }> };
+    const names = api === "ollama"
+      ? (json.models ?? []).map((m) => String(m.name ?? m.id ?? "")).filter(Boolean)
+      : (json.data ?? []).map((m) => String(m.id ?? "")).filter(Boolean);
+    return { status: 200, body: { models: [...new Set(names)].sort() } };
+  } catch (error) {
+    return { status: 502, body: { error: `Could not reach self-hosted server: ${error instanceof Error ? error.message : String(error)}` } };
+  }
+}
+
+/** Returns `apiKey` ONLY when `targetURL` has the exact same origin as the configured `localBaseURL`. */
+export function scopedLocalAPIKey(targetURL: string, configuredBaseURL: string, apiKey: string | undefined): string | undefined {
+  if (!apiKey || !configuredBaseURL.trim()) return undefined;
+  try {
+    const a = new URL(targetURL);
+    const b = new URL(configuredBaseURL.trim());
+    return a.origin.toLowerCase() === b.origin.toLowerCase() ? apiKey : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function runPrivateLocal(
+  req: BackendRunRequest,
+  cfg: PrivateLocalConfig,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const checked = validatePrivateLocalURL(cfg.baseURL);
+  if (!checked.ok) {
+    onEvent({ type: "failure", message: checked.error });
+    return { cancel() {} };
+  }
+  if (!cfg.model.trim()) {
+    onEvent({ type: "failure", message: "Choose a model in Private Local settings first." });
+    return { cancel() {} };
+  }
+  if (cfg.api === "openai") {
+    return runOpenAICompatStream(
+      {
+        baseURL: checked.url,
+        model: cfg.model.trim(),
+        systemPrompt: cfg.systemPrompt,
+        apiKey: scopedLocalAPIKey(checked.url, req.config.localBaseURL, req.localAPIKey),
+        previousTurns: req.previousTurns,
+        prompt: req.prompt,
+      },
+      onEvent,
+    );
+  }
+  // Ollama /api/chat NDJSON stream
+  const controller = new AbortController();
+  let finished = false;
+  const finish = (ev: BackendRunEvent) => { if (!finished) { finished = true; onEvent(ev); } };
+  void (async () => {
+    const messages = [
+      ...(cfg.systemPrompt.trim() ? [{ role: "system", content: cfg.systemPrompt.trim() }] : []),
+      ...req.previousTurns.slice(-20).map((t) => ({ role: t.role, content: t.text })),
+      { role: "user", content: req.prompt },
+    ];
+    try {
+      const response = await fetch(`${checked.url}/api/chat`, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/x-ndjson" },
+        body: JSON.stringify({
+          model: cfg.model.trim(),
+          messages,
+          stream: true,
+          options: { num_ctx: Math.max(1024, Math.min(262_144, cfg.contextWindow || 8192)) },
+        }),
+        redirect: "manual",
+        credentials: "omit",
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) {
+        const text = await response.text().catch(() => "");
+        finish({ type: "failure", message: `Ollama returned HTTP ${response.status}${text ? `: ${text.slice(0, 200)}` : ""}` });
+        return;
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        let nl = buffer.indexOf("\n");
+        while (nl !== -1) {
+          const line = buffer.slice(0, nl).trim();
+          buffer = buffer.slice(nl + 1);
+          nl = buffer.indexOf("\n");
+          if (!line) continue;
+          try {
+            const obj = JSON.parse(line) as { message?: { content?: string; thinking?: string }; done?: boolean; error?: string };
+            if (obj.error) { finish({ type: "failure", message: obj.error }); return; }
+            if (obj.message?.thinking) onEvent({ type: "thinkingDelta", text: obj.message.thinking });
+            if (obj.message?.content) onEvent({ type: "textDelta", text: obj.message.content });
+            if (obj.done) { finish({ type: "done" }); return; }
+          } catch { /* ignore partial */ }
+        }
+      }
+      finish({ type: "done" });
+    } catch (error) {
+      if (controller.signal.aborted) finish({ type: "done" });
+      else finish({ type: "failure", message: error instanceof Error ? error.message : String(error) });
+    }
+  })();
+  return { cancel() { finished = true; controller.abort(); } };
+}
 
 function runLocalOpenAI(
   req: BackendRunRequest,
+  onEvent: (event: BackendRunEvent) => void,
+): BackendRunHandle {
+  const base = req.config.localBaseURL.trim().replace(/\/+$/, "");
+  const model = (req.model || req.config.localModel).trim();
+  if (!base) {
+    onEvent({ type: "failure", message: "Configure a Local Model Base URL in Settings → Models first." });
+    return { cancel() {} };
+  }
+  if (!model) {
+    onEvent({ type: "failure", message: "Configure a Local Model name in Settings → Models first." });
+    return { cancel() {} };
+  }
+  const checked = validatePrivateLocalURL(base);
+  if (!checked.ok) {
+    onEvent({ type: "failure", message: checked.error });
+    return { cancel() {} };
+  }
+  return runOpenAICompatStream(
+    { baseURL: checked.url, model, apiKey: req.localAPIKey, previousTurns: req.previousTurns, prompt: req.prompt },
+    onEvent,
+  );
+}
+
+function runOpenAICompatStream(
+  opts: { baseURL: string; model: string; systemPrompt?: string; apiKey?: string; previousTurns: BackendTurnHistory[]; prompt: string },
   onEvent: (event: BackendRunEvent) => void,
 ): BackendRunHandle {
   const controller = new AbortController();
@@ -1203,29 +1386,22 @@ function runLocalOpenAI(
   };
 
   void (async () => {
-    const base = req.config.localBaseURL.trim().replace(/\/+$/, "");
-    const model = (req.model || req.config.localModel).trim();
-    if (!base) {
-      finish({ type: "failure", message: "Configure a Local Model Base URL in Settings → Models first." });
-      return;
-    }
-    if (!model) {
-      finish({ type: "failure", message: "Configure a Local Model name in Settings → Models first." });
-      return;
-    }
-    const endpoint = base.endsWith("/chat/completions") ? base : `${base}/chat/completions`;
+    const endpoint = opts.baseURL.endsWith("/chat/completions") ? opts.baseURL : `${opts.baseURL}/chat/completions`;
     const messages = [
-      ...req.previousTurns.slice(-20).map((t) => ({ role: t.role, content: t.text })),
-      { role: "user", content: req.prompt },
+      ...(opts.systemPrompt?.trim() ? [{ role: "system", content: opts.systemPrompt.trim() }] : []),
+      ...opts.previousTurns.slice(-20).map((t) => ({ role: t.role, content: t.text })),
+      { role: "user", content: opts.prompt },
     ];
     const headers: Record<string, string> = { "content-type": "application/json", accept: "text/event-stream" };
-    if (req.localAPIKey) headers.authorization = `Bearer ${req.localAPIKey}`;
+    if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
 
     try {
       const response = await fetch(endpoint, {
         method: "POST",
         headers,
-        body: JSON.stringify({ model, messages, stream: true }),
+        body: JSON.stringify({ model: opts.model, messages, stream: true }),
+        redirect: "manual",
+        credentials: "omit",
         signal: controller.signal,
       });
       if (!response.ok || !response.body) {
