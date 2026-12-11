@@ -131,6 +131,7 @@ final class HostServices {
             MacNotices.remove([id.uuidString])
         }
         CantripHomeStore.shared.attach(manager: manager)
+        GracefulRestartCoordinator.shared.attach(services: self)
         HomeUpcoming.shared.start(manager: manager)
         BackendUpdater.shared.start(manager: manager)
         AppSettings.shared.$cantripHomeEnabled
@@ -344,17 +345,23 @@ final class HostServices {
         manager.continueRestoredWork()
     }
 
-    func stop() {
+    func stop(gracefulRestart: Bool = false, alreadyCheckpointed: Bool = false) {
+        HomeUpcoming.shared.stop()
         remoteControlServer?.stop()
         OpenAIEndpoint.shared.stop()
-        for session in manager.managedSessions {
-            session.antigravity.terminateProcessForShutdown()
-            for backend in session.councilInstances.values {
-                (backend as? AntigravityBackend)?.terminateProcessForShutdown()
+        if !alreadyCheckpointed {
+            var checkpointed = 0
+            for session in manager.managedSessions {
+                if session.checkpointForGracefulShutdown(gracefulRestart: gracefulRestart) {
+                    checkpointed += 1
+                }
             }
-        }
-        for error in RunJournal.drainForTermination() {
-            Log.write("run-journal: exit flush failed code=\((error as NSError).code)")
+            if gracefulRestart {
+                Log.write("graceful-restart: checkpointed \(checkpointed) active session(s) before exit")
+            }
+            for error in RunJournal.drainForTermination() {
+                Log.write("run-journal: exit flush failed code=\((error as NSError).code)")
+            }
         }
         CrashRecovery.markCleanExit()
     }

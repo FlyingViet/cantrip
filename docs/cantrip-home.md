@@ -110,6 +110,39 @@ remote API and `cantrip handoffs --json`), and the child tab's record says Home
 asked for it (`startedBy: homeRequest`). A refused handoff is never dropped: it
 stays in the queue and runs when the tab is free.
 
+### Queue management and graceful restart
+
+Cantrip Home (and paired clients) can inspect, edit, merge, and reorder queued
+prompts and queued handoffs on any open non-private tab, and trigger a safe
+graceful restart:
+
+- **Inspect queues:** `cantrip queue list [TAB_ID] [--full] [--json]` lists each
+  queued item's position, queue item ID, linked handoff ID/summary, and
+  `Depends on:` metadata.
+- **Edit in place:** `cantrip queue edit <TAB_ID> <ITEM_OR_HANDOFF_ID> --text "..." [--summary "..."]`
+  (or `--stdin`) updates the queued prompt in place while keeping its queue
+  position and syncing its linked handoff record.
+- **Merge related items:** `cantrip queue merge <TAB_ID> <ID1> <ID2> [...] [--text "..." | --stdin] [--summary "..."] [--clear-depends-on]`
+  consolidates two or more queued prompts or handoffs into a single prompt at
+  the earliest merged item's position, preserving Home handoff headers,
+  `Depends on:` lines, and handoff lineage (`mergedFromIDs` / `mergedIntoID`).
+- **Reorder durably:** `cantrip queue reorder <TAB_ID> --order <ID1,ID2,...>`
+  (or `--move <ID> --to <1-based-pos>|--before <OTHER>|--after <OTHER>` or
+  `--front <ID>`) writes a durable `queue_reordered` event to `RunJournal` so
+  the exact order survives restarts.
+- **Home protocol blocks:** Home can also perform queue edits/merges/reorders
+  declaratively via a fenced `cantrip-queue` JSON block, and initiate a safe
+  graceful restart via `cantrip restart [--when-idle | --now] [--reason "..."]`
+  (plus `status` / `cancel`) or a fenced `cantrip-restart` JSON block.
+- **Safety and resume-first recovery:** Hard blocks on abrupt kills (`kill`,
+  `pkill`, `killall`, `launchctl`, `cantrip daemon stop/restart`) remain
+  strictly enforced, and `cantrip restart` obeys `@cantrip-restart` quiet-window
+  rules in `AgentPolicy`. Before restarting, Cantrip finishes Home's active
+  reply, checkpoints every running tab's partial output, tool steps, and queue
+  without firing spurious completion/failure callbacks, and flushes all
+  `RunJournal`s. On startup, interrupted in-flight turns strictly resume where
+  they left off before the tab dequeues any queued prompt or handoff.
+
 ### Open a new tab
 
 Ask Home for a new tab ("make a tab for the new app under Apps", "do this in

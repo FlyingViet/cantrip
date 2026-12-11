@@ -43,6 +43,10 @@ final class HostControl {
                 return HandoffReport.snapshot(manager: manager, days: request["days"] as? Int ?? HandoffReport.defaultDays,
                                               notes: request["notes"] as? Bool ?? false)
             }
+        case "queue":
+            return QueueManagementService.handleCLI(request, manager: manager)
+        case "restart":
+            return GracefulRestartCoordinator.shared.handleCLI(request)
         case "mcp":
             return mcp(request)
         case "api":

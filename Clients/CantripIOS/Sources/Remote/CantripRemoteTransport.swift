@@ -19,6 +19,7 @@ enum CantripRemoteError: LocalizedError {
     case autoDeliveryUnsupported
     case queueRemovalUnsupported
     case queueSendNowUnsupported
+    case queueManagementUnsupported
     case childTabsUnsupported
     case startFreshUnsupported
     case tabMetadataUnsupported
@@ -82,6 +83,8 @@ enum CantripRemoteError: LocalizedError {
             return "Update and reopen Cantrip on your Mac to remove queued messages from Cantrip Agent."
         case .queueSendNowUnsupported:
             return "Update and reopen Cantrip on your Mac to send queued messages now from Cantrip Agent. The message is still queued."
+        case .queueManagementUnsupported:
+            return "Update and reopen Cantrip on your Mac to edit, merge, or reorder queued messages."
         case .childTabsUnsupported:
             return "Update and reopen Cantrip on your Mac to run queued messages in child tabs. The message is still queued."
         case .startFreshUnsupported:

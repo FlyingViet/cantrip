@@ -326,7 +326,7 @@ enum ShellCommandText {
             cleaned.append(word)
             index += 1
         }
-        let wrappers: Set<String> = ["env", "nohup", "time", "command", "exec", "builtin", "nice", "caffeinate", "noglob", "xargs"]
+        let wrappers: Set<String> = ["env", "nohup", "time", "command", "exec", "builtin", "nice", "caffeinate", "noglob", "xargs", "timeout", "gtimeout", "arch"]
         // Shell keywords that start a command inside if/while/for/{ … } blocks.
         let keywords: Set<String> = ["if", "then", "else", "elif", "do", "while", "until", "!", "{"]
         while let first = cleaned.first {
@@ -334,10 +334,30 @@ enum ShellCommandText {
                 cleaned.removeFirst()
                 continue
             }
-            if first.range(of: #"^[A-Za-z_][A-Za-z0-9_]*=.*"#, options: .regularExpression) != nil
-                || wrappers.contains(baseName(first)) {
+            if first.range(of: #"^[A-Za-z_][A-Za-z0-9_]*=.*"#, options: .regularExpression) != nil {
                 cleaned.removeFirst()
-                while let flag = cleaned.first, flag.hasPrefix("-") { cleaned.removeFirst() }
+                continue
+            }
+            let base = baseName(first)
+            if wrappers.contains(base) {
+                cleaned.removeFirst()
+                // Consume flags and any required option value (e.g. `env -u VAR`, `nice -n 5`,
+                // `timeout -k 5 10`, `arch -arm64`).
+                while let flag = cleaned.first, flag.hasPrefix("-") {
+                    cleaned.removeFirst()
+                    if flag == "--" { break }
+                    let takesValue: Bool = switch base {
+                    case "env": ["-u", "-C", "-S", "-P"].contains(flag)
+                    case "nice": flag == "-n"
+                    case "timeout", "gtimeout": ["-k", "-s", "--kill-after", "--signal"].contains(flag)
+                    default: false
+                    }
+                    if takesValue, !cleaned.isEmpty { cleaned.removeFirst() }
+                }
+                if (base == "timeout" || base == "gtimeout"), let duration = cleaned.first,
+                   duration.range(of: #"^[0-9]+(?:\.[0-9]+)?[smhd]?$"#, options: .regularExpression) != nil {
+                    cleaned.removeFirst()
+                }
                 continue
             }
             break

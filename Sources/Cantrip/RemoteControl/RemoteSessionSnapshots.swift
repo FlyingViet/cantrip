@@ -256,6 +256,9 @@ extension RemoteControlServer {
             "supportsMacContext": true,
             "supportsQueueRemoval": true,
             "supportsQueueSendNow": true,
+            "supportsQueueEdit": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
+            "supportsQueueMerge": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
+            "supportsQueueReorder": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
             "supportsPagedHistory": true,
             "supportsIdempotentSend": true,
             "supportsStartFresh": session.supportsStartFresh,
@@ -354,6 +357,10 @@ extension RemoteControlServer {
                     "text": prompt.text,
                 ]
                 object["plan"] = session.queuePlans[prompt.id]?.snapshot
+                if let handoff = CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: prompt) {
+                    object["handoffID"] = handoff.id.uuidString
+                    object["handoffSummary"] = handoff.summary
+                }
                 if presentation.replacesText {
                     object["displayText"] = TabMentions.plain(presentation.text)
                     object["images"] = presentation.imageIDs.map { ["id": $0] }
@@ -495,6 +502,10 @@ extension RemoteControlServer {
         let historyStartID = session.messages.first?.id.uuidString ?? "empty"
         let queued = session.queued
         let plans = session.queuePlans.mapValues(\.snapshot)
+        let queuedHandoffs: [UUID: (id: String, summary: String)] = Dictionary(uniqueKeysWithValues: queued.compactMap { prompt in
+            guard let handoff = CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: prompt) else { return nil }
+            return (prompt.id, (handoff.id.uuidString, handoff.summary))
+        })
         let home = HomeReplyView(session)
         let live = session.liveReplyID
         let tags = ThreadTags.tags(in: session.messages, range: candidateStart..<end, sessionID: sessionID)
@@ -557,6 +568,10 @@ extension RemoteControlServer {
                     "images": presentation.imageIDs.map { ["id": $0] },
                 ]
                 object["plan"] = plans[prompt.id]
+                if let handoff = queuedHandoffs[prompt.id] {
+                    object["handoffID"] = handoff.id
+                    object["handoffSummary"] = handoff.summary
+                }
                 return object
             }
             return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])

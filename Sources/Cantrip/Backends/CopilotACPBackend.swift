@@ -119,6 +119,19 @@ final class CopilotACPBackend: Backend, CantripHomeGuardedBackend {
         queue.async { [weak self] in self?.sessionID = nil }
     }
 
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) {
+        queue.sync {
+            cancelInputs()
+            generation += 1
+            promptInFlight = false
+            promptRequestID = nil
+            suppressUpdates = false
+            queuedPrompt = nil
+            currentOnEvent = nil
+            pending.removeAll()
+        }
+    }
+
     func interruptTurn() -> Bool {
         var interrupted = false
         queue.sync {

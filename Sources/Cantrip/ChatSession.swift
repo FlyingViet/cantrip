@@ -748,7 +748,7 @@ final class ChatSession: ObservableObject {
         }
         invalidateRouting()
         deliveryStatus = nil
-        let wasBusy = isStreaming || !queued.isEmpty || autoResumePending
+        let wasBusy = isStreaming || !queued.isEmpty || autoResumePending || awaitsLaunchResume || hasRestoredInterruptedRun
         if !pendingInputs.isEmpty, mode != .interrupt {
             enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: replyTo)
             deliveryStatus = "Queued. Answer the input request above to continue the current task."
@@ -891,13 +891,17 @@ final class ChatSession: ObservableObject {
         guard !prompt.isEmpty else { return }
         let effectiveReply = replyTo ?? queuedItem?.replyTo
         guard isStreaming else {
-            // Messages wait behind an interrupted run that is about to continue, unless redirected,
-            // and behind a child tab's merge into this checkout (a few seconds).
+            // Messages wait behind an interrupted run that is about to continue (including right
+            // after launch before `continueRestoredWork` runs), unless redirected, and behind a
+            // child tab's merge into this checkout (a few seconds).
             // A paused queue stays put: a new message runs now instead of waiting behind it.
-            if (!queued.isEmpty && !queuePaused) || (autoResumePending && !interrupt) || childMergeHold {
+            let holdsForInterruptedRun = (autoResumePending || awaitsLaunchResume || hasRestoredInterruptedRun) && !interrupt
+            if (!queued.isEmpty && !queuePaused) || holdsForInterruptedRun || childMergeHold {
                 enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
-                if autoResumePending {
+                if autoResumePending || awaitsLaunchResume {
                     deliveryStatus = "Queued: Cantrip finishes the interrupted task first."
+                } else if hasRestoredInterruptedRun {
+                    deliveryStatus = Self.pausedQueueStatus
                 } else if childMergeHold {
                     deliveryStatus = "Queued: a child tab's work is merging into this tab's checkout."
                 }

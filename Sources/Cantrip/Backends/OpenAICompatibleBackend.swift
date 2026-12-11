@@ -223,6 +223,11 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         task = nil
     }
 
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) {
+        onEvent = nil
+        cancel()
+    }
+
     func reset() {
         cancel()
         history.removeAll()

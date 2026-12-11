@@ -630,6 +630,9 @@ protocol Backend {
     /// Returns false if unsupported/no live process (caller should
     /// hard-cancel instead).
     func interruptTurn() -> Bool
+    /// Terminates any active child process cleanly during host shutdown or graceful restart
+    /// without invoking `.done`/`.failure` callbacks or clearing saved native session IDs.
+    func terminateProcessForShutdown(graceSeconds: TimeInterval)
 }
 
 extension Backend {
@@ -644,6 +647,7 @@ extension Backend {
         injectMidTurn(text, completion: completion)
     }
     func interruptTurn() -> Bool { false }
+    func terminateProcessForShutdown(graceSeconds: TimeInterval) {}
 }
 
 /// Status lines for a run kept open only by detached background agents.

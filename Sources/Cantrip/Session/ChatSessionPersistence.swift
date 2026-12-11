@@ -926,7 +926,11 @@ extension ChatSession {
         currentRunStartedAt = run.startedAt
         currentRunMode = run.mode
         currentRunBackend = run.backend.flatMap(BackendKind.init(rawValue:))
-            ?? run.backends.compactMap(BackendKind.init(rawValue:)).first
+            ?? run.backends.compactMap { label in
+                BackendKind(rawValue: label)
+                    ?? label.components(separatedBy: " · ").first.flatMap(BackendKind.init(rawValue:))
+            }.first
+            ?? (run.mode == .single ? effectiveBackendKind : nil)
         currentAttempt = run.attemptNumber
         currentRunPrompt = run.prompt
         currentRunIncludesAmbientContext = run.includesAmbientContext
@@ -964,7 +968,9 @@ extension ChatSession {
             messages.append(ChatMessage(role: .user, text: run.prompt, runID: run.id))
         }
 
-        var interruptionMessage = "Run interrupted when Cantrip exited. Its partial output, completed steps, and queue were restored."
+        var interruptionMessage = run.lastInterruptionReason == RunJournal.gracefulRestartReason
+            ? "Run paused for Cantrip graceful restart. Its partial output, completed steps, and queue were restored."
+            : "Run interrupted when Cantrip exited. Its partial output, completed steps, and queue were restored."
         if let missing = run.missingHistory {
             interruptionMessage += " " + missing + " Check what already happened before repeating anything."
         }
@@ -973,7 +979,9 @@ extension ChatSession {
                 recordActivity(activity, messageID: message.id)
             }
         }
-        recordInterruption(RunJournal.exitInterruptionReason)
+        if run.lastInterruptionReason != RunJournal.gracefulRestartReason {
+            recordInterruption(RunJournal.exitInterruptionReason)
+        }
         if !messages.contains(where: { $0.runID == run.id && $0.text == interruptionMessage }) {
             appendRunMessage(ChatMessage(
                 role: .error,
@@ -982,6 +990,9 @@ extension ChatSession {
             ))
         }
         canResume = run.mode == .single && currentRunBackend != nil
+        if canResume, run.stoppedOnFailure && !runsUnattended {
+            interruptionAwaitsResume = true
+        }
         persistTranscript()
         Log.write(
             "run-journal: restored \(run.mode.rawValue) run \(run.id.uuidString.prefix(8))"

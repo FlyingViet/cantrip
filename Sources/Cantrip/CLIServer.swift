@@ -1,5 +1,57 @@
+import Darwin
 import Foundation
-import Network
+
+private final class CLIConnection: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fd: Int32
+    let peerPID: pid_t
+    private let writeQueue = DispatchQueue(label: "cantrip.cli.write")
+
+    init(fd: Int32, peerPID: pid_t) {
+        self.fd = fd
+        self.peerPID = peerPID
+    }
+
+    func send(_ object: [String: Any], close: Bool) {
+        guard var data = try? JSONSerialization.data(withJSONObject: object) else {
+            if close { self.close() }
+            return
+        }
+        data.append(0x0A)
+        writeQueue.async {
+            let descriptor = self.lock.withLock { self.fd }
+            guard descriptor >= 0 else { return }
+            data.withUnsafeBytes { raw in
+                guard let base = raw.baseAddress else { return }
+                var written = 0
+                while written < raw.count {
+                    let n = Darwin.write(descriptor, base.advanced(by: written), raw.count - written)
+                    if n > 0 {
+                        written += n
+                    } else if n < 0 && errno == EINTR {
+                        continue
+                    } else {
+                        break
+                    }
+                }
+            }
+            if close { self.close() }
+        }
+    }
+
+    func close() {
+        let old = lock.withLock { () -> Int32 in
+            let current = fd
+            fd = -1
+            return current
+        }
+        if old >= 0 { Darwin.close(old) }
+    }
+
+    deinit {
+        close()
+    }
+}
 
 private final class CLIRunLatch {
     private let lock = NSLock()
@@ -64,8 +116,15 @@ private final class CLIRunLatch {
 /// request line in ({"text", "backend"?, "cwd"?}), streamed JSON lines
 /// out ({"delta"} … {"done"} | {"error"}).
 final class CLIServer {
+    enum VerifiedCaller: Equatable {
+        case terminal
+        case tab(UUID)
+        case unverified
+    }
+
     static let shared = CLIServer()
-    private var listener: NWListener?
+    private var listenFD: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
     /// Persistent CLI backends so consecutive invocations keep context.
     private var backends: [BackendKind: Backend] = [:]
     private let journalSessionID: UUID
@@ -117,80 +176,194 @@ final class CLIServer {
     }
 
     private func startListener() {
-        listener?.cancel()
+        acceptSource?.cancel()
+        acceptSource = nil
+        if listenFD >= 0 {
+            Darwin.close(listenFD)
+            listenFD = -1
+        }
         try? FileManager.default.createDirectory(atPath: (Self.socketPath as NSString).deletingLastPathComponent,
                                                  withIntermediateDirectories: true,
                                                  attributes: [.posixPermissions: 0o700])
         try? FileManager.default.removeItem(atPath: Self.socketPath)
-        do {
-            // An empty NWParameters() fails with EINVAL on macOS 26; a stream stack works over a Unix path.
-            let params = NWParameters.tcp
-            params.requiredLocalEndpoint = NWEndpoint.unix(path: Self.socketPath)
-            let listener = try NWListener(using: params)
-            listener.newConnectionHandler = { [weak self] connection in
-                self?.serve(connection)
+        let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0 else {
+            Log.write("cli: socket failed (errno \(errno))")
+            return
+        }
+        var addr = sockaddr_un()
+        addr.sun_family = sa_family_t(AF_UNIX)
+        let pathBytes = Array(Self.socketPath.utf8)
+        let capacity = MemoryLayout.size(ofValue: addr.sun_path)
+        guard pathBytes.count < capacity else {
+            Darwin.close(fd)
+            Log.write("cli: socket path too long: \(Self.socketPath)")
+            return
+        }
+        withUnsafeMutableBytes(of: &addr.sun_path) { buffer in
+            buffer.copyBytes(from: pathBytes)
+            buffer[pathBytes.count] = 0
+        }
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size))
             }
-            listener.stateUpdateHandler = { state in
-                switch state {
-                case .ready:
-                    // Only this user may connect: the socket hands out the pairing token.
-                    chmod(Self.socketPath, 0o600)
-                case .failed(let error):
-                    Log.write("cli: listener failed: \(error.localizedDescription)")
-                default:
-                    break
-                }
+        }
+        guard bound == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            Log.write("cli: bind failed (errno \(err))")
+            return
+        }
+        // Only this user may connect: the socket hands out the pairing token and local control.
+        chmod(Self.socketPath, 0o600)
+        guard Darwin.listen(fd, 64) == 0 else {
+            let err = errno
+            Darwin.close(fd)
+            Log.write("cli: listen failed (errno \(err))")
+            return
+        }
+        _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK)
+        _ = fcntl(fd, F_SETFD, fcntl(fd, F_GETFD) | FD_CLOEXEC)
+        listenFD = fd
+        let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: listenerQueue)
+        source.setEventHandler { [weak self] in
+            self?.acceptPending()
+        }
+        source.resume()
+        acceptSource = source
+        Log.write("cli: listening at \(Self.socketPath)")
+    }
+
+    private func acceptPending() {
+        while listenFD >= 0 {
+            let clientFD = Darwin.accept(listenFD, nil, nil)
+            if clientFD < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { break }
+                break
             }
-            listener.start(queue: .global(qos: .userInitiated))
-            self.listener = listener
-            Log.write("cli: listening at \(Self.socketPath)")
-        } catch {
-            Log.write("cli: listener failed: \(error.localizedDescription)")
+            _ = fcntl(clientFD, F_SETFL, fcntl(clientFD, F_GETFL) & ~O_NONBLOCK)
+            _ = fcntl(clientFD, F_SETFD, fcntl(clientFD, F_GETFD) | FD_CLOEXEC)
+            var noSigPipe: Int32 = 1
+            setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
+            var peerUID: uid_t = 0
+            var peerGID: gid_t = 0
+            var peerPID: pid_t = 0
+            var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+            guard getpeereid(clientFD, &peerUID, &peerGID) == 0, peerUID == getuid(),
+                  getsockopt(clientFD, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0 else {
+                Darwin.close(clientFD)
+                continue
+            }
+            let connection = CLIConnection(fd: clientFD, peerPID: peerPID)
+            let readFD = dup(clientFD)
+            guard readFD >= 0 else {
+                connection.close()
+                continue
+            }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.serve(readFD: readFD, connection: connection)
+            }
         }
     }
 
-    private func serve(_ connection: NWConnection) {
-        connection.start(queue: .global(qos: .userInitiated))
+    private func serve(readFD: Int32, connection: CLIConnection) {
+        defer { Darwin.close(readFD) }
+        var timeout = timeval(tv_sec: 10, tv_usec: 0)
+        setsockopt(readFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
         var buffer = Data()
-
-        func readMore() {
-            connection.receive(minimumIncompleteLength: 1,
-                               maximumLength: 1 << 20) { [weak self] data, _, done, _ in
-                if let data { buffer.append(data) }
+        var chunk = [UInt8](repeating: 0, count: 16_384)
+        while buffer.count < (1 << 20) {
+            let n = Darwin.read(readFD, &chunk, chunk.count)
+            if n > 0 {
+                buffer.append(contentsOf: chunk[0..<n])
                 if let nl = buffer.firstIndex(of: 0x0A) {
                     let line = buffer.subdata(in: buffer.startIndex..<nl)
-                    self?.handleRequest(line, on: connection)
-                } else if done {
-                    connection.cancel()
-                } else {
-                    readMore()
+                    handleRequest(line, on: connection)
+                    return
                 }
+            } else if n < 0 && errno == EINTR {
+                continue
+            } else {
+                break
             }
         }
-        readMore()
+        connection.close()
     }
 
-    private func handleRequest(_ data: Data, on connection: NWConnection) {
-        if let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["command"] is String {
+    /// Resolves the caller's true identity from the kernel peer PID by walking the process tree
+    /// up toward the Cantrip host and reading the outermost (closest-to-host) `CANTRIP_TAB_ID`.
+    /// Immune to child-shell `CANTRIP_TAB_ID` spoofing or `env -u CANTRIP_TAB_ID`.
+    static func resolveVerifiedCaller(
+        peerPID: pid_t,
+        hostPID: pid_t = getpid(),
+        parentPID: (pid_t) -> pid_t? = CLIServer.parentProcessID,
+        tabIDForPID: (pid_t) -> String? = { MachineJobs.environmentValue(TabInsight.tabIDVariable, pid: $0) }
+    ) -> VerifiedCaller {
+        guard peerPID > 0 else { return .unverified }
+        if peerPID == hostPID { return .terminal }
+        var current = peerPID
+        var descendsFromHost = false
+        var outermostTabID: UUID?
+        for _ in 0..<32 {
+            if current == hostPID {
+                descendsFromHost = true
+                break
+            }
+            if let raw = tabIDForPID(current), let uuid = UUID(uuidString: raw) {
+                outermostTabID = uuid
+            }
+            guard let ppid = parentPID(current), ppid > 1, ppid != current else { break }
+            current = ppid
+        }
+        if let outermostTabID { return .tab(outermostTabID) }
+        return descendsFromHost ? .unverified : .terminal
+    }
+
+    private static func parentProcessID(_ pid: pid_t) -> pid_t? {
+        var info = kinfo_proc()
+        var size = MemoryLayout<kinfo_proc>.stride
+        var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, pid]
+        guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+        return info.kp_eproc.e_ppid
+    }
+
+    private func handleRequest(_ data: Data, on connection: CLIConnection) {
+        if var obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["command"] is String {
+            // Never trust client-supplied verification fields; derive identity from kernel peer PID.
+            obj.removeValue(forKey: "_verifiedCaller")
+            let verified = Self.resolveVerifiedCaller(peerPID: connection.peerPID)
+            switch verified {
+            case .terminal:
+                obj["_verifiedCaller"] = "terminal"
+                if connection.peerPID != getpid() { obj.removeValue(forKey: "from") }
+            case .tab(let uuid):
+                obj["_verifiedCaller"] = uuid.uuidString
+                obj["from"] = uuid.uuidString
+            case .unverified:
+                obj["_verifiedCaller"] = "unverified"
+                obj["from"] = "unverified"
+            }
+            let verifiedObj = obj
             // The forecast takes a network round trip, so it's answered when it arrives.
-            if obj["command"] as? String == "weather" {
-                let place = obj["place"] as? String
+            if verifiedObj["command"] as? String == "weather" {
+                let place = verifiedObj["place"] as? String
                 Task { @MainActor [weak self] in
                     let card = await WeatherCardResolver.cliForecast(place: place)
                     self?.send(["text": card.textSummary, "card": card.snapshot], on: connection, close: true)
                 }
                 return
             }
-            if obj["command"] as? String == "goal" {
+            if verifiedObj["command"] as? String == "goal" {
                 Task { @MainActor [weak self] in
-                    let reply = await GoalEngine.shared.handleCLI(obj)
+                    let reply = await GoalEngine.shared.handleCLI(verifiedObj)
                     self?.send(reply, on: connection, close: true)
                 }
                 return
             }
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                let reply = MainActor.assumeIsolated { self.controlHandler?(obj) }
+                let reply = MainActor.assumeIsolated { self.controlHandler?(verifiedObj) }
                 self.send(reply ?? ["error": "Cantrip is still starting. Try again in a moment."],
                           on: connection, close: true)
             }
@@ -299,7 +472,7 @@ final class CLIServer {
     @MainActor
     private func startBackend(kind: BackendKind, entry: FallbackEntry?, text: String, cwd: String, runID: UUID,
                               assistantMessageID: UUID, startedAt: Date, latch: CLIRunLatch,
-                              connection: NWConnection, fallbackChain: [FallbackEntry],
+                              connection: CLIConnection, fallbackChain: [FallbackEntry],
                               attempted: Set<FallbackEntry>, errors: [(label: String, reason: String)]) {
         // Ephemeral backend for custom fallback model/effort so concurrent CLI queries never mutate
         // shared backend singletons.
@@ -603,11 +776,7 @@ final class CLIServer {
         }
     }
 
-    private func send(_ object: [String: Any], on connection: NWConnection, close: Bool) {
-        guard var data = try? JSONSerialization.data(withJSONObject: object) else { return }
-        data.append(0x0A)
-        connection.send(content: data, completion: .contentProcessed { _ in
-            if close { connection.cancel() }
-        })
+    private func send(_ object: [String: Any], on connection: CLIConnection, close: Bool) {
+        connection.send(object, close: close)
     }
 }

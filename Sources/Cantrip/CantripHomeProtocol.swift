@@ -14,6 +14,8 @@ struct CantripHomeBlock: Equatable {
         case rule = "cantrip-rule"
         case agent = "cantrip-agent"
         case goal = "cantrip-goal"
+        case queue = "cantrip-queue"
+        case restart = "cantrip-restart"
 
         var item: String {
             switch self {
@@ -28,6 +30,8 @@ struct CantripHomeBlock: Equatable {
             case .rule: return "shared rule"
             case .agent: return "specialist agent"
             case .goal: return "goal"
+            case .queue: return "queue update"
+            case .restart: return "graceful restart"
             }
         }
     }
@@ -233,6 +237,10 @@ enum CantripHomeProtocol {
             return .agent
         case "cantrip-goal", "cantrip-goals":
             return .goal
+        case "cantrip-queue", "cantrip-queue-edit", "cantrip-queue-merge", "cantrip-queue-reorder":
+            return .queue
+        case "cantrip-restart", "cantrip-graceful-restart":
+            return .restart
         default:
             return nil
         }
@@ -462,6 +470,10 @@ enum CantripHomeProtocol {
             return #"{"id":null or "existing goal UUID","action":null or "pause|resume|cancel","title":"short goal title","summary":"concise objective","budget":{"maxIterations":12,"maxWallMinutes":120,"maxConsecutiveSameError":3},"milestones":[{"id":"m1","title":"Milestone title","summary":"what this stage delivers","dependsOn":[],"requiredLeases":["build-slot"],"targetTabID":null,"workdir":null,"handoffPrompt":null,"predicates":[{"id":"p1","kind":"jsonMetric|handoffComplete|waiterComplete","label":"Exit check","jsonPath":null,"fieldPath":null,"op":null,"expectedNumber":null}]}],"telemetryCollectors":[{"id":"fps","label":"Frame Rate","unit":"fps","direction":"higherIsBetter|lowerIsBetter","tolerancePercent":5,"onRegression":"tripMilestone|warnOnly|triggerDiagnostic","jsonPath":null,"fieldPath":"metrics.fps","mcpServer":null,"mcpTool":null}],"decisions":[{"milestoneID":"m1","title":"Short decision prompt","contextSummary":"Why this choice matters","options":[{"id":"opt-a","label":"Option A","detail":"Recommended tradeoff","recommended":true}],"recommendedOptionID":"opt-a","riskLevel":"low|medium|high","timeoutMinutes":null,"allowTimeoutDefault":false}]}"#
         case .delegate:
             return #"{"tabID":"tab UUID from the list" (or "agentID":"specialist agent UUID from the list", or only when the user asked for a new tab, "newTab":{"title":"tab name","section":"section name or null","folder":"existing absolute folder or null"}),"summary":"short label","goal":"what the tab or specialist should achieve","context":["facts, names, paths and IDs it needs"],"constraints":["limits"],"doneWhen":"what finished looks like","dependsOn":"other work in that tab it must wait for, or null","prompt":"optional extra instructions"}"#
+        case .queue:
+            return #"{"action":"edit|merge|reorder|remove","tabID":"tab UUID","itemID":"queued item or handoff UUID (for edit/remove/move)","itemIDs":["id1","id2"] (for merge),"text":"new or consolidated prompt text","summary":"optional handoff summary","order":["id1","id2"] (for full reorder),"position":1 (1-based target for move),"beforeID":null,"afterID":null,"front":false,"clearDependsOn":false}"#
+        case .restart:
+            return #"{"mode":"when-idle|now","reason":"short reason for restarting Cantrip gracefully"}"#
         }
     }
 

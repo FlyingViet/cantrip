@@ -1021,6 +1021,38 @@ export async function sendQueuedNow(sessionID: string, promptID: string): Promis
   await mutate(() => sessionAction(sessionID, `queue/${pathComponent(promptID)}/send`, {}));
 }
 
+export async function editQueued(sessionID: string, promptID: string, text: string, summary?: string): Promise<void> {
+  await mutate(async () => {
+    const body: Record<string, unknown> = { text };
+    if (summary !== undefined) body.summary = summary;
+    const data = await api<SessionResponse>(sessionPath(sessionID, `queue/${pathComponent(promptID)}`), {
+      method: "PATCH", body, recent: true,
+    });
+    apply(data.session);
+  });
+}
+
+export async function mergeQueued(sessionID: string, ids: string[], text?: string, summary?: string): Promise<void> {
+  await mutate(async () => {
+    const body: Record<string, unknown> = { ids };
+    if (text !== undefined) body.text = text;
+    if (summary !== undefined) body.summary = summary;
+    const data = await api<SessionResponse>(sessionPath(sessionID, "queue/merge"), {
+      method: "POST", body, recent: true,
+    });
+    apply(data.session);
+  });
+}
+
+export async function reorderQueued(sessionID: string, ids: string[]): Promise<void> {
+  await mutate(async () => {
+    const data = await api<SessionResponse>(sessionPath(sessionID, "queue/reorder"), {
+      method: "POST", body: { ids }, recent: true,
+    });
+    apply(data.session);
+  });
+}
+
 /**
  * Runs a queued message in a child tab: its own tab right after the parent (and, in a git
  * repository, its own branch) that merges back when done. The parent stays open. Returns the

@@ -167,6 +167,10 @@ struct CantripQueueView: View {
     @State private var removingPromptID: String?
     @State private var sendingPromptID: String?
     @State private var forkingPromptID: String?
+    @State private var editingPrompt: CantripRemoteQueuedPrompt?
+    @State private var selectedForMerge: [String] = []
+    @State private var isMerging = false
+    @State private var isReordering = false
     @State private var actionError: ActionError?
 
     private struct ActionError {
@@ -218,6 +222,11 @@ struct CantripQueueView: View {
             } message: {
                 Text(actionError?.message ?? "")
             }
+            .sheet(item: $editingPrompt) { prompt in
+                CantripQueueEditSheet(prompt: prompt) { updatedText in
+                    await saveEdit(prompt, text: updatedText)
+                }
+            }
         }
     }
 
@@ -225,6 +234,7 @@ struct CantripQueueView: View {
         remote.isConnected && !remote.isMutating && removingPromptID == nil
             && sendingPromptID == nil && remote.sendingQueuedPromptID == nil
             && forkingPromptID == nil && remote.forkingQueuedPromptID == nil
+            && !isMerging && !isReordering
     }
 
     private var supportsChildTabs: Bool { session?.supportsChildTabs == true }
@@ -245,6 +255,75 @@ struct CantripQueueView: View {
 
     private var canSendNow: Bool {
         canMutate && session?.supportsQueueSendNow == true
+    }
+
+    private var canEdit: Bool {
+        canMutate && session?.supportsQueueEdit == true
+    }
+
+    private var canMerge: Bool {
+        canMutate && session?.supportsQueueMerge == true
+    }
+
+    private var canReorder: Bool {
+        canMutate && session?.supportsQueueReorder == true
+    }
+
+    private func saveEdit(_ prompt: CantripRemoteQueuedPrompt, text: String) async -> Bool {
+        let saved = await remote.editQueuedPrompt(prompt.id, text: text, sessionID: sessionID)
+        if !saved {
+            actionError = ActionError(
+                title: "Could not edit message",
+                message: remote.errorMessage ?? "The edit could not be saved. Check the queue before trying again."
+            )
+        }
+        return saved
+    }
+
+    private func movePrompt(_ prompt: CantripRemoteQueuedPrompt, delta: Int, in queued: [CantripRemoteQueuedPrompt]) {
+        guard let index = queued.firstIndex(where: { $0.id == prompt.id }) else { return }
+        let target = index + delta
+        guard queued.indices.contains(target) else { return }
+        var ids = queued.map(\.id)
+        let moved = ids.remove(at: index)
+        ids.insert(moved, at: target)
+        isReordering = true
+        Task {
+            let ok = await remote.reorderQueuedPrompts(ids, sessionID: sessionID)
+            isReordering = false
+            if !ok {
+                actionError = ActionError(
+                    title: "Could not reorder queue",
+                    message: remote.errorMessage ?? "The queue order could not be saved."
+                )
+            }
+        }
+    }
+
+    private func toggleMergeSelection(_ id: String) {
+        if let idx = selectedForMerge.firstIndex(of: id) {
+            selectedForMerge.remove(at: idx)
+        } else {
+            selectedForMerge.append(id)
+        }
+    }
+
+    private func mergeSelected() {
+        let ids = selectedForMerge
+        guard ids.count >= 2 else { return }
+        isMerging = true
+        Task {
+            let ok = await remote.mergeQueuedPrompts(ids, sessionID: sessionID)
+            isMerging = false
+            if ok {
+                selectedForMerge.removeAll()
+            } else {
+                actionError = ActionError(
+                    title: "Could not merge queued items",
+                    message: remote.errorMessage ?? "The queued items could not be merged."
+                )
+            }
+        }
     }
 
     private func isSending(_ prompt: CantripRemoteQueuedPrompt) -> Bool {
@@ -306,12 +385,27 @@ struct CantripQueueView: View {
         }
     }
 
-    private func queueRow(_ prompt: CantripRemoteQueuedPrompt, index: Int) -> some View {
+    private func queueRow(_ prompt: CantripRemoteQueuedPrompt, index: Int, total: Int, queued: [CantripRemoteQueuedPrompt]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
+                if session?.supportsQueueMerge == true, total >= 2 {
+                    Button { toggleMergeSelection(prompt.id) } label: {
+                        Image(systemName: selectedForMerge.contains(prompt.id) ? "checkmark.circle.fill" : "circle")
+                            .frame(minWidth: 32, minHeight: 32)
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(!canMerge)
+                    .accessibilityLabel(selectedForMerge.contains(prompt.id) ? "Deselect for merge" : "Select for merge")
+                }
                 Text(index == 0 ? "Next in queue" : "Queue position \(index + 1)")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
+                if let summary = prompt.handoffSummary, !summary.isEmpty {
+                    Text("· \(summary)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
                 Spacer()
                 if isSending(prompt) {
                     ProgressView()
@@ -326,6 +420,34 @@ struct CantripQueueView: View {
                         .frame(minWidth: 44, minHeight: 44)
                         .accessibilityLabel("Starting a child tab")
                 } else {
+                    if session?.supportsQueueReorder == true, total >= 2 {
+                        Button { movePrompt(prompt, delta: -1, in: queued) } label: {
+                            Image(systemName: "chevron.up")
+                                .frame(minWidth: 32, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!canReorder || index == 0)
+                        .accessibilityLabel("Move earlier in queue")
+                        Button { movePrompt(prompt, delta: 1, in: queued) } label: {
+                            Image(systemName: "chevron.down")
+                                .frame(minWidth: 32, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!canReorder || index >= total - 1)
+                        .accessibilityLabel("Move later in queue")
+                    }
+                    if session?.supportsQueueEdit == true {
+                        Button { editingPrompt = prompt } label: {
+                            Image(systemName: "pencil")
+                                .frame(minWidth: 36, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(!canEdit)
+                        .accessibilityLabel("Edit queued message")
+                    }
                     if supportsChildTabs {
                         Button { fork(prompt) } label: {
                             Image(systemName: CantripChildTabStyle.glyph)
@@ -419,9 +541,23 @@ struct CantripQueueView: View {
                         Text("Stop paused the queue. It runs again from the first message when you resume, or send one now.")
                     }
                 }
+                if session.supportsQueueMerge == true, selectedForMerge.count >= 2 {
+                    Section {
+                        HStack {
+                            Button("Merge \(selectedForMerge.count) selected", systemImage: "arrow.triangle.merge") {
+                                mergeSelected()
+                            }
+                            .disabled(!canMerge)
+                            Spacer()
+                            Button("Clear") { selectedForMerge.removeAll() }
+                                .buttonStyle(.borderless)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
                 Section {
                     ForEach(Array(queued.enumerated()), id: \.element.id) { index, prompt in
-                        queueRow(prompt, index: index)
+                        queueRow(prompt, index: index, total: queued.count, queued: queued)
                     }
                 } header: {
                     if let reason = childTabsUnavailableReason {
@@ -453,6 +589,49 @@ struct CantripQueueView: View {
                 systemImage: "clock",
                 description: Text("Update and relaunch Cantrip on your Mac to see the queued message contents.")
             )
+        }
+    }
+}
+
+private struct CantripQueueEditSheet: View {
+    let prompt: CantripRemoteQueuedPrompt
+    let onSave: (String) async -> Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: String
+    @State private var saving = false
+
+    init(prompt: CantripRemoteQueuedPrompt, onSave: @escaping (String) async -> Bool) {
+        self.prompt = prompt
+        self.onSave = onSave
+        _draft = State(initialValue: prompt.text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            TextEditor(text: $draft)
+                .font(.body)
+                .padding(12)
+                .navigationTitle("Edit queued prompt")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                            .disabled(saving)
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Save") {
+                            let trimmed = draft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !trimmed.isEmpty else { return }
+                            saving = true
+                            Task {
+                                let ok = await onSave(trimmed)
+                                saving = false
+                                if ok { dismiss() }
+                            }
+                        }
+                        .disabled(saving || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
         }
     }
 }

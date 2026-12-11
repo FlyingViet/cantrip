@@ -769,6 +769,8 @@ struct CantripRemoteQueuedPrompt: Decodable, Equatable, Identifiable {
     var images: [ChatMessageImage]? = nil
     /// The Mac's suggestion for this message while the tab works; nil from Macs before child tabs.
     var plan: CantripRemoteQueuePlan? = nil
+    var handoffID: String? = nil
+    var handoffSummary: String? = nil
 
     var presentedText: String { displayText ?? text }
 }
@@ -792,6 +794,9 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var supportsQueueRemoval: Bool? = nil
     /// The Mac can deliver a queued message now; absent from older hosts.
     var supportsQueueSendNow: Bool? = nil
+    var supportsQueueEdit: Bool? = nil
+    var supportsQueueMerge: Bool? = nil
+    var supportsQueueReorder: Bool? = nil
     /// Stop paused the queue: it waits for Resume. Absent from Macs whose Stop clears the queue.
     var queuePaused: Bool? = nil
     var customTitle: String? = nil

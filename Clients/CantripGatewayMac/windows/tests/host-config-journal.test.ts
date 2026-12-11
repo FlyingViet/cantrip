@@ -143,4 +143,25 @@ describe("HostRunJournal", () => {
     expect(state?.activeRun?.stoppedOnFailure).toBe(true);
     expect(state?.activeRun?.messages[0]?.text).toBe("partial reply");
   });
+
+  it("replays queue_reordered and keeps graceful restart interruptions resumable", () => {
+    const dir = makeTempDir("cantrip-host-journal-reorder-");
+    const journal = new HostRunJournal("TAB-2", dir);
+    const runID = "RUN-2";
+    journal.append({ runID, kind: "turn_started", prompt: "Active work", backend: "Copilot" }, true);
+    journal.append({ runID, kind: "queue_added", queueItem: { id: "Q1", text: "first" } }, true);
+    journal.append({ runID, kind: "queue_added", queueItem: { id: "Q2", text: "second" } }, true);
+    journal.append({ runID, kind: "queue_added", queueItem: { id: "Q3", text: "third" } }, true);
+    journal.append({ runID, kind: "queue_reordered", queueOrder: ["Q3", "Q1", "Q2"] }, true);
+    journal.append({
+      runID,
+      kind: "interruption",
+      reason: "Cantrip restarted gracefully before the run reached a terminal state.",
+    }, true);
+
+    const state = new HostRunJournal("TAB-2", dir).recoveryState();
+    expect(state?.queued.map((q) => q.id)).toEqual(["Q3", "Q1", "Q2"]);
+    expect(state?.activeRun?.id).toBe(runID);
+    expect(state?.activeRun?.stoppedOnFailure).toBe(false);
+  });
 });

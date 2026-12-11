@@ -796,6 +796,54 @@ extension CantripRemoteModel {
         return true
     }
 
+    @discardableResult
+    func editQueuedPrompt(_ id: String, text: String, summary: String? = nil, sessionID: String) async -> Bool {
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try editing the message again."
+            return false
+        }
+        guard let session = await mutate(prepare: { api in
+            try await api.prepareQueueEdit(sessionID: sessionID)
+        }, { api, _ in
+            try await api.patchQueuedPrompt(id: id, text: text, summary: summary, sessionID: sessionID)
+        }) else { return false }
+        guard selectedSessionID == sessionID else { return true }
+        apply(session)
+        return true
+    }
+
+    @discardableResult
+    func mergeQueuedPrompts(_ ids: [String], text: String? = nil, summary: String? = nil, sessionID: String) async -> Bool {
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try merging again."
+            return false
+        }
+        guard let session = await mutate(prepare: { api in
+            try await api.prepareQueueMerge(sessionID: sessionID)
+        }, { api, _ in
+            try await api.postQueueMerge(ids: ids, text: text, summary: summary, sessionID: sessionID)
+        }) else { return false }
+        guard selectedSessionID == sessionID else { return true }
+        apply(session)
+        return true
+    }
+
+    @discardableResult
+    func reorderQueuedPrompts(_ ids: [String], sessionID: String) async -> Bool {
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try reordering again."
+            return false
+        }
+        guard let session = await mutate(prepare: { api in
+            try await api.prepareQueueReorder(sessionID: sessionID)
+        }, { api, _ in
+            try await api.postQueueReorder(ids: ids, sessionID: sessionID)
+        }) else { return false }
+        guard selectedSessionID == sessionID else { return true }
+        apply(session)
+        return true
+    }
+
     /// Runs a queued message in a child tab: its own tab after the parent (and, in a git
     /// repository, its own branch) that merges back when done. The parent stays open. Returns the
     /// child's ID.

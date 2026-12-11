@@ -145,6 +145,8 @@ def event_summary(event):
         return f"{artifact.get('kind', 'file')} · {artifact.get('path', '')}"
     if kind == "queue_added" or kind == "queue_removed":
         return event.get("queueItem", {}).get("text", "")[:100]
+    if kind == "queue_reordered":
+        return f"{len(event.get('queueOrder') or [])} item(s)"
     if kind == "attempt":
         return f"#{event.get('attemptNumber', '?')} · {event.get('reason', '')}"
     if kind == "usage":
@@ -272,6 +274,8 @@ COMMAND_ACTIONS = {
     "hook": {"list", "test", "trust", "enable", "disable", "logs", "help"},
     "api": {"key", "help"},
     "handoffs": {"fork", "help"},
+    "queue": {"list", "edit", "merge", "reorder", "remove", "help"},
+    "restart": {"status", "cancel", "help"},
     "build-queue": {"run", "status", "list", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
 }

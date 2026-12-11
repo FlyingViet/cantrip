@@ -28,7 +28,8 @@ export type JournalEventKind =
   | "conversation_reset"
   | "queue_added"
   | "queue_removed"
-  | "queue_cleared";
+  | "queue_cleared"
+  | "queue_reordered";
 
 export interface JournalQueueItem {
   id: string;
@@ -62,6 +63,7 @@ export interface JournalEvent {
   activity?: JournalActivity;
   queueItem?: JournalQueueItem;
   queueItemID?: string;
+  queueOrder?: string[];
   attemptNumber?: number;
   reason?: string;
   tool?: string;
@@ -254,6 +256,26 @@ export class HostRunJournal {
           queueMap.clear();
           queueOrder.length = 0;
           break;
+        case "queue_reordered":
+          if (Array.isArray(event.queueOrder)) {
+            const seen = new Set<string>();
+            const nextOrder: string[] = [];
+            for (const id of event.queueOrder) {
+              if (queueMap.has(id) && !seen.has(id)) {
+                seen.add(id);
+                nextOrder.push(id);
+              }
+            }
+            for (const id of queueOrder) {
+              if (queueMap.has(id) && !seen.has(id)) {
+                seen.add(id);
+                nextOrder.push(id);
+              }
+            }
+            queueOrder.length = 0;
+            queueOrder.push(...nextOrder);
+          }
+          break;
         case "turn_started":
         case "message_started":
           if (event.queueItemID) {
@@ -339,7 +361,12 @@ export class HostRunJournal {
           break;
         case "interruption":
           activeRun.lastInterruptionReason = event.reason;
-          activeRun.stoppedOnFailure = true;
+          if (
+            event.reason !== "Cantrip exited before the run reached a terminal state." &&
+            event.reason !== "Cantrip restarted gracefully before the run reached a terminal state."
+          ) {
+            activeRun.stoppedOnFailure = true;
+          }
           break;
         default:
           break;

@@ -303,7 +303,7 @@ extension ChatSession {
         guard isStreaming else {
             if let journalError { return refuseSendNow(journalError) }
             // Starting a new run would supersede the interrupted one waiting to continue.
-            guard !autoResumePending else {
+            guard !autoResumePending, !awaitsLaunchResume else {
                 moveQueuedToFront(item)
                 return refuseSendNow(
                     "Cantrip is continuing an interrupted task first. This message is next in the queue."
@@ -369,7 +369,7 @@ extension ChatSession {
         invalidateGrouping()
         guard !queued.isEmpty else { return }
         queued.removeAll()
-        guard let runID = currentRunID ?? lastJournalRunID else { return }
+        let runID = ensureJournalRunID()
         appendRunEvent(RunJournal.Event(
             sessionID: id,
             runID: runID,
@@ -381,7 +381,7 @@ extension ChatSession {
         _ kind: RunJournal.EventKind,
         item: QueuedPrompt
     ) {
-        guard let runID = currentRunID ?? lastJournalRunID else { return }
+        let runID = ensureJournalRunID()
         var event = RunJournal.Event(
             sessionID: id,
             runID: runID,

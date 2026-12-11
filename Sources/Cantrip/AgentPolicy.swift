@@ -249,7 +249,9 @@ struct AgentPolicyRule: Codable, Equatable, Identifiable {
     static let namedCommands: [String: [String]] = [
         "@cantrip-restart": [
             #"deploy-when-idle"#, #"\bmake\b[^;&|]*cantrip[^;&|]*\brun\b"#, #"\bmake\b[^;&|]*\brun\b[^;&|]*cantrip"#,
-            #"\bcantrip\s+daemon\s+(start|stop|restart)\b"#, #"cantrip_install_now"#, #"cantrip/install\.sh"#,
+            #"\bcantrip\s+daemon\s+(start|stop|restart)\b"#,
+            #"\bcantrip\s+restart\b(?!(?:\s+(?:status|cancel|help|--help|-h)(?:\s+--json)?\s*$))"#,
+            #"cantrip_install_now"#, #"cantrip/install\.sh"#,
             #"\bopen\s+(-[a-z]+\s+)*[^;&|]*cantrip\.app\b"#, #"(quit|kill)[^;&|]*(application|app)\s+\\?"?cantrip\b"#,
             #"\b(application|app)\s+\\?"?cantrip\b(?!\s+gateway)[^;&|]*\b(quit|kill)\b"#,
             #"\b(killall|pkill)\b[^;&|]*\b(cantrip|agentspotlight)\b(?![\w.-]|\s+gateway)"#,

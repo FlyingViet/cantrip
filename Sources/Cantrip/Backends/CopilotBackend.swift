@@ -527,6 +527,26 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         }
     }
 
+    /// Cleanly terminates the Copilot session bridge during host shutdown/graceful restart
+    /// without emitting `.failure`/`.done` or discarding the persisted resume session.
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) {
+        availabilityLock.withLock { injectionAvailable = false }
+        let old: Process? = queue.sync {
+            onEvent = nil
+            runID = nil
+            attempt = nil
+            return stopProcess()
+        }
+        guard let old, old.isRunning else { return }
+        let deadline = Date().addingTimeInterval(graceSeconds)
+        while old.isRunning && Date() < deadline {
+            usleep(25_000)
+        }
+        if old.isRunning {
+            kill(old.processIdentifier, SIGKILL)
+        }
+    }
+
     /// After Cantrip restarts, the tab's saved session resumes if its settings still match.
     private func restoreSavedSession(_ config: Configuration) {
         guard let key = sessionStorageKey, let saved = UserDefaults.standard.dictionary(forKey: key),
