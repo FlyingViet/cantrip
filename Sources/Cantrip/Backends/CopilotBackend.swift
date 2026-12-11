@@ -983,9 +983,16 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                     }
                 case "failure":
                     let message = object["message"] as? String ?? "Copilot session failed."
+                    let upstreamError = BackendFailoverClassifier.isUpstreamSessionError(
+                        errorType: object["errorType"] as? String,
+                        errorCode: object["errorCode"] as? String,
+                        statusCode: object["statusCode"] as? Int,
+                        message: message
+                    )
                     // An idle runtime that rejects a prompt before accepting it is broken; a new one may not be.
-                    // A usage limit isn't: a new runtime would hit the same limit.
-                    if let current = attempt, !current.newRuntime, !current.accepted, !current.usageLimited {
+                    // A usage limit or upstream server/model/auth outage isn't a local runtime bug: fail fast
+                    // so Cantrip immediately fails over to the next configured fallback subscription.
+                    if let current = attempt, !current.newRuntime, !current.accepted, !current.usageLimited, !upstreamError {
                         runtimeLost("reused runtime rejected the prompt: \(message.prefix(200))", otherwise: message)
                         return
                     }

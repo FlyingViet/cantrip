@@ -273,6 +273,15 @@ enum OpenAIEndpointPlanner {
                                           limitedUntil: until))
                 continue
             }
+            if case .backend = request.model {
+                // Explicit caller-pinned backend bypasses transient outage cooldown so manual probes recover.
+            } else if let outage = tracker.outageState(target.backend, model: settings.effectiveModel(target.backend, chosen: target.model),
+                                                       now: now) {
+                plan.skipped.append(.init(backend: target.backend,
+                                          reason: "\(target.label) is unavailable until \(ISODate.string(from: outage.until)) (\(outage.reason)).",
+                                          limitedUntil: nil))
+                continue
+            }
             if let effort = request.effort, target.backend != .localModel {
                 let catalog = settings.tabModelCatalog(for: target.backend)
                 let supported = catalog.info(target.model)?.reasoningEfforts
@@ -354,38 +363,64 @@ final class OpenAIEndpointService {
         var notes: [String] = plan.skipped.map { "\($0.backend.rawValue): \($0.reason)" }
         var limits: [Date] = plan.skipped.compactMap(\.limitedUntil)
         var failedOnlyOnLimits = true
+        var failedOnlyOnTimeouts = true
         for target in plan.targets {
-            // A limit on the whole backend, met earlier in this request, skips its other models.
-            if !tried.isEmpty, tracker.limitedUntil(target.backend, model: settings.effectiveModel(target.backend, chosen: target.model),
-                                                    now: now()) != nil { continue }
+            let effectiveModel = settings.effectiveModel(target.backend, chosen: target.model)
+            // A limit or whole-backend outage met earlier in this request skips its remaining models.
+            if !tried.isEmpty, tracker.routingBlock(target.backend, model: effectiveModel, now: now()) != nil { continue }
             do {
                 let result = try await runner.run(request.prompt, on: target, timeout: timeout)
+                tracker.clearOutage(target.backend, model: effectiveModel)
                 return .answered(result, target: target, fellBackFrom: tried)
             } catch let error as OneShotError {
                 switch error {
                 case .usageLimit(let report, let message):
-                    let model = settings.effectiveModel(target.backend, chosen: target.model)
-                    tracker.markLimited(target.backend, model: model, message: message, report: report, now: now())
-                    if let until = tracker.limitedUntil(target.backend, model: model, now: now()) { limits.append(until) }
+                    failedOnlyOnTimeouts = false
+                    tracker.markLimited(target.backend, model: effectiveModel, message: message, report: report, now: now())
+                    if let until = tracker.limitedUntil(target.backend, model: effectiveModel, now: now()) { limits.append(until) }
                     notes.append("\(target.label): at its usage limit (\(report.code)).")
                 case .cancelled:
                     return .failed(status: 499, code: "cancelled", message: error.message, retryAfter: nil)
                 case .timedOut:
-                    return .failed(status: 504, code: "timeout", message: "\(target.label): \(error.message)", retryAfter: nil)
-                case .unavailable(let message), .failed(let message):
                     failedOnlyOnLimits = false
-                    notes.append("\(target.backend.rawValue): \(message)")
+                    if NetworkMonitor.shared.isOnline {
+                        tracker.markOutage(target.backend, model: effectiveModel, modelSpecific: false,
+                                           reason: error.message, now: now())
+                    }
+                    notes.append("\(target.label): \(error.message)")
+                case .unavailable(let message):
+                    failedOnlyOnLimits = false
+                    failedOnlyOnTimeouts = false
+                    notes.append("\(target.label): \(message)")
+                case .failed(let message):
+                    failedOnlyOnLimits = false
+                    failedOnlyOnTimeouts = false
+                    if NetworkMonitor.shared.isOnline {
+                        switch BackendFailoverClassifier.classify(errorText: message, usageLimitReport: nil, isOnline: true) {
+                        case .modelUnavailable(let reason):
+                            tracker.markOutage(target.backend, model: effectiveModel, modelSpecific: true, reason: reason, now: now())
+                        case .providerOutage(let reason):
+                            tracker.markOutage(target.backend, model: effectiveModel, modelSpecific: false, reason: reason, now: now())
+                        case .usageLimit, .nonFailover:
+                            break
+                        }
+                    }
+                    notes.append("\(target.label): \(message)")
                 }
                 tried.append(target.backend)
             } catch {
                 failedOnlyOnLimits = false
-                notes.append("\(target.backend.rawValue): \(error.localizedDescription)")
+                failedOnlyOnTimeouts = false
+                notes.append("\(target.label): \(error.localizedDescription)")
                 tried.append(target.backend)
             }
         }
         let message = notes.joined(separator: " ")
         if failedOnlyOnLimits, !limits.isEmpty {
             return .failed(status: 429, code: "usage_limit", message: message, retryAfter: limits.min())
+        }
+        if failedOnlyOnTimeouts, !tried.isEmpty {
+            return .failed(status: 504, code: "timeout", message: message, retryAfter: nil)
         }
         return .failed(status: 502, code: "upstream_error", message: message, retryAfter: nil)
     }
@@ -428,11 +463,15 @@ final class OpenAIEndpointService {
             let model = settings.effectiveModel(target.backend, chosen: settings.resolvedModel(target.backend, chosen: target.model, tracker: tracker))
             entry["limitedUntil"] = tracker.limitedUntil(target.backend, model: model,
                                                          now: now).map { ISODate.string(from: $0) as Any } ?? NSNull()
+            if let outage = tracker.outageState(target.backend, model: model, now: now) {
+                entry["outageUntil"] = ISODate.string(from: outage.until)
+                entry["outageReason"] = outage.reason
+            }
             return entry
         }
         let usable = chain.contains {
             OneShotCompletion.unsupportedReason($0.backend) == nil
-                && tracker.limitedUntil($0.backend, model: settings.effectiveModel($0.backend, chosen: settings.resolvedModel($0.backend, chosen: $0.model, tracker: tracker)),
+                && tracker.routingBlock($0.backend, model: settings.effectiveModel($0.backend, chosen: settings.resolvedModel($0.backend, chosen: $0.model, tracker: tracker)),
                                         now: now) == nil
         }
         return [

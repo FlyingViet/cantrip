@@ -4,18 +4,37 @@ import Network
 private final class CLIRunLatch {
     private let lock = NSLock()
     private var terminal = false
+    private var attemptGeneration = 0
     private var artifacts: Set<String> = []
     private var output = ""
 
-    func acceptsEvent() -> Bool {
+    func beginAttempt() -> Int {
         lock.lock()
         defer { lock.unlock() }
-        return !terminal
+        attemptGeneration += 1
+        return attemptGeneration
     }
 
-    func claimTerminal() -> Bool {
+    func acceptsEvent(generation: Int) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        return !terminal && attemptGeneration == generation
+    }
+
+    /// Atomically claims one attempt's failure so duplicate `.failure` events from the same
+    /// backend can never spawn concurrent failover runs.
+    func claimAttemptFailure(generation: Int) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !terminal, attemptGeneration == generation else { return false }
+        attemptGeneration += 1
+        return true
+    }
+
+    func claimTerminal(generation: Int? = nil) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if let generation, attemptGeneration != generation { return false }
         guard !terminal else { return false }
         terminal = true
         return true
@@ -184,47 +203,123 @@ final class CLIServer {
             return
         }
         let cwd = obj["cwd"] as? String ?? NSHomeDirectory()
-        let kind = (obj["backend"] as? String).flatMap(Self.backendKind)
-            ?? AppSettings.shared.backend
-        Log.write("cli: query via \(kind.rawValue) (\(text.count) chars)")
-        let runID = UUID()
-        let userMessageID = UUID()
-        let assistantMessageID = UUID()
-        let startedAt = Date()
-        let latch = CLIRunLatch()
-        recordRunStart(
-            runID: runID,
-            userMessageID: userMessageID,
-            assistantMessageID: assistantMessageID,
-            prompt: text,
-            backend: kind,
-            workdir: cwd
-        )
-
-        flushJournal { [weak self] result in
+        let explicitBackend = (obj["backend"] as? String).flatMap(Self.backendKind)
+        DispatchQueue.main.async { [weak self] in
             guard let self else { return }
-            guard case .success = result else {
-                self.send(["error": "Run history could not be saved; the request was not started."],
-                          on: connection, close: true)
-                return
-            }
-            DispatchQueue.main.async { [self] in
-                self.startBackend(kind: kind, text: text, cwd: cwd, runID: runID,
-                                  assistantMessageID: assistantMessageID, startedAt: startedAt,
-                                  latch: latch, connection: connection)
+            MainActor.assumeIsolated {
+                let settings = AppSettings.shared
+                var kind = explicitBackend ?? settings.backend
+                var initialEntry: FallbackEntry? = nil
+                // Never fail over from a primary Local Model setting to cloud subscriptions.
+                let fallbackEntries = (explicitBackend == nil && kind != .localModel) ? settings.limitFallbackEntries : []
+                if !fallbackEntries.isEmpty {
+                    let primaryModel = settings.effectiveModel(kind, chosen: "")
+                    if BackendLimitTracker.shared.routingBlock(kind, model: primaryModel) != nil,
+                       let next = BackendFallback.next(after: kind, model: primaryModel, chain: fallbackEntries, homeRun: false,
+                                                       model: { settings.effectiveModel($0, chosen: settings.resolvedModel($0, chosen: $1)) }),
+                       let nextKind = next.kind {
+                        kind = nextKind
+                        initialEntry = next
+                    }
+                }
+                Log.write("cli: query via \(kind.rawValue) (\(text.count) chars)")
+                let runID = UUID()
+                let userMessageID = UUID()
+                let assistantMessageID = UUID()
+                let startedAt = Date()
+                let latch = CLIRunLatch()
+                self.recordRunStart(
+                    runID: runID,
+                    userMessageID: userMessageID,
+                    assistantMessageID: assistantMessageID,
+                    prompt: text,
+                    backend: kind,
+                    workdir: cwd
+                )
+
+                self.flushJournal { [weak self] result in
+                    guard let self else { return }
+                    guard case .success = result else {
+                        self.send(["error": "Run history could not be saved; the request was not started."],
+                                  on: connection, close: true)
+                        return
+                    }
+                    DispatchQueue.main.async { [self] in
+                        MainActor.assumeIsolated {
+                            self.startBackend(kind: kind, entry: initialEntry, text: text, cwd: cwd, runID: runID,
+                                              assistantMessageID: assistantMessageID, startedAt: startedAt,
+                                              latch: latch, connection: connection,
+                                              fallbackChain: fallbackEntries, attempted: [], errors: [])
+                        }
+                    }
+                }
             }
         }
     }
 
-    private func startBackend(kind: BackendKind, text: String, cwd: String, runID: UUID,
+    @MainActor
+    private func makeFallbackBackend(for kind: BackendKind, entry: FallbackEntry) -> Backend {
+        let fresh: Backend
+        switch kind {
+        case .claudeCode: fresh = ClaudeCodeBackend(persistKey: "cli-fallback-claude-\(UUID().uuidString)")
+        case .copilot: fresh = CopilotBackend()
+        case .copilotRemote: fresh = CopilotACPBackend()
+        case .codex: fresh = CodexBackend(persistKey: "cli-fallback-codex-\(UUID().uuidString)")
+        case .antigravity: fresh = AntigravityBackend(persistKey: "cli-fallback-agy-\(UUID().uuidString)")
+        case .localModel: fresh = OpenAICompatibleBackend()
+        }
+        let selection = AppSettings.shared.fallbackRun(for: entry).selection
+        switch kind {
+        case .copilot:
+            if let b = fresh as? CopilotBackend {
+                b.modelOverride = selection?.model
+                b.effortOverride = selection?.effort
+            }
+        case .claudeCode:
+            if let b = fresh as? ClaudeCodeBackend {
+                b.modelOverride = selection.map { $0.model.isEmpty ? "default" : $0.model }
+                b.effortOverride = selection?.effort
+            }
+        case .antigravity:
+            if let b = fresh as? AntigravityBackend {
+                b.modelOverride = selection.flatMap { $0.model.isEmpty ? nil : $0.model }
+                b.effortOverride = selection.flatMap { $0.effort.isEmpty ? nil : $0.effort }
+            }
+        case .codex:
+            if let b = fresh as? CodexBackend {
+                b.modelOverride = selection.flatMap { $0.model.isEmpty ? nil : $0.model }
+                b.effortOverride = selection.flatMap { $0.effort.isEmpty ? nil : $0.effort }
+            }
+        case .copilotRemote, .localModel:
+            break
+        }
+        return fresh
+    }
+
+    @MainActor
+    private func startBackend(kind: BackendKind, entry: FallbackEntry?, text: String, cwd: String, runID: UUID,
                               assistantMessageID: UUID, startedAt: Date, latch: CLIRunLatch,
-                              connection: NWConnection) {
-        let backend = self.backend(for: kind)
+                              connection: NWConnection, fallbackChain: [FallbackEntry],
+                              attempted: Set<FallbackEntry>, errors: [(label: String, reason: String)]) {
+        // Ephemeral backend for custom fallback model/effort so concurrent CLI queries never mutate
+        // shared backend singletons.
+        let backend = entry.map { makeFallbackBackend(for: kind, entry: $0) } ?? self.backend(for: kind)
+        let gen = latch.beginAttempt()
+        let settings = AppSettings.shared
+        let model = entry.map { settings.effectiveModel(kind, chosen: settings.resolvedModel(kind, chosen: $0.model)) }
+            ?? settings.effectiveModel(kind, chosen: "")
+        var nextAttempted = attempted
+        nextAttempted.insert(FallbackEntry(backend: kind.rawValue, model: model))
+        if let entry { nextAttempted.insert(FallbackEntry(backend: kind.rawValue, model: entry.model)) }
+        let attemptLabel = entry.map { settings.fallbackRun(for: $0).label } ?? kind.rawValue
+        var reportedLimit: UsageLimitReport?
+        var emittedOutput = false
         let request = BackendRequest(prompt: text, userMessage: text, previousTurns: [])
         backend.send(request, workdir: cwd) { [weak self] event in
-            guard let self, latch.acceptsEvent() else { return }
+            guard let self, latch.acceptsEvent(generation: gen) else { return }
             switch event {
             case .textDelta(let delta):
+                emittedOutput = true
                 latch.appendOutput(delta)
                 var output = RunJournal.Event(
                     sessionID: self.journalSessionID,
@@ -239,8 +334,8 @@ final class CLIServer {
                 self.send(["delta": delta], on: connection, close: false)
             case .thinkingDelta:
                 break // reasoning isn't part of the CLI's output contract
-            case .usageLimit:
-                break // the failure that follows ends the run
+            case .usageLimit(let report):
+                reportedLimit = report
             case .status(let status):
                 self.send(["status": status], on: connection, close: false)
             case .activity(let activity):
@@ -278,7 +373,8 @@ final class CLIServer {
                 self.send(["status": "Interactive input requires a Cantrip tab. The request was declined."],
                           on: connection, close: false)
             case .done:
-                guard latch.claimTerminal() else { return }
+                guard latch.claimTerminal(generation: gen) else { return }
+                BackendLimitTracker.shared.clearOutage(kind, model: model)
                 self.recordTerminal(runID: runID, status: "succeeded", startedAt: startedAt,
                                     summary: latch.outputSummary()) { result in
                     if case .success = result {
@@ -289,16 +385,56 @@ final class CLIServer {
                     }
                 }
             case .failure(let message):
-                guard latch.claimTerminal() else { return }
-                var interruption = RunJournal.Event(sessionID: self.journalSessionID, runID: runID, kind: .interruption)
-                interruption.reason = message
-                self.appendRunEvent(interruption, durable: true)
-                self.recordTerminal(runID: runID, status: "failed", startedAt: startedAt,
-                                    summary: message) { result in
-                    let error: String
-                    if case .success = result { error = message }
-                    else { error = message + "\nRun history could not be saved; recovery may be incomplete." }
-                    self.send(["error": error], on: connection, close: true)
+                guard latch.claimAttemptFailure(generation: gen) else { return }
+                backend.cancel()
+                let limit = reportedLimit
+                let hadOutput = emittedOutput
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated {
+                        let classification = BackendFailoverClassifier.classify(
+                            errorText: message, usageLimitReport: limit, isOnline: NetworkMonitor.shared.isOnline
+                        )
+                        switch classification {
+                        case .usageLimit(let report):
+                            BackendLimitTracker.shared.markLimited(kind, model: model, message: message, report: report)
+                        case .modelUnavailable(let reason):
+                            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: true, reason: reason)
+                        case .providerOutage(let reason):
+                            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: false, reason: reason)
+                        case .nonFailover:
+                            break
+                        }
+                        let nextErrors = errors + [(label: attemptLabel, reason: BackendFailoverClassifier.shortReason(message))]
+                        if !hadOutput, classification != .nonFailover, !fallbackChain.isEmpty,
+                           let nextEntry = BackendFallback.next(
+                            after: kind, model: model, chain: fallbackChain, homeRun: false, excluding: nextAttempted,
+                            model: { settings.effectiveModel($0, chosen: settings.resolvedModel($0, chosen: $1)) }
+                           ),
+                           let nextKind = nextEntry.kind {
+                            let nextLabel = settings.fallbackRun(for: nextEntry).label
+                            self.send(["status": "\(attemptLabel) failed; falling back to \(nextLabel)…"], on: connection, close: false)
+                            self.startBackend(kind: nextKind, entry: nextEntry, text: text, cwd: cwd, runID: runID,
+                                              assistantMessageID: assistantMessageID, startedAt: startedAt,
+                                              latch: latch, connection: connection, fallbackChain: fallbackChain,
+                                              attempted: nextAttempted, errors: nextErrors)
+                            return
+                        }
+                        guard latch.claimTerminal() else { return }
+                        let finalMessage = nextErrors.count > 1
+                            ? "All configured backends failed: "
+                                + nextErrors.enumerated().map { "\($0.offset + 1). \($0.element.label): \($0.element.reason)" }.joined(separator: "; ")
+                            : message
+                        var interruption = RunJournal.Event(sessionID: self.journalSessionID, runID: runID, kind: .interruption)
+                        interruption.reason = finalMessage
+                        self.appendRunEvent(interruption, durable: true)
+                        self.recordTerminal(runID: runID, status: "failed", startedAt: startedAt,
+                                            summary: finalMessage) { result in
+                            let error: String
+                            if case .success = result { error = finalMessage }
+                            else { error = finalMessage + "\nRun history could not be saved; recovery may be incomplete." }
+                            self.send(["error": error], on: connection, close: true)
+                        }
+                    }
                 }
             }
         }

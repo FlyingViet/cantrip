@@ -616,9 +616,16 @@ struct SettingsView: View {
                 HStack(spacing: 6) {
                     Text("\(index + 1).").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                     Text(kind.rawValue).font(.caption).lineLimit(1)
-                    if let until = BackendLimitTracker.shared.limitedUntil(kind, model: settings.effectiveModel(kind, chosen: settings.resolvedModel(kind, chosen: entry.model))) {
-                        Text(until == .distantFuture ? "signed out" : "at its limit until \(BackendFallback.untilLabel(until))")
-                            .font(.caption2).foregroundStyle(.orange)
+                    let resolvedEntryModel = settings.effectiveModel(kind, chosen: settings.resolvedModel(kind, chosen: entry.model))
+                    if let block = BackendLimitTracker.shared.routingBlock(kind, model: resolvedEntryModel) {
+                        switch block {
+                        case .signedOut:
+                            Text("signed out").font(.caption2).foregroundStyle(.orange)
+                        case .usageLimit(let until):
+                            Text("at its limit until \(BackendFallback.untilLabel(until))").font(.caption2).foregroundStyle(.orange)
+                        case .outage(let state):
+                            Text("outage until \(BackendFallback.untilLabel(state.until))").font(.caption2).foregroundStyle(.orange)
+                        }
                     }
                     Spacer(minLength: 4)
                     Button { moveFallback(at: index, by: -1) } label: { Image(systemName: "chevron.up") }
@@ -648,8 +655,8 @@ struct SettingsView: View {
             .fixedSize()
             .disabled(addable.isEmpty)
             Text(entries.isEmpty
-                 ? "Off: when a backend says its plan's usage limit is reached, the run stops and shows the error."
-                 : "When a backend says its plan's usage limit is reached, Cantrip continues the task on the first backup that isn't at its limit too, moving down the list each time another one runs out, and sends new messages from every tab there until the limit resets (an hour when the backend doesn't say). Where a backend's models have their own limits (Antigravity's model groups, Claude's weekly Opus and Sonnet limits), only that model's backups are skipped, so the same backend can be listed again with another model. A backup on its default model runs the same tier as a tab set to Fast, Standard or Deep; one set to a tier runs that tier. Council seats and Private Local tabs don't switch.")
+                 ? "Off: when a backend hits a usage limit or outage, the run stops and shows the error."
+                 : "When a backend hits a usage limit or provider outage (HTTP 5xx, model unavailable, CLI crash, or timeout), Cantrip automatically continues the task on the first healthy backup in this exact order across tabs, Cantrip Home, background tasks, and Specialist Agents. Outage cooldowns last 5 minutes and clear automatically as soon as the provider recovers; usage limits hold until reset (an hour when unspecified). Council seats, Private Local tabs, and Local-Only agents never fail over to cloud subscriptions.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)
                 .fixedSize(horizontal: false, vertical: true)

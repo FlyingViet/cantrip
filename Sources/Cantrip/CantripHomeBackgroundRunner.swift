@@ -530,7 +530,7 @@ final class CantripHomeBackgroundRunner {
     /// and task forever; fail it once it has stayed idle past the stall limit.
     func reapStalledRuns(at date: Date = Date()) {
         for (jobID, session) in Array(live) {
-            guard !session.isStreaming, !session.isResolvingRunCards else {
+            guard !session.isStreaming, !session.isResolvingRunCards, !session.autoResumePending else {
                 idleSince[jobID] = nil
                 continue
             }

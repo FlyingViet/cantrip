@@ -44,6 +44,17 @@ struct UsageFallbackSnapshot: Encodable, Equatable {
         /// When this backup can be used again, if its backend or model is at its limit.
         var limitedUntil: String? = nil
         var limitedUntilLabel: String? = nil
+        /// When this backup's temporary outage cooldown expires, if currently in an outage.
+        var outageUntil: String? = nil
+        var outageUntilLabel: String? = nil
+        var outageReason: String? = nil
+    }
+    struct Outage: Encodable, Equatable {
+        let backend: String
+        let model: String?
+        let until: String
+        let untilLabel: String
+        let reason: String
     }
     struct Limited: Encodable, Equatable {
         let backend: String
@@ -77,6 +88,8 @@ struct UsageFallbackSnapshot: Encodable, Equatable {
     let limited: [Limited]
     /// Model quotas at their limit; their backend's other models still run.
     let limitedModels: [LimitedModels]
+    /// Active transient outage cooldowns (whole-backend or per-model).
+    let outages: [Outage]
     let revision: String
 }
 
@@ -102,6 +115,12 @@ enum UsageFallbackRemote {
                                                 until: ISODate.string(from: $0.until),
                                                 untilLabel: BackendFallback.untilLabel($0.until, now: now))
         }
+        let outages = tracker.activeOutages(now: now).map {
+            UsageFallbackSnapshot.Outage(backend: $0.backend.rawValue, model: $0.model,
+                                         until: ISODate.string(from: $0.until),
+                                         untilLabel: BackendFallback.untilLabel($0.until, now: now),
+                                         reason: $0.reason)
+        }
         func choice(_ kind: BackendKind) -> UsageFallbackSnapshot.Choice {
             var choice = UsageFallbackSnapshot.Choice(id: kind.rawValue, label: settings.backendLabel(kind))
             guard AppSettings.fallbackModelBackends.contains(kind) else { return choice }
@@ -125,24 +144,31 @@ enum UsageFallbackRemote {
         let entries = settings.limitFallbackEntries.map { entry -> UsageFallbackSnapshot.Entry in
             var item = UsageFallbackSnapshot.Entry(backend: entry.backend, model: entry.model, effort: entry.effort,
                                                    label: settings.fallbackRun(for: entry).label)
-            if let kind = entry.kind,
-               let until = tracker.limitedUntil(kind, model: settings.effectiveModel(kind, chosen: settings.resolvedModel(kind, chosen: entry.model, tracker: tracker)),
-                                                now: now) {
-                item.limitedUntil = ISODate.string(from: until)
-                item.limitedUntilLabel = BackendFallback.untilLabel(until, now: now)
+            if let kind = entry.kind {
+                let resolved = settings.effectiveModel(kind, chosen: settings.resolvedModel(kind, chosen: entry.model, tracker: tracker))
+                if let until = tracker.limitedUntil(kind, model: resolved, now: now) {
+                    item.limitedUntil = ISODate.string(from: until)
+                    item.limitedUntilLabel = BackendFallback.untilLabel(until, now: now)
+                }
+                if let outage = tracker.outageState(kind, model: resolved, now: now) {
+                    item.outageUntil = ISODate.string(from: outage.until)
+                    item.outageUntilLabel = BackendFallback.untilLabel(outage.until, now: now)
+                    item.outageReason = outage.reason
+                }
             }
             return item
         }
         let chain = entries.map(\.backend)
         let fields = [chain.joined(separator: ","), settings.backend.rawValue]
-            + entries.map { "\($0.backend)=\($0.model)/\($0.effort)/\($0.limitedUntil ?? "")" }
+            + entries.map { "\($0.backend)=\($0.model)/\($0.effort)/\($0.limitedUntil ?? "")/\($0.outageUntil ?? "")" }
             + limited.map { "\($0.backend)=\($0.until)" }
             + limitedModels.map { "\($0.backend)/\($0.scope)=\($0.until)" }
+            + outages.map { "\($0.backend)/\($0.model ?? "*")=\($0.until)" }
         let value = fields.map { "\($0.utf8.count):\($0)" }.joined()
         let revision = SHA256.hash(data: Data(value.utf8)).map { String(format: "%02x", $0) }.joined()
         return .init(backends: chain, entries: entries, backend: chain.first ?? "", primary: settings.backend.rawValue,
                      choices: choices, primaryChoice: primaryChoice, limited: limited, limitedModels: limitedModels,
-                     revision: revision)
+                     outages: outages, revision: revision)
     }
 
     /// "Opus models", or the Antigravity group's own name from its last usage read.
@@ -217,7 +243,8 @@ enum UsageFallbackRemote {
     static func validatedEntries(_ raw: [[String: Any]], settings: AppSettings) throws -> [FallbackEntry] {
         let entries = try raw.map { item -> FallbackEntry in
             // A snapshot's read-only fields may come back with the entry.
-            guard Set(item.keys).isSubset(of: ["backend", "model", "effort", "label", "limitedUntil", "limitedUntilLabel"]),
+            guard Set(item.keys).isSubset(of: ["backend", "model", "effort", "label", "limitedUntil", "limitedUntilLabel",
+                                               "outageUntil", "outageUntilLabel", "outageReason"]),
                   let backend = item["backend"] as? String, let kind = BackendKind(rawValue: backend),
                   item["model"] == nil || item["model"] is String, item["effort"] == nil || item["effort"] is String else {
                 throw UsageFallbackError(status: 400, message: "Each entry needs a listed backend, and model and effort as text.")

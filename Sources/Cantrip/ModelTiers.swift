@@ -210,7 +210,7 @@ extension AppSettings {
         // An empty list hasn't loaded yet: trust the choices.
         let ids = Set(catalog.models.map(\.id))
         let offered = choices.filter { ids.isEmpty || ids.contains($0.model) }
-        let backendLimited = tracker.limitedUntil(kind, now: now) != nil
+        let backendBlocked = tracker.routingBlock(kind, now: now) != nil
         var skipped: [(choice: ModelTierChoice, reason: String)] = []
         var picked: ModelTierChoice?
         for choice in choices {
@@ -218,8 +218,15 @@ extension AppSettings {
                 skipped.append((choice, "isn't offered"))
                 continue
             }
-            if !backendLimited, let until = tracker.limitedUntil(kind, model: choice.model, now: now) {
-                skipped.append((choice, "is at its usage limit until \(BackendFallback.untilLabel(until, now: now))"))
+            if !backendBlocked, let block = tracker.routingBlock(kind, model: choice.model, now: now) {
+                switch block {
+                case .usageLimit(let until):
+                    skipped.append((choice, "is at its usage limit until \(BackendFallback.untilLabel(until, now: now))"))
+                case .outage(let state):
+                    skipped.append((choice, "is unavailable until \(BackendFallback.untilLabel(state.until, now: now)) (\(state.reason))"))
+                case .signedOut:
+                    skipped.append((choice, "isn't signed in"))
+                }
                 continue
             }
             picked = choice

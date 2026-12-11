@@ -848,7 +848,7 @@ enum DuplexVoiceBrainPlanner {
             }
             let effectiveModel = settings.effectiveModel(candidate.backend, chosen: candidate.model)
             let resolved = makeTarget(candidate, effectiveModel: effectiveModel, settings: settings)
-            if tracker.limitedUntil(candidate.backend, model: effectiveModel, now: now) != nil {
+            if tracker.routingBlock(candidate.backend, model: effectiveModel, now: now) != nil {
                 limited.append(resolved)
             } else {
                 healthy.append(resolved)
@@ -1355,6 +1355,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             limitTracker.markLimited(target.backend, model: target.model, message: report.code, report: report)
 
         case .done:
+            limitTracker.clearOutage(target.backend, model: target.model)
             clearTurn(token: token)
             onEvent(.finished)
 
@@ -1371,6 +1372,22 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
                     activeTurnCompletedToolOutputs.removeAll()
                 }
                 return (shouldRetry, limit, nextIdx)
+            }
+            if failover.limit == nil {
+                let backend = target.backend
+                let model = target.model
+                let tracker = limitTracker
+                Task { @MainActor in
+                    guard NetworkMonitor.shared.isOnline else { return }
+                    switch BackendFailoverClassifier.classify(errorText: message, usageLimitReport: nil, isOnline: true) {
+                    case .modelUnavailable(let reason):
+                        tracker.markOutage(backend, model: model, modelSpecific: true, reason: reason)
+                    case .providerOutage(let reason):
+                        tracker.markOutage(backend, model: model, modelSpecific: false, reason: reason)
+                    case .usageLimit, .nonFailover:
+                        break
+                    }
+                }
             }
             if failover.canFailover {
                 let reason = failover.limit?.code ?? String(message.prefix(120))

@@ -164,6 +164,7 @@ extension SessionTabTests {
         precondition(claude.requests.count == 2 && copilot.requests.count == 3 && codex.requests.count == 2)
         try await testUsageFallbackAPI()
         try await testPerModelFallback()
+        try await testOutageFailover()
     }
 
     /// A backend whose models have their own limits can be listed again with another model, and a

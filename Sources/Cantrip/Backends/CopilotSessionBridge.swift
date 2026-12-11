@@ -239,7 +239,10 @@ enum CopilotSessionBridge {
           emit({ kind: 'usageLimit', runID, errorType: event.data.errorType,
             errorCode: event.data.errorCode ?? null, message: event.data.message });
         }
-        emit({ kind: 'failure', runID, message: event.data.message });
+        emit({ kind: 'failure', runID, message: event.data.message,
+          errorType: event.data?.errorType ?? null,
+          errorCode: event.data?.errorCode ?? null,
+          statusCode: Number.isInteger(event.data?.statusCode) ? event.data.statusCode : null });
         runID = undefined;
       } else {
         // Finished background work woke the idle root: its reply is that work's result.

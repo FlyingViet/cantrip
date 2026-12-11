@@ -68,15 +68,161 @@ enum UsageLimit {
     }
 }
 
-/// Backends at their usage limit, app-wide (every tab shares the account), so new messages go
-/// straight to the fallback backend instead of failing first. A limit covers the whole backend
-/// (a shared quota, such as Copilot's premium requests) or one model scope where the backend keeps
-/// quotas per model (Claude's weekly Opus and Sonnet limits, Antigravity's model groups); the
-/// report's `scope` decides. Kept in memory only: after a relaunch each backend is tried again.
+/// How a backend failure should be routed across configured fallback models and subscriptions.
+enum BackendFailureKind: Equatable {
+    /// Plan/quota/rate limit (uses reset time or 1-hour usage cooldown).
+    case usageLimit(UsageLimitReport?)
+    /// Specific requested model unavailable/disabled/not found on this backend (model-scoped cooldown;
+    /// escalates to whole-backend outage if >=2 distinct models fail on the same backend).
+    case modelUnavailable(reason: String)
+    /// Whole-backend outage, HTTP 5xx, timeout/hung stream, CLI crash/disconnect, auth failure,
+    /// or upstream connection error while the Mac is online.
+    case providerOutage(reason: String)
+    /// Non-failover error (context window full, user cancellation, Cantrip policy/privacy refusal,
+    /// or the Mac itself is offline).
+    case nonFailover
+}
+
+/// Deterministic classifier distinguishing failover-eligible provider/model outages and usage limits
+/// from non-failover errors (context limit, policy denial, user cancel, or local offline state).
+enum BackendFailoverClassifier {
+    private static let nonFailoverPhrases = [
+        "context limit", "context_limit", "context length exceeded", "maximum context length",
+        "prompt is too long", "input is too long", "too many tokens", "request too large",
+        "cancelled by user", "stopped by user", "the request was cancelled", "the task was cancelled",
+        "act on my behalf", "cantrip didn't check", "stop hook held", "private local",
+        "no cloud fallback", "set to local only", "already has a running turn",
+        "run history could not be saved", "could not prepare secure", "could not deliver",
+        "tried to use a tool, which these calls don't allow",
+        "tool loop exceeded", "token budget for the model's window",
+        "messages must be", "unsupported message role", "this endpoint is tool-free",
+    ]
+
+    private static let modelUnavailablePhrases = [
+        "model_not_found", "model not found", "no such model", "unknown model",
+        "model unavailable", "model is unavailable", "model is currently unavailable",
+        "model is not available", "model not available", "model is disabled",
+        "not supported for this account", "does not have access to model",
+    ]
+
+    private static let serverOutagePhrases = [
+        "http 500", "http 502", "http 503", "http 504", "http 529",
+        "status 500", "status 502", "status 503", "status 504", "status 529",
+        "status code 500", "status code 502", "status code 503", "status code 504", "status code 529",
+        "500 internal server", "502 bad gateway", "503 service unavailable", "504 gateway timeout",
+        "bad gateway", "service unavailable", "service_unavailable", "bad_gateway",
+        "internal server error", "server_error", "gateway timeout", "overloaded",
+        "overloaded_error", "temporarily unavailable", "temporary backend outage",
+        "provider outage", "upstream error", "upstream connect", "api error",
+        "timed out", "timeout", "didn't answer", "did not answer", "went quiet",
+        "no response for ", "session disconnected", "disconnected before finishing",
+        "stopped unexpectedly", "exited with status", "exited with code", "exited unexpectedly",
+        "failed to launch", "failed to start", "couldn't find the", "not found. install",
+        "process has no input", "could not write message", "invalid response from",
+        "connection closed", "stream ended unexpectedly", "ended without an answer",
+        "returned an empty answer", "finished without an answer", "copilot session failed",
+        "codex couldn't finish", "codex isn't running", "codex refused", "could not complete the request",
+        "terminated by signal", "crashed", "outage",
+    ]
+
+    private static let networkOutagePhrases = [
+        "fetch failed", "enotfound", "econnreset", "econnrefused", "etimedout", "eai_again",
+        "enetunreach", "ehostunreach", "enetdown", "getaddrinfo", "socket hang up",
+        "network error", "connection reset", "connection was lost", "could not connect to the server",
+        "und_err", "ssl error", "tls handshake", "broken pipe",
+    ]
+
+    private static let modelQuotedUnavailableRegex = try! NSRegularExpression(
+        pattern: #"model\s+["'`]?[^"'`\n]{1,120}["'`]?\s+(?:is\s+)?(?:currently\s+)?(?:not\s+available|unavailable|not\s+found|disabled)"#,
+        options: .caseInsensitive
+    )
+
+    private static let http5xxRegex = try! NSRegularExpression(
+        pattern: #"(?:^|[^0-9])(50[0234]|529)(?:$|[^0-9])"#
+    )
+
+    /// True when a Copilot `session.error` came from upstream/model/auth/quota rather than a broken local bridge.
+    static func isUpstreamSessionError(errorType: String?, errorCode: String?, statusCode: Int?, message: String) -> Bool {
+        if let statusCode, (500...599).contains(statusCode) || statusCode == 401 || statusCode == 403 || statusCode == 404 || statusCode == 429 {
+            return true
+        }
+        if let type = errorType?.lowercased(),
+           ["quota", "rate_limit", "authentication", "authorization", "model", "server", "upstream", "timeout", "network"].contains(type) {
+            return true
+        }
+        if let code = errorCode?.lowercased(),
+           code.contains("model") || code.contains("quota") || code.contains("rate") || code.contains("auth")
+            || code.contains("unavailable") || code.contains("overloaded") || code.contains("timeout") || code.contains("50") {
+            return true
+        }
+        switch classify(errorText: message, usageLimitReport: nil, isOnline: true) {
+        case .usageLimit, .modelUnavailable, .providerOutage:
+            return true
+        case .nonFailover:
+            return false
+        }
+    }
+
+    static func classify(errorText: String, usageLimitReport: UsageLimitReport? = nil,
+                         isOnline: Bool = true) -> BackendFailureKind {
+        let trimmed = errorText.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let report = usageLimitReport {
+            return .usageLimit(report)
+        }
+        let lowered = trimmed.lowercased()
+        if nonFailoverPhrases.contains(where: { lowered.contains($0) }) {
+            return .nonFailover
+        }
+        if UsageLimit.isLimitError(trimmed) {
+            return .usageLimit(nil)
+        }
+        let summary = shortReason(trimmed)
+        let fullRange = NSRange(trimmed.startIndex..., in: trimmed)
+        if modelUnavailablePhrases.contains(where: { lowered.contains($0) })
+            || modelQuotedUnavailableRegex.firstMatch(in: trimmed, range: fullRange) != nil {
+            return .modelUnavailable(reason: summary)
+        }
+        if ConsolidationBackend.isAuthenticationFailure(trimmed) || BackendProbes.saysSignedOut(trimmed) {
+            return .providerOutage(reason: summary)
+        }
+        if serverOutagePhrases.contains(where: { lowered.contains($0) }) {
+            return .providerOutage(reason: summary)
+        }
+        if (lowered.contains("http") || lowered.contains("status") || lowered.contains("error") || lowered.contains("gateway")),
+           http5xxRegex.firstMatch(in: trimmed, range: fullRange) != nil {
+            return .providerOutage(reason: summary)
+        }
+        if isOnline, networkOutagePhrases.contains(where: { lowered.contains($0) }) {
+            return .providerOutage(reason: summary)
+        }
+        return .nonFailover
+    }
+
+    private static let secretTokenRegex = try! NSRegularExpression(
+        pattern: #"(?:Bearer\s+[A-Za-z0-9._\-+/=]+|(?:sk|ghp|gho|ghu|ghs|github_pat|xoxb|xoxp|AIza)[A-Za-z0-9_\-]{10,})"#,
+        options: .caseInsensitive
+    )
+
+    static func shortReason(_ text: String, limit: Int = 140) -> String {
+        let line = text.split(whereSeparator: \.isNewline).first.map(String.init) ?? text
+        let clean = line.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return "backend error" }
+        let scrubbed = secretTokenRegex.stringByReplacingMatches(
+            in: clean, range: NSRange(clean.startIndex..., in: clean), withTemplate: "[redacted]"
+        )
+        return scrubbed.count > limit ? String(scrubbed.prefix(limit - 1)) + "…" : scrubbed
+    }
+}
+
+/// Backends at their usage limit or experiencing a transient outage, app-wide (every tab shares
+/// the account), so new messages go straight to the configured fallback instead of failing first.
+/// Kept in memory only: after a relaunch each backend is tried again.
 final class BackendLimitTracker {
     static let shared = BackendLimitTracker()
-    /// How long a backend is skipped when its error doesn't say when the limit lifts.
+    /// How long a backend is skipped when its usage-limit error doesn't say when the limit lifts.
     static var defaultCooldown: TimeInterval = 60 * 60
+    /// How long a backend (or model) is skipped after an outage, 5xx, crash, or timeout before probing again.
+    static var defaultOutageCooldown: TimeInterval = 5 * 60
 
     struct ScopeLimit: Equatable {
         let backend: BackendKind
@@ -84,14 +230,43 @@ final class BackendLimitTracker {
         let until: Date
     }
 
+    struct OutageState: Equatable {
+        let backend: BackendKind
+        /// Non-nil when only a single model failed (e.g. `Model "x" is not available`).
+        let model: String?
+        let until: Date
+        let reason: String
+    }
+
+    enum RoutingBlock: Equatable {
+        case signedOut(String)
+        case usageLimit(Date)
+        case outage(OutageState)
+
+        var until: Date {
+            switch self {
+            case .signedOut: return .distantFuture
+            case .usageLimit(let date): return date
+            case .outage(let state): return state.until
+            }
+        }
+    }
+
     private struct ScopeKey: Hashable {
         let backend: BackendKind
         let scope: String
     }
 
+    private struct ModelOutageKey: Hashable {
+        let backend: BackendKind
+        let model: String
+    }
+
     private let lock = NSLock()
     private var limitedUntil: [BackendKind: Date] = [:]
     private var scopeLimitedUntil: [ScopeKey: Date] = [:]
+    private var backendOutage: [BackendKind: OutageState] = [:]
+    private var modelOutage: [ModelOutageKey: OutageState] = [:]
     /// Backends a check found signed out (BackendStatusMonitor), with why.
     private var unavailable: [BackendKind: String] = [:]
 
@@ -193,34 +368,127 @@ final class BackendLimitTracker {
         }
     }
 
-    /// Clears a backend's limits, its model scopes' too, or every limit.
+    /// Marks `kind` (or one specific `model` on `kind`) temporarily unavailable due to an outage,
+    /// HTTP 5xx, CLI crash, timeout, or model-unavailable error. If >= 2 distinct models on the
+    /// same backend are simultaneously in outage, escalates to a whole-backend outage.
+    func markOutage(_ kind: BackendKind, model: String? = nil, modelSpecific: Bool = false,
+                    reason: String, cooldown: TimeInterval? = nil, now: Date = Date()) {
+        let until = now.addingTimeInterval(cooldown ?? Self.defaultOutageCooldown)
+        let short = BackendFailoverClassifier.shortReason(reason)
+        let normalized = model?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        var escalated = false
+        lock.withLock {
+            if modelSpecific, !normalized.isEmpty {
+                let state = OutageState(backend: kind, model: normalized, until: until, reason: short)
+                modelOutage[ModelOutageKey(backend: kind, model: normalized)] = state
+                modelOutage = modelOutage.filter { $0.value.until > now }
+                let failedModels = modelOutage.keys.filter { $0.backend == kind }.count
+                if failedModels >= 2 {
+                    backendOutage[kind] = OutageState(backend: kind, model: nil, until: until, reason: short)
+                    escalated = true
+                }
+            } else {
+                backendOutage[kind] = OutageState(backend: kind, model: nil, until: until, reason: short)
+            }
+        }
+        Log.write("outage: \(kind.rawValue)\(modelSpecific && !normalized.isEmpty ? " (\(normalized))" : "") unavailable until "
+            + ISODate.string(from: until) + " (\(short))"
+            + (escalated ? " — escalated to whole backend" : ""))
+    }
+
+    /// Active outage covering `kind` (or `model` on `kind`), lazily pruning expired cooldowns.
+    func outageState(_ kind: BackendKind, model: String? = nil, now: Date = Date()) -> OutageState? {
+        let normalized = model?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        return lock.withLock {
+            if let state = backendOutage[kind] {
+                if state.until > now { return state }
+                backendOutage[kind] = nil
+            }
+            if !normalized.isEmpty {
+                let key = ModelOutageKey(backend: kind, model: normalized)
+                if let state = modelOutage[key] {
+                    if state.until > now { return state }
+                    modelOutage[key] = nil
+                }
+            }
+            return nil
+        }
+    }
+
+    /// Clears active outage state for `kind` (called automatically when a run succeeds on `kind`).
+    func clearOutage(_ kind: BackendKind, model: String? = nil) {
+        let normalized = model?.trimmingCharacters(in: .whitespaces).lowercased() ?? ""
+        let cleared: Bool = lock.withLock {
+            var changed = false
+            if backendOutage.removeValue(forKey: kind) != nil { changed = true }
+            if normalized.isEmpty {
+                let before = modelOutage.count
+                modelOutage = modelOutage.filter { $0.key.backend != kind }
+                if modelOutage.count != before { changed = true }
+            } else if modelOutage.removeValue(forKey: ModelOutageKey(backend: kind, model: normalized)) != nil {
+                changed = true
+            }
+            return changed
+        }
+        if cleared {
+            Log.write("outage: \(kind.rawValue)\(normalized.isEmpty ? "" : " (\(normalized))") recovered")
+        }
+    }
+
+    /// All currently active outages (whole-backend and per-model), soonest expiry first.
+    func activeOutages(now: Date = Date()) -> [OutageState] {
+        lock.withLock {
+            backendOutage = backendOutage.filter { $0.value.until > now }
+            modelOutage = modelOutage.filter { $0.value.until > now }
+            let all = Array(backendOutage.values) + Array(modelOutage.values)
+            return all.sorted { ($0.until, $0.backend.rawValue, $0.model ?? "") < ($1.until, $1.backend.rawValue, $1.model ?? "") }
+        }
+    }
+
+    /// Unified routing availability check: signed out, usage-limited, or in outage cooldown.
+    func routingBlock(_ kind: BackendKind, model: String? = nil, now: Date = Date()) -> RoutingBlock? {
+        if let reason = unavailableReason(kind) { return .signedOut(reason) }
+        if let until = usageLimitedUntil(kind, model: model, now: now) { return .usageLimit(until) }
+        if let state = outageState(kind, model: model, now: now) { return .outage(state) }
+        return nil
+    }
+
+    /// Clears a backend's limits and outages, its model scopes' too, or every limit and outage.
     func clear(_ kind: BackendKind? = nil) {
         lock.withLock {
             if let kind {
                 limitedUntil[kind] = nil
                 scopeLimitedUntil = scopeLimitedUntil.filter { $0.key.backend != kind }
+                backendOutage[kind] = nil
+                modelOutage = modelOutage.filter { $0.key.backend != kind }
             } else {
                 limitedUntil.removeAll()
                 scopeLimitedUntil.removeAll()
+                backendOutage.removeAll()
+                modelOutage.removeAll()
             }
         }
     }
 }
 
 enum BackendFallback {
-    /// The backup to use when the backend and model a run is on reached its limit: the first entry
-    /// in the chain that isn't the one being left and whose backend and model aren't limited too,
-    /// or nil to stay put. Every hop marks what it leaves as limited, so a run can't go round in
-    /// circles. `model` resolves an entry's "" (default) model. Unattended Home runs skip Copilot
-    /// Remote, whose tools Cantrip can't check per action.
+    /// The backup to use when the backend and model a run is on reached its limit or hit an outage:
+    /// the first entry in the configured fallback chain that isn't the one being left, isn't in
+    /// `excluding`, and whose backend and model aren't signed out, usage-limited, or in outage
+    /// cooldown — or nil to stay put. `model` resolves an entry's "" (default) model. Unattended
+    /// Home runs skip Copilot Remote, whose tools Cantrip can't check per action.
     static func next(after current: BackendKind, model currentModel: String, chain: [FallbackEntry], homeRun: Bool,
+                     excluding: Set<FallbackEntry> = [],
                      model resolve: (BackendKind, String) -> String = { $1 },
                      tracker: BackendLimitTracker = .shared, now: Date = Date()) -> FallbackEntry? {
         chain.first { entry in
             guard let kind = entry.kind else { return false }
             let model = resolve(kind, entry.model)
+            let resolvedKey = FallbackEntry(backend: kind.rawValue, model: model)
             return !(kind == current && model == currentModel)
-                && tracker.limitedUntil(kind, model: model, now: now) == nil
+                && !excluding.contains(resolvedKey)
+                && !excluding.contains(FallbackEntry(backend: kind.rawValue, model: entry.model))
+                && tracker.routingBlock(kind, model: model, now: now) == nil
                 && !(homeRun && kind == .copilotRemote)
         }
     }

@@ -166,13 +166,36 @@ extension ChatSession {
         return [FallbackEntry(backend: settings.backend.rawValue)] + chain
     }
 
+    /// True when this session is allowed to fail over to cloud subscriptions (strictly false for
+    /// Private Local tabs, primary Local Model tabs, Home shadow runs, `localOnly` Specialist Agents,
+    /// and enforced local-only Privacy Gate / consolidation runs).
+    var allowsCloudFailover: Bool {
+        !isLocalPrivate
+            && cantripHomeShadow == nil
+            && specialistAgent?.privacyMode != "localOnly"
+            && privacyRoutedBackend == nil
+            && !activeConsolidationRequiresLocalOnly
+            && (effectiveBackendKind != .localModel || currentRunFallback != nil)
+    }
+
+    var attemptedTargetKeys: Set<FallbackEntry> {
+        Set(currentRunAttempts.map { FallbackEntry(backend: $0.backend.rawValue, model: $0.model) })
+    }
+
     /// The model settings this tab runs `kind` with on its own. Background runs use their task's
-    /// model, or whatever the user picked for Home.
+    /// model, or whatever the user picked for Home. Specialist Agents without an explicit tab
+    /// override follow their configured `modelTier` (fast / standard / deep).
     func ownModelSelection(for kind: BackendKind) -> SessionModelSelection? {
-        isCantripHomeBackground
-            ? (kind == modelSettingsBackend ? cantripHomeModelOverride : nil)
+        if isCantripHomeBackground {
+            return (kind == modelSettingsBackend ? cantripHomeModelOverride : nil)
                 ?? SessionTabMetadata.load(id: Self.cantripHomeID).modelSettings(for: kind)
-            : tabMetadata.modelSettings(for: kind)
+        }
+        if let explicit = tabMetadata.modelSettings(for: kind) { return explicit }
+        if isSpecialistAgent, let rawTier = specialistAgent?.modelTier,
+           let tier = ModelTier(model: rawTier), AppSettings.tierBackends.contains(kind) {
+            return SessionModelSelection(model: tier.rawValue, effort: "", contextTier: "")
+        }
+        return nil
     }
 
     /// The tier this tab (or its Home task) asks for on the Mac's backend; nil for a model name.
@@ -238,10 +261,25 @@ extension ChatSession {
                            label: run.label)
     }
 
-    /// "Antigravity" when the whole backend is limited, "Antigravity · gemini-4-argon-high" when its model is.
+    /// "Antigravity" when the whole backend is blocked, "Antigravity · gemini-4-argon-high" when its model is.
     func limitedLabel(_ kind: BackendKind, model: String) -> String {
-        BackendLimitTracker.shared.limitedUntil(kind) != nil || model.isEmpty ? kind.rawValue
+        BackendLimitTracker.shared.routingBlock(kind) != nil || model.isEmpty ? kind.rawValue
             : "\(kind.rawValue) · \(settings.fallbackModelLabel(kind, model))"
+    }
+
+    func routingBlockNotice(_ block: BackendLimitTracker.RoutingBlock, backend: BackendKind,
+                            model: String, nextLabel: String) -> String {
+        let subject = limitedLabel(backend, model: model)
+        switch block {
+        case .signedOut:
+            return "\(subject) isn't signed in on the Mac. Using \(nextLabel)."
+        case .usageLimit(let until):
+            return "\(subject) is at its usage limit until \(BackendFallback.untilLabel(until)). Using \(nextLabel)."
+        case .outage(let state):
+            let label = state.model == nil || model.isEmpty ? backend.rawValue
+                : "\(backend.rawValue) · \(settings.fallbackModelLabel(backend, model))"
+            return "\(label) is unavailable until \(BackendFallback.untilLabel(state.until)) (\(state.reason)). Using \(nextLabel)."
+        }
     }
 
     /// The model and effort the run on `kind` uses: its backup's, or the tab's own (a tier as
@@ -492,6 +530,7 @@ extension ChatSession {
         currentRunBackend = backend
         currentRunFallback = nil
         reportedUsageLimit = nil
+        currentRunAttempts = []
         currentAttempt = 1
         promptUsageMessageID = nil
         activityStartedAt.removeAll()
@@ -714,6 +753,7 @@ extension ChatSession {
         let finishedAt = Date()
         if status == "succeeded", !isLocalPrivate, let kind = runningBackendKind {
             BackendStatusMonitor.shared.runSucceeded(kind)
+            BackendLimitTracker.shared.clearOutage(kind, model: runModel(for: kind))
         }
         if !isPrivate, !isLocalPrivate {
             if status == "succeeded" {
@@ -816,6 +856,7 @@ extension ChatSession {
         currentRunBackend = nil
         currentRunFallback = nil
         reportedUsageLimit = nil
+        currentRunAttempts = []
         currentAttempt = 0
         runningBackendKind = nil
         activityStartedAt.removeAll()

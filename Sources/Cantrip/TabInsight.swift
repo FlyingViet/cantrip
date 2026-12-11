@@ -607,7 +607,43 @@ final class TabAskCoordinator {
         )
         tracking.status = .running
         tracking.latestStatus = targetAgent != nil ? "Consulting \(targetAgent!.name) (read-only)" : "Reading the tab's work"
-        let kind = session.runningBackendKind ?? session.effectiveBackendKind
+        let requiresLocalOnly = session.isLocalPrivate
+            || targetAgent?.privacyMode == "localOnly"
+            || session.specialistAgent?.privacyMode == "localOnly"
+            || session.privacyRoutedBackend != nil
+            || session.activeConsolidationRequiresLocalOnly
+        var kind: BackendKind
+        var selection: SessionModelSelection?
+        if requiresLocalOnly {
+            if !session.isLocalPrivate, TabAskChild.makeBackend == nil,
+               AppSettings.shared.localBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                throw TabInsight.Failure("This agent or session is restricted to Local Only, and no local model server is configured on the Mac.")
+            }
+            kind = .localModel
+            selection = nil
+        } else {
+            kind = session.runningBackendKind ?? session.effectiveBackendKind
+            selection = session.runSelection(for: kind == .copilotRemote ? .copilot : kind)
+        }
+        let allowsFailover = !requiresLocalOnly && session.allowsCloudFailover && kind != .localModel
+        var fallbackTargets: [TabAskChild.FallbackTarget] = []
+        if allowsFailover {
+            let settings = AppSettings.shared
+            for entry in session.fallbackChain {
+                guard let entryKind = entry.kind else { continue }
+                let run = session.backupRun(entry)
+                fallbackTargets.append(.init(kind: entryKind, selection: run.selection))
+            }
+            let primaryModel = settings.effectiveModel(kind, chosen: selection?.model ?? "")
+            if BackendLimitTracker.shared.routingBlock(kind, model: primaryModel) != nil,
+               let healthy = fallbackTargets.first(where: { candidate in
+                   let m = settings.effectiveModel(candidate.kind, chosen: candidate.selection?.model ?? "")
+                   return BackendLimitTracker.shared.routingBlock(candidate.kind, model: m) == nil
+               }) {
+                kind = healthy.kind
+                selection = healthy.selection
+            }
+        }
         let childID = UUID()
         let consultScope: AgentConsultScope?
         if let targetAgent,
@@ -632,13 +668,14 @@ final class TabAskCoordinator {
             return askerSession.workdir
         }()
         let spec = TabAskChild.Spec(id: childID, kind: kind,
-                                    selection: session.runSelection(for: kind == .copilotRemote ? .copilot : kind),
+                                    selection: selection,
                                     workdir: codingAskerWorkdir ?? session.workdir,
                                     label: targetAgent != nil
                                         ? "Consult @\(TabInsight.oneLine(targetAgent!.name, 40))"
                                         : "Question for “\(TabInsight.oneLine(session.title, 40))”",
                                     guardrail: targetAgent != nil ? .agentConsult : .answerOnly,
-                                    allowedMCPServers: consultScope?.allowedMCPServers)
+                                    allowedMCPServers: consultScope?.allowedMCPServers,
+                                    fallbackTargets: fallbackTargets)
         let runner = TabAskChild(spec: spec)
         let ask = TabAsk(id: UUID(), askerID: askerID, askerTitle: askerTitle, question: question, steer: false,
                          tracking: tracking, reply: nil, delivered: false, updatedAt: now, temporary: true,

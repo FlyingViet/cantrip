@@ -162,6 +162,19 @@ struct SessionTabTests {
             try await testUsageLimitFallback()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "outage-failover" {
+            try await testOutageFailover()
+            return
+        }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "failover-suite" {
+            try await testOutageFailover()
+            try await testRunContinuity()
+            try await testModelTiers()
+            try await testBackendStatus()
+            try await testOpenAIEndpoint()
+            try await testRunWatchdog()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "home-tokens" {
             try testHomeLocalProfile()
             try testHomeRepeatedData()

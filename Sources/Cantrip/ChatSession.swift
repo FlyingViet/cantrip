@@ -160,6 +160,8 @@ final class ChatSession: ObservableObject {
     /// Delays before resuming after a connection error while the Mac still has a network path
     /// (DNS, VPN or upstream outages). Its length bounds network resumes per run.
     static var networkRetryDelays: [TimeInterval] = [10, 20, 40, 80, 160, 300]
+    /// Delay before automatically resuming an interrupted run so dying backend processes settle.
+    static var autoResumeDelay: TimeInterval = 3.5
     /// Relaunches a single run may resume after, so a run that crashes Cantrip can't loop.
     static let launchResumeLimit = 2
     /// Durable run identity survives backend retries and process restarts.
@@ -171,11 +173,20 @@ final class ChatSession: ObservableObject {
     var lastRunOutcome: LiveStatusRunOutcome?
     var currentRunMode: RunJournal.Mode?
     var currentRunBackend: BackendKind?
-    /// The usage-limit backup (backend, model and effort) the current run moved to; nil on the
+    /// The usage-limit/outage backup (backend, model and effort) the current run moved to; nil on the
     /// tab's own backend and model.
     var currentRunFallback: FallbackEntry?
     /// The backend's own usage-limit report for the attempt that's about to fail, if it sent one.
     var reportedUsageLimit: UsageLimitReport?
+    struct FailoverAttempt: Equatable {
+        let backend: BackendKind
+        let model: String
+        let label: String
+        let reason: String
+    }
+    /// Every backend/model attempted for the active run, in order, so a run never loops and can
+    /// report every attempt if all configured fallbacks fail.
+    var currentRunAttempts: [FailoverAttempt] = []
     var currentAttempt = 0
     var pendingTurnCompletion: (runID: UUID, status: String, summary: String)?
     var runningBackendKind: BackendKind?
@@ -1448,18 +1459,18 @@ final class ChatSession: ObservableObject {
             target = fallbackChain.first { $0.kind == kind } ?? FallbackEntry(backend: kind.rawValue)
         }
         if let kind = target?.kind { backendKind = kind }
-        // The chosen backend or its model is still at its usage limit: start on the fallback
-        // instead of failing first.
+        // The chosen backend or its model is signed out, at its usage limit, or in outage cooldown:
+        // start on the first healthy configured fallback instead of failing first.
         var limitNotice: String?
-        let ownModel = ownModel(for: backendKind)
-        if !isLocalPrivate, !isResume, let until = BackendLimitTracker.shared.limitedUntil(backendKind, model: ownModel),
-           let fallback = BackendFallback.next(after: backendKind, model: ownModel, chain: fallbackChain,
-                                               homeRun: isCantripHomeRun, model: chainModel),
+        let resolvedOwnModel = target.map { chainModel($0.kind ?? backendKind, $0.model) } ?? ownModel(for: backendKind)
+        if allowsCloudFailover,
+           let block = BackendLimitTracker.shared.routingBlock(backendKind, model: resolvedOwnModel),
+           let fallback = BackendFallback.next(after: backendKind, model: resolvedOwnModel, chain: fallbackChain,
+                                               homeRun: isCantripHomeBackground, excluding: attemptedTargetKeys,
+                                               model: chainModel),
            let fallbackKind = fallback.kind {
-            limitNotice = (until == .distantFuture
-                ? "\(limitedLabel(backendKind, model: ownModel)) isn't signed in on the Mac."
-                : "\(limitedLabel(backendKind, model: ownModel)) is at its usage limit until \(BackendFallback.untilLabel(until)).")
-                + " Using \(backupRun(fallback).label)."
+            limitNotice = routingBlockNotice(block, backend: backendKind, model: resolvedOwnModel,
+                                             nextLabel: backupRun(fallback).label)
             // A tier picks the backup's model itself; otherwise Antigravity sizes it from the model it stands in for.
             if fallbackKind == .antigravity, requestedBackend != .antigravity, backupRun(fallback).tier == nil {
                 antigravity.fallbackSourceModel = sourceModelName(for: requestedBackend)
@@ -1626,7 +1637,7 @@ final class ChatSession: ObservableObject {
                 userMessage: prompt,
                 previousTurns: previousTurns
             )
-            if self.isCantripHomeRun, backendKind == .copilotRemote {
+            if self.isCantripHomeBackground, backendKind == .copilotRemote {
                 // Fail closed: an unattended run needs a backend Cantrip can check per action.
                 self.handle(.failure(
                     "Cantrip Home background runs need a backend Cantrip can check per action (Copilot, "
@@ -1869,9 +1880,9 @@ final class ChatSession: ObservableObject {
             privacyRoutedBackend = forcedLocalBackend
         }
 
-        if forcedLocalBackend == nil, !isLocalPrivate {
+        if forcedLocalBackend == nil, allowsCloudFailover {
             let ownModel = ownModel(for: backendKind)
-            if BackendLimitTracker.shared.limitedUntil(backendKind, model: ownModel) != nil,
+            if BackendLimitTracker.shared.routingBlock(backendKind, model: ownModel) != nil,
                let fallback = BackendFallback.next(after: backendKind, model: ownModel, chain: fallbackChain,
                                                    homeRun: false, model: chainModel),
                let fallbackKind = fallback.kind {

@@ -9,8 +9,9 @@ extension ChatSession {
     /// on it until the user taps Continue there. Tabs nobody watches (child tabs, Home handoffs)
     /// wait out network drops and auto-resume once instead, then pause the same way.
     func handleRunInterruption(errorText: String) {
-        // A sign-in error is remembered on the backend's status and checked right away.
-        if !isLocalPrivate, let kind = runningBackendKind ?? currentRunBackend {
+        // A sign-in error is remembered on the backend's status and checked right away
+        // (skip when Privacy Gate routed the turn locally so local errors don't blame cloud).
+        if !isLocalPrivate, privacyRoutedBackend == nil, let kind = runningBackendKind ?? currentRunBackend {
             BackendStatusMonitor.shared.runFailed(kind, message: errorText)
         }
         // Orphan any late events from the dead run (a backend can emit a
@@ -33,8 +34,13 @@ extension ChatSession {
             return
         }
         if isConsolidatingAgentReports {
-            // Individual agent cards are already visible; fail the synthesis cleanly without
-            // pausing the user's queue or retrying in a loop.
+            // Individual agent cards are already visible; record any outage/limit for subsequent turns
+            // without pausing the user's queue or retrying in a loop.
+            if allowsCloudFailover, let kind = runningBackendKind ?? currentRunBackend, kind != .localModel {
+                recordFailureInTracker(kind: kind, model: runModel(for: kind), errorText: errorText,
+                                       report: reportedUsageLimit)
+            }
+            reportedUsageLimit = nil
             Log.write("agent-consolidation: failed: \(errorText.prefix(160))")
             appendRunMessage(ChatMessage(role: .error, text: "Could not consolidate agent summaries: \(errorText)"))
             completeRun(status: "failed", summary: errorText)
@@ -42,30 +48,46 @@ extension ChatSession {
             return
         }
         let resumable = currentRunPrompt != nil && lastRunHadProgress
-        let fallback = usageLimitFallback(after: errorText)
+        let failover = automaticFailover(after: errorText)
         recordInterruption(errorText)
-        let limitedKind = runningBackendKind ?? currentRunBackend
-        appendRunMessage(ChatMessage(role: .error, text: fallback.map {
-            let run = backupRun($0)
-            // The next model in the run's tier on the same backend, before any backup.
-            if $0.kind == limitedKind, let tier = run.tier {
-                return errorText + "\n\nContinuing this task on the next \(tier.label) model: \(run.label)."
+        let failedKind = runningBackendKind ?? currentRunBackend
+        switch failover {
+        case .switchTo(let fallback, let isUsageLimit, let failedLabel):
+            let run = backupRun(fallback)
+            let note: String
+            if fallback.kind == failedKind, let tier = run.tier {
+                note = errorText + "\n\nContinuing this task on the next \(tier.label) model: \(run.label)."
+            } else if isUsageLimit {
+                note = errorText + "\n\nContinuing this task with \(run.label) (Settings ▸ Usage limit fallbacks)."
+            } else {
+                note = errorText + "\n\nContinuing this task with \(run.label) (fallback after \(failedLabel) error)."
             }
-            return errorText + "\n\nContinuing this task with \(run.label) (Settings ▸ Usage limit fallbacks)."
-        } ?? errorText))
-        if let fallback, let fallbackKind = fallback.kind {
-            Log.write("resume: \(runningBackendKind?.rawValue ?? "backend") hit its usage limit — continuing on \(backupRun(fallback).label)")
-            if fallbackKind == .antigravity, let source = runningBackendKind ?? currentRunBackend, source != .antigravity,
-               backupRun(fallback).tier == nil {
-                antigravity.fallbackSourceModel = sourceModelName(for: source)
+            appendRunMessage(ChatMessage(role: .error, text: note))
+            if let fallbackKind = fallback.kind {
+                Log.write("resume: \(failedLabel) \(isUsageLimit ? "hit its usage limit" : "failed") — continuing on \(run.label)")
+                if fallbackKind == .antigravity, let source = failedKind, source != .antigravity, run.tier == nil {
+                    antigravity.fallbackSourceModel = sourceModelName(for: source)
+                }
+                currentRunBackend = fallbackKind
+                currentRunFallback = fallback
+                interruptionAwaitsResume = false
+                finishStream(dequeue: false, notify: false) { [weak self] in
+                    self?.scheduleAutoResume(reason: isUsageLimit ? "usage-limit-fallback" : "outage-fallback")
+                }
+                return
             }
-            currentRunBackend = fallbackKind
-            currentRunFallback = fallback
-            interruptionAwaitsResume = false
-            finishStream(dequeue: false, notify: false) { [weak self] in
-                self?.scheduleAutoResume(reason: "usage-limit-fallback")
+        case .exhausted(let summary):
+            appendRunMessage(ChatMessage(role: .error, text: summary))
+            if isCantripHomeRun || isCantripHomeBackground || runsUnattended {
+                completeRun(status: "failed", summary: summary)
+                finishStream()
+            } else {
+                Log.write("resume: all configured fallbacks failed — waiting for Continue")
+                pauseUntilContinued()
             }
             return
+        case .none:
+            appendRunMessage(ChatMessage(role: .error, text: errorText))
         }
         if !runsUnattended, !isCantripHomeBackground, currentRunPrompt != nil, currentRunMode == .single,
            journalError == nil {
@@ -180,35 +202,154 @@ extension ChatSession {
         }
     }
 
-    /// The backend reported its plan's usage limit: remember that for every tab, and return the
-    /// backend this run continues on (the next one in Settings' usage limit fallbacks that isn't
-    /// at its limit too), or nil to fail as usual. The backend's structured report decides;
-    /// matching the error's wording is the last resort for CLIs that don't send one.
-    func usageLimitFallback(after errorText: String) -> FallbackEntry? {
-        var report = reportedUsageLimit
-        reportedUsageLimit = nil
-        guard !isLocalPrivate, report != nil || UsageLimit.isLimitError(errorText),
-              let limited = runningBackendKind ?? currentRunBackend, limited != .localModel else { return nil }
-        let model = runModel(for: limited)
-        // Antigravity's errors carry no code, but its usage read names the model group that's used
-        // up, so only that group's models are skipped.
-        if report == nil, limited == .antigravity, let scoped = UsageTracker.shared.antigravityLimit(forModel: model) {
-            report = scoped
+    enum FailoverDecision {
+        case switchTo(entry: FallbackEntry, isUsageLimit: Bool, failedLabel: String)
+        case exhausted(summary: String)
+        case none
+    }
+
+    @discardableResult
+    func recordFailureInTracker(kind: BackendKind, model: String, errorText: String,
+                                report initialReport: UsageLimitReport?) -> BackendFailureKind {
+        var report = initialReport
+        let classification = BackendFailoverClassifier.classify(
+            errorText: errorText,
+            usageLimitReport: report,
+            isOnline: NetworkMonitor.shared.isOnline
+        )
+        switch classification {
+        case .usageLimit:
+            if report == nil, kind == .antigravity,
+               let scoped = UsageTracker.shared.antigravityLimit(forModel: model) {
+                report = scoped
+            }
+            if report == nil {
+                Log.write("usage-limit: \(kind.rawValue) matched by wording only: \(errorText.prefix(120))")
+            }
+            BackendLimitTracker.shared.markLimited(kind, model: model, message: errorText, report: report)
+            return .usageLimit(report)
+        case .modelUnavailable(let reason):
+            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: true, reason: reason)
+            return .modelUnavailable(reason: reason)
+        case .providerOutage(let reason):
+            BackendLimitTracker.shared.markOutage(kind, model: model, modelSpecific: false, reason: reason)
+            return .providerOutage(reason: reason)
+        case .nonFailover:
+            return .nonFailover
         }
-        if report == nil { Log.write("usage-limit: \(limited.rawValue) matched by wording only: \(errorText.prefix(120))") }
-        BackendLimitTracker.shared.markLimited(limited, model: model, message: errorText, report: report)
-        guard currentRunPrompt != nil, currentRunMode == .single, !councilMode, journalError == nil else { return nil }
-        // A run on a tier tries the tier's next model on the same backend first. A limit on the
-        // whole backend (Copilot's shared quota) leaves no model there, so it goes to the chain.
-        if let tier = runningTier(on: limited) {
-            let next = settings.resolveTier(tier, on: limited)
+    }
+
+    /// Classifies a backend failure (usage limit, model-unavailable error, HTTP 5xx, CLI crash,
+    /// timeout, auth failure, or upstream outage while online), records cooldown state app-wide,
+    /// and picks the next healthy fallback strictly in configured fallback-model order.
+    func automaticFailover(after errorText: String) -> FailoverDecision {
+        let report = reportedUsageLimit
+        reportedUsageLimit = nil
+        guard allowsCloudFailover,
+              let failedKind = runningBackendKind ?? currentRunBackend else { return .none }
+        let model = runModel(for: failedKind)
+        let attemptedLabel = model.isEmpty ? failedKind.rawValue
+            : "\(failedKind.rawValue) · \(settings.fallbackModelLabel(failedKind, model))"
+        let failureKind: BackendFailureKind
+        if failedKind == .localModel {
+            // A local model backup in the chain can still fail over to subsequent cloud entries if configured,
+            // while Private Local / localOnly tabs are already blocked by `allowsCloudFailover` above.
+            let classified = BackendFailoverClassifier.classify(
+                errorText: errorText, usageLimitReport: nil, isOnline: NetworkMonitor.shared.isOnline
+            )
+            if case .usageLimit = classified { return .none }
+            failureKind = classified
+            if case .providerOutage(let reason) = classified {
+                BackendLimitTracker.shared.markOutage(.localModel, model: model, modelSpecific: false, reason: reason)
+            } else if case .modelUnavailable(let reason) = classified {
+                BackendLimitTracker.shared.markOutage(.localModel, model: model, modelSpecific: true, reason: reason)
+            }
+        } else {
+            failureKind = recordFailureInTracker(kind: failedKind, model: model, errorText: errorText, report: report)
+        }
+        guard failureKind != .nonFailover else { return .none }
+        let isUsageLimit: Bool
+        if case .usageLimit = failureKind { isUsageLimit = true } else { isUsageLimit = false }
+        let shortError = BackendFailoverClassifier.shortReason(errorText)
+        currentRunAttempts.append(FailoverAttempt(backend: failedKind, model: model, label: attemptedLabel, reason: shortError))
+        guard currentRunPrompt != nil, currentRunMode == .single, !councilMode, journalError == nil else {
+            return .none
+        }
+
+        // For model-specific failures (e.g. a single retired/unavailable model or scoped quota) on a
+        // tier run, try the tier's next offered model on the same backend first, unless the whole
+        // backend is blocked.
+        let wholeBackendBlocked = BackendLimitTracker.shared.routingBlock(failedKind) != nil
+        if !wholeBackendBlocked, let tier = runningTier(on: failedKind) {
+            let next = settings.resolveTier(tier, on: failedKind)
+            let nextKey = FallbackEntry(backend: failedKind.rawValue, model: next.model)
             if !next.model.isEmpty, next.model != model,
-               BackendLimitTracker.shared.limitedUntil(limited, model: next.model) == nil {
-                return FallbackEntry(backend: limited.rawValue, model: tier.rawValue)
+               !attemptedTargetKeys.contains(nextKey),
+               BackendLimitTracker.shared.routingBlock(failedKind, model: next.model) == nil {
+                return .switchTo(entry: FallbackEntry(backend: failedKind.rawValue, model: tier.rawValue),
+                                 isUsageLimit: isUsageLimit, failedLabel: attemptedLabel)
             }
         }
-        return BackendFallback.next(after: limited, model: model, chain: fallbackChain,
-                                    homeRun: isCantripHomeRun, model: chainModel)
+
+        if let nextEntry = BackendFallback.next(after: failedKind, model: model, chain: fallbackChain,
+                                                homeRun: isCantripHomeBackground, excluding: attemptedTargetKeys,
+                                                model: chainModel) {
+            return .switchTo(entry: nextEntry, isUsageLimit: isUsageLimit, failedLabel: attemptedLabel)
+        }
+
+        // No healthy fallback remains. If we tried multiple subscriptions/models OR had configured
+        // fallbacks that were all already skipped, surface a clear structured summary of every
+        // attempt and skipped fallback.
+        guard currentRunAttempts.count > 1 || !fallbackChain.isEmpty else { return .none }
+        var lines: [String] = []
+        if currentRunAttempts.count > 1 {
+            lines.append("All configured backends failed:")
+            for (idx, attempt) in currentRunAttempts.enumerated() {
+                lines.append("\(idx + 1). \(attempt.label): \(attempt.reason)")
+            }
+        } else {
+            lines.append(errorText)
+        }
+        let skippedNotes = skippedFallbackSummaries(excluding: attemptedTargetKeys)
+        if !skippedNotes.isEmpty {
+            lines.append("Fallbacks unavailable: " + skippedNotes.joined(separator: "; "))
+        }
+        if currentRunAttempts.count == 1 && skippedNotes.isEmpty {
+            return .none
+        }
+        return .exhausted(summary: lines.joined(separator: "\n"))
+    }
+
+    func skippedFallbackSummaries(excluding tried: Set<FallbackEntry>) -> [String] {
+        var notes: [String] = []
+        for entry in fallbackChain {
+            guard let kind = entry.kind else { continue }
+            let model = chainModel(kind, entry.model)
+            let key = FallbackEntry(backend: kind.rawValue, model: model)
+            if tried.contains(key) || tried.contains(FallbackEntry(backend: kind.rawValue, model: entry.model)) {
+                continue
+            }
+            let label = backupRun(entry).label
+            if isCantripHomeBackground && kind == .copilotRemote {
+                notes.append("\(label) (skipped for unattended Home runs)")
+            } else if let block = BackendLimitTracker.shared.routingBlock(kind, model: model) {
+                switch block {
+                case .signedOut:
+                    notes.append("\(label) (signed out)")
+                case .usageLimit(let until):
+                    notes.append("\(label) (usage limit until \(BackendFallback.untilLabel(until)))")
+                case .outage(let state):
+                    notes.append("\(label) (unavailable until \(BackendFallback.untilLabel(state.until)): \(state.reason))")
+                }
+            }
+        }
+        return notes
+    }
+
+    /// Backwards-compatible wrapper for existing callers/tests.
+    func usageLimitFallback(after errorText: String) -> FallbackEntry? {
+        if case .switchTo(let entry, _, _) = automaticFailover(after: errorText) { return entry }
+        return nil
     }
 
     /// Error text a dropped or flaky connection produces (Node, URLSession and DNS failures).
@@ -319,7 +460,7 @@ extension ChatSession {
         let generation = streamGeneration
         // Set only once a resume is really scheduled (a failed journal flush skips this).
         autoResumePending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 3.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.autoResumeDelay) { [weak self] in
             guard let self else { return }
             self.autoResumePending = false
             guard !self.isStreaming, self.streamGeneration == generation else {
@@ -411,9 +552,13 @@ extension ChatSession {
     }
 
     func resumePreamble(original: String, runs: [UUID]) -> String {
+        let steps = interruptedStepSummary(runs: runs)
+        // Preserve full prompt (up to 16 KB) when the interrupted attempt made zero progress so
+        // long handoff briefs don't get truncated on startup failover.
+        let limit = steps == nil ? 16_000 : 2_000
         var preamble = "(My previous request was interrupted mid-run and cancelled."
-            + " Original request: \"\(original.prefix(1000))\""
-        if let steps = interruptedStepSummary(runs: runs) {
+            + " Original request: \"\(original.prefix(limit))\""
+        if let steps {
             preamble += "\nSteps already taken before the interruption:\n\(steps)"
         }
         if let context = interruptedUserContext(runs: runs) { preamble += "\n\n\(context)" }

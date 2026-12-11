@@ -299,6 +299,11 @@ final class TabAskChild {
         var workdir: String
     }
 
+    struct FallbackTarget {
+        let kind: BackendKind
+        let selection: SessionModelSelection?
+    }
+
     struct Spec {
         let id: UUID
         let kind: BackendKind
@@ -307,6 +312,9 @@ final class TabAskChild {
         let label: String
         var guardrail: CantripHomeGuardrail = .answerOnly
         var allowedMCPServers: Set<String>? = nil
+        /// Ordered fallback targets tried automatically if the primary hits a usage limit or outage.
+        /// Empty for Private Local / `localOnly` Specialist Agents.
+        var fallbackTargets: [FallbackTarget] = []
         var persistKey: String { "tabAskChild.\(id.uuidString)" }
         var model: String { selection?.model.isEmpty == false ? selection!.model : "default model" }
     }
@@ -336,7 +344,9 @@ final class TabAskChild {
     private(set) static var running: Set<UUID> = []
 
     let spec: Spec
+    private(set) var activeSpec: Spec
     private(set) var footprint: Footprint
+    private(set) var retiredFootprints: [Footprint] = []
     let startedAt = Date()
     var onStatus: ((String) -> Void)?
     var onFootprint: ((Footprint) -> Void)?
@@ -349,34 +359,63 @@ final class TabAskChild {
     private var activeInactivityLimit: TimeInterval = 0
     private var hasReportedStatus = false
     private var finished = false
+    private var stoppedManually = false
+    private var attemptGeneration = 0
+    private var reportedUsageLimit: UsageLimitReport?
+    private var savedPrompt = ""
+    private var savedQuestion = ""
+    private var savedTurns: [ConversationTurn] = []
+    private var attemptedKeys: Set<FallbackEntry> = []
+    private var attemptErrors: [(label: String, reason: String)] = []
 
     init(spec: Spec) {
         self.spec = spec
+        self.activeSpec = spec
         footprint = Footprint(childID: spec.id, backend: spec.kind.rawValue, persistKey: spec.persistKey, workdir: spec.workdir)
     }
 
     func start(prompt: String, question: String, turns: [ConversationTurn]) {
         Self.running.insert(spec.id)
-        let backend = Self.makeBackend?(spec) ?? Self.standardBackend(spec) { [weak self] session in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.recordSession(session) }
-            }
-        }
-        self.backend = backend
-        if spec.kind != .localModel { UsageTracker.shared.recordQuery(backend: spec.kind) }
-        let request = BackendRequest(prompt: prompt, userMessage: question, previousTurns: turns)
-        backend.send(request, workdir: spec.workdir) { [weak self] event in
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { self?.handle(event) }
-            }
-        }
+        savedPrompt = prompt
+        savedQuestion = question
+        savedTurns = turns
         let totalLimit = Self.effectiveTimeLimit
         let idleLimit = Self.effectiveInactivityLimit
         activeInactivityLimit = idleLimit < totalLimit ? idleLimit : 0
         totalTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(totalLimit * 1_000_000_000))
             guard !Task.isCancelled else { return }
+            self?.stoppedManually = true
             self?.finish(.failure(.init("It didn't answer within \(Self.minutes(totalLimit)), so its temporary copy was stopped and deleted.")))
+        }
+        launchAttempt(spec: activeSpec)
+    }
+
+    private func launchAttempt(spec current: Spec) {
+        activeSpec = current
+        attemptGeneration += 1
+        let gen = attemptGeneration
+        reportedUsageLimit = nil
+        text = ""
+        footprint.backend = current.kind.rawValue
+        let effectiveModel = AppSettings.shared.effectiveModel(current.kind, chosen: current.selection?.model ?? "")
+        attemptedKeys.insert(FallbackEntry(backend: current.kind.rawValue, model: effectiveModel))
+        attemptedKeys.insert(FallbackEntry(backend: current.kind.rawValue, model: current.selection?.model ?? ""))
+        let backend = Self.makeBackend?(current) ?? Self.standardBackend(current) { [weak self] session in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.recordSession(session) }
+            }
+        }
+        self.backend = backend
+        if current.kind != .localModel { UsageTracker.shared.recordQuery(backend: current.kind) }
+        let request = BackendRequest(prompt: savedPrompt, userMessage: savedQuestion, previousTurns: savedTurns)
+        backend.send(request, workdir: current.workdir) { [weak self] event in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self, self.attemptGeneration == gen else { return }
+                    self.handle(event)
+                }
+            }
         }
         armInactivityTimer()
     }
@@ -386,15 +425,20 @@ final class TabAskChild {
         inactivityTimer = nil
         let idleLimit = activeInactivityLimit
         guard idleLimit > 0, !finished else { return }
+        let gen = attemptGeneration
         inactivityTimer = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(idleLimit * 1_000_000_000)) // check:allow-timer: bounded inactivity watchdog for temporary tab-ask copy
             guard !Task.isCancelled else { return }
-            self?.finish(.failure(.init("It went quiet for \(Self.minutes(idleLimit)) without answering, so its temporary copy was stopped and deleted.")))
+            guard let self, self.attemptGeneration == gen else { return }
+            self.handleAttemptFailure("It went quiet for \(Self.minutes(idleLimit)) without answering, so its temporary copy was stopped and deleted.")
         }
     }
 
     /// Stops it now (Cantrip quitting, or the ask withdrawn).
-    func stop(_ reason: String) { finish(.failure(.init(reason))) }
+    func stop(_ reason: String) {
+        stoppedManually = true
+        finish(.failure(.init(reason)))
+    }
 
     private func recordSession(_ session: String) {
         guard !footprint.sessions.contains(session) else { return }
@@ -444,13 +488,93 @@ final class TabAskChild {
         case .inputRequired(let request):
             // Nobody answers for a question's child: no approvals, no questions to the user.
             request.cancel()
+        case .usageLimit(let report):
+            reportedUsageLimit = report
         case .done:
             let answer = text.trimmingCharacters(in: .whitespacesAndNewlines)
-            finish(answer.isEmpty ? .failure(.init("Its temporary copy finished without an answer.")) : .success(answer))
+            if answer.isEmpty {
+                handleAttemptFailure("Its temporary copy finished without an answer.")
+            } else {
+                BackendLimitTracker.shared.clearOutage(activeSpec.kind, model: activeSpec.selection?.model)
+                finish(.success(answer))
+            }
         case .failure(let message):
-            finish(.failure(.init(String(message.prefix(300)))))
+            handleAttemptFailure(String(message.prefix(300)))
         default:
             break
+        }
+    }
+
+    private func handleAttemptFailure(_ message: String) {
+        guard !finished else { return }
+        let report = reportedUsageLimit
+        reportedUsageLimit = nil
+        let effectiveModel = AppSettings.shared.effectiveModel(activeSpec.kind, chosen: activeSpec.selection?.model ?? "")
+        let attemptLabel = effectiveModel.isEmpty ? activeSpec.kind.rawValue
+            : "\(activeSpec.kind.rawValue) · \(AppSettings.shared.fallbackModelLabel(activeSpec.kind, effectiveModel))"
+        let classification = BackendFailoverClassifier.classify(
+            errorText: message, usageLimitReport: report, isOnline: NetworkMonitor.shared.isOnline
+        )
+        switch classification {
+        case .usageLimit(let lim):
+            BackendLimitTracker.shared.markLimited(activeSpec.kind, model: effectiveModel, message: message, report: lim)
+        case .modelUnavailable(let reason):
+            BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: true, reason: reason)
+        case .providerOutage(let reason):
+            BackendLimitTracker.shared.markOutage(activeSpec.kind, model: effectiveModel, modelSpecific: false, reason: reason)
+        case .nonFailover:
+            break
+        }
+        attemptErrors.append((label: attemptLabel, reason: BackendFailoverClassifier.shortReason(message)))
+
+        // Only fail over when stop wasn't manual, no partial answer arrived, and the failure is eligible.
+        if !stoppedManually, classification != .nonFailover,
+           text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let next = spec.fallbackTargets.first(where: { candidate in
+               let model = AppSettings.shared.effectiveModel(candidate.kind, chosen: candidate.selection?.model ?? "")
+               let key = FallbackEntry(backend: candidate.kind.rawValue, model: model)
+               let rawKey = FallbackEntry(backend: candidate.kind.rawValue, model: candidate.selection?.model ?? "")
+               return !attemptedKeys.contains(key) && !attemptedKeys.contains(rawKey)
+                   && BackendLimitTracker.shared.routingBlock(candidate.kind, model: model) == nil
+           }) {
+            // Harvest any persisted CLI session ID for the failed backend BEFORE resetting UserDefaults.
+            harvestPersistedSession(into: &footprint, kind: activeSpec.kind)
+            retiredFootprints.append(footprint)
+            footprint = Footprint(childID: spec.id, backend: next.kind.rawValue, persistKey: spec.persistKey, workdir: spec.workdir)
+            let oldBackend = backend
+            backend = nil
+            oldBackend?.cancel()
+            oldBackend?.reset()
+            let nextSpec = Spec(
+                id: spec.id,
+                kind: next.kind,
+                selection: next.selection,
+                workdir: spec.workdir,
+                label: spec.label,
+                guardrail: spec.guardrail,
+                allowedMCPServers: spec.allowedMCPServers,
+                fallbackTargets: spec.fallbackTargets
+            )
+            Log.write("tab-ask: \(attemptLabel) failed (\(BackendFailoverClassifier.shortReason(message))) — falling back to \(next.kind.rawValue) (\(nextSpec.model))")
+            onStatus?("Retrying on \(next.kind.rawValue)…")
+            launchAttempt(spec: nextSpec)
+            return
+        }
+
+        if attemptErrors.count > 1 {
+            let summary = "All configured backends failed: "
+                + attemptErrors.enumerated().map { "\($0.offset + 1). \($0.element.label): \($0.element.reason)" }.joined(separator: "; ")
+            finish(.failure(.init(summary)))
+        } else {
+            finish(.failure(.init(message)))
+        }
+    }
+
+    private func harvestPersistedSession(into fp: inout Footprint, kind: BackendKind) {
+        if kind != .copilot, kind != .copilotRemote,
+           let session = UserDefaults.standard.string(forKey: fp.persistKey), !session.isEmpty,
+           !fp.sessions.contains(session) {
+            fp.sessions.append(session)
         }
     }
 
@@ -463,33 +587,34 @@ final class TabAskChild {
         inactivityTimer = nil
         Self.running.remove(spec.id)
         // Claude Code, Codex and Antigravity keep their session ID in defaults; read it before reset.
-        if spec.kind != .copilot, spec.kind != .copilotRemote,
-           let session = UserDefaults.standard.string(forKey: spec.persistKey), !session.isEmpty,
-           !footprint.sessions.contains(session) {
-            footprint.sessions.append(session)
-        }
+        harvestPersistedSession(into: &footprint, kind: activeSpec.kind)
         let backend = self.backend
         self.backend = nil
         backend?.cancel()
         backend?.reset()
         onFinish?(result)
-        let footprint = self.footprint
+        let allFootprints = retiredFootprints + [footprint]
+        let finalFootprint = footprint
         let delays = Self.cleanupDelays
         Task.detached(priority: .utility) {
             // The backend's process exits after reset; files it writes on its way out go too.
             try? await Task.sleep(nanoseconds: UInt64(delays.first * 1_000_000_000))
-            TabAskChildCleanup.remove(footprint)
+            for fp in allFootprints { _ = TabAskChildCleanup.remove(fp) }
             try? await Task.sleep(nanoseconds: UInt64(delays.second * 1_000_000_000))
-            let left = TabAskChildCleanup.remove(footprint)
-            let checked = TabAskChildCleanup.paths(footprint).map(\.path)
+            var left: [String] = []
+            var checked: [String] = []
+            for fp in allFootprints {
+                left += TabAskChildCleanup.remove(fp)
+                checked += TabAskChildCleanup.paths(fp).map(\.path)
+            }
             await MainActor.run { [weak self] in
                 if left.isEmpty {
-                    Log.write("tab-ask: child \(footprint.childID.uuidString.prefix(8)) deleted (\(footprint.backend) sessions \(footprint.sessions); "
+                    Log.write("tab-ask: child \(finalFootprint.childID.uuidString.prefix(8)) deleted (\(allFootprints.map(\.backend).joined(separator: "→")); "
                               + "gone: \(checked.isEmpty ? "no session files" : checked.joined(separator: ", ")))")
                 } else {
-                    Log.write("tab-ask: child \(footprint.childID.uuidString.prefix(8)) left \(left.count) path(s): \(left.prefix(3).joined(separator: ", "))")
+                    Log.write("tab-ask: child \(finalFootprint.childID.uuidString.prefix(8)) left \(left.count) path(s): \(left.prefix(3).joined(separator: ", "))")
                 }
-                self?.onCleaned?(footprint)
+                self?.onCleaned?(finalFootprint)
             }
         }
     }
