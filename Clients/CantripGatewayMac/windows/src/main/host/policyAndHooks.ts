@@ -22,12 +22,21 @@ export interface NormalizedToolAction {
   readOnly: boolean;
 }
 
+export interface AgentRuntimePolicy {
+  agentID: string;
+  canAccessCodingProjects: boolean;
+  allowedMCPServers: string[];
+  guardrailPresets: string[];
+  codingWorkdirs: string[];
+}
+
 export interface PolicyContext {
   tabID: string;
   workdir: string;
   backend: string;
   tabKind: "regular" | "home" | "child";
   allowActions: boolean;
+  agentPolicy?: AgentRuntimePolicy | null;
 }
 
 export type PolicyOutcome =
@@ -290,6 +299,87 @@ export class AgentPolicyStore {
         by: "Cantrip safety",
         reason: "Shell commands cannot access or modify Cantrip's host configuration, policy, or hook files.",
       };
+    }
+
+    // Specialist Agent runtime firewall, MCP allowlist, and deterministic guardrail presets.
+    const ap = context.agentPolicy;
+    if (ap) {
+      if (!ap.canAccessCodingProjects) {
+        if (action.kind === "shell") {
+          return {
+            kind: "deny",
+            by: "Agent coding firewall",
+            reason: "This Specialist Agent does not have shell or coding project access.",
+          };
+        }
+        for (const p of action.paths) {
+          const resolvedPath = isAbsolute(p) ? p : resolve(context.workdir, p);
+          const canon = canonicalPath(resolvedPath);
+          if (!isInsideDir(canon, context.workdir) || ap.codingWorkdirs.some((dir) => dir && isInsideDir(canon, dir))) {
+            return {
+              kind: "deny",
+              by: "Agent coding firewall",
+              reason: "This Specialist Agent cannot access coding project files outside its isolated workspace.",
+            };
+          }
+        }
+      }
+      if (action.kind === "mcp") {
+        const srv = (action.server ?? "").trim().toLowerCase();
+        const allowed = new Set(ap.allowedMCPServers.map((s) => s.trim().toLowerCase()));
+        if (srv && !allowed.has(srv)) {
+          return {
+            kind: "deny",
+            by: "Agent MCP policy",
+            reason: `This Specialist Agent is not permitted to use MCP server '${action.server}'.`,
+          };
+        }
+        if (ap.guardrailPresets.includes("readOnlyMCP") && !action.readOnly) {
+          return {
+            kind: "deny",
+            by: "Agent guardrail (readOnlyMCP)",
+            reason: "This Specialist Agent is restricted to read-only MCP tools.",
+          };
+        }
+      }
+      if (action.kind === "shell" && ap.guardrailPresets.includes("noShell")) {
+        return {
+          kind: "deny",
+          by: "Agent guardrail (noShell)",
+          reason: "Shell commands are blocked by this Specialist Agent's noShell guardrail.",
+        };
+      }
+      const sig = `${action.toolName} ${action.tool ?? ""} ${action.command} ${action.argsSummary ?? ""}`.toLowerCase();
+      if (ap.guardrailPresets.includes("approvalBeforeSpending") && /\b(spend|pay|payment|purchase|buy|charge|transfer|checkout|order|place_order)\b/.test(sig)) {
+        return {
+          kind: "ask",
+          source: "Agent guardrail",
+          title: "Confirm spending action?",
+          detail: `${action.toolName}: ${action.argsSummary || action.command || "Financial action"}`,
+          scope: `agent:${ap.agentID}:spend`,
+          askEveryTime: true,
+        };
+      }
+      if (ap.guardrailPresets.includes("approvalBeforeBooking") && /\b(book|booking|reserve|reservation|flight|hotel|ticket)\b/.test(sig)) {
+        return {
+          kind: "ask",
+          source: "Agent guardrail",
+          title: "Confirm booking action?",
+          detail: `${action.toolName}: ${action.argsSummary || action.command || "Booking action"}`,
+          scope: `agent:${ap.agentID}:book`,
+          askEveryTime: true,
+        };
+      }
+      if (ap.guardrailPresets.includes("approvalBeforeMessaging") && /\b(send|email|mail|sms|message|post|reply|dm|tweet)\b/.test(sig)) {
+        return {
+          kind: "ask",
+          source: "Agent guardrail",
+          title: "Confirm outbound message?",
+          detail: `${action.toolName}: ${action.argsSummary || action.command || "Outbound message"}`,
+          scope: `agent:${ap.agentID}:msg`,
+          askEveryTime: true,
+        };
+      }
     }
 
     if (this.doc.enabled) {

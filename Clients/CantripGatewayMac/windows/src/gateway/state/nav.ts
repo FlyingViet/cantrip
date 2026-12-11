@@ -3,6 +3,7 @@ import { batch, effect, signal } from "@preact/signals";
 import type { DeliveryMode, RemoteHandoffResult, RemoteSessionSummary } from "../api/types";
 import { toast } from "../ui/kit";
 import { closeBackgroundLog, openBackgroundLog, shownSessionID } from "./backgroundLog";
+import { agents, agentSessions, loadAgentDetail, loadSpaceDetail } from "./agentsAndSpaces";
 import * as remote from "./remote";
 
 export type Section = "chat" | "tasks" | "artifacts";
@@ -12,6 +13,9 @@ export const SECTIONS: { id: Section; title: string; icon: "bubble.left.and.bubb
   { id: "tasks", title: "Tasks", icon: "checklist" },
   { id: "artifacts", title: "Artifacts", icon: "square.grid.2x2" },
 ];
+
+export type InspectorSegment = "live" | "spaces" | "terminal";
+export type AgentInspectorSegment = "profile" | "spaces" | "comms";
 
 export type SheetState =
   | { kind: "background"; focusSessionID?: string }
@@ -32,7 +36,10 @@ export type SheetState =
   | { kind: "queue"; sessionID: string }
   | { kind: "backgroundTasks"; sessionID: string }
   | { kind: "promptReader"; title: string; text: string }
-  | { kind: "agentOutput"; result: RemoteHandoffResult };
+  | { kind: "agentOutput"; result: RemoteHandoffResult }
+  | { kind: "agentCreator" }
+  | { kind: "agentEditor"; agentID: string }
+  | { kind: "ruleLibrary" };
 
 function persisted<T>(key: string, initial: T) {
   let value = initial;
@@ -55,10 +62,22 @@ function persisted<T>(key: string, initial: T) {
 export const section = signal<Section>("chat");
 /** The project tab shown in the detail pane; null shows Home's section. */
 export const openTabID = signal<string | null>(null);
+/** Currently selected Specialist Agent ID (opens its dedicated chat session + Agent Inspector). */
+export const openAgentID = signal<string | null>(null);
+/** Full-pane Interactive Space ID shown in the detail column; null shows normal Chat/Tasks/Artifacts/Tab. */
+export const openSpaceID = signal<string | null>(null);
 /** Home's background log (Background › Full Log), shown read-only in the detail pane; never a tab, as the Mac never lists it. */
 export const logID = signal<string | null>(null);
 export const sheet = signal<SheetState | null>(null);
 export const sidebarHidden = persisted("gateway.sidebarHidden", false);
+/** Right-hand 3rd column Inspector pane (Live | Spaces | Terminal or Agent Profile | Spaces | Comms). */
+export const inspectorOpen = persisted("gateway.inspectorOpen", true);
+export const inspectorSegment = signal<InspectorSegment>("live");
+export const agentInspectorSegment = signal<AgentInspectorSegment>("profile");
+export const inspectorSpaceID = signal<string | null>(null);
+/** Inline sidebar tab search state. */
+export const tabSearchOpen = signal(false);
+export const tabSearchQuery = signal("");
 /** The open tab's terminal pane under its conversation (Ctrl+`). */
 export const terminalOpen = persisted("gateway.terminalOpen", false);
 export const terminalHeight = persisted("gateway.terminalHeight", 240);
@@ -73,10 +92,20 @@ export const composerFocusRequest = signal(0);
 /** The question a chat reply answers, when the user picked one (else the first). */
 export const chosenQuestion = signal<{ sessionID: string; requestID: string } | null>(null);
 
-// The chat shows the background log or the open tab, else Home; Home's tasks/artifacts refresh only while Home shows.
+// The chat shows the background log, an open Specialist Agent's chat, or the open tab, else Home.
 effect(() => {
-  const target = shownSessionID(logID.value, openTabID.value, remote.homeID.value ?? null);
-  remote.setHomeDataWanted(openTabID.value === null && logID.value === null);
+  const agentID = openAgentID.value;
+  let target: string | null = null;
+  if (logID.value) {
+    target = logID.value;
+  } else if (agentID) {
+    const agent = agents.value.find((a) => a.id === agentID);
+    target = agent?.sessionID ?? agentSessions.value[agentID]?.id ?? null;
+  } else {
+    target = shownSessionID(null, openTabID.value, remote.homeID.value ?? null);
+  }
+  remote.setHomeDataWanted((openTabID.value === null && openAgentID.value === null && logID.value === null) || inspectorOpen.value);
+  remote.setInspectorWanted(inspectorOpen.value);
   remote.select(target);
 });
 
@@ -105,16 +134,47 @@ export function closeAll(): void {
 export function openTab(id: string): void {
   closeAll();
   logID.value = null;
+  openAgentID.value = null;
+  openSpaceID.value = null;
   if (openTabID.value !== id) deliveryMode.value = "auto";
   openTabID.value = id;
   composerFocusRequest.value++;
 }
 
+export function openAgent(agentID: string): void {
+  closeAll();
+  logID.value = null;
+  openTabID.value = null;
+  openSpaceID.value = null;
+  if (openAgentID.value !== agentID) deliveryMode.value = "auto";
+  openAgentID.value = agentID;
+  composerFocusRequest.value++;
+  void loadAgentDetail(agentID);
+}
+
+export function openSpace(spaceID: string): void {
+  closeAll();
+  logID.value = null;
+  openSpaceID.value = spaceID;
+  inspectorSpaceID.value = spaceID;
+  void loadSpaceDetail(spaceID);
+}
+
+export function closeSpace(): void {
+  openSpaceID.value = null;
+}
+
+export function toggleInspector(): void {
+  inspectorOpen.value = !inspectorOpen.value;
+}
+
 export function showHome(target?: Section): void {
   if (target) section.value = target;
   logID.value = null;
-  if (openTabID.value !== null) {
+  openSpaceID.value = null;
+  if (openTabID.value !== null || openAgentID.value !== null) {
     openTabID.value = null;
+    openAgentID.value = null;
     deliveryMode.value = "auto";
   }
 }

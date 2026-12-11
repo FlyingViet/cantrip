@@ -17,6 +17,15 @@ import type {
 } from "../api/types";
 import { bridge, type HostStatus, type HostSummary } from "../bridge";
 import { parseDecisionsResponse, parseGoalsResponse, parseLeasesResponse, pendingDecisionsOf } from "./autonomy";
+import {
+  agentSessions,
+  refreshAgents,
+  refreshInspectorExtras,
+  refreshRules,
+  refreshSpaces,
+  refreshSuggestions,
+  resetAgentsAndSpaces,
+} from "./agentsAndSpaces";
 import { deletedSet, isDeleted, withoutDeleted } from "./deleteMessage";
 import { settleBackgroundAgents } from "./backgroundAgents";
 import { movedSections } from "./sections";
@@ -113,7 +122,10 @@ export const isHomeSelected = computed(() => selectedID.value !== null && select
 export const selectedSession = computed<Detail | RemoteSessionSummary | null>(() => {
   const id = selectedID.value;
   if (!id) return null;
-  return details.value.get(id) ?? (id === homeID.value ? homeSummary.value : sessions.value.find((item) => item.id === id) ?? null);
+  return details.value.get(id)
+    ?? (id === homeID.value ? homeSummary.value : sessions.value.find((item) => item.id === id))
+    ?? Object.values(agentSessions.value).find((item) => item.id === id)
+    ?? null;
 });
 export const selectedDetail = computed<Detail | null>(() => (selectedID.value ? details.value.get(selectedID.value) ?? null : null));
 export const visibleHomeInputs = computed(() =>
@@ -134,6 +146,7 @@ let running: Promise<void> | null = null;
 let again = false;
 let frontmost = bridge.focused;
 let homeDataWanted = true;
+let inspectorWanted = false;
 let lastSuccess = 0;
 let detailGeneration = 0;
 
@@ -147,6 +160,11 @@ export function setFrontmost(value: boolean): void {
 /** Home's tasks, artifacts and background refresh with each poll while Home is showing. */
 export function setHomeDataWanted(value: boolean): void {
   homeDataWanted = value;
+}
+
+/** Right Inspector pane visible: keep Upcoming, Goals, Leases, Spaces, and Proactive Suggestions fresh. */
+export function setInspectorWanted(value: boolean): void {
+  inspectorWanted = value;
 }
 
 function busy(): boolean {
@@ -241,6 +259,8 @@ async function refreshOnce(): Promise<void> {
     if (!cached || !summary || cached.historyRevision !== summary.historyRevision) await fetchDetail(id, cached?.historyRevision);
   }
   if (homeDataWanted && list.home) await refreshHomeData();
+  else if (inspectorWanted && list.home) await Promise.all([refreshDecisions(), refreshGoals(), refreshLeases(), refreshUpcoming(), refreshInspectorExtras()]);
+  else await refreshAgents();
 }
 
 let reportedSettings = "";
@@ -474,9 +494,13 @@ export async function refreshHomeData(): Promise<void> {
     refreshTasks().then(() => Promise.all([refreshViews(), refreshLiveCards()])),
     refreshArtifacts(),
     refreshDecisions(),
-    upcomingWanted ? refreshUpcoming() : null,
-    upcomingWanted ? refreshGoals() : null,
-    upcomingWanted ? refreshLeases() : null,
+    refreshAgents(),
+    refreshRules(),
+    refreshSpaces(),
+    refreshSuggestions(),
+    (upcomingWanted || inspectorWanted) ? refreshUpcoming() : null,
+    (upcomingWanted || inspectorWanted) ? refreshGoals() : null,
+    (upcomingWanted || inspectorWanted) ? refreshLeases() : null,
   ]);
   const home = details.value.get(homeID.value ?? "") ?? homeSummary.value;
   if ((home?.backgroundInputCount ?? 0) > 0 || homeBackground.value?.runs.some(needsInput)) await refreshBackground();
@@ -1046,6 +1070,7 @@ export async function stopBackgroundRun(runID: string): Promise<void> {
 export function reset(): void {
   privateMascotLoader.reset();
   resetHostMascot();
+  resetAgentsAndSpaces();
   clearRevalidatedReads();
   batch(() => {
     sessions.value = [];

@@ -14,7 +14,7 @@ const MIN_HEIGHT = 120;
 /** Ctrl+` on both systems (Cmd+` cycles windows on macOS). */
 export const TOGGLE_KEYS = bridge.platform === "darwin" ? "⌃`" : "Ctrl+`";
 
-export function TerminalPane(props: { session: RemoteSessionSummary }): JSX.Element {
+export function TerminalPane(props: { session: RemoteSessionSummary; embedded?: boolean; onClose?: () => void }): JSX.Element {
   const { session } = props;
   const state = term.terminal.value;
   const supported = session.supportsTerminal === true;
@@ -96,8 +96,12 @@ export function TerminalPane(props: { session: RemoteSessionSummary }): JSX.Elem
   };
 
   return (
-    <section class="terminal-pane" style={{ height: `${nav.terminalHeight.value}px` }} aria-label="Terminal" data-id="terminal.pane">
-      <div class="terminal-resize" role="separator" aria-orientation="horizontal" aria-label="Resize terminal" onPointerDown={startResize} />
+    <section class={`terminal-pane${props.embedded ? " embedded" : ""}`}
+      style={props.embedded ? undefined : { height: `${nav.terminalHeight.value}px` }}
+      aria-label="Terminal" data-id="terminal.pane">
+      {!props.embedded ? (
+        <div class="terminal-resize" role="separator" aria-orientation="horizontal" aria-label="Resize terminal" onPointerDown={startResize} />
+      ) : null}
       <header class="terminal-header">
         <span class="terminal-title"><Icon name="terminal" size={14} />Terminal</span>
         <span class="terminal-workdir truncate" title={state.workdir || session.workdir}>{state.workdir || session.workdir}</span>
@@ -118,7 +122,7 @@ export function TerminalPane(props: { session: RemoteSessionSummary }): JSX.Elem
           <Icon name="arrow.uturn.backward" size={14} />
         </button>
         <button type="button" class="icon-btn" aria-label="Close Terminal" title={`Hide the terminal (${TOGGLE_KEYS})`}
-          onClick={() => { nav.terminalOpen.value = false; }}>
+          onClick={() => { if (props.onClose) props.onClose(); else nav.terminalOpen.value = false; }}>
           <Icon name="xmark" size={14} />
         </button>
       </header>

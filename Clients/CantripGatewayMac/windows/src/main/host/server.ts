@@ -5,12 +5,14 @@ import { gzipSync } from "node:zlib";
 import type { SecretBox } from "../store";
 import { PSK_CIPHERS, PSK_IDENTITY, pskKey } from "../transport";
 import { listPrivateLocalModels, scopedLocalAPIKey, StandardHostBackendRuntime, type HostBackendRuntime } from "./backends";
+import { HostAgentsEngine } from "./agentsEngine";
 import { HostAutonomyEngine } from "./autonomyEngine";
 import { HostCliPipeServer } from "./cliPipe";
 import { HostBackendMonitor } from "./cliDiscovery";
 import { HostHomeEngine } from "./homeEngine";
 import { HostMCPStore, HostMemoryReader, HostSkillsStore } from "./hostExtras";
 import { HostBuildsMonitor, HostMaintenanceEngine } from "./hostOps";
+import { HostSpacesEngine } from "./spacesEngine";
 import {
   HostConfigStore,
   buildPairingLink,
@@ -65,6 +67,8 @@ export class WindowsHostServer {
   readonly sessions: HostSessionManager;
   readonly autonomy: HostAutonomyEngine;
   readonly home: HostHomeEngine;
+  readonly agents: HostAgentsEngine;
+  readonly spaces: HostSpacesEngine;
   readonly memory: HostMemoryReader;
   readonly mcp: HostMCPStore;
   readonly skills: HostSkillsStore;
@@ -108,6 +112,41 @@ export class WindowsHostServer {
     this.memory = new HostMemoryReader(() => this.configStore.current.memoryDir);
     this.mcp = new HostMCPStore(options.dataDir);
     this.skills = new HostSkillsStore(options.dataDir);
+    this.spaces = new HostSpacesEngine(options.dataDir, {
+      onAskHome: (prompt) => {
+        this.sessions.homeSession.sendMessage({ text: prompt, mode: "auto" });
+      },
+      onRunTask: (taskID) => {
+        const res = this.home.runTaskNow(taskID);
+        return { ok: res.status >= 200 && res.status < 300, error: typeof res.body.error === "string" ? res.body.error : undefined };
+      },
+    });
+    this.agents = new HostAgentsEngine(options.dataDir, {
+      availableMCPServers: () => {
+        const snap = this.mcp.snapshot() as { servers?: Array<{ name?: string }> };
+        return Array.isArray(snap.servers) ? snap.servers.map((s) => String(s.name ?? "")).filter(Boolean) : [];
+      },
+      ensureAgentSession: (agent, guardrailPresets) => {
+        const sid = agent.sessionID || `A6E00000-${agent.id.slice(0, 4)}-4A6E-8000-${agent.id.replace(/-/g, "").slice(0, 12)}`;
+        return this.sessions.ensureAgentSession(sid, agent.name, agent.privacyMode === "localOnly", {
+          agentID: agent.id,
+          canAccessCodingProjects: agent.canAccessCodingProjects,
+          allowedMCPServers: agent.allowedMCPServers,
+          guardrailPresets,
+          codingWorkdirs: this.sessions.allTabs.map((t) => t.workdir).filter(Boolean),
+        }).summary();
+      },
+      disposeAgentSession: (sessionID) => this.sessions.disposeAgentSession(sessionID),
+      getAgentSessionSummary: (sessionID) => this.sessions.getSession(sessionID)?.summary() ?? null,
+      getSpacesForIDs: (ids) => this.spaces.summariesForIDs(ids),
+      getTasksForIDs: (ids) => {
+        const set = new Set(ids.map((i) => i.toUpperCase()));
+        const snap = this.home.tasksSnapshot() as { tasks?: Array<Record<string, unknown>> };
+        return (snap.tasks ?? [])
+          .filter((t) => set.has(String(t.id ?? "").toUpperCase()))
+          .map((t) => ({ id: t.id, title: t.title, schedule: t.schedule ?? "", enabled: t.enabled !== false, state: t.state ?? "idle" }));
+      },
+    });
     this.builds = new HostBuildsMonitor(() => this.sessions.allTabs.map((t) => t.workdir));
     this.maintenance = new HostMaintenanceEngine(options.dataDir, {
       version: options.appVersion ?? "0.4.0",
@@ -425,6 +464,16 @@ export class WindowsHostServer {
         return;
       }
 
+      if (pathname === "/api/v1/agents" || pathname.startsWith("/api/v1/agents/")) {
+        await this.handleAgentRoutes(req, res, method, pathname);
+        return;
+      }
+
+      if (pathname === "/api/v1/rules" || pathname.startsWith("/api/v1/rules/")) {
+        await this.handleRuleRoutes(req, res, method, pathname);
+        return;
+      }
+
       if (pathname === "/api/v1/settings") {
         await this.handleSettingsRoute(req, res, method);
         return;
@@ -649,6 +698,9 @@ export class WindowsHostServer {
       if (typeof body.customTitle === "string") session.customTitle = cleanTitle(body.customTitle);
       if (typeof body.isLocked === "boolean" && !session.isCantripHome) session.isLocked = body.isLocked;
       if (typeof body.workdir === "string" && body.workdir.trim()) {
+        if (session.agentPolicy && !session.agentPolicy.canAccessCodingProjects) {
+          return this.sendError(req, res, 403, "Workdir cannot be changed on a non-coding Specialist Agent.");
+        }
         session.workdir = body.workdir.trim();
         session.terminal.setWorkdir(session.workdir);
       }
@@ -837,6 +889,9 @@ export class WindowsHostServer {
     }
 
     if (sub === "terminal") {
+      if (session.agentPolicy && !session.agentPolicy.canAccessCodingProjects) {
+        return this.sendError(req, res, 403, "Terminal is disabled for non-coding Specialist Agents.");
+      }
       const from = query.has("from") ? Number(query.get("from")) : undefined;
       const epoch = query.get("epoch") ?? undefined;
       if (method === "GET" && rest.length === 2) {
@@ -1157,6 +1212,206 @@ export class WindowsHostServer {
       return;
     }
 
+    // Interactive Spaces
+    if (root === "spaces") {
+      if (parts.length === 1) {
+        if (method === "GET") {
+          this.sendJSON(req, res, 200, this.spaces.listSpaces(query.get("revision")));
+          return;
+        }
+        if (method === "POST") {
+          const body = await this.readJSON(req);
+          if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+          const reply = this.spaces.createSpace(body);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+      }
+      if (parts.length === 2) {
+        if (method === "GET") {
+          const reply = this.spaces.getSpace(parts[1]);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (method === "DELETE") {
+          const reply = this.spaces.deleteSpace(parts[1]);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+      }
+      if (parts.length === 3 && method === "POST") {
+        const body = (await this.readJSON(req)) ?? {};
+        if (parts[2] === "state") {
+          const reply = this.spaces.updateSpaceState(parts[1], body);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (parts[2] === "refresh") {
+          const reply = this.spaces.refreshSpace(parts[1]);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (parts[2] === "pin") {
+          const reply = this.spaces.pinSpace(parts[1], body.pinned !== false);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+      }
+      if (parts.length === 4 && parts[2] === "actions" && method === "POST") {
+        const body = (await this.readJSON(req)) ?? {};
+        const reply = this.spaces.runSpaceAction(parts[1], parts[3], body);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    // Proactive Suggestions (For You / Scout)
+    if (root === "suggestions") {
+      if (parts.length === 1 && method === "GET") {
+        this.sendJSON(req, res, 200, this.spaces.listSuggestions(query.get("revision")));
+        return;
+      }
+      if (parts.length === 2 && method === "POST") {
+        const body = (await this.readJSON(req)) ?? {};
+        if (parts[1] === "unmute") {
+          const reply = this.spaces.unmuteTopic(String(body.topicKey ?? ""));
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (parts[1] === "config") {
+          const reply = this.spaces.updateSuggestionConfig(body);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (parts[1] === "scout") {
+          const reply = this.spaces.triggerScout();
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+      }
+      if (parts.length === 3 && method === "POST") {
+        const body = (await this.readJSON(req)) ?? {};
+        if (parts[2] === "accept") {
+          const reply = this.spaces.acceptSuggestion(parts[1]);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (parts[2] === "dismiss") {
+          const reply = this.spaces.dismissSuggestion(parts[1], body.muteTopic === true, typeof body.cooldownDays === "number" ? body.cooldownDays : 7);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+        if (parts[2] === "snooze") {
+          const reply = this.spaces.snoozeSuggestion(parts[1], typeof body.hours === "number" ? body.hours : 4);
+          this.sendJSON(req, res, reply.status, reply.body);
+          return;
+        }
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+
+    this.sendError(req, res, 404, "Not found.");
+  }
+
+  private async handleAgentRoutes(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    method: string,
+    pathname: string,
+  ): Promise<void> {
+    const parts = pathname.slice("/api/v1/agents".length).split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts.length === 0) {
+      if (method === "GET") {
+        this.sendJSON(req, res, 200, this.agents.listAgents());
+        return;
+      }
+      if (method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.agents.createAgent(body);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+    if (parts.length === 1 && parts[0] === "draft" && method === "POST") {
+      const body = await this.readJSON(req);
+      if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+      const reply = this.agents.draftAgent(body);
+      this.sendJSON(req, res, reply.status, reply.body);
+      return;
+    }
+    if (parts.length === 1) {
+      if (method === "GET") {
+        const reply = this.agents.getAgentDetail(parts[0]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (method === "PATCH") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.agents.updateAgent(parts[0], body);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (method === "DELETE") {
+        const reply = this.agents.deleteAgent(parts[0]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+    }
+    if (parts.length === 4 && parts[1] === "rules" && parts[3] === "promote" && method === "POST") {
+      const body = (await this.readJSON(req)) ?? {};
+      const reply = this.agents.promoteCustomRule(parts[0], parts[2], body.autoAttachToNewAgents === true);
+      this.sendJSON(req, res, reply.status, reply.body);
+      return;
+    }
+    this.sendError(req, res, 404, "Not found.");
+  }
+
+  private async handleRuleRoutes(
+    req: http.IncomingMessage,
+    res: http.ServerResponse,
+    method: string,
+    pathname: string,
+  ): Promise<void> {
+    const parts = pathname.slice("/api/v1/rules".length).split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts.length === 0) {
+      if (method === "GET") {
+        this.sendJSON(req, res, 200, this.agents.listRules());
+        return;
+      }
+      if (method === "POST") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.agents.createRule(body);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      return this.sendError(req, res, 405, "Method not allowed.");
+    }
+    if (parts.length === 1 && parts[0] === "polish" && method === "POST") {
+      const body = await this.readJSON(req);
+      if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+      const reply = this.agents.polishRule(body);
+      this.sendJSON(req, res, reply.status, reply.body);
+      return;
+    }
+    if (parts.length === 1) {
+      if (method === "PATCH") {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        const reply = this.agents.updateRule(parts[0], body);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+      if (method === "DELETE") {
+        const reply = this.agents.deleteRule(parts[0]);
+        this.sendJSON(req, res, reply.status, reply.body);
+        return;
+      }
+    }
     this.sendError(req, res, 404, "Not found.");
   }
 

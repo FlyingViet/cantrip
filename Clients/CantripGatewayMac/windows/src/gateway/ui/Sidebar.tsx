@@ -10,8 +10,10 @@ import { tabBackgroundLabel } from "./activity/activityLogic";
 import * as nav from "../state/nav";
 import * as remote from "../state/remote";
 import { collapsedSections, LOOSE_ID, sectionDropPosition, tabGroups, toggleCollapsed, visibleTabs, type TabGroup } from "../state/sections";
-import { Icon, StatusIcon } from "./icons";
+import { Icon, StatusIcon, symbolIcon } from "./icons";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "./kit";
+import { agentsSupported, homeSpaces, sharedRules, sidebarAgents } from "../state/agentsAndSpaces";
+import { sanitizeAccentHex } from "./spaces/spaceKit";
 import { currentActivity, displayName, resolveMood } from "./pip/mascot";
 import { Pip } from "./pip/Pip";
 import { mascotName, mascotOutfit } from "./pip/prefs";
@@ -56,14 +58,181 @@ export function homeMood() {
 function SidebarHeader(): JSX.Element {
   const name = displayName(mascotName.value);
   const mood = homeMood();
+  const connected = remote.isConnected.value;
+  const searchOpen = nav.tabSearchOpen.value;
   return (
-    <div class="sidebar-header">
-      <button type="button" class="pip-button" title={`Customize ${name}`} aria-label={`${name}, customize the mascot`}
-        onClick={() => { nav.sheet.value = { kind: "mascot" }; }}>
-        <Pip mood={mood} outfit={mascotOutfit.value} size={88} />
-      </button>
-      <div class="name">{name}</div>
-      <div class="home-label">Cantrip Home</div>
+    <div class="sidebar-header compact">
+      <div class="sidebar-identity">
+        <button type="button" class="pip-button compact" title={`Customize ${name}`} aria-label={`${name}, customize the mascot`}
+          onClick={() => { nav.sheet.value = { kind: "mascot" }; }}>
+          <Pip mood={mood} outfit={mascotOutfit.value} size={36} />
+        </button>
+        <div class="sidebar-identity-text">
+          <div class="name truncate">{name}</div>
+          <div class="home-label row" style={{ gap: "5px" }}>
+            <span class={`dot ${connected ? "green" : "orange"}`} aria-hidden="true" />
+            <span class="truncate">{connected ? "Cantrip Home" : "Reconnecting…"}</span>
+          </div>
+        </div>
+        <button type="button" class={`icon-btn${searchOpen ? " active" : ""}`}
+          title={`Search tabs (${shortcut("Ctrl+K")})`} aria-label="Search tabs" aria-pressed={searchOpen}
+          onClick={() => {
+            nav.tabSearchOpen.value = !searchOpen;
+            if (searchOpen) nav.tabSearchQuery.value = "";
+          }}>
+          <Icon name="magnifyingglass" size={14} />
+        </button>
+        <button type="button" class="icon-btn" title={`New Tab (${shortcut("Ctrl+T")})`} aria-label="New Tab"
+          disabled={!remote.listed.value || remote.isMutating.value}
+          onClick={() => void nav.createTab()}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+      {searchOpen ? (
+        <div class="sidebar-search">
+          <Icon name="magnifyingglass" size={12} class="muted" />
+          <input
+            type="search"
+            value={nav.tabSearchQuery.value}
+            placeholder="Search tabs…"
+            aria-label="Search tabs"
+            autoFocus
+            onInput={(e) => { nav.tabSearchQuery.value = (e.target as HTMLInputElement).value; }}
+            onKeyDown={(e) => { if (e.key === "Escape") { nav.tabSearchOpen.value = false; nav.tabSearchQuery.value = ""; } }}
+          />
+          {nav.tabSearchQuery.value ? (
+            <button type="button" class="icon-btn" aria-label="Clear search" onClick={() => { nav.tabSearchQuery.value = ""; }}>
+              <Icon name="xmark" size={12} />
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function QuickNavGrid(): JSX.Element {
+  const openID = nav.openTabID.value;
+  const openAgent = nav.openAgentID.value;
+  const openSpace = nav.openSpaceID.value;
+  const atHome = openID === null && openAgent === null && openSpace === null && nav.logID.value === null;
+  const spacesCount = homeSpaces.value.length;
+  const spacesActive = openSpace !== null || (nav.inspectorOpen.value && nav.inspectorSegment.value === "spaces" && openAgent === null);
+  const tiles: Array<{
+    id: string;
+    title: string;
+    icon: "bubble.left.and.bubble.right" | "checklist" | "square.grid.2x2" | "sparkles";
+    active: boolean;
+    badge?: string;
+    shortcutHint: string;
+    onClick: () => void;
+  }> = [
+    {
+      id: "chat", title: "Chat", icon: "bubble.left.and.bubble.right",
+      active: atHome && nav.section.value === "chat",
+      badge: sectionBadge("chat") > 0 ? String(sectionBadge("chat")) : undefined,
+      shortcutHint: shortcut("Ctrl+1"),
+      onClick: () => nav.showHome("chat"),
+    },
+    {
+      id: "tasks", title: "Tasks", icon: "checklist",
+      active: atHome && nav.section.value === "tasks",
+      badge: sectionBadge("tasks") > 0 ? String(sectionBadge("tasks")) : undefined,
+      shortcutHint: shortcut("Ctrl+2"),
+      onClick: () => nav.showHome("tasks"),
+    },
+    {
+      id: "spaces", title: "Spaces", icon: "sparkles",
+      active: spacesActive,
+      badge: spacesCount > 0 ? String(spacesCount > 9 ? "9+" : spacesCount) : undefined,
+      shortcutHint: shortcut("Ctrl+]"),
+      onClick: () => {
+        nav.inspectorSegment.value = "spaces";
+        nav.inspectorOpen.value = true;
+      },
+    },
+    {
+      id: "artifacts", title: "Artifacts", icon: "square.grid.2x2",
+      active: atHome && nav.section.value === "artifacts",
+      shortcutHint: shortcut("Ctrl+3"),
+      onClick: () => nav.showHome("artifacts"),
+    },
+  ];
+  return (
+    <div class="quick-nav-grid" role="group" aria-label="Home quick navigation">
+      {tiles.map((t) => (
+        <button key={t.id} type="button" class={`quick-nav-tile${t.active ? " active" : ""}`}
+          aria-current={t.active ? "true" : "false"} title={`${t.title} (${t.shortcutHint})`}
+          data-section={t.id} onClick={t.onClick}>
+          <Icon name={t.icon} size={14} class="tile-icon" />
+          <span class="tile-label truncate">{t.title}</span>
+          {t.badge ? <span class="tile-badge">{t.badge}</span> : null}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AgentsSidebarSection(): JSX.Element | null {
+  const [collapsed, setCollapsed] = useState(false);
+  if (!agentsSupported.value && sidebarAgents.value.length === 0) return null;
+  const list = sidebarAgents.value;
+  const openAgent = nav.openAgentID.value;
+  return (
+    <div class="sidebar-agents-block">
+      <div class="sidebar-section" role="heading" aria-level={2}>
+        <button type="button" class="section-toggle" aria-expanded={!collapsed} onClick={() => setCollapsed((v) => !v)}>
+          <Icon name="chevron.right" size={12} class={collapsed ? "" : "rotated"} />
+          <span class="truncate">Agents</span>
+          <span class="count-muted">{list.length}</span>
+        </button>
+        <span class="grow" />
+        <button type="button" class="icon-btn" title={`Shared Rule Library (${sharedRules.value.length})`} aria-label="Shared Rule Library"
+          onClick={() => { nav.sheet.value = { kind: "ruleLibrary" }; }}>
+          <Icon name="books.vertical" size={14} />
+        </button>
+        <button type="button" class="icon-btn" title="New Specialist Agent" aria-label="New Specialist Agent"
+          onClick={() => { nav.sheet.value = { kind: "agentCreator" }; }}>
+          <Icon name="plus" size={14} />
+        </button>
+      </div>
+      {!collapsed ? (
+        list.length === 0 ? (
+          <button type="button" class="sidebar-new-section" onClick={() => { nav.sheet.value = { kind: "agentCreator" }; }}>
+            <Icon name="sparkles" class="row-icon" size={14} />
+            <span class="label">Create Specialist Agent…</span>
+          </button>
+        ) : (
+          list.map((agent) => {
+            const accent = sanitizeAccentHex(agent.accent);
+            const current = openAgent === agent.id && nav.openSpaceID.value === null;
+            return (
+              <button
+                key={agent.id}
+                type="button"
+                class="sidebar-row agent-row"
+                aria-current={current ? "true" : "false"}
+                title={agent.subtitle || agent.name}
+                onClick={() => nav.openAgent(agent.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  openMenu({ x: event.clientX, y: event.clientY }, [
+                    { label: `Open ${agent.name}`, icon: "bubble.left.and.bubble.right", onSelect: () => nav.openAgent(agent.id) },
+                    { label: "Edit Profile…", icon: "pencil", onSelect: () => { nav.sheet.value = { kind: "agentEditor", agentID: agent.id }; } },
+                    { label: "Shared Rule Library…", icon: "books.vertical", onSelect: () => { nav.sheet.value = { kind: "ruleLibrary" }; } },
+                  ], { label: `${agent.name} actions` });
+                }}
+              >
+                <span class="agent-mini-badge" style={{ background: `${accent}24`, color: accent }}>
+                  <Icon name={symbolIcon(agent.icon) ?? "sparkles"} size={12} />
+                </span>
+                <span class="label truncate">{agent.name}</span>
+                {agent.isStreaming ? <Spinner size="small" tint="tint" /> : null}
+              </button>
+            );
+          })
+        )
+      ) : null}
     </div>
   );
 }
@@ -139,7 +308,11 @@ async function newTabIn(sectionID: string): Promise<void> {
 }
 
 function SidebarList(): JSX.Element {
-  const tabs = remote.sessions.value;
+  const allTabs = remote.sessions.value;
+  const searchQuery = nav.tabSearchQuery.value.trim().toLowerCase();
+  const tabs = searchQuery
+    ? allTabs.filter((t) => `${remote.tabTitle(t)} ${t.workdir ?? ""} ${t.preview ?? ""}`.toLowerCase().includes(searchQuery))
+    : allTabs;
   const openID = nav.openTabID.value;
   const working = workingTabs(tabs);
   const hasHome = remote.homeSummary.value !== null || !remote.listed.value;
@@ -148,7 +321,7 @@ function SidebarList(): JSX.Element {
   /** A section header being dragged onto another to reorder. */
   const [sectionDrag, setSectionDrag] = useState<string | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
-  const groups = tabGroups(tabs, remote.tabSections.value);
+  const groups = searchQuery ? null : tabGroups(tabs, remote.tabSections.value);
   void collapseRevision.value;
   const collapsed = collapsedSections(localStorage, collapseScope());
 
@@ -174,19 +347,8 @@ function SidebarList(): JSX.Element {
 
   return (
     <div class="sidebar-list" ref={listRef} role="navigation" aria-label="Home and tabs" onKeyDown={onListKeyDown}>
-      {hasHome ? nav.SECTIONS.map((item, index) => {
-        const badge = sectionBadge(item.id);
-        const current = openID === null && nav.logID.value === null && nav.section.value === item.id;
-        return (
-          <button key={item.id} type="button" class="sidebar-row" aria-current={current ? "true" : "false"}
-            title={`${item.title} (${shortcut(`Ctrl+${index + 1}`)})`} data-section={item.id}
-            onClick={() => nav.showHome(item.id)}>
-            <Icon name={item.icon} class="row-icon" />
-            <span class="label">{item.title}</span>
-            {badge > 0 ? <span class="count">{badge}</span> : null}
-          </button>
-        );
-      }) : <div class="sidebar-empty">Cantrip Home is off on the Mac.</div>}
+      {hasHome ? <QuickNavGrid /> : <div class="sidebar-empty">Cantrip Home is off on the Mac.</div>}
+      <AgentsSidebarSection />
       {groups ? groups.map((group) => {
         const isCollapsed = collapsed.has(group.id);
         const groupWorking = workingTabs(group.sessions);

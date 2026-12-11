@@ -88,7 +88,9 @@ export function ChatView(props: { isTab: boolean; log?: boolean }): JSX.Element 
         <div class="pinned-column"><PinnedSubagents sessionID={session.id} subagents={pinned} maxHeight={Math.max(120, height * 0.35)} /></div>
       ) : null}
       {props.log ? <LogFooter /> : <InputBar session={session} isTab={props.isTab} height={height} handle={composer} />}
-      {nav.terminalOpen.value && session && !props.log ? <TerminalPane session={session} /> : null}
+      {nav.terminalOpen.value && session && !props.log && !(nav.inspectorOpen.value && nav.inspectorSegment.value === "terminal" && !nav.openAgentID.value)
+        ? <TerminalPane session={session} />
+        : null}
     </div>
   );
 }

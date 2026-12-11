@@ -3,9 +3,11 @@ import type { JSX } from "preact";
 import { DELIVERY_MODES, type DeliveryMode } from "../api/types";
 import { bridge, shortcut } from "../bridge";
 import { abbreviatePath, homeBackgroundActive, isBusy, tabState } from "../state/format";
+import { agents, homeSpaces } from "../state/agentsAndSpaces";
 import * as nav from "../state/nav";
 import * as remote from "../state/remote";
 import { Icon } from "./icons";
+import { inspectorAttentionCount } from "./inspector/InspectorPane";
 import { MenuButton, toast, type MenuEntry } from "./kit";
 import { startFreshEntry, tabActions } from "./tabActions";
 import { TerminalButton } from "./transcript/TerminalPane";
@@ -14,12 +16,27 @@ export const DELIVERY_TITLES: Record<DeliveryMode, string> = { auto: "Auto", que
 
 function title(): string {
   if (nav.logID.value) return "Background Log";
+  if (nav.openSpaceID.value) {
+    return homeSpaces.value.find((s) => s.id === nav.openSpaceID.value)?.name ?? "Interactive Space";
+  }
+  if (nav.openAgentID.value) {
+    return agents.value.find((a) => a.id === nav.openAgentID.value)?.name ?? "Specialist Agent";
+  }
   if (nav.openTabID.value) return remote.tabTitle(remote.selectedSession.value);
   return nav.SECTIONS.find((item) => item.id === nav.section.value)?.title ?? "Chat";
 }
 
 function subtitle(): string {
   if (nav.logID.value) return "Cantrip Home · reports from background runs";
+  if (nav.openSpaceID.value) {
+    return homeSpaces.value.find((s) => s.id === nav.openSpaceID.value)?.subtitle ?? "Interactive Space";
+  }
+  if (nav.openAgentID.value) {
+    const agent = agents.value.find((a) => a.id === nav.openAgentID.value);
+    const session = remote.selectedSession.value;
+    if (session?.isStreaming) return session.status?.trim() || "Working…";
+    return agent?.subtitle || "Specialist Agent";
+  }
   // Tasks and Artifacts have only a title on the Mac.
   if (!nav.openTabID.value && nav.section.value !== "chat") return "";
   if (nav.paused.value) return "Agent paused";
@@ -34,8 +51,28 @@ function subtitle(): string {
   return connection.state === "connecting" ? "Connecting…" : "Reconnecting…";
 }
 
+function InspectorToggleButton(): JSX.Element {
+  const open = nav.inspectorOpen.value;
+  const attn = inspectorAttentionCount();
+  return (
+    <div class="glass-group">
+      <button type="button" class={`glass-btn${open ? " active" : ""}`}
+        aria-label={open ? "Hide Inspector" : "Show Inspector"}
+        aria-pressed={open}
+        title={`${open ? "Hide" : "Show"} Inspector (${shortcut("Ctrl+]")})`}
+        data-id="toolbar.inspector"
+        onClick={() => nav.toggleInspector()}>
+        <Icon name="sidebar.right" size={18} />
+        {!open && attn > 0 ? <span class="badge" aria-hidden="true">{attn > 9 ? "9+" : attn}</span> : null}
+      </button>
+    </div>
+  );
+}
+
 export function Toolbar(): JSX.Element {
   const tab = nav.openTabID.value !== null;
+  const agent = nav.openAgentID.value !== null;
+  const space = nav.openSpaceID.value !== null;
   const log = nav.logID.value !== null;
   return (
     <header class="toolbar">
@@ -52,13 +89,42 @@ export function Toolbar(): JSX.Element {
             <span>Background</span>
           </button>
         </div>
+      ) : space ? (
+        <div class="glass-group">
+          <button type="button" class="glass-btn" aria-label="Back from Space" title="Return to previous view"
+            onClick={() => nav.closeSpace()}>
+            <Icon name="chevron.left" size={16} />
+            <span>Back</span>
+          </button>
+        </div>
       ) : null}
       <div class="toolbar-title">
         <h1>{title()}</h1>
         {subtitle() ? <div class="subtitle">{subtitle()}</div> : null}
       </div>
-      {log ? <LogToolbar /> : tab ? <TabToolbar /> : <HomeToolbar />}
+      {log ? <LogToolbar /> : space ? null : agent ? <AgentToolbar /> : tab ? <TabToolbar /> : <HomeToolbar />}
+      <InspectorToggleButton />
     </header>
+  );
+}
+
+function AgentToolbar(): JSX.Element {
+  const agentID = nav.openAgentID.value;
+  const session = remote.selectedSession.value;
+  return (
+    <>
+      <div class="glass-group">
+        <StopButton />
+        {session ? <DeliveryPicker disabled={remote.isMutating.value} /> : null}
+        {agentID ? (
+          <button type="button" class="glass-btn" title="Edit Specialist Agent Profile" aria-label="Edit Profile"
+            onClick={() => { nav.sheet.value = { kind: "agentEditor", agentID }; }}>
+            <Icon name="pencil" size={16} />
+            <span>Edit</span>
+          </button>
+        ) : null}
+      </div>
+    </>
   );
 }
 
@@ -204,6 +270,9 @@ export function homeMoreMenu(): MenuEntry[] {
     entries.push(...startFreshEntry(session));
   }
   entries.push(...commonEntries(), { kind: "separator" },
+    { label: "New Specialist Agent…", icon: "sparkles", onSelect: () => { nav.sheet.value = { kind: "agentCreator" }; } },
+    { label: "Shared Rule Library…", icon: "books.vertical", onSelect: () => { nav.sheet.value = { kind: "ruleLibrary" }; } },
+    { kind: "separator" },
     { label: "GitHub Builds", icon: "hammer", onSelect: () => { nav.sheet.value = { kind: "builds" }; } },
     { label: "Cantrip Memory", icon: "brain", onSelect: () => { nav.sheet.value = { kind: "memory" }; } },
     { label: "Customize Mascot", icon: "tshirt", onSelect: () => { nav.sheet.value = { kind: "mascot" }; } },

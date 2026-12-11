@@ -13,10 +13,12 @@ import { makeReplyDraft, selectedQuoteInElement, type ReplyDraft } from "../../s
 import { clockTime, compactTokens, elapsed, isBusy, subagentLive } from "../../state/format";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
+import { homeSpaces, matchMentionedSpace } from "../../state/agentsAndSpaces";
 import { mentionSafeCut, plainMentions, plainMentionsDeep } from "../../state/tabMentions";
 import { threadReplies, threadTag, type ThreadLine } from "../../state/threads";
 import { SubagentStack } from "../activity/Subagents";
-import { Icon, StatusIcon } from "../icons";
+import { Icon, StatusIcon, symbolIcon } from "../icons";
+import { sanitizeAccentHex } from "../spaces/spaceKit";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "../kit";
 import { copyImage, openViewer } from "../viewer";
 import { ChildResultCard } from "./ChildTabs";
@@ -360,7 +362,20 @@ function ReplyText(props: { message: RemoteMessage; session: RemoteSessionSummar
   const { message, session, settled } = props;
   const text = (message.images?.length ? message.displayText : undefined) ?? message.displayText ?? message.text ?? "";
   const fold = session.isLocalPrivate || message.isLocalPrivate ? null : workFold(text, message.work, props.streaming);
-  if (!fold) return <ReplyParts text={text} message={message} session={session} settled={settled} base={0} />;
+  const spaceHit = !props.streaming ? matchMentionedSpace(text, homeSpaces.value) : null;
+  const spaceLaunch = spaceHit ? (
+    <button type="button" class="space-launch-card" onClick={() => nav.openSpace(spaceHit.id)}>
+      <span class="space-badge small" style={{ background: `${sanitizeAccentHex(spaceHit.accent)}24`, color: sanitizeAccentHex(spaceHit.accent) }}>
+        <Icon name={symbolIcon(spaceHit.icon) ?? "sparkles"} size={14} />
+      </span>
+      <span class="space-launch-info">
+        <strong>{spaceHit.name}</strong>
+        {spaceHit.subtitle ? <span class="muted">{spaceHit.subtitle}</span> : null}
+      </span>
+      <span class="space-launch-cta">Open Space ›</span>
+    </button>
+  ) : null;
+  if (!fold) return <><ReplyParts text={text} message={message} session={session} settled={settled} base={0} />{spaceLaunch}</>;
   return (
     <>
       <WorkNotes fold={fold}>
@@ -369,6 +384,7 @@ function ReplyText(props: { message: RemoteMessage; session: RemoteSessionSummar
       </WorkNotes>
       <ReplyParts text={fold.answer} message={message} session={session} base={fold.noteBlocks}
         settled={settled.filter((agent) => (agent.textBlock ?? 0) > fold.noteBlocks)} />
+      {spaceLaunch}
     </>
   );
 }

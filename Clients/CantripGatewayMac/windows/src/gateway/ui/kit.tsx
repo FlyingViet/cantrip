@@ -196,7 +196,7 @@ function setBackgroundInert(inert: boolean): void {
   for (const element of inertElements) element.inert = false;
   inertElements = [];
   if (!inert) return;
-  const panes = Array.from(document.querySelectorAll<HTMLElement>(".window > .sidebar, .window > .detail, .settings-window > .settings-titlebar, .settings-window > .settings-body"));
+  const panes = Array.from(document.querySelectorAll<HTMLElement>(".window > .sidebar, .window > .detail, .window > .inspector, .settings-window > .settings-titlebar, .settings-window > .settings-body"));
   const sheets = sheetStack.map((entry) => entry.node()).filter((node): node is HTMLElement => node !== null);
   for (const element of inertTargets<Element>(panes, sheets)) {
     if (element instanceof HTMLElement && !element.inert) {
@@ -228,6 +228,7 @@ export function Sheet(props: {
   footer?: ComponentChildren;
   onClose: () => void;
   width?: number;
+  wide?: boolean;
   height?: number;
   /** Size to content (up to the window) instead of a fixed height. */
   fit?: boolean;
@@ -277,6 +278,7 @@ export function Sheet(props: {
   };
   const style: Record<string, string> = {};
   if (props.width) style["--sheet-w"] = `${props.width}px`;
+  else if (props.wide) style["--sheet-w"] = "820px";
   if (props.height) style["--sheet-h"] = `${props.height}px`;
   return (
     <div class="sheet-backdrop" onKeyDown={onKeyDown}>

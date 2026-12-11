@@ -6,7 +6,7 @@ import { validatePrivateLocalURL, type BackendActivityEvent, type BackendRunHand
 import { ChildWorktreeCoordinator, type ChildWorktreeInfo } from "./childWorktrees";
 import type { HostBackendMonitor } from "./cliDiscovery";
 import { HOST_BACKENDS, type HostBackendKind, type HostConfigStore } from "./hostConfig";
-import type { AgentPolicyStore, CantripHookEngine, NormalizedToolAction } from "./policyAndHooks";
+import type { AgentPolicyStore, AgentRuntimePolicy, CantripHookEngine, NormalizedToolAction } from "./policyAndHooks";
 import { HostRunJournal, runJournalDir } from "./runJournal";
 import { HostTerminalSession } from "./terminal";
 
@@ -151,6 +151,7 @@ export class HostSession {
   readonly isCantripHomeBackground: boolean;
   readonly isLocalPrivate: boolean;
   privateLocal: PrivateLocalConfig;
+  agentPolicy: AgentRuntimePolicy | null = null;
   title: string;
   customTitle: string;
   isLocked: boolean;
@@ -483,6 +484,9 @@ export class HostSession {
 
     // Direct `!command` runs inside the tab's persistent PowerShell / shell session.
     if (text.startsWith("!") && text.length > 1) {
+      if (this.agentPolicy && !this.agentPolicy.canAccessCodingProjects) {
+        return { queued: false, error: "Shell commands are disabled for non-coding Specialist Agents.", status: 403 };
+      }
       const cmd = text.slice(1).trim();
       const userMsg: HostMessage = { id: randomUUID().toUpperCase(), role: "user", text, thinking: "", activities: [] };
       const replyMsg: HostMessage = { id: randomUUID().toUpperCase(), role: "assistant", text: "", thinking: "", activities: [] };
@@ -643,6 +647,7 @@ export class HostSession {
       backend,
       tabKind: this.parentID ? ("child" as const) : this.isCantripHome ? ("home" as const) : ("regular" as const),
       allowActions: config.allowActions,
+      agentPolicy: this.agentPolicy,
     };
 
     const checkTool = async (action: NormalizedToolAction): Promise<ToolDecision> => {
@@ -1307,10 +1312,10 @@ export class HostSession {
       ...(continuable.length ? { continuableMessageIDs: continuable } : {}),
       supportsDeleteMessage: true,
       ...(this.deletedMessageIDs.length ? { deletedMessageIDs: this.deletedMessageIDs } : {}),
-      supportsTerminal: true,
+      supportsTerminal: !this.agentPolicy || this.agentPolicy.canAccessCodingProjects,
       terminalBusy: this.terminal.isRunning,
       supportsBackendCommands: !this.isLocalPrivate,
-      supportsChildTabs: !this.isCantripHome && !this.isCantripHomeBackground && !this.parentID && !this.isLocalPrivate,
+      supportsChildTabs: !this.isCantripHome && !this.isCantripHomeBackground && !this.parentID && !this.isLocalPrivate && !this.agentPolicy,
       supportsMessageReplies: true,
       supportsClientLocation: true,
       ...(this.isCantripHome ? { supportsBackgroundRuns: true, backgroundActiveCount: 0, backgroundInputCount: 0 } : {}),
@@ -1379,6 +1384,7 @@ export class HostSessionManager {
   readonly worktrees: ChildWorktreeCoordinator;
   private tabs: HostSession[] = [];
   private sections: HostTabSection[] = [];
+  private readonly agentSessions = new Map<string, HostSession>();
   private readonly archivedChildren = new Map<string, { parentID: string; session: HostSession }>();
   private readonly indexPath: string;
   private onChange: (() => void) | null = null;
@@ -1429,6 +1435,8 @@ export class HostSessionManager {
         meta = { ...meta, ...parsed, id };
       } catch { /* fallback to defaults */ }
     }
+    if (typeof flags.isLocalPrivate === "boolean") meta.isLocalPrivate = flags.isLocalPrivate;
+    if (flags.workdir) meta.workdir = flags.workdir;
     return new HostSession(
       meta,
       this.hostDataDir,
@@ -1486,10 +1494,61 @@ export class HostSessionManager {
     return [...this.sections];
   }
 
+  /** Ensures/reconciles a dedicated persistent chat session for a Specialist Agent (not shown in ordinary project tabs). */
+  ensureAgentSession(
+    sessionID: string,
+    title: string,
+    isLocalPrivate = false,
+    policy?: AgentRuntimePolicy | null,
+  ): HostSession {
+    const upper = sessionID.toUpperCase();
+    const scratchDir = policy && !policy.canAccessCodingProjects
+      ? join(this.hostDataDir, "agent-scratch", policy.agentID)
+      : undefined;
+    if (scratchDir) mkdirSync(scratchDir, { recursive: true, mode: 0o700 });
+
+    const existing = this.agentSessions.get(upper);
+    if (existing) {
+      if (existing.isLocalPrivate !== isLocalPrivate) {
+        existing.dispose();
+        this.agentSessions.delete(upper);
+      } else {
+        if (title && existing.title !== title) existing.title = title;
+        existing.agentPolicy = policy ?? null;
+        if (scratchDir && existing.workdir !== scratchDir) {
+          existing.workdir = scratchDir;
+          existing.terminal.setWorkdir(scratchDir);
+        }
+        existing.saveMetadata();
+        return existing;
+      }
+    }
+    const created = this.createOrLoadSession(upper, {
+      title: title || "Specialist Agent",
+      isLocalPrivate,
+      workdir: scratchDir,
+    });
+    created.agentPolicy = policy ?? null;
+    created.saveMetadata();
+    this.agentSessions.set(upper, created);
+    return created;
+  }
+
+  /** Disposes and evicts a deleted Specialist Agent's session so no background runs/terminals linger. */
+  disposeAgentSession(sessionID: string): void {
+    const upper = sessionID.toUpperCase();
+    const existing = this.agentSessions.get(upper);
+    if (!existing) return;
+    existing.dispose();
+    this.agentSessions.delete(upper);
+  }
+
   getSession(id: string): HostSession | null {
     const upper = id.toUpperCase();
     if (upper === HOME_SESSION_ID) return this.homeSession;
     if (upper === HOME_BG_SESSION_ID) return this.homeBackgroundSession;
+    const agent = this.agentSessions.get(upper);
+    if (agent) return agent;
     return this.tabs.find((t) => t.id.toUpperCase() === upper) ?? null;
   }
 
@@ -1889,5 +1948,7 @@ export class HostSessionManager {
     this.homeSession.dispose();
     this.homeBackgroundSession.dispose();
     for (const tab of this.tabs) tab.dispose();
+    for (const agent of this.agentSessions.values()) agent.dispose();
+    this.agentSessions.clear();
   }
 }

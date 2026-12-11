@@ -9,8 +9,13 @@ import { BackgroundSheet } from "./activity/BackgroundSheet";
 import { BackgroundTasksSheet } from "./activity/BackgroundTasksSheet";
 import { InputRequestsSheet } from "./activity/InputRequestsSheet";
 import { QueueSheet } from "./activity/Queue";
+import { AgentCreatorSheet } from "./agents/AgentCreatorSheet";
+import { AgentProfileSheet } from "./agents/AgentProfileSheet";
+import { RuleLibrarySheet } from "./agents/RuleLibrarySheet";
 import { ArtifactsView } from "./home/ArtifactsView";
 import { TasksView } from "./home/TasksView";
+import { InspectorPane } from "./inspector/InspectorPane";
+import { SpaceFullView } from "./spaces/SpaceView";
 import { ConfirmLayer, MenuLayer, Sheet, ToastLayer, toast } from "./kit";
 import { MascotCustomization } from "./pip/MascotCustomization";
 import { BuildsSheet } from "./sheets/BuildsSheet";
@@ -90,6 +95,21 @@ export function App(): JSX.Element {
       remote.setFrontmost(active);
     });
     const onKey = (event: KeyboardEvent) => {
+      const primary = bridge.platform === "darwin" ? event.metaKey : event.ctrlKey;
+      if (primary && !event.altKey) {
+        const k = event.key.toLowerCase();
+        if (!event.shiftKey && event.key === "]") {
+          event.preventDefault();
+          nav.toggleInspector();
+          return;
+        }
+        if (!event.shiftKey && k === "k") {
+          event.preventDefault();
+          nav.sidebarHidden.value = false;
+          nav.tabSearchOpen.value = true;
+          return;
+        }
+      }
       if (bridge.platform === "darwin") return; // the menu bar handles these on macOS
       const command = shortcutCommand(event);
       if (!command) return;
@@ -102,12 +122,18 @@ export function App(): JSX.Element {
   }, []);
 
   return (
-    <div class={`window${nav.sidebarHidden.value ? " sidebar-hidden" : ""}`}>
+    <div class={`window${nav.sidebarHidden.value ? " sidebar-hidden" : ""}${nav.inspectorOpen.value ? " inspector-open" : ""}`}>
       <Sidebar />
       <main class="detail">
         <Toolbar />
         <Detail />
       </main>
+      {nav.inspectorOpen.value ? (
+        <>
+          <div class="inspector-backdrop" aria-hidden="true" onClick={() => { nav.inspectorOpen.value = false; }} />
+          <InspectorPane />
+        </>
+      ) : null}
       <SheetHost />
       <ImageViewer />
       <BrowserViewer />
@@ -121,6 +147,8 @@ export function App(): JSX.Element {
 
 function Detail(): JSX.Element {
   if (nav.logID.value) return <ChatView key="log" isTab={false} log />;
+  if (nav.openSpaceID.value) return <SpaceFullView key={`space-${nav.openSpaceID.value}`} spaceID={nav.openSpaceID.value} />;
+  if (nav.openAgentID.value) return <ChatView key={`agent-${nav.openAgentID.value}`} isTab={false} />;
   if (nav.openTabID.value) return <ChatView key="tab" isTab />;
   switch (nav.section.value) {
     case "tasks": return <TasksView />;
@@ -157,6 +185,9 @@ function SheetHost(): JSX.Element | null {
       );
     case "promptReader": return <PromptReader title={sheet.title} text={sheet.text} onClose={close} />;
     case "agentOutput": return <AgentOutputSheet result={sheet.result} onClose={close} />;
+    case "agentCreator": return <AgentCreatorSheet onClose={close} />;
+    case "agentEditor": return <AgentProfileSheet agentID={sheet.agentID} onClose={close} />;
+    case "ruleLibrary": return <RuleLibrarySheet onClose={close} />;
   }
 }
 
