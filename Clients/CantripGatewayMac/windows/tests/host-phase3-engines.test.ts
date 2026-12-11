@@ -418,7 +418,7 @@ describe("Phase 3 Windows Host Parity: Autonomy, Home, Memory, MCP, Skills, Idem
     const mergedCard = retryBody.session.messages.find((m) => m.childResult?.id === childID)?.childResult;
     expect(mergedCard?.state).toBe("merged");
     expect(mergedCard?.mergeCommit).toBeTruthy();
-    expect(readFileSync(join(repo, "status.txt"), "utf8")).toBe("GOOD\n");
+    expect(readFileSync(join(repo, "status.txt"), "utf8").trim()).toBe("GOOD");
 
     // Conversation of archived merged child remains readable via /children/:cid/conversation.
     const conv = await (await fetch(`${base}/api/v1/sessions/${tab.id}/children/${childID}/conversation`, { headers: auth })).json() as {
