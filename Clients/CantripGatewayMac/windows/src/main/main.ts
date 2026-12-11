@@ -20,6 +20,7 @@ import {
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
 import { probeAllServers } from "./reachability";
 import { keepNewToken, settingsBridgeRequest, settingsRevisionInfo, takePairingToken } from "./settingsBridge";
+import { GATEWAY_CSP, SpaceFrameRegistry, shouldAllowSubframeNavigation } from "./spaceFrames";
 import { LOCAL_HOST_ID, Pairing, SettingsStore } from "./store";
 import { HostRequest, HostResponse, LocalFileError, forwardedHeaders, sendOverHTTPS, sendOverPSK } from "./transport";
 
@@ -38,14 +39,7 @@ const GATEWAY_ROOT = resolve(__dirname, "../gateway");
  * token. The page never sees the token, and MCP App frames (sandboxed, opaque origin) get nothing.
  */
 const GATEWAY_KEY = randomBytes(32).toString("base64url");
-const GATEWAY_CSP = [
-  // wasm-unsafe-eval and the Hugging Face hosts: the on-device speech model (downloaded once, like
-  // the Mac's Parakeet) runs as WebAssembly/WebGPU in a worker.
-  "default-src 'self'", "script-src 'self' 'wasm-unsafe-eval'", "style-src 'self'", "img-src 'self' data: blob: https:",
-  "media-src 'self' data: blob:", "connect-src 'self' https://huggingface.co https://*.huggingface.co https://*.hf.co",
-  "frame-src 'self'", "worker-src 'self' blob:",
-  "object-src 'none'", "base-uri 'none'", "form-action 'none'",
-].join("; ");
+const spaceFrames = new SpaceFrameRegistry();
 const CONTENT_TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
   ".png": "image/png", ".svg": "image/svg+xml", ".json": "application/json", ".woff2": "font/woff2", ".map": "application/json",
@@ -223,6 +217,10 @@ function jsonError(status: number, error: string): Response {
 async function handleHostRequest(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.host !== "mac") return new Response("Not found", { status: 404 });
+  // Sandboxed Space iframes load from local in-memory URLs with their own SPACE_FRAME_CSP header
+  // (avoiding srcdoc inheritance of GATEWAY_CSP) and never forward requests or tokens to the host.
+  const spaceFrame = spaceFrames.responseFor(url.pathname, request.method);
+  if (spaceFrame) return spaceFrame;
   const isAPI = url.pathname.startsWith("/api/");
   // MCP App views load from single-use URLs the host mints; they never carry the token.
   if (!isAPI && !url.pathname.startsWith("/mcp-app/") && url.pathname !== "/health") return serveGatewayFile(url.pathname);
@@ -334,12 +332,23 @@ function createMainWindow(): void {
       window.hide();
     }
   });
-  window.on("closed", () => { if (mainWindow === window) mainWindow = null; });
+  window.on("closed", () => {
+    spaceFrames.clear();
+    if (mainWindow === window) mainWindow = null;
+  });
   window.on("focus", () => window.webContents.send("gateway:active", true));
   window.on("blur", () => window.webContents.send("gateway:active", false));
   window.webContents.setWindowOpenHandler(({ url }) => {
     openExternally(url);
     return { action: "deny" };
+  });
+  window.webContents.on("did-start-navigation", (details) => {
+    if (details.isMainFrame && !details.isSameDocument) spaceFrames.clear();
+  });
+  window.webContents.on("will-frame-navigate", (details) => {
+    if (!details.isMainFrame && !shouldAllowSubframeNavigation(details.url, details.frame?.url, HOST_ORIGIN)) {
+      details.preventDefault();
+    }
   });
   window.webContents.on("will-navigate", (event, url) => {
     if (isHostURL(url) && new URL(url).pathname === "/") return;
@@ -554,6 +563,7 @@ function pushSettingsState(): void {
 
 /** Connects to the selected Mac or local Windows host: the main window starts fresh. */
 function activateSelection(source: string): void {
+  spaceFrames.clear();
   const next = loadActiveSelection();
   pairing = next.pairing;
   selectedIsLocal = next.isLocal;
@@ -579,10 +589,14 @@ function activateSelection(source: string): void {
   pushSettingsState();
 }
 
+function isMainTopFrame(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame;
+  return Boolean(mainWindow && event.sender === mainWindow.webContents && frame && !frame.parent && isHostURL(frame.url));
+}
+
 function registerIPC(): void {
   ipcMain.on("gateway:hello", (event: IpcMainEvent) => {
-    const frame = event.senderFrame;
-    const allowed = mainWindow && event.sender === mainWindow.webContents && frame && !frame.parent && isHostURL(frame.url);
+    const allowed = isMainTopFrame(event);
     event.returnValue = allowed
       ? {
         key: GATEWAY_KEY, version: app.getVersion(), platform: process.platform, status,
@@ -590,6 +604,14 @@ function registerIPC(): void {
         servers: serverSummaries(),
       }
       : null;
+  });
+  ipcMain.handle("gateway:register-space-frame", (event, html: unknown) => {
+    if (!isMainTopFrame(event)) throw new Error("Not allowed.");
+    return spaceFrames.register(html);
+  });
+  ipcMain.on("gateway:dispose-space-frame", (event: IpcMainEvent, id: unknown) => {
+    if (!isMainTopFrame(event)) return;
+    spaceFrames.dispose(id);
   });
   ipcMain.handle("gateway:switch-server", (event, id: unknown) => {
     const frame = event.senderFrame;

@@ -52,6 +52,8 @@ jobs:
           }
       - name: TLS-PSK smoke test (Electron's BoringSSL against OpenSSL)
         run: npx electron scripts/psk-smoke.cjs
+      - name: Interactive Spaces CSP & sandbox smoke test (Electron Chromium)
+        run: npx electron scripts/space-csp-smoke.cjs
       - name: Build the installer
         run: npx electron-builder --win nsis --x64 --publish never
         env:
