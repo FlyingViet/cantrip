@@ -8,8 +8,8 @@ enum FamiliarChatPresentation {
         in messages: [CantripRemoteMessage],
         isStreaming: Bool
     ) -> Bool {
-        guard isStreaming, message.role == "assistant" else { return false }
-        return messages.last(where: { $0.role == "assistant" })?.id == message.id
+        guard isStreaming, message.isAssistantReply else { return false }
+        return messages.last(where: \.isAssistantReply)?.id == message.id
     }
 
     /// True when the active streaming reply is using the Mac's agent-only Chrome (`activity.browser`).

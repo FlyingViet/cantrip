@@ -45,36 +45,28 @@ struct ChatTranscriptScrollView<Content: View>: View {
             VStack(spacing: 0) {
                 // Measure every row in a non-lazy adaptive stack so height estimates never drift,
                 // while side-by-side Duo sidebar slides reflow only the visible rows live at 120Hz.
-                #if os(macOS)
-                // No scroll targets: `position` then tracks the reader's offset, not the row at
-                // the top, which SwiftUI would scroll back to when the transcript changes. A fast
-                // scroll reports that row late, so a reply arriving mid-scroll pulled the reader back.
+                // No scroll targets on macOS or iOS: `position` tracks offset instead of snapping back
+                // to a stale target row ID when streaming content or child-tab cards update.
                 CantripAdaptiveTranscriptStack(
                     spacing: ChatTranscriptLayout.rowSpacing,
                     padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
                     state: layoutState,
                     content: content
                 )
-                #else
-                CantripAdaptiveTranscriptStack(
-                    spacing: ChatTranscriptLayout.rowSpacing,
-                    padding: EdgeInsets(top: 16, leading: 16, bottom: 16, trailing: 16),
-                    state: layoutState,
-                    content: content
-                )
-                .scrollTargetLayout()
-                #endif
                 Color.clear.frame(height: 1).id(Self.endID)
             }
         }
         .onAppear {
             layoutState.onOffscreenHeightDelta = { delta in
-                guard !followsBottom, !userIsScrolling else { return }
-                let targetY = max(0, layoutState.visibleRect.minY + layoutState.topInset + delta)
+                guard !followsBottom, !userIsScrolling, scrollPhase == .idle, !prependAnchorState.isRestoring else { return }
+                let rawTargetY = layoutState.visibleRect.minY + layoutState.topInset + delta
+                let maxTargetY = follow.maxScrollTargetY
+                let clamped = maxTargetY > 0 ? min(max(0, rawTargetY), maxTargetY) : max(0, rawTargetY)
+                layoutState.visibleRect.origin.y = clamped - layoutState.topInset
                 var instant = Transaction(animation: nil)
                 instant.disablesAnimations = true
                 withTransaction(instant) {
-                    position.scrollTo(y: targetY)
+                    position.scrollTo(y: clamped)
                 }
             }
         }
@@ -92,11 +84,30 @@ struct ChatTranscriptScrollView<Content: View>: View {
         .onUpwardHistoryScroll(prependRevision: prependRevision, perform: loadOlder)
         .contentShape(Rectangle())
         .simultaneousGesture(TapGesture().onEnded { dismissKeyboard() })
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            geometry.contentSize.height - geometry.visibleRect.maxY < 72
-        } action: { _, isNearBottom in
-            if userIsScrolling {
-                followsBottom = isNearBottom
+        .onScrollGeometryChange(for: TranscriptScrollReading.self) { geometry in
+            let maxOffsetY = max(
+                -geometry.contentInsets.top,
+                geometry.contentSize.height + geometry.contentInsets.bottom - geometry.containerSize.height
+            )
+            return TranscriptScrollReading(
+                offsetY: geometry.visibleRect.minY,
+                distanceFromBottom: TranscriptFollowSample(geometry).distanceFromBottom,
+                maxScrollTargetY: max(0, maxOffsetY + geometry.contentInsets.top)
+            )
+        } action: { _, reading in
+            let previousOffsetY = follow.lastOffsetY
+            follow.lastOffsetY = reading.offsetY
+            follow.distanceFromBottom = reading.distanceFromBottom
+            follow.maxScrollTargetY = reading.maxScrollTargetY
+            guard userIsScrolling else { return }
+            let next = TranscriptFollowPolicy.followsBottomWhileScrolling(
+                currentFollows: followsBottom,
+                previousOffsetY: previousOffsetY,
+                currentOffsetY: reading.offsetY,
+                distanceFromBottom: reading.distanceFromBottom
+            )
+            if next != followsBottom {
+                followsBottom = next
             }
         }
         .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -107,6 +118,9 @@ struct ChatTranscriptScrollView<Content: View>: View {
             userIsScrolling = newPhase == .tracking
                 || newPhase == .interacting
                 || newPhase == .decelerating
+            if userIsScrolling {
+                follow.userInteracted = true
+            }
             scrollPhase = newPhase
             #if os(macOS)
             if userIsScrolling { holdsLatest = false }
@@ -118,8 +132,12 @@ struct ChatTranscriptScrollView<Content: View>: View {
                 position.scrollTo(y: target)
             }
             if endedUserScroll {
-                followsBottom = context.geometry.contentSize.height
-                    - context.geometry.visibleRect.maxY < 72
+                let distance = TranscriptFollowSample(context.geometry).distanceFromBottom
+                follow.distanceFromBottom = distance
+                followsBottom = TranscriptFollowPolicy.followsBottomAfterScrollEnded(
+                    currentFollows: followsBottom,
+                    distanceFromBottom: distance
+                )
             }
         }
         .onChange(of: scrollRequest) { _, _ in
@@ -128,6 +146,7 @@ struct ChatTranscriptScrollView<Content: View>: View {
         .onChange(of: scrollToTargetNonce) { _, _ in
             guard let target = scrollToTargetID else { return }
             followsBottom = false
+            follow.userInteracted = true
             #if os(macOS)
             holdsLatest = false
             #endif
@@ -149,13 +168,12 @@ struct ChatTranscriptScrollView<Content: View>: View {
         .task {
             for delay in [350, 900, 2000] {
                 guard (try? await Task.sleep(for: .milliseconds(delay))) != nil else { return }
-                if canFollow, position.edge == .bottom { position.scrollTo(edge: .bottom) }
+                if canFollow, !follow.userInteracted, position.edge == .bottom {
+                    position.scrollTo(edge: .bottom)
+                }
             }
         }
         #endif
-        .onScrollGeometryChange(for: CGFloat.self) { TranscriptFollowSample($0).distanceFromBottom } action: { _, distance in
-            follow.distanceFromBottom = distance
-        }
         .onScrollGeometryChange(for: HistoryScrollGeometry.self) { geometry in
             HistoryScrollGeometry(geometry, prependRevision: prependRevision)
         } action: { previous, current in
@@ -241,7 +259,51 @@ struct ChatTranscriptScrollView<Content: View>: View {
 @MainActor
 private final class TranscriptFollowTracker {
     var distanceFromBottom: CGFloat = 0
+    var maxScrollTargetY: CGFloat = 0
+    var lastOffsetY: CGFloat?
+    var userInteracted = false
     var generation = 0
+}
+
+/// Offset and bottom distance sampled together so upward-scroll detection always sees matching values.
+private struct TranscriptScrollReading: Equatable {
+    let offsetY: CGFloat
+    let distanceFromBottom: CGFloat
+    let maxScrollTargetY: CGFloat
+}
+
+/// Pure scroll-follow state transitions so upward scrolls pause auto-follow immediately without
+/// snapping back on the next streaming update.
+enum TranscriptFollowPolicy {
+    static let upwardDisengageDistance: CGFloat = 16
+    static let downwardReengageDistance: CGFloat = 48
+    static let settledReengageDistance: CGFloat = 36
+    static let farFromBottomDistance: CGFloat = 72
+
+    static func followsBottomWhileScrolling(
+        currentFollows: Bool,
+        previousOffsetY: CGFloat?,
+        currentOffsetY: CGFloat,
+        distanceFromBottom: CGFloat
+    ) -> Bool {
+        if distanceFromBottom >= farFromBottomDistance { return false }
+        if let previousOffsetY {
+            if currentOffsetY < previousOffsetY - 1, distanceFromBottom > upwardDisengageDistance {
+                return false
+            }
+            if currentOffsetY > previousOffsetY + 1, distanceFromBottom < downwardReengageDistance {
+                return true
+            }
+        }
+        return currentFollows
+    }
+
+    static func followsBottomAfterScrollEnded(
+        currentFollows: Bool,
+        distanceFromBottom: CGFloat
+    ) -> Bool {
+        distanceFromBottom < settledReengageDistance
+    }
 }
 
 /// Content and viewport sizes, compared alone so scrolling never triggers a follow; carries how far

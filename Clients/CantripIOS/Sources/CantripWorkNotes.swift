@@ -35,9 +35,35 @@ struct CantripWorkFold: Equatable {
 
     /// The newest note, for the row while the reply runs.
     var latestNote: String {
-        let blocks = CantripReplyBlocks.starts(in: notes).count
-        return (CantripReplyBlocks.split(notes, before: [max(0, blocks - 1)]).last ?? notes)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let starts = CantripReplyBlocks.starts(in: notes)
+        guard let lastStart = starts.last else {
+            return notes.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return notes[lastStart...].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Block-syntax stripped single-flow preview of `latestNote` so raw `# ` / `- ` / `> ` markers
+    /// don't leak into the 2-line collapsed Working row.
+    var latestNotePreview: String {
+        Self.previewLine(latestNote)
+    }
+
+    static func previewLine(_ text: String) -> String {
+        let cleanedLines: [String] = text.components(separatedBy: .newlines).compactMap { raw in
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("```") || line.hasPrefix("~~~") { return nil }
+            while line.hasPrefix(">") {
+                line = String(line.dropFirst()).trimmingCharacters(in: .whitespaces)
+            }
+            if let range = line.range(of: #"^#{1,6}[ \t]+"#, options: .regularExpression) {
+                line.removeSubrange(range)
+            } else if let range = line.range(of: #"^([-*+]|\d{1,9}[.)])[ \t]+"#, options: .regularExpression) {
+                line.removeSubrange(range)
+            }
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        return cleanedLines.joined(separator: " ")
     }
 
     /// "3 notes · 12 steps".
@@ -93,11 +119,12 @@ struct CantripWorkNotes<Content: View>: View {
                             .foregroundStyle(CantripReasoningFormat.secondaryText)
                     }
                 }
-                if fold.working, !expanded, !fold.latestNote.isEmpty {
-                    Text(CantripReasoningFormat.markdown(fold.latestNote))
+                let preview = fold.latestNotePreview
+                if fold.working, !expanded, !preview.isEmpty {
+                    Text(CantripReasoningFormat.markdown(preview))
                         .foregroundStyle(Color(.label))
-                        .lineLimit(2)
-                        .accessibilityLabel("Now: \(fold.latestNote)")
+                        .lineLimit(2, reservesSpace: true)
+                        .accessibilityLabel("Now: \(preview)")
                 }
             }
             .font(.caption)

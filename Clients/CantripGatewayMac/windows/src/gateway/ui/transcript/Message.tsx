@@ -246,9 +246,20 @@ function ReasoningSteps(props: { steps: RemoteReasoningStep[]; streaming: boolea
   const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const latest = props.steps[props.steps.length - 1];
   const shown = remote.mergedReasoning(props.steps, loaded);
-  // Opening it (or Retry) loads the text; a reply still being written is read again each time.
+  const latest = shown[shown.length - 1];
+  const hasLoader = Boolean(props.load);
+  const hasDetails = shown.some((step) => step.text.trim().length > 0);
+  const liveStepCount = props.streaming ? props.steps.length : 0;
+  const previousSteps = useRef(props.steps);
+  useEffect(() => {
+    const prev = previousSteps.current;
+    previousSteps.current = props.steps;
+    if (prev.some((step) => step.text.length > 0) && props.steps.every((step) => !step.text)) {
+      setLoaded((existing) => remote.mergedReasoning(prev, existing));
+    }
+  }, [props.steps]);
+  // Opening it (or crossing into summary mode / receiving new steps while open, or Retry) loads the text; a reply still being written refreshes without clearing loaded steps.
   useEffect(() => {
     if (!expanded || !props.load || (loaded && !props.streaming)) return;
     let current = true;
@@ -258,7 +269,7 @@ function ReasoningSteps(props: { steps: RemoteReasoningStep[]; streaming: boolea
       .catch((error: unknown) => { if (current) setFailure(`Couldn't load the reasoning. ${error instanceof Error ? error.message : ""}`.trim()); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [expanded, attempt]);
+  }, [expanded, attempt, hasLoader, liveStepCount]);
   return (
     <div class="reasoning">
       <button type="button" class="reasoning-toggle" aria-expanded={expanded ? "true" : "false"}
@@ -276,7 +287,7 @@ function ReasoningSteps(props: { steps: RemoteReasoningStep[]; streaming: boolea
             <ReasoningStepRow key={step.number ?? index + 1} step={step} number={step.number ?? index + 1}
               current={props.streaming && index === shown.length - 1} />
           ))}
-          {loading ? <div class="reasoning-loading muted" role="status"><Spinner size="small" /> Loading the reasoning…</div> : null}
+          {loading && !hasDetails ? <div class="reasoning-loading muted" role="status"><Spinner size="small" /> Loading the reasoning…</div> : null}
           {!loading && failure ? (
             <div class="reasoning-loading muted" role="alert">{failure}{" "}
               <button type="button" class="link" onClick={() => setAttempt(attempt + 1)}>Retry</button></div>

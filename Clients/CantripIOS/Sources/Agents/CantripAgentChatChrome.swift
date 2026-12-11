@@ -564,7 +564,7 @@ struct CantripAgentMarkdownView: View {
     var body: some View {
         let cleaned = CantripTabMentions.markdown(markdown) { _ in false }
         VStack(alignment: .leading, spacing: size == .body ? 10 : 7) {
-            ForEach(Array(CantripRichText.segments(cleaned).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(CantripRichText.displaySegments(cleaned).enumerated()), id: \.offset) { _, segment in
                 segmentView(segment)
             }
         }

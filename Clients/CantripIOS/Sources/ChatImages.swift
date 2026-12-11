@@ -201,7 +201,7 @@ struct ChatAssistantText: View {
             CantripTabMentions.markdown(text) { mentionLinks?.canOpen($0) == true }
         )
         VStack(alignment: .leading, spacing: size == .body ? 12 : 8) {
-            ForEach(Array(CantripRichText.segments(markdown).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(CantripRichText.displaySegments(markdown).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .prose(let prose):
                     CantripMarkdownText(markdown: prose, size: size, secondary: secondary) { url in

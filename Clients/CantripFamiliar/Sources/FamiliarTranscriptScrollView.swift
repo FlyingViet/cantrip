@@ -201,12 +201,15 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
         }
         .onAppear {
             layoutState.onOffscreenHeightDelta = { delta in
-                guard !followsBottom, !userIsScrolling else { return }
-                let targetY = max(0, layoutState.visibleRect.minY + layoutState.topInset + delta)
+                guard !followsBottom, !userIsScrolling, scrollPhase == .idle, !prependAnchorState.isRestoring else { return }
+                let rawTargetY = layoutState.visibleRect.minY + layoutState.topInset + delta
+                let maxTargetY = tracker.latestMetrics?.bottomScrollTargetY ?? 0
+                let clamped = maxTargetY > 0 ? min(max(0, rawTargetY), maxTargetY) : max(0, rawTargetY)
+                layoutState.visibleRect.origin.y = clamped - layoutState.topInset
                 var instant = Transaction(animation: nil)
                 instant.disablesAnimations = true
                 withTransaction(instant) {
-                    position.scrollTo(y: targetY)
+                    position.scrollTo(y: clamped)
                 }
             }
         }
@@ -219,6 +222,8 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
         .onScrollGeometryChange(for: FamiliarTranscriptScrollMetrics.self) {
             FamiliarTranscriptScrollMetrics($0)
         } action: { _, metrics in
+            let previousOffsetY = tracker.lastOffsetY
+            tracker.lastOffsetY = metrics.contentOffsetY
             tracker.latestMetrics = metrics
             layoutState.visibleRect = CGRect(
                 x: 0,
@@ -227,12 +232,15 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
                 height: metrics.containerHeight
             )
             layoutState.topInset = metrics.topInset
-        }
-        .onScrollGeometryChange(for: Bool.self) { geometry in
-            FamiliarTranscriptScrollMetrics(geometry).isNearBottom()
-        } action: { _, isNearBottom in
-            if userIsScrolling {
-                followsBottom = isNearBottom
+            guard userIsScrolling else { return }
+            let next = TranscriptFollowPolicy.followsBottomWhileScrolling(
+                currentFollows: followsBottom,
+                previousOffsetY: previousOffsetY,
+                currentOffsetY: metrics.contentOffsetY,
+                distanceFromBottom: metrics.distanceFromBottom
+            )
+            if next != followsBottom {
+                followsBottom = next
             }
         }
         .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -243,6 +251,9 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             userIsScrolling = newPhase == .tracking
                 || newPhase == .interacting
                 || newPhase == .decelerating
+            if userIsScrolling {
+                tracker.userInteracted = true
+            }
             scrollPhase = newPhase
 
             let metrics = FamiliarTranscriptScrollMetrics(context.geometry)
@@ -258,7 +269,10 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             }
 
             if endedUserScroll {
-                followsBottom = metrics.isNearBottom()
+                followsBottom = TranscriptFollowPolicy.followsBottomAfterScrollEnded(
+                    currentFollows: followsBottom,
+                    distanceFromBottom: metrics.distanceFromBottom
+                )
             }
 
             if newPhase == .idle,
@@ -321,7 +335,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             // without ever disturbing a user who has already scrolled up.
             for delay in [150, 400, 900] {
                 guard (try? await Task.sleep(for: .milliseconds(delay))) != nil else { return }
-                guard canFollow, let metrics = tracker.latestMetrics, metrics.needsBottomCorrection else { continue }
+                guard canFollow, !tracker.userInteracted, let metrics = tracker.latestMetrics, metrics.needsBottomCorrection else { continue }
                 toLatest(proxy, metrics: metrics)
             }
         }
@@ -399,5 +413,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
 @MainActor
 private final class FamiliarTranscriptFollowTracker {
     var latestMetrics: FamiliarTranscriptScrollMetrics?
+    var lastOffsetY: CGFloat?
+    var userInteracted = false
     var generation = 0
 }

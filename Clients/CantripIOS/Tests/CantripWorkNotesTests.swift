@@ -37,6 +37,8 @@ final class CantripWorkNotesTests: XCTestCase {
         XCTAssertEqual(fold.answer, answer)
         XCTAssertEqual(fold.summary, "2 notes · 5 steps")
         XCTAssertEqual(fold.latestNote, "Found the failing step; reading the test output.")
+        XCTAssertEqual(CantripWorkFold.previewLine("### Heading\n- First **bullet**\n> Quoted note"),
+                       "Heading First **bullet** Quoted note")
         XCTAssertFalse(fold.working)
 
         let agent = CantripRemoteSubagent(id: "a", agentID: "a", status: .completed)
@@ -50,6 +52,210 @@ final class CantripWorkNotesTests: XCTestCase {
         XCTAssertNil(CantripWorkFold.make(text: notes, work: streaming, streaming: false),
                      "A finished run with no answer after its notes shows them in full")
         XCTAssertNil(CantripWorkFold.make(text: text, work: nil, streaming: false), "Older Macs send no split")
+    }
+
+    func testTrailingChildTabCardDoesNotStealStreamingOrUnfoldLongRunningWorkNotes() async throws {
+        let childCard: [String: Any] = [
+            "id": "child-card-1",
+            "role": "assistant",
+            "text": "Child tab “Shader prep”: Merged into main.",
+            "thinking": "",
+            "activities": [],
+            "childResult": [
+                "id": "22222222-2222-2222-2222-222222222222",
+                "parentID": sessionID,
+                "title": "Shader prep",
+                "prompt": "Prepare shader cache",
+                "parentTitle": "Long Task",
+                "state": "merged",
+                "statusLine": "Merged into main",
+                "summary": "Merged cleanly.",
+                "replies": [],
+                "files": [],
+                "added": 10,
+                "removed": 2,
+                "conflictFiles": [],
+                "cleanFileCount": 1,
+                "actions": [],
+                "createdAt": 1_790_000_000.0,
+                "updatedAt": 1_790_000_060.0,
+            ] as [String: Any],
+        ]
+        // Phase 1: agent is mid-tool-call (`hasAnswer: false`) while a merged child card sits below it.
+        let runningReplyDuringTool: [String: Any] = [
+            "id": "r-live",
+            "role": "assistant",
+            "text": notes,
+            "thinking": "",
+            "activities": [[
+                "id": "a1", "title": "Running benchmark", "toolName": "bash", "state": "running",
+            ]],
+            "work": ["noteBlocks": 2, "notes": 2, "steps": 42, "hasAnswer": false],
+        ]
+        let phase1Messages: [[String: Any]] = [
+            ["id": "p1", "role": "user", "text": "Run the long benchmark", "thinking": "", "activities": []],
+            runningReplyDuringTool,
+            childCard,
+        ]
+        let (model, vm) = try await transcript(phase1Messages, streaming: true)
+        XCTAssertEqual(vm.turns.count, 3)
+        XCTAssertTrue(vm.turns[1].streaming, "The active assistant reply must stay streaming even when child cards follow it")
+        XCTAssertFalse(vm.turns[2].streaming, "A trailing child-tab card must never steal streaming from the live reply")
+        let msg1 = try XCTUnwrap(vm.remoteMessage(for: vm.turns[1].id))
+        let fold1 = try XCTUnwrap(CantripWorkFold.make(text: vm.turns[1].text, work: msg1.work, streaming: vm.turns[1].streaming),
+                                  "Work notes must remain stably folded during tool calls instead of exploding out of the dropdown")
+        XCTAssertTrue(fold1.working)
+        XCTAssertEqual(fold1.latestNote, "Found the failing step; reading the test output.")
+        XCTAssertEqual(CantripMascotActivity.current(status: "Running…", transcript: model.selectedSession?.transcript ?? []), .working)
+
+        // Phase 2: agent emits a note before the next tool (`hasAnswer: true`); fold stays stably mounted.
+        var runningReplyWithNote = runningReplyDuringTool
+        runningReplyWithNote["text"] = notes + "\n\nStarting pass 2 now."
+        runningReplyWithNote["work"] = ["noteBlocks": 2, "notes": 2, "steps": 42, "hasAnswer": true]
+        let (_, vm2) = try await transcript([phase1Messages[0], runningReplyWithNote, childCard], streaming: true)
+        XCTAssertTrue(vm2.turns[1].streaming)
+        let msg2 = try XCTUnwrap(vm2.remoteMessage(for: vm2.turns[1].id))
+        let fold2 = try XCTUnwrap(CantripWorkFold.make(text: vm2.turns[1].text, work: msg2.work, streaming: vm2.turns[1].streaming))
+        XCTAssertTrue(fold2.working)
+    }
+
+    /// Simulates a long-running multi-step streaming turn (120 KB+ notes, 80 reasoning steps,
+    /// trailing child-tab cards) hosted in a real `ChatTranscriptScrollView` on iOS: verifies zero
+    /// work-fold unmount/explosion across `hasAnswer` toggles, preserved scrolled-up position, and
+    /// bounded per-tick layout latency.
+    func testLongRunningTranscriptWithChildCardsStaysFoldedAnchoredAndFastOnSimulator() async throws {
+        let baseParagraphs = (0..<240).map { i in
+            "**Pass \(i):** Verified `shader_\(i)` frame timing (`16.2 ms` p50, zero `[slow-sync]` stalls) and checked memory headroom."
+        }
+        let baseNotes = baseParagraphs.joined(separator: "\n\n")
+        let reasoningSteps = (1...80).map { n -> [String: Any] in
+            ["title": "Inspecting **pass \(n)** in `renderer_\(n).metal`", "text": "", "number": n]
+        }
+        let childCards: [[String: Any]] = (1...3).map { n in
+            let childResult: [String: Any] = [
+                "id": "22222222-2222-2222-2222-22222222220\(n)",
+                "parentID": sessionID,
+                "title": "Child work \(n)",
+                "prompt": "Run parallel optimization \(n)",
+                "parentTitle": "Long Task",
+                "state": n == 1 ? "finished" : "merged",
+                "statusLine": n == 1 ? "Waiting to merge" : "Merged into main",
+                "summary": "Completed `opt_\(n)` cleanly with **all tests passing**.",
+                "replies": [] as [String],
+                "files": [] as [[String: Any]],
+                "added": 40 * n,
+                "removed": 5,
+                "conflictFiles": [] as [String],
+                "cleanFileCount": 2,
+                "actions": [] as [String],
+                "createdAt": 1_790_000_000.0,
+                "updatedAt": 1_790_000_060.0 + Double(n),
+            ]
+            return [
+                "id": "child-card-\(n)",
+                "role": "assistant",
+                "text": "Child tab \(n): Merged into main.",
+                "thinking": "",
+                "activities": [] as [[String: Any]],
+                "childResult": childResult,
+            ]
+        }
+
+        func payload(noteCount: Int, hasAnswer: Bool, extraNote: String?, reasoningCount: Int) -> [[String: Any]] {
+            let text = extraNote.map { baseNotes + "\n\n" + $0 } ?? baseNotes
+            let steps = reasoningSteps + (81..<(81 + reasoningCount)).map { n -> [String: Any] in
+                ["title": "Streaming step \(n) with **bold** and `token_\(n)`", "text": "", "number": n]
+            }
+            let reply: [String: Any] = [
+                "id": "r-long",
+                "role": "assistant",
+                "text": text,
+                "thinking": "",
+                "reasoning": steps,
+                "reasoningBytes": 64_000,
+                "activities": [[
+                    "id": "a1", "title": "Running long task", "toolName": "bash", "state": "running",
+                ]],
+                "work": [
+                    "noteBlocks": noteCount,
+                    "notes": noteCount,
+                    "steps": 1_500 + reasoningCount,
+                    "hasAnswer": hasAnswer,
+                ],
+            ]
+            return [
+                ["id": "p0", "role": "user", "text": String(repeating: "Earlier context line.\n", count: 25), "thinking": "", "activities": []],
+                ["id": "a0", "role": "assistant", "text": String(repeating: "Earlier detailed analysis paragraph.\n\n", count: 16), "thinking": "", "activities": []],
+                ["id": "p1", "role": "user", "text": "Optimize live 3D throughput.", "thinking": "", "activities": []],
+                reply,
+            ] + childCards
+        }
+
+        var currentMessages = payload(noteCount: baseParagraphs.count, hasAnswer: false, extraNote: nil, reasoningCount: 0)
+        let model = try StartFreshFixture.model(for: self)
+        let detailData: () throws -> Data = {
+            let session: [String: Any] = [
+                "id": self.sessionID, "title": "Long Task", "workdir": "/tmp", "isStreaming": true,
+                "canResume": false, "councilMode": false, "queuedCount": 0, "messages": currentMessages,
+            ]
+            return try JSONSerialization.data(withJSONObject: ["session": session])
+        }
+        let listData: () throws -> Data = {
+            let summary: [String: Any] = [
+                "id": self.sessionID, "title": "Long Task", "workdir": "/tmp", "isStreaming": true,
+                "canResume": false, "councilMode": false, "queuedCount": 0,
+            ]
+            return try JSONSerialization.data(withJSONObject: ["sessions": [summary]])
+        }
+        StartFreshRequestProtocol.handler = { request in
+            (200, request.url?.path == "/api/v1/sessions" ? try listData() : try detailData())
+        }
+        await model.selectSession(sessionID)
+        let vm = try StartFreshFixture.chat(model, for: self)
+        XCTAssertTrue(vm.turns[3].streaming)
+
+        let window = try await hosted(AnchoredWorkNotesTranscript(remote: model, vm: vm), width: 393, height: 640)
+        defer { window.isHidden = true }
+
+        func findScrollView(in view: UIView) -> UIScrollView? {
+            if let s = view as? UIScrollView, !(view is UITextView) { return s }
+            return view.subviews.lazy.compactMap(findScrollView(in:)).first
+        }
+        let scroll = try XCTUnwrap(findScrollView(in: window))
+        // Scroll up to read earlier messages (away from bottom).
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        try await Task.sleep(for: .milliseconds(100))
+        scroll.setContentOffset(CGPoint(x: 0, y: 120), animated: false)
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        try await Task.sleep(for: .milliseconds(250))
+        let anchorOffset = scroll.contentOffset.y
+        let initialContentHeight = scroll.contentSize.height
+        XCTAssertLessThan(initialContentHeight, 4_000,
+                          "120 KB of progress notes must stay folded, not exploded into the transcript")
+
+        // Drive 4 alternating streaming ticks (`hasAnswer: true` / `false`) while scrolled up.
+        for tick in 1...4 {
+            let hasAnswer = tick % 2 == 1
+            currentMessages = payload(
+                noteCount: baseParagraphs.count,
+                hasAnswer: hasAnswer,
+                extraNote: hasAnswer ? "Streaming progress update #\(tick) with `code` and **unclosed" : nil,
+                reasoningCount: tick
+            )
+            let updatedSession = try JSONDecoder().decode(CantripSessionResponse.self, from: try detailData()).session
+            let started = CFAbsoluteTimeGetCurrent()
+            model.apply(updatedSession)
+            vm.syncRemoteTranscript()
+            window.rootViewController?.view.layoutIfNeeded()
+            let elapsedMs = (CFAbsoluteTimeGetCurrent() - started) * 1_000
+            XCTAssertLessThan(elapsedMs, 250, "Streaming tick \(tick) must not stall the main thread (took \(elapsedMs) ms)")
+            try await Task.sleep(for: .milliseconds(150))
+            XCTAssertTrue(vm.turns[3].streaming, "Active reply must remain streaming on tick \(tick)")
+            XCTAssertLessThan(scroll.contentSize.height, 4_500,
+                              "Work notes must never explode out of the fold on tick \(tick) (height=\(scroll.contentSize.height))")
+            XCTAssertEqual(scroll.contentOffset.y, anchorOffset, accuracy: 4,
+                           "Scrolled-up reading position must stay put across streaming tick \(tick)")
+        }
     }
 
     // MARK: - Rendering
@@ -185,6 +391,27 @@ private struct WorkNotesTranscript: View {
             .padding()
         }
         .environment(\.cantripWorkNotesExpanded, expanded)
+        .background(Color(.systemBackground))
+    }
+}
+
+private struct AnchoredWorkNotesTranscript: View {
+    @ObservedObject var remote: CantripRemoteModel
+    @ObservedObject var vm: ChatViewModel
+
+    var body: some View {
+        ChatTranscriptScrollView {
+            ForEach(vm.turns) { turn in
+                TurnView(
+                    turn: turn,
+                    remote: remote,
+                    cantripSessionID: remote.selectedSessionID,
+                    remoteMessage: vm.remoteMessage(for: turn.id)
+                )
+                .equatable()
+                .id(turn.id)
+            }
+        }
         .background(Color(.systemBackground))
     }
 }

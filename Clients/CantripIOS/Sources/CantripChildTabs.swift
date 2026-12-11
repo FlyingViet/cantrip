@@ -95,7 +95,9 @@ enum CantripChildTabText {
 struct CantripChildTabCard: View {
     let child: CantripRemoteChildResult
     let parentID: String
-    @ObservedObject var remote: CantripRemoteModel
+    /// Not observed here so every child card in the transcript doesn't redraw on every poll of the Mac;
+    /// live button state (`isListed`, `isBusy`, `childActionInFlight`) is observed by small leaf controls.
+    let remote: CantripRemoteModel
     /// Opens a live tab in this window or lane; nil hides Open Tab.
     var onOpenTab: ((String) -> Void)?
     /// Starts a quote-reply to a specific message inside this child tab's expanded conversation.
@@ -108,8 +110,6 @@ struct CantripChildTabCard: View {
     @State private var conversationError: String? = nil
     @State private var conversationAttempt = 0
 
-    private var isListed: Bool { remote.sessions.contains { $0.id == child.id } }
-    private var isBusy: Bool { remote.isMutating || remote.childActionInFlight != nil || !remote.isConnected }
     private var supportsConversation: Bool {
         remote.selectedSession?.supportsChildConversation != false
     }
@@ -132,36 +132,13 @@ struct CantripChildTabCard: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             if child.state == .conflict { question }
-            CantripChildFlowLayout(spacing: 10, lineSpacing: 6) {
-                statusChip
-                if isListed, onOpenTab != nil {
-                    Button("Open Tab") { onOpenTab?(child.id) }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.borderless)
-                        .foregroundStyle(Color.accentColor)
-                        .frame(minHeight: 32)
-                        .accessibilityLabel("Open Tab: \(child.title)")
-                } else if !isListed {
-                    Button(expanded ? "Hide Conversation" : "Open Conversation") {
-                        withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
-                    }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(minHeight: 32)
-                    .accessibilityLabel("\(expanded ? "Hide Conversation" : "Open Conversation"): \(child.title)")
-                }
-                ForEach(CantripChildTabText.extraActions(child), id: \.action) { action, title in
-                    Button(title) { run(action) }
-                        .font(.caption.weight(.semibold))
-                        .buttonStyle(.bordered)
-                        .tint(action == "discard" ? .red : .accentColor)
-                        .disabled(isBusy)
-                }
-                if let key = remote.childActionInFlight, key.hasPrefix("\(child.id)/") {
-                    ProgressView().controlSize(.small)
-                }
-            }
+            CantripChildCardActionFooter(
+                child: child,
+                remote: remote,
+                expanded: $expanded,
+                onOpenTab: onOpenTab,
+                onAction: run
+            )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .contain)
@@ -210,7 +187,7 @@ struct CantripChildTabCard: View {
     }
 
     private func perform(_ action: String) {
-        if action == "open", isListed {
+        if action == "open", remote.sessions.contains(where: { $0.id == child.id }) {
             onOpenTab?(child.id)
             return
         }
@@ -288,14 +265,7 @@ struct CantripChildTabCard: View {
                     .foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
-            if isListed, onOpenTab != nil {
-                Button("Open Tab") { onOpenTab?(child.id) }
-                    .font(.caption.weight(.semibold))
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(Color.accentColor)
-                    .frame(minHeight: 32)
-                    .accessibilityLabel("Open Tab: \(child.title)")
-            }
+            CantripChildOpenTabLink(child: child, remote: remote, onOpenTab: onOpenTab)
         }
         .padding(.leading, 12)
         .overlay(alignment: .leading) {
@@ -362,30 +332,13 @@ struct CantripChildTabCard: View {
             if let note = child.note, !note.isEmpty {
                 Text(verbatim: note).font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(CantripChildTabText.conflictOptions(child), id: \.action) { action, title in
-                if action == "resolve" {
-                    Button { perform(action) } label: { optionLabel(title) }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(isBusy)
-                } else {
-                    Button { perform(action) } label: { optionLabel(title) }
-                        .buttonStyle(.bordered)
-                        .disabled(isBusy)
-                }
-            }
+            CantripChildConflictActions(child: child, remote: remote, onAction: perform)
         }
         .padding(12)
         .frame(maxWidth: 560, alignment: .leading)
         .background(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.35)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("cantrip-child-question-\(child.id)")
-    }
-
-    private func optionLabel(_ title: String) -> some View {
-        Text(title)
-            .font(.callout.weight(.semibold))
-            .multilineTextAlignment(.center)
-            .frame(maxWidth: .infinity, minHeight: 32)
     }
 
     /// Context lines dim, the parent's side green, the child's side in the lane color.
@@ -399,6 +352,51 @@ struct CantripChildTabCard: View {
             text += part
         }
         return Text(text)
+    }
+}
+
+/// Leaf observer for child-tab footer controls so polls never re-render the card body or conversation.
+private struct CantripChildCardActionFooter: View {
+    let child: CantripRemoteChildResult
+    @ObservedObject var remote: CantripRemoteModel
+    @Binding var expanded: Bool
+    var onOpenTab: ((String) -> Void)?
+    var onAction: (String) -> Void
+
+    private var isListed: Bool { remote.sessions.contains { $0.id == child.id } }
+    private var isBusy: Bool { remote.isMutating || remote.childActionInFlight != nil || !remote.isConnected }
+
+    var body: some View {
+        CantripChildFlowLayout(spacing: 10, lineSpacing: 6) {
+            statusChip
+            if isListed, onOpenTab != nil {
+                Button("Open Tab") { onOpenTab?(child.id) }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(Color.accentColor)
+                    .frame(minHeight: 44)
+                    .accessibilityLabel("Open Tab: \(child.title)")
+            } else if !isListed {
+                Button(expanded ? "Hide Conversation" : "Open Conversation") {
+                    withAnimation(.easeOut(duration: 0.15)) { expanded.toggle() }
+                }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .frame(minHeight: 44)
+                .accessibilityLabel("\(expanded ? "Hide Conversation" : "Open Conversation"): \(child.title)")
+            }
+            ForEach(CantripChildTabText.extraActions(child), id: \.action) { action, title in
+                Button(title) { onAction(action) }
+                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.bordered)
+                    .tint(action == "discard" ? .red : .accentColor)
+                    .disabled(isBusy)
+            }
+            if let key = remote.childActionInFlight, key.hasPrefix("\(child.id)/") {
+                ProgressView().controlSize(.small)
+            }
+        }
     }
 
     private var statusChip: some View {
@@ -415,12 +413,58 @@ struct CantripChildTabCard: View {
     }
 }
 
+private struct CantripChildOpenTabLink: View {
+    let child: CantripRemoteChildResult
+    @ObservedObject var remote: CantripRemoteModel
+    var onOpenTab: ((String) -> Void)?
+
+    var body: some View {
+        if let onOpenTab, remote.sessions.contains(where: { $0.id == child.id }) {
+            Button("Open Tab") { onOpenTab(child.id) }
+                .font(.caption.weight(.semibold))
+                .buttonStyle(.borderless)
+                .foregroundStyle(Color.accentColor)
+                .frame(minHeight: 44)
+                .accessibilityLabel("Open Tab: \(child.title)")
+        }
+    }
+}
+
+private struct CantripChildConflictActions: View {
+    let child: CantripRemoteChildResult
+    @ObservedObject var remote: CantripRemoteModel
+    var onAction: (String) -> Void
+
+    private var isBusy: Bool { remote.isMutating || remote.childActionInFlight != nil || !remote.isConnected }
+
+    var body: some View {
+        ForEach(CantripChildTabText.conflictOptions(child), id: \.action) { action, title in
+            if action == "resolve" {
+                Button { onAction(action) } label: { optionLabel(title) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(isBusy)
+            } else {
+                Button { onAction(action) } label: { optionLabel(title) }
+                    .buttonStyle(.bordered)
+                    .disabled(isBusy)
+            }
+        }
+    }
+
+    private func optionLabel(_ title: String) -> some View {
+        Text(title)
+            .font(.callout.weight(.semibold))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: 44)
+    }
+}
+
 /// Full inline replay of a child tab's conversation inside its parent card's dropdown: every prompt,
 /// full formatted assistant reply, folded progress notes, generated images, cards, and Reply button.
 private struct CantripChildConversationBody: View {
     let child: CantripRemoteChildResult
     let messages: [CantripRemoteMessage]
-    @ObservedObject var remote: CantripRemoteModel
+    let remote: CantripRemoteModel
     var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
 
     var body: some View {

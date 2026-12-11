@@ -228,6 +228,32 @@ final class CantripAdaptiveTranscriptState {
         }
         return indices
     }
+
+    /// Height delta of rows strictly above the first visible row when existing rows resize in place
+    /// (for example, a streaming assistant reply growing above a rendered child-tab card that the
+    /// reader has scrolled to). Returns `nil` when row count changed, the viewport is at row 0, or
+    /// the delta is sub-pixel.
+    static func offscreenHeightDelta(
+        previousOriginsY: [CGFloat],
+        previousSizes: [CGSize],
+        newOriginsY: [CGFloat],
+        visibleRect: CGRect
+    ) -> CGFloat? {
+        let count = previousOriginsY.count
+        guard count > 1,
+              previousSizes.count == count,
+              newOriginsY.count == count,
+              visibleRect.height > 1 else {
+            return nil
+        }
+        guard let anchor = (0..<count).first(where: {
+            previousOriginsY[$0] + previousSizes[$0].height > visibleRect.minY + 1
+        }), anchor > 0 else {
+            return nil
+        }
+        let delta = newOriginsY[anchor] - previousOriginsY[anchor]
+        return abs(delta) > 0.5 ? delta : nil
+    }
 }
 
 /// Viewport-aware vertical transcript stack:
@@ -316,6 +342,9 @@ struct CantripAdaptiveTranscriptLayout: Layout {
         let justFinishedSlide = state.wasSliding && !isSliding
         let previousAnchor = justFinishedSlide ? state.liveAnchorIndex : nil
         let previousAboveHeight = justFinishedSlide ? state.frozenAboveHeight : 0
+        let previousWidth = state.settledWidth
+        let previousSizes = state.cachedSizes
+        let previousOriginsY = state.cachedOriginsY
 
         var sizes = Array(repeating: CGSize.zero, count: count)
         var originsY = Array(repeating: CGFloat.zero, count: count)
@@ -350,6 +379,18 @@ struct CantripAdaptiveTranscriptLayout: Layout {
                 DispatchQueue.main.async {
                     notify(delta)
                 }
+            }
+        } else if !isSliding, !justFinishedSlide,
+                  abs(previousWidth - contentWidth) <= 0.5,
+                  let delta = CantripAdaptiveTranscriptState.offscreenHeightDelta(
+                      previousOriginsY: previousOriginsY,
+                      previousSizes: previousSizes,
+                      newOriginsY: originsY,
+                      visibleRect: state.visibleRect
+                  ),
+                  let notify = state.onOffscreenHeightDelta {
+            DispatchQueue.main.async {
+                notify(delta)
             }
         }
 

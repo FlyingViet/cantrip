@@ -21,11 +21,10 @@ struct TurnView: View, Equatable {
     var threadLine: CantripThreadLine? = nil
 
     /// Parse inline markdown (bold/italic/code/links) while preserving the
-    /// newlines streamed from the agent; falls back to plain text on a partial
-    /// (mid-stream) markdown token.
+    /// newlines streamed from the agent; keeps valid spans formatted on partial
+    /// (mid-stream) markdown tokens and caches parsed results across polls.
     static func markdown(_ s: String) -> AttributedString {
-        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(s)
+        CantripReasoningFormat.markdown(s)
     }
 
     /// Dimmer tint for the decline-ish choice.

@@ -522,4 +522,110 @@ final class ChatTranscriptLayoutTests: XCTestCase {
         XCTAssertFalse(PromptText(String(repeating: "x", count: 1_200)).isLong)
         XCTAssertTrue(PromptText(String(repeating: "x", count: 1_201)).isLong)
     }
+
+    func testFollowPolicyDisengagesImmediatelyOnUpwardScrollAndReengagesAtBottom() {
+        XCTAssertFalse(
+            TranscriptFollowPolicy.followsBottomWhileScrolling(
+                currentFollows: true,
+                previousOffsetY: 900,
+                currentOffsetY: 860,
+                distanceFromBottom: 40
+            ),
+            "Even a modest upward scroll (>16pt away from bottom) must stop auto-follow immediately"
+        )
+        XCTAssertFalse(
+            TranscriptFollowPolicy.followsBottomAfterScrollEnded(
+                currentFollows: false,
+                distanceFromBottom: 45
+            ),
+            "Settling 45pt above the bottom must not snap back to the end on the next streaming update"
+        )
+        XCTAssertTrue(
+            TranscriptFollowPolicy.followsBottomWhileScrolling(
+                currentFollows: false,
+                previousOffsetY: 860,
+                currentOffsetY: 900,
+                distanceFromBottom: 20
+            ),
+            "Scrolling back down to the bottom re-engages follow"
+        )
+        XCTAssertTrue(
+            TranscriptFollowPolicy.followsBottomAfterScrollEnded(
+                currentFollows: true,
+                distanceFromBottom: 12
+            )
+        )
+    }
+
+    func testOffscreenHeightDeltaTracksRowsStrictlyAboveViewport() {
+        let prevOrigins: [CGFloat] = [16, 150, 964, 1178]
+        let prevSizes: [CGSize] = [
+            CGSize(width: 360, height: 120),
+            CGSize(width: 360, height: 800),
+            CGSize(width: 360, height: 200),
+            CGSize(width: 360, height: 200),
+        ]
+        // Streaming row 1 above the visible child-tab card (row 2) grows by +140pt.
+        let grownOrigins: [CGFloat] = [16, 150, 1104, 1318]
+        let readingChildCard = CGRect(x: 0, y: 980, width: 360, height: 500)
+        XCTAssertEqual(
+            CantripAdaptiveTranscriptState.offscreenHeightDelta(
+                previousOriginsY: prevOrigins,
+                previousSizes: prevSizes,
+                newOriginsY: grownOrigins,
+                visibleRect: readingChildCard
+            ),
+            140
+        )
+        // While reading row 1 itself, row 1 growing downward must not shift the viewport.
+        let readingStreamingRow = CGRect(x: 0, y: 200, width: 360, height: 500)
+        XCTAssertNil(
+            CantripAdaptiveTranscriptState.offscreenHeightDelta(
+                previousOriginsY: prevOrigins,
+                previousSizes: prevSizes,
+                newOriginsY: grownOrigins,
+                visibleRect: readingStreamingRow
+            )
+        )
+        // Row count changes (prepends/appends) are handled by prepend anchoring, not offscreen delta.
+        XCTAssertNil(
+            CantripAdaptiveTranscriptState.offscreenHeightDelta(
+                previousOriginsY: prevOrigins,
+                previousSizes: prevSizes,
+                newOriginsY: grownOrigins + [1532],
+                visibleRect: readingChildCard
+            )
+        )
+    }
+
+    func testScrolledUpReadingPositionStaysLockedWhenStreamingRowAboveChildCardGrows() async throws {
+        let model = TranscriptLayoutModel()
+        // Row 0: prompt, Row 1: long-running streaming message, Row 2 & 3: trailing child-tab cards.
+        model.heights = [120, 700, 320, 320]
+        model.viewportHeight = 420
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+        let scroll = try await settle(controller)
+        // Simulate the user scrolling up to read row 2 (the first child card below the streaming reply).
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        _ = try await settle(controller)
+        let readingY: CGFloat = 860
+        scroll.setContentOffset(CGPoint(x: 0, y: readingY), animated: false)
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        _ = try await settle(controller)
+        let beforeOffset = scroll.contentOffset.y
+        let beforeHeight = scroll.contentSize.height
+
+        // Row 1 (above the reader's viewport) grows by 180pt on a streaming update.
+        model.heights[1] = 880
+        let updated = try await settle(controller)
+        let heightDelta = updated.contentSize.height - beforeHeight
+        XCTAssertEqual(heightDelta, 180, accuracy: 2)
+        XCTAssertEqual(
+            updated.contentOffset.y,
+            beforeOffset + heightDelta,
+            accuracy: 4,
+            "Rows resizing strictly above a scrolled-up reader must compensate offset so visible content stays pinned"
+        )
+    }
 }

@@ -346,9 +346,7 @@ final class ChatViewModel: ObservableObject {
 
         let transcript = session?.transcript ?? []
         reportedHandoffIDs = CantripHandoffCards.reportedIDs(in: transcript)
-        let lastAssistantID = transcript.last(where: {
-            $0.role != "user" && $0.role != "error" && !$0.isHandoffResult && !$0.isFreshStart
-        })?.id
+        let lastAssistantID = transcript.last(where: \.isAssistantReply)?.id
         turns = transcript.map { message in
             let id = remoteMessageIDs[message.id] ?? UUID()
             remoteMessageIDs[message.id] = id
@@ -401,11 +399,7 @@ final class ChatViewModel: ObservableObject {
         guard remoteSpeechActive else { return }
         if remoteSpeechTargetID == nil {
             remoteSpeechTargetID = transcript.last(where: {
-                $0.role != "user"
-                    && $0.role != "error"
-                    && !$0.isHandoffResult
-                    && !$0.isFreshStart
-                    && !remoteSpeechBaseline.contains($0.id)
+                $0.isAssistantReply && !remoteSpeechBaseline.contains($0.id)
             })?.id
         }
         if let targetID = remoteSpeechTargetID,

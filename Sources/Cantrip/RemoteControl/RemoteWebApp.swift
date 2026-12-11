@@ -1607,8 +1607,9 @@ extension RemoteControlServer {
     // Hides automatically as soon as browsing finishes or the reply ends. View only.
     const browserCards=new Map();let browserTimer=null,browserViewerTimer=null,browserSeq=0,browserViewerSeq=0,browserViewerBusy=false;
     function browserActivityKey(message){const acts=(message.activities||[]).filter(activity=>activity.browser);return acts.length?acts[acts.length-1].id||String(acts.length):""}
-    function isLiveBrowserMessage(session,message){if(!session.isStreaming||message.role!=="assistant")return false;
-      const lastAssistant=[...session.messages].reverse().find(item=>item.role==="assistant");
+    function isAssistantReply(message){return Boolean(message&&message.role==="assistant"&&!message.childResult)}
+    function isLiveBrowserMessage(session,message){if(!session.isStreaming||!isAssistantReply(message))return false;
+      const lastAssistant=[...session.messages].reverse().find(isAssistantReply);
       return lastAssistant?.id===message.id&&(message.activities||[]).some(activity=>activity.browser)}
     function browserSlot(session,message){const slot=document.createElement("div");
       slot.dataset.browserMessage=message.id;slot.dataset.browserLive="1";slot.dataset.browserActivityKey=browserActivityKey(message);return slot}
@@ -2017,7 +2018,7 @@ extension RemoteControlServer {
       return wrap}
     function appendReply(row,message,settled,session){const images=message.images||[],text=(images.length&&message.displayText)||message.text||"";inlineImages=images.length&&!session.isLocalPrivate?{sessionID:session.id,images:new Map(images.map(image=>[image.id,image]))}:null;textOnlyImages=Boolean(session.isLocalPrivate);try{appendReplyText(row,message,text,settled,session)}finally{inlineImages=null;textOnlyImages=false}if(!session.isLocalPrivate&&Array.isArray(message.cards)&&message.cards.length)appendCards(row,message.cards,message.id)}
     // Notes a reply wrote between tool calls (`work.noteBlocks` blocks) fold above its answer.
-    function appendReplyText(row,message,text,settled,session){const work=message.work,live=Boolean(session.isStreaming)&&session.messages?.findLast?.(m=>m.role==="assistant")?.id===message.id;
+    function appendReplyText(row,message,text,settled,session){const work=message.work,live=Boolean(session.isStreaming)&&session.messages?.findLast?.(isAssistantReply)?.id===message.id;
       if(work&&work.noteBlocks>0&&!session.isLocalPrivate&&(live||work.hasAnswer)){const starts=replyBlockStarts(text),cut=work.noteBlocks<starts.length?starts[work.noteBlocks]:text.length,notes=text.slice(0,cut).replace(/\\s+$/,""),answer=text.slice(cut);
         if(notes&&(live||answer.trim())){const details=remember(document.createElement("details"),`notes:${message.id}`),summary=document.createElement("summary"),label=document.createElement("span"),body=document.createElement("div");details.className="disclosure work-notes";body.className="disclosure-body work-notes-body";
           const steps=`${work.steps} ${work.steps===1?"step":"steps"}`,count=Math.max(1,work.notes);summary.append(statusIcon(live?"running":"succeeded"));label.textContent=live?`Working · ${steps}`:`${count} ${count===1?"note":"notes"} · ${steps}`;summary.append(label);
@@ -2255,20 +2256,20 @@ extension RemoteControlServer {
         if(session.supportsQueueSendNow){const send=document.createElement("button");send.type="button";send.className="control quiet queue-action";send.textContent="Send now";send.setAttribute("aria-label",`Send “${label.slice(0,80)}” now`);send.onclick=()=>queueAction(session.id,item,"send",send);row.append(send)}
         list.append(row)}
       return list}
-    function render(session,prepend=false){const root=document.scrollingElement||document.documentElement,previousTop=root.scrollTop,previousHeight=root.scrollHeight,anchor=prepend?visibleHistoryAnchor():null;
+    function render(session,prepend=false){const root=document.scrollingElement||document.documentElement,previousTop=root.scrollTop,previousHeight=root.scrollHeight,sessionID=session?.id||null,sameSession=sessionID===renderedSession,shouldFollow=!prepend&&(followOutput||!sameSession),anchor=(prepend||(!shouldFollow&&sameSession))?visibleHistoryAnchor():null;
       if(session?.isCantripHome){personalHome=session;renderPersonalMascot()}
       $("inputBanner").classList.toggle("hidden",!session?.pendingInputs?.some(r=>r.kind==="secret"));$("inputBanner").textContent="Enter password securely";
-      renderProgress(session);updateHistoryControls(session);const liveBox=$("messages"),box=document.createElement("div"),sessionID=session?.id||null,payload=JSON.stringify(session);if(sessionID===renderedSession&&payload===renderedPayload)return;
-      const sameSession=sessionID===renderedSession,shouldFollow=!prepend&&(followOutput||!sameSession),scrollRevision=++renderScrollRevision;renderedSession=sessionID;renderedPayload=payload;suppressScroll=true;historyScrollIntent=false;if(!sameSession)historyReading=false;$("resume").classList.toggle("hidden",!session?.canResume||Boolean(session?.continuableMessageIDs?.length));$("stop").classList.toggle("hidden",!session?.isStreaming);
+      renderProgress(session);updateHistoryControls(session);const liveBox=$("messages"),box=document.createElement("div"),payload=JSON.stringify(session);if(sessionID===renderedSession&&payload===renderedPayload)return;
+      const scrollRevision=++renderScrollRevision;renderedSession=sessionID;renderedPayload=payload;suppressScroll=true;historyScrollIntent=false;if(!sameSession)historyReading=false;$("resume").classList.toggle("hidden",!session?.canResume||Boolean(session?.continuableMessageIDs?.length));$("stop").classList.toggle("hidden",!session?.isStreaming);
       const pinned=[];if(!session){const empty=document.createElement("div");empty.className="empty";empty.textContent="No open sessions.";box.append(empty)}
       else{if(session.isLocalPrivate){const notice=document.createElement("p");notice.className="muted";notice.textContent="Private Local - saved on the Mac and available remotely. Self-hosted models; no cloud fallback. Configure the server in the tab menu.";box.append(notice)}
         if(session.child)box.append(childBanner(session));
-        const answered=new Set(session.messages.filter(m=>m.role==="handoff"&&m.handoffResult).map(m=>m.handoffResult.delegationID)),lines=threadLines(session.messages.filter(message=>drawsRow(message,answered))),privacyPending=privacyPendingID(session.messages);
+        const answered=new Set(session.messages.filter(m=>m.role==="handoff"&&m.handoffResult).map(m=>m.handoffResult.delegationID)),lines=threadLines(session.messages.filter(message=>drawsRow(message,answered))),privacyPending=privacyPendingID(session.messages),liveAssistantID=session.isStreaming?(session.messages.findLast?.(isAssistantReply)?.id??null):null;
         for(const message of session.messages){const handoffs=(message.delegations||[]).filter(handoff=>!answered.has(handoff.id)),subagents=message.subagents||[],subagentIDs=new Set(subagents.map(agent=>agent.id)),activities=(message.activities||[]).filter(activity=>!subagentIDs.has(activity.id)),apps=message.apps||[],settled=subagents.filter(agent=>!subagentActive(agent));for(const agent of subagents)if(subagentActive(agent))pinned.push([agent,message.id]);for(const app of apps)box.append(mcpAppSlot(session.id,app));
           if(!drawsRow(message,answered))continue;if(message.role==="freshStart"){box.append(freshStartDivider(message));continue}const row=document.createElement("article"),line=lines.get(message.id);let link=null;row.className=`message ${message.role}`;row.dataset.messageId=message.id;if(line)row.classList.add(`thread-${line}`);
           if(message.author){const author=document.createElement("span");author.className=(message.author.startsWith("Consolidated")||message.author.startsWith("Summary · "))?"author consolidated":"author";author.textContent=message.author;row.append(author)}
           if(message.thread&&message.role!=="user"){row.classList.add("threaded");link=threadQuote(session.id,message);row.append(link)}
-          const isLiveMsg=Boolean(session.isStreaming&&message.id===session.messages?.[session.messages.length-1]?.id);
+          const isLiveMsg=Boolean(liveAssistantID&&message.id===liveAssistantID);
           appendThinking(row,message.thinking,message.id,message.reasoningBytes?{sessionID:session.id}:null,isLiveMsg);if(message.role==="user"){if(message.replyTo)appendQuotedReply(row,message.replyTo);const images=message.images||[],text=message.displayText??message.text;if(text)appendPrompt(row,text);if(images.length)appendAttachments(row,session.id,images);if(message.privacy)row.append(privacyBadge(message.privacy));else if(message.id===privacyPending)row.append(privacyBadge({label:"Privacy check"},true));const replies=session.threadReplies?.[message.id];if(replies>0)row.append(threadRepliesButton(session.id,message,replies));if(message.promptUsage)appendPromptUsage(row,message.promptUsage,message.id)}else if(message.childResult)row.append(childResultCard(session.id,message.childResult,session));else if(message.role==="handoff"&&message.museRequest)row.append(museRequestCard(message.museRequest));else if(message.role==="handoff"&&message.handoffResult)row.append(handoffResultCard(message.handoffResult));else appendReply(row,message,settled,session);
           if(message.role==="error"&&session.supportsStartFresh&&message.id===session.repeatedErrorMessageID)appendErrorRecovery(row,session);
           if(message.role==="error"&&session.continuableMessageIDs?.includes(message.id))appendContinue(row,session,message.id);
@@ -3049,7 +3050,7 @@ extension RemoteControlServer {
     function resolvePersonalMood(){
       if(document.documentElement.dataset.cantripConnected!=="true")return "sleeping";
       if(personalHome?.pendingInputCount)return "curious";
-      const messages=personalHome?.messages||[],reply=messages.findLast(message=>message.role!=="handoff");
+      const messages=personalHome?.messages||[],reply=messages.findLast(message=>message.role!=="handoff"&&!message.childResult);
       if(personalHome?.isStreaming){
         if(reply?.role==="assistant"){const tool=reply.activities?.findLast(activity=>activity.state==="running");
           if(tool){const name=String(tool.toolName||tool.title||"").toLowerCase();return ["view","read","grep","glob","rg","ls","find","fetch"].includes(name)||["search","fetch","get_","list_","lookup","browse"].some(part=>name.includes(part))?"searching":"working"}

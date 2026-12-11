@@ -1,25 +1,49 @@
 import SwiftUI
 
 enum CantripReasoningFormat {
+    private final class CachedAttributedString {
+        let value: AttributedString
+        init(_ value: AttributedString) { self.value = value }
+    }
+
+    private static let markdownCache: NSCache<NSString, CachedAttributedString> = {
+        let cache = NSCache<NSString, CachedAttributedString>()
+        cache.countLimit = 400
+        return cache
+    }()
+
     /// Secondary text that keeps 4.5:1 contrast on light backgrounds (`.secondary` is about 3.5:1).
     static let secondaryText = Color(uiColor: UIColor { traits in
         if traits.userInterfaceStyle == .dark { return .secondaryLabel }
         return traits.accessibilityContrast == .high ? .label : UIColor(white: 0.38, alpha: 1)
     })
 
-    /// Inline markdown (code spans, bold) from reasoning; plain text while a token is incomplete.
+    /// Inline markdown (code spans, bold) from reasoning; keeps valid spans formatted even when a
+    /// trailing token is incomplete mid-stream, and caches parsed results across streaming polls.
     static func markdown(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        guard !text.isEmpty else { return AttributedString() }
+        let key = text as NSString
+        if let hit = markdownCache.object(forKey: key) { return hit.value }
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+        markdownCache.setObject(CachedAttributedString(parsed), forKey: key)
+        return parsed
     }
 
-    /// `titles` with the text of `loaded` steps, matched by step number; steps newer than what was
-    /// loaded keep their title alone.
+    /// `titles` with the text of `loaded` steps, matched by step number; steps with inline text
+    /// keep their newer text, while title-only steps keep loaded details and newer ones keep titles.
     static func merged(titles: [CantripRemoteReasoningStep],
                        loaded: [CantripRemoteReasoningStep]?) -> [CantripRemoteReasoningStep] {
         guard let loaded, !loaded.isEmpty else { return titles }
         let byNumber = Dictionary(loaded.enumerated().map { ($1.number ?? $0 + 1, $1) }) { first, _ in first }
-        let merged = titles.enumerated().map { index, step in byNumber[step.number ?? index + 1] ?? step }
+        let merged = titles.enumerated().map { index, step -> CantripRemoteReasoningStep in
+            if !step.text.isEmpty { return step }
+            return byNumber[step.number ?? index + 1] ?? step
+        }
         return merged.count >= loaded.count ? merged : loaded
     }
 
@@ -53,16 +77,28 @@ struct CantripReasoningSteps: View {
         _expanded = State(initialValue: initiallyExpanded)
     }
 
+    private struct LoadKey: Equatable {
+        let expanded: Bool
+        let attempt: Int
+        let hasLoader: Bool
+        /// Re-fetches newly arrived summary steps while the disclosure stays open mid-stream.
+        let liveStepCount: Int
+    }
+
     /// The loaded text in place of each title it covers; titles that arrived since stay as they are.
     private var shown: [CantripRemoteReasoningStep] {
         CantripReasoningFormat.merged(titles: steps, loaded: loaded)
+    }
+
+    private var hasAnyStepDetails: Bool {
+        shown.contains { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
     var body: some View {
         DisclosureGroup(isExpanded: $expanded) {
             VStack(alignment: .leading, spacing: 6) {
                 CantripReasoningStepList(steps: shown, streaming: streaming)
-                if loading {
+                if loading && !hasAnyStepDetails {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.mini)
                         Text("Loading the reasoning…")
@@ -70,7 +106,7 @@ struct CantripReasoningSteps: View {
                     .font(.caption)
                     .foregroundStyle(CantripReasoningFormat.secondaryText)
                     .accessibilityIdentifier("cantrip.reasoning.loading")
-                } else if let failure {
+                } else if !loading, let failure {
                     HStack(spacing: 10) {
                         Text(failure)
                             .font(.caption)
@@ -96,13 +132,13 @@ struct CantripReasoningSteps: View {
                         .fontWeight(.semibold)
                         .foregroundStyle(Color(.label))
                     Spacer(minLength: 8)
-                    Text(CantripSubagentFormat.stepLabel(steps.count))
+                    Text(CantripSubagentFormat.stepLabel(shown.count))
                         .foregroundStyle(CantripReasoningFormat.secondaryText)
                 }
-                if streaming, !expanded, let latest = steps.last, !latest.title.isEmpty {
+                if streaming, !expanded, let latest = shown.last, !latest.title.isEmpty {
                     Text(CantripReasoningFormat.markdown(latest.title))
                         .foregroundStyle(Color(.label))
-                        .lineLimit(2)
+                        .lineLimit(2, reservesSpace: true)
                         .accessibilityLabel("Now: \(latest.title)")
                 }
             }
@@ -110,8 +146,17 @@ struct CantripReasoningSteps: View {
             .accessibilityElement(children: .combine)
         }
         .accessibilityHint(expanded ? "Hides the reasoning steps" : "Shows each reasoning step")
-        // Opening it (or Retry) loads the text; a reply still being written is read again each time.
-        .task(id: expanded ? attempt : -1) {
+        .onChange(of: steps) { previous, updated in
+            // Preserve inline step details if the reply grows past the summary threshold mid-stream.
+            if previous.contains(where: { !$0.text.isEmpty }),
+               updated.allSatisfy({ $0.text.isEmpty }) {
+                loaded = CantripReasoningFormat.merged(titles: previous, loaded: loaded)
+            }
+        }
+        // Opening it (or crossing into summary mode / receiving new steps while open, or Retry)
+        // loads the text; a reply still being written refreshes without clearing loaded steps.
+        .task(id: LoadKey(expanded: expanded, attempt: attempt, hasLoader: load != nil,
+                          liveStepCount: streaming ? steps.count : 0)) {
             guard expanded, let load, loaded == nil || streaming else { return }
             loading = true
             failure = nil
@@ -138,24 +183,31 @@ struct CantripReasoningStepList: View {
     }
 
     var body: some View {
+        let items = numbered
+        let lastNumber = items.last?.number
         VStack(alignment: .leading, spacing: 4) {
-            ForEach(numbered, id: \.number) { item in
+            ForEach(items, id: \.number) { item in
                 CantripReasoningStepRow(
                     step: item.step,
                     number: item.number,
-                    isCurrent: streaming && item.number == numbered.last?.number
+                    isCurrent: streaming && item.number == lastNumber
                 )
+                .equatable()
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct CantripReasoningStepRow: View {
+private struct CantripReasoningStepRow: View, Equatable {
     let step: CantripRemoteReasoningStep
     let number: Int
     let isCurrent: Bool
     @State private var expanded = false
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.step == rhs.step && lhs.number == rhs.number && lhs.isCurrent == rhs.isCurrent
+    }
 
     private var title: String {
         step.title.isEmpty ? "Step \(number)" : step.title

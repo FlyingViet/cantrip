@@ -39,6 +39,43 @@ final class CantripReasoningTests: XCTestCase {
         XCTAssertEqual(message.subagents?.first?.reasoning, [])
     }
 
+    func testInlineMarkdownKeepsValidFormattingOnPartialMidStreamTokensAndCaches() {
+        let partial = "Checking **valid bold** and `code_span` before trailing **unclosed"
+        let first = CantripReasoningFormat.markdown(partial)
+        let second = CantripReasoningFormat.markdown(partial)
+        XCTAssertEqual(first, second)
+        let plain = String(first.characters)
+        XCTAssertTrue(plain.contains("valid bold"), plain)
+        XCTAssertFalse(plain.contains("**valid bold**"), "Valid bold span must stay formatted even with a partial trailing token: \(plain)")
+        XCTAssertTrue(plain.contains("code_span"), plain)
+        XCTAssertFalse(plain.contains("`code_span`"), "Valid code span must stay formatted: \(plain)")
+    }
+
+    func testMergedReasoningPreservesInlineAndLoadedDetailsAcrossSummaryTransition() {
+        let inlineSteps = [
+            CantripRemoteReasoningStep(title: "Inspect cache", text: "Checking `CantripRichText`.", number: 1),
+            CantripRemoteReasoningStep(title: "Check child cards", text: "Child cards serialize as assistant.", number: 2),
+        ]
+        let summarizedTitles = [
+            CantripRemoteReasoningStep(title: "Inspect cache", text: "", number: 1),
+            CantripRemoteReasoningStep(title: "Check child cards", text: "", number: 2),
+            CantripRemoteReasoningStep(title: "Verify scroll", text: "", number: 3),
+        ]
+        let preserved = CantripReasoningFormat.merged(titles: summarizedTitles, loaded: inlineSteps)
+        XCTAssertEqual(preserved.map(\.text), [
+            "Checking `CantripRichText`.",
+            "Child cards serialize as assistant.",
+            "",
+        ])
+        let updatedInline = [
+            CantripRemoteReasoningStep(title: "Inspect cache", text: "Updated inline text.", number: 1),
+            CantripRemoteReasoningStep(title: "Check child cards", text: "", number: 2),
+        ]
+        let mergedNewer = CantripReasoningFormat.merged(titles: updatedInline, loaded: inlineSteps)
+        XCTAssertEqual(mergedNewer[0].text, "Updated inline text.", "Newer inline text must not be overwritten by older loaded text")
+        XCTAssertEqual(mergedNewer[1].text, "Child cards serialize as assistant.", "Title-only steps still inherit loaded text")
+    }
+
     func testReasoningScreenshotsAtPhoneWidth() async throws {
         let artifactDirectory = ProcessInfo.processInfo.environment["TEST_RUNNER_REASONING_ARTIFACT_DIR"]
         guard let artifactDirectory, !artifactDirectory.isEmpty else {

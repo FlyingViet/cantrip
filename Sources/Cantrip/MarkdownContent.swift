@@ -16,7 +16,7 @@ struct MarkdownContent: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        let segments = CantripRichText.segments(Self.separatingImages(text))
+        let segments = CantripRichText.displaySegments(Self.separatingImages(text))
         VStack(alignment: .leading, spacing: 8) {
             ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
                 switch segment {
@@ -46,10 +46,14 @@ struct MarkdownContent: View {
         }
     }
 
-    /// A note as one line of inline markdown (code spans, bold); plain while a token is incomplete.
+    /// A note as one line of inline markdown (code spans, bold); keeps valid spans formatted while a token is incomplete.
     static func inlineNote(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: TabMentions.markdown(text),
-                               options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        return (try? AttributedString(markdown: TabMentions.markdown(text), options: options))
             ?? AttributedString(text)
     }
 

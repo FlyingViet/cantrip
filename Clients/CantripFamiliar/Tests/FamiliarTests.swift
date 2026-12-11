@@ -660,7 +660,7 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(model.selectedSession?.isCantripHome, true)
     }
 
-    func testFamiliarChatPresentationLivePreviewAndQueueGating() {
+    func testFamiliarChatPresentationLivePreviewAndQueueGating() throws {
         let userMessage = CantripRemoteMessage(
             id: "u1", role: "user", text: "Check flights", thinking: "", author: nil,
             activities: [], apps: nil, subagents: nil
@@ -674,12 +674,17 @@ final class FamiliarTests: XCTestCase {
             id: "a2", role: "assistant", text: "", thinking: "", author: nil,
             activities: [], apps: nil, subagents: nil
         )
-        let messages = [userMessage, olderBrowserReply, liveReply]
+        let trailingChildCard = try JSONDecoder().decode(CantripRemoteMessage.self, from: Data(#"""
+        {"id":"c1","role":"assistant","text":"Child tab merged.","thinking":"","activities":[],
+         "childResult":{"id":"child-1","title":"Fix","prompt":"Fix","state":"merged","statusLine":"Merged","summary":"Done"}}
+        """#.utf8))
+        let messages = [userMessage, olderBrowserReply, liveReply, trailingChildCard]
 
-        // Only the newest streaming assistant reply shows live browser previews; finished replies hide them.
+        // Only the newest streaming assistant reply shows live browser previews; trailing child cards never steal live state.
         XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(userMessage, in: messages, isStreaming: true))
         XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(olderBrowserReply, in: messages, isStreaming: true))
         XCTAssertTrue(FamiliarChatPresentation.isLiveMessage(liveReply, in: messages, isStreaming: true))
+        XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(trailingChildCard, in: messages, isStreaming: true))
         XCTAssertFalse(FamiliarChatPresentation.isLiveMessage(liveReply, in: messages, isStreaming: false))
 
         XCTAssertFalse(FamiliarChatPresentation.showsBrowserPreview(for: olderBrowserReply, isLive: false))

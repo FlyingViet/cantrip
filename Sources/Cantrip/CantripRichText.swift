@@ -151,6 +151,132 @@ enum CantripRichText {
         return segments
     }
 
+    /// Like `segments(_:)`, splitting very large prose runs (for example, long-running multi-step
+    /// progress logs) into stable chunks at top-level blank-line boundaries outside lists, quotes,
+    /// and code fences. Normal replies (`<= maxProseBytes`) stay one selectable view, while huge
+    /// streaming replies keep prefix chunks byte-identical so only the tail re-parses and re-lays out.
+    static func displaySegments(_ markdown: String, maxProseBytes: Int = 8_192) -> [Segment] {
+        let raw = segments(markdown)
+        guard maxProseBytes > 0 else { return raw }
+        var out: [Segment] = []
+        out.reserveCapacity(raw.count)
+        for segment in raw {
+            guard case .prose(let prose) = segment, prose.utf8.count > maxProseBytes else {
+                out.append(segment)
+                continue
+            }
+            out.append(contentsOf: splitLargeProse(prose, maxBytes: maxProseBytes).map(Segment.prose))
+        }
+        return out
+    }
+
+    private static let orderedListStart = try! NSRegularExpression(pattern: #"^ {0,3}\d{1,9}[.)]([ \t]|$)"#)
+    private static let atxHeadingStart = try! NSRegularExpression(pattern: #"^ {0,3}#{1,6}[ \t]+\S"#)
+
+    private static func splitLargeProse(_ prose: String, maxBytes: Int) -> [String] {
+        // Group prose into top-level blocks separated by blank lines, keeping code fences and
+        // ordered lists intact so numbered lists never reset across chunks, while allowing
+        // top-level bulleted progress logs to split cleanly.
+        let lines = prose.components(separatedBy: "\n")
+        var blocks: [String] = []
+        var currentLines: [String] = []
+        var fence: (mark: Character, count: Int)?
+        var inOrderedList = false
+
+        func flushBlock() {
+            let text = currentLines.joined(separator: "\n").trimmingCharacters(in: .newlines)
+            if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { blocks.append(text) }
+            currentLines.removeAll(keepingCapacity: true)
+        }
+
+        var index = 0
+        while index < lines.count {
+            let line = lines[index]
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if let open = fence {
+                currentLines.append(line)
+                let closes = trimmed.prefix(while: { $0 == open.mark }).count >= open.count
+                    && trimmed.allSatisfy { $0 == open.mark }
+                if closes { fence = nil }
+                index += 1
+                continue
+            }
+            if let first = trimmed.first, first == "`" || first == "~" {
+                let count = trimmed.prefix(while: { $0 == first }).count
+                let info = trimmed.dropFirst(count).trimmingCharacters(in: .whitespaces)
+                if count >= 3, !(first == "`" && info.contains("`")) {
+                    fence = (first, count)
+                    currentLines.append(line)
+                    index += 1
+                    continue
+                }
+            }
+            if trimmed.isEmpty {
+                // Peek past consecutive blank lines to see if an ordered list or indented continuation follows.
+                var next = index + 1
+                while next < lines.count && lines[next].trimmingCharacters(in: .whitespaces).isEmpty {
+                    next += 1
+                }
+                let continuesBlock: Bool = if next < lines.count {
+                    lines[next].prefix(while: { $0 == " " }).count >= 2
+                        || (inOrderedList && matches(orderedListStart, lines[next]))
+                } else {
+                    false
+                }
+                if continuesBlock {
+                    currentLines.append(line)
+                } else {
+                    flushBlock()
+                    inOrderedList = false
+                }
+                index += 1
+                continue
+            }
+            if matches(orderedListStart, line) {
+                inOrderedList = true
+            }
+            currentLines.append(line)
+            index += 1
+        }
+        flushBlock()
+        guard blocks.count > 1 else { return [prose] }
+
+        // Glue ATX heading blocks to their immediately following block so headings are never
+        // orphaned at the bottom of a chunk.
+        var glued: [String] = []
+        glued.reserveCapacity(blocks.count)
+        var b = 0
+        while b < blocks.count {
+            let block = blocks[b]
+            if !block.contains("\n"), matches(atxHeadingStart, block), b + 1 < blocks.count {
+                glued.append(block + "\n\n" + blocks[b + 1])
+                b += 2
+            } else {
+                glued.append(block)
+                b += 1
+            }
+        }
+        guard glued.count > 1 else { return [prose] }
+
+        var chunks: [String] = []
+        var chunkBlocks: [String] = []
+        var chunkBytes = 0
+        for block in glued {
+            let bytes = block.utf8.count
+            if !chunkBlocks.isEmpty && chunkBytes + 2 + bytes > maxBytes {
+                chunks.append(chunkBlocks.joined(separator: "\n\n"))
+                chunkBlocks.removeAll(keepingCapacity: true)
+                chunkBytes = 0
+            }
+            chunkBlocks.append(block)
+            chunkBytes += (chunkBlocks.count == 1 ? bytes : 2 + bytes)
+        }
+        if !chunkBlocks.isEmpty {
+            chunks.append(chunkBlocks.joined(separator: "\n\n"))
+        }
+        return chunks
+    }
+
     // MARK: - Attributed text
 
     struct Style: Hashable {
@@ -162,7 +288,7 @@ enum CantripRichText {
 
     private static let cache: NSCache<NSString, NSAttributedString> = {
         let cache = NSCache<NSString, NSAttributedString>()
-        cache.countLimit = 300
+        cache.countLimit = 600
         return cache
     }()
 
@@ -681,11 +807,14 @@ extension CantripRichText {
         guard let proposed = proposal.width else { return cached(-1, &cache) { measure(nil) } }
         if proposed <= 0 { return .zero }
         if !proposed.isFinite { return cached(-1, &cache) { measure(nil) } }
-        return cached(proposed, &cache) { CGSize(width: proposed, height: measure(proposed).height) }
+        let roundedKey = (proposed * 2).rounded() / 2
+        let measured = cached(roundedKey, &cache) { CGSize(width: roundedKey, height: measure(roundedKey).height) }
+        return CGSize(width: proposed, height: measured.height)
     }
 
     private static func cached(_ key: CGFloat, _ cache: inout [CGFloat: CGSize], _ make: () -> CGSize) -> CGSize {
         if let size = cache[key] { return size }
+        if cache.count >= 48 { cache.removeAll(keepingCapacity: true) }
         let size = make()
         cache[key] = size
         return size
@@ -910,8 +1039,8 @@ struct CantripSelectableText: UIViewRepresentable {
     func updateUIView(_ view: UITextView, context: Context) {
         context.coordinator.onOpenURL = onOpenURL
         context.coordinator.copyTable = copyTable
-        // Same text (often a new copy of it): leave the view alone, so layout doesn't restart.
-        if context.coordinator.text?.isEqual(to: text) != true {
+        // Same text (often the exact cached instance): leave the view alone, so layout doesn't restart.
+        if context.coordinator.text !== text && context.coordinator.text?.isEqual(to: text) != true {
             context.coordinator.text = text
             context.coordinator.sizes = [:]
             view.attributedText = text
@@ -999,8 +1128,8 @@ struct CantripSelectableText: NSViewRepresentable {
     func updateNSView(_ view: NSTextView, context: Context) {
         context.coordinator.onOpenURL = onOpenURL
         context.coordinator.copyTable = copyTable
-        // Same text (often a new copy of it): leave the view alone, so layout doesn't restart.
-        if context.coordinator.text?.isEqual(to: text) != true {
+        // Same text (often the exact cached instance): leave the view alone, so layout doesn't restart.
+        if context.coordinator.text !== text && context.coordinator.text?.isEqual(to: text) != true {
             context.coordinator.text = text
             context.coordinator.sizes = [:]
             view.textStorage?.setAttributedString(text)

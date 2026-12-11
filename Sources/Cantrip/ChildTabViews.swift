@@ -113,10 +113,14 @@ struct ChildTabCard: View {
         }
     }
 
-    /// Inline Markdown (code, bold, links) as the transcript shows it; plain text if it doesn't parse.
+    /// Inline Markdown (code, bold, links) as the transcript shows it; keeps valid spans formatted on partial tokens.
     static func inline(_ text: String) -> AttributedString {
-        (try? AttributedString(markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
-            ?? AttributedString(text)
+        let options = AttributedString.MarkdownParsingOptions(
+            allowsExtendedAttributes: false,
+            interpretedSyntax: .inlineOnlyPreservingWhitespace,
+            failurePolicy: .returnPartiallyParsedIfPossible
+        )
+        return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
     }
 
     private var thread: some View {

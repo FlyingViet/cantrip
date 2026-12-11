@@ -748,6 +748,11 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     var isHandoffResult: Bool { role == "handoff" }
     /// The divider Cantrip adds when a tab starts fresh; never a model reply.
     var isFreshStart: Bool { role == "freshStart" }
+    /// A real model reply (not a prompt, error, handoff card, child-tab card, or fresh-start divider).
+    /// Child-tab cards travel with wire `role == "assistant"` for older clients, so `childResult` must be excluded.
+    var isAssistantReply: Bool {
+        role != "user" && role != "error" && !isHandoffResult && !isFreshStart && childResult == nil
+    }
 
     func settlingBackgroundAgents(running: Set<String>) -> CantripRemoteMessage {
         guard let subagents, subagents.contains(where: { $0.isStale(running: running) }) else { return self }

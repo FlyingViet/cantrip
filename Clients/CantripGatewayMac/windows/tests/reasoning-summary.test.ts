@@ -28,6 +28,8 @@ vi.mock("../src/gateway/bridge", () => ({
 
 import { clearRevalidatedReads } from "../src/gateway/api/client";
 import { mergedReasoning, reasoningSteps } from "../src/gateway/state/remote";
+import { isReply } from "../src/gateway/ui/voice/conversation";
+import { workFold } from "../src/gateway/ui/transcript/workNotes";
 
 const fetchMock = vi.fn();
 vi.stubGlobal("fetch", fetchMock);
@@ -69,5 +71,41 @@ describe("reasoning loaded when it's opened (reasoning=summary)", () => {
     expect(mergedReasoning(titles, null)).toEqual(titles);
     expect(mergedReasoning(titles, full)).toEqual([...full, titles[2]]);
     expect(mergedReasoning(titles.slice(0, 1), full)).toEqual(full);
+    const newerInline = [
+      { title: "Checking the build", text: "Fresh inline detail.", number: 1 },
+      { title: "Reading the tests", text: "", number: 2 },
+    ];
+    expect(mergedReasoning(newerInline, full)).toEqual([newerInline[0], full[1]]);
+  });
+
+  it("ignores trailing child-tab cards when picking the live reply and folding work notes", () => {
+    const liveReply = {
+      id: "r-live",
+      role: "assistant" as const,
+      text: "Checking logs.\n\nFound the issue.",
+      thinking: "",
+      activities: [],
+      work: { noteBlocks: 2, notes: 2, steps: 9, hasAnswer: false },
+    };
+    const childCard = {
+      id: "child-1",
+      role: "assistant" as const,
+      text: "Child tab merged.",
+      thinking: "",
+      activities: [],
+      childResult: {
+        id: "c1", parentID: "t1", title: "Fix", prompt: "Fix it", parentTitle: "Parent",
+        state: "merged", statusLine: "Merged", summary: "Done", replies: [], files: [],
+        added: 1, removed: 0, conflictFiles: [], cleanFileCount: 1, actions: [],
+        createdAt: 1, updatedAt: 2,
+      },
+    };
+    expect(isReply(liveReply)).toBe(true);
+    expect(isReply(childCard)).toBe(false);
+    const messages = [liveReply, childCard];
+    const lastAssistantID = [...messages].reverse().find(isReply)?.id ?? null;
+    expect(lastAssistantID).toBe("r-live");
+    const fold = workFold(liveReply.text, liveReply.work, lastAssistantID === liveReply.id);
+    expect(fold?.working).toBe(true);
   });
 });

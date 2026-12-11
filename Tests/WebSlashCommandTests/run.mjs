@@ -452,5 +452,54 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(merged.messages.at(-1).childResult.state, "merged", "moved child card keeps the newest merged state");
 }
 
+// Live streaming reply identification: trailing child-tab cards (wire role "assistant") must not steal live status.
+{
+    const expanded = new Set();
+    const makeNode = tag => ({
+        tagName: tag, children: [], className: "", textContent: "", open: false,
+        append(...items) { this.children.push(...items); },
+        addEventListener() {},
+    });
+    const context = vm.createContext({
+        expanded,
+        document: { createElement: makeNode },
+        statusIcon: state => ({ state }),
+        appendProse(parent, text) { parent.children.push({ prose: text }); },
+        appendSubagents() {},
+        replyBlockStarts(text) {
+            const starts = [];
+            let offset = 0, afterBlank = true;
+            for (const line of text.split("\n")) {
+                if (!line.trim()) afterBlank = true;
+                else { if (afterBlank) starts.push(offset); afterBlank = false; }
+                offset += line.length + 1;
+            }
+            return starts;
+        },
+        remember(el, key) { el.key = key; return el; },
+    });
+    vm.runInContext(templateSlice("    function isAssistantReply(", "    function browserSlot("), context);
+    vm.runInContext(templateSlice("    function appendReplyText(", "    function renderPinnedSubagents("), context);
+    const liveReply = {
+        id: "r-live", role: "assistant", text: "Note one.\n\nNote two.",
+        activities: [{ id: "b1", browser: true, state: "running" }],
+        work: { noteBlocks: 2, notes: 2, steps: 5, hasAnswer: false },
+    };
+    const childCard = {
+        id: "c-card", role: "assistant", text: "Child merged.", activities: [],
+        childResult: { id: "child-1", state: "merged" },
+    };
+    const session = { id: "s1", isStreaming: true, isLocalPrivate: false, messages: [liveReply, childCard] };
+    same(context.isAssistantReply(liveReply), true, "real assistant reply matches isAssistantReply");
+    same(context.isAssistantReply(childCard), false, "child-tab card does not match isAssistantReply");
+    same(context.isLiveBrowserMessage(session, liveReply), true, "live browser preview stays on real reply when child card follows");
+    same(context.isLiveBrowserMessage(session, childCard), false, "child-tab card is never a live browser message");
+    const row = makeNode("article");
+    context.appendReplyText(row, liveReply, liveReply.text, [], session);
+    const disclosure = row.children.find(child => child.tagName === "details");
+    expect(Boolean(disclosure) && disclosure.className.includes("work-notes"),
+        "long-running reply stays folded in work-notes when trailing child-tab cards are rendered");
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);

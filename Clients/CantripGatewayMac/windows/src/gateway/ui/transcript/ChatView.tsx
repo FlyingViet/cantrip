@@ -164,7 +164,7 @@ function Transcript(props: {
   const lastAssistantID = useMemo(() => {
     for (let index = messages.length - 1; index >= 0; index--) {
       const message = messages[index];
-      if (message.role !== "user" && message.role !== "error" && message.role !== "handoff" && message.role !== "freshStart") return message.id;
+      if (message.role !== "user" && message.role !== "error" && message.role !== "handoff" && message.role !== "freshStart" && !message.childResult) return message.id;
     }
     return null;
   }, [messages]);

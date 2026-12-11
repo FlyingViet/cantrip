@@ -24,9 +24,9 @@ export const runStatusText = computed(() => {
   return session?.isStreaming ? session.status?.trim() || "Cantrip is working…" : null;
 });
 
-/** A model reply: not the user, an error, a handoff result card or a fresh-start divider. */
+/** A model reply: not the user, an error, a handoff/child-tab result card or a fresh-start divider. */
 export function isReply(message: RemoteMessage): boolean {
-  return message.role !== "user" && message.role !== "error" && message.role !== "handoff" && message.role !== "freshStart";
+  return message.role !== "user" && message.role !== "error" && message.role !== "handoff" && message.role !== "freshStart" && !message.childResult;
 }
 
 /** `presentedText`: the display text when the Mac sent one; tab mentions read (and are spoken) as "@Label". */

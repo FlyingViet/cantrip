@@ -12,7 +12,7 @@ struct FamiliarVoiceView: View {
     @State private var lastSpokenMessageID: String?
 
     private var latestAssistantMessage: CantripRemoteMessage? {
-        remote.selectedSession?.messages?.last(where: { $0.role == "assistant" })
+        remote.selectedSession?.messages?.last(where: \.isAssistantReply)
     }
 
     private var latestUserText: String {

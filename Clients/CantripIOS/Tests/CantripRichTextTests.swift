@@ -68,6 +68,59 @@ final class CantripRichTextTests: XCTestCase {
                        "Paragraphs and lists share one text view, so a selection can cross them")
     }
 
+    func testDisplaySegmentsKeepNormalRepliesWholeAndChunkLargeStreamingLogsStably() {
+        let short = "Paragraph one.\n\nParagraph two.\n\n- item 1\n- item 2"
+        XCTAssertEqual(CantripRichText.displaySegments(short), [.prose(short)],
+                       "Replies within the threshold stay one selectable prose segment")
+
+        let paragraphs = (0..<60).map { index in
+            "**Step \(index):** Verified shader pass `pass_\(index)` with steady frame timing and zero stalls."
+        }
+        let initial = paragraphs.joined(separator: "\n\n")
+        let appended = initial + "\n\n**Step 60:** Streaming a new progress note at the tail."
+
+        let initialSegments = CantripRichText.displaySegments(initial, maxProseBytes: 1_024)
+        let appendedSegments = CantripRichText.displaySegments(appended, maxProseBytes: 1_024)
+        XCTAssertGreaterThan(initialSegments.count, 3, "Large logs split into bounded prose chunks")
+        XCTAssertEqual(Array(initialSegments.dropLast()), Array(appendedSegments.prefix(initialSegments.count - 1)),
+                       "Prefix chunks must stay byte-identical as new lines stream onto the tail")
+
+        let style = CantripRichText.Style(size: 15, secondary: true)
+        if case .prose(let prefixA) = initialSegments[0], case .prose(let prefixB) = appendedSegments[0] {
+            let renderedA = CantripRichText.attributed(prefixA, style: style)
+            let renderedB = CantripRichText.attributed(prefixB, style: style)
+            XCTAssertTrue(renderedA === renderedB, "Unchanged prefix chunks reuse the exact cached NSAttributedString instance")
+        } else {
+            XCTFail("Expected prose segments")
+        }
+
+        let orderedList = (1...30).map { "\($0). List item number \($0) with extra detail to exceed the chunk limit." }.joined(separator: "\n\n")
+        let listSegments = CantripRichText.displaySegments("Intro.\n\n" + orderedList + "\n\nOutro.", maxProseBytes: 512)
+        let listChunk = listSegments.first { segment in
+            if case .prose(let text) = segment { return text.contains("1. List item") }
+            return false
+        }
+        if case .prose(let text) = listChunk {
+            XCTAssertTrue(text.contains("30. List item"), "An ordered list stays intact inside one chunk so numbering never resets")
+        } else {
+            XCTFail("Expected ordered list chunk")
+        }
+
+        // Top-level bulleted logs still chunk cleanly, and ATX headings stay glued to their paragraph.
+        let bulleted = (0..<40).map { "- Bullet entry \($0) with detail about pass `\($0)` and metrics." }.joined(separator: "\n\n")
+        let bulletSegments = CantripRichText.displaySegments(bulleted, maxProseBytes: 512)
+        XCTAssertGreaterThan(bulletSegments.count, 3, "Bulleted progress logs must still chunk cleanly")
+
+        let headed = String(repeating: "Filler paragraph text with enough bytes to approach the chunk limit.\n\n", count: 8)
+            + "## Section Title\n\nBody directly under the heading that must stay glued to it."
+        let headedSegments = CantripRichText.displaySegments(headed, maxProseBytes: 512)
+        for segment in headedSegments {
+            if case .prose(let text) = segment {
+                XCTAssertFalse(text.hasSuffix("## Section Title"), "Chunk boundaries must never orphan an ATX heading: \(text)")
+            }
+        }
+    }
+
     func testAttributedTextKeepsStructureAsPlainText() throws {
         let style = CantripRichText.Style(size: 17)
         let text = CantripRichText.attributed("# Title\n\nLine one\nline two<br>after\n\n- a\n- b\n  - c\n\n1. first\n2. second", style: style)

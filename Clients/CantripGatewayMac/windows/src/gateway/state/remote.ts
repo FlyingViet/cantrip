@@ -418,7 +418,7 @@ export async function reasoningSteps(sessionID: string, messageID: string, live:
 export function mergedReasoning(titles: RemoteReasoningStep[], loaded: RemoteReasoningStep[] | null): RemoteReasoningStep[] {
   if (!loaded?.length) return titles;
   const byNumber = new Map(loaded.map((step, index) => [step.number ?? index + 1, step] as const));
-  const merged = titles.map((step, index) => byNumber.get(step.number ?? index + 1) ?? step);
+  const merged = titles.map((step, index) => (step.text ? step : byNumber.get(step.number ?? index + 1) ?? step));
   return merged.length >= loaded.length ? merged : loaded;
 }
 
