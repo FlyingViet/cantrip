@@ -624,9 +624,10 @@ enum GoalPredicateEvaluator {
     /// host secret tokens or private credentials from the Cantrip process environment.
     static func scrubbedCommandEnvironment() -> [String: String] {
         let parentEnv = ProcessInfo.processInfo.environment
+        let home = parentEnv["HOME"] ?? NSHomeDirectory()
         var safeEnv: [String: String] = [
-            "PATH": parentEnv["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin",
-            "HOME": parentEnv["HOME"] ?? NSHomeDirectory(),
+            "PATH": ToolPath.value(inherited: parentEnv["PATH"], home: home),
+            "HOME": home,
             "LANG": parentEnv["LANG"] ?? "en_US.UTF-8",
             "TMPDIR": parentEnv["TMPDIR"] ?? NSTemporaryDirectory(),
         ]

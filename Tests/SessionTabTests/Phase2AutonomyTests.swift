@@ -743,6 +743,12 @@ extension SessionTabTests {
                 symlinkRejected = true
             }
             precondition(symlinkRejected, "Symlink from worktree into Cantrip internal home state must be rejected")
+
+            // Scrubbed command environment (used by pre-merge `make check` under launchd) must include
+            // Homebrew/local tool folders so `npm` / `node` are found even when launchd PATH is bare.
+            let envPath = GoalPredicateEvaluator.scrubbedCommandEnvironment()["PATH"] ?? ""
+            precondition(envPath.split(separator: ":").contains("/opt/homebrew/bin"),
+                         "scrubbedCommandEnvironment PATH must include /opt/homebrew/bin: \(envPath)")
         }
     }
 }

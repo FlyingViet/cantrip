@@ -31,6 +31,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -576,9 +577,32 @@ def check_windows_typecheck(
             else:
                 notes.append(f"skipped `{rel}` typecheck (no node_modules; run `npm ci` in `{rel}` to enable)")
             continue
+        npm_env = os.environ.copy()
+        extra_paths = [
+            str(Path.home() / ".local" / "bin"),
+            "/opt/homebrew/bin",
+            "/usr/local/bin",
+        ]
+        cur_path = [p for p in npm_env.get("PATH", "").split(os.pathsep) if p]
+        for extra in reversed(extra_paths):
+            if extra not in cur_path and Path(extra).is_dir():
+                cur_path.insert(0, extra)
+        npm_env["PATH"] = os.pathsep.join(cur_path)
+        npm_bin = shutil.which("npm", path=npm_env["PATH"])
+        if not npm_bin:
+            if require_deps:
+                findings.append(Finding(
+                    "windows-typecheck", rel, None,
+                    "`npm` was not found on PATH; cannot run `npm run typecheck`.",
+                    "Install Node.js/npm (e.g. via Homebrew) or add it to PATH before running `make check`."
+                ))
+            else:
+                notes.append(f"skipped `{rel}` typecheck (`npm` not found on PATH)")
+            continue
         proc = subprocess.run(
-            ["npm", "run", "typecheck"],
+            [npm_bin, "run", "typecheck"],
             cwd=str(pkg_dir),
+            env=npm_env,
             capture_output=True,
             text=True,
         )
