@@ -349,13 +349,19 @@ describe("Phase 3 Windows Host Parity: Autonomy, Home, Memory, MCP, Skills, Idem
     const { childID } = await forkRes.json() as { childID: string };
 
     // 1. Untrusted repo .cantrip/gate.json MUST fail closed until locally approved.
-    await waitFor(async () => {
-      const det = await (await fetch(`${base}/api/v1/sessions/${tab.id}`, { headers: auth })).json() as {
-        session: { messages: Array<{ childResult?: { id: string; state: string; lastGateLabel?: string; lastGateDiagnostic?: string } }> };
-      };
-      const card = det.session.messages.find((m) => m.childResult?.id === childID)?.childResult;
-      return card?.state === "held" && card.lastGateLabel === "Pre-merge gate trust";
-    });
+    let lastCard: unknown = null;
+    try {
+      await waitFor(async () => {
+        const det = await (await fetch(`${base}/api/v1/sessions/${tab.id}`, { headers: auth })).json() as {
+          session: { messages: Array<{ childResult?: { id: string; state: string; lastGateLabel?: string; lastGateDiagnostic?: string } }> };
+        };
+        const card = det.session.messages.find((m) => m.childResult?.id === childID)?.childResult;
+        lastCard = card;
+        return card?.state === "held" && card.lastGateLabel === "Pre-merge gate trust";
+      });
+    } catch (err) {
+      throw new Error(`Child card did not reach gate trust hold: ${JSON.stringify(lastCard)} (${String(err)})`);
+    }
 
     // Remote client cannot approve repo gate trust (403); local client approves it, then Status Gate runs and holds on "BAD".
     const remoteTrust = await fetch(`${base}/api/v1/sessions/${tab.id}/children/${childID}/trust-gate`, {

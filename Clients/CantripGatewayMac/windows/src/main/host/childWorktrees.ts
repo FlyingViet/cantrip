@@ -30,8 +30,13 @@ function scrubbedGateEnv(): NodeJS.ProcessEnv {
   return env;
 }
 
+function normalizeEOL(buf: Buffer): Buffer {
+  return Buffer.from(buf.toString("utf8").replace(/\r\n/g, "\n"), "utf8");
+}
+
 function runGit(cwd: string, args: string[], timeoutMs = 30_000): Promise<GitExecResult> {
-  const safeArgs = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args];
+  const nullHooks = process.platform === "win32" ? "NUL" : "/dev/null";
+  const safeArgs = ["-c", `core.hooksPath=${nullHooks}`, "-c", "core.fsmonitor=false", ...args];
   return new Promise((resolvePromise) => {
     execFile("git", safeArgs, { cwd, env: scrubbedGateEnv(), timeout: timeoutMs, windowsHide: true, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (!err) {
@@ -45,7 +50,8 @@ function runGit(cwd: string, args: string[], timeoutMs = 30_000): Promise<GitExe
 }
 
 function runGitBuffer(cwd: string, args: string[], timeoutMs = 30_000): Promise<{ code: number; stdout: Buffer }> {
-  const safeArgs = ["-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", ...args];
+  const nullHooks = process.platform === "win32" ? "NUL" : "/dev/null";
+  const safeArgs = ["-c", `core.hooksPath=${nullHooks}`, "-c", "core.fsmonitor=false", ...args];
   return new Promise((resolvePromise) => {
     execFile("git", safeArgs, { cwd, env: scrubbedGateEnv(), timeout: timeoutMs, windowsHide: true, encoding: "buffer", maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => {
       const buf = Buffer.isBuffer(stdout) ? stdout : Buffer.from(stdout ?? "");
@@ -230,14 +236,15 @@ export class ChildWorktreeCoordinator {
     if (!wtHasGate || lstatSync(wtGatePath).isSymbolicLink()) {
       return { label: "gate.json", error: "Child worktree deleted or symlinked .cantrip/gate.json." };
     }
-    const wtGateBuf = readFileSync(wtGatePath);
-    if (!wtGateBuf.equals(baseGate.stdout)) {
+    const baseGateNorm = normalizeEOL(baseGate.stdout);
+    const wtGateNorm = normalizeEOL(readFileSync(wtGatePath));
+    if (!wtGateNorm.equals(baseGateNorm)) {
       return { label: "gate.json", error: "Child worktree modified .cantrip/gate.json; gate changes cannot be auto-merged." };
     }
 
     let parsed: { enabled?: boolean; steps?: PreMergeGateStep[] };
     try {
-      parsed = JSON.parse(baseGate.stdout.toString("utf8")) as { enabled?: boolean; steps?: PreMergeGateStep[] };
+      parsed = JSON.parse(baseGateNorm.toString("utf8")) as { enabled?: boolean; steps?: PreMergeGateStep[] };
     } catch (error) {
       return { label: "gate.json", error: `Invalid .cantrip/gate.json: ${error instanceof Error ? error.message : String(error)}` };
     }
@@ -250,7 +257,7 @@ export class ChildWorktreeCoordinator {
 
     const digest = createHash("sha256");
     digest.update("gate.json\0");
-    digest.update(baseGate.stdout);
+    digest.update(baseGateNorm);
     const seenScripts = new Set<string>();
 
     for (const step of parsed.steps) {
@@ -274,14 +281,15 @@ export class ChildWorktreeCoordinator {
         if (baseScript.code !== 0) {
           return { label, error: `Gate script '${relPosix}' does not exist in base commit ${info.baseCommit.slice(0, 8)}.` };
         }
-        const wtScript = readFileSync(resolved);
-        if (!wtScript.equals(baseScript.stdout)) {
+        const baseScriptNorm = normalizeEOL(baseScript.stdout);
+        const wtScriptNorm = normalizeEOL(readFileSync(resolved));
+        if (!wtScriptNorm.equals(baseScriptNorm)) {
           return { label, error: `Child branch modified pre-merge gate script '${relPosix}'; refusing to execute tampered gate.` };
         }
         if (!seenScripts.has(relPosix)) {
           seenScripts.add(relPosix);
           digest.update(`\0script:${relPosix}\0`);
-          digest.update(baseScript.stdout);
+          digest.update(baseScriptNorm);
         }
       } else if (!ALLOWED_SYSTEM_CMDS.has(rawCmd.toLowerCase())) {
         return { label, error: `Gate command '${rawCmd}' is not in the trusted pre-merge allowlist.` };
