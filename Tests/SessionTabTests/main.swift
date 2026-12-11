@@ -130,6 +130,16 @@ struct SessionTabTests {
             try await testUpcomingWaits()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "wait-queue-suite" {
+            try await testUpcomingWaits()
+            try await testWaitNoticesDuringTurn()
+            try await testHeldQueueDoesNotHoldUpdate()
+            try await testQueueManagementAndGracefulRestart()
+            try await testStopPausesTheQueue()
+            try await testQueueSendNow()
+            try await testQueueGrouping()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "remote-http" {
             try await testRemoteHistory()
             try await testRemoteCompression()

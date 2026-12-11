@@ -109,4 +109,23 @@ final class CantripQueueTests: XCTestCase {
         XCTAssertEqual(decoded.supportsQueueRemoval, true)
         XCTAssertTrue(decoded.transcript.isEmpty)
     }
+
+    func testActiveWaitQueueHoldMetadataDecodesCleanly() throws {
+        let legacy = try session(queue: "[]", count: 0)
+        XCTAssertNil(legacy.queueHoldReason)
+        XCTAssertNil(legacy.activeWaitCount)
+
+        let data = Data(#"""
+        {"id":"session-w","title":"Build","workdir":"/tmp","isStreaming":false,
+         "canResume":false,"councilMode":false,"queuedCount":1,"messages":[],
+         "queued":[{"id":"q1","text":"Analyze results"}],
+         "deliveryStatus":"Waiting for “Wait for benchmark” to finish before starting queued work.",
+         "queueHoldReason":"waiting on “Wait for benchmark”",
+         "activeWaitCount":1}
+        """#.utf8)
+        let decoded = try JSONDecoder().decode(CantripRemoteSession.self, from: data)
+        XCTAssertEqual(decoded.queueHoldReason, "waiting on “Wait for benchmark”")
+        XCTAssertEqual(decoded.activeWaitCount, 1)
+        XCTAssertEqual(decoded.deliveryStatus, "Waiting for “Wait for benchmark” to finish before starting queued work.")
+    }
 }

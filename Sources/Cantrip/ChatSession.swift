@@ -58,6 +58,14 @@ final class ChatSession: ObservableObject {
     var plannedKey = ""
     /// Set while a child tab's branch merges into this tab's checkout; the queue waits for it.
     var childMergeHold = false
+    /// Prevents recursive `drainQueue()` calls when checking or reaping ended tab-owned waits.
+    var isDrainingQueue = false
+    /// Owning `HomeUpcoming` scheduler (wired by `HomeUpcoming.start(manager:)`; defaults to `.shared`).
+    weak var upcoming: HomeUpcoming?
+    var upcomingSource: HomeUpcoming { upcoming ?? .shared }
+    /// Active running `cantrip schedule wait` waits currently owned by this tab.
+    var activeWaits: [RegisteredWait] { upcomingSource.activeWaits(forTab: id) }
+    var hasActiveWaits: Bool { !activeWaits.isEmpty }
     /// What this tab's model hears about other tabs with each message: its child tabs' status,
     /// replies to its `cantrip tab ask` questions and the tabs the message @mentions
     /// (SessionManager.tabContextNotes; the String is the message).
@@ -896,7 +904,37 @@ final class ChatSession: ObservableObject {
             // child tab's merge into this checkout (a few seconds).
             // A paused queue stays put: a new message runs now instead of waiting behind it.
             let holdsForInterruptedRun = (autoResumePending || awaitsLaunchResume || hasRestoredInterruptedRun) && !interrupt
-            if (!queued.isEmpty && !queuePaused) || holdsForInterruptedRun || childMergeHold {
+            if incomingWaitNotice != nil {
+                let offlineHold = !isLocalPrivate && effectiveBackendKind != .localModel && !NetworkMonitor.shared.isOnline
+                if holdsForInterruptedRun || childMergeHold || journalError != nil || offlineHold
+                    || queued.contains(where: { $0.waitNotice != nil }) {
+                    enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
+                    if autoResumePending || awaitsLaunchResume {
+                        deliveryStatus = "Queued: Cantrip finishes the interrupted task first."
+                    } else if hasRestoredInterruptedRun {
+                        deliveryStatus = Self.pausedQueueStatus
+                    } else if childMergeHold {
+                        deliveryStatus = "Queued: a child tab's work is merging into this tab's checkout."
+                    }
+                    drainQueue()
+                    return
+                }
+                incomingWaitNotice = nil
+                councilMode
+                    ? sendCouncil(prompt, includesAmbientContext: includesAmbientContext,
+                                  consumesStagedContext: consumesStagedContext, replyTo: effectiveReply)
+                    : send(prompt, includesAmbientContext: includesAmbientContext,
+                           consumesStagedContext: consumesStagedContext, replyTo: effectiveReply)
+                return
+            }
+            let activeWaits = interrupt ? [] : upcomingSource.activeWaits(forTab: id, reapIfEnded: true)
+            if isStreaming {
+                // Reaping an ended wait just started its wake-up turn; queue this behind it.
+                enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
+                return
+            }
+            let holdsForActiveWait = !interrupt && !activeWaits.isEmpty
+            if (!queued.isEmpty && !queuePaused) || holdsForInterruptedRun || childMergeHold || holdsForActiveWait {
                 enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)
                 if autoResumePending || awaitsLaunchResume {
                     deliveryStatus = "Queued: Cantrip finishes the interrupted task first."
@@ -904,6 +942,8 @@ final class ChatSession: ObservableObject {
                     deliveryStatus = Self.pausedQueueStatus
                 } else if childMergeHold {
                     deliveryStatus = "Queued: a child tab's work is merging into this tab's checkout."
+                } else if holdsForActiveWait {
+                    deliveryStatus = Self.activeWaitQueueStatus(for: activeWaits)
                 }
                 drainQueue()
                 return

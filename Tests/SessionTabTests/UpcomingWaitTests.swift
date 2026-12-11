@@ -14,6 +14,27 @@ private final class WaitFakeBackend: Backend {
     func reset() {}
 }
 
+/// Controllable backend for testing turn boundaries against active tab-owned waits and queues.
+private final class ControlledWaitQueueBackend: Backend {
+    var requests: [BackendRequest] = []
+    var sink: ((BackendEvent) -> Void)?
+
+    func send(_ request: BackendRequest, workdir: String, onEvent: @escaping (BackendEvent) -> Void) {
+        requests.append(request)
+        sink = onEvent
+    }
+
+    func finishTurn(reply: String) {
+        guard let current = sink else { preconditionFailure("No active turn to finish") }
+        sink = nil
+        current(.textDelta(reply))
+        current(.done)
+    }
+
+    func cancel() { sink = nil }
+    func reset() { sink = nil }
+}
+
 extension SessionTabTests {
     /// `cantrip schedule wait` end to end (docs/cantrip-home.md "Upcoming"): real waiters started the way the CLI starts
     /// them, registered through the CLI's request. A cancelled wait wakes nobody and one registered right after it is
@@ -184,6 +205,266 @@ extension SessionTabTests {
         if ProcessInfo.processInfo.environment["CANTRIP_TEST_PRINT_UPCOMING_LOG"] == "1" {
             print(log().split(separator: "\n").filter { $0.contains("upcoming:") }.joined(separator: "\n"))
         }
-        print("Upcoming waits: cancel + re-register, outliving the runtime, own follow-up, deadline, relaunch, logged and woken passed")
+        try await testActiveWaitQueueHoldAndWakePriority()
+        print("Upcoming waits: cancel + re-register, outliving the runtime, own follow-up, deadline, relaunch, active-wait queue hold, logged and woken passed")
+    }
+
+    /// Active tab-owned waits hold dependent queued work, keep the arming Home handoff open until
+    /// the wait wakes and completes, run wait wake-up notices ahead of held queued items, resume
+    /// draining cleanly on cancel or silent waiter-scheduled steps, and keep explicit Send now working.
+    @MainActor
+    static func testActiveWaitQueueHoldAndWakePriority() async throws {
+        let homeChat = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: WaitFakeBackend(),
+                                   makeJournal: { _ in try RunJournal(sessionID: UUID()) })
+        let manager = SessionManager(homeSession: homeChat, homeBackgroundSession: ChatSession(
+            id: ChatSession.cantripHomeBackgroundID, copilotBackend: WaitFakeBackend(),
+            makeJournal: { _ in try RunJournal(sessionID: UUID()) }))
+        CantripHomeDelegations.shared.attach(manager: manager)
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork)
+        (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork) = (.copilot, false, false, false)
+        NetworkMonitor.shared.setOnlineForTesting(true)
+        BackendLimitTracker.shared.clear()
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork) = saved
+        }
+
+        let backend = ControlledWaitQueueBackend()
+        let tab = try manager.addTab(ChatSession(copilotBackend: backend), inSection: nil)
+        try tab.updateTab(name: "Renderer")
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wait-queue-hold-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = UpcomingStore(url: folder.appendingPathComponent("upcoming.json"))
+        let upcoming = HomeUpcoming()
+        upcoming.store = store
+        upcoming.start(manager: manager)
+        var started: [Int32] = []
+        defer {
+            upcoming.stop()
+            for pid in started { kill(-pid, SIGKILL) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        func flag(_ name: String) -> String { folder.appendingPathComponent(name).path }
+        func startWait(_ name: String, title: String) throws -> (id: String, pid: Int32) {
+            let script = "while [ ! -e '\(flag(name))' ]; do sleep 0.05; done; echo 'done \(name)'"
+            let waiter = try CantripCLI.startWaiter(["/bin/sh", "-c", script])
+            started.append(waiter.pid)
+            let reply = upcoming.handle([
+                "action": "wait", "title": title, "pid": Int(waiter.pid),
+                "output": waiter.output, "status": waiter.status, "ownGroup": true,
+                "tab": tab.id.uuidString,
+            ])
+            guard let id = reply["id"] as? String else { preconditionFailure("wait register failed: \(reply)") }
+            return (id, waiter.pid)
+        }
+        func running(_ pid: Int32) -> Bool {
+            var status: Int32 = 0
+            _ = waitpid(pid, &status, WNOHANG)
+            return HomeUpcoming.processStart(pid) != nil
+        }
+        func finishWait(_ name: String, _ pid: Int32) async throws {
+            FileManager.default.createFile(atPath: flag(name), contents: nil)
+            try await waitForJournalTest { !running(pid) }
+        }
+
+        // 1) Tab runs Home handoff H1, arms a tab-owned wait, and ends its turn while dependent H2 is queued.
+        let h1Prompt = try CantripHomeHandoffBrief(
+            goal: "Run full benchmark pass",
+            context: ["External runner takes a few minutes"],
+            constraints: ["Wait for completion"],
+            doneWhen: "Benchmark result recorded"
+        ).composed(origin: .home(request: "run benchmark"))
+        let h2Prompt = try CantripHomeHandoffBrief(
+            goal: "Analyze benchmark output",
+            context: ["Needs benchmark result"],
+            constraints: ["Run in main tab"],
+            doneWhen: "Analysis summary posted",
+            dependsOn: "Benchmark pass finishes"
+        ).composed(origin: .home(request: "analyze benchmark"))
+        let h3Prompt = try CantripHomeHandoffBrief(
+            goal: "Publish benchmark chart",
+            context: ["Runs after analysis"],
+            constraints: ["Run in order"],
+            doneWhen: "Chart saved",
+            dependsOn: "Analysis finishes"
+        ).composed(origin: .home(request: "publish chart"))
+
+        let d1 = try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: tab.id, summary: "Run benchmark", prompt: h1Prompt)
+        )
+        try await waitForJournalTest { backend.requests.count == 1 && tab.isStreaming }
+
+        let wait1 = try startWait("bench", title: "Wait for benchmark run")
+        let d2 = try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: tab.id, summary: "Analyze benchmark", prompt: h2Prompt)
+        )
+        precondition(tab.queued.count == 1)
+
+        // End H1's initial turn while wait1 is still running.
+        backend.finishTurn(reply: "Launched external benchmark and armed wait.")
+        try await waitForJournalTest { !tab.isStreaming }
+        try await Task.sleep(for: .milliseconds(150))
+
+        // Dependent H2 MUST remain queued, status must explain the wait hold, and H1 must stay `.running`.
+        precondition(backend.requests.count == 1, "Dependent queued item must not drain while tab owns active wait")
+        precondition(tab.queued.count == 1 && tab.queued[0].text == h2Prompt)
+        precondition(tab.deliveryStatus == "Waiting for “Wait for benchmark run” to finish before starting queued work.",
+                     "Unexpected deliveryStatus: \(tab.deliveryStatus ?? "nil")")
+        precondition(tab.queueHoldReason == "waiting on “Wait for benchmark run”")
+        precondition(!tab.holdsRestart, "Active-wait held queue must not deadlock staged host restarts")
+        precondition(TabInsight.state(of: tab).contains("waiting on “Wait for benchmark run”"),
+                     "TabInsight state: \(TabInsight.state(of: tab))")
+
+        let evalD1WhileWaiting = CantripHomeDelegations.evaluate(d1, target: tab)
+        precondition(evalD1WhileWaiting.status == .running
+                     && evalD1WhileWaiting.latestStatus == "Waiting for “Wait for benchmark run” to finish…",
+                     "Handoff arming a tab-owned wait must stay running: \(evalD1WhileWaiting.status) / \(evalD1WhileWaiting.latestStatus ?? "nil")")
+        let evalD2WhileWaiting = CantripHomeDelegations.evaluate(d2, target: tab)
+        precondition(evalD2WhileWaiting.status == .queued, "Dependent H2 must stay queued: \(evalD2WhileWaiting.status)")
+
+        // Queueing another dependent item H3 while the tab is idle with an active wait must also hold.
+        _ = try CantripHomeDelegations.shared.dispatch(
+            CantripHomeDelegationProposal(tabID: tab.id, summary: "Publish chart", prompt: h3Prompt)
+        )
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(backend.requests.count == 1 && tab.queued.count == 2,
+                     "New queued work while idle with active wait must stay held behind wait")
+
+        // 2) Wait finishes: wake-up message runs BEFORE held H2/H3, H1 stays open through wake-up,
+        // then H1 completes with post-wait reply and H2/H3 drain in order.
+        try await finishWait("bench", wait1.pid)
+        upcoming.tick()
+        try await waitForJournalTest { backend.requests.count == 2 && tab.isStreaming }
+        precondition(backend.requests[1].userMessage.hasPrefix(HomeUpcoming.waitWakePrefix),
+                     "Wait wake-up must run ahead of held queued items: \(backend.requests[1].userMessage.prefix(80))")
+        precondition(tab.queued.count == 2, "Held items H2/H3 must stay queued while wait wake-up runs")
+        let evalD1DuringWake = CantripHomeDelegations.evaluate(evalD1WhileWaiting, target: tab)
+        precondition(evalD1DuringWake.status == .running, "H1 must stay running through its wait wake-up turn")
+
+        backend.finishTurn(reply: "Benchmark finished cleanly at 60 FPS.")
+        try await waitForJournalTest { backend.requests.count == 3 && tab.isStreaming }
+        precondition(backend.requests[2].userMessage.contains("Analyze benchmark output"),
+                     "H2 must drain right after wait wake-up turn completes")
+        precondition(tab.queued.count == 1)
+
+        // H1 now completes with the post-wait reply in its span.
+        let evalD1Done = CantripHomeDelegations.evaluate(evalD1DuringWake, target: tab)
+        precondition(evalD1Done.status == .completed
+                     && (evalD1Done.result?.contains("60 FPS") == true),
+                     "H1 must complete with post-wait reply: \(evalD1Done.status) / \(evalD1Done.result ?? "nil")")
+
+        backend.finishTurn(reply: "Analysis complete.")
+        try await waitForJournalTest { backend.requests.count == 4 && tab.isStreaming }
+        precondition(backend.requests[3].userMessage.contains("Publish benchmark chart"))
+        backend.finishTurn(reply: "Chart published.")
+        try await waitForJournalTest { !tab.isStreaming && tab.queued.isEmpty }
+
+        // 3) Wait cancelled -> held queued item drains cleanly without deadlocking.
+        tab.submitRemote("Start upload job", mode: .queue)
+        try await waitForJournalTest { backend.requests.count == 5 && tab.isStreaming }
+        let wait2 = try startWait("upload", title: "Wait for slow upload")
+        tab.submitRemote("Publish release notes", mode: .queue)
+        backend.finishTurn(reply: "Upload running; armed wait.")
+        try await waitForJournalTest { !tab.isStreaming }
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(backend.requests.count == 5 && tab.queued.count == 1)
+
+        let cancelReply = upcoming.handle(["action": "cancel", "id": wait2.id])
+        precondition((cancelReply["text"] as? String ?? "").hasPrefix("Stopped"))
+        try await waitForJournalTest { backend.requests.count == 6 && tab.isStreaming }
+        precondition(backend.requests[5].userMessage == "Publish release notes",
+                     "Cancelling the wait must drain held queued items immediately")
+        precondition(tab.queued.isEmpty)
+        backend.finishTurn(reply: "Published release notes.")
+        try await waitForJournalTest { !tab.isStreaming }
+
+        // 4) Wait finishes WITHOUT waking (waiter scheduled its own future step) -> held item drains cleanly.
+        tab.submitRemote("Start build with deferred follow-up", mode: .queue)
+        try await waitForJournalTest { backend.requests.count == 7 && tab.isStreaming }
+        let wait3 = try startWait("deferred", title: "Wait that schedules a later step")
+        let ownStep = upcoming.handle([
+            "action": "add",
+            "at": Date().addingTimeInterval(3_600).timeIntervalSince1970,
+            "title": "Later follow-up",
+            "message": "Check tomorrow",
+            "tab": tab.id.uuidString,
+            "ancestors": [Int(getpid()), Int(wait3.pid)],
+        ])
+        let ownStepID = try requireHome(ownStep["id"] as? String)
+        tab.submitRemote("Run post-build cleanup", mode: .queue)
+        backend.finishTurn(reply: "Armed wait with deferred step.")
+        try await waitForJournalTest { !tab.isStreaming }
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(backend.requests.count == 7 && tab.queued.count == 1)
+
+        try await finishWait("deferred", wait3.pid)
+        upcoming.tick()
+        try await waitForJournalTest { backend.requests.count == 8 && tab.isStreaming }
+        precondition(backend.requests[7].userMessage == "Run post-build cleanup",
+                     "Wait ending silently after scheduling a later step must still unblock held queue items")
+        _ = upcoming.handle(["action": "cancel", "id": ownStepID])
+        backend.finishTurn(reply: "Cleanup done.")
+        try await waitForJournalTest { !tab.isStreaming }
+
+        // 5) Explicit user 'Send now' overrides active wait hold, and if the wait ends during that turn
+        // its wake-up notice queues AHEAD of remaining held items (and survives RunJournal order).
+        tab.submitRemote("Launch CI suite", mode: .queue)
+        try await waitForJournalTest { backend.requests.count == 9 && tab.isStreaming }
+        let wait4 = try startWait("ci-sendnow", title: "Wait for CI suite")
+        tab.submitRemote("Urgent status check", mode: .queue)
+        tab.submitRemote("Dependent post-CI deploy", mode: .queue)
+        backend.finishTurn(reply: "CI running; waiting.")
+        try await waitForJournalTest { !tab.isStreaming }
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(backend.requests.count == 9 && tab.queued.count == 2)
+
+        let urgentID = tab.queued[0].id
+        let dependentID = tab.queued[1].id
+        let sendNowError = tab.sendQueuedNow(id: urgentID)
+        precondition(sendNowError == nil, "Explicit Send now must still work while a wait is active: \(sendNowError ?? "")")
+        try await waitForJournalTest { backend.requests.count == 10 && tab.isStreaming }
+        precondition(backend.requests[9].userMessage == "Urgent status check")
+        precondition(tab.queued.map(\.id) == [dependentID])
+
+        // Wait ends while the Send now turn is streaming on a backend without mid-turn injection:
+        // wake-up notice queues with its waitNotice tag and drains ahead of dependentID (even after replay).
+        try await finishWait("ci-sendnow", wait4.pid)
+        upcoming.tick()
+        precondition(tab.queued.count == 2 && tab.queued.contains(where: { $0.waitNotice != nil })
+                     && tab.queued.contains(where: { $0.id == dependentID }),
+                     "Wait notice and dependent item must both remain queued while Send now turn streams")
+        try await tab.flushJournal()
+        let reloaded = ChatSession(id: tab.id, copilotBackend: ControlledWaitQueueBackend())
+        precondition(reloaded.queued.count == 2 && reloaded.nextQueuedWaitNotice() != nil,
+                     "Wait notice must remain prioritized after RunJournal replay")
+
+        backend.finishTurn(reply: "Status checked.")
+        try await waitForJournalTest { backend.requests.count == 11 && tab.isStreaming }
+        precondition(backend.requests[10].userMessage.hasPrefix(HomeUpcoming.waitWakePrefix),
+                     "Wait notice must drain before dependent item")
+        backend.finishTurn(reply: "CI verified.")
+        try await waitForJournalTest { backend.requests.count == 12 && tab.isStreaming }
+        precondition(backend.requests[11].userMessage == "Dependent post-CI deploy")
+        backend.finishTurn(reply: "Deployed.")
+        try await waitForJournalTest { !tab.isStreaming && tab.queued.isEmpty }
+
+        // 6) Race test: waiter exits BEFORE tick() runs, right as a turn ends -> drainQueue() reaps it
+        // first so the wake-up runs ahead of the held queued item.
+        tab.submitRemote("Start quick check", mode: .queue)
+        try await waitForJournalTest { backend.requests.count == 13 && tab.isStreaming }
+        let wait5 = try startWait("race-reap", title: "Wait finishing before tick")
+        tab.submitRemote("Follow-up after race wait", mode: .queue)
+        try await finishWait("race-reap", wait5.pid)
+        // Deliberately do NOT call upcoming.tick() before ending the turn!
+        backend.finishTurn(reply: "Ending turn right after waiter exited.")
+        try await waitForJournalTest { backend.requests.count == 14 && tab.isStreaming }
+        precondition(backend.requests[13].userMessage.hasPrefix(HomeUpcoming.waitWakePrefix),
+                     "drainQueue must reap ended waits so wake-up runs ahead of queued work even before next tick")
+        backend.finishTurn(reply: "Handled race wait.")
+        try await waitForJournalTest { backend.requests.count == 15 && tab.isStreaming }
+        precondition(backend.requests[14].userMessage == "Follow-up after race wait")
+        backend.finishTurn(reply: "Follow-up done.")
+        try await waitForJournalTest { !tab.isStreaming && tab.queued.isEmpty }
     }
 }

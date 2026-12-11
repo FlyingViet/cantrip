@@ -540,6 +540,14 @@ struct CantripQueueView: View {
                     } footer: {
                         Text("Stop paused the queue. It runs again from the first message when you resume, or send one now.")
                     }
+                } else if let holdReason = session.queueHoldReason, !holdReason.isEmpty {
+                    Section {
+                        Label(session.deliveryStatus ?? "Queue held: \(holdReason).",
+                              systemImage: (session.activeWaitCount ?? 0) > 0 ? "hourglass" : "clock")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .accessibilityIdentifier("queue.holdReason")
+                    }
                 }
                 if session.supportsQueueMerge == true, selectedForMerge.count >= 2 {
                     Section {

@@ -805,7 +805,8 @@ final class ChildTabCoordinator {
     /// queue. Each one that waits says why on its row. Called when plans or routing change, when a
     /// child frees a slot, and every minute while one waits on the Mac's resources.
     func considerAutoFork(_ parent: ChatSession) {
-        guard AppSettings.shared.childTabsAutoFork, parent.isStreaming, parent.supportsChildTabs,
+        guard AppSettings.shared.childTabsAutoFork, parent.isStreaming || parent.hasActiveWaits,
+              parent.supportsChildTabs,
               forkNeverAllowedReason(parent) == nil,
               let manager, manager.sessions.contains(where: { $0 === parent }) else { return }
         guard !autoForkChecks.contains(parent.id) else {
@@ -876,7 +877,7 @@ final class ChildTabCoordinator {
         var waits = false
         for candidate in autoForkCandidates(parent) {
             // Each fork awaits git, so the queue and settings are read again for every message.
-            guard AppSettings.shared.childTabsAutoFork, parent.isStreaming,
+            guard AppSettings.shared.childTabsAutoFork, parent.isStreaming || parent.hasActiveWaits,
                   manager?.sessions.contains(where: { $0 === parent }) == true else { break }
             guard let item = parent.queued.first(where: { $0.id == candidate.id }), let plan = parent.queuePlans[item.id],
                   autoForkCandidates(parent).contains(where: { $0.id == item.id }) else { continue }

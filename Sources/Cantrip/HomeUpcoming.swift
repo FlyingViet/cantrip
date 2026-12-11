@@ -71,14 +71,20 @@ final class HomeUpcoming {
     private var finishedWaits: [UUID: FinishedWait] = [:]
     private weak var manager: SessionManager?
     private var timer: Timer?
+    private var isReapingWaits = false
     /// When Home last had no background runs, for steps that wait for a quiet Home.
     private var homeQuietSince: Date?
     private var processCache: (at: Date, rows: [Int32: MachineJobs.ProcessRow])?
     private var macCache: (at: Date, jobs: [MacLaunchJobs.Job], state: MacLaunchJobs.State)?
     var now: () -> Date = Date.init
 
+    /// Prefix of automated wake-up messages sent when a registered wait ends.
+    static let waitWakePrefix = "(Automated: your wait "
+
     func start(manager: SessionManager) {
         self.manager = manager
+        manager.upcoming = self
+        for session in manager.managedSessions { session.upcoming = self }
         records = store.load()
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
@@ -128,6 +134,46 @@ final class HomeUpcoming {
         records.waits.contains { $0.id == id }
     }
 
+    /// Running registered waits owned by `tabID`. When `reapIfEnded` is true and a wait owned by
+    /// this tab has already exited (or passed its deadline+grace), reaps waits first so its
+    /// wake-up notice is delivered ahead of any held queue items and dead waits never block.
+    func activeWaits(forTab tabID: UUID, reapIfEnded: Bool = false) -> [RegisteredWait] {
+        if reapIfEnded, !isReapingWaits {
+            let date = now()
+            let needsReap = records.waits.contains { wait in
+                guard wait.tabID == tabID else { return false }
+                if !Self.isRunning(wait) { return true }
+                if let until = wait.until, date > until.addingTimeInterval(Self.deadlineGrace) { return true }
+                return false
+            }
+            if needsReap { reapWaits() }
+        }
+        return records.waits.filter { $0.tabID == tabID && Self.isRunning($0) }
+    }
+
+    /// Returns the first active tab-owned wait armed by a handoff's span (matched by `runID`, or
+    /// `createdAt` for legacy waits without a `runID`) along with its user-facing status line.
+    static func handoffActiveWaitStatus(
+        for target: ChatSession,
+        spanRunIDs: Set<UUID>,
+        handoffCreatedAt: Date
+    ) -> String? {
+        guard let wait = target.activeWaits.first(where: { wait in
+            if let waitRunID = wait.runID, !spanRunIDs.isEmpty { return spanRunIDs.contains(waitRunID) }
+            return wait.createdAt >= handoffCreatedAt.addingTimeInterval(-5)
+        }) else { return nil }
+        let title = wait.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title.isEmpty ? "Waiting for the tab's active wait to finish…" : "Waiting for “\(title)” to finish…"
+    }
+
+    private func notifyTabWaitsChanged(for tabIDs: [UUID]) {
+        guard let manager else { return }
+        var seen = Set<UUID>()
+        for tabID in tabIDs where seen.insert(tabID).inserted {
+            manager.managedSession(id: tabID)?.handleActiveWaitsChanged()
+        }
+    }
+
     func finishedWaitSnapshot(id: UUID) -> FinishedWait? {
         finishedWaits[id]
     }
@@ -162,6 +208,8 @@ final class HomeUpcoming {
     /// drops it and wakes the tab that started it with how it ended. A waiter that scheduled its own
     /// follow-up step (`cantrip schedule add` from inside it) has already said what comes next.
     func reapWaits() {
+        guard !isReapingWaits else { return }
+        isReapingWaits = true
         let date = now()
         var ended: [(RegisteredWait, String)] = []
         for wait in records.waits {
@@ -173,7 +221,10 @@ final class HomeUpcoming {
                 ended.append((wait, "it was still waiting at its deadline (\(Self.clock(until))), so Cantrip stopped it"))
             }
         }
-        guard !ended.isEmpty else { return }
+        guard !ended.isEmpty else {
+            isReapingWaits = false
+            return
+        }
         let gone = Set(ended.map(\.0.id))
         records.waits.removeAll { gone.contains($0.id) }
         persist()
@@ -194,6 +245,9 @@ final class HomeUpcoming {
             }
             wake(wait, how: how)
         }
+        isReapingWaits = false
+        notifyTabWaitsChanged(for: ended.compactMap(\.0.tabID))
+        CantripHomeDelegations.shared.refresh(now: date)
     }
 
     private static func isRunning(_ wait: RegisteredWait) -> Bool {
@@ -226,7 +280,7 @@ final class HomeUpcoming {
             Log.write("upcoming: wait \(id) has no tab to wake (registered outside a tab)")
             return
         }
-        var text = "(Automated: your wait “\(wait.title)” ended: \(how).)"
+        var text = "\(Self.waitWakePrefix)“\(wait.title)” ended: \(how).)"
         if let output = wait.outputPath.flatMap({ Self.waitFile($0) }), let tail = Self.tail(of: output) {
             text += "\n\nIts last output (\(output)):\n```\n\(tail)\n```"
         }
@@ -303,8 +357,13 @@ final class HomeUpcoming {
         var wait = wait
         wait.outputPath = wait.outputPath.flatMap { Self.waitFile($0) }
         wait.statusPath = wait.statusPath.flatMap { Self.waitFolderPath($0) }
+        if wait.runID == nil, let tabID = wait.tabID {
+            wait.runID = manager?.managedSession(id: tabID)?.currentRunID
+        }
+        var affectedTabIDs: [UUID] = []
         for replaced in records.waits where replaced.pid == wait.pid {
             Log.write("upcoming: wait \(Self.short(wait.id)) replaces wait \(Self.short(replaced.id)) (same process)")
+            if let oldTabID = replaced.tabID { affectedTabIDs.append(oldTabID) }
         }
         records.waits.removeAll { $0.pid == wait.pid }
         records.waits.append(wait)
@@ -312,6 +371,8 @@ final class HomeUpcoming {
         Log.write("upcoming: registered wait \(Self.short(wait.id)) (process \(wait.pid)"
                   + (wait.tabID.map { ", tab \(Self.short($0))" } ?? ", no tab")
                   + (wait.until.map { ", until \(Self.clock($0))" } ?? "") + ")")
+        if let tabID = wait.tabID { affectedTabIDs.append(tabID) }
+        notifyTabWaitsChanged(for: affectedTabIDs)
         return wait
     }
 
@@ -449,6 +510,8 @@ final class HomeUpcoming {
             records.waits.removeAll { $0.id == wait.id }
             persist()
             Log.write("upcoming: stopped registered wait \(Self.short(wait.id)) (process \(wait.pid)); cancelled, so no tab is woken")
+            if let tabID = wait.tabID { notifyTabWaitsChanged(for: [tabID]) }
+            CantripHomeDelegations.shared.refresh(now: now())
             return "Stopped “\(wait.title)”."
         case "job":
             let parts = value.split(separator: ":")

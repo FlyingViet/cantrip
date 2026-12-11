@@ -791,6 +791,10 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// Cantrip's own panel on the Mac may send its selection and screenshots (`CantripMacContext`).
     var supportsMacContext: Bool? = nil
     var deliveryStatus: String? = nil
+    /// Why this tab's queue is currently held (e.g. waiting on an active `cantrip schedule wait`).
+    var queueHoldReason: String? = nil
+    /// Number of running tab-owned `cantrip schedule wait` waiters.
+    var activeWaitCount: Int? = nil
     var supportsQueueRemoval: Bool? = nil
     /// The Mac can deliver a queued message now; absent from older hosts.
     var supportsQueueSendNow: Bool? = nil

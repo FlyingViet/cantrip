@@ -260,6 +260,10 @@ enum QueueManagementService {
         if let reason = session.queueHoldReason {
             snapshot["holdReason"] = reason
         }
+        let activeWaits = session.activeWaits
+        if !activeWaits.isEmpty {
+            snapshot["activeWaits"] = activeWaits.map { ["id": $0.id.uuidString, "title": $0.title] }
+        }
         return snapshot
     }
 
@@ -324,6 +328,7 @@ enum QueueManagementService {
     private static func formatTabQueue(_ session: ChatSession, full: Bool) -> String {
         var header = "Tab “\(TabInsight.oneLine(session.title, 80))” · \(session.id.uuidString) · \(TabInsight.state(of: session))"
         if session.queuePaused { header += " · queue paused" }
+        else if let reason = session.queueHoldReason { header += " · \(reason)" }
         if session.hasRestoredInterruptedRun || session.autoResumePending {
             header += " · interrupted turn pending resume first"
         }

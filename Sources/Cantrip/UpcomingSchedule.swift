@@ -47,6 +47,9 @@ struct RegisteredWait: Codable, Equatable, Identifiable {
     /// Whether Cantrip started it in its own process group (cancelling stops the whole group).
     var ownGroup = false
     var tabID: UUID?
+    /// The tab run that armed this wait (when registered during a running turn), so Home handoffs
+    /// can distinguish waits armed by their own turn from unrelated earlier waits.
+    var runID: UUID? = nil
     /// Its deadline: a waiter still running a few minutes past it is stopped, and its tab told.
     var until: Date?
     var createdAt = Date()

@@ -164,8 +164,9 @@ extension ChatSession {
 
     /// Whether auto-fork may start this queued message in a child tab: it came through Auto
     /// delivery or a paired client's queue, or it's a Cantrip Home handoff that doesn't say it
-    /// depends on other work. Commands never are.
+    /// depends on other work. Commands and wait-completion notices never are.
     func isAutoForkCandidate(_ item: QueuedPrompt) -> Bool {
+        guard item.waitNotice == nil else { return false }
         let text = item.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.hasPrefix("!"), !text.hasPrefix("/") else { return false }
         return autoDeliveredItemIDs.contains(item.id) || CantripHomeHandoffBrief.isIndependentHandoff(text)
@@ -219,13 +220,15 @@ extension ChatSession {
         if !isStreaming { drainQueue() }
     }
 
-    /// While a turn runs, suggest a plan for each queued message (one router call per change).
+    /// While a turn runs (or holds the queue on an active wait), suggest a plan for each queued
+    /// message (one router call per change).
     func scheduleQueuePlanning() {
         let live = Set(queued.map(\.id))
         if queuePlans.keys.contains(where: { !live.contains($0) }) {
             queuePlans = queuePlans.filter { live.contains($0.key) }
         }
-        guard isStreaming, supportsChildTabs, !queued.isEmpty, !councilMode else { return }
+        let waits = activeWaits
+        guard isStreaming || !waits.isEmpty, supportsChildTabs, !queued.isEmpty, !councilMode else { return }
         if case .unavailable = routerProvider { return }
         let items = Array(queued.prefix(QueuePlanningPolicy.maxCandidates))
         let key = items.map(\.id.uuidString).joined(separator: ",")
@@ -235,7 +238,10 @@ extension ChatSession {
         planningRound += 1
         let round = planningRound
         planningInFlight = true
-        let currentTask = currentRunPrompt ?? ""
+        let waitSummary = waits.map(\.title).filter { !$0.isEmpty }.joined(separator: "; ")
+        let baseTask = currentRunPrompt ?? ""
+        let currentTask = waitSummary.isEmpty ? baseTask
+            : (baseTask.isEmpty ? "Waiting on: \(waitSummary)" : "\(baseTask)\n(Active wait: \(waitSummary))")
         let recent = messages.filter { ($0.role == .user || $0.role == .assistant) && !$0.text.isEmpty }
             .suffix(4).map { MessageRoutingSnapshot.Turn(role: $0.role.rawValue, text: $0.text) }
         let workdir = self.workdir

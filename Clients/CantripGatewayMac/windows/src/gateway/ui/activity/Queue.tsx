@@ -351,6 +351,9 @@ export function QueueSheet(props: { sessionID: string; onClose: () => void }): J
     }
     return (
       <div class="act-content">
+        {session.queuePaused !== true && session.queueHoldReason ? (
+          <p class="act-queue-note" role="status">{session.deliveryStatus || `Queue held: ${session.queueHoldReason}.`}</p>
+        ) : null}
         {childTabsUnavailable ? <p class="act-queue-note" role="note">{childTabsUnavailable}</p> : null}
         {supportsMerge && selectedIDs.length >= 2 ? (
           <div class="sh-buttons" style="margin-bottom:8px">

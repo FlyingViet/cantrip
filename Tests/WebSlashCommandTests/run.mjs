@@ -501,5 +501,34 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "long-running reply stays folded in work-notes when trailing child-tab cards are rendered");
 }
 
+// Queue hold visibility in Web queueList: active-wait hold renders status header and note when not paused.
+{
+    const makeNode = tag => ({
+        tagName: tag, children: [], className: "", textContent: "", attributes: {}, disabled: false, title: "",
+        append(...items) { this.children.push(...items); },
+        setAttribute(k, v) { this.attributes[k] = String(v); },
+    });
+    const context = vm.createContext({
+        document: { createElement: makeNode },
+        action() {},
+        queueAction() {},
+    });
+    vm.runInContext(templateSlice("    function queueList(", "    function render("), context);
+    const held = context.queueList({
+        id: "tab-wait",
+        isCantripHome: false,
+        queuePaused: false,
+        queueHoldReason: "waiting on “Wait for benchmark”",
+        deliveryStatus: "Waiting for “Wait for benchmark” to finish before starting queued work.",
+        supportsChildTabs: false,
+        supportsQueueSendNow: true,
+        queued: [{ id: "q1", text: "Analyze benchmark output" }],
+    });
+    same(held.children[0].textContent, "Queue · 1 · waiting on “Wait for benchmark”",
+        "Web queue header surfaces the active-wait hold reason");
+    same(held.children[1].textContent, "Waiting for “Wait for benchmark” to finish before starting queued work.",
+        "Web queue note explains why queued work is held");
+}
+
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);
 process.exit(failures === 0 ? 0 : 1);

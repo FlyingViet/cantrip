@@ -1005,6 +1005,10 @@ export interface RemoteSessionSummary {
   status?: string;
   /** Delivery notice for the last sent/queued message; omitted when none. */
   deliveryStatus?: string;
+  /** Why this tab's queue is held (e.g. waiting on an active wait); omitted when not held. */
+  queueHoldReason?: string;
+  /** Number of running tab-owned `cantrip schedule wait` waiters; omitted when 0. */
+  activeWaitCount?: Int;
   /** The latest message when it's an error repeating the previous one with no reply between. */
   repeatedErrorMessageID?: UUIDString;
   pendingInputCount: Int;

@@ -36,6 +36,8 @@ final class SessionManager: ObservableObject {
     private(set) var childTabs: ChildTabCoordinator!
     /// `cantrip tab ask`: questions between tabs and their replies (TabInsight.swift).
     private(set) var tabAsks: TabAskCoordinator!
+    /// The `HomeUpcoming` instance tracking scheduled steps and tab-owned waits for this manager.
+    weak var upcoming: HomeUpcoming?
     /// Fires when any session's run completes (for notifications).
     var onAnyRunFinished: ((ChatSession) -> Void)?
     var onAnyInputNeeded: ((ChatSession, InputRequestSnapshot) -> Void)?
@@ -352,6 +354,7 @@ final class SessionManager: ObservableObject {
 
     @discardableResult
     private func configure(_ session: ChatSession) -> [AnyCancellable] {
+        session.upcoming = upcoming
         session.onRunFinished = { [weak self, weak session] in
             if let session { self?.onAnyRunFinished?(session) }
         }

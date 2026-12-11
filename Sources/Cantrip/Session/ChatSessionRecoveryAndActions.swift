@@ -157,14 +157,65 @@ extension ChatSession {
     }
 
     /// Why this tab's queue won't start by itself once the current work ends (nil when it will): the
-    /// user stopped it, a failed run holds it for Continue, or it waits for the network. Its items are
-    /// in the run journal and the hold is saved too, so a restart keeps both as they are.
+    /// user stopped it, a failed run holds it for Continue, it waits for an active `cantrip schedule wait`,
+    /// or it waits for the network. Its items are in the run journal and the hold is saved too, so a
+    /// restart keeps both as they are.
     var queueHoldReason: String? {
         guard !queued.isEmpty else { return nil }
         if queuePaused { return "queue stopped" }
         if queueHeldByFailedRun { return "queue waiting for Continue" }
         if drainWaitsForNetwork { return "queue waiting for the network" }
+        if !queued.contains(where: { $0.waitNotice != nil }) {
+            let waits = activeWaits
+            if let first = waits.first {
+                return waits.count == 1
+                    ? "waiting on “\(first.title)”"
+                    : "waiting on \(waits.count) active waits"
+            }
+        }
         return nil
+    }
+
+    static let activeWaitQueueStatusPrefix = "Waiting for "
+    static let activeWaitQueueStatusSuffix = " to finish before starting queued work."
+
+    static func activeWaitQueueStatus(for waits: [RegisteredWait]) -> String {
+        if waits.count == 1, let first = waits.first {
+            let title = first.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !title.isEmpty {
+                return "\(activeWaitQueueStatusPrefix)“\(title)”\(activeWaitQueueStatusSuffix)"
+            }
+            return "\(activeWaitQueueStatusPrefix)this tab's active wait\(activeWaitQueueStatusSuffix)"
+        }
+        return "\(activeWaitQueueStatusPrefix)\(waits.count) active waits\(activeWaitQueueStatusSuffix)"
+    }
+
+    static func isActiveWaitQueueStatus(_ status: String?) -> Bool {
+        guard let status else { return false }
+        return status.hasPrefix(activeWaitQueueStatusPrefix) && status.hasSuffix(activeWaitQueueStatusSuffix)
+    }
+
+    /// Called by `HomeUpcoming` whenever a wait owned by this tab is registered, finished, or
+    /// cancelled: keeps remote snapshots fresh, unblocks held queued work when no active waits
+    /// remain, and updates `deliveryStatus` / auto-fork planning while waits are running.
+    func handleActiveWaitsChanged() {
+        remoteQueueRevision = UUID()
+        objectWillChange.send()
+        let waits = activeWaits
+        if waits.isEmpty {
+            if Self.isActiveWaitQueueStatus(deliveryStatus) {
+                deliveryStatus = nil
+            }
+            if !isStreaming, !queued.isEmpty {
+                drainQueue()
+            }
+        } else if !isStreaming, !queued.isEmpty, !queued.contains(where: { $0.waitNotice != nil }),
+                  !queuePaused, !queueHeldByFailedRun, !hasRestoredInterruptedRun,
+                  !autoResumePending, !awaitsLaunchResume, !childMergeHold {
+            deliveryStatus = Self.activeWaitQueueStatus(for: waits)
+            scheduleQueuePlanning()
+            onQueuePlansChanged?(self)
+        }
     }
 
     /// Work a restart would interrupt or lose, so a staged update waits for it: a running turn or
@@ -969,6 +1020,7 @@ extension ChatSession {
             .filter { $0.isActive && $0.tabID == id }.map(\.prompt))
         let excluded = Set(queued.indices.filter {
             queued[$0].id == routingItemID || pendingInjections.contains(queued[$0].id)
+                || queued[$0].waitNotice != nil
                 || handoffs.contains(queued[$0].text)
         })
         return QueueGroupingPolicy.candidateIndices(queued.map(\.text), excluded: excluded)
@@ -1022,8 +1074,12 @@ extension ChatSession {
             self.groupingPlan = QueueGroupingPlan(candidates: candidates, group: group)
             guard self.drainAfterGrouping else { return }
             self.drainAfterGrouping = false
-            // A child tab's merge started meanwhile: the queue resumes once it's done.
+            // A child tab's merge, wait wake-up notice, or active wait started meanwhile: re-evaluate.
             guard !self.isStreaming, self.journalError == nil, !self.childMergeHold else { return }
+            if self.nextQueuedWaitNotice() != nil
+                || !self.upcomingSource.activeWaits(forTab: self.id, reapIfEnded: true).isEmpty {
+                return self.drainQueue()
+            }
             // Messages added meanwhile run later. A removed or edited message, or a change
             // that rules out grouping (such as council mode), means deciding again.
             let current = self.queueGroupingCandidates()
@@ -1032,6 +1088,10 @@ extension ChatSession {
             }
             self.startQueued(group)
         }
+    }
+
+    func nextQueuedWaitNotice() -> QueuedPrompt? {
+        queued.first { $0.waitNotice != nil && !pendingInjections.contains($0.id) && routingItemID != $0.id }
     }
 
     func invalidateGrouping() {
@@ -1050,6 +1110,7 @@ extension ChatSession {
     /// Starts the next queued message, together with any later ones the router judged
     /// related to it. Grouping is normally decided while the previous turn was running.
     func drainQueue() {
+        guard !isDrainingQueue else { return }
         guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold else { return }
         // An interrupted run continues before anything queued behind it, including before
         // `continueAfterLaunch` arms `autoResumePending`.
@@ -1063,6 +1124,8 @@ extension ChatSession {
             deliveryStatus = Self.stoppedQueueStatus
             return
         }
+        isDrainingQueue = true
+        defer { isDrainingQueue = false }
         // Sending while offline would fail each queued message in turn; wait for the network.
         if !isLocalPrivate, effectiveBackendKind != .localModel, !NetworkMonitor.shared.isOnline {
             deliveryStatus = "Offline. Queued messages are sent when the network is back."
@@ -1074,6 +1137,23 @@ extension ChatSession {
                 if self.deliveryStatus?.hasPrefix("Offline.") == true { self.deliveryStatus = nil }
                 self.drainQueue()
             }
+            return
+        }
+        // Wait wake-up notices always run ahead of held regular queued items (FIFO among notices).
+        if let noticeItem = nextQueuedWaitNotice() {
+            return startQueued([noticeItem])
+        }
+        // Hold regular queued work while this tab owns an active `cantrip schedule wait`. Ended
+        // waits are reaped first so their wake-up turn starts before anything queued behind them.
+        let waits = upcomingSource.activeWaits(forTab: id, reapIfEnded: true)
+        guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold else { return }
+        if let noticeItem = nextQueuedWaitNotice() {
+            return startQueued([noticeItem])
+        }
+        if !waits.isEmpty {
+            deliveryStatus = Self.activeWaitQueueStatus(for: waits)
+            scheduleQueuePlanning()
+            onQueuePlansChanged?(self)
             return
         }
         let candidates = queueGroupingCandidates()
