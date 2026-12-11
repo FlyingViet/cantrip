@@ -206,7 +206,8 @@ extension SessionTabTests {
             print(log().split(separator: "\n").filter { $0.contains("upcoming:") }.joined(separator: "\n"))
         }
         try await testActiveWaitQueueHoldAndWakePriority()
-        print("Upcoming waits: cancel + re-register, outliving the runtime, own follow-up, deadline, relaunch, active-wait queue hold, logged and woken passed")
+        try await testConversationalSessionsNeverHoldQueueForActiveWaits()
+        print("Upcoming waits: cancel + re-register, outliving the runtime, own follow-up, deadline, relaunch, active-wait queue hold, conversational exemptions, logged and woken passed")
     }
 
     /// Active tab-owned waits hold dependent queued work, keep the arming Home handoff open until
@@ -466,5 +467,184 @@ extension SessionTabTests {
         precondition(backend.requests[14].userMessage == "Follow-up after race wait")
         backend.finishTurn(reply: "Follow-up done.")
         try await waitForJournalTest { !tab.isStreaming && tab.queued.isEmpty }
+    }
+
+    /// Conversational sessions (Cantrip Home, Familiar, Watch Voice) routinely own passive
+    /// background `cantrip schedule wait` monitors while the user keeps chatting freely. They must
+    /// never hold incoming user messages or `drainQueue()` behind active waits, nor report an
+    /// active-wait queue hold in `deliveryStatus`, `queueHoldReason`, `QueueManagementService`, or
+    /// `TabInsight`, while still delivering wait wake-up notices normally when a wait finishes.
+    @MainActor
+    static func testConversationalSessionsNeverHoldQueueForActiveWaits() async throws {
+        let homeBackend = ControlledWaitQueueBackend()
+        let familiarBackend = ControlledWaitQueueBackend()
+        let watchBackend = ControlledWaitQueueBackend()
+        let projectBackend = ControlledWaitQueueBackend()
+        let homeChat = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: homeBackend,
+                                   makeJournal: { _ in try RunJournal(sessionID: UUID()) })
+        let familiarChat = ChatSession(id: ChatSession.familiarID, copilotBackend: familiarBackend,
+                                       makeJournal: { _ in try RunJournal(sessionID: UUID()) })
+        let manager = SessionManager(
+            homeSession: homeChat,
+            familiarSession: familiarChat,
+            homeBackgroundSession: ChatSession(
+                id: ChatSession.cantripHomeBackgroundID, copilotBackend: WaitFakeBackend(),
+                makeJournal: { _ in try RunJournal(sessionID: UUID()) }
+            )
+        )
+        let watchTab = try manager.addTab(
+            ChatSession(id: ChatSession.watchVoiceID, copilotBackend: watchBackend,
+                        makeJournal: { _ in try RunJournal(sessionID: UUID()) }),
+            inSection: nil
+        )
+        let projectTab = try manager.addTab(ChatSession(copilotBackend: projectBackend), inSection: nil)
+        try projectTab.updateTab(name: "Compiler")
+
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork)
+        (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork) = (.copilot, false, false, false)
+        NetworkMonitor.shared.setOnlineForTesting(true)
+        BackendLimitTracker.shared.clear()
+        defer {
+            (settings.backend, settings.memoryEnabled, settings.voiceMode, settings.childTabsAutoFork) = saved
+        }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wait-home-exempt-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let store = UpcomingStore(url: folder.appendingPathComponent("upcoming.json"))
+        let upcoming = HomeUpcoming()
+        upcoming.store = store
+        upcoming.start(manager: manager)
+        var started: [Int32] = []
+        defer {
+            upcoming.stop()
+            for pid in started { kill(-pid, SIGKILL) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        func flag(_ name: String) -> String { folder.appendingPathComponent(name).path }
+        func startWait(_ name: String, title: String, for session: ChatSession) throws -> (id: String, pid: Int32) {
+            let script = "while [ ! -e '\(flag(name))' ]; do sleep 0.05; done; echo 'done \(name)'"
+            let waiter = try CantripCLI.startWaiter(["/bin/sh", "-c", script])
+            started.append(waiter.pid)
+            let reply = upcoming.handle([
+                "action": "wait", "title": title, "pid": Int(waiter.pid),
+                "output": waiter.output, "status": waiter.status, "ownGroup": true,
+                "tab": session.id.uuidString,
+            ])
+            guard let id = reply["id"] as? String else { preconditionFailure("wait register failed: \(reply)") }
+            return (id, waiter.pid)
+        }
+        func running(_ pid: Int32) -> Bool {
+            var status: Int32 = 0
+            _ = waitpid(pid, &status, WNOHANG)
+            return HomeUpcoming.processStart(pid) != nil
+        }
+        func finishWait(_ name: String, _ pid: Int32) async throws {
+            FileManager.default.createFile(atPath: flag(name), contents: nil)
+            try await waitForJournalTest { !running(pid) }
+        }
+
+        precondition(!homeChat.holdsQueueForActiveWaits)
+        precondition(!familiarChat.holdsQueueForActiveWaits)
+        precondition(!watchTab.holdsQueueForActiveWaits)
+        precondition(!manager.homeBackgroundSession.holdsQueueForActiveWaits)
+        precondition(projectTab.holdsQueueForActiveWaits)
+
+        // Register two passive background monitors owned by Cantrip Home, one by Familiar, one by Watch Voice,
+        // and one by a regular project tab.
+        let homeWait1 = try startWait("home-1", title: "Monitor background download", for: homeChat)
+        let homeWait2 = try startWait("home-2", title: "Monitor nightly job", for: homeChat)
+        let familiarWait = try startWait("familiar-1", title: "Monitor travel alert", for: familiarChat)
+        let watchWait = try startWait("watch-1", title: "Monitor timer", for: watchTab)
+        let projectWait = try startWait("project-1", title: "Wait for release build", for: projectTab)
+
+        // 1) Home, Familiar, and Watch Voice never report active-wait queue holds in status/snapshots.
+        for session in [homeChat, familiarChat, watchTab] {
+            precondition(session.hasActiveWaits, "Raw activeWaits still tracks waits for \(session.id)")
+            precondition(session.queueHoldingActiveWaits.isEmpty, "Conversational session must not hold queue for waits")
+            precondition(!session.hasQueueHoldingActiveWaits)
+            precondition(session.queueHoldReason == nil)
+            precondition(session.deliveryStatus == nil)
+            precondition(TabInsight.state(of: session) == "idle", "Unexpected state: \(TabInsight.state(of: session))")
+            let snap = QueueManagementService.tabQueueSnapshot(session)
+            precondition(snap["holdReason"] == nil && snap["activeWaits"] == nil,
+                         "Queue snapshot must not claim active-wait hold for conversational session: \(snap)")
+        }
+
+        // 2) Incoming user messages in idle Home, Familiar, and Watch Voice run IMMEDIATELY (not queued).
+        homeChat.submitRemote("What is on my schedule today?", mode: .auto, fromUser: true)
+        try await waitForJournalTest { homeBackend.requests.count == 1 && homeChat.isStreaming }
+        precondition(homeChat.queued.isEmpty && homeChat.deliveryStatus == nil && homeChat.queueHoldReason == nil)
+
+        familiarChat.submitRemote("Check my reminders", mode: .auto, fromUser: true)
+        try await waitForJournalTest { familiarBackend.requests.count == 1 && familiarChat.isStreaming }
+        precondition(familiarChat.queued.isEmpty && familiarChat.deliveryStatus == nil && familiarChat.queueHoldReason == nil)
+
+        watchTab.submitRemote("Set a quick reminder", mode: .auto, fromUser: true)
+        try await waitForJournalTest { watchBackend.requests.count == 1 && watchTab.isStreaming }
+        precondition(watchTab.queued.isEmpty && watchTab.deliveryStatus == nil && watchTab.queueHoldReason == nil)
+        watchBackend.finishTurn(reply: "Reminder noted.")
+        try await waitForJournalTest { !watchTab.isStreaming }
+
+        // 3) Queued follow-up messages submitted while Home/Familiar is streaming drain immediately
+        // when the turn ends, even while both passive waits are still active.
+        homeChat.submitRemote("Also summarize unread items", mode: .queue, fromUser: true)
+        familiarChat.submitRemote("And show weather", mode: .queue, fromUser: true)
+        precondition(homeChat.queued.count == 1 && homeChat.queueHoldReason == nil)
+        precondition(familiarChat.queued.count == 1 && familiarChat.queueHoldReason == nil)
+
+        homeBackend.finishTurn(reply: "Here is your schedule.")
+        try await waitForJournalTest { homeBackend.requests.count == 2 && homeChat.isStreaming }
+        precondition(homeBackend.requests[1].userMessage == "Also summarize unread items")
+        precondition(homeChat.queued.isEmpty && !ChatSession.isActiveWaitQueueStatus(homeChat.deliveryStatus))
+
+        familiarBackend.finishTurn(reply: "Checked reminders.")
+        try await waitForJournalTest { familiarBackend.requests.count == 2 && familiarChat.isStreaming }
+        precondition(familiarBackend.requests[1].userMessage == "And show weather")
+        familiarBackend.finishTurn(reply: "Sunny today.")
+        try await waitForJournalTest { !familiarChat.isStreaming && familiarChat.queued.isEmpty }
+
+        // 4) When a Home wait finishes while Home is streaming, its wake-up notice queues behind
+        // the active turn and runs as soon as the turn finishes — even while homeWait2 is still active.
+        try await finishWait("home-1", homeWait1.pid)
+        upcoming.tick()
+        precondition(homeChat.queued.count == 1 && homeChat.queued[0].waitNotice != nil)
+        homeBackend.finishTurn(reply: "Unread items summarized.")
+        try await waitForJournalTest { homeBackend.requests.count == 3 && homeChat.isStreaming }
+        precondition(homeBackend.requests[2].userMessage.hasPrefix(HomeUpcoming.waitWakePrefix))
+        homeBackend.finishTurn(reply: "Processed background download.")
+        try await waitForJournalTest { !homeChat.isStreaming && homeChat.queued.isEmpty }
+
+        // 5) When a Home wait finishes while Home is idle, it still wakes Home normally.
+        try await finishWait("home-2", homeWait2.pid)
+        upcoming.tick()
+        try await waitForJournalTest { homeBackend.requests.count == 4 && homeChat.isStreaming }
+        precondition(homeBackend.requests[3].userMessage.hasPrefix(HomeUpcoming.waitWakePrefix))
+        homeBackend.finishTurn(reply: "Handled nightly job.")
+        try await waitForJournalTest { !homeChat.isStreaming && homeChat.queued.isEmpty }
+
+        // Clean up unused familiar/watch waits.
+        _ = upcoming.handle(["action": "cancel", "id": familiarWait.id])
+        _ = upcoming.handle(["action": "cancel", "id": watchWait.id])
+
+        // 6) Contrast: regular project tab with an active wait STILL holds incoming queued work
+        // and reports holdReason/activeWaits until the wait finishes or is cancelled.
+        projectTab.submitRemote("Run post-build verification", mode: .queue)
+        try await Task.sleep(for: .milliseconds(100))
+        precondition(projectBackend.requests.isEmpty && projectTab.queued.count == 1,
+                     "Project tab must hold queued work while owning an active wait")
+        precondition(projectTab.queueHoldReason == "waiting on “Wait for release build”")
+        precondition(projectTab.deliveryStatus == "Waiting for “Wait for release build” to finish before starting queued work.")
+        precondition(TabInsight.state(of: projectTab).contains("waiting on “Wait for release build”"))
+        let projectSnap = QueueManagementService.tabQueueSnapshot(projectTab)
+        precondition(projectSnap["holdReason"] as? String == "waiting on “Wait for release build”")
+        precondition((projectSnap["activeWaits"] as? [[String: Any]])?.count == 1)
+
+        _ = upcoming.handle(["action": "cancel", "id": projectWait.id])
+        try await waitForJournalTest { projectBackend.requests.count == 1 && projectTab.isStreaming }
+        precondition(projectBackend.requests[0].userMessage == "Run post-build verification")
+        projectBackend.finishTurn(reply: "Verification passed.")
+        try await waitForJournalTest { !projectTab.isStreaming && projectTab.queued.isEmpty }
     }
 }

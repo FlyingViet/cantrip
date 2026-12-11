@@ -63,9 +63,21 @@ final class ChatSession: ObservableObject {
     /// Owning `HomeUpcoming` scheduler (wired by `HomeUpcoming.start(manager:)`; defaults to `.shared`).
     weak var upcoming: HomeUpcoming?
     var upcomingSource: HomeUpcoming { upcoming ?? .shared }
+    /// Whether this tab holds incoming/queued work while it owns an active `cantrip schedule wait`.
+    /// Regular project tabs serialize workspace edits, builds, and benchmarks, so queued work waits
+    /// for their active waits to finish. Conversational sessions (Cantrip Home, Familiar, Watch
+    /// Voice, Private Local, Muse, Private, and Home background sessions) routinely register passive
+    /// background monitors while the user continues chatting freely.
+    var holdsQueueForActiveWaits: Bool {
+        !isAttendedHomeOrFamiliar && !isWatchVoice && !isCantripHomeBackground
+            && !isLocalPrivate && !isPrivate && !isMuseTab
+    }
     /// Active running `cantrip schedule wait` waits currently owned by this tab.
     var activeWaits: [RegisteredWait] { upcomingSource.activeWaits(forTab: id) }
+    /// Active waits that hold this tab's queue (always empty for conversational Home/Familiar sessions).
+    var queueHoldingActiveWaits: [RegisteredWait] { holdsQueueForActiveWaits ? activeWaits : [] }
     var hasActiveWaits: Bool { !activeWaits.isEmpty }
+    var hasQueueHoldingActiveWaits: Bool { holdsQueueForActiveWaits && hasActiveWaits }
     /// What this tab's model hears about other tabs with each message: its child tabs' status,
     /// replies to its `cantrip tab ask` questions and the tabs the message @mentions
     /// (SessionManager.tabContextNotes; the String is the message).
@@ -927,7 +939,9 @@ final class ChatSession: ObservableObject {
                            consumesStagedContext: consumesStagedContext, replyTo: effectiveReply)
                 return
             }
-            let activeWaits = interrupt ? [] : upcomingSource.activeWaits(forTab: id, reapIfEnded: true)
+            let activeWaits = (interrupt || !holdsQueueForActiveWaits)
+                ? []
+                : upcomingSource.activeWaits(forTab: id, reapIfEnded: true)
             if isStreaming {
                 // Reaping an ended wait just started its wake-up turn; queue this behind it.
                 enqueue(prompt, includesAmbientContext: includesAmbientContext, replyTo: effectiveReply)

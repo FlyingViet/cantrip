@@ -260,7 +260,7 @@ enum QueueManagementService {
         if let reason = session.queueHoldReason {
             snapshot["holdReason"] = reason
         }
-        let activeWaits = session.activeWaits
+        let activeWaits = session.queueHoldingActiveWaits
         if !activeWaits.isEmpty {
             snapshot["activeWaits"] = activeWaits.map { ["id": $0.id.uuidString, "title": $0.title] }
         }

@@ -158,7 +158,7 @@ final class HomeUpcoming {
         spanRunIDs: Set<UUID>,
         handoffCreatedAt: Date
     ) -> String? {
-        guard let wait = target.activeWaits.first(where: { wait in
+        guard let wait = target.queueHoldingActiveWaits.first(where: { wait in
             if let waitRunID = wait.runID, !spanRunIDs.isEmpty { return spanRunIDs.contains(waitRunID) }
             return wait.createdAt >= handoffCreatedAt.addingTimeInterval(-5)
         }) else { return nil }

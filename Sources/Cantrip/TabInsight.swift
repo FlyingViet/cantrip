@@ -133,7 +133,7 @@ enum TabInsight {
     static func state(of tab: ChatSession) -> String {
         if !tab.pendingInputs.isEmpty { return "waiting for the user's answer" }
         if tab.isStreaming { return "busy" + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued") }
-        let waits = tab.activeWaits
+        let waits = tab.queueHoldingActiveWaits
         if !waits.isEmpty {
             let waitPart = waits.count == 1
                 ? "waiting on “\(oneLine(waits[0].title, 60))”"

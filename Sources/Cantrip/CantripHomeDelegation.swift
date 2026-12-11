@@ -1278,7 +1278,7 @@ final class CantripHomeDelegations {
             case .sendBack(let missing):
                 // A child tab's branch may already be merging, so its gap is reported instead.
                 guard let target, !next.isInChildTab, !target.isStreaming, target.pendingInputs.isEmpty,
-                      !target.hasActiveWaits else {
+                      !target.hasQueueHoldingActiveWaits else {
                     complete(.notMet, missing)
                     break
                 }

@@ -227,7 +227,7 @@ extension ChatSession {
         if queuePlans.keys.contains(where: { !live.contains($0) }) {
             queuePlans = queuePlans.filter { live.contains($0.key) }
         }
-        let waits = activeWaits
+        let waits = queueHoldingActiveWaits
         guard isStreaming || !waits.isEmpty, supportsChildTabs, !queued.isEmpty, !councilMode else { return }
         if case .unavailable = routerProvider { return }
         let items = Array(queued.prefix(QueuePlanningPolicy.maxCandidates))

@@ -165,7 +165,7 @@ extension ChatSession {
         if queuePaused { return "queue stopped" }
         if queueHeldByFailedRun { return "queue waiting for Continue" }
         if drainWaitsForNetwork { return "queue waiting for the network" }
-        if !queued.contains(where: { $0.waitNotice != nil }) {
+        if holdsQueueForActiveWaits, !queued.contains(where: { $0.waitNotice != nil }) {
             let waits = activeWaits
             if let first = waits.first {
                 return waits.count == 1
@@ -199,6 +199,14 @@ extension ChatSession {
     /// cancelled: keeps remote snapshots fresh, unblocks held queued work when no active waits
     /// remain, and updates `deliveryStatus` / auto-fork planning while waits are running.
     func handleActiveWaitsChanged() {
+        guard holdsQueueForActiveWaits else {
+            if Self.isActiveWaitQueueStatus(deliveryStatus) {
+                deliveryStatus = nil
+                remoteQueueRevision = UUID()
+                objectWillChange.send()
+            }
+            return
+        }
         remoteQueueRevision = UUID()
         objectWillChange.send()
         let waits = activeWaits
@@ -1076,7 +1084,8 @@ extension ChatSession {
             self.drainAfterGrouping = false
             // A child tab's merge, wait wake-up notice, or active wait started meanwhile: re-evaluate.
             guard !self.isStreaming, self.journalError == nil, !self.childMergeHold else { return }
-            if self.nextQueuedWaitNotice() != nil
+            if self.holdsQueueForActiveWaits,
+               self.nextQueuedWaitNotice() != nil
                 || !self.upcomingSource.activeWaits(forTab: self.id, reapIfEnded: true).isEmpty {
                 return self.drainQueue()
             }
@@ -1139,22 +1148,24 @@ extension ChatSession {
             }
             return
         }
-        // Wait wake-up notices always run ahead of held regular queued items (FIFO among notices).
-        if let noticeItem = nextQueuedWaitNotice() {
-            return startQueued([noticeItem])
-        }
-        // Hold regular queued work while this tab owns an active `cantrip schedule wait`. Ended
-        // waits are reaped first so their wake-up turn starts before anything queued behind them.
-        let waits = upcomingSource.activeWaits(forTab: id, reapIfEnded: true)
-        guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold else { return }
-        if let noticeItem = nextQueuedWaitNotice() {
-            return startQueued([noticeItem])
-        }
-        if !waits.isEmpty {
-            deliveryStatus = Self.activeWaitQueueStatus(for: waits)
-            scheduleQueuePlanning()
-            onQueuePlansChanged?(self)
-            return
+        if holdsQueueForActiveWaits {
+            // Wait wake-up notices always run ahead of held regular queued items (FIFO among notices).
+            if let noticeItem = nextQueuedWaitNotice() {
+                return startQueued([noticeItem])
+            }
+            // Hold regular queued work while this tab owns an active `cantrip schedule wait`. Ended
+            // waits are reaped first so their wake-up turn starts before anything queued behind them.
+            let waits = upcomingSource.activeWaits(forTab: id, reapIfEnded: true)
+            guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold else { return }
+            if let noticeItem = nextQueuedWaitNotice() {
+                return startQueued([noticeItem])
+            }
+            if !waits.isEmpty {
+                deliveryStatus = Self.activeWaitQueueStatus(for: waits)
+                scheduleQueuePlanning()
+                onQueuePlansChanged?(self)
+                return
+            }
         }
         let candidates = queueGroupingCandidates()
         guard candidates.count >= 2 else { return startQueued([queued[0]]) }

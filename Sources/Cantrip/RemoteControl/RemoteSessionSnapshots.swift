@@ -289,7 +289,7 @@ extension RemoteControlServer {
         }
         if let status = session.deliveryStatus { result["deliveryStatus"] = status }
         if let holdReason = session.queueHoldReason { result["queueHoldReason"] = holdReason }
-        let activeWaitCount = session.activeWaits.count
+        let activeWaitCount = session.queueHoldingActiveWaits.count
         if activeWaitCount > 0 { result["activeWaitCount"] = activeWaitCount }
         if let repeated = session.repeatedErrorMessageID {
             result["repeatedErrorMessageID"] = repeated.uuidString
