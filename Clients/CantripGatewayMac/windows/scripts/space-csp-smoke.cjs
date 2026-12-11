@@ -46,6 +46,7 @@ const spaceFrames = new SpaceFrameRegistry();
 const registeredIDs = [];
 const disposedIDs = [];
 let blockedSubframeNavigations = 0;
+let blockedExternalByCSP = 0;
 
 // Mock host API state
 let sp1FailsLeft = 1; // fail once in Inspector to verify error + Retry
@@ -121,7 +122,9 @@ function makeSpace1Detail() {
             } else if (ev.data.cmd === "refreshData") {
               const data = await window.cantrip.data.refresh();
               window.cantrip.toast("DataRefreshed:" + data.metrics.rows[0].value);
-            } else if (ev.data.cmd === "tryNavigate") {
+            } else if (ev.data.cmd === "tryNavigateSameOrigin") {
+              window.location.href = "cantrip-host://mac/api/v1/sessions";
+            } else if (ev.data.cmd === "tryNavigateExternal") {
               window.location.href = "https://example.com/";
             }
           });
@@ -309,6 +312,11 @@ app.whenReady().then(async () => {
         details.preventDefault();
       }
     });
+    win.webContents.on("did-fail-load", (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+      if (!isMainFrame && validatedURL === "https://example.com/" && (errorDescription === "ERR_BLOCKED_BY_CSP" || errorCode === -30)) {
+        blockedExternalByCSP += 1;
+      }
+    });
 
     const exec = (code) => win.webContents.executeJavaScript(code, true);
     const waitFor = async (expr, timeoutMs = 8000, label = expr) => {
@@ -425,10 +433,26 @@ app.whenReady().then(async () => {
     await exec(`document.querySelector('[data-id="space.full"] iframe.space-iframe').contentWindow.postMessage({ __smokeCmd: true, cmd: "refreshData" }, "*")`);
     await waitFor(`window.__smokeToasts.includes("DataRefreshed:99")`, 8000, "window.cantrip.data.refresh roundtrip");
 
-    // Attempt untrusted subframe navigation -> verify main process blocks it.
-    await exec(`document.querySelector('[data-id="space.full"] iframe.space-iframe').contentWindow.postMessage({ __smokeCmd: true, cmd: "tryNavigate" }, "*")`);
-    await new Promise((r) => setTimeout(r, 250));
-    assert(blockedSubframeNavigations >= 1, "Main process will-frame-navigate failed to block external Space navigation");
+    // Attempt untrusted same-origin escape (bypasses parent frame-src 'self') -> main process will-frame-navigate MUST block it.
+    await exec(`document.querySelector('[data-id="space.full"] iframe.space-iframe').contentWindow.postMessage({ __smokeCmd: true, cmd: "tryNavigateSameOrigin" }, "*")`);
+    const sameOriginDeadline = Date.now() + 3000;
+    while (blockedSubframeNavigations < 1 && Date.now() < sameOriginDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert(blockedSubframeNavigations >= 1, "Main process will-frame-navigate failed to block same-origin Space escape");
+
+    // Attempt untrusted external navigation -> blocked by parent frame-src 'self' (ERR_BLOCKED_BY_CSP) or will-frame-navigate.
+    const beforeExtBlocked = blockedSubframeNavigations + blockedExternalByCSP;
+    await exec(`document.querySelector('[data-id="space.full"] iframe.space-iframe').contentWindow.postMessage({ __smokeCmd: true, cmd: "tryNavigateExternal" }, "*")`);
+    const extDeadline = Date.now() + 3000;
+    while ((blockedSubframeNavigations + blockedExternalByCSP) <= beforeExtBlocked && Date.now() < extDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
+    assert((blockedSubframeNavigations + blockedExternalByCSP) > beforeExtBlocked,
+      "External Space navigation was not blocked by CSP or will-frame-navigate");
+    const subframeURLs = win.webContents.mainFrame.frames.map((f) => f.url);
+    assert(!subframeURLs.some((u) => u.startsWith("https://example.com")),
+      `Space subframe escaped to external URL: ${JSON.stringify(subframeURLs)}`);
 
     // 4. Open Space 2 in SpaceFullView -> fails first -> verify error state + Retry -> succeeds!
     const sp1FullFrameID = fullFrame.src.slice("/space-frame/".length);

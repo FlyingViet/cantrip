@@ -499,17 +499,48 @@ class PrivacyAndTypecheckHookTests(unittest.TestCase):
             self.assertIn("leaked term", findings2[0].message)
 
     def test_windows_typecheck_triggered_only_when_windows_or_mascot_changes(self) -> None:
+        from unittest import mock
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            _write(root, "windows/package.json", "{}")
+            _write(root, "Clients/CantripGatewayMac/windows/package.json", "{}")
             # Unrelated change -> skipped silently
             findings, notes = chk.check_windows_typecheck(root, changed={"Sources/Cantrip/Log.swift"})
             self.assertEqual(findings, [])
             self.assertEqual(notes, [])
             # Windows change with missing node_modules & require_deps=True -> actionable error
-            findings2, _ = chk.check_windows_typecheck(root, changed={"windows/src/app.ts"}, require_deps=True)
+            findings2, _ = chk.check_windows_typecheck(
+                root,
+                changed={"Clients/CantripGatewayMac/windows/src/app.ts"},
+                require_deps=True,
+            )
             self.assertEqual(len(findings2), 1)
             self.assertEqual(findings2[0].rule, "windows-typecheck")
+            # Mascot Swift change also triggers Windows typecheck
+            findings3, _ = chk.check_windows_typecheck(
+                root,
+                changed={"Sources/Cantrip/MascotLibrary.swift"},
+                require_deps=True,
+            )
+            self.assertEqual(len(findings3), 1)
+            self.assertEqual(findings3[0].rule, "windows-typecheck")
+            # Missing npm when node_modules exists must fail cleanly instead of raising FileNotFoundError
+            (root / "Clients/CantripGatewayMac/windows/node_modules").mkdir(parents=True)
+            with mock.patch("shutil.which", return_value=None):
+                findings4, notes4 = chk.check_windows_typecheck(
+                    root,
+                    changed={"Clients/CantripGatewayMac/windows/src/app.ts"},
+                    require_deps=False,
+                )
+                self.assertEqual(findings4, [])
+                self.assertTrue(any("npm" in n for n in notes4))
+                findings5, _ = chk.check_windows_typecheck(
+                    root,
+                    changed={"Clients/CantripGatewayMac/windows/src/app.ts"},
+                    require_deps=True,
+                )
+                self.assertEqual(len(findings5), 1)
+                self.assertIn("npm", findings5[0].message)
 
 
 class ModuleBoundaryAndSizeRuleTests(unittest.TestCase):

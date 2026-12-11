@@ -1782,7 +1782,7 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         gateway.writeConfig = { memEnabled = $0; memWorkerURL = $1 }
         gateway.locationLabelProvider = { nil }
         gateway.readMemoryConfig = { (false, "") }
-        gateway.holdAckTiming = .init(specificToolDelay: 0.04, genericToolDelay: 0.08, thinkingDelay: 0.14)
+        gateway.holdAckTiming = .init(specificToolDelay: 0.04, genericToolDelay: 0.08, thinkingDelay: 0.12)
         defer {
             gateway.resetForTests()
             gateway.readConfig = savedRead
@@ -1802,13 +1802,13 @@ final class DuplexVoiceHostXCTests: XCTestCase {
                 if current.contains("SLOW_TOOL") {
                     DispatchQueue.global().async {
                         onEvent(.toolActivity("Checking your calendar…"))
-                        Thread.sleep(forTimeInterval: 0.18)
+                        Thread.sleep(forTimeInterval: 0.22)
                         onEvent(.delta("Your drive home is about twenty minutes."))
                         onEvent(.finished)
                     }
                 } else if current.contains("SLOW_THINK") {
                     DispatchQueue.global().async {
-                        Thread.sleep(forTimeInterval: 0.25)
+                        Thread.sleep(forTimeInterval: 0.30)
                         onEvent(.delta("Everything looks clear on your schedule."))
                         onEvent(.finished)
                     }
@@ -1861,12 +1861,28 @@ final class DuplexVoiceHostXCTests: XCTestCase {
             }
         }
 
+        func waitForTTSSpeaks(
+            dropFirst skip: Int = 0,
+            timeout: TimeInterval = 2.0,
+            matching predicate: ([(text: String, final: Bool)]) -> Bool
+        ) async -> [(text: String, final: Bool)] {
+            let deadline = Date().addingTimeInterval(timeout)
+            var slice = Array(ttsSpeaks().dropFirst(skip))
+            while !predicate(slice) && Date() < deadline {
+                try? await Task.sleep(for: .milliseconds(10))
+                slice = Array(ttsSpeaks().dropFirst(skip))
+            }
+            return slice
+        }
+
         // 1. Slow tool turn: speaks "Let me check your calendar." (final: false) before the final answer,
         //    and keeps the transient hold phrase out of the final assistant transcript.
         try await ws.send(.string(#"{"type":"test.emit_stt","text":"SLOW_TOOL how long to get home?","epoch":0}"#))
         let slowToolTranscript = try await receiveAssistantFinalText(ws, containing: "twenty minutes")
         XCTAssertFalse(slowToolTranscript.contains("Let me check your calendar"), "Hold ack must not pollute final transcript")
-        let afterTool = ttsSpeaks()
+        let afterTool = await waitForTTSSpeaks { list in
+            list.contains(where: { $0.text.contains("twenty minutes") && $0.final })
+        }
         let toolAckIdx = try XCTUnwrap(afterTool.firstIndex(where: { $0.text == "Let me check your calendar." && !$0.final }))
         let toolAnsIdx = try XCTUnwrap(afterTool.firstIndex(where: { $0.text.contains("twenty minutes") && $0.final }))
         XCTAssertLessThan(toolAckIdx, toolAnsIdx, "Spoken tool ack must precede the real answer")
@@ -1875,14 +1891,19 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         let countBeforeThink = afterTool.count
         try await ws.send(.string(#"{"type":"test.emit_stt","text":"SLOW_THINK check my afternoon","epoch":0}"#))
         _ = try await receiveAssistantFinalText(ws, containing: "clear on your schedule")
-        let thinkSpeaks = Array(ttsSpeaks().dropFirst(countBeforeThink))
+        let thinkSpeaks = await waitForTTSSpeaks(dropFirst: countBeforeThink) { list in
+            list.contains(where: { $0.text.contains("clear on your schedule") && $0.final })
+        }
         XCTAssertTrue(thinkSpeaks.contains(where: { $0.text == "One sec, let me take a look." && !$0.final }))
 
         // 3. Fast direct reply: cancels pending hold-ack timer and speaks ONLY the real answer.
         let countBeforeFast = ttsSpeaks().count
         try await ws.send(.string(#"{"type":"test.emit_stt","text":"Hello there","epoch":0}"#))
         _ = try await receiveAssistantFinalText(ws, containing: "ready when you are")
-        try await Task.sleep(for: .milliseconds(180))
+        _ = await waitForTTSSpeaks(dropFirst: countBeforeFast) { list in
+            list.contains(where: { $0.text.contains("ready when you are") && $0.final })
+        }
+        try await Task.sleep(for: .milliseconds(160))
         let fastSpeaks = Array(ttsSpeaks().dropFirst(countBeforeFast))
         XCTAssertEqual(fastSpeaks.map(\.text), ["Hi there, ready when you are."])
 

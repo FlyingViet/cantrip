@@ -42,7 +42,7 @@ class CantripVerifyCLITests(unittest.TestCase):
         self.assertEqual(errors, [])
         data = cv.load_feature_map(map_path)
         platforms = {f["platform"] for f in data["features"]}
-        self.assertEqual(platforms, {"macos", "ios", "duo", "familiar", "watch"})
+        self.assertEqual(platforms, {"macos", "ios", "duo", "familiar", "watch", "windows"})
 
     def test_validate_rejects_missing_owner_path_and_bad_sim_device(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
