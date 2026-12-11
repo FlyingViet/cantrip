@@ -443,7 +443,7 @@ extension ChatSession {
             let localModel = isLocalPrivate || currentRunBackend == .localModel
             resumeWhenOnline(generation: streamGeneration, after: delay,
                              reason: RunJournal.launchResumeReason, waitsForNetwork: !localModel)
-        } else if !canResume {
+        } else if !canResume, restoredRun == nil, !queued.isEmpty {
             let generation = streamGeneration
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.streamGeneration == generation, !self.isStreaming else { return }
@@ -914,6 +914,9 @@ extension ChatSession {
             messages.remove(at: idx)
         }
         persistTranscript()
+        if isCantripHome, GracefulRestartCoordinator.shared.hasPendingAfterHomeTurn {
+            GracefulRestartCoordinator.shared.homeTurnFinished()
+        }
         // Auto-run pending multi-agent consolidations, then the next queued message.
         if dequeue, !pendingAgentConsolidations.isEmpty, pendingInputs.isEmpty, !autoResumePending,
            journalError == nil {
@@ -1048,10 +1051,11 @@ extension ChatSession {
     /// related to it. Grouping is normally decided while the previous turn was running.
     func drainQueue() {
         guard !isStreaming, journalError == nil, !queued.isEmpty, !drainAfterGrouping, !childMergeHold else { return }
-        // An interrupted run continues before anything queued behind it.
-        guard !autoResumePending else { return }
-        // So does a failed one waiting for Continue; Send now on a message skips it.
-        guard !queueHeldByFailedRun else {
+        // An interrupted run continues before anything queued behind it, including before
+        // `continueAfterLaunch` arms `autoResumePending`.
+        guard !autoResumePending, !awaitsLaunchResume else { return }
+        // So does a failed or capped restored run waiting for Continue/Resume; Send now skips it.
+        guard !queueHeldByFailedRun, !hasRestoredInterruptedRun else {
             deliveryStatus = Self.pausedQueueStatus
             return
         }

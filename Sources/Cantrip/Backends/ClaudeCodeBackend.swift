@@ -348,6 +348,30 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         activities.removeAll()
     }
 
+    /// Cleanly terminates `claude` during host shutdown/graceful restart without emitting
+    /// `.done`/`.failure` and while preserving `sessionID` for post-restart `--resume`.
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) {
+        cancelInputs()
+        askpass?.stop()
+        askpass = nil
+        currentOnEvent = nil
+        turnInFlight = false
+        suppressUntilResult = false
+        idleRelease?.cancel()
+        resetBackgroundTracking()
+        guard let p = process else { return }
+        process = nil
+        stdinHandle = nil
+        if p.isRunning {
+            p.terminate()
+            let deadline = Date().addingTimeInterval(graceSeconds)
+            while p.isRunning && Date() < deadline {
+                usleep(25_000)
+            }
+            if p.isRunning { kill(p.processIdentifier, SIGKILL) }
+        }
+    }
+
     // MARK: - Background agents and shells
 
     private func resetBackgroundTracking() {

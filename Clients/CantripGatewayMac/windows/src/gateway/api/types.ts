@@ -935,6 +935,8 @@ export interface QueuedPrompt {
   images?: MessageImageRef[];
   /** The Mac's suggestion while the tab works (`supportsQueuePlans`). */
   plan?: QueuePlan;
+  handoffID?: UUIDString;
+  handoffSummary?: string;
 }
 
 /** Image in a question's `detail` rewritten to a preview (`InputRequestSnapshot.PreviewImage`). */
@@ -1042,6 +1044,9 @@ export interface RemoteSessionSummary {
   supportsAutoDelivery: true;
   supportsQueueRemoval: true;
   supportsQueueSendNow: true;
+  supportsQueueEdit?: boolean;
+  supportsQueueMerge?: boolean;
+  supportsQueueReorder?: boolean;
   supportsPagedHistory: true;
   /** False for Home-reserved sessions. */
   supportsStartFresh: boolean;

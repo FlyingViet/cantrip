@@ -79,9 +79,9 @@ enum HeadlessHost {
     /// Restarts with the same arguments (Remote maintenance "restart"): a staged update installs on
     /// the way, and a supervisor keeps watching the same process.
     @MainActor
-    static func restartInPlace() -> Never {
-        Log.write("headless: restarting in place")
-        current?.stop()
+    static func restartInPlace(gracefulRestart: Bool = false, alreadyCheckpointed: Bool = false) -> Never {
+        Log.write("headless: restarting in place\(gracefulRestart ? " (graceful)" : "")")
+        current?.stop(gracefulRestart: gracefulRestart, alreadyCheckpointed: alreadyCheckpointed)
         HostLock.release()
         Log.flush()
         // Listening sockets and journals must not leak into the new image (they'd keep port 8765 bound).

@@ -676,6 +676,53 @@ extension CantripRemoteAPI {
         return response.session
     }
 
+    func prepareQueueEdit(sessionID: String) async throws {
+        let host = try await session(id: sessionID)
+        guard host.supportsQueueEdit == true else { throw CantripRemoteError.queueManagementUnsupported }
+    }
+
+    func patchQueuedPrompt(id: String, text: String, summary: String? = nil, sessionID: String) async throws -> CantripRemoteSession {
+        var payload: [String: Any] = ["text": text]
+        if let summary { payload["summary"] = summary }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let response: CantripSessionResponse = try await request(
+            path: "/api/v1/sessions/\(try Self.pathComponent(sessionID))/queue/\(try Self.pathComponent(id))",
+            method: "PATCH", body: body, includeRecentExchanges: true
+        )
+        return response.session
+    }
+
+    func prepareQueueMerge(sessionID: String) async throws {
+        let host = try await session(id: sessionID)
+        guard host.supportsQueueMerge == true else { throw CantripRemoteError.queueManagementUnsupported }
+    }
+
+    func postQueueMerge(ids: [String], text: String? = nil, summary: String? = nil, sessionID: String) async throws -> CantripRemoteSession {
+        var payload: [String: Any] = ["ids": ids]
+        if let text { payload["text"] = text }
+        if let summary { payload["summary"] = summary }
+        let body = try JSONSerialization.data(withJSONObject: payload)
+        let response: CantripSessionResponse = try await request(
+            path: "/api/v1/sessions/\(try Self.pathComponent(sessionID))/queue/merge",
+            method: "POST", body: body, includeRecentExchanges: true
+        )
+        return response.session
+    }
+
+    func prepareQueueReorder(sessionID: String) async throws {
+        let host = try await session(id: sessionID)
+        guard host.supportsQueueReorder == true else { throw CantripRemoteError.queueManagementUnsupported }
+    }
+
+    func postQueueReorder(ids: [String], sessionID: String) async throws -> CantripRemoteSession {
+        let body = try JSONSerialization.data(withJSONObject: ["ids": ids])
+        let response: CantripSessionResponse = try await request(
+            path: "/api/v1/sessions/\(try Self.pathComponent(sessionID))/queue/reorder",
+            method: "POST", body: body, includeRecentExchanges: true
+        )
+        return response.session
+    }
+
     func prepareChildTabs(sessionID: String) async throws {
         let host = try await session(id: sessionID)
         guard host.supportsChildTabs == true else {

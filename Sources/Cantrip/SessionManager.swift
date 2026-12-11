@@ -324,7 +324,7 @@ final class SessionManager: ObservableObject {
     /// After launch, each tab Cantrip quit with work in continues it: the interrupted run, then
     /// its queue. Tabs start a few seconds apart so their Copilot runtimes don't launch at once.
     func continueRestoredWork(after initialDelay: TimeInterval = 3, spacing: TimeInterval = 2) {
-        let tabs = ([homeSession] + sessions).filter(\.hasRestoredWork)
+        let tabs = ([homeSession, familiarSession] + sessions + Array(agentSessions.values)).filter(\.hasRestoredWork)
         guard !tabs.isEmpty else { return }
         Log.write("launch: continuing work restored in \(tabs.count) tab(s)")
         for (index, tab) in tabs.enumerated() {

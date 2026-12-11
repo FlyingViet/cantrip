@@ -12,11 +12,16 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var tabID: UUID
     var tabTitle: String
     var summary: String
-    let prompt: String
+    var prompt: String
     let createdAt: Date
     var status: Status = .queued
     /// The tab's newest message before the handoff; its prompt is searched after this.
     var anchorMessageID: UUID?
+    /// The queued prompt ID while waiting in the tab's queue (keeps edits/merges linked).
+    var queueItemID: UUID? = nil
+    /// Handoff IDs absorbed into this one via queue merge, or the handoff this one merged into.
+    var mergedFromIDs: [UUID]? = nil
+    var mergedIntoID: UUID? = nil
     /// The tab's user message carrying the handed-off prompt, once it appears.
     var tabMessageID: UUID?
     /// Set once the queued request moved into a child tab (Run in Child Tab, or auto-fork): the
@@ -86,6 +91,9 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
         item["outcome"] = outcome
         item["error"] = error
         item["childTabRequest"] = childTabRequest
+        item["queueItemID"] = queueItemID?.uuidString
+        item["mergedFromIDs"] = mergedFromIDs?.map(\.uuidString)
+        item["mergedIntoID"] = mergedIntoID?.uuidString
         if isAgent == true {
             item["isAgent"] = true
             item["agentIcon"] = agentIcon
@@ -560,6 +568,7 @@ final class CantripHomeDelegations {
                 originSessionID: fromFamiliar ? ChatSession.familiarID : ChatSession.cantripHomeID
             )
             agentSession.submitRemote(prompt, mode: .queue)
+            delegation.queueItemID = agentSession.queued.last(where: { $0.text == prompt })?.id
             delegation = SpecialistAgentReportBack.enrichEvaluation(
                 Self.evaluate(delegation, target: agentSession, now: now, waitsForAnswer: true, waitsForTrailingQuestion: false),
                 target: agentSession,
@@ -610,6 +619,7 @@ final class CantripHomeDelegations {
         )
         // Queue, not Auto: a busy tab finishes its current work before taking the handoff.
         target.submitRemote(prompt, mode: .queue)
+        delegation.queueItemID = target.queued.last(where: { $0.text == prompt })?.id
         delegation = Self.evaluate(delegation, target: target, now: now)
         if delegation.isActive { observe(target) }
         return delegation
@@ -824,7 +834,7 @@ final class CantripHomeDelegations {
                               : "It already ended (\(handoff.status.rawValue)).")
         }
         guard let target = manager.sessions.first(where: { $0.id == handoff.tabID }),
-              let item = target.queued.first(where: { $0.text == handoff.prompt }) else {
+              let item = target.queued.first(where: { $0.id == handoff.queueItemID || $0.text == handoff.prompt }) else {
             return .notQueued("It's no longer queued in “\(handoff.tabTitle)”.")
         }
         return manager.childTabs.requestChildTab(parentID: target.id, itemID: item.id, label: handoff.summary) { [weak self] reason in
@@ -833,7 +843,7 @@ final class CantripHomeDelegations {
     }
 
     /// Changes handoff `id` where it's kept: in Home's chat, Familiar's chat, or on its background run's entry.
-    private func update(_ id: UUID, _ change: (inout CantripHomeDelegation) -> Void) {
+    func update(_ id: UUID, _ change: (inout CantripHomeDelegation) -> Void) {
         guard let manager else { return }
         for host in [manager.homeSession, manager.familiarSession] {
             for messageIndex in host.messages.indices {
@@ -864,7 +874,7 @@ final class CantripHomeDelegations {
                 : "That project tab is no longer open.")
         }
         if handoff.tabMessageID == nil,
-           let index = target.queued.firstIndex(where: { $0.text == handoff.prompt }) {
+           let index = target.queued.firstIndex(where: { $0.id == handoff.queueItemID || $0.text == handoff.prompt }) {
             target.removeQueued(at: index)
         } else if handoff.status == .running, target.isStreaming {
             target.stopCurrentRun()
@@ -1344,7 +1354,8 @@ final class CantripHomeDelegations {
         let messages = target.messages
         guard let span = span(of: next, in: messages, waitsForAnswer: waitsTrailing) else {
             if next.tabMessageID == nil,
-               let item = target.queued.first(where: { $0.text == next.prompt }) {
+               let item = target.queued.first(where: { $0.id == next.queueItemID || $0.text == next.prompt }) {
+                next.queueItemID = item.id
                 next.status = .queued
                 // Why it waits: the queue planner's or auto-fork's reason (e.g. that only Run in
                 // Child Tab or `cantrip handoffs fork` starts it before the tab is free).
@@ -1389,7 +1400,7 @@ final class CantripHomeDelegations {
         let interrupted = end == messages.endIndex && endedInError
         if outcome == .stopped {
             finish(.cancelled, error: "Stopped in the tab.")
-        } else if interrupted, target.autoResumePending {
+        } else if interrupted, target.autoResumePending || target.awaitsLaunchResume {
             // The tab resumes the interrupted run by itself in a moment.
             next.status = .running
             next.needsInput = nil

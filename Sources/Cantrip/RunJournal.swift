@@ -13,6 +13,7 @@ final class RunJournal {
         case queueAdded = "queue_added"
         case queueRemoved = "queue_removed"
         case queueCleared = "queue_cleared"
+        case queueReordered = "queue_reordered"
         case messageRouted = "message_routed"
         case steeringDelivery = "steering_delivery"
         case attempt
@@ -128,6 +129,8 @@ final class RunJournal {
         var queueItemID: UUID?
         /// Further queue items a turn handles together with `queueItemID`; starting it claims them all.
         var queueItemIDs: [UUID]?
+        /// Authoritative queue order recorded by `.queueReordered`.
+        var queueOrder: [UUID]?
         var nativeMessageID: String?
         var attemptNumber: Int?
         var reason: String?
@@ -203,6 +206,12 @@ final class RunJournal {
     static let launchResumeReason = "launch-resume"
     /// The interruption recorded for a run restored after Cantrip exited mid-run.
     static let exitInterruptionReason = "Cantrip exited before the run reached a terminal state."
+    /// The interruption recorded when a graceful restart checkpoints an active run before exiting.
+    static let gracefulRestartReason = "Cantrip restarted gracefully before the run reached a terminal state."
+
+    static func isRestartInterruptionReason(_ reason: String?) -> Bool {
+        reason == exitInterruptionReason || reason == gracefulRestartReason
+    }
 
     static var defaultDirectory: URL {
         CantripPaths.cache("runs")
@@ -421,7 +430,7 @@ final class RunJournal {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         let events = lines.map { try? decoder.decode(Event.self, from: Data($0)) }
-        let queueKinds: Set<EventKind> = [.queueAdded, .queueRemoved, .queueCleared]
+        let queueKinds: Set<EventKind> = [.queueAdded, .queueRemoved, .queueCleared, .queueReordered]
         var removed = Set<Int>()
         var claimed = Set<UUID>()
         for (index, event) in events.enumerated() {
@@ -431,7 +440,7 @@ final class RunJournal {
         }
         if !claimed.isEmpty {
             for (index, event) in events.enumerated() {
-                guard let event, event.kind != .queueCleared else { continue }
+                guard let event, event.kind != .queueCleared, event.kind != .queueReordered else { continue }
                 let items = event.claimedQueueItemIDs + (event.queueItem.map { [$0.id] } ?? [])
                 if items.contains(where: claimed.contains) { removed.insert(index) }
             }
@@ -509,11 +518,12 @@ final class RunJournal {
         }
     }
 
-    /// For each still-queued item: the add that set its position and the add
-    /// that set its current content.
+    /// For each still-queued item: the add that set its position, the add
+    /// that set its current content, and the latest reorder affecting it.
     private static func queueRecords(in events: ArraySlice<Event>) -> Set<Int> {
         var placed: [UUID: Int] = [:]
         var latest: [UUID: Int] = [:]
+        var lastReorder: Int?
         for index in events.indices {
             let event = events[index]
             var claimed: [UUID] = []
@@ -527,6 +537,9 @@ final class RunJournal {
             case .queueCleared:
                 placed.removeAll()
                 latest.removeAll()
+                lastReorder = nil
+            case .queueReordered:
+                if !placed.isEmpty { lastReorder = index }
             case .turnStarted, .messageStarted:
                 claimed = event.claimedQueueItemIDs
             default:
@@ -537,7 +550,9 @@ final class RunJournal {
                 latest[id] = nil
             }
         }
-        return Set(placed.values).union(latest.values)
+        var kept = Set(placed.values).union(latest.values)
+        if placed.count >= 2, let lastReorder { kept.insert(lastReorder) }
+        return kept
     }
 
     private func writeRecord(_ event: Event, durable: Bool) throws {
@@ -733,6 +748,18 @@ final class RunJournal {
             case .queueCleared:
                 queueItems.removeAll()
                 queueOrder.removeAll()
+            case .queueReordered:
+                if let order = event.queueOrder {
+                    var seen = Set<UUID>()
+                    var nextOrder: [UUID] = []
+                    for id in order where queueItems[id] != nil && seen.insert(id).inserted {
+                        nextOrder.append(id)
+                    }
+                    for id in queueOrder where queueItems[id] != nil && seen.insert(id).inserted {
+                        nextOrder.append(id)
+                    }
+                    queueOrder = nextOrder
+                }
             case .turnStarted, .messageStarted:
                 for id in event.claimedQueueItemIDs {
                     queueItems.removeValue(forKey: id)
@@ -844,7 +871,7 @@ final class RunJournal {
                 if let backend = event.backend, !backend.isEmpty { recovered.backend = backend }
             case .interruption:
                 recovered.lastInterruptionReason = event.reason
-                if event.reason != Self.exitInterruptionReason { recovered.stoppedOnFailure = true }
+                if !Self.isRestartInterruptionReason(event.reason) { recovered.stoppedOnFailure = true }
             case .historyGap:
                 recovered.missingHistory = event.reason ?? "Some of this run's history wasn't saved."
             default:

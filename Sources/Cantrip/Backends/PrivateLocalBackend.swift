@@ -411,4 +411,5 @@ final class PrivateLocalBackend: Backend {
 
     func cancel() { task?.cancel(); task = nil }
     func reset() { cancel() }
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) { cancel() }
 }

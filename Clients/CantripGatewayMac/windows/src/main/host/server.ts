@@ -777,6 +777,47 @@ export class WindowsHostServer {
     }
 
     if (sub === "queue" && rest[2]) {
+      if (method === "POST" && rest[2] === "merge" && rest.length === 3) {
+        const body = await this.readJSON(req);
+        if (!body || !Array.isArray(body.ids)) return this.sendError(req, res, 400, "Provide an ids array.");
+        const resMerge = session.mergeQueued(
+          body.ids.map(String),
+          typeof body.text === "string" ? body.text : undefined,
+        );
+        if (resMerge.error) return this.sendError(req, res, resMerge.status ?? 400, resMerge.error);
+        this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
+        return;
+      }
+      if (method === "POST" && rest[2] === "reorder" && rest.length === 3) {
+        const body = await this.readJSON(req);
+        if (!body) return this.sendError(req, res, 400, "Send a JSON object.");
+        let ids: string[] | null = null;
+        if (Array.isArray(body.ids)) {
+          ids = body.ids.map(String);
+        } else if (typeof body.id === "string" && (typeof body.toIndex === "number" || typeof body.position === "number")) {
+          const toIndex = typeof body.toIndex === "number" ? body.toIndex : Number(body.position) - 1;
+          const current = session.queued.map((q) => q.id);
+          const fromIndex = current.indexOf(body.id);
+          if (fromIndex < 0) return this.sendError(req, res, 409, "Queued message not found.");
+          if (toIndex < 0 || toIndex >= current.length) return this.sendError(req, res, 400, "Target index out of range.");
+          current.splice(fromIndex, 1);
+          current.splice(toIndex, 0, body.id);
+          ids = current;
+        }
+        if (!ids) return this.sendError(req, res, 400, "Provide ids or id + toIndex.");
+        const resReorder = session.reorderQueued(ids);
+        if (resReorder.error) return this.sendError(req, res, resReorder.status ?? 400, resReorder.error);
+        this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
+        return;
+      }
+      if ((method === "PATCH" && rest.length === 3) || (method === "POST" && rest[3] === "edit")) {
+        const body = await this.readJSON(req);
+        if (!body || typeof body.text !== "string") return this.sendError(req, res, 400, "Provide text.");
+        const resEdit = session.editQueued(rest[2], body.text);
+        if (resEdit.error) return this.sendError(req, res, resEdit.status ?? 400, resEdit.error);
+        this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
+        return;
+      }
       if (method === "DELETE") {
         if (!session.removeQueued(rest[2])) return this.sendError(req, res, 404, "Queued message not found.");
         this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });

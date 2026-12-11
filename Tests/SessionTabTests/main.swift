@@ -377,6 +377,10 @@ struct SessionTabTests {
             print("Goal Engine Phase 1 & Phase 2 (Pre-Merge Gates, Telemetry, Decision Queue) & Resource Lease tests passed")
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "queue-restart" {
+            try await testQueueManagementAndGracefulRestart()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "hooks" {
             try await testCantripHooks()
             print("Cantrip Hooks engine, AgentPolicyGate precedence, and hash-pinned repo trust tests passed")
@@ -581,6 +585,7 @@ struct SessionTabTests {
         try await testHeldQueueDoesNotHoldUpdate()
         try await testBackgroundRuntimeWake()
         try await testQueueSendNow()
+        try await testQueueManagementAndGracefulRestart()
         try await testParallelRequestRouting()
         try await testQueueGrouping()
         try await testPromptUsage()

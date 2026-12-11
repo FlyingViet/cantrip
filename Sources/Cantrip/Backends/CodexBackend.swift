@@ -188,6 +188,19 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         }
         UserDefaults.standard.removeObject(forKey: threadFolderKey)
         UserDefaults.standard.removeObject(forKey: seenTurnsKey)
+    }
+
+    /// Cleanly terminates the Codex app-server during host shutdown/graceful restart without
+    /// emitting `.failure`/`.done` and while preserving `threadID` for post-restart resume.
+    func terminateProcessForShutdown(graceSeconds: TimeInterval = 0.5) {
+        cancelPendingInputs()
+        lock.withLock {
+            finished = true
+            onEvent = nil
+            turnID = nil
+            activities.removeAll()
+        }
+        stopServer()
         pendingSeenTurns = nil
     }
 

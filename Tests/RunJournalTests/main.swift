@@ -519,6 +519,52 @@ do {
     fputs("FAIL: unexpected error in deletion: \(error)\n", stderr)
 }
 
+// Queue reorder & graceful restart interruption semantics:
+// 1. `.queueReordered` replays exact order and survives journal compaction.
+// 2. `.interruption` with `gracefulRestartReason` leaves `stoppedOnFailure == false`, while error reasons set `true`.
+do {
+    let sessionID = UUID()
+    let runA = UUID()
+    let item1 = RunJournal.QueueItem(id: UUID(), text: "first", includesAmbientContext: false)
+    let item2 = RunJournal.QueueItem(id: UUID(), text: "second", includesAmbientContext: false)
+    let item3 = RunJournal.QueueItem(id: UUID(), text: "third", includesAmbientContext: false)
+    let journal = try RunJournal(sessionID: sessionID, directory: directory, compactionThreshold: 0)
+    var start = RunJournal.Event(sessionID: sessionID, runID: runA, kind: .turnStarted)
+    start.prompt = "in-flight task"
+    start.mode = .single
+    try journal.append(start, durable: true)
+    for item in [item1, item2, item3] {
+        var added = RunJournal.Event(sessionID: sessionID, runID: runA, kind: .queueAdded)
+        added.queueItem = item
+        try journal.append(added, durable: true)
+    }
+    var reordered = RunJournal.Event(sessionID: sessionID, runID: runA, kind: .queueReordered)
+    reordered.queueOrder = [item3.id, item1.id, item2.id]
+    try journal.append(reordered, durable: true)
+    var graceful = RunJournal.Event(sessionID: sessionID, runID: runA, kind: .interruption)
+    graceful.reason = RunJournal.gracefulRestartReason
+    try journal.append(graceful, durable: true)
+
+    let state = journal.recoveryState()
+    expect(state?.queued == [item3, item1, item2], "queue_reordered must replay exact queue order")
+    expect(state?.activeRun?.id == runA && state?.activeRun?.stoppedOnFailure == false,
+           "gracefulRestartReason must keep activeRun auto-resumable (stoppedOnFailure == false)")
+
+    // Verify compaction preserves reordered queue order across reopen.
+    for idx in 0..<20 {
+        var out = RunJournal.Event(sessionID: sessionID, runID: runA, kind: .output)
+        out.text = "step-\(idx)"
+        try journal.append(out, durable: false)
+    }
+    try journal.append(RunJournal.Event(sessionID: sessionID, runID: runA, kind: .result), durable: true)
+    let reopened = try RunJournal(sessionID: sessionID, directory: directory, compactionThreshold: 0)
+    expect(reopened.recoveryState()?.queued == [item3, item1, item2],
+           "compaction must preserve queue_reordered order")
+} catch {
+    failures += 1
+    fputs("FAIL: unexpected error in queue reorder / graceful restart test: \(error)\n", stderr)
+}
+
 // A subagent's steps: delta records merge on replay; an unfinished run whose activity is
 // rewritten in full on every step compacts while it runs (one record per activity); and a
 // large journal is read in chunks, folded and rewritten when it opens.

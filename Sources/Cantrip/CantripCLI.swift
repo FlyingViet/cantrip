@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -20,6 +20,8 @@ enum CantripCLI {
             case "seed-worktree": return try seedWorktree(Array(arguments.dropFirst()))
             case "tab", "tabs": return try tab(Array(arguments.dropFirst()))
             case "handoffs": return try handoffs(Array(arguments.dropFirst()))
+            case "queue": return try queue(Array(arguments.dropFirst()))
+            case "restart": return try restart(Array(arguments.dropFirst()))
             case "sim": return try sim(Array(arguments.dropFirst()))
             case "lease": return try lease(Array(arguments.dropFirst()))
             case "goal": return try goal(Array(arguments.dropFirst()))
@@ -158,6 +160,12 @@ enum CantripCLI {
       cantrip tab read ID         A tab's recent turns, read-only (ID or its first 8 characters)
           --turns N | --all       How many turns (default 3)
           --full                  Whole messages instead of their start and end
+      cantrip queue list [TAB_ID] [--full] [--json]
+                                  Inspect queued prompts and queued handoffs across tabs
+      cantrip queue edit|merge|reorder|remove TAB_ID ...
+                                  Edit, merge, reorder, or remove queued prompts and handoffs (`cantrip queue help`)
+      cantrip restart [--when-idle | --now] [--reason TEXT] | status | cancel
+                                  Safely checkpoint active tabs and restart Cantrip (`cantrip restart help`)
       cantrip tab ask ID "question"
                                   Ask a tab: a temporary read-only copy of it answers at once, even while it
                                   works, and is deleted after (the tab's history doesn't change); prints the reply

@@ -538,7 +538,7 @@ enum CantripHomeActionPolicy {
                 let resolved = resolve($0, environment) ?? $0
                 return environment.running(in: resolved)
             } ?? environment
-            findings = shellFindings(request.command, environment: shellEnvironment, depth: 0)
+            findings = shellFindings(request.command, mode: mode, environment: shellEnvironment, depth: 0)
             if request.taskInput {
                 findings.append(ask(
                     "send input to a running task", "Cantrip can't tell which program reads this input.",
@@ -645,7 +645,7 @@ enum CantripHomeActionPolicy {
     /// a shell, AppleScript, database or interpreter runs them, and relative paths resolve in
     /// the directory each command runs in after `cd`.
     private static func shellFindings(
-        _ command: String, environment: Environment, depth: Int
+        _ command: String, mode: CantripHomeGuardrail = .attended, environment: Environment, depth: Int
     ) -> [CantripHomeActionDecision] {
         guard depth < 4 else { return [deny("The command nests too many shells to check.")] }
         let text = splitHeredocs(command)
@@ -732,7 +732,7 @@ enum CantripHomeActionPolicy {
                 switch kind {
                 case .shell:
                     for directory in runsIn[reader] {
-                        findings += shellFindings(body, environment: environment.running(in: directory), depth: depth + 1)
+                        findings += shellFindings(body, mode: mode, environment: environment.running(in: directory), depth: depth + 1)
                     }
                 case .appleScript:
                     findings += appleScriptFindings(body.lowercased())
@@ -782,13 +782,13 @@ enum CantripHomeActionPolicy {
             let args = Array(words.dropFirst())
             if shells.contains(name), let flag = shellCommandFlag(args), flag + 1 < args.count {
                 for env in scoped {
-                    findings += shellFindings(args[flag + 1], environment: env, depth: depth + 1)
+                    findings += shellFindings(args[flag + 1], mode: mode, environment: env, depth: depth + 1)
                 }
                 continue
             }
             if name == "eval" {
                 for env in scoped {
-                    findings += shellFindings(args.joined(separator: " "), environment: env, depth: depth + 1)
+                    findings += shellFindings(args.joined(separator: " "), mode: mode, environment: env, depth: depth + 1)
                 }
                 continue
             }
@@ -803,7 +803,7 @@ enum CantripHomeActionPolicy {
                 }
             }
             for env in scoped {
-                findings += commandFindings(name, args, full: lower, environment: env)
+                findings += commandFindings(name, args, full: lower, mode: mode, environment: env)
             }
         }
         return findings
@@ -1060,13 +1060,28 @@ enum CantripHomeActionPolicy {
     }
 
     private static func commandFindings(
-        _ name: String, _ args: [String], full: String, environment: Environment
+        _ name: String, _ args: [String], full: String, mode: CantripHomeGuardrail, environment: Environment
     ) -> [CantripHomeActionDecision] {
         let lowered = args.map { $0.lowercased() }
         let positional = args.filter { !$0.hasPrefix("-") }
         let sub = positional.first?.lowercased() ?? ""
         func has(_ flags: String...) -> Bool { lowered.contains { flags.contains($0) } }
         switch name {
+        case "cantrip":
+            // Inspect raw arguments rather than `positional` so option values like `--reason status`
+            // can never shift into the subcommand slot and bypass restart/daemon guards.
+            let rawSub = lowered.first ?? ""
+            let rawAction = lowered.dropFirst().first ?? ""
+            if rawSub == "daemon", ["stop", "restart"].contains(rawAction) || lowered.dropFirst().contains("stop") || lowered.dropFirst().contains("restart") {
+                return [deny("Home can't stop or abruptly restart Cantrip via `cantrip daemon`; use `cantrip restart` for a safe graceful restart.")]
+            }
+            if rawSub == "restart" {
+                let isReadOnlyOrCancel = ["status", "cancel", "help", "--help", "-h"].contains(rawAction)
+                    && !lowered.dropFirst(2).contains(where: { $0 != "--json" })
+                if !isReadOnlyOrCancel, mode != .attended {
+                    return [deny("Only attended Cantrip Home chat can initiate a graceful restart.")]
+                }
+            }
         case "diskutil":
             if lowered.contains(where: {
                 ["erasedisk", "erasevolume", "zerodisk", "randomdisk", "secureerase", "partitiondisk",

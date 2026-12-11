@@ -290,6 +290,26 @@ extension LauncherView {
                         .accessibilityLabel("Run in Child Tab")
                         .accessibilityHint(unavailable ?? "")
                     }
+                    if session.queued.count > 1 {
+                        Button(action: { try? session.moveQueued(id: item.id, toIndex: max(0, index - 1)) }) {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(index == 0 ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(index == 0)
+                        .help("Move earlier in queue")
+                        .accessibilityLabel("Move earlier in queue")
+                        Button(action: { try? session.moveQueued(id: item.id, toIndex: min(session.queued.count - 1, index + 1)) }) {
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 10, weight: .semibold))
+                                .foregroundStyle(index >= session.queued.count - 1 ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(index >= session.queued.count - 1)
+                        .help("Move later in queue")
+                        .accessibilityLabel("Move later in queue")
+                    }
                     Button(action: { session.sendQueuedNow(id: item.id) }) {
                         Image(systemName: "arrow.up.circle.fill")
                             .font(.system(size: 11))

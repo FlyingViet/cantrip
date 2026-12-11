@@ -485,7 +485,8 @@ extension CantripRemoteModel {
         case CantripRemoteError.http:
             return false
         case CantripRemoteError.imagesUnsupported, CantripRemoteError.videosUnsupported, CantripRemoteError.queueRemovalUnsupported,
-             CantripRemoteError.queueSendNowUnsupported, CantripRemoteError.startFreshUnsupported,
+             CantripRemoteError.queueSendNowUnsupported, CantripRemoteError.queueManagementUnsupported,
+             CantripRemoteError.startFreshUnsupported,
              CantripRemoteError.autoDeliveryUnsupported, CantripRemoteError.tabMetadataUnsupported,
              CantripRemoteError.tabReorderingUnsupported, CantripRemoteError.skillsUnsupported,
              CantripRemoteError.rejected,

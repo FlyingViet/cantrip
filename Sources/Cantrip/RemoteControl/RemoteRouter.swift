@@ -1381,6 +1381,10 @@ extension RemoteControlServer {
             sendJSON(["session": snapshot(session, on: connection)], on: connection)
             return
         }
+        if handleQueueManagementRoute(parts: parts, request: request, session: session,
+                                      recentExchanges: recentExchanges, on: connection) {
+            return
+        }
         if parts.count == 3, parts[1] == "queue", request.method == "DELETE" {
             guard let promptID = UUID(uuidString: String(parts[2])) else {
                 sendError(400, "queued message ID must be a UUID", on: connection)
@@ -1391,7 +1395,9 @@ extension RemoteControlServer {
                 return
             }
             // Resolve and remove on the main actor without yielding to queue draining.
+            let removed = session.queued[index]
             session.removeQueued(at: index)
+            CantripHomeDelegations.shared.syncRemovedQueuedItem(tabID: session.id, item: removed)
             sendSession(session, recentExchanges: recentExchanges, on: connection)
             return
         }

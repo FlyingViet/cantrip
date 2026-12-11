@@ -853,6 +853,30 @@
           "Windows typecheck, vitest host+client suites, and build pass across loopback HTTP, LAN TLS-PSK, Copilot ACP gating, Git worktree pre-merge gates, Autonomy/Home/Memory/MCP/Skills, Maintenance, and CLI pipe"
         ]
       }
+    },
+    {
+      "id": "macos-queue-restart",
+      "platform": "macos",
+      "title": "Home Queue Management, Graceful Restart & Resume-First Recovery",
+      "ownerPaths": [
+        "Sources/Cantrip/Session/ChatSessionQueueManagement.swift",
+        "Sources/Cantrip/QueueManagement.swift",
+        "Sources/Cantrip/GracefulRestart.swift",
+        "Sources/Cantrip/QueueAndRestartCLI.swift",
+        "Sources/Cantrip/RemoteControl/RemoteQueueRoutes.swift",
+        "Sources/Cantrip/RunJournal.swift"
+      ],
+      "navigation": "Use `cantrip queue list|edit|merge|reorder|remove`, `cantrip restart [--when-idle|--now|status|cancel]`, Home `cantrip-queue`/`cantrip-restart` blocks, or the Queued Messages sheet across macOS, iOS/Duo, and Windows.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-run-journal"]
+      },
+      "proof": {
+        "assertions": [
+          "Queue edits, merges (including Home handoff lineage and Depends on preservation), and reorders persist across RunJournal replay and compaction",
+          "Graceful restart enforces AgentPolicy quiet windows, keeps abrupt-kill guardrails intact, checkpoints running tabs cleanly, and resumes interrupted turns strictly before dequeuing queued prompts"
+        ]
+      }
     }
   ]
 }

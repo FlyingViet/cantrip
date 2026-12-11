@@ -969,6 +969,81 @@ export class HostSession {
     return true;
   }
 
+  editQueued(queuedID: string, text: string): { error?: string; status?: number } {
+    const trimmed = text.trim();
+    if (!trimmed) return { error: "Queued prompt text can't be empty.", status: 400 };
+    if (trimmed.length > 16_000) return { error: "Queued prompt exceeds 16,000 characters.", status: 400 };
+    const idx = this.queued.findIndex((q) => q.id === queuedID);
+    if (idx < 0) return { error: "Queued message not found.", status: 409 };
+    const updated: HostQueuedItem = { ...this.queued[idx], text: trimmed, displayText: trimmed };
+    this.queued[idx] = updated;
+    this.journal.append({
+      runID: this.currentRunID ?? randomUUID().toUpperCase(),
+      kind: "queue_added",
+      queueItem: { id: updated.id, text: updated.text, replyTo: updated.replyTo },
+    }, true);
+    this.touch();
+    return {};
+  }
+
+  mergeQueued(ids: string[], customText?: string): { error?: string; status?: number; mergedID?: string } {
+    const unique = Array.from(new Set(ids));
+    if (unique.length !== ids.length) return { error: "Duplicate queue item ID in merge request.", status: 400 };
+    if (unique.length < 2) return { error: "Merging requires at least two distinct queued items.", status: 400 };
+    const indexed: Array<{ index: number; item: HostQueuedItem }> = [];
+    for (const id of unique) {
+      const index = this.queued.findIndex((q) => q.id === id);
+      if (index < 0) return { error: `Queue item ${id} is no longer queued.`, status: 409 };
+      indexed.push({ index, item: this.queued[index] });
+    }
+    indexed.sort((a, b) => a.index - b.index);
+    const ordered = indexed.map((e) => e.item);
+    const mergedText = customText?.trim()
+      ? customText.trim()
+      : `Consolidated request (merged from ${ordered.length} queued items — address all parts in one coordinated pass):\n\n` +
+        ordered.map((item, idx) => `### Part ${idx + 1}\n${item.text}`).join("\n\n");
+    if (mergedText.length > 16_000) return { error: "Merged prompt exceeds 16,000 characters.", status: 400 };
+    const mergedItem: HostQueuedItem = {
+      ...ordered[0],
+      text: mergedText,
+      displayText: mergedText,
+      replyTo: ordered.find((i) => i.replyTo)?.replyTo,
+    };
+    const targetIndex = indexed[0].index;
+    this.queued[targetIndex] = mergedItem;
+    for (const entry of indexed.slice(1).reverse()) {
+      this.queued.splice(entry.index, 1);
+    }
+    const runID = this.currentRunID ?? randomUUID().toUpperCase();
+    this.journal.append({
+      runID,
+      kind: "queue_added",
+      queueItem: { id: mergedItem.id, text: mergedItem.text, replyTo: mergedItem.replyTo },
+    }, true);
+    for (const removed of ordered.slice(1)) {
+      this.journal.append({ runID, kind: "queue_removed", queueItemID: removed.id }, true);
+    }
+    this.touch();
+    return { mergedID: mergedItem.id };
+  }
+
+  reorderQueued(ids: string[]): { error?: string; status?: number } {
+    if (!this.queued.length) return { error: "The queue is empty.", status: 409 };
+    const currentIDs = this.queued.map((q) => q.id);
+    if (ids.length !== currentIDs.length || new Set(ids).size !== currentIDs.length || !ids.every((id) => currentIDs.includes(id))) {
+      return { error: "Queue reorder must list every currently queued item exactly once.", status: 400 };
+    }
+    const byID = new Map(this.queued.map((q) => [q.id, q]));
+    this.queued = ids.map((id) => byID.get(id)!);
+    this.journal.append({
+      runID: this.currentRunID ?? randomUUID().toUpperCase(),
+      kind: "queue_reordered",
+      queueOrder: ids,
+    }, true);
+    this.touch();
+    return {};
+  }
+
   sendQueuedNow(queuedID: string): { error?: string; status?: number } {
     const idx = this.queued.findIndex((q) => q.id === queuedID);
     if (idx < 0) return { error: "Queued message not found.", status: 404 };
@@ -1306,6 +1381,9 @@ export class HostSession {
       supportsAutoDelivery: true,
       supportsQueueRemoval: true,
       supportsQueueSendNow: true,
+      supportsQueueEdit: true,
+      supportsQueueMerge: true,
+      supportsQueueReorder: true,
       supportsPagedHistory: true,
       supportsStartFresh: !this.isCantripHome && !this.isCantripHomeBackground,
       supportsContinueFromMessage: true,

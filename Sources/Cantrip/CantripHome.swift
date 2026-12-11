@@ -2459,6 +2459,7 @@ extension ChatSession {
                 + "\n\n" + HomeSpaces.protocolGuidance
                 + "\n\n" + HomeSuggestions.protocolGuidance
                 + "\n\n" + SpecialistAgentHomeBlocks.protocolGuidance
+                + "\n\n" + CantripHomeQueueBlocks.protocolGuidance
                 + (compact ? "" : [
                     CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false),
                     SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents),
@@ -2745,7 +2746,7 @@ extension ChatSession {
                 notices.append(try saveCantripHomeBlock(block, lintBlocking: lintBlocking, messageIndex: index))
             } catch {
                 let message = CantripHomeProtocol.describe(error)
-                let item = [.artifact, .muse, .view, .space, .suggestion, .goal].contains(block.kind) ? block.kind.item : "task"
+                let item = [.artifact, .muse, .view, .space, .suggestion, .goal, .queue, .restart].contains(block.kind) ? block.kind.item : "task"
                 let notice = "Could not save \(item): \(message)"
                 if CantripHomeProtocol.isCorrectable(error) {
                     failures.append(.init(kind: block.kind, payload: block.payload, message: message, notice: notice))
@@ -2804,6 +2805,10 @@ extension ChatSession {
             return try GoalEngine.shared.applyHomeBlockPayload(
                 block.payload, allowed: isAttendedHomeOrFamiliar, originSessionID: id
             )
+        case .queue:
+            return try CantripHomeQueueBlocks.apply(block.payload, allowed: isAttendedHomeOrFamiliar, from: id)
+        case .restart:
+            return try CantripHomeRestartBlocks.apply(block.payload, allowed: isCantripHome, from: id)
         case .records:
             let batch = try CantripHomeProtocol.decode(CantripHomeTaskRecordBatch.self, from: block.payload)
             let result = try store.apply(batch)

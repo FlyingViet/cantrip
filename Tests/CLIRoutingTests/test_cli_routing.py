@@ -52,13 +52,22 @@ class CLIRoutingTests(unittest.TestCase):
                      ["tab", "list"], ["mcp", "list"], ["mcp", "bitwarden-auth", "set"],
                      ["mcp", "bitwarden-auth", "status"], ["mcp", "bitwarden-auth", "clear"], ["status"], ["doctor"],
                      ["schedule", "list"], ["schedule", "add", "--at", "22:35", "--title", "Check", "--", "x"],
-                     ["schedule", "cancel", "step:1"], ["schedule"]]:
+                     ["schedule", "cancel", "step:1"], ["schedule"],
+                     ["queue"], ["queue", "list"], ["queue", "list", "ABCDEF12"],
+                     ["queue", "edit", "ABCDEF12", "12345678", "--text", "updated"],
+                     ["queue", "merge", "ABCDEF12", "12345678", "87654321"],
+                     ["queue", "reorder", "ABCDEF12", "--front", "87654321"],
+                     ["queue", "remove", "ABCDEF12", "12345678"],
+                     ["restart"], ["restart", "--when-idle"], ["restart", "--now"],
+                     ["restart", "status", "--json"], ["restart", "cancel"]]:
             self.assertTrue(self.routed(*args), args)
 
     def test_questions_stay_questions(self):
         for args in [["privacy", "settings", "for", "my", "tabs?"], ["muse", "about", "this"],
                      ["sim", "racing", "games?"], ["api", "design", "review"], ["handoffs", "from", "today?"],
-                     ["tab", "completion", "in", "zsh?"], ["schedule", "a", "meeting", "for", "me"], ["why", "is", "the", "sky", "blue"], ["summarize", "privacy", "test"]]:
+                     ["tab", "completion", "in", "zsh?"], ["schedule", "a", "meeting", "for", "me"],
+                     ["queue", "theory", "explained?"], ["restart", "my", "router?"],
+                     ["why", "is", "the", "sky", "blue"], ["summarize", "privacy", "test"]]:
             self.assertFalse(self.routed(*args), args)
         self.assertFalse(self.routed())
 
