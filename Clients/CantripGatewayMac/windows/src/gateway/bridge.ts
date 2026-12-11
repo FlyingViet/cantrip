@@ -49,6 +49,10 @@ interface Bridge {
   reportSettings?(info: { supportsSettings: boolean; settingsRevision: string }): void;
   /** Absent outside the app (browser development): the page downloads the older way. */
   saveArtifact?(request: { id: string; folder: boolean; name: string }): Promise<ArtifactSaveResult>;
+  /** Registers rendered Space HTML in Electron's isolated `/space-frame/<id>` route (own offline CSP). */
+  registerSpaceFrame?(html: string): Promise<{ id: string; url: string }>;
+  /** Frees a previously registered Space frame document from Electron main-process memory. */
+  disposeSpaceFrame?(id: string): void;
   onStatus(callback: (status: HostStatus) => void): void;
   onServers?(callback: (servers: HostSummary[]) => void): void;
   onCommand(callback: (command: GatewayCommand) => void): void;

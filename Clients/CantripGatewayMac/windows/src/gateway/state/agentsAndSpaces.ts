@@ -55,6 +55,8 @@ export const spacesSupported = signal(false);
 export const spacesSupportsActions = signal(false);
 export const homeSpaces = signal<SpaceSummary[]>([]);
 export const spaceDetails = signal<Map<string, SpaceDetail>>(new Map());
+export const spaceDetailErrors = signal<Map<string, string>>(new Map());
+export const spaceDetailLoading = signal<Set<string>>(new Set());
 export const spacesError = signal<string | null>(null);
 
 export const suggestionsSupported = signal(false);
@@ -75,6 +77,7 @@ let spacesRetryAt = 0;
 let suggestionsRetryAt = 0;
 let spacesRevision: string | null = null;
 let suggestionsRevision: string | null = null;
+const spaceLoadGeneration = new Map<string, number>();
 
 export function resetAgentsAndSpaces(): void {
   agentsRetryAt = 0;
@@ -83,6 +86,7 @@ export function resetAgentsAndSpaces(): void {
   suggestionsRetryAt = 0;
   spacesRevision = null;
   suggestionsRevision = null;
+  spaceLoadGeneration.clear();
   batch(() => {
     agentsSupported.value = false;
     agents.value = [];
@@ -96,6 +100,8 @@ export function resetAgentsAndSpaces(): void {
     spacesSupportsActions.value = false;
     homeSpaces.value = [];
     spaceDetails.value = new Map();
+    spaceDetailErrors.value = new Map();
+    spaceDetailLoading.value = new Set();
     spacesError.value = null;
     suggestionsSupported.value = false;
     homeSuggestions.value = [];
@@ -185,13 +191,53 @@ export async function refreshSpaces(): Promise<void> {
 }
 
 export async function loadSpaceDetail(id: string): Promise<SpaceDetail | null> {
+  const gen = (spaceLoadGeneration.get(id) ?? 0) + 1;
+  spaceLoadGeneration.set(id, gen);
+  batch(() => {
+    if (spaceDetailErrors.value.has(id)) {
+      const nextErr = new Map(spaceDetailErrors.value);
+      nextErr.delete(id);
+      spaceDetailErrors.value = nextErr;
+    }
+    const nextLoading = new Set(spaceDetailLoading.value);
+    nextLoading.add(id);
+    spaceDetailLoading.value = nextLoading;
+  });
   try {
     const detail = await fetchHomeSpace(id);
-    const next = new Map(spaceDetails.value);
-    next.set(detail.space.id, detail);
-    spaceDetails.value = next;
+    if (!detail || !detail.space || typeof detail.space.id !== "string" || !detail.bundle || typeof detail.bundle.html !== "string") {
+      throw new Error("The host sent an incomplete Space bundle.");
+    }
+    if (spaceLoadGeneration.get(id) !== gen) return detail;
+    batch(() => {
+      const next = new Map(spaceDetails.value);
+      next.set(detail.space.id, detail);
+      if (detail.space.id !== id) next.set(id, detail);
+      spaceDetails.value = next;
+      if (spaceDetailErrors.value.has(id) || spaceDetailErrors.value.has(detail.space.id)) {
+        const nextErr = new Map(spaceDetailErrors.value);
+        nextErr.delete(id);
+        nextErr.delete(detail.space.id);
+        spaceDetailErrors.value = nextErr;
+      }
+      const nextLoading = new Set(spaceDetailLoading.value);
+      nextLoading.delete(id);
+      spaceDetailLoading.value = nextLoading;
+    });
     return detail;
-  } catch {
+  } catch (error) {
+    if (spaceLoadGeneration.get(id) !== gen) return null;
+    const message = error instanceof APIError && error.status === 404
+      ? "This Space is no longer on the host."
+      : (error instanceof Error && error.message.trim() ? error.message : "Couldn't load Space.");
+    batch(() => {
+      const nextErr = new Map(spaceDetailErrors.value);
+      nextErr.set(id, message);
+      spaceDetailErrors.value = nextErr;
+      const nextLoading = new Set(spaceDetailLoading.value);
+      nextLoading.delete(id);
+      spaceDetailLoading.value = nextLoading;
+    });
     return null;
   }
 }
@@ -320,6 +366,12 @@ export async function triggerRefreshSpace(spaceID: string): Promise<SpaceDetail>
   next.set(detail.space.id, detail);
   batch(() => {
     spaceDetails.value = next;
+    if (spaceDetailErrors.value.has(spaceID) || spaceDetailErrors.value.has(detail.space.id)) {
+      const nextErr = new Map(spaceDetailErrors.value);
+      nextErr.delete(spaceID);
+      nextErr.delete(detail.space.id);
+      spaceDetailErrors.value = nextErr;
+    }
     homeSpaces.value = homeSpaces.value.map((s) => (s.id === detail.space.id ? detail.space : s));
   });
   return detail;
@@ -341,8 +393,19 @@ export async function removeSpace(spaceID: string): Promise<void> {
   await apiDeleteSpace(spaceID);
   const next = new Map(spaceDetails.value);
   next.delete(spaceID);
+  spaceLoadGeneration.delete(spaceID);
   batch(() => {
     spaceDetails.value = next;
+    if (spaceDetailErrors.value.has(spaceID)) {
+      const nextErr = new Map(spaceDetailErrors.value);
+      nextErr.delete(spaceID);
+      spaceDetailErrors.value = nextErr;
+    }
+    if (spaceDetailLoading.value.has(spaceID)) {
+      const nextLoading = new Set(spaceDetailLoading.value);
+      nextLoading.delete(spaceID);
+      spaceDetailLoading.value = nextLoading;
+    }
     homeSpaces.value = homeSpaces.value.filter((s) => s.id !== spaceID);
   });
 }

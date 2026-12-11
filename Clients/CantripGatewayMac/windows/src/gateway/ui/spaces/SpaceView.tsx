@@ -5,9 +5,12 @@ import type { SpaceAction, SpaceDetail } from "../../api/agentsAndSpaces";
 import { bridge } from "../../bridge";
 import {
   executeSpaceAction,
+  homeSpaces,
   loadSpaceDetail,
   removeSpace,
   saveSpaceState,
+  spaceDetailErrors,
+  spaceDetailLoading,
   spaceDetails,
   togglePinSpace,
   triggerRefreshSpace,
@@ -16,7 +19,7 @@ import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
 import { Icon, symbolIcon } from "../icons";
 import { confirmDialog, toast } from "../kit";
-import { buildSpaceDocument, isSafeSpaceLink, sanitizeAccentHex } from "./spaceKit";
+import { buildSpaceDocument, buildSpaceViewport, isSafeSpaceLink, sanitizeAccentHex } from "./spaceKit";
 
 function randomChannelToken(): string {
   const bytes = new Uint8Array(16);
@@ -30,31 +33,78 @@ export function SpaceFrame(props: { detail: SpaceDetail; compact?: boolean }): J
   const iframeRef = useRef<HTMLIFrameElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const [remountNonce, setRemountNonce] = useState(0);
+  const [frameSrc, setFrameSrc] = useState<string | null>(null);
+  const [frameError, setFrameError] = useState<string | null>(null);
   const loadCountRef = useRef(0);
+  const loadedRef = useRef(false);
+  const bakedStateRevRef = useRef<string | undefined>(undefined);
+  const bakedDataRef = useRef<Record<string, unknown> | undefined>(undefined);
   const stateRevRef = useRef(detail.stateRevision);
   stateRevRef.current = detail.stateRevision;
+  const latestDetailRef = useRef(detail);
+  latestDetailRef.current = detail;
 
-  const bundleKey = `${detail.space.id}:${detail.bundle?.revision ?? ""}:${(detail.bundle?.html ?? "").length}:${(detail.bundle?.js ?? "").length}:${remountNonce}`;
-  const { token, srcDoc } = useMemo(() => {
+  const supportsIsolatedFrame = typeof bridge.registerSpaceFrame === "function";
+
+  const bundleKey = `${detail.space.id}:${detail.bundle?.revision ?? ""}:${(detail.bundle?.html ?? "").length}:${(detail.bundle?.css ?? "").length}:${(detail.bundle?.js ?? "").length}:${detail.space.accent ?? ""}:${remountNonce}`;
+  const { token, html } = useMemo(() => {
     loadCountRef.current = 0;
+    loadedRef.current = false;
+    bakedStateRevRef.current = detail.stateRevision;
+    bakedDataRef.current = detail.data;
     const t = randomChannelToken();
     const rect = hostRef.current?.getBoundingClientRect();
     const w = rect?.width || (props.compact ? 300 : 800);
     const h = rect?.height || (props.compact ? 420 : 600);
-    return { token: t, srcDoc: buildSpaceDocument(detail, t, { width: w, height: h }) };
+    return { token: t, html: buildSpaceDocument(detail, t, { width: w, height: h }) };
   }, [bundleKey]);
 
   useEffect(() => {
+    if (!supportsIsolatedFrame) {
+      setFrameSrc(null);
+      setFrameError(null);
+      return;
+    }
+    let cancelled = false;
+    let registeredID: string | null = null;
+    setFrameSrc(null);
+    setFrameError(null);
+    void bridge.registerSpaceFrame!(html).then(
+      (res) => {
+        if (cancelled) {
+          bridge.disposeSpaceFrame?.(res.id);
+          return;
+        }
+        registeredID = res.id;
+        setFrameSrc(res.url);
+      },
+      (err) => {
+        if (cancelled) return;
+        const message = err instanceof Error && err.message.trim() ? err.message : "Couldn't initialize Space frame.";
+        setFrameError(message);
+      },
+    );
+    return () => {
+      cancelled = true;
+      if (registeredID) bridge.disposeSpaceFrame?.(registeredID);
+    };
+  }, [html, supportsIsolatedFrame]);
+
+  useEffect(() => {
+    if (!loadedRef.current) return;
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
+    bakedStateRevRef.current = detail.stateRevision;
     win.postMessage({ __cantripSpaceHost: true, token, type: "state", state: detail.state ?? {} }, "*");
   }, [detail.stateRevision, token]);
 
   useEffect(() => {
+    if (!loadedRef.current) return;
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
+    bakedDataRef.current = detail.data;
     win.postMessage({ __cantripSpaceHost: true, token, type: "data", data: detail.data ?? {} }, "*");
-  }, [detail.space.refreshedAt, detail.space.updatedAt, token]);
+  }, [detail.data, detail.space.refreshedAt, detail.space.updatedAt, token]);
 
   useEffect(() => {
     const el = hostRef.current;
@@ -62,22 +112,12 @@ export function SpaceFrame(props: { detail: SpaceDetail; compact?: boolean }): J
     const ro = new ResizeObserver((entries) => {
       const box = entries[0]?.contentRect;
       const win = iframeRef.current?.contentWindow;
-      if (!box || !win) return;
-      const width = Math.max(240, Math.round(box.width));
-      const height = Math.max(200, Math.round(box.height));
+      if (!box || !win || !loadedRef.current) return;
       win.postMessage({
         __cantripSpaceHost: true,
         token,
         type: "viewport",
-        viewport: {
-          width,
-          height,
-          device: "windows",
-          posture: width >= 600 ? "unfolded" : "compact",
-          orientation: width > height ? "landscape" : "portrait",
-          layout: width >= 600 ? "wide" : "single",
-          safeArea: { top: 0, bottom: 0, left: 0, right: 0 },
-        },
+        viewport: buildSpaceViewport(box.width, box.height),
       }, "*");
     });
     ro.observe(el);
@@ -132,7 +172,7 @@ export function SpaceFrame(props: { detail: SpaceDetail; compact?: boolean }): J
         return;
       }
       if (type === "chat.ask") {
-        const prompt = String(msg.prompt ?? "").trim();
+        const prompt = String(msg.prompt ?? "").trim().slice(0, 2000);
         if (!prompt) { reply(false, "Empty prompt"); return; }
         nav.openChat(prompt);
         reply(true, { opened: true });
@@ -155,6 +195,7 @@ export function SpaceFrame(props: { detail: SpaceDetail; compact?: boolean }): J
           try {
             const res = await executeSpaceAction(detail.space.id, action.id, rawInput || undefined);
             if (res.result === "open" && res.url && isSafeSpaceLink(res.url)) bridge.openExternal?.(res.url);
+            if (res.result === "refreshed") void loadSpaceDetail(detail.space.id);
             if (res.message) toast(res.message);
             reply(true, res);
           } catch (err) {
@@ -168,22 +209,62 @@ export function SpaceFrame(props: { detail: SpaceDetail; compact?: boolean }): J
     return () => window.removeEventListener("message", onMessage);
   }, [detail.space.id, detail.space.name, detail.actions, token]);
 
+  const onIframeLoad = () => {
+    loadCountRef.current += 1;
+    // If untrusted Space JS ever attempts to navigate or reload the iframe away from its initial document,
+    // halt it with a manual Retry state (matching MCPApp.tsx) instead of looping automatic remounts.
+    if (loadCountRef.current > 1) {
+      loadedRef.current = false;
+      setFrameError("This Space tried to leave its page and was stopped.");
+      return;
+    }
+    loadedRef.current = true;
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const rect = hostRef.current?.getBoundingClientRect();
+    if (rect && rect.width > 0 && rect.height > 0) {
+      win.postMessage({
+        __cantripSpaceHost: true,
+        token,
+        type: "viewport",
+        viewport: buildSpaceViewport(rect.width, rect.height),
+      }, "*");
+    }
+    const latest = latestDetailRef.current;
+    if (latest.stateRevision !== bakedStateRevRef.current) {
+      bakedStateRevRef.current = latest.stateRevision;
+      win.postMessage({ __cantripSpaceHost: true, token, type: "state", state: latest.state ?? {} }, "*");
+    }
+    if (latest.data !== bakedDataRef.current) {
+      bakedDataRef.current = latest.data;
+      win.postMessage({ __cantripSpaceHost: true, token, type: "data", data: latest.data ?? {} }, "*");
+    }
+  };
+
   return (
     <div ref={hostRef} class={`space-frame-host${props.compact ? " compact" : ""}`}>
-      <iframe
-        key={bundleKey}
-        ref={iframeRef}
-        class="space-iframe"
-        title={`Interactive Space: ${detail.space.name}`}
-        sandbox="allow-scripts"
-        referrerPolicy="no-referrer"
-        srcDoc={srcDoc}
-        onLoad={() => {
-          loadCountRef.current += 1;
-          // If untrusted Space JS ever attempts to navigate the iframe away from its initial srcDoc, reset it.
-          if (loadCountRef.current > 1) setRemountNonce((n) => n + 1);
-        }}
-      />
+      {frameError ? (
+        <div class="space-frame-error" role="alert" data-id="space.frame.error">
+          <Icon name="exclamationmark.triangle" size={20} class="orange" />
+          <p class="muted">{frameError}</p>
+          <button type="button" class="btn small primary" onClick={() => setRemountNonce((n) => n + 1)}>Retry</button>
+        </div>
+      ) : supportsIsolatedFrame && !frameSrc ? (
+        <div class="space-full-loading" data-id="space.frame.loading">
+          <span class="spinner" />
+        </div>
+      ) : (
+        <iframe
+          key={`${bundleKey}:${frameSrc ?? "srcdoc"}`}
+          ref={iframeRef}
+          class="space-iframe"
+          title={`Interactive Space: ${detail.space.name}`}
+          sandbox="allow-scripts"
+          referrerPolicy="no-referrer"
+          {...(supportsIsolatedFrame && frameSrc ? { src: frameSrc } : { srcDoc: html })}
+          onLoad={onIframeLoad}
+        />
+      )}
     </div>
   );
 }
@@ -191,15 +272,34 @@ export function SpaceFrame(props: { detail: SpaceDetail; compact?: boolean }): J
 /** Full-pane Interactive Space viewer shown in the center Detail column when expanded. */
 export function SpaceFullView(props: { spaceID: string }): JSX.Element {
   const detail = spaceDetails.value.get(props.spaceID);
+  const loadError = spaceDetailErrors.value.get(props.spaceID) ?? null;
+  const loading = spaceDetailLoading.value.has(props.spaceID);
+  const summary = homeSpaces.value.find((s) => s.id === props.spaceID);
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    void loadSpaceDetail(props.spaceID);
+    if (!spaceDetailLoading.peek().has(props.spaceID)) void loadSpaceDetail(props.spaceID);
   }, [props.spaceID]);
 
   if (!detail) {
+    if (loadError && !loading) {
+      return (
+        <div class="space-full-error" role="alert" data-id="space.full.error">
+          <Icon name="exclamationmark.triangle" size={24} class="orange" />
+          <strong>Couldn't load {summary?.name ?? "Space"}</strong>
+          <p class="muted">{loadError}</p>
+          <div class="space-full-error-actions">
+            <button type="button" class="btn primary" data-id="space.full.retry" onClick={() => void loadSpaceDetail(props.spaceID)}>
+              <Icon name="arrow.clockwise" size={14} />
+              <span>Retry</span>
+            </button>
+            <button type="button" class="btn" onClick={() => nav.closeSpace()}>Close</button>
+          </div>
+        </div>
+      );
+    }
     return (
-      <div class="space-full-loading">
+      <div class="space-full-loading" data-id="space.full.loading">
         <span class="spinner" />
         <p class="muted">Loading Space…</p>
       </div>
@@ -246,6 +346,7 @@ export function SpaceFullView(props: { spaceID: string }): JSX.Element {
     try {
       const res = await executeSpaceAction(detail!.space.id, action.id);
       if (res.result === "open" && res.url && isSafeSpaceLink(res.url)) bridge.openExternal?.(res.url);
+      if (res.result === "refreshed") void loadSpaceDetail(detail!.space.id);
       if (res.message) toast(res.message);
       void remote.refreshNow();
     } catch (e) {
@@ -283,7 +384,7 @@ export function SpaceFullView(props: { spaceID: string }): JSX.Element {
       {detail.actions.length > 0 ? (
         <div class="space-action-strip">
           {detail.actions.map((action) => (
-            <button key={action.id} type="button" class={`btn small${action.style === "primary" ? " primary" : action.style === "destructive" ? " danger" : ""}`}
+            <button key={action.id} type="button" class={`btn small${action.style === "primary" || action.style === "prominent" ? " primary" : action.style === "destructive" ? " danger" : ""}`}
               onClick={() => void onRunAction(action)}>
               {action.symbol ? <Icon name={symbolIcon(action.symbol) ?? "bolt"} size={14} /> : null}
               <span>{action.label}</span>

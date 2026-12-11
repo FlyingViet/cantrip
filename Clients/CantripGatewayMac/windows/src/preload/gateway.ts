@@ -30,6 +30,10 @@ if (hello) {
       ipcRenderer.send("gateway:settings-revision", info),
     saveArtifact: (request: { id: string; folder: boolean; name: string }) =>
       ipcRenderer.invoke("gateway:save-artifact", request),
+    registerSpaceFrame: (html: string) =>
+      ipcRenderer.invoke("gateway:register-space-frame", html) as Promise<{ id: string; url: string }>,
+    disposeSpaceFrame: (id: string) =>
+      ipcRenderer.send("gateway:dispose-space-frame", id),
     onStatus: (callback: (status: Hello["status"]) => void) => {
       ipcRenderer.on("gateway:status", (_event, status) => callback(status));
     },

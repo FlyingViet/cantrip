@@ -3,7 +3,7 @@ import { batch, effect, signal } from "@preact/signals";
 import type { DeliveryMode, RemoteHandoffResult, RemoteSessionSummary } from "../api/types";
 import { toast } from "../ui/kit";
 import { closeBackgroundLog, openBackgroundLog, shownSessionID } from "./backgroundLog";
-import { agents, agentSessions, loadAgentDetail, loadSpaceDetail } from "./agentsAndSpaces";
+import { agents, agentSessions, loadAgentDetail } from "./agentsAndSpaces";
 import * as remote from "./remote";
 
 export type Section = "chat" | "tasks" | "artifacts";
@@ -157,7 +157,6 @@ export function openSpace(spaceID: string): void {
   logID.value = null;
   openSpaceID.value = spaceID;
   inspectorSpaceID.value = spaceID;
-  void loadSpaceDetail(spaceID);
 }
 
 export function closeSpace(): void {
