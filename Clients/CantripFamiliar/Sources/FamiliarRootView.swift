@@ -27,8 +27,6 @@ struct FamiliarRootView: View {
     @State private var overlaySidebarOpen = false
     @State private var showingSpaceEditSheet = false
     @State private var showingSpaceDeleteConfirm = false
-    @State private var mascotDraftID = "fox"
-    @State private var mascotDraftAccent = "#A855F7"
 
     private var isPad: Bool {
         #if os(iOS)
@@ -187,64 +185,7 @@ struct FamiliarRootView: View {
             if open { FamiliarKeyboard.dismiss() }
         }
         .familiarDismissKeyboardOnTap()
-        .sheet(isPresented: $store.showingNewSpaceSheet) {
-            FamiliarNewSpaceSheet(store: store)
-                .presentationSizing(.page)
-        }
-        .sheet(isPresented: $store.showingSettings) {
-            FamiliarSettingsView(env: env, remote: remote, store: store)
-                .cantripPersonalMascot(remote.privateMascot)
-                .cantripHostMascot(remote.hostMascot)
-        }
-        .sheet(isPresented: $store.showingPulseSheet) {
-            NavigationStack {
-                FamiliarTodayView(store: store, remote: remote)
-                    .toolbar {
-                        ToolbarItem(placement: .topBarLeading) {
-                            Button("Done") { store.showingPulseSheet = false }
-                        }
-                    }
-            }
-            .presentationDetents([.large])
-        }
-        .sheet(item: $store.presentedSharedContext) { ctx in
-            NavigationStack {
-                FamiliarSharedContextInspectorView(context: ctx) {
-                    store.presentedSharedContext = nil
-                }
-                .background(FamiliarAtmosphereBackdrop(domain: .team))
-            }
-            .presentationDetents([.medium, .large])
-        }
-        .sheet(item: $store.mascotPickerAgent) { agent in
-            FamiliarMascotPickerSheet(
-                agentName: agent.name,
-                selectedMascotID: $mascotDraftID,
-                selectedAccentHex: $mascotDraftAccent
-            ) {
-                Task {
-                    _ = try? await remote.updateAgent(
-                        id: agent.id,
-                        patch: CantripAgentPatchBody(
-                            accent: mascotDraftAccent,
-                            mascotID: mascotDraftID
-                        )
-                    )
-                    store.showToast("Updated \(agent.name)'s mascot")
-                }
-            }
-            .onAppear {
-                mascotDraftID = agent.mascotID ?? FamiliarMascotSpec.resolve(mascotID: nil, agentName: agent.name).id
-                mascotDraftAccent = agent.accent
-            }
-        }
-        .fullScreenCover(isPresented: $store.showingVoiceMode) {
-            FamiliarVoiceView(store: store, remote: remote) {
-                store.showingVoiceMode = false
-            }
-            .cantripPersonalMascot(remote.privateMascot)
-            .cantripHostMascot(remote.hostMascot)
-        }
+        .modifier(FamiliarAtmosphereSheets(env: env, remote: remote, store: store))
         .modifier(FamiliarAgentSheets(store: store, remote: remote))
         .cantripPersonalMascot(remote.privateMascot)
         .cantripHostMascot(remote.hostMascot)
@@ -614,6 +555,78 @@ struct FamiliarRootView: View {
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(FamiliarAtmosphereBackdrop(domain: .home))
+    }
+}
+
+/// Shallow sheet/modal modifier keeping `FamiliarRootView.body` well below Release arm64 SwiftUI stack limits.
+private struct FamiliarAtmosphereSheets: ViewModifier {
+    @ObservedObject var env: HermesEnv
+    @ObservedObject var remote: CantripRemoteModel
+    @ObservedObject var store: FamiliarStore
+
+    @State private var mascotDraftID = "fox"
+    @State private var mascotDraftAccent = "#A855F7"
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(isPresented: $store.showingNewSpaceSheet) {
+                FamiliarNewSpaceSheet(store: store)
+                    .presentationSizing(.page)
+            }
+            .sheet(isPresented: $store.showingSettings) {
+                FamiliarSettingsView(env: env, remote: remote, store: store)
+                    .cantripPersonalMascot(remote.privateMascot)
+                    .cantripHostMascot(remote.hostMascot)
+            }
+            .sheet(isPresented: $store.showingPulseSheet) {
+                NavigationStack {
+                    FamiliarTodayView(store: store, remote: remote)
+                        .toolbar {
+                            ToolbarItem(placement: .topBarLeading) {
+                                Button("Done") { store.showingPulseSheet = false }
+                            }
+                        }
+                }
+                .presentationDetents([.large])
+            }
+            .sheet(item: $store.presentedSharedContext) { ctx in
+                NavigationStack {
+                    FamiliarSharedContextInspectorView(context: ctx) {
+                        store.presentedSharedContext = nil
+                    }
+                    .background(FamiliarAtmosphereBackdrop(domain: .team))
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $store.mascotPickerAgent) { agent in
+                FamiliarMascotPickerSheet(
+                    agentName: agent.name,
+                    selectedMascotID: $mascotDraftID,
+                    selectedAccentHex: $mascotDraftAccent
+                ) {
+                    Task {
+                        _ = try? await remote.updateAgent(
+                            id: agent.id,
+                            patch: CantripAgentPatchBody(
+                                accent: mascotDraftAccent,
+                                mascotID: mascotDraftID
+                            )
+                        )
+                        store.showToast("Updated \(agent.name)'s mascot")
+                    }
+                }
+                .onAppear {
+                    mascotDraftID = agent.mascotID ?? FamiliarMascotSpec.resolve(mascotID: nil, agentName: agent.name).id
+                    mascotDraftAccent = agent.accent
+                }
+            }
+            .fullScreenCover(isPresented: $store.showingVoiceMode) {
+                FamiliarVoiceView(store: store, remote: remote) {
+                    store.showingVoiceMode = false
+                }
+                .cantripPersonalMascot(remote.privateMascot)
+                .cantripHostMascot(remote.hostMascot)
+            }
     }
 }
 
