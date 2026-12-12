@@ -929,6 +929,15 @@ export class HostSession {
     }
   }
 
+  pauseQueue(): void {
+    if (!this.queued.length) return;
+    this.queuePaused = true;
+    this.deliveryStatus = this.isStreaming
+      ? "Queue paused. Current work continues; click Resume when ready."
+      : "Queue paused. Click Resume Queue to continue.";
+    this.touch();
+  }
+
   resumeQueue(): void {
     this.queuePaused = false;
     this.deliveryStatus = undefined;
@@ -1346,6 +1355,10 @@ export class HostSession {
       queuePaused: this.queuePaused,
       ...(this.statusText ? { status: this.statusText } : {}),
       ...(this.deliveryStatus ? { deliveryStatus: this.deliveryStatus } : {}),
+      ...(this.interruptionAwaitsResume ? { queueHeldByFailedRun: true } : {}),
+      ...((this.isStreaming || this.interruptionAwaitsResume) && this.currentRunPrompt
+        ? { currentTaskSummary: this.currentRunPrompt.replace(/^\(Handed off by[^\n]*\)\s*/i, "").replace(/^Goal:\s*/i, "").replace(/\s+/g, " ").trim().slice(0, 120) }
+        : {}),
       pendingInputCount: this.pendingInputs.size,
       pendingInputs: this.pendingInputSnapshots(),
       modelSettingsRevision: this.modelSettingsRevision,
@@ -1379,6 +1392,8 @@ export class HostSession {
       supportsFileAttachments: true,
       supportsMixedAttachments: true,
       supportsAutoDelivery: true,
+      supportsQueuePause: true,
+      supportsQueuePauseControl: true,
       supportsQueueRemoval: true,
       supportsQueueSendNow: true,
       supportsQueueEdit: true,
@@ -1439,12 +1454,24 @@ export class HostSession {
         ...(m.promptUsage ? { promptUsage: m.promptUsage } : {}),
         ...(m.childResult ? { childResult: m.childResult } : {}),
       })),
-      queued: this.queued.map((q) => ({
-        id: q.id,
-        text: q.text,
-        displayText: q.displayText ?? q.text,
-        images: q.images ?? [],
-      })),
+      queued: this.queued.map((q) => {
+        const deps = q.text
+          .split(/\n\n/)
+          .map((p) => p.trim())
+          .filter((p) => p.startsWith("Depends on:"))
+          .map((p) => p.slice("Depends on:".length).trim())
+          .filter(Boolean);
+        const mergedMatch = q.text.match(/merged from (\d+) queued items/);
+        const mergedCount = mergedMatch ? Number(mergedMatch[1]) : undefined;
+        return {
+          id: q.id,
+          text: q.text,
+          displayText: q.displayText ?? q.text,
+          images: q.images ?? [],
+          ...(deps.length ? { dependsOn: deps } : {}),
+          ...(mergedCount && mergedCount >= 2 ? { mergedCount } : {}),
+        };
+      }),
       historyStartID: firstOverall,
       hasOlderMessages,
     };

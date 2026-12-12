@@ -937,6 +937,11 @@ export interface QueuedPrompt {
   plan?: QueuePlan;
   handoffID?: UUIDString;
   handoffSummary?: string;
+  dependsOn?: string[];
+  isWaitNotice?: boolean;
+  waitNoticeTitle?: string;
+  mergedCount?: number;
+  batchedWithCount?: number;
 }
 
 /** Image in a question's `detail` rewritten to a preview (`InputRequestSnapshot.PreviewImage`). */
@@ -1009,6 +1014,14 @@ export interface RemoteSessionSummary {
   queueHoldReason?: string;
   /** Number of running tab-owned `cantrip schedule wait` waiters; omitted when 0. */
   activeWaitCount?: Int;
+  /** Titles of active tab-owned waits holding this tab's queue. */
+  activeWaitTitles?: string[];
+  /** True while a child tab's branch is merging into this tab's checkout. */
+  childMergeHold?: boolean;
+  /** True while an interrupted/failed run holds the queue. */
+  queueHeldByFailedRun?: boolean;
+  /** Concise 1-line summary of the currently running or interrupted task. */
+  currentTaskSummary?: string;
   /** The latest message when it's an error repeating the previous one with no reply between. */
   repeatedErrorMessageID?: UUIDString;
   pendingInputCount: Int;
@@ -1046,6 +1059,8 @@ export interface RemoteSessionSummary {
   /** Images, a video and files together in one message. */
   supportsMixedAttachments: true;
   supportsAutoDelivery: true;
+  supportsQueuePause?: boolean;
+  supportsQueuePauseControl?: boolean;
   supportsQueueRemoval: true;
   supportsQueueSendNow: true;
   supportsQueueEdit?: boolean;

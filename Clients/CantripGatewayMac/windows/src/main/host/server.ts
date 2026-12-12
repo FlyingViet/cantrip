@@ -739,6 +739,11 @@ export class WindowsHostServer {
       this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
       return;
     }
+    if (sub === "pauseQueue" && method === "POST") {
+      session.pauseQueue();
+      this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
+      return;
+    }
     if (sub === "resumeQueue" && method === "POST") {
       session.resumeQueue();
       this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });

@@ -167,23 +167,84 @@ button.act-step-row:hover { background: rgba(255, 255, 255, 0.08); }
 }
 .act-queue-button:hover { background: rgba(255, 255, 255, 0.09); }
 .act-queue-head { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 11px; font-weight: 600; }
+.act-queue-state.accent { color: var(--accent); }
+.act-queue-state.info { color: var(--child-lane); }
+.act-queue-state.warning { color: var(--orange); }
+.act-queue-state.danger { color: var(--red); }
 .act-queue-preview {
-  font-size: 11px; color: var(--secondary); white-space: pre-wrap; overflow-wrap: anywhere;
+  font-size: 11.5px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.act-queue-banner {
+  display: flex; align-items: flex-start; gap: 10px; padding: 11px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055); border: 0.5px solid rgba(255, 255, 255, 0.08);
+  border-left: 3px solid var(--accent);
+}
+.act-queue-banner.warning { border-left-color: var(--orange); }
+.act-queue-banner.danger { border-left-color: var(--red); }
+.act-queue-banner.info { border-left-color: var(--child-lane); }
+.act-queue-banner-icon { width: 20px; height: 20px; flex: none; display: grid; place-items: center; margin-top: 1px; color: var(--accent); }
+.act-queue-banner.warning .act-queue-banner-icon { color: var(--orange); }
+.act-queue-banner.danger .act-queue-banner-icon { color: var(--red); }
+.act-queue-banner.info .act-queue-banner-icon { color: var(--child-lane); }
+.act-queue-banner-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.act-queue-banner-title { font-size: 12.5px; font-weight: 600; color: var(--text); }
+.act-queue-banner-sub { font-size: 11.5px; color: var(--secondary); line-height: 1.35; overflow-wrap: anywhere; }
+.act-queue-waits-toggle { align-self: flex-start; margin-top: 2px; padding: 0; border: 0; background: transparent; color: var(--orange); font-size: 11px; font-weight: 600; cursor: pointer; }
+.act-queue-waits-list { margin: 2px 0 0 16px; padding: 0; font-size: 11px; color: var(--secondary); display: flex; flex-direction: column; gap: 2px; }
+.act-queue-cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.act-queue-card {
+  display: flex; flex-direction: column; gap: 8px; padding: 11px 12px; border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045); border: 0.5px solid rgba(255, 255, 255, 0.08);
+  transition: border-color 0.12s, background 0.12s;
+}
+.act-queue-card.selected { border-color: var(--accent); background: rgba(10, 132, 255, 0.12); }
+.act-queue-card.dragging { opacity: 0.55; }
+.act-queue-card.drag-over { border-color: var(--accent); }
+.act-queue-card-top { display: flex; align-items: flex-start; gap: 8px; min-width: 0; }
+.act-queue-checkbox { flex: none; width: 16px; height: 16px; margin-top: 3px; accent-color: var(--accent); cursor: pointer; }
+.act-queue-grip { flex: none; display: grid; place-items: center; width: 20px; height: 24px; color: var(--tertiary); cursor: grab; }
+.act-queue-ordinal {
+  flex: none; padding: 2px 7px; border-radius: 999px; background: rgba(255, 255, 255, 0.08);
+  color: var(--secondary); font-size: 10.5px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 1px;
+}
+.act-queue-ordinal.first { background: rgba(10, 132, 255, 0.18); color: var(--accent); }
+.act-queue-card-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px;
+  padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.act-queue-card-title {
+  font-size: 13px; font-weight: 600; color: var(--text); line-height: 1.35; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.act-queue-list {
-  list-style: none; margin: 0; padding: 0; border-radius: 10px;
-  background: rgba(255, 255, 255, 0.045); border: 0.5px solid rgba(255, 255, 255, 0.06);
+.act-queue-card.open .act-queue-card-title { -webkit-line-clamp: unset; }
+.act-queue-pills { display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.act-queue-pill {
+  display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 2px 7px; border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08); color: var(--secondary); font-size: 10.5px; font-weight: 600;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.act-queue-row { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; }
-.act-queue-row + .act-queue-row { border-top: 0.5px solid var(--separator); }
-.act-queue-row-head { display: flex; align-items: center; gap: 2px; min-height: 28px; }
-.act-queue-position { font-size: 11px; font-weight: 600; color: var(--secondary); }
+.act-queue-pill.accent { background: rgba(10, 132, 255, 0.16); color: var(--accent); }
+.act-queue-pill.info { background: rgba(100, 210, 255, 0.14); color: var(--child-lane); }
+.act-queue-pill.warning { background: rgba(255, 159, 10, 0.16); color: var(--orange); }
+.act-queue-pill.danger { background: rgba(255, 69, 58, 0.16); color: var(--red); }
+.act-queue-card-excerpt {
+  font-size: 11.5px; color: var(--secondary); line-height: 1.35; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.act-queue-card-controls { flex: none; display: flex; align-items: center; gap: 2px; }
+.act-queue-menu-btn { min-width: 32px; min-height: 32px; color: var(--secondary); }
+.act-queue-menu-btn:hover { color: var(--text); }
+.act-queue-card-body {
+  display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 0.5px solid var(--separator);
+}
+.act-queue-meta { display: flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--secondary); }
+.act-queue-meta.warning { color: var(--orange); }
+.act-queue-card-footer { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 2px; }
 .act-row-action { color: var(--accent); }
 .act-row-action.destructive { color: var(--red); }
 .act-row-action:hover:not(:disabled) { color: var(--accent-hover); }
 .act-row-action.destructive:hover:not(:disabled) { color: var(--red); }
-.act-row-busy { width: 28px; height: 28px; display: grid; place-items: center; }
+.act-row-busy { width: 32px; height: 32px; display: grid; place-items: center; }
 .act-prompt { display: flex; flex-direction: column; gap: 6px; }
 .act-prompt-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .act-prompt-text.clipped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8; overflow: hidden; }

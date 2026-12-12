@@ -243,9 +243,10 @@ extension RemoteControlServer {
             "canResume": session.canResume,
             "councilMode": session.councilMode,
             "queuedCount": session.queued.count,
-            // Stop pauses the queue (Macs before this cleared it); resumeQueue runs it again.
+            // Stop pauses the queue (Macs before this cleared it); pauseQueue pauses without stopping.
             "queuePaused": session.queuePaused,
             "supportsQueuePause": true,
+            "supportsQueuePauseControl": true,
             "supportsImageAttachments": session.supportsRemoteImages,
             "supportsVideoAttachments": session.supportsRemoteImages,
             "supportsFileAttachments": session.supportsRemoteImages,
@@ -289,8 +290,20 @@ extension RemoteControlServer {
         }
         if let status = session.deliveryStatus { result["deliveryStatus"] = status }
         if let holdReason = session.queueHoldReason { result["queueHoldReason"] = holdReason }
-        let activeWaitCount = session.queueHoldingActiveWaits.count
-        if activeWaitCount > 0 { result["activeWaitCount"] = activeWaitCount }
+        let holdingWaits = session.queueHoldingActiveWaits
+        if !holdingWaits.isEmpty {
+            result["activeWaitCount"] = holdingWaits.count
+            result["activeWaitTitles"] = holdingWaits.map(\.title)
+        }
+        if session.childMergeHold { result["childMergeHold"] = true }
+        if session.queueHeldByFailedRun || session.hasRestoredInterruptedRun {
+            result["queueHeldByFailedRun"] = true
+        }
+        if session.isStreaming || session.hasRestoredInterruptedRun || session.autoResumePending,
+           let current = session.currentTaskPrompt,
+           let summary = Self.concisePromptSummary(current) {
+            result["currentTaskSummary"] = summary
+        }
         if let repeated = session.repeatedErrorMessageID {
             result["repeatedErrorMessageID"] = repeated.uuidString
         }
@@ -353,24 +366,10 @@ extension RemoteControlServer {
         }
         result["pendingInputs"] = Self.presentedInputs(session).map(Self.inputObject)
         if includeMessages {
-            result["queued"] = session.queued.map { prompt in
-                let presentation = RemoteImageAttachments.presentation(prompt.text, sessionID: session.id)
-                var object: [String: Any] = [
-                    "id": prompt.id.uuidString,
-                    "text": prompt.text,
-                ]
-                object["plan"] = session.queuePlans[prompt.id]?.snapshot
-                if let handoff = CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: prompt) {
-                    object["handoffID"] = handoff.id.uuidString
-                    object["handoffSummary"] = handoff.summary
-                }
-                if presentation.replacesText {
-                    object["displayText"] = TabMentions.plain(presentation.text)
-                    object["images"] = presentation.imageIDs.map { ["id": $0] }
-                } else if TabMentions.plain(prompt.text) != prompt.text {
-                    object["displayText"] = TabMentions.plain(prompt.text)
-                }
-                return object
+            let queuedMeta = Self.queuedMetadata(for: session)
+            result["queued"] = session.queued.map {
+                Self.queuedPromptSnapshot($0, sessionID: session.id, plan: session.queuePlans[$0.id]?.snapshot,
+                                          meta: queuedMeta[$0.id], includeEmptyImages: false)
             }
             let home = HomeReplyView(session)
             let live = session.liveReplyID
@@ -505,10 +504,7 @@ extension RemoteControlServer {
         let historyStartID = session.messages.first?.id.uuidString ?? "empty"
         let queued = session.queued
         let plans = session.queuePlans.mapValues(\.snapshot)
-        let queuedHandoffs: [UUID: (id: String, summary: String)] = Dictionary(uniqueKeysWithValues: queued.compactMap { prompt in
-            guard let handoff = CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: prompt) else { return nil }
-            return (prompt.id, (handoff.id.uuidString, handoff.summary))
-        })
+        let queuedMeta = Self.queuedMetadata(for: session)
         let home = HomeReplyView(session)
         let live = session.liveReplyID
         let tags = ThreadTags.tags(in: session.messages, range: candidateStart..<end, sessionID: sessionID)
@@ -563,22 +559,110 @@ extension RemoteControlServer {
             result["historyStartID"] = historyStartID
             result["hasOlderMessages"] = end > messages.count
             result["queued"] = queued.map { prompt -> [String: Any] in
-                let presentation = RemoteImageAttachments.presentation(prompt.text, sessionID: sessionID)
-                var object: [String: Any] = [
-                    "id": prompt.id.uuidString,
-                    "text": prompt.text,
-                    "displayText": TabMentions.plain(presentation.text),
-                    "images": presentation.imageIDs.map { ["id": $0] },
-                ]
-                object["plan"] = plans[prompt.id]
-                if let handoff = queuedHandoffs[prompt.id] {
-                    object["handoffID"] = handoff.id
-                    object["handoffSummary"] = handoff.summary
-                }
-                return object
+                Self.queuedPromptSnapshot(prompt, sessionID: sessionID, plan: plans[prompt.id],
+                                          meta: queuedMeta[prompt.id], includeEmptyImages: true)
             }
             return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
         }
+    }
+
+    private struct QueuedItemMetadata: Sendable {
+        let handoffID: String?
+        let handoffSummary: String?
+        let mergedCount: Int?
+        let batchedWithCount: Int?
+    }
+
+    @MainActor
+    private static func queuedMetadata(for session: ChatSession) -> [UUID: QueuedItemMetadata] {
+        let batchIDs: Set<UUID>
+        let batchCount: Int
+        if let group = session.groupingPlan?.group, group.count >= 2 {
+            batchIDs = Set(group.map(\.id))
+            batchCount = group.count
+        } else {
+            batchIDs = []
+            batchCount = 0
+        }
+        var out: [UUID: QueuedItemMetadata] = [:]
+        for prompt in session.queued {
+            let handoff = CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: prompt)
+            let mergedFrom = handoff?.mergedFromIDs?.count ?? 0
+            let mergedCount: Int? = mergedFrom > 0 ? (mergedFrom + 1) : Self.inferredMergedCount(from: prompt.text)
+            let batched: Int? = batchIDs.contains(prompt.id) ? batchCount : nil
+            if handoff != nil || mergedCount != nil || batched != nil {
+                out[prompt.id] = QueuedItemMetadata(
+                    handoffID: handoff?.id.uuidString,
+                    handoffSummary: handoff?.summary,
+                    mergedCount: mergedCount,
+                    batchedWithCount: batched
+                )
+            }
+        }
+        return out
+    }
+
+    private nonisolated static func inferredMergedCount(from text: String) -> Int? {
+        guard let range = text.range(of: #"merged from (\d+) queued items"#, options: .regularExpression),
+              let digits = text[range].split(separator: " ").dropFirst(2).first,
+              let count = Int(digits), count >= 2 else { return nil }
+        return count
+    }
+
+    private nonisolated static func queuedPromptSnapshot(
+        _ prompt: QueuedPrompt,
+        sessionID: UUID,
+        plan: [String: Any]?,
+        meta: QueuedItemMetadata?,
+        includeEmptyImages: Bool
+    ) -> [String: Any] {
+        let presentation = RemoteImageAttachments.presentation(prompt.text, sessionID: sessionID)
+        var object: [String: Any] = [
+            "id": prompt.id.uuidString,
+            "text": prompt.text,
+        ]
+        if includeEmptyImages {
+            object["displayText"] = TabMentions.plain(presentation.text)
+            object["images"] = presentation.imageIDs.map { ["id": $0] }
+        } else if presentation.replacesText {
+            object["displayText"] = TabMentions.plain(presentation.text)
+            object["images"] = presentation.imageIDs.map { ["id": $0] }
+        } else if TabMentions.plain(prompt.text) != prompt.text {
+            object["displayText"] = TabMentions.plain(prompt.text)
+        }
+        object["plan"] = plan
+        if let handoffID = meta?.handoffID { object["handoffID"] = handoffID }
+        if let handoffSummary = meta?.handoffSummary, !handoffSummary.isEmpty {
+            object["handoffSummary"] = handoffSummary
+        }
+        if let mergedCount = meta?.mergedCount, mergedCount >= 2 {
+            object["mergedCount"] = mergedCount
+        }
+        if let batchedWithCount = meta?.batchedWithCount, batchedWithCount >= 2 {
+            object["batchedWithCount"] = batchedWithCount
+        }
+        let deps = ChatSession.extractDependencies(from: [prompt.text])
+        if !deps.isEmpty { object["dependsOn"] = deps }
+        if let wait = prompt.waitNotice {
+            object["isWaitNotice"] = true
+            if !wait.title.isEmpty { object["waitNoticeTitle"] = wait.title }
+        }
+        return object
+    }
+
+    /// Concise 1-line summary of the active/interrupted prompt with handoff boilerplate stripped.
+    private nonisolated static func concisePromptSummary(_ text: String) -> String? {
+        let plain = TabMentions.plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !plain.isEmpty else { return nil }
+        let paragraphs = plain.components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        var body = paragraphs.first(where: { !$0.hasPrefix("(Handed off by") }) ?? plain
+        if body.hasPrefix("Goal:") {
+            body = String(body.dropFirst("Goal:".count)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let line = TabInsight.oneLine(body, 120)
+        return line.isEmpty ? nil : line
     }
 
     func serveMemory(_ request: HTTPRequest, directory: URL, enabled: Bool,

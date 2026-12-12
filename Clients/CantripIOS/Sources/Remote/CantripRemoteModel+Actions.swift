@@ -751,7 +751,17 @@ extension CantripRemoteModel {
         return await sessionAction("cancel", sessionID: sessionID)
     }
 
-    /// Runs a queue that Stop paused, from its first message.
+    /// Pauses the queue without stopping the currently running turn.
+    @discardableResult
+    func pauseQueue(sessionID: String) async -> Bool {
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try pausing the queue again."
+            return false
+        }
+        return await sessionAction("pauseQueue", sessionID: sessionID)
+    }
+
+    /// Runs a queue that Stop or Pause held, from its first message.
     @discardableResult
     func resumeQueue(sessionID: String) async -> Bool {
         guard !isMutating else {

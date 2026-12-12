@@ -1752,6 +1752,9 @@ extension RemoteControlServer {
             // Stop: the running turn ends and the queue waits, paused, for resumeQueue.
             session.stop()
             sendSession(session, recentExchanges: recentExchanges, on: connection)
+        case "pauseQueue":
+            session.pauseQueue()
+            sendSession(session, recentExchanges: recentExchanges, on: connection)
         case "resumeQueue":
             session.resumeQueue()
             sendSession(session, recentExchanges: recentExchanges, on: connection)

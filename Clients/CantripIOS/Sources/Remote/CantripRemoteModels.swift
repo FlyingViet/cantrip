@@ -771,6 +771,15 @@ struct CantripRemoteQueuedPrompt: Decodable, Equatable, Identifiable {
     var plan: CantripRemoteQueuePlan? = nil
     var handoffID: String? = nil
     var handoffSummary: String? = nil
+    /// Explicit dependencies declared by a queued Home handoff (`Depends on:`).
+    var dependsOn: [String]? = nil
+    /// True when this queued item is an automated wake-up notice for a finished `schedule wait`.
+    var isWaitNotice: Bool? = nil
+    var waitNoticeTitle: String? = nil
+    /// Number of queued items consolidated into this entry via queue merge.
+    var mergedCount: Int? = nil
+    /// Number of related queued items planned to run together as one batch.
+    var batchedWithCount: Int? = nil
 
     var presentedText: String { displayText ?? text }
 }
@@ -795,6 +804,16 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var queueHoldReason: String? = nil
     /// Number of running tab-owned `cantrip schedule wait` waiters.
     var activeWaitCount: Int? = nil
+    /// Titles of running tab-owned `cantrip schedule wait` waiters holding this tab's queue.
+    var activeWaitTitles: [String]? = nil
+    /// True while a child tab's branch is actively merging into this tab's checkout.
+    var childMergeHold: Bool? = nil
+    /// True when an interrupted or failed turn holds the queue until Continue/Send now.
+    var queueHeldByFailedRun: Bool? = nil
+    /// Concise 1-line summary of the currently running or interrupted task.
+    var currentTaskSummary: String? = nil
+    /// Host supports non-destructive `POST .../pauseQueue` (pauses queue without stopping the turn).
+    var supportsQueuePauseControl: Bool? = nil
     var supportsQueueRemoval: Bool? = nil
     /// The Mac can deliver a queued message now; absent from older hosts.
     var supportsQueueSendNow: Bool? = nil

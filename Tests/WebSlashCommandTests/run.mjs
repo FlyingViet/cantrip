@@ -7,6 +7,7 @@ import vm from "node:vm";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.swift`, "utf8");
 const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Replies.swift`, "utf8");
+const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;
@@ -38,9 +39,11 @@ function extractSwiftMultilineLiteral(source, declaration) {
 const templateInterpolations = {
     "RemoteControlServer.webAppReplyStyles": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyStyles"),
     "RemoteControlServer.webAppReplyScript": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyScript"),
+    "RemoteControlServer.webAppQueueStyles": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueStyles"),
+    "RemoteControlServer.webAppQueueScript": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueScript"),
 };
 function expandTemplateInterpolations(text) {
-    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript)\)/g, (_, name) =>
+    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript)\)/g, (_, name) =>
         templateInterpolations[`RemoteControlServer.${name}`]
     );
 }
@@ -501,33 +504,72 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "long-running reply stays folded in work-notes when trailing child-tab cards are rendered");
 }
 
-// Queue hold visibility in Web queueList: active-wait hold renders status header and note when not paused.
+// Queue UI in Web RemoteWebApp+Queue: summary-first cards, active-wait banner, semantic pills, and merge order.
 {
     const makeNode = tag => ({
-        tagName: tag, children: [], className: "", textContent: "", attributes: {}, disabled: false, title: "",
+        tagName: tag, children: [], className: "", textContent: "", attributes: {}, dataset: {}, disabled: false, title: "",
+        draggable: false, type: "", checked: false,
+        classList: { add() {}, remove() {} },
         append(...items) { this.children.push(...items); },
         setAttribute(k, v) { this.attributes[k] = String(v); },
+        addEventListener() {},
+        focus() {},
+        remove() {},
     });
+    const collectText = node => {
+        if (!node) return "";
+        if (typeof node === "string") return node;
+        return [node.textContent || "", ...(node.children || []).map(collectText)].join(" ");
+    };
     const context = vm.createContext({
-        document: { createElement: makeNode },
+        document: { createElement: makeNode, body: makeNode("body"), addEventListener() {} },
+        window: { confirm: () => true },
+        plainMentions: s => s,
         action() {},
         queueAction() {},
+        render() {},
     });
-    vm.runInContext(templateSlice("    function queueList(", "    function render("), context);
+    vm.runInContext(templateSlice("    const queueUIState=", "    function render("), context);
+
+    const summary = context.queueItemSummary({
+        id: "q1",
+        text: "(Handed off by Cantrip Home. This tab can't see the Home conversation, so this message carries everything needed.)\n\nGoal: Upgrade Queue UI across clients\n\nDepends on: Active CI build",
+        handoffSummary: "Upgrade Queue UI across clients",
+    });
+    same(summary.title, "Upgrade Queue UI across clients", "Web summary prefers handoffSummary");
+    same(summary.isHandoff, true, "Web summary detects Home handoff header");
+    same(summary.deps, ["Active CI build"], "Web summary extracts Depends on");
+    expect(!(summary.excerpt || "").includes("Handed off by Cantrip Home"), "Web excerpt strips handoff boilerplate");
+
     const held = context.queueList({
         id: "tab-wait",
         isCantripHome: false,
         queuePaused: false,
         queueHoldReason: "waiting on “Wait for benchmark”",
+        activeWaitCount: 2,
+        activeWaitTitles: ["Wait for benchmark", "Wait for deploy"],
         deliveryStatus: "Waiting for “Wait for benchmark” to finish before starting queued work.",
-        supportsChildTabs: false,
+        supportsChildTabs: true,
         supportsQueueSendNow: true,
-        queued: [{ id: "q1", text: "Analyze benchmark output" }],
+        supportsQueuePauseControl: true,
+        supportsQueueEdit: true,
+        supportsQueueMerge: true,
+        supportsQueueReorder: true,
+        queued: [
+            { id: "q1", text: "Analyze benchmark output", mergedCount: 2, plan: { kind: "fork", reason: "Independent" } },
+            { id: "q2", text: "Publish summary report" },
+        ],
     });
-    same(held.children[0].textContent, "Queue · 1 · waiting on “Wait for benchmark”",
-        "Web queue header surfaces the active-wait hold reason");
-    same(held.children[1].textContent, "Waiting for “Wait for benchmark” to finish before starting queued work.",
-        "Web queue note explains why queued work is held");
+    const text = collectText(held);
+    expect(text.includes("Queue · 2"), "Web queue header shows count");
+    expect(text.includes("Waiting on 2 active waits"), "Web queue banner surfaces active-wait hold");
+    expect(text.includes("Pause queue"), "Web queue banner offers Pause queue when supported");
+    expect(text.includes("Merged ×2"), "Web queue card renders merged pill");
+    expect(text.includes("Child tab suggested"), "Web queue card renders child-tab suggestion pill");
+    same(context.queueForkEligible({ supportsChildTabs: true }, { id: "q1", text: "Do thing" }, { isWaitNotice: false, deps: [] }), true,
+        "Web fork eligibility allows plain prompts when supported");
+    same(context.queueForkEligible({ supportsChildTabs: true }, { id: "q1", text: "Do thing" }, { isWaitNotice: true, deps: [] }), false,
+        "Web fork eligibility hides wait notices");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

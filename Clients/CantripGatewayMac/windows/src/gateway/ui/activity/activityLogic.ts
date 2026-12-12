@@ -577,3 +577,313 @@ export function queuePositionLabel(index: number): string {
 export function queuedText(prompt: { text: string; displayText?: string }): string {
   return plainMentions(prompt.displayText ?? prompt.text);
 }
+
+export type QueueTone = "accent" | "info" | "warning" | "danger" | "neutral";
+
+export interface QueuePill {
+  id: string;
+  label: string;
+  icon: "bell" | "pause.circle" | "arrow.triangle.branch" | "hourglass" | "arrow.up.circle" | "link" | "square.stack.3d.up" | "clock";
+  tone: QueueTone;
+}
+
+export interface QueueItemSummary {
+  title: string;
+  excerpt: string | null;
+  isHandoff: boolean;
+  isWaitNotice: boolean;
+  dependsOn: string[];
+  mergedCount: number | null;
+  batchedWithCount: number | null;
+  plain: string;
+}
+
+export interface QueueBannerSpec {
+  kind: "paused" | "failedHold" | "childMergeHold" | "activeWait" | "streaming" | "otherHold";
+  icon: "pause.circle" | "exclamationmark.triangle" | "arrow.triangle.branch" | "hourglass" | "bolt" | "clock";
+  tone: QueueTone;
+  title: string;
+  subtitle: string | null;
+  waitTitles: string[];
+  action: "resume" | "pause" | null;
+}
+
+const MAX_QUEUE_PILLS = 3;
+
+function stripMarkdownLine(line: string): string {
+  return line
+    .trim()
+    .replace(/^>+\s*/, "")
+    .replace(/^#{1,6}\s+/, "")
+    .replace(/^([-*+]|\d{1,9}[.)])\s+/, "")
+    .trim();
+}
+
+function shortenLabel(text: string, limit: number): string {
+  const single = text.replace(/\s+/g, " ").trim();
+  if (single.length <= limit) return single;
+  const slice = single.slice(0, limit);
+  const space = slice.lastIndexOf(" ");
+  const cut = space > limit / 2 ? slice.slice(0, space) : slice;
+  return `${cut.replace(/[\s.,;:!?-]+$/, "")}…`;
+}
+
+function firstSentence(line: string): string {
+  if (line.length <= 72) return line;
+  const match = line.match(/^(.{18,}?[.!?])(?=\s|$)/);
+  return match ? match[1] : line;
+}
+
+function extractQueueDependencies(text: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const para of text.split("\n\n")) {
+    const t = para.trim();
+    if (!t.startsWith("Depends on:")) continue;
+    const body = t.slice("Depends on:".length).trim();
+    if (body && !seen.has(body.toLowerCase())) {
+      seen.add(body.toLowerCase());
+      out.push(body);
+    }
+  }
+  return out;
+}
+
+function cleanQueueBody(plain: string): string {
+  const paragraphs = plain.split("\n\n").map((p) => p.trim()).filter(Boolean);
+  if (paragraphs[0]?.startsWith("(Handed off by")) paragraphs.shift();
+  const kept = paragraphs.filter((p) =>
+    !p.startsWith("Depends on:")
+    && !p.startsWith("The user's message in Cantrip Home")
+    && !p.startsWith("When you finish, end your final reply")
+    && !p.startsWith("(Coding Specialist Agents")
+    && !p.startsWith("(Persistent memory"));
+  if (!kept.length) return plain;
+  if (kept[0].startsWith("Goal:")) kept[0] = kept[0].slice(5).trim();
+  else if (kept[0].startsWith("Consolidated request (")) {
+    const colon = kept[0].indexOf(":");
+    if (colon >= 0) {
+      const tail = kept[0].slice(colon + 1).trim();
+      if (tail) kept[0] = tail;
+    }
+  }
+  return kept.join("\n\n");
+}
+
+export function queueItemSummary(prompt: {
+  text: string;
+  displayText?: string;
+  images?: { id: string }[];
+  plan?: { title?: string };
+  handoffID?: string;
+  handoffSummary?: string;
+  dependsOn?: string[];
+  isWaitNotice?: boolean;
+  waitNoticeTitle?: string;
+  mergedCount?: number;
+  batchedWithCount?: number;
+}): QueueItemSummary {
+  const plain = queuedText(prompt).replace(/\r\n/g, "\n").trim();
+  const isHandoff = Boolean(prompt.handoffID || plain.startsWith("(Handed off by"));
+  const isWaitNotice = Boolean(prompt.isWaitNotice || plain.startsWith("(Automated: your wait "));
+  const deps = prompt.dependsOn?.filter((d) => d.trim()).length
+    ? prompt.dependsOn.filter((d) => d.trim())
+    : extractQueueDependencies(plain);
+  const mergedMatch = plain.match(/merged from (\d+) queued items/);
+  const rawMerged = prompt.mergedCount ?? (mergedMatch ? Number(mergedMatch[1]) : null);
+  const body = cleanQueueBody(plain);
+
+  let title = "";
+  if (isWaitNotice && trimmed(prompt.waitNoticeTitle)) title = trimmed(prompt.waitNoticeTitle);
+  else if (trimmed(prompt.handoffSummary)) title = shortenLabel(trimmed(prompt.handoffSummary), 96);
+  else if (trimmed(prompt.plan?.title)) title = shortenLabel(trimmed(prompt.plan?.title), 96);
+  else {
+    const first = body.split("\n").map(stripMarkdownLine).find(Boolean) ?? "";
+    title = first ? shortenLabel(firstSentence(first), 96) : (prompt.images?.length ? `${prompt.images.length} attached ${prompt.images.length === 1 ? "image" : "images"}` : "Queued prompt");
+  }
+
+  const condensed = body.split("\n").map(stripMarkdownLine).filter(Boolean).slice(0, 4).join(" ").replace(/\s+/g, " ").trim();
+  const normTitle = title.replace(/[….]+$/, "").toLowerCase();
+  const normBody = condensed.replace(/[….]+$/, "").toLowerCase();
+  let excerpt: string | null = null;
+  if (condensed && normBody !== normTitle) {
+    if (normBody.startsWith(normTitle)) {
+      const rest = condensed.slice(normTitle.length).replace(/^[\s.:—-]+/, "").trim();
+      excerpt = rest ? shortenLabel(rest, 160) : null;
+    } else {
+      excerpt = shortenLabel(condensed, 160);
+    }
+  }
+
+  return {
+    title,
+    excerpt,
+    isHandoff,
+    isWaitNotice,
+    dependsOn: deps,
+    mergedCount: rawMerged && rawMerged >= 2 ? rawMerged : null,
+    batchedWithCount: prompt.batchedWithCount && prompt.batchedWithCount >= 2 ? prompt.batchedWithCount : null,
+    plain,
+  };
+}
+
+export function isQueueItemForkEligible(
+  prompt: { text: string },
+  summary: QueueItemSummary,
+  supportsChildTabs: boolean,
+  unavailableReason: string | null,
+): boolean {
+  if (!supportsChildTabs || unavailableReason) return false;
+  if (summary.isWaitNotice || summary.dependsOn.length > 0) return false;
+  const raw = prompt.text.trim();
+  return !raw.startsWith("/") && !raw.startsWith("!");
+}
+
+export function queueItemPills(
+  prompt: { plan?: { kind?: string } },
+  summary: QueueItemSummary,
+  index: number,
+  options: { isPaused: boolean; activeWaitHold: boolean; childMergeHold: boolean },
+): { visible: QueuePill[]; overflowCount: number } {
+  const all: QueuePill[] = [];
+  if (summary.isWaitNotice) {
+    all.push({ id: "wait-notice", label: "Wait notice", icon: "bell", tone: "info" });
+  } else if (index === 0) {
+    if (options.isPaused) all.push({ id: "paused", label: "Paused", icon: "pause.circle", tone: "warning" });
+    else if (options.childMergeHold) all.push({ id: "child-merge", label: "Child merging", icon: "arrow.triangle.branch", tone: "info" });
+    else if (options.activeWaitHold) all.push({ id: "wait-hold", label: "Waiting on wait", icon: "hourglass", tone: "warning" });
+    else all.push({ id: "next", label: "Next", icon: "arrow.up.circle", tone: "accent" });
+  }
+  if (summary.dependsOn.length === 1) {
+    all.push({ id: "depends", label: `Depends on: ${shortenLabel(summary.dependsOn[0], 34)}`, icon: "link", tone: "warning" });
+  } else if (summary.dependsOn.length > 1) {
+    all.push({ id: "depends", label: `Blocked by ${summary.dependsOn.length}`, icon: "link", tone: "warning" });
+  }
+  if (summary.mergedCount) {
+    all.push({ id: "merged", label: `Merged ×${summary.mergedCount}`, icon: "arrow.triangle.branch", tone: "info" });
+  }
+  if (summary.batchedWithCount) {
+    all.push({ id: "batch", label: `Batch ×${summary.batchedWithCount}`, icon: "square.stack.3d.up", tone: "info" });
+  } else if (prompt.plan?.kind === "batch") {
+    all.push({ id: "batch", label: "Batched", icon: "square.stack.3d.up", tone: "info" });
+  }
+  if (prompt.plan?.kind === "fork" && !summary.dependsOn.length && !summary.isWaitNotice) {
+    all.push({ id: "plan-fork", label: "Child tab suggested", icon: "arrow.triangle.branch", tone: "info" });
+  } else if (prompt.plan?.kind === "wait") {
+    all.push({ id: "plan-wait", label: "Waiting", icon: "clock", tone: "neutral" });
+  }
+  return {
+    visible: all.slice(0, MAX_QUEUE_PILLS),
+    overflowCount: Math.max(0, all.length - MAX_QUEUE_PILLS),
+  };
+}
+
+export function queueBanner(session: {
+  queuedCount: number;
+  isStreaming: boolean;
+  status?: string;
+  deliveryStatus?: string;
+  queuePaused?: boolean;
+  queueHoldReason?: string;
+  activeWaitCount?: number;
+  activeWaitTitles?: string[];
+  childMergeHold?: boolean;
+  queueHeldByFailedRun?: boolean;
+  currentTaskSummary?: string;
+  supportsQueuePauseControl?: boolean;
+}): QueueBannerSpec | null {
+  const count = session.queuedCount;
+  const countLabel = `${count} ${count === 1 ? "message" : "messages"}`;
+  const canPause = session.supportsQueuePauseControl === true && count > 0;
+
+  if (session.queuePaused === true) {
+    return {
+      kind: "paused",
+      icon: "pause.circle",
+      tone: "warning",
+      title: "Queue paused",
+      subtitle: session.isStreaming
+        ? "Current work continues unaffected; queued items wait for Resume."
+        : "Resume to run from #1, or Send now on a single item.",
+      waitTitles: [],
+      action: "resume",
+    };
+  }
+  if (session.queueHeldByFailedRun === true) {
+    return {
+      kind: "failedHold",
+      icon: "exclamationmark.triangle",
+      tone: "danger",
+      title: "Queue stopped after an error",
+      subtitle: session.currentTaskSummary || session.deliveryStatus || "Continue the stopped run in chat, or Send now on a queued item.",
+      waitTitles: [],
+      action: null,
+    };
+  }
+  if (session.childMergeHold === true) {
+    return {
+      kind: "childMergeHold",
+      icon: "arrow.triangle.branch",
+      tone: "info",
+      title: "Waiting for child tab to merge",
+      subtitle: session.currentTaskSummary || "Queued items resume automatically once the merge finishes.",
+      waitTitles: [],
+      action: canPause ? "pause" : null,
+    };
+  }
+  const waitTitles = (session.activeWaitTitles ?? []).filter((t) => t.trim());
+  const waitCount = Math.max(session.activeWaitCount ?? 0, waitTitles.length);
+  if (waitCount > 0) {
+    return {
+      kind: "activeWait",
+      icon: "hourglass",
+      tone: "warning",
+      title: waitCount === 1 && waitTitles[0]
+        ? `Waiting for “${waitTitles[0]}”`
+        : waitCount > 1
+          ? `Waiting on ${waitCount} active waits`
+          : "Waiting on an active wait",
+      subtitle: `${countLabel} will run once ${waitCount === 1 ? "this wait finishes" : "all waits finish"}.`,
+      waitTitles,
+      action: canPause ? "pause" : null,
+    };
+  }
+  if (session.isStreaming) {
+    return {
+      kind: "streaming",
+      icon: "bolt",
+      tone: "accent",
+      title: "Current task running",
+      subtitle: session.currentTaskSummary
+        || (session.status ? `${session.status} · ${countLabel} will follow` : `${countLabel} will follow in order.`),
+      waitTitles: [],
+      action: canPause ? "pause" : null,
+    };
+  }
+  if (session.queueHoldReason) {
+    return {
+      kind: "otherHold",
+      icon: "clock",
+      tone: "warning",
+      title: "Queue held",
+      subtitle: session.deliveryStatus || `Waiting: ${session.queueHoldReason}.`,
+      waitTitles: [],
+      action: null,
+    };
+  }
+  return null;
+}
+
+export function orderedMergeIDs(selected: ReadonlySet<string>, queued: readonly { id: string }[]): string[] {
+  return queued.map((q) => q.id).filter((id) => selected.has(id));
+}
+
+export function movedToEdge(id: string, toTop: boolean, queued: readonly { id: string }[]): string[] {
+  const ids = queued.map((q) => q.id);
+  const index = ids.indexOf(id);
+  if (index < 0) return ids;
+  ids.splice(index, 1);
+  if (toTop) ids.unshift(id);
+  else ids.push(id);
+  return ids;
+}

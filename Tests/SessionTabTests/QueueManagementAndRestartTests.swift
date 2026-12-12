@@ -269,11 +269,47 @@ extension SessionTabTests {
         precondition(reorderStatus == 200 && tab.queued.map(\.id) == [id3, id1, id2])
 
         // POST /queue/merge merges two items at the earliest position.
-        let (mergeStatus, _) = try await call("POST", "/api/v1/sessions/\(tab.id.uuidString)/queue/merge",
+        let (mergeStatus, mergeResp) = try await call("POST", "/api/v1/sessions/\(tab.id.uuidString)/queue/merge",
                                               body: ["ids": [id3.uuidString, id2.uuidString], "text": "Merged 3 and 2"])
         precondition(mergeStatus == 200 && tab.queued.count == 2
                      && tab.queued[0].id == id3 && tab.queued[0].text == "Merged 3 and 2"
                      && tab.queued[1].id == id1)
+        let mergeSession = mergeResp["session"] as? [String: Any]
+        precondition(mergeSession?["supportsQueuePauseControl"] as? Bool == true,
+                     "Session snapshot must advertise supportsQueuePauseControl")
+        precondition((mergeSession?["currentTaskSummary"] as? String)?.contains("Active remote task") == true,
+                     "Session snapshot must expose currentTaskSummary while streaming")
+
+        // POST /pauseQueue pauses queue draining without stopping the active streaming turn.
+        let (pauseStatus, pauseResp) = try await call("POST", "/api/v1/sessions/\(tab.id.uuidString)/pauseQueue")
+        precondition(pauseStatus == 200)
+        precondition(tab.queuePaused == true && tab.isStreaming == true,
+                     "pauseQueue must pause the queue while keeping the active turn streaming")
+        let pauseSession = pauseResp["session"] as? [String: Any]
+        precondition(pauseSession?["queuePaused"] as? Bool == true)
+
+        // POST /resumeQueue clears queuePaused cleanly.
+        let (resumeStatus, resumeResp) = try await call("POST", "/api/v1/sessions/\(tab.id.uuidString)/resumeQueue")
+        precondition(resumeStatus == 200 && tab.queuePaused == false)
+        let resumeSession = resumeResp["session"] as? [String: Any]
+        precondition(resumeSession?["queuePaused"] as? Bool == false)
+
+        // Handoff prompt with Depends on surfaces structured dependsOn in snapshot.
+        let handoffWithDep = """
+        (Handed off by Cantrip Home. This tab can't see the Home conversation, so this message carries everything needed.)
+
+        Goal: Ship queue UI improvements
+
+        Depends on: Wait for release build to finish
+        """
+        tab.submitRemote(handoffWithDep, mode: .queue)
+        let (snapStatus, snapResp) = try await call("GET", "/api/v1/sessions/\(tab.id.uuidString)")
+        precondition(snapStatus == 200)
+        let snapSession = snapResp["session"] as? [String: Any]
+        let snapQueued = snapSession?["queued"] as? [[String: Any]] ?? []
+        let lastQueued = snapQueued.last
+        precondition((lastQueued?["dependsOn"] as? [String]) == ["Wait for release build to finish"],
+                     "Queued handoff snapshot must extract structured dependsOn: \(String(describing: lastQueued?["dependsOn"]))")
     }
 
     @MainActor

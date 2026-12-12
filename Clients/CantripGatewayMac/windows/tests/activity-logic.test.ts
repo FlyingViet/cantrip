@@ -5,8 +5,8 @@ import {
   buildQueueOrigin, buildQueueExtra, buildQueuePipelineLabel, buildQueueSteps, buildQueueState, listedBuilds, listedTabTasks, tabBackgroundLabel, backgroundSubagents, backgroundTaskAccessibilityLabel,
   backgroundTaskIcon, backgroundTaskSummary, backgroundTaskTitle, backgroundTasksStatusLine, canStopSubagent, capitalized,
   elapsedAccessibilityLabel, elapsedLabel, handoffNeedsAnswer, handoffStatusText, handoffSummary, handoffTabTitle,
-  isLabelledSummary, isLive, liveBackgroundSubagents, liveForegroundSubagents, needsInputRuns, otherRuns, promptPages,
-  promptPreview, queuedRunDetail, queuePositionLabel, recentStepsTitle, relativeNamed, remainingInputs, runCanExpand, runDetail,
+  isLabelledSummary, isLive, isQueueItemForkEligible, liveBackgroundSubagents, liveForegroundSubagents, movedToEdge, needsInputRuns, orderedMergeIDs, otherRuns, promptPages,
+  promptPreview, queueBanner, queuedRunDetail, queueItemPills, queueItemSummary, queuePositionLabel, recentStepsTitle, relativeNamed, remainingInputs, runCanExpand, runDetail,
   runIcon, runNeedsInput, runResult, runShowsResult, runStatusText, runTabTitle, stackLayout, subagentAccessibilityLabel,
   subagentCurrentWork, subagentDisplayName, subagentMetaLine, subagentStatusText, subagentSummaryLine, summaryLabel, tokenLabel,
 } from "../src/gateway/ui/activity/activityLogic";
@@ -280,6 +280,61 @@ describe("queue", () => {
     expect(promptPages("")).toEqual([""]);
     expect(queuePositionLabel(0)).toBe("Next in queue");
     expect(queuePositionLabel(2)).toBe("Queue position 3");
+  });
+
+  it("extracts clean summaries, strips handoff boilerplate, caps pills, and guards fork eligibility", () => {
+    const prompt = {
+      id: "q1",
+      text: "(Handed off by Cantrip Home. This tab can't see the Home conversation, so this message carries everything needed.)\n\nGoal: Redesign the Queue UI\n\nContext:\n- Mobile list is cluttered.\n\nDepends on: Active CI build",
+      handoffSummary: "Redesign the Queue UI",
+      mergedCount: 2,
+      batchedWithCount: 3,
+      plan: { kind: "fork" as const, title: "Queue UI", reason: "Independent work" },
+    };
+    const summary = queueItemSummary(prompt);
+    expect(summary.title).toBe("Redesign the Queue UI");
+    expect(summary.isHandoff).toBe(true);
+    expect(summary.dependsOn).toEqual(["Active CI build"]);
+    expect(summary.excerpt).not.toContain("Handed off by Cantrip Home");
+    expect(summary.plain).toContain("Redesign the Queue UI");
+
+    const pills = queueItemPills(prompt, summary, 0, { isPaused: true, activeWaitHold: true, childMergeHold: false });
+    expect(pills.visible).toHaveLength(3);
+    expect(pills.overflowCount).toBeGreaterThan(0);
+    expect(pills.visible[0].label).toBe("Paused");
+
+    expect(isQueueItemForkEligible(prompt, summary, true, null)).toBe(false);
+    expect(isQueueItemForkEligible({ id: "q2", text: "Refactor styles" }, queueItemSummary({ id: "q2", text: "Refactor styles" }), true, null)).toBe(true);
+    expect(isQueueItemForkEligible({ id: "w1", text: "Wait done", isWaitNotice: true }, queueItemSummary({ id: "w1", text: "Wait done", isWaitNotice: true }), true, null)).toBe(false);
+  });
+
+  it("builds banners for streaming, active waits, and paused failure holds, and preserves queue order", () => {
+    const base = {
+      id: "s1", title: "App", workdir: "/tmp", isStreaming: false, canResume: false, councilMode: false,
+      queuedCount: 2, supportsQueuePauseControl: true,
+    };
+    expect(queueBanner({ ...base, isStreaming: true, currentTaskSummary: "Building binary" })).toMatchObject({
+      title: "Current task running",
+      subtitle: "Building binary",
+      action: "pause",
+    });
+    expect(queueBanner({ ...base, activeWaitCount: 2, activeWaitTitles: ["CI", "Deploy"] })).toMatchObject({
+      title: "Waiting on 2 active waits",
+      waitTitles: ["CI", "Deploy"],
+      action: "pause",
+    });
+    expect(queueBanner({ ...base, queueHeldByFailedRun: true })).toMatchObject({
+      title: "Queue stopped after an error",
+    });
+    expect(queueBanner({ ...base, queuePaused: true })).toMatchObject({
+      title: "Queue paused",
+      action: "resume",
+    });
+
+    const items = [{ id: "a" }, { id: "b" }, { id: "c" }];
+    expect(orderedMergeIDs(new Set(["c", "a"]), items)).toEqual(["a", "c"]);
+    expect(movedToEdge("c", true, items)).toEqual(["c", "a", "b"]);
+    expect(movedToEdge("a", false, items)).toEqual(["b", "c", "a"]);
   });
 });
 

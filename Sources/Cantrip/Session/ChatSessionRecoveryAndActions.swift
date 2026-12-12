@@ -1223,6 +1223,13 @@ extension ChatSession {
         }
     }
 
+    /// Pauses the queue without stopping the currently running turn.
+    func pauseQueue() {
+        guard !queued.isEmpty else { return }
+        queuePaused = true
+        deliveryStatus = isStreaming ? Self.pausedWhileStreamingStatus : Self.stoppedQueueStatus
+    }
+
     /// Runs the paused queue again, from its first message.
     func resumeQueue() {
         guard queuePaused else { return }
@@ -1232,6 +1239,7 @@ extension ChatSession {
     }
 
     static let stoppedQueueStatus = "Queue paused. Resume to run the queued messages, or Send now on one."
+    static let pausedWhileStreamingStatus = "Queue paused. Current work continues; tap Resume when ready."
 
     /// Stops only the running turn; queued prompts (other handoffs) still run after it.
     func stopCurrentRun() {

@@ -236,96 +236,17 @@ extension LauncherView {
                     keycap("⌘↩", "interrupt")
                 }
             }
-            if let status = session.deliveryStatus {
+            if !session.queued.isEmpty {
+                LauncherQueueSection(
+                    session: session,
+                    manager: manager,
+                    onFork: { forkQueued($0) }
+                )
+            } else if let status = session.deliveryStatus {
                 Text(status)
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-            }
-            if session.queuePaused {
-                // Stop paused the queue; it runs again only when asked.
-                Button {
-                    session.resumeQueue()
-                } label: {
-                    Label("Resume queue", systemImage: "play.circle")
-                }
-                .font(.caption)
-                .help("Run the queued messages again, from the first one")
-            }
-            ForEach(Array(session.queued.enumerated()), id: \.offset) { index, item in
-                HStack(spacing: 6) {
-                    Text("\(index + 1)")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 14, height: 14)
-                        .background(Circle().fill(.quaternary))
-                    PromptTextView(text: item.text)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    Spacer()
-                    if let plan = session.queuePlans[item.id] {
-                        Text(plan.reason)
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(plan.kind == .fork ? AnyShapeStyle(ChildTabColors.lane) : AnyShapeStyle(.secondary))
-                            .lineLimit(1)
-                            .truncationMode(.tail)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 1)
-                            .background(plan.kind == .fork ? AnyShapeStyle(ChildTabColors.lane.opacity(0.13)) : AnyShapeStyle(.quaternary),
-                                        in: Capsule())
-                            .layoutPriority(-1)
-                            .help(plan.reason)
-                    }
-                    if session.supportsChildTabs {
-                        let unavailable = manager.childTabs.forkUnavailableReason(session)
-                        Button(action: { forkQueued(item.id) }) {
-                            Image(systemName: "arrow.triangle.branch")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(unavailable == nil ? AnyShapeStyle(ChildTabColors.lane) : AnyShapeStyle(.tertiary))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(unavailable != nil)
-                        .help(unavailable ?? "Run in a child tab: its own tab and branch, merged back when it's done.")
-                        .accessibilityLabel("Run in Child Tab")
-                        .accessibilityHint(unavailable ?? "")
-                    }
-                    if session.queued.count > 1 {
-                        Button(action: { try? session.moveQueued(id: item.id, toIndex: max(0, index - 1)) }) {
-                            Image(systemName: "chevron.up")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(index == 0 ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(index == 0)
-                        .help("Move earlier in queue")
-                        .accessibilityLabel("Move earlier in queue")
-                        Button(action: { try? session.moveQueued(id: item.id, toIndex: min(session.queued.count - 1, index + 1)) }) {
-                            Image(systemName: "chevron.down")
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(index >= session.queued.count - 1 ? AnyShapeStyle(.quaternary) : AnyShapeStyle(.secondary))
-                        }
-                        .buttonStyle(.plain)
-                        .disabled(index >= session.queued.count - 1)
-                        .help("Move later in queue")
-                        .accessibilityLabel("Move later in queue")
-                    }
-                    Button(action: { session.sendQueuedNow(id: item.id) }) {
-                        Image(systemName: "arrow.up.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.secondary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Send now, without waiting. Anything already running keeps going in the background.")
-                    .accessibilityLabel("Send now")
-                    Button(action: { session.removeQueued(at: index) }) {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.tertiary)
-                    }
-                    .buttonStyle(.plain)
-                    .help("Remove from queue")
-                }
             }
         }
         .padding(.horizontal, 16)
