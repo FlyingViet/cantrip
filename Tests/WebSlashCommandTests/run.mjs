@@ -725,6 +725,49 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "Web Activity strip renders concise neutral summary with build duration & consult count");
     same(actContext.activityDuration(54), "0:54", "Web activityDuration formats sub-minute elapsed");
     same(actContext.activityDuration(113), "1m 53s", "Web activityDuration formats multi-minute elapsed");
+
+    // Automated wait/scheduled notice parsing & collapsible disclosure rendering (Web RemoteWebApp+Replies).
+    const autoExpanded = new Set();
+    const autoContext = vm.createContext({
+        document: {
+            createElement: tag => {
+                const n = makeNode(tag);
+                n.style = {};
+                return n;
+            },
+            createElementNS: (_ns, tag) => ({ tagName: tag, attributes: {}, innerHTML: "", setAttribute(k, v) { this.attributes[k] = String(v); } }),
+        },
+        remember(el, key) { el.key = key; el.open = autoExpanded.has(key); return el; },
+        plainMentions: s => s,
+        navigator: { clipboard: { writeText: async () => {} } },
+        setTimeout,
+        expanded: autoExpanded,
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppReplyScript"]), autoContext);
+    const waitRaw = '(Automated: your wait \u201cWaits for nightly build to finish\u201d ended: process 77469 exited with status 0 after 23 min.)\n\nIts last output (/Users/example/.cache/Cantrip/home/waits/EXAMPLE-WAIT.log):\n```\n1390.83 real\n```\n\nDo the step it was waiting for now, or say why not.';
+    const parsedWait = autoContext.parseAutomatedNotice(waitRaw);
+    same(parsedWait.kind, "wait", "Web parses wait wake-up kind");
+    same(parsedWait.tone, "success", "Web marks exit 0 as success tone");
+    same(parsedWait.statusChip, "exit 0", "Web extracts exit 0 chip");
+    same(parsedWait.durationChip, "23 min", "Web extracts 23 min duration");
+    same(parsedWait.summary, "Automated follow-up ran after wait: Waits for nightly build to finish", "Web builds wait summary");
+    same(parsedWait.rawText, waitRaw, "Web preserves raw prompt verbatim");
+    const el = autoContext.automatedNoticeElement(parsedWait, "m-wait", "8:45 AM");
+    same(el.tagName, "details", "Web renders automated notice as native collapsible details");
+    same(el.open, false, "Web automated notice is collapsed by default");
+    const elText = collectText(el);
+    expect(elText.includes("Automated follow-up ran after wait:") && elText.includes("exit 0") && elText.includes("23 min") && elText.includes("1390.83 real"),
+        "Web automated notice includes summary, chips, and full raw log inside disclosure");
+    const timeoutWait = autoContext.parseAutomatedNotice('(Automated: your wait \u201cCI (prod)\u201d ended: it was still waiting at its deadline (14:30), so Cantrip stopped it.)');
+    same([timeoutWait.tone, timeoutWait.statusChip, timeoutWait.title], ["warning", "Timed out", "CI (prod)"],
+        "Web handles nested parens and deadline timeout warning");
+    const lateStep = autoContext.parseAutomatedNotice('(Automated: the step you scheduled for 19:00 is due: Check run 32.)\n\n(Delivered late: Cantrip wasn\'t running at 19:00.)');
+    same([lateStep.kind, lateStep.tone, lateStep.statusChip], ["scheduledStep", "warning", "Late · 19:00"],
+        "Web parses late scheduled step");
+    same(autoContext.parseAutomatedNotice("Can we make (Automated: your wait) smaller?"), null,
+        "Web does not hijack normal user messages mentioning Automated mid-sentence");
+    same(autoContext.parseAutomatedNotice("(Automated: unclosed"), null,
+        "Web ignores unclosed automated prefix");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

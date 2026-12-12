@@ -285,6 +285,10 @@ struct SessionTabTests {
             try await testWaitNoticesDuringTurn()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "automated-notice" {
+            try testAutomatedNotices()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "journal-deltas" {
             try await testSubagentJournalDeltas()
             return
@@ -618,6 +622,7 @@ struct SessionTabTests {
         try await testCodeMode()
         try await testMuse()
         try testBuildQueue()
+        try testAutomatedNotices()
         try await testThreadTags()
         try testCantripHomeRunSummaries()
         try testSubagentPlacement()

@@ -26,6 +26,30 @@ extension RemoteControlServer {
     .agent-modal-title{flex:1;min-width:0;display:grid;gap:2px}.agent-modal-title strong{font-size:15px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .agent-modal-body{max-height:calc(88vh - 110px);overflow:auto;padding:16px 18px}
     .agent-modal-body .prose>:first-child{margin-top:0}.agent-modal-body .prose>:last-child{margin-bottom:0}
+    .automated-notice{width:100%;border:1px solid var(--line);border-radius:11px;background:var(--surface);color:var(--text);font-size:12.5px;font-weight:400;line-height:1.4;overflow:hidden}
+    .automated-notice.warning{border-color:color-mix(in srgb,var(--orange) 38%,var(--line));background:color-mix(in srgb,var(--orange) 8%,var(--surface))}
+    .automated-notice>summary{display:flex;align-items:center;gap:7px;min-height:36px;padding:6px 10px;cursor:pointer;list-style:none}
+    .automated-notice>summary::-webkit-details-marker{display:none}
+    .automated-notice>summary:hover{background:color-mix(in srgb,var(--text) 4%,transparent)}
+    .automated-notice>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:10px}
+    @media(pointer:coarse){.automated-notice>summary{min-height:44px;padding:8px 11px}}
+    .automated-notice-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;color:var(--secondary)}
+    .automated-notice.success .automated-notice-icon{color:var(--green)}
+    .automated-notice.warning .automated-notice-icon{color:var(--orange)}
+    .automated-notice-title{flex:1;min-width:0;font-weight:500;color:var(--text);opacity:.9;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .automated-notice[open] .automated-notice-title{white-space:normal;overflow:visible}
+    .automated-notice-meta{flex:none;display:inline-flex;align-items:center;gap:5px;font-variant-numeric:tabular-nums}
+    .automated-notice-chip{display:inline-flex;align-items:center;padding:1.5px 7px;border-radius:999px;font-size:11px;font-weight:600;background:var(--surface-2);color:var(--secondary);white-space:nowrap}
+    .automated-notice-chip.success{color:var(--green);background:color-mix(in srgb,var(--green) 14%,transparent)}
+    .automated-notice-chip.warning{color:var(--orange);background:color-mix(in srgb,var(--orange) 15%,transparent)}
+    .automated-notice-clock{font-size:11px;color:var(--tertiary);white-space:nowrap}
+    .automated-notice-chev{flex:none;color:var(--tertiary);font-size:15px;line-height:1;transition:transform .14s}
+    .automated-notice[open] .automated-notice-chev{transform:rotate(90deg)}
+    .automated-notice-body{display:grid;gap:8px;padding:8px 10px 10px;border-top:1px solid var(--line)}
+    .automated-notice-head{display:flex;align-items:center;gap:8px;min-width:0}
+    .automated-notice-detail{flex:1;min-width:0;display:grid;gap:2px;font-size:11.5px;color:var(--secondary);overflow-wrap:anywhere}
+    .automated-notice-log{font-size:11px;color:var(--tertiary);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .automated-notice-raw{margin:0;padding:8px 9px;max-height:min(260px,38vh);overflow:auto;border-radius:7px;background:color-mix(in srgb,var(--text) 5%,transparent);font:11.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
     """
 
     static let webAppReplyScript = """
@@ -44,7 +68,7 @@ extension RemoteControlServer {
     function fillChildConversationBody(sessionID,child,body,open,session){body.replaceChildren();const cacheKey=`${sessionID}:${child.id}`,cached=childConversations.get(cacheKey);
       if(cached?.messages?.length){const childSession={id:child.id,isLocalPrivate:false,isStreaming:false,messages:cached.messages};
         for(const msg of cached.messages){if(msg.role==="freshStart")continue;
-          if(msg.role==="user"){const wrap=document.createElement("div");wrap.style.display="grid";wrap.style.justifyItems="end";wrap.style.gap="4px";const text=msg.displayText??msg.text??"";if(text){const p=document.createElement("p");p.className="child-prompt";p.textContent=plainMentions(text);wrap.append(p)}if(msg.images?.length)appendAttachments(wrap,child.id,msg.images);body.append(wrap);continue}
+          if(msg.role==="user"){const wrap=document.createElement("div");wrap.style.display="grid";wrap.style.justifyItems="end";wrap.style.gap="4px";const text=msg.displayText??msg.text??"";const autoNotice=parseAutomatedNotice(text,msg.automatedNotice);if(autoNotice){wrap.style.justifyItems="stretch";wrap.append(automatedNoticeElement(autoNotice,msg.id?`child:${child.id}:${msg.id}`:null,activityClock(msg.createdAt)))}else if(text){const p=document.createElement("p");p.className="child-prompt";p.textContent=plainMentions(text);wrap.append(p)}if(msg.images?.length)appendAttachments(wrap,child.id,msg.images);body.append(wrap);continue}
           if(msg.role==="error"){const err=document.createElement("p");err.className="child-note";err.textContent=msg.text||"";body.append(err);continue}
           const item=document.createElement("div"),who=document.createElement("span");item.className="child-reply-full";who.className="child-who";who.textContent=msg.author||child.title;item.append(who);
           appendReply(item,msg,[],childSession);
@@ -131,5 +155,80 @@ extension RemoteControlServer {
       if(isOpen)fillBody();
       if(canExpand)headerEl.onclick=()=>{const next=body.hidden;body.hidden=!next;card.classList.toggle("open",next);headerEl.setAttribute("aria-expanded",String(next));if(subEl)subEl.hidden=next;if(readBtn)readBtn.hidden=next;if(next){expanded.add(key);fillBody()}else expanded.delete(key)};
       card.append(body);return card}
+    function extractBalancedAutomatedHeader(trimmed){if(!trimmed.startsWith("(Automated:"))return null;const breakIdx=trimmed.indexOf("\\n\\n");const head=breakIdx>=0?trimmed.slice(0,breakIdx):trimmed;let depth=0,close=-1;
+      for(let i=0;i<head.length;i++){const ch=head[i];if(ch==="(")depth++;else if(ch===")"){depth--;if(depth===0){close=i;break}}}
+      if(close<11)return null;return head.slice(11,close).trim()}
+    function parseAutomatedNotice(rawText,meta){const text=String(rawText??"");
+      const finalize=m=>{const kind=m.kind||"automated",title=String(m.title||"").trim(),detail=m.detail?String(m.detail).trim():"";
+        let tone="neutral";
+        if(kind==="wait"){if(typeof m.exitCode==="number")tone=m.exitCode===0?"success":"warning";else if(m.timedOut||m.stopped)tone="warning"}
+        else if(kind==="scheduledStep"&&m.late)tone="warning";
+        const summary=kind==="wait"?(title?`Automated follow-up ran after wait: ${title}`:"Automated follow-up ran after wait")
+          :kind==="scheduledStep"?(title?`Automated scheduled step: ${title}`:"Automated scheduled step ran")
+          :(title?`Automated follow-up: ${title}`:"Automated follow-up ran");
+        let statusChip=null;
+        if(kind==="wait"){if(typeof m.exitCode==="number")statusChip=m.exitCode===0?"exit 0":`Failed · exit ${m.exitCode}`;else if(m.timedOut)statusChip="Timed out";else if(m.stopped)statusChip="Stopped"}
+        else if(kind==="scheduledStep"){statusChip=m.late?(m.scheduledFor?`Late · ${m.scheduledFor}`:"Late"):(m.scheduledFor||null)}
+        const durationChip=m.duration?String(m.duration).trim():null;
+        const earlierChip=(typeof m.earlierCount==="number"&&m.earlierCount>0)?`+${m.earlierCount} earlier`:null;
+        const base=kind==="wait"?(title?`Automated follow-up after wait: ${title}`:"Automated follow-up after wait")
+          :kind==="scheduledStep"?(title?`Scheduled step: ${title}`:"Scheduled step")
+          :(title?`Automated: ${title}`:"Automated follow-up");
+        const metaParts=[statusChip,durationChip].filter(Boolean);
+        const compactPreview=metaParts.length?`${base} (${metaParts.join(", ")})`:base;
+        return {kind,title,detail,tone,summary,statusChip,durationChip,earlierChip,compactPreview,logPath:m.logPath||null,rawText:text}};
+      if(meta&&typeof meta==="object"&&meta.kind)return finalize(meta);
+      const normalized=text.replace(/\\r\\n/g,"\\n"),trimmed=normalized.trim();
+      const header=extractBalancedAutomatedHeader(trimmed);if(!header)return null;
+      const inner=header.endsWith(".")?header.slice(0,-1).trim():header;if(!inner)return null;
+      const logMatch=normalized.match(/Its last output \\(([^)\\n]+)\\):/),logPath=logMatch?logMatch[1].trim():null;
+      const earlierMatch=normalized.match(/This notice replaces (\\d+) earlier one/),earlierCount=earlierMatch?Number(earlierMatch[1]):null;
+      if(inner.startsWith("your wait ")){const body=inner.slice(10).trim();let title="",how="";
+        if(body.startsWith("\\u201c")&&body.includes("\\u201d ended:")){const i=body.indexOf("\\u201d ended:");title=body.slice(1,i).trim();how=body.slice(i+8).trim()}
+        else if(body.startsWith('"')&&body.includes('" ended:')){const i=body.indexOf('" ended:');title=body.slice(1,i).trim();how=body.slice(i+8).trim()}
+        else if(body.includes(" ended:")){const i=body.indexOf(" ended:");title=body.slice(0,i).replace(/^["\\u201c\\u201d\\s]+|["\\u201c\\u201d\\s]+$/g,"").trim();how=body.slice(i+7).trim()}
+        else{title=body.replace(/^["\\u201c\\u201d\\s]+|["\\u201c\\u201d\\s]+$/g,"").trim()}
+        const exitMatch=how.match(/exited with status (-?\\d+)/),exitCode=exitMatch?Number(exitMatch[1]):undefined;
+        const lower=how.toLowerCase(),timedOut=lower.includes("deadline")||lower.includes("timed out");
+        const stopped=!timedOut&&exitCode===undefined&&(lower.includes("without an exit status")||lower.includes("stopped or killed"));
+        const durMatch=how.match(/\\bafter\\s+(?:about\\s+)?(\\d+(?:\\.\\d+)?\\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)(?:\\s+\\d+\\s*(?:s|sec|m|min|h|hr))?)\\b/i);
+        return finalize({kind:"wait",title,detail:how,exitCode,timedOut,stopped,duration:durMatch?durMatch[1].trim():null,logPath,earlierCount})}
+      const stepPrefix="the step you scheduled for ";
+      if(inner.startsWith(stepPrefix)){const body=inner.slice(stepPrefix.length).trim();let scheduledFor=null,title=body;
+        const dueIdx=body.indexOf(" is due:");if(dueIdx>=0){scheduledFor=body.slice(0,dueIdx).trim()||null;title=body.slice(dueIdx+8).trim()}
+        const late=normalized.includes("(Delivered late:")||normalized.includes("(Home background runs were still running");
+        return finalize({kind:"scheduledStep",title,detail:scheduledFor?`Scheduled for ${scheduledFor}`:"",scheduledFor,late,logPath,earlierCount})}
+      return finalize({kind:"automated",title:inner,logPath,earlierCount})}
+    function automatedNoticeGlyph(notice){const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 16 16");svg.setAttribute("width","14");svg.setAttribute("height","14");svg.setAttribute("aria-hidden","true");svg.setAttribute("fill","none");svg.setAttribute("stroke","currentColor");svg.setAttribute("stroke-width","1.5");svg.setAttribute("stroke-linecap","round");svg.setAttribute("stroke-linejoin","round");
+      if(notice.tone==="warning")svg.innerHTML='<circle cx="8" cy="8" r="6"/><path d="M8 5v3.5M8 11h.01"/>';
+      else if(notice.tone==="success")svg.innerHTML='<circle cx="8" cy="8" r="6"/><path d="M5.5 8.2 7.2 9.9 10.6 6.3"/>';
+      else if(notice.kind==="scheduledStep")svg.innerHTML='<rect x="2.5" y="3.5" width="11" height="10" rx="2"/><path d="M5.5 2v2.5M10.5 2v2.5M2.5 6.5h11"/>';
+      else svg.innerHTML='<circle cx="8" cy="8" r="6"/><path d="M8 4.8V8l2.2 1.4"/>';
+      return svg}
+    function automatedNoticeElement(notice,key,clock){const details=document.createElement("details");
+      if(key&&typeof remember==="function")remember(details,`auto:${key}`);
+      details.className=`automated-notice ${notice.tone}`;
+      const summary=document.createElement("summary");
+      const icon=document.createElement("span");icon.className="automated-notice-icon";icon.append(automatedNoticeGlyph(notice));
+      const title=document.createElement("span");title.className="automated-notice-title";title.textContent=notice.summary;
+      const meta=document.createElement("span");meta.className="automated-notice-meta";
+      if(notice.statusChip){const chip=document.createElement("span");chip.className=`automated-notice-chip${notice.tone!=="neutral"?` ${notice.tone}`:""}`;chip.textContent=notice.statusChip;meta.append(chip)}
+      if(notice.durationChip){const chip=document.createElement("span");chip.className="automated-notice-chip";chip.textContent=notice.durationChip;meta.append(chip)}
+      if(notice.earlierChip){const chip=document.createElement("span");chip.className="automated-notice-chip";chip.textContent=notice.earlierChip;meta.append(chip)}
+      if(clock){const tm=document.createElement("span");tm.className="automated-notice-clock";tm.textContent=clock;meta.append(tm)}
+      const chev=document.createElement("span");chev.className="automated-notice-chev";chev.setAttribute("aria-hidden","true");chev.textContent="›";
+      meta.append(chev);
+      summary.append(icon,title,meta);
+      summary.setAttribute("aria-label",[notice.summary,notice.statusChip,notice.durationChip,notice.earlierChip,clock].filter(Boolean).join(", "));
+      const body=document.createElement("div");body.className="automated-notice-body";
+      const head=document.createElement("div");head.className="automated-notice-head";
+      const detailBox=document.createElement("div");detailBox.className="automated-notice-detail";
+      if(notice.detail){const d=document.createElement("span");d.textContent=notice.detail;detailBox.append(d)}
+      if(notice.logPath){const l=document.createElement("span");l.className="automated-notice-log";l.title=notice.logPath;l.textContent=`Log: ${notice.logPath.split("/").pop()||notice.logPath}`;detailBox.append(l)}
+      const copyBtn=document.createElement("button");copyBtn.type="button";copyBtn.className="control quiet";copyBtn.textContent="Copy";copyBtn.style.minHeight="28px";copyBtn.style.fontSize="11.5px";
+      copyBtn.onclick=async()=>{try{await navigator.clipboard.writeText(typeof plainMentions==="function"?plainMentions(notice.rawText):notice.rawText);copyBtn.textContent="Copied";setTimeout(()=>{copyBtn.textContent="Copy"},1500)}catch{}};
+      head.append(detailBox,copyBtn);
+      const raw=document.createElement("pre");raw.className="automated-notice-raw";raw.textContent=typeof plainMentions==="function"?plainMentions(notice.rawText):notice.rawText;
+      body.append(head,raw);details.append(summary,body);return details}
     """
 }

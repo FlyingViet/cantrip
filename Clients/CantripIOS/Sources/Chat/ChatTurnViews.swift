@@ -84,66 +84,96 @@ struct TurnView: View, Equatable {
         } else if turn.role == .freshStart {
             CantripFreshStartDivider(text: turn.text)
         } else if turn.role == .user {
-            VStack(alignment: .trailing, spacing: 2) {
-                if let replyTo = remoteMessage?.replyTo ?? turn.replyTo {
-                    CantripQuotedReplyView(
-                        replyTo: replyTo,
-                        onJump: replyTo.sourceSessionID == nil
-                            ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
-                            : nil
-                    )
-                    .padding(.leading, 40)
-                    .padding(.bottom, 2)
-                }
-                HStack {
-                    Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? 8 : 40)
-                    VStack(alignment: .leading, spacing: 8) {
-                        if !turn.text.isEmpty { PromptTextView(text: turn.text, mentionStyle: .onAccent) }
-                        ChatImageGallery(images: turn.images ?? [], remote: remote)
+            if let notice = CantripAutomatedNotice.resolve(text: turn.text, metadata: remoteMessage?.automatedNotice) {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let replyTo = remoteMessage?.replyTo ?? turn.replyTo {
+                        CantripQuotedReplyView(
+                            replyTo: replyTo,
+                            onJump: replyTo.sourceSessionID == nil
+                                ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                                : nil
+                        )
                     }
-                    .padding(.horizontal, 15).padding(.vertical, 10)
-                    .background(
-                        CantripHomeTheme.userBubbleSurface,
-                        in: UnevenRoundedRectangle(
-                            topLeadingRadius: 16,
-                            bottomLeadingRadius: 16,
-                            bottomTrailingRadius: 5,
-                            topTrailingRadius: 16,
-                            style: .continuous
-                        )
+                    CantripAutomatedNoticeRow(
+                        notice: notice,
+                        messageID: remoteMessage?.id ?? turn.id.uuidString,
+                        clock: CantripActivityTimeFormat.clock(remoteMessage?.createdAt),
+                        images: turn.images ?? [],
+                        remote: remote
                     )
-                    .overlay(
-                        UnevenRoundedRectangle(
-                            topLeadingRadius: 16,
-                            bottomLeadingRadius: 16,
-                            bottomTrailingRadius: 5,
-                            topTrailingRadius: 16,
-                            style: .continuous
+                    .modifier(messageMenu(previewCornerRadius: 11))
+                    if let message = remoteMessage, let sessionID = cantripSessionID {
+                        TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                    }
+                    if let usage = remoteMessage?.promptUsage {
+                        CantripPromptUsageLine(usage: usage)
+                    }
+                    if let privacy = remoteMessage?.privacy, privacy.isVisible {
+                        CantripPrivacyBadgeView(badge: privacy)
+                    }
+                }
+            } else {
+                VStack(alignment: .trailing, spacing: 2) {
+                    if let replyTo = remoteMessage?.replyTo ?? turn.replyTo {
+                        CantripQuotedReplyView(
+                            replyTo: replyTo,
+                            onJump: replyTo.sourceSessionID == nil
+                                ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                                : nil
                         )
-                        .strokeBorder(CantripHomeTheme.userBubbleBorder, lineWidth: 1)
-                    )
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: 640, alignment: .trailing)
-                    .modifier(messageMenu(previewCornerRadius: 16))
-                }
-                if let message = remoteMessage, let sessionID = cantripSessionID {
-                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
-                }
-                if let clock = CantripActivityTimeFormat.clock(remoteMessage?.createdAt) {
-                    Text(clock)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.secondary)
-                        .padding(.trailing, 6)
-                }
-                if let usage = remoteMessage?.promptUsage {
-                    CantripPromptUsageLine(usage: usage)
-                        .padding(.trailing, 6)
-                }
-                if let privacy = remoteMessage?.privacy, privacy.isVisible {
-                    CantripPrivacyBadgeView(badge: privacy)
                         .padding(.leading, 40)
-                        .padding(.trailing, 6)
+                        .padding(.bottom, 2)
+                    }
+                    HStack {
+                        Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? 8 : 40)
+                        VStack(alignment: .leading, spacing: 8) {
+                            if !turn.text.isEmpty { PromptTextView(text: turn.text, mentionStyle: .onAccent) }
+                            ChatImageGallery(images: turn.images ?? [], remote: remote)
+                        }
+                        .padding(.horizontal, 15).padding(.vertical, 10)
+                        .background(
+                            CantripHomeTheme.userBubbleSurface,
+                            in: UnevenRoundedRectangle(
+                                topLeadingRadius: 16,
+                                bottomLeadingRadius: 16,
+                                bottomTrailingRadius: 5,
+                                topTrailingRadius: 16,
+                                style: .continuous
+                            )
+                        )
+                        .overlay(
+                            UnevenRoundedRectangle(
+                                topLeadingRadius: 16,
+                                bottomLeadingRadius: 16,
+                                bottomTrailingRadius: 5,
+                                topTrailingRadius: 16,
+                                style: .continuous
+                            )
+                            .strokeBorder(CantripHomeTheme.userBubbleBorder, lineWidth: 1)
+                        )
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: 640, alignment: .trailing)
+                        .modifier(messageMenu(previewCornerRadius: 16))
+                    }
+                    if let message = remoteMessage, let sessionID = cantripSessionID {
+                        TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                    }
+                    if let clock = CantripActivityTimeFormat.clock(remoteMessage?.createdAt) {
+                        Text(clock)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .padding(.trailing, 6)
+                    }
+                    if let usage = remoteMessage?.promptUsage {
+                        CantripPromptUsageLine(usage: usage)
+                            .padding(.trailing, 6)
+                    }
+                    if let privacy = remoteMessage?.privacy, privacy.isVisible {
+                        CantripPrivacyBadgeView(badge: privacy)
+                            .padding(.leading, 40)
+                            .padding(.trailing, 6)
+                    }
                 }
             }
         } else {

@@ -15,6 +15,8 @@ import { mascotDisplayName } from "../pip/prefs";
 import { plainMentions } from "../../state/tabMentions";
 import { Markdown } from "./Markdown";
 import { MentionText } from "./TabMentions";
+import { AutomatedNoticeRow } from "./AutomatedNotice";
+import { parseAutomatedNotice } from "./automatedNoticeLogic";
 
 export interface ThreadQuoteProps {
   sessionID: string;
@@ -145,12 +147,19 @@ export function ThreadBody(props: { focus: ThreadFocus; load: ThreadLoad | undef
 /** The prompt and the user's answers as blue bubbles on the right; Pip's (and cards') as gray bubbles on the left, named. */
 export function ThreadMessages(props: { thread: RemoteThread; assistantName: string }): JSX.Element {
   const { thread } = props;
+  const renderUser = (text: string, id?: string, key?: string | number) => {
+    const autoNotice = parseAutomatedNotice(text);
+    if (autoNotice) {
+      return <div key={key} data-message-id={id}><AutomatedNoticeRow notice={autoNotice} /></div>;
+    }
+    return <p key={key} class="thread-mine selectable" data-message-id={id}><MentionText text={text} /></p>;
+  };
   return (
     <>
-      <p class="thread-mine selectable" data-message-id={thread.prompt.id}><MentionText text={thread.prompt.text} /></p>
+      {renderUser(thread.prompt.text, thread.prompt.id)}
       {thread.hasEarlier ? <p class="child-note thread-note">Earlier messages in this thread aren't shown.</p> : null}
       {thread.messages.map((message, index) => message.role === "user" ? (
-        <p key={message.id || index} class="thread-mine selectable" data-message-id={message.id}><MentionText text={message.text} /></p>
+        renderUser(message.text, message.id, message.id || index)
       ) : (
         <div key={message.id || index} class="thread-theirs" data-message-id={message.id}>
           <span class="child-who">{speaker(message, props.assistantName)}</span>

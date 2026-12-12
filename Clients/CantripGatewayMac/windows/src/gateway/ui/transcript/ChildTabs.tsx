@@ -17,6 +17,8 @@ import { confirmDialog, Spinner, toast } from "../kit";
 import { CardStack } from "./Cards";
 import { inline, Markdown } from "./Markdown";
 import { inlineImages, MacImage } from "./Message";
+import { AutomatedNoticeRow } from "./AutomatedNotice";
+import { parseAutomatedNotice } from "./automatedNoticeLogic";
 import { LinkPreviewStack, PlaceCardView, WeatherCardView } from "./RichCards";
 import { MentionText } from "./TabMentions";
 import { workFold, workSummary } from "./workNotes";
@@ -114,6 +116,22 @@ function ChildConversationMessage(props: {
   if (message.role === "user") {
     const text = message.displayText ?? message.text ?? "";
     const images = message.images ?? [];
+    const autoNotice = text ? parseAutomatedNotice(text, message.automatedNotice) : null;
+    if (autoNotice) {
+      return (
+        <div class="child-user-turn">
+          <AutomatedNoticeRow notice={autoNotice}>
+            {images.length > 0 ? (
+              <div class="image-gallery">
+                {images.map((image, idx) => (
+                  <MacImage key={image.id} sessionID={child.id} image={image} kind="attachment" label={`Attached image ${idx + 1}`} index={idx} />
+                ))}
+              </div>
+            ) : null}
+          </AutomatedNoticeRow>
+        </div>
+      );
+    }
     return (
       <div class="child-user-turn">
         <div class="child-prompt selectable">

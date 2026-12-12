@@ -184,14 +184,21 @@ struct MessageRow: View {
                             : nil
                     )
                 }
-                PromptTextView(text: message.text)
-                    .font(.callout.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                if let clock = LauncherActivityFormat.clock(message.createdAt) {
-                    Text(clock)
-                        .font(.caption2)
-                        .monospacedDigit()
-                        .foregroundStyle(.tertiary)
+                if let notice = AutomatedNotice.resolve(text: message.text, metadata: message.automatedNotice) {
+                    LauncherAutomatedNoticeRow(
+                        notice: notice,
+                        clock: LauncherActivityFormat.clock(message.createdAt)
+                    )
+                } else {
+                    PromptTextView(text: message.text)
+                        .font(.callout.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    if let clock = LauncherActivityFormat.clock(message.createdAt) {
+                        Text(clock)
+                            .font(.caption2)
+                            .monospacedDigit()
+                            .foregroundStyle(.tertiary)
+                    }
                 }
                 if let usage = message.promptUsage, !usage.isEmpty {
                     PromptUsageLine(usage: usage)

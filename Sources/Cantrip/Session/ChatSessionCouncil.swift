@@ -128,9 +128,10 @@ extension ChatSession {
         )
         let isFirstOfConversation = messages.isEmpty
         let previousTurns = completedConversationTurns()
-        if automaticTitle == "New chat" { automaticTitle = String(TabMentions.plain(prompt).prefix(34)) }
+        if automaticTitle == "New chat" { automaticTitle = AutomatedNotice.tabTitle(for: prompt) }
         var userMessage = ChatMessage(role: .user, text: prompt)
         userMessage.replyTo = effectiveReply
+        userMessage.automatedNotice = AutomatedNotice.metadata(from: prompt, waitNotice: queuedItem?.waitNotice)
         appendRunMessage(userMessage)
         isStreaming = true
         councilRunning = true

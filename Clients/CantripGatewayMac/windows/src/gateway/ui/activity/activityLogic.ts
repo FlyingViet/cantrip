@@ -8,6 +8,7 @@ import type {
   RemoteMessage, RemoteSubagent,
 } from "../../api/types";
 import { plainMentions } from "../../state/tabMentions";
+import { parseAutomatedNotice } from "../transcript/automatedNoticeLogic";
 
 export const APPLE_EPOCH = 978307200;
 
@@ -693,8 +694,10 @@ export function queueItemSummary(prompt: {
   const rawMerged = prompt.mergedCount ?? (mergedMatch ? Number(mergedMatch[1]) : null);
   const body = cleanQueueBody(plain);
 
+  const autoNotice = parseAutomatedNotice(plain);
   let title = "";
   if (isWaitNotice && trimmed(prompt.waitNoticeTitle)) title = trimmed(prompt.waitNoticeTitle);
+  else if (autoNotice?.title) title = shortenLabel(autoNotice.title, 96);
   else if (trimmed(prompt.handoffSummary)) title = shortenLabel(trimmed(prompt.handoffSummary), 96);
   else if (trimmed(prompt.plan?.title)) title = shortenLabel(trimmed(prompt.plan?.title), 96);
   else {
@@ -702,7 +705,9 @@ export function queueItemSummary(prompt: {
     title = first ? shortenLabel(firstSentence(first), 96) : (prompt.images?.length ? `${prompt.images.length} attached ${prompt.images.length === 1 ? "image" : "images"}` : "Queued prompt");
   }
 
-  const condensed = body.split("\n").map(stripMarkdownLine).filter(Boolean).slice(0, 4).join(" ").replace(/\s+/g, " ").trim();
+  const condensed = autoNotice
+    ? (autoNotice.detail || autoNotice.compactPreview)
+    : body.split("\n").map(stripMarkdownLine).filter(Boolean).slice(0, 4).join(" ").replace(/\s+/g, " ").trim();
   const normTitle = title.replace(/[….]+$/, "").toLowerCase();
   const normBody = condensed.replace(/[….]+$/, "").toLowerCase();
   let excerpt: string | null = null;

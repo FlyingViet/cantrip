@@ -1188,6 +1188,7 @@ final class ChatSession: ObservableObject {
                 claimed = true
                 var userMsg = ChatMessage(role: .user, text: item.text)
                 userMsg.replyTo = item.replyTo
+                userMsg.automatedNotice = AutomatedNotice.metadata(from: item.text, waitNotice: item.waitNotice)
                 claimedMessages = [self.appendRunMessage(userMsg, queueItemID: item.id),
                                    self.appendRunMessage(ChatMessage(role: .assistant, text: ""))]
                 self.removeQueued(item)
@@ -1627,13 +1628,13 @@ final class ChatSession: ObservableObject {
         let previousTurns = automatedRun == nil
             ? completedConversationTurns(includeLocalOnly: isLocalPrivate || backendKind == .localModel)
             : []
-        if automaticTitle == "New chat" { automaticTitle = String(TabMentions.plain(prompt).prefix(34)) }
+        if automaticTitle == "New chat" { automaticTitle = AutomatedNotice.tabTitle(for: prompt) }
         // A combined turn shows each queued message as the user wrote it, in one run.
-        var shownEntries: [(text: String, replyTo: MessageReplyReference?)] = [
-            (displayText ?? prompt, replyTo ?? queuedItem?.replyTo),
+        var shownEntries: [(text: String, replyTo: MessageReplyReference?, waitNotice: WaitNotice?)] = [
+            (displayText ?? prompt, replyTo ?? queuedItem?.replyTo, queuedItem?.waitNotice),
         ]
         if let queuedItem, !combinedItems.isEmpty {
-            shownEntries = ([queuedItem] + combinedItems).map { ($0.text, $0.replyTo) }
+            shownEntries = ([queuedItem] + combinedItems).map { ($0.text, $0.replyTo, $0.waitNotice) }
         }
         let replyNotes = shownEntries.compactMap(\.replyTo).map { replyContextNote(for: $0) }
         if !replyNotes.isEmpty {
@@ -1644,6 +1645,7 @@ final class ChatSession: ObservableObject {
             var message = ChatMessage(role: .user, text: entry.text)
             message.continuesRunID = continuing?.runID
             message.replyTo = entry.replyTo
+            message.automatedNotice = AutomatedNotice.metadata(from: entry.text, waitNotice: entry.waitNotice)
             promptUsageMessageID = appendRunMessage(message)
         }
         appendRunMessage(ChatMessage(role: .assistant, text: ""))

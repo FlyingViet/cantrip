@@ -561,6 +561,24 @@ struct CantripRemoteMessageBubble: View {
     var body: some View {
         if message.isFreshStart {
             CantripFreshStartDivider(text: message.text)
+        } else if message.role == "user",
+                  let notice = CantripAutomatedNotice.resolve(text: message.presentedText, metadata: message.automatedNotice) {
+            VStack(alignment: .leading, spacing: 4) {
+                CantripAutomatedNoticeRow(
+                    notice: notice,
+                    messageID: message.id,
+                    clock: CantripActivityTimeFormat.clock(message.createdAt),
+                    images: (message.images ?? []).filter { !ChatMessageImage.validPreviewID($0.id) }
+                        .map { $0.inSession(sessionID) },
+                    remote: model
+                )
+                if let usage = message.promptUsage {
+                    CantripPromptUsageLine(usage: usage)
+                }
+                if let privacy = message.privacy, privacy.isVisible {
+                    CantripPrivacyBadgeView(badge: privacy)
+                }
+            }
         } else {
             bubble
         }

@@ -255,6 +255,9 @@ struct LauncherQueueSection: View {
 
     private func cleanTitle(for item: QueuedPrompt) -> String {
         if let waitTitle = item.waitNotice?.title, !waitTitle.isEmpty { return waitTitle }
+        if let notice = AutomatedNotice.parse(item.text) {
+            return TabInsight.oneLine(notice.compactPreview, 88)
+        }
         if let handoff = CantripHomeDelegations.shared.queuedDelegation(inTab: session.id, for: item),
            !handoff.summary.isEmpty {
             return TabInsight.oneLine(handoff.summary, 88)

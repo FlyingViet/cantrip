@@ -141,6 +141,43 @@ function nowUnix(): number {
   return Date.now() / 1000;
 }
 
+function conciseTaskSummary(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("(Automated:")) {
+    const breakIdx = trimmed.indexOf("\n\n");
+    const head = breakIdx >= 0 ? trimmed.slice(0, breakIdx) : trimmed;
+    let depth = 0;
+    let close = -1;
+    for (let i = 0; i < head.length; i++) {
+      if (head[i] === "(") depth += 1;
+      else if (head[i] === ")") {
+        depth -= 1;
+        if (depth === 0) {
+          close = i;
+          break;
+        }
+      }
+    }
+    if (close >= 11) {
+      const inner = head.slice(11, close).trim().replace(/\.$/, "").trim();
+      if (inner.startsWith("your wait ")) {
+        const body = inner.slice(10).trim();
+        const sep = body.indexOf(" ended:");
+        const title = (sep >= 0 ? body.slice(0, sep) : body).replace(/^["\u201c\u201d\s]+|["\u201c\u201d\s]+$/g, "").trim();
+        return (title ? `Automated follow-up after wait: ${title}` : "Automated follow-up after wait").slice(0, 120);
+      }
+      if (inner.startsWith("the step you scheduled for ")) {
+        const body = inner.slice(27).trim();
+        const di = body.indexOf(" is due:");
+        const title = (di >= 0 ? body.slice(di + 8) : body).trim();
+        return (title ? `Scheduled step: ${title}` : "Scheduled step").slice(0, 120);
+      }
+      if (inner) return `Automated: ${inner}`.slice(0, 120);
+    }
+  }
+  return raw.replace(/^\(Handed off by[^\n]*\)\s*/i, "").replace(/^Goal:\s*/i, "").replace(/\s+/g, " ").trim().slice(0, 120);
+}
+
 function cleanTitle(raw: string): string {
   return raw.replace(/\s+/g, " ").trim().slice(0, 80);
 }
@@ -1418,7 +1455,7 @@ export class HostSession {
       ...(this.deliveryStatus ? { deliveryStatus: this.deliveryStatus } : {}),
       ...(this.interruptionAwaitsResume ? { queueHeldByFailedRun: true } : {}),
       ...((this.isStreaming || this.interruptionAwaitsResume) && this.currentRunPrompt
-        ? { currentTaskSummary: this.currentRunPrompt.replace(/^\(Handed off by[^\n]*\)\s*/i, "").replace(/^Goal:\s*/i, "").replace(/\s+/g, " ").trim().slice(0, 120) }
+        ? { currentTaskSummary: conciseTaskSummary(this.currentRunPrompt) }
         : {}),
       pendingInputCount: this.pendingInputs.size,
       pendingInputs: this.pendingInputSnapshots(),

@@ -125,9 +125,10 @@ extension RemoteControlServer {
     function queueShort(text,max){const s=String(text||"").replace(/\\s+/g," ").trim();return s.length<=max?s:s.slice(0,Math.max(1,max-1)).trim()+"…"}
     function queueItemSummary(item){const plain=queuePlainText(item),isHandoff=Boolean(item.handoffID||plain.startsWith("(Handed off by")),isWaitNotice=Boolean(item.isWaitNotice||plain.startsWith("(Automated: your wait "));
       const deps=queueDeps(item,plain),body=queueCleanedBody(plain),mergedMatch=plain.match(/merged from (\\d+) queued items/),mergedCount=item.mergedCount??(mergedMatch?Number(mergedMatch[1]):null);
-      let title="";if(isWaitNotice&&item.waitNoticeTitle)title=item.waitNoticeTitle.trim();else if(item.handoffSummary)title=queueShort(item.handoffSummary,96);else if(item.plan?.title)title=queueShort(item.plan.title,96);
+      const autoNotice=typeof parseAutomatedNotice==="function"?parseAutomatedNotice(plain):null;
+      let title="";if(isWaitNotice&&item.waitNoticeTitle)title=item.waitNoticeTitle.trim();else if(autoNotice&&autoNotice.title)title=queueShort(autoNotice.title,96);else if(item.handoffSummary)title=queueShort(item.handoffSummary,96);else if(item.plan?.title)title=queueShort(item.plan.title,96);
       else{const first=body.split("\\n").map(queueStripMd).find(Boolean)||"";title=queueShort(first,96)||(item.images?.length?`${item.images.length} attached image${item.images.length===1?"":"s"}`:"Queued prompt")}
-      const condensed=body.split("\\n").map(queueStripMd).filter(Boolean).slice(0,4).join(" ").replace(/\\s+/g," ").trim();
+      const condensed=autoNotice?(autoNotice.detail||autoNotice.compactPreview):body.split("\\n").map(queueStripMd).filter(Boolean).slice(0,4).join(" ").replace(/\\s+/g," ").trim();
       let excerpt=null;const normT=title.replace(/[….]+$/,"").toLowerCase(),normC=condensed.replace(/[….]+$/,"").toLowerCase();
       if(condensed&&normC!==normT){if(normC.startsWith(normT)){const rest=condensed.slice(normT.length).replace(/^[\\s.:—-]+/,"").trim();excerpt=rest?queueShort(rest,160):null}else excerpt=queueShort(condensed,160)}
       return {title,excerpt,isHandoff,isWaitNotice,deps,mergedCount:mergedCount&&mergedCount>=2?mergedCount:null,batchedWithCount:item.batchedWithCount&&item.batchedWithCount>=2?item.batchedWithCount:null,plain}}

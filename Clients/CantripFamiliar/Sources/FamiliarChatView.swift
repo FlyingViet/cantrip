@@ -834,41 +834,69 @@ private struct FamiliarMessageRow: View {
         }
     }
 
+    @ViewBuilder
     private var userBubble: some View {
-        VStack(alignment: .trailing, spacing: 4) {
-            if let replyTo = message.replyTo {
-                CantripQuotedReplyView(
-                    replyTo: replyTo,
-                    onJump: replyTo.sourceSessionID == nil
-                        ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
-                        : nil
-                )
-                .padding(.leading, 40)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                if !message.presentedText.isEmpty {
-                    PromptTextView(text: message.presentedText, mentionStyle: .onAccent)
+        if let notice = CantripAutomatedNotice.resolve(text: message.presentedText, metadata: message.automatedNotice) {
+            VStack(alignment: .leading, spacing: 4) {
+                if let replyTo = message.replyTo {
+                    CantripQuotedReplyView(
+                        replyTo: replyTo,
+                        onJump: replyTo.sourceSessionID == nil
+                            ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                            : nil
+                    )
                 }
-                ChatImageGallery(images: sessionImages, remote: remote)
+                CantripAutomatedNoticeRow(
+                    notice: notice,
+                    messageID: message.id,
+                    clock: CantripActivityTimeFormat.clock(message.createdAt),
+                    images: sessionImages,
+                    remote: remote
+                )
+                if let sessionID {
+                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                }
+                if let privacy = message.privacy, privacy.isVisible {
+                    CantripPrivacyBadgeView(badge: privacy)
+                }
             }
-            .font(.system(size: 15))
-            .foregroundStyle(.white)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
-            .background(FamiliarAtmosphereTheme.userBubbleGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .frame(maxWidth: 720, alignment: .trailing)
-
-            if let sessionID {
-                TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
-            }
-
-            if let privacy = message.privacy, privacy.isVisible {
-                CantripPrivacyBadgeView(badge: privacy)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        } else {
+            VStack(alignment: .trailing, spacing: 4) {
+                if let replyTo = message.replyTo {
+                    CantripQuotedReplyView(
+                        replyTo: replyTo,
+                        onJump: replyTo.sourceSessionID == nil
+                            ? onJumpToMessage.map { jump in { jump(replyTo.messageID) } }
+                            : nil
+                    )
                     .padding(.leading, 40)
-                    .padding(.trailing, 6)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    if !message.presentedText.isEmpty {
+                        PromptTextView(text: message.presentedText, mentionStyle: .onAccent)
+                    }
+                    ChatImageGallery(images: sessionImages, remote: remote)
+                }
+                .font(.system(size: 15))
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 10)
+                .background(FamiliarAtmosphereTheme.userBubbleGradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                .frame(maxWidth: 720, alignment: .trailing)
+
+                if let sessionID {
+                    TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
+                }
+
+                if let privacy = message.privacy, privacy.isVisible {
+                    CantripPrivacyBadgeView(badge: privacy)
+                        .padding(.leading, 40)
+                        .padding(.trailing, 6)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .trailing)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
     }
 
     private var assistantBody: some View {

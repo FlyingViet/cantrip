@@ -489,27 +489,38 @@ private struct CantripChildConversationBody: View {
         (message.images ?? []).map { $0.inSession(child.id) }
     }
 
+    @ViewBuilder
     private func userRow(_ message: CantripRemoteMessage) -> some View {
         let images = sessionImages(for: message)
-        return VStack(alignment: .trailing, spacing: 4) {
-            if let replyTo = message.replyTo {
-                CantripQuotedReplyView(replyTo: replyTo)
-            }
-            VStack(alignment: .leading, spacing: 8) {
-                if !message.presentedText.isEmpty {
-                    CantripMentionText(text: message.presentedText, style: .onAccent)
-                        .font(.callout)
-                        .foregroundStyle(.white)
-                        .textSelection(.enabled)
+        if let notice = CantripAutomatedNotice.resolve(text: message.presentedText, metadata: message.automatedNotice) {
+            CantripAutomatedNoticeRow(
+                notice: notice,
+                messageID: message.id,
+                clock: CantripActivityTimeFormat.clock(message.createdAt),
+                images: images,
+                remote: remote
+            )
+        } else {
+            VStack(alignment: .trailing, spacing: 4) {
+                if let replyTo = message.replyTo {
+                    CantripQuotedReplyView(replyTo: replyTo)
                 }
-                ChatImageGallery(images: images, remote: remote)
+                VStack(alignment: .leading, spacing: 8) {
+                    if !message.presentedText.isEmpty {
+                        CantripMentionText(text: message.presentedText, style: .onAccent)
+                            .font(.callout)
+                            .foregroundStyle(.white)
+                            .textSelection(.enabled)
+                    }
+                    ChatImageGallery(images: images, remote: remote)
+                }
+                .padding(.horizontal, 11)
+                .padding(.vertical, 7)
+                .background(CantripChildTabStyle.bubble, in: RoundedRectangle(cornerRadius: 14))
             }
-            .padding(.horizontal, 11)
-            .padding(.vertical, 7)
-            .background(CantripChildTabStyle.bubble, in: RoundedRectangle(cornerRadius: 14))
+            .frame(maxWidth: .infinity, alignment: .trailing)
+            .padding(.leading, 32)
         }
-        .frame(maxWidth: .infinity, alignment: .trailing)
-        .padding(.leading, 32)
     }
 
     private func assistantRow(_ message: CantripRemoteMessage) -> some View {

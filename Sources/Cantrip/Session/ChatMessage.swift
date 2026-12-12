@@ -86,6 +86,9 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var actionCard: ActionBrokerCard?
     /// Assistant message ID that owns a consultation `.handoff` card in Cantrip's Activity strip & timeline.
     var activityOwnerMessageID: UUID? = nil
+    /// Additive presentation metadata for automated wake-up prompts (`cantrip schedule wait` / `add`);
+    /// never alters `text` sent to the model.
+    var automatedNotice: AutomatedNoticeMetadata? = nil
     /// `handoff`: a Home result card posted by Cantrip, never a model turn.
     /// `freshStart`: the Start Fresh divider; turns above it are never sent to the model.
     enum Role: String, Codable { case user, assistant, error, handoff, freshStart }
@@ -98,7 +101,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
         case id, role, text, createdAt, completedAt, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
         case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest, actionCard
-        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID
+        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID, automatedNotice
     }
 }
 
@@ -255,6 +258,7 @@ extension ChatMessage {
         activityTimeline = (try? container.decodeIfPresent([TurnActivityEvent].self, forKey: .activityTimeline)) ?? []
         nextTimelineSequence = (try? container.decodeIfPresent(Int.self, forKey: .nextTimelineSequence)) ?? activityTimeline.map(\.sequence).max() ?? 0
         activityOwnerMessageID = try? container.decodeIfPresent(UUID.self, forKey: .activityOwnerMessageID)
+        automatedNotice = try? container.decodeIfPresent(AutomatedNoticeMetadata.self, forKey: .automatedNotice)
         // A saved build still running was cut off (Cantrip restarted): nothing will finish it.
         builds = ((try? container.decodeIfPresent([BuildRun].self, forKey: .builds)) ?? []).map { build in
             var build = build
@@ -316,6 +320,7 @@ extension ChatMessage {
         if !activityTimeline.isEmpty { try container.encode(activityTimeline, forKey: .activityTimeline) }
         if nextTimelineSequence > 0 { try container.encode(nextTimelineSequence, forKey: .nextTimelineSequence) }
         try container.encodeIfPresent(activityOwnerMessageID, forKey: .activityOwnerMessageID)
+        try container.encodeIfPresent(automatedNotice, forKey: .automatedNotice)
     }
 }
 

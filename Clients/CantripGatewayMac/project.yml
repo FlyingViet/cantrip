@@ -155,6 +155,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripMCPAppTests.swift
       - path: ../CantripIOS/Tests/CantripPromptUsageTests.swift
       - path: ../CantripIOS/Tests/CantripQueueTests.swift
+      - path: ../CantripIOS/Tests/CantripAutomatedNoticeTests.swift
       - path: ../CantripIOS/Tests/CantripStartFreshTests.swift
       - path: ../CantripIOS/Tests/ChatTabTests.swift
       - path: ../CantripIOS/Tests/CantripHomeWorkspaceGroupTests.swift

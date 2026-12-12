@@ -19,7 +19,13 @@ final class ChatViewModel: ObservableObject {
                 : remote.selectedSession?.title ?? "Cantrip Remote"
         }
         return tabMetadata.customTitle
-            ?? turns.first(where: { $0.role == .user }).map { String(CantripTabMentions.plain($0.text).prefix(34)) }
+            ?? turns.first(where: { $0.role == .user }).map { turn in
+                if let notice = CantripAutomatedNotice.parse(turn.text) {
+                    let short = notice.title.isEmpty ? notice.headline : notice.title
+                    return String(short.prefix(34))
+                }
+                return String(CantripTabMentions.plain(turn.text).prefix(34))
+            }
             ?? activeLane.title
     }
 

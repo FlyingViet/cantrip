@@ -45,6 +45,10 @@ enum RemoteHistory {
         if message.role == .user, let usage = message.promptUsage, !usage.isEmpty {
             result["promptUsage"] = usage.snapshot
         }
+        if message.role == .user,
+           let notice = message.automatedNotice ?? AutomatedNotice.parse(message.text)?.metadata {
+            result["automatedNotice"] = notice.snapshot
+        }
         if let privacy = message.privacy {
             result["privacy"] = ["route": privacy.route, "mode": privacy.mode, "applied": privacy.applied,
                                  "label": privacy.label, "detail": privacy.detail]

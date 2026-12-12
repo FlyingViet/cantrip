@@ -67,9 +67,10 @@ struct CantripQueueItemSummary: Equatable {
             $0.isEmpty ? nil : $0
         } ?? parsedDeps
         let merged = prompt.mergedCount ?? inferredMergedCount(from: plain)
+        let autoNotice = CantripAutomatedNotice.parse(plain)
         let body = cleanedBody(from: plain)
-        let title = resolveTitle(prompt: prompt, cleanedBody: body, isWaitNotice: isWaitNotice)
-        let excerpt = resolveExcerpt(cleanedBody: body, title: title)
+        let title = resolveTitle(prompt: prompt, cleanedBody: body, isWaitNotice: isWaitNotice, autoNotice: autoNotice)
+        let excerpt = resolveExcerpt(cleanedBody: body, title: title, autoNotice: autoNotice)
         return CantripQueueItemSummary(
             title: title,
             excerpt: excerpt,
@@ -156,10 +157,14 @@ struct CantripQueueItemSummary: Equatable {
     private static func resolveTitle(
         prompt: CantripRemoteQueuedPrompt,
         cleanedBody: String,
-        isWaitNotice: Bool
+        isWaitNotice: Bool,
+        autoNotice: CantripAutomatedNotice?
     ) -> String {
         if isWaitNotice, let waitTitle = prompt.waitNoticeTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !waitTitle.isEmpty {
             return waitTitle
+        }
+        if let autoNotice, !autoNotice.title.isEmpty {
+            return shortened(singleLine(autoNotice.title), limit: 96)
         }
         if let summary = prompt.handoffSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
             return shortened(singleLine(summary), limit: 96)
@@ -180,7 +185,12 @@ struct CantripQueueItemSummary: Equatable {
         return "Queued prompt"
     }
 
-    private static func resolveExcerpt(cleanedBody: String, title: String) -> String? {
+    private static func resolveExcerpt(cleanedBody: String, title: String, autoNotice: CantripAutomatedNotice?) -> String? {
+        if let autoNotice {
+            let summary = (autoNotice.detail?.isEmpty == false ? autoNotice.detail : nil) ?? autoNotice.compactPreview
+            let trimmed = singleLine(summary)
+            return trimmed.isEmpty ? nil : shortened(trimmed, limit: 160)
+        }
         let condensed = singleLine(
             cleanedBody
                 .components(separatedBy: .newlines)

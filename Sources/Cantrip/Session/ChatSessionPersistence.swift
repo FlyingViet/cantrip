@@ -112,7 +112,7 @@ extension ChatSession {
               !restored.isEmpty else { return }
         messages = Array(restored.suffix(30))
         if let first = messages.first(where: { $0.role == .user }) {
-            automaticTitle = String(TabMentions.plain(first.text).prefix(34))
+            automaticTitle = AutomatedNotice.tabTitle(for: first.text)
         }
         Log.write("transcript: restored \(messages.count) messages (\(id.uuidString.prefix(8)))")
     }
@@ -994,7 +994,9 @@ extension ChatSession {
             }
         }
         if !messages.contains(where: { $0.runID == run.id && $0.role == .user }) {
-            messages.append(ChatMessage(role: .user, text: run.prompt, runID: run.id))
+            var recoveredPrompt = ChatMessage(role: .user, text: run.prompt, runID: run.id)
+            recoveredPrompt.automatedNotice = AutomatedNotice.metadata(from: run.prompt)
+            messages.append(recoveredPrompt)
         }
 
         var interruptionMessage = run.lastInterruptionReason == RunJournal.gracefulRestartReason

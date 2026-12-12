@@ -129,15 +129,22 @@ struct ChildTabCard: View {
             if !fullMessages.isEmpty {
                 ForEach(fullMessages) { message in
                     if message.role == .user {
-                        Text(verbatim: TabMentions.plain(message.text))
-                            .font(.callout)
-                            .foregroundStyle(.white)
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 6)
-                            .background(ChildTabColors.bubble, in: RoundedRectangle(cornerRadius: 14))
-                            .frame(maxWidth: .infinity, alignment: .trailing)
-                            .padding(.leading, 40)
+                        if let notice = AutomatedNotice.resolve(text: message.text, metadata: message.automatedNotice) {
+                            LauncherAutomatedNoticeRow(
+                                notice: notice,
+                                clock: LauncherActivityFormat.clock(message.createdAt)
+                            )
+                        } else {
+                            Text(verbatim: TabMentions.plain(message.text))
+                                .font(.callout)
+                                .foregroundStyle(.white)
+                                .textSelection(.enabled)
+                                .padding(.horizontal, 11)
+                                .padding(.vertical, 6)
+                                .background(ChildTabColors.bubble, in: RoundedRectangle(cornerRadius: 14))
+                                .frame(maxWidth: .infinity, alignment: .trailing)
+                                .padding(.leading, 40)
+                        }
                     } else if message.role == .assistant {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(verbatim: message.author ?? record.title)

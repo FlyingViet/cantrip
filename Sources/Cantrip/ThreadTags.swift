@@ -108,7 +108,8 @@ enum ThreadTags {
 
     /// The start of a prompt on one line.
     static func excerpt(of text: String) -> String {
-        let line = text.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        let source = AutomatedNotice.parse(text)?.compactPreview ?? text
+        let line = source.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard line.count > excerptLimit else { return line }
         return String(line.prefix(excerptLimit)).trimmingCharacters(in: .whitespaces) + "…"
     }

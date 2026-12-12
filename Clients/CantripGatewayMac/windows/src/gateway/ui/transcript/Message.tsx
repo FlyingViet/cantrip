@@ -28,6 +28,8 @@ import { sanitizeAccentHex } from "../spaces/spaceKit";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "../kit";
 import { copyImage, openViewer } from "../viewer";
 import { ChildResultCard } from "./ChildTabs";
+import { AutomatedNoticeRow } from "./AutomatedNotice";
+import { parseAutomatedNotice } from "./automatedNoticeLogic";
 import { MCPAppStack } from "./MCPApp";
 import { BrowserCard, latestBrowserActivityKey, showsBrowserPreview } from "./BrowserPreview";
 import { MentionText } from "./TabMentions";
@@ -779,6 +781,31 @@ export function MessageRow(props: {
     const onContextMenu = deletable ? (event: MouseEvent) => openMessageMenu(event, session, message.id) : undefined;
     const text = message.displayText ?? message.text;
     const replies = threadReplies(session, message.id);
+    const autoNotice = text ? parseAutomatedNotice(text, message.automatedNotice) : null;
+    if (autoNotice) {
+      return (
+        <div class={`turn user automated-turn${line}`} data-message-id={message.id} onContextMenu={onContextMenu}>
+          {message.replyTo ? (
+            <button type="button" class="quoted-reply" disabled={Boolean(message.replyTo.sourceSessionID) || !onJumpToMessage}
+              onClick={() => { if (!message.replyTo?.sourceSessionID && onJumpToMessage) onJumpToMessage(message.replyTo!.messageID); }}
+              aria-label={`Replying to ${message.replyTo.author || "Cantrip"}: ${message.replyTo.excerpt}`}>
+              <span class="quoted-reply-head"><Icon name="arrow.uturn.backward" size={12} />Replying to {message.replyTo.author || "Cantrip"}</span>
+              <span class="quoted-reply-excerpt">{message.replyTo.excerpt}</span>
+            </button>
+          ) : null}
+          <AutomatedNoticeRow
+            notice={autoNotice}
+            clock={message.createdAt ? formatActivityClock(message.createdAt) : undefined}
+            trailingAction={deletable ? <MessageMenuButton session={session} messageID={message.id} align="end" /> : null}
+          >
+            <ImageGallery sessionID={session.id} images={message.images ?? []} />
+          </AutomatedNoticeRow>
+          {replies ? <ThreadRepliesButton sessionID={session.id} promptID={message.id} prompt={autoNotice.compactPreview} count={replies} /> : null}
+          {message.privacy ? <PrivacyBadgeLine privacy={message.privacy} /> : null}
+          {message.promptUsage ? <PromptUsageLine usage={message.promptUsage} /> : null}
+        </div>
+      );
+    }
     const bubble = (
       <div class="bubble">
         {text ? <PromptText text={text} /> : null}

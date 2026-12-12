@@ -692,6 +692,10 @@ extension RemoteControlServer {
     private nonisolated static func concisePromptSummary(_ text: String) -> String? {
         let plain = TabMentions.plain(text).trimmingCharacters(in: .whitespacesAndNewlines)
         guard !plain.isEmpty else { return nil }
+        if let notice = AutomatedNotice.parse(plain) {
+            let line = TabInsight.oneLine(notice.compactPreview, 120)
+            return line.isEmpty ? nil : line
+        }
         let paragraphs = plain.components(separatedBy: "\n\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }

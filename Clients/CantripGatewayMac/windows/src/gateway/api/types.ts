@@ -911,6 +911,21 @@ export interface SendMessageReplyRef {
   sourceSessionID?: UUIDString;
 }
 
+export interface RemoteAutomatedNotice {
+  kind: "wait" | "scheduledStep" | "automated";
+  title: string;
+  detail?: string;
+  exitCode?: number;
+  timedOut?: boolean;
+  stopped?: boolean;
+  duration?: string;
+  scheduledFor?: string;
+  logPath?: string;
+  earlierCount?: number;
+  late?: boolean;
+  waitID?: string;
+}
+
 export interface RemoteMessage {
   id: UUIDString;
   role: MessageRole;
@@ -929,6 +944,8 @@ export interface RemoteMessage {
   promptUsage?: PromptUsage;
   /** User messages only, when the Mac's Privacy Gate decided a route (possibly a moment after the message). */
   privacy?: PrivacyBadge;
+  /** Additive metadata for automated wake-up prompts (`cantrip schedule wait` / `add`). */
+  automatedNotice?: RemoteAutomatedNotice;
   delegations?: RemoteDelegation[];
   /** role === 'handoff' only. */
   handoffResult?: RemoteHandoffResult;

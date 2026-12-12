@@ -508,15 +508,20 @@ struct CantripThreadView: View {
     }
 
     /// The user's side: a blue bubble on the right.
+    @ViewBuilder
     private func bubble(_ text: String) -> some View {
-        CantripMentionText(text: text, style: .onAccent)
-            .foregroundStyle(.white)
-            .textSelection(.enabled)
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
-            .frame(maxWidth: .infinity, alignment: .trailing)
-            .padding(.leading, 48)
+        if let notice = CantripAutomatedNotice.parse(text) {
+            CantripAutomatedNoticeRow(notice: notice)
+        } else {
+            CantripMentionText(text: text, style: .onAccent)
+                .foregroundStyle(.white)
+                .textSelection(.enabled)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 9)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 18))
+                .frame(maxWidth: .infinity, alignment: .trailing)
+                .padding(.leading, 48)
+        }
     }
 
     /// Pip's side (and handoff cards and errors): a gray bubble on the left, named above it.

@@ -768,6 +768,23 @@ struct CantripRemoteChildConversation: Decodable, Equatable {
     let messages: [CantripRemoteMessage]
 }
 
+/// Additive structured metadata emitted by newer Macs on automated wake-up turns
+/// (`cantrip schedule wait` / `cantrip schedule add`). Older transcripts fall back to text parsing.
+struct CantripAutomatedNoticePayload: Codable, Equatable, Hashable, Sendable {
+    let kind: String
+    let title: String
+    var detail: String? = nil
+    var exitCode: Int? = nil
+    var timedOut: Bool? = nil
+    var stopped: Bool? = nil
+    var duration: String? = nil
+    var scheduledFor: String? = nil
+    var logPath: String? = nil
+    var earlierCount: Int? = nil
+    var late: Bool? = nil
+    var waitID: String? = nil
+}
+
 struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     let id: String
     let role: String
@@ -829,6 +846,8 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     var builds: [CantripRemoteBuildRun]? = nil
     /// Chronological completion-ordered turn activity timeline.
     var activityTimeline: [CantripTurnActivityEvent]? = nil
+    /// Additive metadata for automated wake-up prompts; absent on older Mac hosts and transcripts.
+    var automatedNotice: CantripAutomatedNoticePayload? = nil
 
     var presentedText: String { displayText ?? text }
     /// Result cards Cantrip posts into Home's chat; never a model reply.

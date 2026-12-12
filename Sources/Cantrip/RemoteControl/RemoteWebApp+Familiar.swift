@@ -168,6 +168,27 @@ button, input, select { font: inherit; color: inherit; }
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   padding: 12px 14px; border-radius: 16px; background: var(--glass-elev); border: 1px solid var(--border);
 }
+.auto-notice {
+  width: 100%; border-radius: 12px; background: var(--glass-elev); border: 1px solid var(--border);
+  font-size: 12.5px; color: var(--text); overflow: hidden;
+}
+.auto-notice.warning { border-color: rgba(251, 191, 36, 0.42); background: rgba(251, 191, 36, 0.08); }
+.auto-notice > summary {
+  display: flex; align-items: center; gap: 8px; padding: 8px 11px; cursor: pointer; list-style: none; min-height: 40px;
+}
+.auto-notice > summary::-webkit-details-marker { display: none; }
+.auto-notice-title { flex: 1; min-width: 0; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.auto-notice[open] .auto-notice-title { white-space: normal; }
+.auto-notice-chip {
+  flex: none; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600;
+  background: rgba(255,255,255,0.08); color: var(--secondary);
+}
+.auto-notice-chip.success { color: var(--emerald); background: rgba(61, 209, 158, 0.14); }
+.auto-notice-chip.warning { color: #fbbf24; background: rgba(251, 191, 36, 0.16); }
+.auto-notice-raw {
+  margin: 0; padding: 9px 11px; max-height: 240px; overflow: auto; border-top: 1px solid var(--divider);
+  font: 11.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere;
+}
 .health-pill {
   padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 700;
   background: rgba(61, 209, 158, 0.14); color: var(--emerald);
@@ -339,6 +360,54 @@ function buildCanvasSrcdoc(canvas) {
   return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${CSP_OFFLINE}"><style>:root{--atm-text:#f4f7ff;--atm-muted:#9aa6c7;--atm-accent:${esc(canvas.accent || "#a855f7")};--atm-glass:rgba(26,32,54,.72);--atm-border:rgba(255,255,255,.12)}body{margin:0;padding:12px;color:var(--atm-text);font-family:-apple-system,sans-serif;background:transparent}${safeCSS}</style></head><body>${canvas.html || ""}<script>try{${safeJS}}catch(e){}<\/script></body></html>`;
 }
 
+function renderFamiliarUserHTML(m) {
+  const raw = String(m.displayText || m.text || "");
+  const trimmed = raw.trim();
+  const meta = m.automatedNotice;
+  let kind = meta?.kind || null, title = meta?.title || "", exitCode = meta?.exitCode, timedOut = meta?.timedOut, stopped = meta?.stopped, duration = meta?.duration || "", scheduledFor = meta?.scheduledFor || "", late = meta?.late;
+  if (!kind && trimmed.startsWith("(Automated:")) {
+    const endIdx = trimmed.indexOf("\n\n");
+    const head = endIdx >= 0 ? trimmed.slice(0, endIdx) : trimmed;
+    let depth = 0, close = -1;
+    for (let i = 0; i < head.length; i++) {
+      if (head[i] === "(") depth++;
+      else if (head[i] === ")") { depth--; if (depth === 0) { close = i; break; } }
+    }
+    if (close >= 11) {
+      const inner = head.slice(11, close).trim().replace(/\.$/, "").trim();
+      if (inner.startsWith("your wait ")) {
+        kind = "wait";
+        const body = inner.slice(10).trim();
+        const sep = body.indexOf(" ended:");
+        const rawT = sep >= 0 ? body.slice(0, sep) : body;
+        const how = sep >= 0 ? body.slice(sep + 7).trim() : "";
+        title = rawT.replace(/^["\u201c\u201d\s]+|["\u201c\u201d\s]+$/g, "").trim();
+        const em = how.match(/exited with status (-?\d+)/);
+        if (em) exitCode = Number(em[1]);
+        timedOut = /deadline|timed out/i.test(how);
+        stopped = !timedOut && exitCode === undefined && /without an exit status|stopped or killed/i.test(how);
+        const dm = how.match(/\bafter\s+(?:about\s+)?(\d+(?:\.\d+)?\s*(?:s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours|d|day|days)(?:\s+\d+\s*(?:s|sec|m|min|h|hr))?)\b/i);
+        if (dm) duration = dm[1].trim();
+      } else if (inner.startsWith("the step you scheduled for ")) {
+        kind = "scheduledStep";
+        const body = inner.slice(27).trim();
+        const di = body.indexOf(" is due:");
+        scheduledFor = di >= 0 ? body.slice(0, di).trim() : "";
+        title = di >= 0 ? body.slice(di + 8).trim() : body;
+        late = raw.includes("(Delivered late:") || raw.includes("(Home background runs were still running");
+      } else if (inner) {
+        kind = "automated";
+        title = inner;
+      }
+    }
+  }
+  if (!kind) return `<div class="msg-user">${esc(raw)}</div>`;
+  const tone = kind === "wait" ? (typeof exitCode === "number" ? (exitCode === 0 ? "success" : "warning") : (timedOut || stopped ? "warning" : "neutral")) : (kind === "scheduledStep" && late ? "warning" : "neutral");
+  const summary = kind === "wait" ? (title ? `Automated follow-up ran after wait: ${title}` : "Automated follow-up ran after wait") : kind === "scheduledStep" ? (title ? `Automated scheduled step: ${title}` : "Automated scheduled step ran") : (title ? `Automated follow-up: ${title}` : "Automated follow-up ran");
+  const chip = kind === "wait" ? (typeof exitCode === "number" ? (exitCode === 0 ? "exit 0" : `Failed · exit ${exitCode}`) : timedOut ? "Timed out" : stopped ? "Stopped" : "") : (kind === "scheduledStep" ? (late ? (scheduledFor ? `Late · ${scheduledFor}` : "Late") : scheduledFor) : "");
+  return `<details class="auto-notice ${tone}"><summary><span class="auto-notice-title">${esc(summary)}</span>${chip ? `<span class="auto-notice-chip ${tone !== "neutral" ? tone : ""}">${esc(chip)}</span>` : ""}${duration ? `<span class="auto-notice-chip">${esc(duration)}</span>` : ""}<span aria-hidden="true">›</span></summary><pre class="auto-notice-raw">${esc(raw)}</pre></details>`;
+}
+
 function renderLeft() {
   const root = $("leftPane");
   if (activeTab === "home") {
@@ -348,7 +417,7 @@ function renderLeft() {
       <div id="homeScroll" class="scroll-area">
         ${msgs.length === 0 ? `<div style="text-align:center;margin:auto;color:var(--secondary)">Ask Familiar anything — plain replies stay concise; live widgets &amp; inline canvases appear automatically.</div>` : ""}
         ${msgs.map(m => {
-          if (m.role === "user") return `<div class="msg-user">${esc(m.displayText || m.text)}</div>`;
+          if (m.role === "user") return renderFamiliarUserHTML(m);
           const cards = (m.cards || []).map(renderCardHTML).join("");
           const canvases = (m.inlineCanvases || []).map((c, idx) => `
             <div class="widget-card" style="padding:0;overflow:hidden">
