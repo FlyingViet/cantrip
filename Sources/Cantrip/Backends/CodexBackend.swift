@@ -146,6 +146,9 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         if !readOnly {
             parts.append(SimulatorPool.agentGuidance(command: TabInsight.command))
             parts.append(HomeUpcoming.agentGuidance(command: TabInsight.command))
+            if let fleet = FleetCoordinator.agentGuidance(command: TabInsight.command) {
+                parts.append(fleet)
+            }
         }
         if let homeProtocol { parts.append(homeProtocol) }
         if !SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID),

@@ -66,6 +66,15 @@ enum BuildQueue {
         }
     }
 
+    static func fleetCapability(forTool tool: String) -> String {
+        switch tool.lowercased() {
+        case "xcodebuild": "xcode"
+        case "swift", "swiftc": "swift-macos"
+        case "metal", "metallib": "metal-shaders"
+        default: "llvm-arm64"
+        }
+    }
+
     /// Maps a build tool (`xcodebuild`, `swift`, `swiftc`, `clang`, `metal`) to its fleet capability
     /// and recommends an online higher-headroom remote worker when local resources hit pressure or
     /// slot saturation (honoring local `HardwareLeaseGate` and returning `nil` to fall back locally).
@@ -83,14 +92,8 @@ enum BuildQueue {
             return !HardwareLeaseEvaluator.evaluate(gate: leaseGate, memory: memory).admits
         }()
         guard resources.isBusy || localSlotsFull || gateBlocked else { return nil }
-        let capability: String = switch tool.lowercased() {
-        case "xcodebuild": "xcode"
-        case "swift", "swiftc": "swift-macos"
-        case "metal", "metallib": "metal-shaders"
-        default: "llvm-arm64"
-        }
         return coordinator.offloadCandidate(
-            capability: capability,
+            capability: fleetCapability(forTool: tool),
             localResources: resources,
             localSlotsFull: localSlotsFull || gateBlocked,
             minRAMGB: minRAMGB
@@ -298,13 +301,18 @@ enum BuildQueue {
         return ([tool, action].compactMap { $0 }.joined(separator: " ")) + (folder.isEmpty ? "" : " · \(folder)")
     }
 
-    /// The line a waiting build prints: what runs, and its place in line.
-    static func waitingLine(running: [Holder], ahead: Int, limit: Int, reason: String?) -> String {
+    /// The line a waiting build prints: what runs, its place in line, and any online fleet offload target.
+    static func waitingLine(running: [Holder], ahead: Int, limit: Int, reason: String?,
+                            offloadCandidate: FleetWorkerSnapshot? = nil, capability: String? = nil) -> String {
         let names = running.map(\.title).joined(separator: ", ")
         var parts = ["waiting for a build slot"]
         parts.append(running.isEmpty ? "starting next" : "\(running.count) running: \(names)")
         if ahead > 0 { parts.append("\(ahead) ahead") }
         if let reason, limit == 1 { parts.append("1 at a time while \(reason)") }
+        if let worker = offloadCandidate {
+            let capFlag = capability.map { " (`cantrip fleet run --cap \($0)`)" } ?? ""
+            parts.append("fleet offload available: \(worker.id) (\(String(format: "%.1f", worker.freeRAMGB))G free, score \(String(format: "%.0f", worker.headroomScore)))\(capFlag)")
+        }
         return "\(marker) " + parts.joined(separator: " · ")
     }
 
@@ -326,6 +334,9 @@ enum BuildQueue {
                             tab: origin.tab, job: origin.job)
         try? store.write(ticket)
         var waited = false
+        var checkedFleetOffload = false
+        var cachedOffload: FleetWorkerSnapshot?
+        let toolCap = fleetCapability(forTool: tool)
         var lastLine: String?
         var lastPrinted = Date.distantPast
         var taken: (index: Int, descriptor: Int32)?
@@ -343,11 +354,18 @@ enum BuildQueue {
                     return (slot, nil)
                 }
                 let ahead = waiting.filter { $0 != ticket && $0.goesBefore(ticket) }.count
-                return (nil, waitingLine(running: running, ahead: ahead, limit: limit, reason: now.reason))
+                return (nil, waitingLine(running: running, ahead: ahead, limit: limit, reason: now.reason,
+                                         offloadCandidate: cachedOffload, capability: toolCap))
             }
             if let slot = outcome.taken {
                 taken = slot
                 break
+            }
+            if !checkedFleetOffload {
+                checkedFleetOffload = true
+                if FileManager.default.fileExists(atPath: FleetConfigFile.defaultURL.path) {
+                    cachedOffload = fleetOffloadCandidate(forTool: tool, resources: now, localSlotsFull: true)
+                }
             }
             if let line = outcome.line, line != lastLine || Date().timeIntervalSince(lastPrinted) >= reprint {
                 stderr(line)
@@ -648,6 +666,11 @@ enum BuildQueue {
                 if let pipeline = job.pipeline { lines.append("    \(pipeline.label)") }
                 if let line = job.logLine { lines.append("    \(job.logFile ?? "log"): \(line)") }
             }
+        }
+        if let fleet = FleetCoordinator.shared.cachedBackgroundSnapshot(), fleet.totalCount > 1 {
+            let top = fleet.workers.filter { $0.state == .online }.max { $0.headroomScore < $1.headroomScore }
+            let topSummary = top.map { " · top headroom: \($0.id) (score \(String(format: "%.0f", $0.headroomScore)), \(String(format: "%.1f", $0.freeRAMGB))G free)" } ?? ""
+            lines.append("Fleet: \(fleet.onlineCount)/\(fleet.totalCount) online\(topSummary) (`cantrip fleet status`)")
         }
         return lines.joined(separator: "\n")
     }

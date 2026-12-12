@@ -442,4 +442,36 @@ final class FleetLoadBalancerXCTests: XCTestCase {
         XCTAssertEqual(bounded.data.count, 64)
         XCTAssertTrue(bounded.truncated)
     }
+
+    // MARK: - 8. Agent Guidance & BuildQueue Waiting Offload Surfacing
+
+    func testAgentGuidanceIsOmittedOnSingleMacAndPresentWhenMultiWorkerFleetConfigured() throws {
+        let missingURL = tempDir.appendingPathComponent("does-not-exist.json")
+        XCTAssertNil(FleetCoordinator.agentGuidance(command: "cantrip", configURL: missingURL),
+                     "Single-Mac installs without workers.json must incur zero prompt tokens")
+
+        let singleURL = try writeConfig([sampleWorkers()[0]])
+        XCTAssertNil(FleetCoordinator.agentGuidance(command: "cantrip", configURL: singleURL),
+                     "Single-worker fleet must omit multi-device guidance")
+
+        let multiURL = try writeConfig(sampleWorkers())
+        let guidance = try XCTUnwrap(FleetCoordinator.agentGuidance(command: "cantrip", configURL: multiURL))
+        XCTAssertTrue(guidance.contains("cantrip fleet pick --cap"))
+        XCTAssertTrue(guidance.contains("cantrip fleet run --cap"))
+        XCTAssertTrue(guidance.contains("cantrip fleet fanout --cap"))
+        XCTAssertTrue(guidance.contains("busy-protected"))
+
+        let remoteSnap = FleetWorkerSnapshot(
+            id: "node-big-mac", label: "Workstation Mac", transport: .ssh, os: .macos, arch: "arm64",
+            state: .online, capabilities: ["xcode", "swift-macos"], maxSlots: 4, activeSlots: 0,
+            cores: 18, totalRAMGB: 48, freeRAMGB: 34.5, freeDiskGB: 400, cpuIdlePct: 88, headroomScore: 91,
+            protectedProcess: nil, backoffUntil: nil, note: nil, probedAt: Date().timeIntervalSince1970
+        )
+        let line = BuildQueue.waitingLine(
+            running: [], ahead: 0, limit: 1, reason: "macOS reports memory pressure",
+            offloadCandidate: remoteSnap, capability: "xcode"
+        )
+        XCTAssertTrue(line.contains("fleet offload available: node-big-mac"))
+        XCTAssertTrue(line.contains("cantrip fleet run --cap xcode"))
+    }
 }

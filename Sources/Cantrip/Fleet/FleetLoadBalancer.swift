@@ -1103,4 +1103,27 @@ final class FleetCoordinator: @unchecked Sendable {
         let ranked = rankCandidates(PickRequest(capabilities: [capability], minRAMGB: minRAMGB))
         return ranked.first(where: { $0.config.transport == .ssh })?.snapshot
     }
+
+    /// Compact agent system guidance injected automatically into Cantrip tabs ONLY when a multi-worker
+    /// fleet is configured in `~/.cache/Cantrip/fleet/workers.json` (returns `nil` on single-Mac installs
+    /// so prompt tokens stay unchanged).
+    nonisolated static func agentGuidance(
+        command: String,
+        configURL: URL = FleetConfigFile.defaultURL
+    ) -> String? {
+        guard FileManager.default.fileExists(atPath: configURL.path) else { return nil }
+        let cfg = FleetConfigFile.load(from: configURL)
+        let enabledCount = cfg.workers.filter(\.isEnabled).count
+        guard enabledCount > 1 else { return nil }
+        return """
+        Multi-device compute fleet is configured (\(enabledCount) workers). Before starting heavy compiles, \
+        LLVM/shader builds, cross-compiles, or repacks, check headroom and route dynamically instead of \
+        hardcoding one machine: `\(command) fleet pick --cap <cap> [--min-ram-gb N]` returns the best online \
+        worker, `\(command) fleet run --cap <cap> [--windows-cmd CMD] -- <cmd>` runs with automatic failback \
+        if a node sleeps or drops, and `\(command) fleet fanout --cap <cap> --shards JSON --worker-cmd CMD` \
+        distributes parallel shards across all online capable workers with automatic mid-batch recovery. \
+        `\(command) fleet status` shows live RAM/CPU/disk headroom and skips `busy-protected` nodes. \
+        macOS-only steps (`xcode`, `signing`, `notarization`, `simulator`, `testflight`) always stay on macOS.
+        """
+    }
 }
