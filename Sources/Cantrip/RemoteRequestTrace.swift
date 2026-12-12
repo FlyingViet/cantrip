@@ -135,20 +135,37 @@ final class RemoteRequestTrace {
 
 /// Socket lifecycle is confined to the listener queue, not MainActor.
 final class RemoteRequestConnection {
+    private enum State {
+        case active
+        case draining
+        case closed
+    }
+
     let socket: NWConnection
     let trace: RemoteRequestTrace
     private let queue: DispatchQueue
     private let sendTimeout: TimeInterval
+    private let drainTimeout: TimeInterval
     private var watchdog: DispatchSourceTimer?
     private var sendDeadline: DispatchWorkItem?
-    private var finished = false
+    private var drainTimer: DispatchSourceTimer?
+    private var state: State = .active
+    private var peerReadClosed = false
 
     init(socket: NWConnection, queue: DispatchQueue, sendTimeout: TimeInterval = 15,
+         drainTimeout: TimeInterval = 3,
          log: @escaping (String) -> Void = Log.write) {
         self.socket = socket
         self.queue = queue
         self.sendTimeout = sendTimeout
+        self.drainTimeout = drainTimeout
         trace = RemoteRequestTrace(log: log)
+    }
+
+    /// Notes that the peer already sent EOF while transmitting its request, so post-send
+    /// draining cannot rely on an immediate receive EOF to tell when the peer finished reading.
+    func markPeerReadClosed() {
+        peerReadClosed = true
     }
 
     func start() {
@@ -172,31 +189,41 @@ final class RemoteRequestConnection {
         trace.response(status: status, bytes: bodyBytes, wireBytes: wireBytes)
         trace.enter(.sendWait)
         queue.async { [self] in
-            guard !self.finished else { return }
+            guard self.state == .active else { return }
             self.trace.enter(.send)
             let deadline = DispatchWorkItem { [weak self] in
                 self?.finish("send_timeout")
             }
             self.sendDeadline = deadline
             self.queue.asyncAfter(deadline: .now() + self.sendTimeout, execute: deadline)
-            self.socket.send(content: response, completion: .contentProcessed { error in
-                self.finish(error.map { "send_error_\(RemoteRequestTrace.errorCode($0))" } ?? "sent")
-            })
+            self.socket.send(
+                content: response,
+                contentContext: .finalMessage,
+                isComplete: true,
+                completion: .contentProcessed { error in
+                    if let error {
+                        self.finish("send_error_\(RemoteRequestTrace.errorCode(error))")
+                    } else {
+                        self.finishSent()
+                    }
+                }
+            )
         }
     }
 
     /// Sends `head`, then `body` one piece at a time: each piece waits until the previous one
     /// left, and the send deadline applies per piece, so only a stalled client (not a long
-    /// download) times out. Pieces are read off the listener queue.
+    /// download) times out. Pieces are read off the listener queue, and the final chunk closes
+    /// the write side cleanly with `.finalMessage`.
     func sendStream(head: Data, body: RemoteStreamBody, status: Int, pieceBytes: Int = 256 * 1024) {
         trace.response(status: status, bytes: body.length, wireBytes: head.count + body.length)
         trace.enter(.sendWait)
         queue.async { [self] in
-            guard !self.finished else { return }
+            guard self.state == .active else { return }
             self.trace.enter(.send)
             self.watchdog?.cancel()
             self.watchdog = nil
-            self.sendPiece(head, then: body, pieceBytes: pieceBytes)
+            self.readAndSendStream(current: head, body: body, pieceBytes: pieceBytes)
         }
     }
 
@@ -204,45 +231,60 @@ final class RemoteRequestConnection {
         label: "cantrip.remote.stream-read", qos: .userInitiated, attributes: .concurrent
     )
 
-    private func sendPiece(_ piece: Data, then body: RemoteStreamBody, pieceBytes: Int) {
+    private func readAndSendStream(current: Data, body: RemoteStreamBody, pieceBytes: Int) {
+        Self.streamReadQueue.async { [self] in
+            let next = Result { try body.next(maxBytes: pieceBytes) }
+            self.queue.async { [self] in
+                guard self.state == .active else { return }
+                switch next {
+                case .success(let data?) where !data.isEmpty:
+                    self.sendPiece(current, isFinal: false) {
+                        self.readAndSendStream(current: data, body: body, pieceBytes: pieceBytes)
+                    }
+                case .success:
+                    self.sendPiece(current, isFinal: true) {
+                        self.finishSent()
+                    }
+                case .failure:
+                    self.finish("stream_read_error")
+                }
+            }
+        }
+    }
+
+    private func sendPiece(_ piece: Data, isFinal: Bool, onProcessed: @escaping () -> Void) {
         sendDeadline?.cancel()
         let deadline = DispatchWorkItem { [weak self] in
             self?.finish("send_timeout")
         }
         sendDeadline = deadline
         queue.asyncAfter(deadline: .now() + sendTimeout, execute: deadline)
-        socket.send(content: piece, completion: .contentProcessed { [self] error in
-            if let error {
-                self.finish("send_error_\(RemoteRequestTrace.errorCode(error))")
-                return
-            }
-            guard !self.finished else { return }
-            Self.streamReadQueue.async { [self] in
-                let next = Result { try body.next(maxBytes: pieceBytes) }
-                self.queue.async { [self] in
-                    guard !self.finished else { return }
-                    switch next {
-                    case .success(let data?) where !data.isEmpty:
-                        self.sendPiece(data, then: body, pieceBytes: pieceBytes)
-                    case .success:
-                        self.finish("sent")
-                    case .failure:
-                        self.finish("stream_read_error")
-                    }
+        socket.send(
+            content: piece,
+            contentContext: isFinal ? .finalMessage : .defaultMessage,
+            isComplete: true,
+            completion: .contentProcessed { [self] error in
+                if let error {
+                    self.finish("send_error_\(RemoteRequestTrace.errorCode(error))")
+                    return
                 }
+                guard self.state == .active else { return }
+                onProcessed()
             }
-        })
+        )
     }
 
     /// Hands ownership of the live NWConnection to a WebSocket session without closing it.
     func detachForUpgrade() -> NWConnection? {
         queue.sync {
-            guard !finished else { return nil }
-            finished = true
+            guard state == .active else { return nil }
+            state = .closed
             watchdog?.cancel()
             watchdog = nil
             sendDeadline?.cancel()
             sendDeadline = nil
+            drainTimer?.cancel()
+            drainTimer = nil
             socket.stateUpdateHandler = nil
             trace.response(status: 101, bytes: 0)
             trace.report(outcome: "upgraded", terminal: true)
@@ -250,14 +292,78 @@ final class RemoteRequestConnection {
         }
     }
 
-    private func finish(_ outcome: String) {
-        guard !finished else { return }
-        finished = true
+    /// Final write has entered the TLS/TCP stack with `.finalMessage`. Report `"sent"` immediately
+    /// so latency metrics are not inflated, then let the peer finish reading and close its side
+    /// (bounded by `drainTimeout`) before cancelling `socket`.
+    private func finishSent() {
+        guard state == .active else { return }
+        state = .draining
         watchdog?.cancel()
         watchdog = nil
         sendDeadline?.cancel()
         sendDeadline = nil
+        trace.report(outcome: "sent", terminal: true)
+
+        socket.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            switch state {
+            case .failed, .cancelled:
+                self.closeSocket()
+            default:
+                break
+            }
+        }
+
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + max(0.05, drainTimeout))
+        timer.setEventHandler { [self] in
+            self.closeSocket()
+        }
+        drainTimer = timer
+        timer.resume()
+
+        if !peerReadClosed {
+            drainPeer()
+        }
+    }
+
+    private func drainPeer(discardedBytes: Int = 0) {
+        guard state == .draining else { return }
+        socket.receive(minimumIncompleteLength: 1, maximumLength: 4096) { [self] data, _, isComplete, error in
+            guard self.state == .draining else { return }
+            let total = discardedBytes + (data?.count ?? 0)
+            if isComplete || error != nil || total > 16 * 1024 {
+                self.closeSocket()
+            } else {
+                self.drainPeer(discardedBytes: total)
+            }
+        }
+    }
+
+    private func finish(_ outcome: String) {
+        guard state == .active else { return }
+        state = .closed
+        watchdog?.cancel()
+        watchdog = nil
+        sendDeadline?.cancel()
+        sendDeadline = nil
+        drainTimer?.cancel()
+        drainTimer = nil
         trace.report(outcome: outcome, terminal: true)
+        socket.stateUpdateHandler = nil
+        socket.cancel()
+    }
+
+    private func closeSocket() {
+        guard state != .closed else { return }
+        state = .closed
+        watchdog?.cancel()
+        watchdog = nil
+        sendDeadline?.cancel()
+        sendDeadline = nil
+        drainTimer?.setEventHandler {}
+        drainTimer?.cancel()
+        drainTimer = nil
         socket.stateUpdateHandler = nil
         socket.cancel()
     }
@@ -265,5 +371,6 @@ final class RemoteRequestConnection {
     deinit {
         watchdog?.cancel()
         sendDeadline?.cancel()
+        drainTimer?.cancel()
     }
 }

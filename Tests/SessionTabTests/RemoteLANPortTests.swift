@@ -141,7 +141,9 @@ extension SessionTabTests {
             func receive() {
                 connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, complete, error in
                     if let data { buffer.append(data) }
-                    if complete || error != nil {
+                    if let parsed = try? RemoteHTTPResponse.parse(buffer) {
+                        finish(.success((parsed.status, String(decoding: parsed.body, as: UTF8.self))))
+                    } else if complete || error != nil {
                         let text = String(decoding: buffer, as: UTF8.self)
                         let status = Int(text.split(separator: " ").dropFirst().first ?? "") ?? 0
                         let body = text.components(separatedBy: "\r\n\r\n").dropFirst().joined(separator: "\r\n\r\n")

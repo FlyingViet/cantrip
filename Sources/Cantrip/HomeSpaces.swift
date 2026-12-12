@@ -727,14 +727,14 @@ final class HomeSpaces {
         return result
     }
 
-    func detail(_ id: UUID, now: Date = Date()) throws -> [String: Any] {
+    func detail(_ id: UUID, now: Date = Date(), compactData: Bool = false) throws -> [String: Any] {
         guard let space = find(id) else { throw CantripHomeError(404, "space not found") }
         refreshIfStale(space, now: now)
-        return payload(find(id) ?? space, now: now)
+        return payload(find(id) ?? space, now: now, compactData: compactData)
     }
 
-    func payload(_ space: HomeSpace, now: Date = Date()) -> [String: Any] {
-        let resolvedData = resolveData(for: space, now: now)
+    func payload(_ space: HomeSpace, now: Date = Date(), compactData: Bool = false) -> [String: Any] {
+        let resolvedData = resolveData(for: space, now: now, compact: compactData)
         var result: [String: Any] = [
             "bundle": [
                 "html": space.bundle.html,
@@ -759,8 +759,11 @@ final class HomeSpaces {
         return result
     }
 
+    /// Resolves every data source declared by `space`. When `compact` is true (opted in by clients
+    /// via `X-Cantrip-Space-Data: compact`), single-object tool/run outputs whose `rows` would just
+    /// repeat `[root]` omit `"rows"` on the wire; the client hydrates `rows = [root]` locally.
     func resolveData(for space: HomeSpace, now: Date = Date(),
-                     calendar: Calendar = .current) -> (sources: [String: Any], problems: [String]) {
+                     calendar: Calendar = .current, compact: Bool = false) -> (sources: [String: Any], problems: [String]) {
         // Adapt space's data sources into HomeViewResolver so Spaces get identical verified evaluation.
         let syntheticTemplate = HomeViewTemplate(
             name: space.name, subtitle: space.subtitle, icon: space.icon,
@@ -775,9 +778,19 @@ final class HomeSpaces {
         var problems: [String] = []
         for (name, source) in space.data.sorted(by: { $0.key < $1.key }) {
             let evaluated = HomeViewResolver.evaluate(name, source, view: syntheticView, tasks: currentTasks, now: now, calendar: calendar)
-            var entry: [String: Any] = [
-                "rows": evaluated.rows.map { row in row.mapValues(\.any) },
-            ]
+            let omitDuplicateSingleObjectRows: Bool
+            if compact,
+               evaluated.rows.count == 1,
+               case .object(let rootObject) = evaluated.root,
+               evaluated.rows[0] == rootObject {
+                omitDuplicateSingleObjectRows = true
+            } else {
+                omitDuplicateSingleObjectRows = false
+            }
+            var entry: [String: Any] = [:]
+            if !omitDuplicateSingleObjectRows {
+                entry["rows"] = evaluated.rows.map { row in row.mapValues(\.any) }
+            }
             if let root = evaluated.root { entry["root"] = root.any }
             if let fetchedAt = evaluated.fetchedAt {
                 entry["fetchedAt"] = ISO8601DateFormatter().string(from: fetchedAt)

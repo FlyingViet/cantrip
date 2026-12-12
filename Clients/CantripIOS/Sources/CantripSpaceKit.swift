@@ -508,8 +508,23 @@ enum CantripSpaceKit {
               console.error("cantrip bridge error", e);
             }
           };
+          function hydrateData(raw) {
+            if (!raw || typeof raw !== "object") return {};
+            const out = {};
+            Object.keys(raw).forEach((k) => {
+              const entry = raw[k];
+              if (entry && typeof entry === "object" && !Array.isArray(entry)
+                  && entry.rows === undefined && entry.root && typeof entry.root === "object" && !Array.isArray(entry.root)) {
+                out[k] = Object.assign({}, entry, { rows: [entry.root] });
+              } else {
+                out[k] = entry;
+              }
+            });
+            return out;
+          }
+
           let _state = \(initialStateJSON);
-          let _data = \(initialDataJSON);
+          let _data = hydrateData(\(initialDataJSON));
           let _viewport = \(initialViewportJSON);
           const _actions = \(actionsJSON);
           const _stateListeners = new Set();
@@ -639,7 +654,7 @@ enum CantripSpaceKit {
           };
 
           window.__cantripReceiveData = function(nextData) {
-            _data = nextData || {};
+            _data = hydrateData(nextData);
             _dataListeners.forEach((fn) => { try { fn(_data); } catch (e) { console.error(e); } });
             scheduleAutoFit();
           };

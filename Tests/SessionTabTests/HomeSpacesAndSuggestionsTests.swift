@@ -158,6 +158,48 @@ extension SessionTabTests {
         let dataMap = detail["data"] as? [String: Any]
         try check(dataMap?["jobs"] != nil, "Workspace records data included")
 
+        // 7b. Compact data resolution omits duplicate `rows` only for single-object tool outputs.
+        spaces.callTool = { call in
+            switch call.name {
+            case "single_obj": return #"{"summary":"ok","count":3,"nested":{"a":1}}"#
+            case "obj_of_objs": return #"{"svcA":{"up":true},"svcB":{"up":false}}"#
+            case "list_objs": return #"[{"id":1},{"id":2}]"#
+            default: return #"{"ok":true}"#
+            }
+        }
+        let compactProposal = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: """
+        {
+          "id": null,
+          "name": "Data Shapes",
+          "html": "<div>shapes</div>",
+          "data": {
+            "single": {"tool": {"server": "homelab", "name": "single_obj", "arguments": {}}},
+            "map": {"tool": {"server": "homelab", "name": "obj_of_objs", "arguments": {}}},
+            "arr": {"tool": {"server": "homelab", "name": "list_objs", "arguments": {}}},
+            "sub": {"tool": {"server": "homelab", "name": "single_obj", "arguments": {}}, "path": "nested"},
+            "recs": {"records": "\(interviewsID.uuidString)"}
+          }
+        }
+        """)
+        let shapeSaved = try spaces.apply(compactProposal, activities: [], allowCodeEdit: true)
+        let shapeID = shapeSaved.space!.id
+        await spaces.refresh(shapeID)
+        let legacyData = (try spaces.detail(shapeID, compactData: false)["data"] as? [String: [String: Any]]) ?? [:]
+        let compactData = (try spaces.detail(shapeID, compactData: true)["data"] as? [String: [String: Any]]) ?? [:]
+        try check(legacyData["single"]?["rows"] != nil && legacyData["single"]?["root"] != nil,
+                  "Legacy payload keeps both rows and root for backward compatibility")
+        try check(compactData["single"]?["rows"] == nil && compactData["single"]?["root"] != nil,
+                  "Compact payload omits duplicate rows for single-object tool output")
+        try check(compactData["map"]?["rows"] != nil && compactData["map"]?["root"] != nil,
+                  "Compact payload preserves rows for object-of-objects output")
+        try check(compactData["arr"]?["rows"] != nil && compactData["arr"]?["root"] != nil,
+                  "Compact payload preserves rows for array output")
+        try check(compactData["sub"]?["rows"] != nil && compactData["sub"]?["root"] != nil,
+                  "Compact payload preserves rows when path narrows root")
+        try check(compactData["recs"]?["rows"] != nil,
+                  "Compact payload preserves rows for workspace records")
+        try spaces.delete(shapeID)
+
         do {
             _ = try spaces.action(spaceID: space.id, actionID: "replan", confirmed: false)
             throw SpaceTestError(message: "Unconfirmed action must throw ConfirmationRequired")
