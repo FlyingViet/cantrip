@@ -1068,6 +1068,9 @@ final class TieredGatesEngine: @unchecked Sendable {
             guard trustedRoots.contains(where: { canonical.hasPrefix($0 + "/") }) else {
                 throw CantripHomeError(403, "Gate executable '\(canonical)' resolves outside trusted system tool roots.")
             }
+            guard !canonical.contains("/node_modules/") else {
+                throw CantripHomeError(403, "Gate executable '\(canonical)' is a mutable package-manager entrypoint; use a root-owned system tool or Make target.")
+            }
             var st = stat()
             guard stat(canonical, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, (st.st_mode & 0o002) == 0 else {
                 throw CantripHomeError(403, "Gate executable '\(canonical)' failed file safety verification.")

@@ -1317,10 +1317,28 @@ enum WorkspaceSandbox {
     }
 
     /// Resolves versioned active Xcode bundles (e.g. `/Applications/Xcode_26.6.app`, `/Applications/Xcode-beta.app`)
-    /// from `DEVELOPER_DIR` and `/var/db/xcode_select_link`, verifying root ownership (`uid == 0`) and
-    /// non-group/world-writability (`(mode & 0o022) == 0`) on the bundle and `Contents/Developer`.
+    /// from `DEVELOPER_DIR` and `/var/db/xcode_select_link` for read-only `file-read*` access (`libxcrun.dylib`).
+    /// Strict `process-exec` allowlisting uses `verifiedRootOwnedXcodeRoots()` below instead.
     private static func activeXcodeReadRoots() -> [String] {
-        verifiedRootOwnedXcodeRoots()
+        var candidates: [String] = []
+        if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
+            candidates.append(devDir)
+        }
+        candidates.append("/var/db/xcode_select_link")
+        var roots: [String] = []
+        for raw in candidates {
+            guard let resolved = try? canonicalRealPath(raw, requireExisting: true) else { continue }
+            let bundleRoot: String
+            if let range = resolved.range(of: ".app/") {
+                bundleRoot = String(resolved[..<range.upperBound].dropLast())
+            } else {
+                bundleRoot = resolved
+            }
+            if bundleRoot.hasPrefix("/Applications/Xcode"), bundleRoot.hasSuffix(".app") {
+                roots.append(bundleRoot)
+            }
+        }
+        return orderedUnique(roots)
     }
 
     static func verifiedRootOwnedXcodeRoots(
