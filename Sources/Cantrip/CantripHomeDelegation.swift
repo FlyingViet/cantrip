@@ -1667,11 +1667,33 @@ final class CantripHomeDelegations {
         guard let manager else { return "" }
         let tabs = Self.eligibleTabs(in: manager)
         let detailed = Self.detailedTabIDs(tabs.map {
-            ($0.id, $0.isStreaming || !$0.pendingInputs.isEmpty, $0.lastActivityDate)
+            ($0.id, $0.isStreaming || !$0.pendingInputs.isEmpty || $0.hasQueueHoldingActiveWaits, $0.lastActivityDate)
         })
         func line(_ tab: ChatSession, brief: Bool) -> String {
-            let state = !tab.pendingInputs.isEmpty ? "waiting for the user's input"
-                : tab.isStreaming ? "busy" : "idle"
+            let state: String
+            if !tab.pendingInputs.isEmpty {
+                state = "waiting for the user's input"
+            } else if tab.isStreaming {
+                state = "busy"
+            } else {
+                let waits = tab.queueHoldingActiveWaits
+                if !waits.isEmpty {
+                    let untilText: String
+                    if waits.count == 1, let until = waits[0].until {
+                        untilText = " until \(HomeUpcoming.clock(until))"
+                    } else if waits.count > 1, let earliest = waits.compactMap(\.until).min() {
+                        untilText = " until \(HomeUpcoming.clock(earliest))"
+                    } else {
+                        untilText = ""
+                    }
+                    let waitPart = waits.count == 1
+                        ? "waiting on “\(TabInsight.oneLine(waits[0].title, 60))”\(untilText)"
+                        : "waiting on \(waits.count) waits\(untilText)"
+                    state = waitPart + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued")
+                } else {
+                    state = "idle"
+                }
+            }
             let children = Self.childParts(for: tab.id, manager: manager)
             return Self.tabSummary(
                 id: tab.id, title: tab.title, workdir: tab.workdir, state: state,

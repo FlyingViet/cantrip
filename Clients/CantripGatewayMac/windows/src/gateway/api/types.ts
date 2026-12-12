@@ -1073,6 +1073,16 @@ export interface InputRequest {
 
 // MARK: - Sessions (tabs)
 
+/** One active `cantrip schedule wait` owned by a tab, exposed additively on session summaries. */
+export interface ActiveWait {
+  id: UUIDString;
+  title: string;
+  detail?: string;
+  /** Optional wait deadline (UnixSeconds). */
+  until?: UnixSeconds;
+  createdAt?: UnixSeconds;
+}
+
 /**
  * Session summary: one tab in GET /api/v1/sessions, `home`, POST .../move, GET /ready.
  * Detail responses ({@link RemoteSessionDetail}) carry all of these plus messages and queue.
@@ -1109,6 +1119,12 @@ export interface RemoteSessionSummary {
   activeWaitCount?: Int;
   /** Titles of active tab-owned waits holding this tab's queue. */
   activeWaitTitles?: string[];
+  /** Structured active `cantrip schedule wait` entries (with optional detail & deadline). */
+  activeWaits?: ActiveWait[];
+  /** Earliest wait deadline (UnixSeconds) among active tab-owned waits, if any. */
+  activeWaitUntil?: UnixSeconds;
+  /** True when the host considers this tab in the passive Waiting state (idle with active wait). */
+  isWaiting?: boolean;
   /** True while a child tab's branch is merging into this tab's checkout. */
   childMergeHold?: boolean;
   /** True while an interrupted/failed run holds the queue. */

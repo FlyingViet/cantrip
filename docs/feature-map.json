@@ -877,6 +877,32 @@
           "Graceful restart enforces AgentPolicy quiet windows, keeps abrupt-kill guardrails intact, checkpoints running tabs cleanly, and resumes interrupted turns strictly before dequeuing queued prompts"
         ]
       }
+    },
+    {
+      "id": "waiting-tab-indicator",
+      "platform": "macos",
+      "title": "Waiting-Tab Indicator & Active Wait State Across All Clients",
+      "ownerPaths": [
+        "Sources/Cantrip/RemoteControl/RemoteSessionSnapshots.swift",
+        "Sources/Cantrip/CantripHomeDelegation.swift",
+        "Sources/Cantrip/LauncherView.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift",
+        "Clients/CantripIOS/Sources/CantripHomeDrawer.swift",
+        "Clients/CantripIOS/Sources/CantripTabControlViews.swift",
+        "Clients/CantripGatewayMac/Sources/Home/MacHomeSidebar.swift",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/Sidebar.tsx"
+      ],
+      "navigation": "Register a wait with `cantrip schedule wait` in any project tab -> observe distinct indigo hourglass Waiting indicator in tab lists, collapsed sections, Tabs badge, tab headers, read-only in-tab notice banner, and Cantrip Home's open-tabs roster.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["env", "CANTRIP_TAB_TEST_ONLY=upcoming-waits", "make", "test-session-tabs"]
+      },
+      "proof": {
+        "assertions": [
+          "Host snapshots additively expose isWaiting, activeWaits (id/title/detail/until/createdAt), and activeWaitUntil while preserving backwards compatibility",
+          "Home open-tabs roster reports active wait titles and deadlines instead of idle and keeps waiting tabs visible in detailed lists and collapsed sections across macOS Launcher, Home Window, iOS/Duo, Web, and Windows"
+        ]
+      }
     }
   ]
 }

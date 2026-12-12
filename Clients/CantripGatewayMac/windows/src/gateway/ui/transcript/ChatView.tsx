@@ -5,7 +5,7 @@ import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { RemoteMessage, RemoteSessionSummary, SendMessageRequest } from "../../api/types";
 import { bridge, shortcut } from "../../bridge";
-import { formatBytes, liveBackgroundSubagents, liveForegroundSubagents } from "../../state/format";
+import { activeWaitSummary, formatBytes, isWaitingTab, liveBackgroundSubagents, liveForegroundSubagents } from "../../state/format";
 import { readOnlySession } from "../../state/backgroundLog";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
@@ -82,7 +82,7 @@ export function ChatView(props: { isTab: boolean; log?: boolean }): JSX.Element 
         setDropping(false);
         void composer.current?.addFiles(Array.from(event.dataTransfer.files));
       }}>
-      <Notices />
+      <Notices isTab={props.isTab} />
       <Transcript session={session} messages={detail?.messages ?? []} isTab={props.isTab} log={props.log} detailLoaded={detail !== null}
         onReply={props.log || !session?.supportsMessageReplies ? undefined : (draft) => composer.current?.setReply(draft)} />
       {session && pinned.length ? (
@@ -96,20 +96,27 @@ export function ChatView(props: { isTab: boolean; log?: boolean }): JSX.Element 
   );
 }
 
-function Notices(): JSX.Element | null {
+function Notices(props: { isTab: boolean }): JSX.Element | null {
   const session = remote.selectedSession.value;
+  const waitingSummary = props.isTab && isWaitingTab(session) ? activeWaitSummary(session) : null;
   const idle = session && !session.isStreaming && session.status?.trim() ? session.status.trim() : null;
   const delivery = session?.deliveryStatus;
   const fallbackRoute = remote.isConnected.value && remote.isFallbackRoute.value;
   const error = remote.errorMessage.value;
   const detailError = remote.detailError.value;
-  if (!idle && !delivery && !fallbackRoute && !error && !detailError) return null;
+  if (!waitingSummary && !idle && !delivery && !fallbackRoute && !error && !detailError) return null;
   return (
     <div class="notice-bar" role="status">
       <div>
         {fallbackRoute ? (
           <div class="caption muted row" style={{ gap: "5px" }}>
             <Icon name="link" size={12} class="orange" />Using Fallback HTTPS ({remote.endpointHost.value})
+          </div>
+        ) : null}
+        {waitingSummary ? (
+          <div class="waiting-banner" data-id="tab.waiting.banner">
+            <Icon name="hourglass" size={14} />
+            <span class="truncate">{waitingSummary}</span>
           </div>
         ) : null}
         {idle ? <div class="caption muted truncate">{idle}</div> : null}

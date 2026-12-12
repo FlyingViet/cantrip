@@ -89,7 +89,8 @@ struct CantripSessionPicker: View {
                 VStack(alignment: .leading, spacing: 3) {
                     CantripSessionTitle(
                         title: selectedSession?.title ?? (sessions.isEmpty ? "No tabs" : "Choose a tab"),
-                        isStreaming: selectedSession?.isStreaming == true
+                        isStreaming: selectedSession?.isStreaming == true,
+                        isWaiting: selectedSession?.isWaitingOnWait == true
                     )
                         .font(.body.weight(.semibold))
                         .lineLimit(2)
@@ -130,6 +131,9 @@ struct CantripSessionPicker: View {
     static func statusSummary(for session: CantripRemoteSession) -> String {
         var parts: [String] = []
         if (session.pendingInputCount ?? 0) > 0 { parts.append("Needs input") }
+        else if !session.isStreaming, session.isWaitingOnWait {
+            parts.append(session.activeWaitSummary(includeDeadline: false) ?? "Waiting")
+        }
         if session.isLocalPrivate == true { parts.append("Self-hosted, saved") }
         else if session.isLocked == true { parts.append("Locked") }
         if session.queuedCount > 0 { parts.append("\(session.queuedCount) queued") }
@@ -137,7 +141,9 @@ struct CantripSessionPicker: View {
     }
 
     static func accessibilityTitle(for session: CantripRemoteSession) -> String {
-        let title = session.isStreaming ? "\(session.title), Working" : session.title
+        let title = session.isStreaming ? "\(session.title), Working"
+            : session.isWaitingOnWait ? "\(session.title), Waiting"
+            : session.title
         guard let child = session.child, session.isChildTab else { return title }
         return "\(title), child tab of \(child.parentTitle.isEmpty ? "another tab" : child.parentTitle)"
     }
@@ -151,6 +157,7 @@ struct CantripSessionPicker: View {
 struct CantripSessionTitle: View {
     let title: String
     let isStreaming: Bool
+    var isWaiting: Bool = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -160,6 +167,11 @@ struct CantripSessionTitle: View {
             if isStreaming {
                 ThinkingView(size: 18)
                     .fixedSize()
+                    .accessibilityHidden(true)
+            } else if isWaiting {
+                Image(systemName: "hourglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CantripHomeTheme.waitingIndigo)
                     .accessibilityHidden(true)
             }
         }

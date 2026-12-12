@@ -34,7 +34,7 @@ struct LauncherQueueSection: View {
         let waits = session.queueHoldingActiveWaits
         if !waits.isEmpty {
             let label = waits.count == 1 ? "Waiting for “\(waits[0].title)”" : "Waiting on \(waits.count) active waits"
-            return ("hourglass", .orange, "\(label) · \(count) queued", nil, "Pause", false)
+            return ("hourglass", LauncherView.waitingIndigo, "\(label) · \(count) queued", nil, "Pause", false)
         }
         if let reason = session.queueHoldReason {
             return ("clock.fill", .orange, "Queue held (\(count))", session.deliveryStatus ?? reason, nil, false)

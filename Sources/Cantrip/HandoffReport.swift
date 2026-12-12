@@ -257,7 +257,9 @@ enum HandoffReport {
         }
 
         let tabs: [[String: Any]] = manager.sessions.filter(TabInsight.isReadable).map { tab in
-            let state = !tab.pendingInputs.isEmpty ? "needsInput" : tab.isStreaming ? "busy" : "idle"
+            let state = !tab.pendingInputs.isEmpty ? "needsInput"
+                : tab.isStreaming ? "busy"
+                : tab.hasQueueHoldingActiveWaits ? "waiting" : "idle"
             return ["id": tab.id.uuidString, "title": TabInsight.oneLine(tab.title, titleLimit),
                     "state": state, "queued": tab.queued.count]
         }

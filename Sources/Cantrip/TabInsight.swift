@@ -135,9 +135,17 @@ enum TabInsight {
         if tab.isStreaming { return "busy" + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued") }
         let waits = tab.queueHoldingActiveWaits
         if !waits.isEmpty {
+            let untilText: String
+            if waits.count == 1, let until = waits[0].until {
+                untilText = " until \(HomeUpcoming.clock(until))"
+            } else if waits.count > 1, let earliest = waits.compactMap(\.until).min() {
+                untilText = " until \(HomeUpcoming.clock(earliest))"
+            } else {
+                untilText = ""
+            }
             let waitPart = waits.count == 1
-                ? "waiting on “\(oneLine(waits[0].title, 60))”"
-                : "waiting on \(waits.count) waits"
+                ? "waiting on “\(oneLine(waits[0].title, 60))”\(untilText)"
+                : "waiting on \(waits.count) waits\(untilText)"
             return waitPart + (tab.queued.isEmpty ? "" : ", \(tab.queued.count) queued")
         }
         return tab.queued.isEmpty ? "idle" : "idle, \(tab.queued.count) queued"

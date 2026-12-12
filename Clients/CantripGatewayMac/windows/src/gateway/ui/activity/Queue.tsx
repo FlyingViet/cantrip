@@ -39,18 +39,19 @@ export function QueueButton(props: { session: RemoteSessionSummary; onOpen: () =
   const badge = paused ? null
     : session.queueHeldByFailedRun ? { text: "Stopped", tone: "danger" }
     : session.childMergeHold ? { text: "Merging", tone: "info" }
-    : (session.activeWaitCount ?? 0) > 0 || session.queueHoldReason ? { text: "Waiting", tone: "warning" }
+    : (session.activeWaitCount ?? 0) > 0 || (session.activeWaits?.length ?? 0) > 0 ? { text: "Waiting", tone: "waiting" }
+    : session.queueHoldReason ? { text: "Waiting", tone: "warning" }
     : session.isStreaming ? { text: "Running", tone: "accent" }
     : null;
   const icon = paused ? "pause.circle"
     : session.queueHeldByFailedRun ? "exclamationmark.triangle"
-    : (session.activeWaitCount ?? 0) > 0 ? "hourglass"
+    : (session.activeWaitCount ?? 0) > 0 || (session.activeWaits?.length ?? 0) > 0 ? "hourglass"
     : session.childMergeHold ? "arrow.triangle.branch"
     : "clock";
   const open = (
     <button type="button" class="act-queue-button" onClick={props.onOpen} title="View messages waiting to run on your Mac">
       <span class="act-queue-head">
-        <Icon name={icon} size={12} />
+        <Icon name={icon} size={12} class={badge?.tone === "waiting" ? "waiting" : undefined} />
         <span>{paused ? `Queue paused (${session.queuedCount})` : `${session.queuedCount} queued`}</span>
         {badge ? <span class={`act-queue-state ${badge.tone}`}>· {badge.text}</span> : null}
         <span class="grow" />

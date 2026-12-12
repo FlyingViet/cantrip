@@ -3,7 +3,7 @@ import type { JSX } from "preact";
 import { useState } from "preact/hooks";
 import { DELIVERY_MODES, type DeliveryMode } from "../api/types";
 import { bridge, shortcut } from "../bridge";
-import { abbreviatePath, homeBackgroundActive, isBusy, tabState } from "../state/format";
+import { abbreviatePath, homeBackgroundActive, isBusy, isWaitingTab, tabState } from "../state/format";
 import { agents, homeSpaces } from "../state/agentsAndSpaces";
 import * as nav from "../state/nav";
 import * as remote from "../state/remote";
@@ -101,7 +101,21 @@ export function Toolbar(): JSX.Element {
       ) : null}
       <div class="toolbar-title">
         <h1>{title()}</h1>
-        {subtitle() ? <div class="subtitle">{subtitle()}</div> : null}
+        {(() => {
+          const text = subtitle();
+          if (!text) return null;
+          const session = remote.selectedSession.value;
+          const waitingTab = tab && !nav.paused.value && remote.connection.value.state === "connected" && isWaitingTab(session);
+          if (waitingTab) {
+            return (
+              <div class="subtitle">
+                <span class="subtitle-waiting"><Icon name="hourglass" size={12} />Waiting</span>
+                {session?.workdir ? ` · ${abbreviatePath(session.workdir)}` : ""}
+              </div>
+            );
+          }
+          return <div class="subtitle">{text}</div>;
+        })()}
       </div>
       {log ? <LogToolbar /> : space ? null : agent ? <AgentToolbar /> : tab ? <TabToolbar /> : <HomeToolbar />}
       <InspectorToggleButton />

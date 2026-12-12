@@ -28,7 +28,8 @@ struct CantripQueueButton: View {
         if session.queuePaused == true { return nil }
         if session.queueHeldByFailedRun == true { return ("Stopped", .danger) }
         if session.childMergeHold == true { return ("Merging", .info) }
-        if (session.activeWaitCount ?? 0) > 0 || session.queueHoldReason != nil { return ("Waiting", .warning) }
+        if session.hasActiveWaits { return ("Waiting", .waiting) }
+        if session.queueHoldReason != nil { return ("Waiting", .warning) }
         if session.isStreaming { return ("Running", .accent) }
         return nil
     }
@@ -70,14 +71,15 @@ struct CantripQueueButton: View {
     private var icon: String {
         if session.queuePaused == true { return "pause.circle.fill" }
         if session.queueHeldByFailedRun == true { return "exclamationmark.triangle.fill" }
-        if (session.activeWaitCount ?? 0) > 0 { return "hourglass" }
+        if session.hasActiveWaits { return "hourglass" }
         if session.childMergeHold == true { return CantripChildTabStyle.glyph }
         return "clock"
     }
 
     private var iconColor: Color {
-        if session.queuePaused == true || (session.activeWaitCount ?? 0) > 0 { return CantripChildTabStyle.work }
+        if session.queuePaused == true { return CantripChildTabStyle.work }
         if session.queueHeldByFailedRun == true { return CantripChildTabStyle.bad }
+        if session.hasActiveWaits { return CantripHomeTheme.waitingIndigo }
         if session.childMergeHold == true { return CantripChildTabStyle.lane }
         return .secondary
     }

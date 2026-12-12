@@ -544,6 +544,49 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(summary.deps, ["Active CI build"], "Web summary extracts Depends on");
     expect(!(summary.excerpt || "").includes("Handed off by Cantrip Home"), "Web excerpt strips handoff boilerplate");
 
+    const waitingBannerEl = makeNode("div");
+    waitingBannerEl.classList = {
+        hidden: true,
+        toggle(name, force) { if (name === "hidden") this.hidden = Boolean(force); },
+    };
+    waitingBannerEl.replaceChildren = function(...items) { this.children = [...items]; };
+    const waitContext = vm.createContext({
+        $: id => (id === "waitingBanner" ? waitingBannerEl : null),
+        document: {
+            createElement: makeNode,
+            createElementNS: (_ns, tag) => makeNode(tag),
+            createTextNode: text => ({ textContent: text }),
+            body: makeNode("body"),
+            addEventListener() {},
+        },
+        window: { confirm: () => true },
+        plainMentions: s => s,
+        action() {},
+        queueAction() {},
+        render() {},
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppQueueScript"]), waitContext);
+    const futureUntil = Math.floor(Date.now() / 1000) + 1800;
+    const waitTab = {
+        id: "tab-w", title: "Studio Bench", isStreaming: false, pendingInputCount: 0, queuedCount: 0,
+        isWaiting: true, activeWaitCount: 1, activeWaitTitles: ["Mac Studio benchmark"],
+        activeWaits: [{ id: "w1", title: "Mac Studio benchmark", until: futureUntil }],
+        activeWaitUntil: futureUntil,
+    };
+    same(waitContext.isSessionWaiting(waitTab), true, "Web detects passive waiting tab");
+    same(waitContext.isSessionWaiting({ ...waitTab, isStreaming: true }), false, "Web working takes precedence over waiting");
+    same(waitContext.isSessionWaiting({ ...waitTab, pendingInputCount: 1 }), false, "Web needs-input takes precedence over waiting");
+    const waitText = waitContext.waitSummaryText(waitTab);
+    expect(waitText.includes("Waiting on “Mac Studio benchmark”") && waitText.includes("until "),
+        "Web waitSummaryText includes wait title and deadline");
+    waitContext.renderWaitingBanner(waitTab);
+    same(waitingBannerEl.classList.hidden, false, "Web shows #waitingBanner when tab is waiting");
+    expect(collectText(waitingBannerEl).includes("Waiting on “Mac Studio benchmark”"), "Web #waitingBanner renders summary");
+    waitContext.renderWaitingBanner({ ...waitTab, isWaiting: false, activeWaitCount: 0, activeWaits: [], activeWaitTitles: [] });
+    same(waitingBannerEl.classList.hidden, true, "Web hides #waitingBanner once wait clears");
+    same(waitContext.queueBannerSpec({ queued: [{ id: "q1" }], activeWaitCount: 1, activeWaitTitles: ["Mac Studio benchmark"] }).tone,
+        "waiting", "Web active-wait queue banner uses waiting indigo tone");
+
     const held = context.queueList({
         id: "tab-wait",
         isCantripHome: false,

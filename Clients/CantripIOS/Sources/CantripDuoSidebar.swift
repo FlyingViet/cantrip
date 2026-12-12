@@ -476,10 +476,12 @@ struct CantripDuoSidebar: View {
     @ViewBuilder private func sectionedTabs(_ group: CantripTabGrouping.Group) -> some View {
         let collapsed = collapse.isCollapsed(group.id, scope: model.tabSectionScope)
         let working = CantripHomeTabCounts.working(in: group.sessions)
+        let waiting = CantripHomeTabCounts.waiting(in: group.sessions)
         sectionHeader(
             title: "\(group.name) · \(group.sessions.count)",
             spokenTitle: "\(group.name), \(Self.tabCount(group.sessions.count))",
             detail: working > 0 ? "\(working) working" : nil,
+            waitingCount: waiting,
             isExpanded: !collapsed,
             identifier: id(group.section == nil ? "tabsHeader" : "section.\(group.id)"),
             toggle: { collapse.toggle(group.id, scope: model.tabSectionScope) },
@@ -531,6 +533,7 @@ struct CantripDuoSidebar: View {
             spokenTitle: "Tabs, \(Self.tabCount(model.sessions.count))",
             detail: { let working = CantripHomeTabCounts.working(in: model.sessions)
                       return working > 0 ? "\(working) working" : nil }(),
+            waitingCount: CantripHomeTabCounts.waiting(in: model.sessions),
             isExpanded: tabsExpanded,
             identifier: id("tabsHeader"),
             toggle: { tabsExpanded.toggle() },
@@ -566,7 +569,7 @@ struct CantripDuoSidebar: View {
         let selected = !isHomeShown && session.id == model.selectedSessionID
         return Button { onSelectTab(session.id) } label: {
             HStack(spacing: 8) {
-                CantripTabStatusIndicator(session: session)
+                CantripTabStatusIndicator(session: session, isSelected: selected)
                     .frame(width: 16)
                 HStack(spacing: 4) {
                     if session.isChildTab {
@@ -780,7 +783,7 @@ struct CantripDuoSidebar: View {
     /// A collapsible header; `identifier` and `spokenTitle` (VoiceOver's name for it) go on its toggle,
     /// not on the row, so its + and … keep their own.
     private func sectionHeader<Accessory: View>(
-        title: String, spokenTitle: String? = nil, detail: String?, detailIsActive: Bool = true, isExpanded: Bool,
+        title: String, spokenTitle: String? = nil, detail: String?, detailIsActive: Bool = true, waitingCount: Int = 0, isExpanded: Bool,
         identifier: String, toggle: @escaping () -> Void, @ViewBuilder accessory: () -> Accessory
     ) -> some View {
         HStack(spacing: 4) {
@@ -808,6 +811,20 @@ struct CantripDuoSidebar: View {
                                 .lineLimit(1)
                         }
                     }
+                    if waitingCount > 0 {
+                        HStack(spacing: 2.5) {
+                            Image(systemName: "hourglass")
+                                .font(.system(size: 9, weight: .semibold))
+                            Text("\(waitingCount)")
+                                .font(.system(size: 10, weight: .semibold))
+                                .monospacedDigit()
+                        }
+                        .foregroundStyle(CantripHomeTheme.waitingIndigo)
+                        .padding(.horizontal, 5.5)
+                        .padding(.vertical, 1)
+                        .background(CantripHomeTheme.waitingIndigo.opacity(0.14), in: Capsule())
+                        .accessibilityHidden(true)
+                    }
                 }
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(CantripHomeTheme.sectionHeaderText)
@@ -815,7 +832,7 @@ struct CantripDuoSidebar: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .accessibilityLabel([spokenTitle ?? title, detail].compactMap { $0 }.joined(separator: ", "))
+            .accessibilityLabel([spokenTitle ?? title, detail, waitingCount > 0 ? "\(waitingCount) waiting" : nil].compactMap { $0 }.joined(separator: ", "))
             .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
             .accessibilityHint(isExpanded ? "Collapses the section" : "Expands the section")
             .accessibilityAddTraits(.isHeader)

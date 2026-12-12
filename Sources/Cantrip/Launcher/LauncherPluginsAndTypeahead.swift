@@ -242,11 +242,31 @@ extension LauncherView {
                     manager: manager,
                     onFork: { forkQueued($0) }
                 )
-            } else if let status = session.deliveryStatus {
-                Text(status)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                if session.isWaitingOnActiveWait, let waitSummary = session.activeWaitSummary {
+                    HStack(spacing: 6) {
+                        Image(systemName: "hourglass")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(LauncherView.waitingIndigo)
+                            .accessibilityHidden(true)
+                        Text(waitSummary)
+                            .font(.caption.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(LauncherView.waitingIndigo.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityElement(children: .combine)
+                }
+                if let status = session.deliveryStatus {
+                    Text(status)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
         .padding(.horizontal, 16)

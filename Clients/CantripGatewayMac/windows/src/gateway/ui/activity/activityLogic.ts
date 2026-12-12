@@ -578,7 +578,7 @@ export function queuedText(prompt: { text: string; displayText?: string }): stri
   return plainMentions(prompt.displayText ?? prompt.text);
 }
 
-export type QueueTone = "accent" | "info" | "warning" | "danger" | "neutral";
+export type QueueTone = "accent" | "info" | "waiting" | "warning" | "danger" | "neutral";
 
 export interface QueuePill {
   id: string;
@@ -751,7 +751,7 @@ export function queueItemPills(
   } else if (index === 0) {
     if (options.isPaused) all.push({ id: "paused", label: "Paused", icon: "pause.circle", tone: "warning" });
     else if (options.childMergeHold) all.push({ id: "child-merge", label: "Child merging", icon: "arrow.triangle.branch", tone: "info" });
-    else if (options.activeWaitHold) all.push({ id: "wait-hold", label: "Waiting on wait", icon: "hourglass", tone: "warning" });
+    else if (options.activeWaitHold) all.push({ id: "wait-hold", label: "Waiting on wait", icon: "hourglass", tone: "waiting" });
     else all.push({ id: "next", label: "Next", icon: "arrow.up.circle", tone: "accent" });
   }
   if (summary.dependsOn.length === 1) {
@@ -837,7 +837,7 @@ export function queueBanner(session: {
     return {
       kind: "activeWait",
       icon: "hourglass",
-      tone: "warning",
+      tone: "waiting",
       title: waitCount === 1 && waitTitles[0]
         ? `Waiting for “${waitTitles[0]}”`
         : waitCount > 1

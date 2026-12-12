@@ -316,6 +316,22 @@ extension RemoteControlServer {
         if !holdingWaits.isEmpty {
             result["activeWaitCount"] = holdingWaits.count
             result["activeWaitTitles"] = holdingWaits.map(\.title)
+            result["activeWaits"] = holdingWaits.map { wait -> [String: Any] in
+                var entry: [String: Any] = [
+                    "id": wait.id.uuidString,
+                    "title": wait.title,
+                    "createdAt": wait.createdAt.timeIntervalSince1970,
+                ]
+                if let detail = wait.detail, !detail.isEmpty { entry["detail"] = detail }
+                if let until = wait.until { entry["until"] = until.timeIntervalSince1970 }
+                return entry
+            }
+            if let earliestUntil = holdingWaits.compactMap(\.until).min() {
+                result["activeWaitUntil"] = earliestUntil.timeIntervalSince1970
+            }
+            if !session.isStreaming && session.pendingInputs.isEmpty {
+                result["isWaiting"] = true
+            }
         }
         if session.childMergeHold { result["childMergeHold"] = true }
         if session.queueHeldByFailedRun || session.hasRestoredInterruptedRun {

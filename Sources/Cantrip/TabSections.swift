@@ -194,9 +194,9 @@ final class TabSectionCollapse: ObservableObject {
         defaults.set(collapsed.sorted(), forKey: Self.key)
     }
 
-    /// A collapsed group still shows the open tab and tabs that are working or waiting for an answer.
+    /// A collapsed group still shows the open tab and tabs that are working, waiting on a registered wait, or waiting for an answer.
     static func visible(_ group: TabSectionGroup, collapsed: Bool, activeID: UUID?) -> [ChatSession] {
         guard collapsed else { return group.sessions }
-        return group.sessions.filter { $0.id == activeID || $0.isStreaming || !$0.pendingInputs.isEmpty }
+        return group.sessions.filter { $0.id == activeID || $0.isStreaming || !$0.pendingInputs.isEmpty || $0.hasQueueHoldingActiveWaits }
     }
 }

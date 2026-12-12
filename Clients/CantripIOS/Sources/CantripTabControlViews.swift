@@ -39,6 +39,43 @@ struct CantripTabStatePill: View {
     }
 }
 
+/// Compact, read-only strip placed in the notice band above the transcript when a tab is passively
+/// waiting on a registered `cantrip schedule wait` (Stop remains exclusively in Tasks → Upcoming).
+struct CantripTabWaitingBanner: View {
+    let session: CantripRemoteSession
+    var compact: Bool = false
+
+    var body: some View {
+        if session.isWaitingOnWait, let summary = session.activeWaitSummary() {
+            HStack(spacing: 6) {
+                Image(systemName: "hourglass")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(CantripHomeTheme.waitingIndigo)
+                    .accessibilityHidden(true)
+                Text(summary)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.primary)
+                    .lineLimit(compact ? 1 : 2)
+                    .truncationMode(.tail)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, compact ? 5 : 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(CantripHomeTheme.waitingIndigo.opacity(0.11), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(CantripHomeTheme.waitingIndigo.opacity(0.24), lineWidth: 1)
+            )
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(
+                [summary, session.primaryActiveWaitDetail].compactMap { $0 }.joined(separator: ". ")
+            )
+            .accessibilityIdentifier("tab.waiting.banner")
+        }
+    }
+}
+
 /// Contextual Live Steering / Clean Pause / Resume control following UI Critic HIG:
 /// - Compact / folded Duo (`compact: true`): single contextual button (`Resume` when paused;
 ///   menu with `Steer…` + `Clean Pause` when running).
