@@ -385,11 +385,12 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                                               success: result.success, allowed: result.allowed)
                     (output, success) = (result.output, result.success)
                 } else {
-                    let check = self.guardrailAndHookCheck(for: call.name, command: command, arguments: call.arguments)
+                    let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: self.tabID, workdir: self.currentWorkdir).effectiveMode
+                    let check = self.guardrailAndHookCheck(for: call.name, command: command, arguments: call.arguments, sandboxMode: sandboxMode)
                     if let refusal = check.refusal {
                         (output, success) = (refusal, false)
                     } else if call.name == "run_shell", let effectiveCmd = check.updatedCommand ?? command, !effectiveCmd.isEmpty {
-                        let (rawOut, ok) = Self.runShell(effectiveCmd, cwd: self.currentWorkdir)
+                        let (rawOut, ok) = Self.runShell(effectiveCmd, cwd: self.currentWorkdir, tabID: self.tabID, sandboxMode: sandboxMode)
                         output = check.additionalContext.map { "\(rawOut)\n\n[Cantrip hook]\n\($0)" } ?? rawOut
                         success = ok
                     } else if call.name.hasPrefix("mcp__") {
@@ -419,10 +420,10 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
 
     /// Checks a tool call with Cantrip's agent policy + host PreToolUse hooks (and Home's rules in Home),
     /// waiting for the user when it asks. Returns refusal text or an optional safe rewritten command/context.
-    private func guardrailAndHookCheck(for name: String, command: String?, arguments: String)
+    private func guardrailAndHookCheck(for name: String, command: String?, arguments: String, sandboxMode: WorkspaceSandboxMode)
         -> (refusal: String?, updatedCommand: String?, additionalContext: String?)
     {
-        guard guardrail != nil || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks else { return (nil, nil, nil) }
+        guard guardrail != nil || sandboxMode.isActive || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks else { return (nil, nil, nil) }
         let request: CantripHomeActionRequest
         if name == "run_shell" {
             request = .shell(command ?? "")
@@ -440,14 +441,39 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         let evaluation = AgentPolicyGate.decideWithHooks(
             request, guardrail: guardrail, approval: .ask,
             label: guardrailLabel, workdir: currentWorkdir,
+            context: WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: currentWorkdir),
             privacy: PrivacyRunRestrictions.restriction(for: self),
             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
             hookContext: hookCtx
         )
         switch evaluation.outcome {
-        case .allow, .prompt:
+        case .allow:
             return (nil, evaluation.updatedCommand, evaluation.additionalContext)
+        case .prompt:
+            guard sandboxMode.isActive else {
+                return (nil, evaluation.updatedCommand, evaluation.additionalContext)
+            }
+            let done = DispatchSemaphore(value: 0)
+            var approved = false
+            var answered: InputRequestAnswer.Decision = .cancel
+            let action = command ?? name
+            let pending = BackendInputRequest(
+                kind: .approval,
+                source: "Local Model (\(sandboxMode.displayName))",
+                title: "Allow \(name) in \(sandboxMode.displayName)?",
+                detail: String(action.prefix(2_000))
+            ) { answer in
+                answered = answer.decision
+                approved = answer.decision == .approve
+                done.signal()
+            }
+            onEvent?(.inputRequired(pending))
+            if done.wait(timeout: .now() + 610) == .timedOut { pending.cancel() }
+            if approved {
+                return (nil, evaluation.updatedCommand, evaluation.additionalContext)
+            }
+            return (AgentPolicyGate.declined(action, answered: answered == .deny), nil, nil)
         case .deny(let reason, let by):
             onEvent?(.activity(AgentPolicyGate.denialActivity(request, reason: reason, by: by)))
             return (reason, nil, evaluation.additionalContext)
@@ -474,17 +500,59 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
     }
 
-    private static func runShell(_ command: String, cwd: String) -> (String, Bool) {
-        Log.write("hermes tool: \(command.prefix(120))")
+    static func runShell(
+        _ command: String,
+        cwd: String,
+        tabID: UUID? = nil,
+        sandboxMode: WorkspaceSandboxMode = .off
+    ) -> (String, Bool) {
+        Log.write("hermes tool: \(command.prefix(120)) [sandbox=\(sandboxMode.rawValue)]")
         let result: ProcessRunner.Result
         do {
-            // 120s cap so a hung command can't wedge the loop; the model sees the first 4,000 characters.
-            result = try ProcessRunner.run("/bin/zsh", ["-l", "-c", command], directory: URL(fileURLWithPath: cwd),
-                                           errorOutput: .merge, timeout: 120, outputLimit: 1_000_000)
+            if sandboxMode.isActive {
+                let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                    executable: "/bin/zsh",
+                    arguments: ["-c", command],
+                    baseEnvironment: ProcessInfo.processInfo.environment,
+                    workspace: cwd,
+                    mode: sandboxMode,
+                    tabID: tabID,
+                    backend: .localModel
+                )
+                defer { wrapped.materializedProfile.cleanup() }
+                WorkspaceSandboxRuntimeRegistry.shared.markVerified(
+                    tabID: tabID,
+                    mode: sandboxMode,
+                    profileDigest: wrapped.materializedProfile.profile.sha256
+                )
+                result = try ProcessRunner.run(
+                    wrapped.executableURL.path,
+                    wrapped.arguments,
+                    environment: wrapped.environment,
+                    directory: URL(fileURLWithPath: wrapped.materializedProfile.profile.workspaceRealPath),
+                    errorOutput: .merge,
+                    timeout: 120,
+                    outputLimit: 1_000_000
+                )
+            } else {
+                // 120s cap so a hung command can't wedge the loop; the model sees the first 4,000 characters.
+                result = try ProcessRunner.run("/bin/zsh", ["-l", "-c", command], directory: URL(fileURLWithPath: cwd),
+                                               errorOutput: .merge, timeout: 120, outputLimit: 1_000_000)
+            }
         } catch {
-            return ("Failed to launch: \(error.localizedDescription)", false)
+            // Fail closed: never silently fall back to unsandboxed execution on sandbox failure.
+            return ("Failed to launch\(sandboxMode.isActive ? " inside Seatbelt sandbox (fail-closed)" : ""): \(error.localizedDescription)", false)
         }
         if result.timedOut { return ("Command timed out after 120s", false) }
+        if sandboxMode.isActive,
+           let violation = WorkspaceSandbox.detectViolation(
+               output: result.text,
+               exitCode: result.status,
+               mode: sandboxMode,
+               operation: "local-model run_shell"
+           ) {
+            WorkspaceSandboxRuntimeRegistry.shared.recordViolation(tabID: tabID, violation)
+        }
         let trimmed = result.text
         return (trimmed.isEmpty ? "(no output, exit \(result.status))" : trimmed, result.status == 0)
     }

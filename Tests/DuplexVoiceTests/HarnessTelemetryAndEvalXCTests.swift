@@ -51,7 +51,7 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
             tabID: tabID,
             tabKind: .project,
             backend: "Copilot",
-            model: "my-private-finetune-secret-project",
+            model: "my-claude-private-repo-fast",
             inputTokens: 10_000,
             cachedTokens: 7_500,
             outputTokens: 1_200,
@@ -82,12 +82,32 @@ final class HarnessTelemetryAndEvalXCTests: XCTestCase {
 
         let rawText = try String(contentsOf: fileURL, encoding: .utf8)
         XCTAssertFalse(rawText.contains(tabID.uuidString), "Raw tab UUID must be HMAC-anonymized")
-        XCTAssertFalse(rawText.contains("my-private-finetune-secret-project"), "Unknown custom model ID must be anonymized")
+        XCTAssertFalse(rawText.contains("my-claude-private-repo-fast"), "Custom model ID containing allowed substring must STILL be anonymized")
         XCTAssertFalse(rawText.contains("private-repo-secret-checker"), "Repo-scoped hook ID must be anonymized")
         XCTAssertTrue(rawText.contains("builtin.pre-push-guard"), "Allowlisted built-in global hook ID is preserved")
         XCTAssertTrue(rawText.contains("tab-"))
         XCTAssertTrue(rawText.contains("repo-hook-"))
         XCTAssertTrue(rawText.contains("custom-model-"))
+        // Canonical provider model names pass through cleanly.
+        XCTAssertEqual(store.sanitizeModel("claude-opus-5.5"), "claude-opus-5.5")
+        XCTAssertEqual(store.sanitizeModel("gpt-6-sol"), "gpt-6-sol")
+        XCTAssertEqual(store.sanitizeModel("gemini-4-neon"), "gemini-4-neon")
+        XCTAssertTrue(store.sanitizeModel("auto-internal-corp-repo").hasPrefix("custom-model-"))
+    }
+
+    func testTelemetryAppendRefusesSymlinkFailClosed() throws {
+        let victim = tempRoot.appendingPathComponent("victim.txt")
+        try "keep-intact".write(to: victim, atomically: true, encoding: .utf8)
+        let symlinkURL = tempRoot.appendingPathComponent("telemetry-link.jsonl")
+        try FileManager.default.createSymbolicLink(at: symlinkURL, withDestinationURL: victim)
+
+        let store = HarnessTelemetryStore(
+            fileURL: symlinkURL,
+            keyURL: tempRoot.appendingPathComponent("hmac-sym.key")
+        )
+        let rec = HarnessTelemetryRecord(schemaVersion: 1, kind: .turn, timestamp: Date())
+        XCTAssertFalse(store.append(rec), "append() must refuse writing through a symlink")
+        XCTAssertEqual(try String(contentsOf: victim, encoding: .utf8), "keep-intact")
     }
 
     func testAggregationByModelTabHookAndLowROIFlag() {
