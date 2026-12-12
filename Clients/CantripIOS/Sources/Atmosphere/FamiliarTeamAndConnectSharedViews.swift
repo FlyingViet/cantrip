@@ -45,7 +45,7 @@ struct FamiliarMascotPresenceStrip: View {
                                 .lineLimit(1)
                             Text(isStreaming ? "Speaking" : "Active")
                                 .font(.system(size: 9.5, weight: .medium))
-                                .foregroundStyle(isStreaming ? FamiliarAtmosphereTheme.hexColor(agent.accent) : FamiliarAtmosphereTheme.accentEmerald)
+                                .foregroundStyle(isStreaming ? FamiliarAtmosphereTheme.violet(colorScheme) : FamiliarAtmosphereTheme.emerald(colorScheme))
                         }
                     }
                     .buttonStyle(.plain)
@@ -223,11 +223,11 @@ struct FamiliarTeamChatView: View {
                     .minimumScaleFactor(0.84)
                 HStack(spacing: 6) {
                     Circle()
-                        .fill(FamiliarAtmosphereTheme.accentEmerald)
+                        .fill(FamiliarAtmosphereTheme.emerald(colorScheme))
                         .frame(width: 6, height: 6)
                     Text("\(speakingCount) active in thread · \(quietCount) listening")
                         .font(.caption)
-                        .foregroundStyle(FamiliarAtmosphereTheme.accentEmerald)
+                        .foregroundStyle(FamiliarAtmosphereTheme.emerald(colorScheme))
                 }
             }
             Spacer()
@@ -340,7 +340,9 @@ struct FamiliarTeamChatView: View {
                         .font(.system(size: 14, weight: .bold))
                         .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
                         .frame(width: 34, height: 34)
-                        .background(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.06), in: Circle())
+                        .background(FamiliarAtmosphereTheme.subtleDivider(colorScheme), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Mention a mascot")
@@ -356,22 +358,25 @@ struct FamiliarTeamChatView: View {
                 Button {
                     send(room: room)
                 } label: {
+                    let empty = draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     Group {
                         if isSending {
                             ProgressView().controlSize(.small)
                         } else {
                             Image(systemName: "arrow.up")
                                 .font(.system(size: 14, weight: .bold))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(empty ? FamiliarAtmosphereTheme.mutedText(colorScheme) : .white)
                         }
                     }
                     .frame(width: 34, height: 34)
                     .background(
-                        draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? AnyShapeStyle(Color.white.opacity(0.14))
+                        empty
+                            ? AnyShapeStyle(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
                             : AnyShapeStyle(FamiliarAtmosphereTheme.userBubbleGradient),
                         in: Circle()
                     )
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(isSending || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -618,7 +623,7 @@ struct FamiliarSharedContextInspectorView: View {
                                 Spacer()
                                 Text(metric.value)
                                     .font(.subheadline.weight(.bold))
-                                    .foregroundStyle(metric.tone != nil ? FamiliarAtmosphereTheme.toneColor(metric.tone) : FamiliarAtmosphereTheme.primaryText(colorScheme))
+                                    .foregroundStyle(metric.tone != nil ? FamiliarAtmosphereTheme.toneColor(metric.tone, for: colorScheme) : FamiliarAtmosphereTheme.primaryText(colorScheme))
                             }
                             if metric.id != context.metrics.last?.id {
                                 Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
@@ -669,10 +674,10 @@ struct FamiliarLiveSpaceTile: View {
                     if let badge = space.liveBadge, !badge.isEmpty {
                         Text(badge)
                             .font(.system(size: 9.5, weight: .bold))
-                            .foregroundStyle(FamiliarAtmosphereTheme.accentEmerald)
+                            .foregroundStyle(FamiliarAtmosphereTheme.emerald(colorScheme))
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(FamiliarAtmosphereTheme.accentEmerald.opacity(0.15), in: Capsule())
+                            .background(FamiliarAtmosphereTheme.emerald(colorScheme).opacity(0.15), in: Capsule())
                     } else if space.pinned {
                         Image(systemName: "pin.fill")
                             .font(.system(size: 10))
@@ -849,11 +854,11 @@ struct FamiliarConnectHubView: View {
                                         .frame(width: 7, height: 7)
                                     Text(server.healthDetail)
                                         .font(.caption2.weight(.semibold))
-                                        .foregroundStyle(FamiliarAtmosphereTheme.toneColor(server.health))
+                                        .foregroundStyle(FamiliarAtmosphereTheme.toneColor(server.health, for: colorScheme))
                                 }
                                 .padding(.horizontal, 9)
                                 .padding(.vertical, 4)
-                                .background(FamiliarAtmosphereTheme.toneColor(server.health).opacity(0.14), in: Capsule())
+                                    .background(FamiliarAtmosphereTheme.toneColor(server.health, for: colorScheme).opacity(0.14), in: Capsule())
                             }
                             .padding(12)
                             .familiarGlassCard(cornerRadius: 16, elevated: false)

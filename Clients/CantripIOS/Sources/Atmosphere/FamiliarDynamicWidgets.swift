@@ -68,7 +68,7 @@ struct FamiliarDeliveryWidgetCard: View {
                     VStack(alignment: .trailing, spacing: 1) {
                         Text(eta)
                             .font(.system(size: 16, weight: .bold, design: .rounded))
-                            .foregroundStyle(FamiliarAtmosphereTheme.accentEmerald)
+                            .foregroundStyle(FamiliarAtmosphereTheme.emerald(colorScheme))
                         Text(statBlock?.stat?.label ?? "ETA")
                             .font(.caption2)
                             .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
@@ -191,10 +191,10 @@ struct FamiliarFlightWidgetCard: View {
                 if let countdown = statBlock?.stat?.value ?? statBlock?.value, !countdown.isEmpty {
                     Text(countdown)
                         .font(.system(size: 14, weight: .bold, design: .rounded))
-                        .foregroundStyle(FamiliarAtmosphereTheme.accentAmber)
+                        .foregroundStyle(FamiliarAtmosphereTheme.amber(colorScheme))
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(FamiliarAtmosphereTheme.accentAmber.opacity(0.15), in: Capsule())
+                        .background(FamiliarAtmosphereTheme.amber(colorScheme).opacity(0.15), in: Capsule())
                 }
             }
 
@@ -202,7 +202,7 @@ struct FamiliarFlightWidgetCard: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
                         ForEach(Array(badges.enumerated()), id: \.offset) { _, badge in
-                            let tint = FamiliarAtmosphereTheme.toneColor(badge.tone)
+                            let tint = FamiliarAtmosphereTheme.toneColor(badge.tone, for: colorScheme)
                             Text(badge.text ?? "")
                                 .font(.caption2.weight(.semibold))
                                 .foregroundStyle(tint)
@@ -308,11 +308,11 @@ struct FamiliarCodingHubCard: View {
             Spacer(minLength: 6)
             Text(status.status == "running" ? "Running" : "Bridge")
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(status.status == "running" ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.secondaryText(colorScheme))
+                .foregroundStyle(status.status == "running" ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.secondaryText(colorScheme))
                 .padding(.horizontal, 10)
                 .padding(.vertical, 4)
                 .background(
-                    (status.status == "running" ? FamiliarAtmosphereTheme.accentEmerald : Color.white).opacity(0.14),
+                    (status.status == "running" ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.mutedText(colorScheme)).opacity(0.14),
                     in: Capsule()
                 )
         }
@@ -372,10 +372,10 @@ struct FamiliarInlineCanvasBubble: View {
                 Spacer(minLength: 6)
                 Text("LIVE CANVAS")
                     .font(.system(size: 9.5, weight: .bold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                    .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                     .padding(.horizontal, 7)
                     .padding(.vertical, 3)
-                    .background(FamiliarAtmosphereTheme.accentViolet.opacity(0.16), in: Capsule())
+                    .background(FamiliarAtmosphereTheme.violet(colorScheme).opacity(0.16), in: Capsule())
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
@@ -425,10 +425,10 @@ struct FamiliarInlineCanvasBubble: View {
                         Label(saved ? "Saved to Spaces" : (isSaving ? "Saving…" : "Save as Space"),
                               systemImage: saved ? "checkmark.circle.fill" : "square.grid.2x2.badge.plus")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(saved ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.accentViolet)
+                            .foregroundStyle(saved ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.violet(colorScheme))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 6)
-                            .background((saved ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.accentViolet).opacity(0.15), in: Capsule())
+                            .background((saved ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.violet(colorScheme)).opacity(0.15), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .disabled(isSaving)

@@ -109,11 +109,12 @@ enum FamiliarAtmosphereTheme {
             : Color(red: 0.40, green: 0.45, blue: 0.57)
     }
 
-    /// Signature violet-magenta user bubble gradient (distinct from Cantrip blue).
+    /// Signature violet-magenta user bubble gradient (WCAG AA >= 5.5:1 contrast with white text
+    /// across the entire gradient in both dark and light modes, distinct from Cantrip blue).
     static let userBubbleGradient = LinearGradient(
         colors: [
-            Color(red: 0.58, green: 0.29, blue: 0.95),
-            Color(red: 0.74, green: 0.30, blue: 0.96),
+            Color(red: 0.427, green: 0.157, blue: 0.851), // #6D28D9 (6.8:1 with white)
+            Color(red: 0.545, green: 0.184, blue: 0.788), // #8B2FC9 (5.5:1 with white)
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
@@ -125,25 +126,46 @@ enum FamiliarAtmosphereTheme {
     static let accentSky = Color(red: 0.38, green: 0.73, blue: 0.98)
     static let accentCoral = Color(red: 0.96, green: 0.52, blue: 0.38)
 
+    /// Scheme-aware WCAG AA (>= 5.2:1 on light glass, >= 6:1 on midnight glass) accent tokens.
+    static func violet(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentViolet : Color(red: 0.427, green: 0.157, blue: 0.851) // #6D28D9
+    }
+
+    static func emerald(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentEmerald : Color(red: 0.051, green: 0.478, blue: 0.337) // #0D7A56
+    }
+
+    static func amber(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentAmber : Color(red: 0.604, green: 0.345, blue: 0.016) // #9A5804
+    }
+
+    static func sky(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentSky : Color(red: 0.012, green: 0.412, blue: 0.631) // #0369A1
+    }
+
+    static func coral(_ scheme: ColorScheme) -> Color {
+        scheme == .dark ? accentCoral : Color(red: 0.761, green: 0.255, blue: 0.047) // #C2410C
+    }
+
     static func pillActiveFill(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(red: 0.56, green: 0.41, blue: 0.95).opacity(0.32)
-            : Color(red: 0.48, green: 0.30, blue: 0.92).opacity(0.15)
+            : Color(red: 0.427, green: 0.157, blue: 0.851).opacity(0.14)
     }
 
     static func pillActiveText(_ scheme: ColorScheme) -> Color {
         scheme == .dark
             ? Color(red: 0.94, green: 0.91, blue: 1.0)
-            : Color(red: 0.36, green: 0.19, blue: 0.78)
+            : Color(red: 0.33, green: 0.12, blue: 0.68)
     }
 
-    static func toneColor(_ tone: String?) -> Color {
+    static func toneColor(_ tone: String?, for scheme: ColorScheme = .dark) -> Color {
         switch tone?.lowercased() {
-        case "positive", "green", "connected": return accentEmerald
-        case "warning", "amber", "needs_auth": return accentAmber
-        case "accent", "violet": return accentViolet
-        case "coral", "error", "degraded": return accentCoral
-        default: return accentSky
+        case "positive", "green", "connected": return emerald(scheme)
+        case "warning", "amber", "needs_auth": return amber(scheme)
+        case "accent", "violet": return violet(scheme)
+        case "coral", "error", "degraded": return coral(scheme)
+        default: return sky(scheme)
         }
     }
 

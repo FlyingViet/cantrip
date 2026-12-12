@@ -765,8 +765,10 @@ extension RemoteControlServer {
         // parts after `/api/v1/familiar/team`
 
         // Wire live Mac read-only specialist consult responder when running with a live SessionManager.
+        // Each Team room turn runs a top-level read-only consult (hopDepth: 0) while the Team store's
+        // own hopBudget caps multi-agent turns cleanly at 2 hops (and nested consults remain blocked).
         if store.agentResponder == nil, let manager = self.manager {
-            store.agentResponder = { [weak manager] agent, prompt, hop in
+            store.agentResponder = { [weak manager] agent, prompt, _ in
                 guard let manager else { return nil }
                 do {
                     let ask = try manager.tabAsks.ask(
@@ -774,7 +776,7 @@ extension RemoteControlServer {
                         question: prompt,
                         from: nil,
                         steer: false,
-                        hopDepth: min(hop, 1)
+                        hopDepth: 0
                     )
                     // Wait cleanly up to 35s for concise team reply.
                     let deadline = Date().addingTimeInterval(35)

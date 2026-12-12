@@ -199,22 +199,22 @@ struct FamiliarSpacesView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
             TextField("Search Spaces and dashboards", text: $searchText)
                 .textFieldStyle(.plain)
-                .foregroundStyle(.white)
+                .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
             if !searchText.isEmpty {
                 Button {
                     searchText = ""
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
                 }
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
-        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .familiarGlassCard(cornerRadius: 12, elevated: false)
         .familiarKeepKeyboardOnTap()
     }
 
@@ -222,15 +222,15 @@ struct FamiliarSpacesView: View {
         VStack(spacing: 12) {
             Image(systemName: "sparkles.rectangle.stack")
                 .font(.system(size: 36))
-                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+                .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
             Text(searchText.isEmpty ? "Your personal mini-apps live here" : "No matching Spaces")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
             Text(searchText.isEmpty
                  ? "Describe any tracker, planner, calculator, or board and Familiar builds it on your Mac and launches it instantly."
                  : "Try another search or create a new Space.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 320)
             Button {
@@ -238,10 +238,12 @@ struct FamiliarSpacesView: View {
             } label: {
                 Label("Create Space", systemImage: "wand.and.stars")
                     .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(FamiliarAtmosphereTheme.userBubbleGradient, in: Capsule())
             }
-            .buttonStyle(.borderedProminent)
-            .tint(Color(red: 0.96, green: 0.76, blue: 0.42))
-            .foregroundStyle(.black)
+            .buttonStyle(.plain)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 48)

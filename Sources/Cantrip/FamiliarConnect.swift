@@ -201,8 +201,9 @@ enum FamiliarConnectValidation {
         return name
     }
 
-    /// Strict HTTPS-only validation with SSRF protection against link-local / cloud metadata / loopback hosts.
-    static func validateEndpointURL(_ raw: String) throws -> URL {
+    /// Strict HTTPS-only validation with SSRF protection against non-global IP literals and DNS resolutions
+    /// (loopback, RFC1918 private networks, CGNAT 100.64/10, link-local / cloud metadata, and IPv6 ULA).
+    static func validateEndpointURL(_ raw: String, resolveDNS: Bool = true) throws -> URL {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count <= 512,
               !trimmed.contains(where: { $0.isNewline || $0.isWhitespace }),
@@ -216,49 +217,142 @@ enum FamiliarConnectValidation {
         guard url.user == nil && url.password == nil else {
             throw CantripHomeError(400, "Do not put credentials inside the URL; store secrets in the secure Keychain field instead.")
         }
-        if isBlockedSSRFHost(host) {
+        if isBlockedSSRFHost(host) || !LinkPreviewSecurity.isAllowed(url: url) {
             throw CantripHomeError(400, "That host is not allowed for remote connections.")
+        }
+        if resolveDNS {
+            try validateResolvedAddresses(host: host)
         }
         return url
     }
 
     static func isBlockedSSRFHost(_ host: String) -> Bool {
         let clean = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
-        if clean == "localhost" || clean == "0.0.0.0" || clean == "::1" || clean == "::" { return true }
-        if clean.hasPrefix("127.") || clean.hasPrefix("169.254.") || clean.hasPrefix("0.") { return true }
-        if clean.hasPrefix("fe80:") || clean.hasPrefix("fc") || clean.hasPrefix("fd") { return true }
-        if clean.hasSuffix(".local") || clean.hasSuffix(".internal") { return true }
+        if clean.isEmpty || clean == "localhost" || clean.hasSuffix(".local") || clean.hasSuffix(".internal") || clean.hasSuffix(".localhost") {
+            return true
+        }
+        if isNonGlobalIPString(clean) {
+            return true
+        }
         return false
+    }
+
+    /// Returns true if `ip` parses as an IPv4 or IPv6 address in any non-public range
+    /// (loopback, RFC1918 10/8, 172.16/12, 192.168/16, CGNAT 100.64/10, link-local, multicast, ULA, unspecified).
+    static func isNonGlobalIPString(_ raw: String) -> Bool {
+        let ip = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        var addr4 = in_addr()
+        if inet_pton(AF_INET, ip, &addr4) == 1 {
+            return isNonGlobalIPv4(UInt32(bigEndian: addr4.s_addr))
+        }
+        var addr6 = in6_addr()
+        if inet_pton(AF_INET6, ip, &addr6) == 1 {
+            return isNonGlobalIPv6(addr6)
+        }
+        return false
+    }
+
+    private static func isNonGlobalIPv4(_ hostOrder: UInt32) -> Bool {
+        let a = (hostOrder >> 24) & 0xFF
+        let b = (hostOrder >> 16) & 0xFF
+        if a == 0 || a == 10 || a == 127 { return true }                       // unspecified, RFC1918-A, loopback
+        if a == 100 && (b >= 64 && b <= 127) { return true }                   // RFC6598 CGNAT
+        if a == 169 && b == 254 { return true }                                // link-local / cloud metadata
+        if a == 172 && (b >= 16 && b <= 31) { return true }                    // RFC1918-B private range
+        if a == 192 && b == 168 { return true }                                // RFC1918-C private range
+        if a == 192 && b == 0 { return true }                                  // IETF protocol / TEST-NET-1
+        if a == 198 && (b == 18 || b == 19) { return true }                    // benchmark range
+        if a >= 224 { return true }                                            // multicast + reserved
+        return false
+    }
+
+    private static func isNonGlobalIPv6(_ addr: in6_addr) -> Bool {
+        let bytes = withUnsafeBytes(of: addr) { Array($0) }
+        guard bytes.count == 16 else { return true }
+        let isZero = bytes.allSatisfy { $0 == 0 }
+        let isLoopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
+        if isZero || isLoopback { return true }
+        // IPv4-mapped IPv6 ::ffff:a.b.c.d
+        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
+            let v4 = (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16) | (UInt32(bytes[14]) << 8) | UInt32(bytes[15])
+            return isNonGlobalIPv4(v4)
+        }
+        if (bytes[0] & 0xFE) == 0xFC { return true }                           // fc00::/7 ULA
+        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }       // fe80::/10 link-local
+        if bytes[0] == 0xFF { return true }                                    // ff00::/8 multicast
+        return false
+    }
+
+    private static func validateResolvedAddresses(host: String) throws {
+        var hints = addrinfo()
+        hints.ai_socktype = SOCK_STREAM
+        var result: UnsafeMutablePointer<addrinfo>?
+        let status = getaddrinfo(host, nil, &hints, &result)
+        guard status == 0, let first = result else { return }
+        defer { freeaddrinfo(first) }
+        var ptr: UnsafeMutablePointer<addrinfo>? = first
+        while let current = ptr {
+            if let sa = current.pointee.ai_addr {
+                if sa.pointee.sa_family == sa_family_t(AF_INET) {
+                    let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
+                    if isNonGlobalIPv4(UInt32(bigEndian: sin.sin_addr.s_addr)) {
+                        throw CantripHomeError(400, "Connection host resolves to a non-public address and is blocked.")
+                    }
+                } else if sa.pointee.sa_family == sa_family_t(AF_INET6) {
+                    let sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+                    if isNonGlobalIPv6(sin6.sin6_addr) {
+                        throw CantripHomeError(400, "Connection host resolves to a non-public IPv6 address and is blocked.")
+                    }
+                }
+            }
+            ptr = current.pointee.ai_next
+        }
     }
 }
 
 @MainActor
 enum FamiliarConnectService {
     /// Registers a new Plug-and-Play connection and stores any secret exclusively in the Keychain
-    /// (`MCPSecrets.Store`). Secrets are never written to JSON, never logged, and never echoed back.
+    /// (`MCPSecrets.Store`) transactionally. Secrets are rejected for `none`/`oauth`, cleaned up on
+    /// overwrite or failure, never written to JSON, never logged, and never echoed back.
     static func addConnection(
         _ request: FamiliarConnectAddRequest,
         hub: MCPServerHub = .shared,
         secrets: MCPSecrets.Store = .keychain,
-        agentStore: SpecialistAgentStore = .shared
+        agentStore: SpecialistAgentStore = .shared,
+        resolveDNS: Bool = true
     ) throws -> MCPServer {
         let name = try FamiliarConnectValidation.validateServerName(request.name)
-        let url = try FamiliarConnectValidation.validateEndpointURL(request.url)
+        let url = try FamiliarConnectValidation.validateEndpointURL(request.url, resolveDNS: resolveDNS)
         let authMode = (request.authMode ?? "header").lowercased()
         guard ["none", "oauth", "bearer", "header"].contains(authMode) else {
             throw CantripHomeError(400, "Unsupported auth mode.")
         }
 
+        let trimmedSecret = request.secretValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if (authMode == "none" || authMode == "oauth"), !trimmedSecret.isEmpty {
+            throw CantripHomeError(400, "Auth mode '\(authMode)' does not accept an inline secret token.")
+        }
+
+        let previous = hub.snapshot.servers.first(where: { $0.name.lowercased() == name })
+        let previousAccounts: Set<String> = {
+            guard let previous else { return [] }
+            return Set(previous.secretHeaders.map { MCPSecrets.headerAccount(previous.name, $0) }
+                + previous.secretEnv.map { MCPSecrets.envAccount(previous.name, $0) })
+        }()
+
         var secretHeaders: [String] = []
         var secretEnv: [String] = []
-        let trimmedSecret = request.secretValue?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var writtenAccount: String?
+        var writtenValue: String?
 
         if !trimmedSecret.isEmpty {
             if let envKey = request.envKey?.trimmingCharacters(in: .whitespacesAndNewlines), !envKey.isEmpty {
                 guard envKey.range(of: #"^[A-Z][A-Z0-9_]{1,63}$"#, options: .regularExpression) != nil else {
                     throw CantripHomeError(400, "Environment key must be uppercase letters, numbers, and underscores.")
                 }
-                try secrets.set(trimmedSecret, for: MCPSecrets.envAccount(name, envKey))
+                writtenAccount = MCPSecrets.envAccount(name, envKey)
+                writtenValue = trimmedSecret
                 secretEnv.append(envKey)
             } else {
                 let headerName = authMode == "bearer"
@@ -267,7 +361,8 @@ enum FamiliarConnectService {
                 let storedValue = (authMode == "bearer" && !trimmedSecret.lowercased().hasPrefix("bearer "))
                     ? "Bearer \(trimmedSecret)"
                     : trimmedSecret
-                try secrets.set(storedValue, for: MCPSecrets.headerAccount(name, headerName))
+                writtenAccount = MCPSecrets.headerAccount(name, headerName)
+                writtenValue = storedValue
                 secretHeaders.append(headerName)
             }
         }
@@ -289,15 +384,36 @@ enum FamiliarConnectService {
             disabledBackends: []
         )
 
-        try hub.update { snapshot in
-            if let existingIdx = snapshot.servers.firstIndex(where: { $0.name.lowercased() == name }) {
-                snapshot.servers[existingIdx] = server
-            } else {
-                snapshot.servers.append(server)
+        // Transactional write: stage new Keychain secret, persist registry, roll back on failure,
+        // and remove superseded secret accounts only after registry persistence succeeds.
+        let priorSecretBackup: Data? = try writtenAccount.flatMap { try secrets.read($0) }
+        if let account = writtenAccount, let value = writtenValue {
+            try secrets.set(value, for: account)
+        }
+        do {
+            try hub.update { snapshot in
+                if let existingIdx = snapshot.servers.firstIndex(where: { $0.name.lowercased() == name }) {
+                    snapshot.servers[existingIdx] = server
+                } else {
+                    snapshot.servers.append(server)
+                }
             }
+        } catch {
+            if let account = writtenAccount {
+                if let prior = priorSecretBackup {
+                    try? secrets.write(account, prior)
+                } else {
+                    try? secrets.delete(account)
+                }
+            }
+            throw error
         }
 
-        // Optionally bind initial per-mascot permissions.
+        let newAccounts = Set(writtenAccount.map { [$0] } ?? [])
+        for stale in previousAccounts.subtracting(newAccounts) {
+            try secrets.delete(stale)
+        }
+
         if let agentIDs = request.defaultAgentIDs, !agentIDs.isEmpty {
             let mode = request.permissionMode ?? .askBeforeActing
             for agentID in agentIDs where agentStore.agent(id: agentID) != nil {
@@ -318,13 +434,16 @@ enum FamiliarConnectService {
         guard let existing = hub.snapshot.servers.first(where: { $0.name.lowercased() == name }) else {
             throw CantripHomeError(404, "Connection '\(name)' not found.")
         }
+        // Delete Keychain credentials strictly (surface failures rather than silently leaving orphaned secrets).
         for header in existing.secretHeaders {
-            try? secrets.delete(MCPSecrets.headerAccount(existing.name, header))
+            try secrets.delete(MCPSecrets.headerAccount(existing.name, header))
         }
         for env in existing.secretEnv {
-            try? secrets.delete(MCPSecrets.envAccount(existing.name, env))
+            try secrets.delete(MCPSecrets.envAccount(existing.name, env))
         }
-        try? secrets.delete(MCPSecrets.oauthAccount(existing.name))
+        if existing.oauth {
+            try secrets.delete(MCPSecrets.oauthAccount(existing.name))
+        }
         try hub.update { snapshot in
             snapshot.servers.removeAll { $0.name.lowercased() == name }
         }
@@ -333,6 +452,8 @@ enum FamiliarConnectService {
 
     /// Synchronizes per-mascot capability permissions (`off`, `readOnly`, `askBeforeActing`) directly
     /// into `SpecialistAgent` AND real `AgentCustomRule` guardrails enforced by `AgentPolicyGate`.
+    /// Setting a capability to `.off` attaches an explicit deny guardrail so emptying `allowedMCPServers`
+    /// can never fall back to unrestricted default MCP access.
     @discardableResult
     static func setAgentPermission(
         agentID: UUID,
@@ -355,7 +476,20 @@ enum FamiliarConnectService {
         switch mode {
         case .off:
             allowed.removeAll { $0 == server }
-            permissions.removeValue(forKey: server)
+            permissions[server] = mode.rawValue
+            rules.append(AgentCustomRule(
+                instruction: "Do not access \(server); this connection is turned off for this mascot.",
+                kind: .guardrail,
+                category: "safety",
+                enabled: true,
+                guardrailSpec: AgentGuardrailSpec(
+                    preset: .custom,
+                    mcpServers: [server],
+                    effect: .deny,
+                    mcp: [server]
+                ),
+                origin: "connect:\(server)"
+            ))
         case .readOnly:
             if !allowed.contains(server) { allowed.append(server) }
             permissions[server] = mode.rawValue

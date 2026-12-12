@@ -24,7 +24,7 @@ extension RemoteControlServer {
   --muted: #8b97b9;
   --violet: #a855f7;
   --violet-pill: rgba(148, 74, 242, 0.30);
-  --user-grad: linear-gradient(135deg, #944af2, #bd4df5);
+  --user-grad: linear-gradient(135deg, #6d28d9, #8b2fc9);
   --emerald: #3dd19e;
   --amber: #f5bd61;
   --sky: #60b8fa;
@@ -42,8 +42,13 @@ extension RemoteControlServer {
     --divider: rgba(24, 34, 68, 0.08);
     --text: #13182a;
     --secondary: #4c5776;
-    --muted: #65708f;
-    --violet-pill: rgba(124, 58, 237, 0.14);
+    --muted: #525d7a;
+    --violet: #6d28d9;
+    --violet-pill: rgba(109, 40, 217, 0.14);
+    --emerald: #0d7a56;
+    --amber: #9a5804;
+    --sky: #0369a1;
+    --coral: #c2410c;
     --glow-a: rgba(142, 86, 245, 0.13);
     --glow-b: rgba(42, 168, 174, 0.10);
   }

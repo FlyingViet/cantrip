@@ -210,15 +210,21 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
 
     @MainActor
     func testConnectValidationZeroExposureSecretsAndPerMascotPermissions() throws {
-        // SSRF / non-HTTPS / embedded-credentials checks
-        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("http://api.example.com/mcp"))
-        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://169.254.169.254/latest/meta-data"))
-        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://localhost:8080/mcp"))
+        // SSRF / non-HTTPS / RFC1918 / CGNAT / embedded-credentials checks
+        func ipURL(_ octets: [Int]) -> String { "https://\(octets.map(String.init).joined(separator: "."))/mcp" }
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("http://api.example.com/mcp", resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://169.254.169.254/latest/meta-data", resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://localhost:8080/mcp", resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([10, 0, 0, 1]), resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([172, 16, 0, 1]), resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([192, 168, 1, 1]), resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([100, 64, 0, 1]), resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://[::ffff:127.0.0.1]/mcp", resolveDNS: false))
         var embeddedCreds = URLComponents(string: "https://api.example.com/mcp")!
         embeddedCreds.user = "demo"
         embeddedCreds.password = "secret"
-        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(embeddedCreds.string!))
-        XCTAssertNoThrow(try FamiliarConnectValidation.validateEndpointURL("https://api.example.com/v1/mcp"))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(embeddedCreds.string!, resolveDNS: false))
+        XCTAssertNoThrow(try FamiliarConnectValidation.validateEndpointURL("https://api.example.com/v1/mcp", resolveDNS: false))
 
         let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("connect-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
@@ -244,10 +250,17 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
             permissionMode: .readOnly
         )
 
-        let added = try FamiliarConnectService.addConnection(req, hub: hub, secrets: memSecrets, agentStore: agentStore)
+        let added = try FamiliarConnectService.addConnection(req, hub: hub, secrets: memSecrets, agentStore: agentStore, resolveDNS: false)
         XCTAssertEqual(added.name, "finance-ledger")
         XCTAssertEqual(added.secretHeaders, ["Authorization"])
         XCTAssertEqual(try memSecrets.string(MCPSecrets.headerAccount("finance-ledger", "Authorization")), "Bearer \(secretToken)")
+
+        // Reject inline secret when authMode is none or oauth.
+        let badNone = FamiliarConnectAddRequest(
+            name: "no-auth", kind: "mcp_remote", url: "https://api.example.com/mcp",
+            authMode: "none", headerName: nil, secretValue: "should-reject", envKey: nil, defaultAgentIDs: nil, permissionMode: nil
+        )
+        XCTAssertThrowsError(try FamiliarConnectService.addConnection(badNone, hub: hub, secrets: memSecrets, agentStore: agentStore, resolveDNS: false))
 
         // Payload must NEVER leak the secret token or raw header value.
         let payload = FamiliarConnectService.payload(hub: hub, agentStore: agentStore, manager: nil)
@@ -270,5 +283,15 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         )
         XCTAssertEqual(askAgent.connectPermissions?["finance-ledger"], "askBeforeActing")
         XCTAssertTrue(askAgent.customRules.contains(where: { $0.origin == "connect:finance-ledger" && $0.guardrailSpec?.effect == .ask }))
+
+        // Turning a connection Off installs an explicit deny guardrail so emptying allowedMCPServers never becomes unrestricted.
+        let offAgent = try FamiliarConnectService.setAgentPermission(
+            agentID: agent.id,
+            serverName: "finance-ledger",
+            mode: .off,
+            agentStore: agentStore
+        )
+        XCTAssertEqual(offAgent.connectPermissions?["finance-ledger"], "off")
+        XCTAssertTrue(offAgent.customRules.contains(where: { $0.origin == "connect:finance-ledger" && $0.guardrailSpec?.effect == .deny }))
     }
 }

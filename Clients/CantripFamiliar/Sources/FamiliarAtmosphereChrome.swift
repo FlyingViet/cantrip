@@ -215,48 +215,51 @@ struct FamiliarUnfoldedAtmosphereBar: View {
                         }
                     }
                 } label: {
+                    let shortTitle = pinnedName.count > 12 ? String(pinnedName.prefix(11)) + "…" : pinnedName
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(isRightPaneOpen ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.mutedText(colorScheme))
+                            .fill(isRightPaneOpen ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.mutedText(colorScheme))
                             .frame(width: 6, height: 6)
-                        Text(isRightPaneOpen ? "Pinned: \(pinnedName)" : "Split: \(pinnedName)")
+                        Text(isRightPaneOpen ? "Pinned · \(shortTitle)" : "Split")
                             .font(.system(size: 11.5, weight: .semibold))
-                            .foregroundStyle(isRightPaneOpen ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.secondaryText(colorScheme))
+                            .foregroundStyle(isRightPaneOpen ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.secondaryText(colorScheme))
                             .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)
                     .background(
                         Capsule().fill(
                             isRightPaneOpen
-                                ? FamiliarAtmosphereTheme.accentEmerald.opacity(0.15)
+                                ? FamiliarAtmosphereTheme.emerald(colorScheme).opacity(0.15)
                                 : FamiliarAtmosphereTheme.glassCard(colorScheme)
                         )
                     )
                     .overlay(
                         Capsule().strokeBorder(
                             isRightPaneOpen
-                                ? FamiliarAtmosphereTheme.accentEmerald.opacity(0.35)
+                                ? FamiliarAtmosphereTheme.emerald(colorScheme).opacity(0.35)
                                 : FamiliarAtmosphereTheme.glassBorder(colorScheme),
                             lineWidth: 1
                         )
                     )
                 }
                 .buttonStyle(.plain)
-                .frame(maxWidth: 156)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
                 .accessibilityIdentifier("familiar.duo.splitToggle")
             }
 
-            HStack(spacing: 2) {
+            HStack(spacing: 0) {
                 Button {
                     guard CantripSwipeTaps.allowsTap() else { return }
                     store.showingVoiceMode = true
                 } label: {
                     Image(systemName: "waveform")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(remote.isConfigured ? FamiliarAtmosphereTheme.primaryText(colorScheme) : FamiliarAtmosphereTheme.mutedText(colorScheme))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .disabled(!remote.isConfigured)
@@ -268,17 +271,16 @@ struct FamiliarUnfoldedAtmosphereBar: View {
                     store.showingSettings = true
                 } label: {
                     Image(systemName: "gearshape")
-                        .font(.system(size: 13.5, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-                        .frame(width: 30, height: 30)
-                        .contentShape(Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Settings")
                 .accessibilityIdentifier("familiar.duo.settings")
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .frame(height: 36)
             .background(Capsule().fill(FamiliarAtmosphereTheme.glassDock(colorScheme)))
             .overlay(Capsule().strokeBorder(FamiliarAtmosphereTheme.glassBorder(colorScheme), lineWidth: 1))
         }
@@ -344,8 +346,10 @@ struct FamiliarDuoRightPaneView: View {
                         Image(systemName: "arrow.left.arrow.right")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 30, height: 30)
                             .background(Color.white.opacity(0.08), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -356,8 +360,10 @@ struct FamiliarDuoRightPaneView: View {
                     Image(systemName: "arrow.up.left.and.arrow.down.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(Color.white.opacity(0.08), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Expand Space full screen")
@@ -368,8 +374,10 @@ struct FamiliarDuoRightPaneView: View {
                     Image(systemName: "xmark")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                        .frame(width: 28, height: 28)
+                        .frame(width: 30, height: 30)
                         .background(Color.white.opacity(0.08), in: Circle())
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close split pane")
@@ -403,8 +411,10 @@ struct FamiliarDuoRightPaneView: View {
                         Image(systemName: "xmark")
                             .font(.caption.weight(.bold))
                             .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
-                            .frame(width: 28, height: 28)
+                            .frame(width: 30, height: 30)
                             .background(Color.white.opacity(0.08), in: Circle())
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }

@@ -330,6 +330,9 @@ struct FamiliarRootView: View {
 
         let isUnfoldedWide = effectiveTraits.isUnfoldedDuo && geo.size.width >= 680
         let showsFoldedDock = !isUnfoldedWide && store.activeSpaceID == nil
+        // When the Duo system vertical bar is hidden, reclaim the legacy 84 pt trailing inset so
+        // content renders full-bleed across the entire display with zero unused trailing strip.
+        let trailingEdgeInset: CGFloat = hidesSystemSideColumn ? 0 : safe.trailing
 
         return ZStack(alignment: .topLeading) {
             // Keep the root Duo shell (top bar, optional sidebar, and tabs) frozen underneath so
@@ -384,7 +387,7 @@ struct FamiliarRootView: View {
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, safe.leading)
-                    .padding(.trailing, safe.trailing)
+                    .padding(.trailing, trailingEdgeInset)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -431,7 +434,7 @@ struct FamiliarRootView: View {
                         )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .padding(.leading, safe.leading)
-                        .padding(.trailing, safe.trailing)
+                        .padding(.trailing, trailingEdgeInset)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())

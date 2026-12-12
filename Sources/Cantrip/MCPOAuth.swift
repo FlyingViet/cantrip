@@ -17,11 +17,30 @@ enum MCPOAuth {
     /// Sends one HTTP request; tests replace it.
     typealias Transport = (URLRequest) async throws -> (Data, HTTPURLResponse)
 
+    private final class SafeRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            guard let url = request.url,
+                  (try? FamiliarConnectValidation.validateEndpointURL(url.absoluteString)) != nil else {
+                completionHandler(nil)
+                return
+            }
+            completionHandler(request)
+        }
+    }
+
+    private static let redirectDelegate = SafeRedirectDelegate()
+
     static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 30
         configuration.httpCookieStorage = nil
-        return URLSession(configuration: configuration)
+        return URLSession(configuration: configuration, delegate: redirectDelegate, delegateQueue: nil)
     }()
 
     static let defaultTransport: Transport = { request in

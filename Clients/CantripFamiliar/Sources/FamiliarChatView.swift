@@ -344,7 +344,7 @@ struct FamiliarChatView: View {
                     store.showingPulseSheet = true
                 }
                 .font(.caption2.weight(.semibold))
-                .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                 .buttonStyle(.plain)
             }
             .padding(.horizontal, 16)
