@@ -268,6 +268,10 @@ extension CantripRemoteModel {
         try await performHistoryRead { try await $0.updateTabSandbox(id: id, mode: mode) }
     }
 
+    func sandboxHostStatus() async throws -> CantripHostSandboxStatus {
+        try await performHistoryRead { try await $0.sandboxHostStatus() }
+    }
+
     func runSandboxSelfTest(mode: String = "workspace-write-offline") async throws -> CantripSandboxSelfTestReport {
         try await performHistoryRead { try await $0.runSandboxSelfTest(mode: mode) }
     }

@@ -34,9 +34,9 @@ final class CantripDirectAddressUITests: XCTestCase {
         let settings = app.buttons["drawer.settings"].firstMatch
         XCTAssertTrue(settings.waitForExistence(timeout: 5))
         settings.tap()
-        let macs = app.buttons["settings.page.macs"].firstMatch
-        XCTAssertTrue(macs.waitForExistence(timeout: 5))
-        macs.tap()
+        let devices = app.buttons["settings.page.devices"].firstMatch
+        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+        devices.tap()
         let mac = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'settings.mac.'")).firstMatch
         XCTAssertTrue(mac.waitForExistence(timeout: 5), "The paired Mac is listed")
         mac.tap()

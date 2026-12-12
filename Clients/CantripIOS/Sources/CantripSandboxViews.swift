@@ -35,6 +35,29 @@ struct CantripTabSandboxSnapshot: Decodable, Equatable {
     let profile: CantripSandboxProfilePreview?
 }
 
+struct CantripHostSandboxStatus: Decodable, Equatable {
+    struct ProjectDefault: Decodable, Equatable, Identifiable {
+        let path: String
+        let mode: String
+        var id: String { path }
+    }
+    struct TabRow: Decodable, Equatable, Identifiable {
+        let id: String
+        let title: String
+        let effectiveMode: String
+        let inheritedFromProject: Bool?
+        let verified: Bool
+        let violationCount: Int
+    }
+    let available: Bool
+    let sandboxExecPath: String?
+    let projectDefaults: [ProjectDefault]
+    let tabs: [TabRow]
+
+    var activeTabs: [TabRow] { tabs.filter { $0.effectiveMode != "off" } }
+    var verifiedTabsCount: Int { activeTabs.filter(\.verified).count }
+}
+
 struct CantripSandboxSelfTestCheck: Decodable, Equatable, Identifiable {
     let id: String
     let label: String

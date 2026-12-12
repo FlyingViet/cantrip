@@ -1,26 +1,74 @@
 import SwiftUI
 import AVFoundation
 
-/// Speech recognition, dictation vocabulary and the reply voice. Saved on this device.
-struct SettingsVoicePage: View {
+/// Settings › Voice & Alerts: Full-Duplex Voice (combining native Studio worker status with
+/// projected `models/duplexVoice` brain picker — deduplicated so it never appears twice),
+/// speech recognition, dictation vocabulary, reply voice, and (on iOS) push notifications and Live Activities.
+struct SettingsVoiceAlertsPage: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     let voice: VoiceController
+    var focus: SettingsNavigationFocus? = nil
+    @Environment(\.cantripSettings) private var macSettings
     @ObservedObject private var parakeet = ParakeetSpeechEngine.shared
     @AppStorage("hermes.sttEngine") private var sttEngine = SpeechInputEngine.parakeet.rawValue
     @AppStorage("hermes.voicePause") private var voicePause = 2.5
     @AppStorage("hermes.voiceEngine") private var voiceEngine = "system"
 
+    private var projectedVoiceSections: [SettingsProjection.ProjectedSection] {
+        // Deduplicate against native DuplexVoiceSettingsSection (which already renders enabled/workerURL/brainModel);
+        // project only non-duplicated extra wire fields (e.g. `duplexVoiceEffort`) when present.
+        let raw = SettingsProjection.project(macSettings?.manifest)[.voice]?.primary ?? []
+        let nativeHandledKeys: Set<String> = ["duplexVoiceEnabled", "duplexVoiceWorkerURL", "duplexVoiceModel"]
+        return raw.compactMap { item in
+            let extraFields = item.section.fields.filter { !nativeHandledKeys.contains($0.key) }
+            guard !extraFields.isEmpty else { return nil }
+            let filteredSection = CantripSettingsManifest.Section(
+                id: item.section.id,
+                title: "Voice brain tuning",
+                footer: item.section.footer,
+                link: item.section.link,
+                summary: item.section.summary,
+                fields: extraFields
+            )
+            return SettingsProjection.ProjectedSection(
+                id: item.id,
+                wirePageID: item.wirePageID,
+                wireSectionID: item.wireSectionID,
+                destination: item.destination,
+                isAdvanced: item.isAdvanced,
+                scope: item.scope,
+                section: filteredSection
+            )
+        }
+    }
+
     var body: some View {
         Form {
-            Section { SettingsScopeLabel.thisDevice() }
+            // 1. Unified Full-Duplex Voice (This Mac)
             DuplexVoiceSettingsSection(remote: remote)
+            SettingsProjectedManifestSections(
+                destination: .voice,
+                sections: projectedVoiceSections,
+                macName: remote.macName,
+                showScopeBadges: true,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            )
+
+            // 2. On-device Speech Recognition, Dictation, and Reply Voice (This device)
             speechRecognition
             DictationSettingsSection(remote: remote)
             replyVoice
+
+            // 3. Notifications & Live Activities (This device — iOS only)
+            #if os(iOS)
+            CantripNotificationSettingsSection(remote: remote)
+            CantripLiveStatusSettingsSection()
+            #endif
         }
         .formStyle(.grouped)
-        .navigationTitle("Voice")
+        .navigationTitle(SettingsDestination.voice.title)
         .navigationBarTitleDisplayMode(.inline)
     }
 
@@ -44,7 +92,7 @@ struct SettingsVoicePage: View {
                 }
             }
         } header: {
-            Text("Speech recognition")
+            SettingsScopedSectionHeader(title: "Speech recognition", scope: .thisDevice, macName: remote.macName)
         } footer: {
             Text("Parakeet runs entirely on this device and answers fastest; it needs a one-time download. Apple Speech needs no download.")
         }
@@ -54,7 +102,7 @@ struct SettingsVoicePage: View {
         Section {
             NavigationLink {
                 QwenVoiceSettingsView()
-                    .settingsBack(to: SettingsPage.voice.title)
+                    .settingsBack(to: SettingsDestination.voice.title)
             } label: {
                 LabeledContent {
                     Text(voiceEngine == "qwen" ? "Qwen3 (Neural)" : "System")
@@ -64,7 +112,7 @@ struct SettingsVoicePage: View {
             }
             NavigationLink {
                 VoiceListView(env: env, voice: voice)
-                    .settingsBack(to: SettingsPage.voice.title)
+                    .settingsBack(to: SettingsDestination.voice.title)
             } label: {
                 LabeledContent {
                     Text(currentVoiceName)
@@ -84,7 +132,7 @@ struct SettingsVoicePage: View {
                     .accessibilityValue(String(format: "%.1f seconds", voicePause))
             }
         } header: {
-            Text("Replies")
+            SettingsScopedSectionHeader(title: "Replies", scope: .thisDevice, macName: remote.macName)
         } footer: {
             Text("How long to wait after you stop talking before sending. Raise it if a thinking or breathing pause sends your message too early.")
         }
@@ -106,6 +154,8 @@ struct SettingsVoicePage: View {
         }
     }
 }
+
+typealias SettingsVoicePage = SettingsVoiceAlertsPage
 
 /// Parakeet's download and load state.
 struct ParakeetStateRow: View {
@@ -152,20 +202,30 @@ struct SettingsNotificationsPage: View {
     }
 }
 
-/// The mascot and how much of a reply's work shows. Saved on this device. In Cantrip's own
-/// Settings window on the Mac, also the panel and ⌥Space (the Mac app's settings).
-struct SettingsAppearancePage: View {
+/// Settings › General: Mascot & reply steps (`This device`), separate App Version and Mac Host
+/// Version rows, Update Cantrip on `<Mac>`, plus projected Mac app interface, startup/background
+/// engine, and CLI installation (`This Mac`).
+struct SettingsGeneralPage: View {
+    @ObservedObject var env: HermesEnv
+    @ObservedObject var remote: CantripRemoteModel
+    var focus: SettingsNavigationFocus? = nil
+    @Environment(\.cantripSettings) private var macSettings
     @AppStorage("hermes.showSteps") private var showSteps = false
     @AppStorage(CantripMascotName.storageKey) private var mascotName = ""
+    @State private var hostBuild: String?
+
+    private var projected: SettingsProjection.ProjectedDestination {
+        SettingsProjection.project(macSettings?.manifest)[.general]
+            ?? SettingsProjection.ProjectedDestination(destination: .general, primary: [], advanced: [])
+    }
 
     var body: some View {
         Form {
-            Section { SettingsScopeLabel.thisDevice() }
-            SettingsManifestSections(page: "appearance")
+            // 1. This device — Mascot & reasoning display
             Section {
                 NavigationLink {
                     CantripMascotCustomizationView(embedded: true)
-                        .settingsBack(to: SettingsPage.appearance.title)
+                        .settingsBack(to: SettingsDestination.general.title)
                 } label: {
                     LabeledContent {
                         Text(CantripMascotName.display(mascotName))
@@ -174,94 +234,287 @@ struct SettingsAppearancePage: View {
                     }
                 }
                 .accessibilityIdentifier("settings.mascot")
-            } footer: {
-                Text("Its name and look in Cantrip Home.")
-            }
-            Section {
                 Toggle(isOn: $showSteps) {
                     Label("Show reasoning steps", systemImage: "list.bullet.indent")
                 }
+            } header: {
+                SettingsScopedSectionHeader(title: "Appearance", scope: .thisDevice, macName: remote.macName)
             } footer: {
-                Text("Off shows only the final answer. On also shows the agent's notes as it works. Tool steps show either way.")
+                Text("Customize Cantrip Home's mascot and whether working notes appear alongside final answers.")
+            }
+
+            // 2. Projected Mac app interface, startup/background engine, and CLI install
+            SettingsProjectedManifestSections(
+                destination: .general,
+                sections: projected.primary,
+                macName: remote.macName,
+                showScopeBadges: true,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            )
+
+            // 3. Separate App Version (This device) vs Mac Host Version & Updates (This Mac)
+            Section {
+                LabeledContent("App version", value: SettingsAboutPage.version)
+            } header: {
+                SettingsScopedSectionHeader(title: "This App", scope: .thisDevice, macName: remote.macName)
+            }
+
+            Section {
+                if remote.isConfigured {
+                    LabeledContent("Mac host version", value: hostBuild ?? "Checking…")
+                }
+                NavigationLink {
+                    CantripMaintenanceView(remote: remote)
+                        .navigationTitle("Update Cantrip on \(remote.macName)")
+                        .settingsBack(to: SettingsDestination.general.title)
+                } label: {
+                    Label("Update & rebuild Cantrip on \(remote.macName)", systemImage: "arrow.triangle.2.circlepath")
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityIdentifier("settings.maintenance")
+            } header: {
+                SettingsScopedSectionHeader(title: "Cantrip on \(remote.macName)", scope: .thisMac, macName: remote.macName)
+            } footer: {
+                Text("Update pulls and rebuilds the Cantrip host on \(remote.macName) when no tab is working.")
+            }
+
+            if env.hermesLanesShown {
+                SettingsHermesConnectionSection(env: env)
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Appearance")
+        .navigationTitle(SettingsDestination.general.title)
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            guard remote.isConfigured else { return }
+            if let snap = try? await remote.maintenanceStatus() {
+                hostBuild = snap.runningBuild
+            }
+        }
     }
 }
 
-/// Cantrip Home, child tabs and what new tabs start with, for every tab on the Mac.
-struct SettingsHomeTabsPage: View {
+/// Settings › Workspace & Memory: Cantrip Home, tab defaults, memory vault & notes, Muse, plus
+/// nested Advanced (child-tab limits, build queue, simulator pool, storage upkeep).
+struct SettingsWorkspaceMemoryPage: View {
     @ObservedObject var remote: CantripRemoteModel
+    var focus: SettingsNavigationFocus? = nil
+    var onNavigate: (SettingsNavigationFocus) -> Void = { _ in }
+    @Environment(\.cantripSettings) private var macSettings
+
+    private var projected: SettingsProjection.ProjectedDestination {
+        SettingsProjection.project(macSettings?.manifest)[.workspace]
+            ?? SettingsProjection.ProjectedDestination(destination: .workspace, primary: [], advanced: [])
+    }
 
     var body: some View {
         Form {
             Section { SettingsScopeLabel.allTabs(on: remote.macName) }
-            SettingsManifestSections(page: "home") {
+
+            SettingsProjectedManifestSections(
+                destination: .workspace,
+                sections: projected.primary,
+                macName: remote.macName,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            ) {
                 Section {
                     Text(remote.isConfigured ? CantripRemoteError.settingsUnsupported.localizedDescription
-                                             : "Pair a Mac to change its settings.")
+                                             : "Pair a Mac to change workspace and memory settings.")
                         .foregroundStyle(.secondary)
                 }
             }
+
+            Section {
+                NavigationLink {
+                    CantripMemoryView(remote: remote, embedded: true)
+                        .settingsBack(to: SettingsDestination.workspace.title)
+                } label: {
+                    Label("Browse Memory Vault Notes", systemImage: "doc.text.magnifyingglass")
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityIdentifier("settings.workspace.memoryNotes")
+
+                Button {
+                    onNavigate(SettingsNavigationFocus(destination: .privacy, fieldKey: "fileRAGEnabled"))
+                } label: {
+                    Label("Document RAG & Calendar Permissions", systemImage: "hand.raised")
+                }
+                .accessibilityIdentifier("settings.workspace.contextPermissions")
+            } header: {
+                Text("Vault & Personal Context")
+            } footer: {
+                Text("Spotlight document search and Calendar context toggles live in Privacy & Safety so every personal-data permission stays in one place.")
+            }
+
+            SettingsAdvancedGroup(
+                destination: .workspace,
+                title: "Advanced workspace & storage",
+                subtitle: "Child-tab limits, build queue, simulator pool, and storage upkeep",
+                sections: projected.advanced,
+                macName: remote.macName,
+                focus: focus
+            )
         }
         .formStyle(.grouped)
-        .navigationTitle("Home & tabs")
+        .navigationTitle(SettingsDestination.workspace.title)
         .navigationBarTitleDisplayMode(.inline)
     }
 }
 
-/// What Cantrip remembers on the paired Mac: whether it does and where, and its notes, read-only.
-struct SettingsMemoryPage: View {
-    @ObservedObject var remote: CantripRemoteModel
-
-    var body: some View {
-        CantripMemoryView(remote: remote, embedded: true,
-                          leading: AnyView(SettingsManifestSections(page: "memory")))
-            .safeAreaInset(edge: .top, spacing: 0) {
-                SettingsScopeLabel.allTabs(on: remote.macName)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-            }
-    }
-}
-
-/// The Mac's agent backends and their sign-ins, its shared MCP servers; on Gateway Mac also its
-/// local model's tools.
+/// Settings › Tools & Integrations: shared MCP servers, Gateway Mac local model tools, Skills,
+/// Cantrip Hooks, GitHub sign-in, OpenAI-compatible API, plus nested Advanced (Code Mode internals
+/// and custom CLI paths).
 struct SettingsToolsPage: View {
     @ObservedObject var remote: CantripRemoteModel
     var macTools: AnyView? = nil
+    var focus: SettingsNavigationFocus? = nil
     /// Opens Cantrip Home's chat, where GitHub's sign-in code shows.
     var onOpenHome: () -> Void = {}
-    /// The Mac's backends and its GitHub sign-in, from one poll of GET /api/v1/backends.
+    @Environment(\.cantripSettings) private var macSettings
+    /// The Mac's GitHub sign-in status, from GET /api/v1/backends.
     @StateObject private var backends: CantripBackendsStore
 
-    init(remote: CantripRemoteModel, macTools: AnyView? = nil, onOpenHome: @escaping () -> Void = {}) {
+    init(
+        remote: CantripRemoteModel,
+        macTools: AnyView? = nil,
+        focus: SettingsNavigationFocus? = nil,
+        onOpenHome: @escaping () -> Void = {}
+    ) {
         self.remote = remote
         self.macTools = macTools
+        self.focus = focus
         self.onOpenHome = onOpenHome
         _backends = StateObject(wrappedValue: CantripBackendsStore(remote: remote))
     }
 
+    private var projected: SettingsProjection.ProjectedDestination {
+        SettingsProjection.project(macSettings?.manifest)[.tools]
+            ?? SettingsProjection.ProjectedDestination(destination: .tools, primary: [], advanced: [])
+    }
+
     var body: some View {
-        CantripMCPServersView(remote: remote, tabID: nil, embedded: true, extra: macTools,
-                              leading: AnyView(Group {
-                                  CantripBackendsList(store: backends)
-                                  SettingsGitHubSection(remote: remote, backends: backends, onOpenHome: onOpenHome)
-                                  SettingsRulesAndSecretsSection(remote: remote)
-                                  SettingsManifestSections(page: "tools")
-                              }))
-            .safeAreaInset(edge: .top, spacing: 0) {
-                SettingsScopeLabel.allTabs(on: remote.macName)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal)
-                    .padding(.vertical, 6)
-                    .background(.bar)
-            }
-            .navigationTitle("Tools & sign-ins")
+        CantripMCPServersView(
+            remote: remote,
+            tabID: nil,
+            embedded: true,
+            extra: AnyView(Group {
+                if let macTools { macTools }
+                SettingsAdvancedGroup(
+                    destination: .tools,
+                    title: "Advanced tool settings",
+                    subtitle: "Code Mode sandboxed chaining and custom CLI executable paths",
+                    sections: projected.advanced,
+                    macName: remote.macName,
+                    focus: focus
+                )
+            }),
+            leading: AnyView(Group {
+                SettingsGitHubSection(remote: remote, backends: backends, onOpenHome: onOpenHome)
+                Section {
+                    NavigationLink {
+                        CantripSkillsView(remote: remote, embedded: true)
+                            .settingsBack(to: SettingsDestination.tools.title)
+                    } label: {
+                        Label(CantripSkills.title, systemImage: "books.vertical")
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.skills")
+                    NavigationLink {
+                        SettingsHooksPage(remote: remote)
+                            .settingsBack(to: SettingsDestination.tools.title)
+                    } label: {
+                        Label("Cantrip Hooks", systemImage: "bolt.shield")
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.hooks")
+                } header: {
+                    Text("Extensions & Automation")
+                }
+                SettingsProjectedManifestSections(
+                    destination: .tools,
+                    sections: projected.primary,
+                    macName: remote.macName,
+                    highlightedFieldKey: focus?.fieldKey,
+                    focus: focus
+                )
+            })
+        )
+        .safeAreaInset(edge: .top, spacing: 0) {
+            SettingsScopeLabel.allTabs(on: remote.macName)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+                .background(.bar)
+        }
+        .navigationTitle(SettingsDestination.tools.title)
+        .task { await backends.poll() }
+    }
+}
+
+/// Settings › Devices: Paired Macs (`This device`), Remote Control listener/pairing/revocation
+/// (`Affects all paired devices`), Apple Watch, View Mac & Mac Permissions (linked to Privacy & Safety),
+/// plus nested Advanced (HTTP & Direct ports). Familiar keeps using standalone `SettingsMacsPage`.
+struct SettingsDevicesPage: View {
+    @ObservedObject var env: HermesEnv
+    @ObservedObject var remote: CantripRemoteModel
+    var canChangeGateway = true
+    var focus: SettingsNavigationFocus? = nil
+    var onNavigate: (SettingsNavigationFocus) -> Void = { _ in }
+    @Environment(\.cantripSettings) private var macSettings
+
+    private var projected: SettingsProjection.ProjectedDestination {
+        SettingsProjection.project(macSettings?.manifest)[.devices]
+            ?? SettingsProjection.ProjectedDestination(destination: .devices, primary: [], advanced: [])
+    }
+
+    var body: some View {
+        SettingsMacsPage(
+            env: env,
+            remote: remote,
+            canChangeGateway: canChangeGateway,
+            navigationTitleText: SettingsDestination.devices.title,
+            manifestContent: AnyView(Group {
+                SettingsProjectedManifestSections(
+                    destination: .devices,
+                    sections: projected.primary,
+                    macName: remote.macName,
+                    showScopeBadges: true,
+                    highlightedFieldKey: focus?.fieldKey,
+                    focus: focus
+                )
+                Section {
+                    NavigationLink {
+                        CantripMacAccessView(remote: remote)
+                            .settingsBack(to: SettingsDestination.devices.title)
+                    } label: {
+                        Label(SettingsAboutPage.macAccessTitle, systemImage: "display")
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.macAccess")
+                    Button {
+                        onNavigate(SettingsNavigationFocus(destination: .privacy))
+                    } label: {
+                        Label("How Cantrip Protects Mac Access & Pairing", systemImage: "hand.raised")
+                    }
+                    .accessibilityIdentifier("settings.devices.privacyLink")
+                } header: {
+                    SettingsScopedSectionHeader(title: "Mac Screen & Permissions", scope: .thisMac, macName: remote.macName)
+                } footer: {
+                    Text(SettingsAboutPage.macAccessFooter)
+                }
+                SettingsAdvancedGroup(
+                    destination: .devices,
+                    title: "Advanced network ports",
+                    subtitle: "Loopback HTTP port for Tailscale Serve and optional pinned LAN direct port",
+                    sections: projected.advanced,
+                    macName: remote.macName,
+                    showScopeBadges: true,
+                    focus: focus
+                )
+            })
+        )
     }
 }
 

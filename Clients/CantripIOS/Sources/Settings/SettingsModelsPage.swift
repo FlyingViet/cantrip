@@ -1,16 +1,51 @@
 import SwiftUI
 
-/// Settings › Models: what this device's chat runs on, and for every tab on the Mac its default
-/// model (read-only), model tiers, usage-limit backups and usage limits.
+/// Settings › Models: active backend, Ready & Installed-needs-sign-in backends first, an
+/// "Add another backend…" subpage/disclosure retaining every unavailable backend with status and
+/// setup path, model tiers, usage-limit backups, and usage limits.
+/// `models/duplexVoice` projects to Voice & Alerts; `allowActions` projects to Privacy & Safety.
 struct SettingsModelsPage: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     var canChangeGateway = true
     @Binding var fallback: CantripUsageFallback?
+    var focus: SettingsNavigationFocus? = nil
+    @Environment(\.cantripSettings) private var macSettings
     @State private var tiers: CantripModelTiers?
     @State private var tiersError: String?
     @State private var tierBackend = ""
+    @State private var showUnavailableBackends = false
+    @State private var localFocusGuard = SettingsFocusGuard()
+    @Environment(\.settingsFocusRouter) private var focusRouter
     @StateObject private var usage = CopilotUsageModel()
+    @StateObject private var backends: CantripBackendsStore
+
+    init(
+        env: HermesEnv,
+        remote: CantripRemoteModel,
+        canChangeGateway: Bool = true,
+        fallback: Binding<CantripUsageFallback?>,
+        focus: SettingsNavigationFocus? = nil
+    ) {
+        self.env = env
+        self.remote = remote
+        self.canChangeGateway = canChangeGateway
+        _fallback = fallback
+        self.focus = focus
+        _backends = StateObject(wrappedValue: CantripBackendsStore(remote: remote))
+    }
+
+    private var projectedModels: [SettingsProjection.ProjectedSection] {
+        SettingsProjection.project(macSettings?.manifest)[.models]?.primary ?? []
+    }
+
+    private var partitionedBackends: (readyOrNeedsSignIn: [CantripBackendStatus], unavailable: [CantripBackendStatus]) {
+        SettingsProjection.partitionBackends(backends.snapshot?.backends ?? [])
+    }
+
+    private var partitionedSections: (primary: [SettingsProjection.ProjectedSection], unavailable: [SettingsProjection.ProjectedSection]) {
+        SettingsProjection.partitionBackendSections(projectedModels, statuses: backends.snapshot?.backends)
+    }
 
     var body: some View {
         Form {
@@ -18,8 +53,15 @@ struct SettingsModelsPage: View {
                 SettingsRunOnSection(env: env, remote: remote, canChange: canChangeGateway)
             }
             Section { SettingsScopeLabel.allTabs(on: remote.macName) }
-            // The Mac's default backend and each backend's model; older Macs only report them.
-            SettingsManifestSections(page: "models") {
+
+            // Active default backend + Ready/Needs-Sign-In backend model configurations.
+            SettingsProjectedManifestSections(
+                destination: .models,
+                sections: partitionedSections.primary,
+                macName: remote.macName,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            ) {
                 Section {
                     if let fallback {
                         LabeledContent("Backend", value: fallback.primary)
@@ -35,6 +77,44 @@ struct SettingsModelsPage: View {
                     Text("What a tab runs until you pick its own model. Update Cantrip on the Mac to change it from here.")
                 }
             }
+
+            // Live sign-in status for Ready & Installed-needs-sign-in backends.
+            if !partitionedBackends.readyOrNeedsSignIn.isEmpty || backends.error != nil {
+                Section {
+                    if let error = backends.error {
+                        Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    }
+                    if let message = backends.message {
+                        Text(message).font(.caption).foregroundStyle(.secondary)
+                    }
+                    ForEach(partitionedBackends.readyOrNeedsSignIn) { status in
+                        #if os(macOS)
+                        CantripBackendRow(status: status, store: backends)
+                        #else
+                        NavigationLink {
+                            CantripBackendDetail(id: status.id, store: backends)
+                                .settingsBack(to: SettingsDestination.models.title)
+                        } label: {
+                            CantripBackendSummary(status: status, store: backends)
+                        }
+                        .accessibilityIdentifier("backends.\(status.id)")
+                        #endif
+                    }
+                    if backends.snapshot != nil {
+                        Button("Check All Now") { backends.act("check") }
+                            .disabled(backends.working != nil)
+                            .accessibilityIdentifier("backends.checkAll")
+                    }
+                } header: {
+                    Text("Ready & signed-in backends")
+                }
+            }
+
+            // "Add another backend…" retains every unavailable/not-installed backend with status & setup path.
+            if !partitionedBackends.unavailable.isEmpty || !partitionedSections.unavailable.isEmpty {
+                unavailableBackendsSection
+            }
+
             tiersSection
             CantripUsageFallbackSection(model: remote, fallback: $fallback)
             Section {
@@ -44,7 +124,7 @@ struct SettingsModelsPage: View {
                             usage.useSource(remote.usageIdentity)
                             await usage.refresh { try await remote.copilotUsage() }
                         }
-                        .settingsBack(to: SettingsPage.models.title)
+                        .settingsBack(to: SettingsDestination.models.title)
                 } label: {
                     Label("Usage Limits", systemImage: "gauge.with.dots.needle.33percent")
                 }
@@ -55,13 +135,85 @@ struct SettingsModelsPage: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Models")
+        .navigationTitle(SettingsDestination.models.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
+        .task { await backends.poll() }
         .refreshable { await load() }
         .onChange(of: remote.settingsRevision) { _, _ in
             Task { await load() }
         }
+        .onChange(of: focus?.nonce, initial: true) { _, _ in
+            guard let focus, focus.destination == .models, focus.openUnavailableBackends else { return }
+            let allowed = focusRouter != nil
+                ? focusRouter!.consumeContainerPush(matching: .models)?.nonce == focus.nonce
+                : localFocusGuard.consumeIfNew(focus, matching: .models) != nil
+            if allowed { showUnavailableBackends = true }
+        }
+    }
+
+    @ViewBuilder
+    private var unavailableBackendsSection: some View {
+        let count = max(partitionedBackends.unavailable.count, partitionedSections.unavailable.count)
+        #if os(iOS)
+        Section {
+            Button {
+                focusRouter?.clear()
+                showUnavailableBackends = true
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Label("Add another backend…", systemImage: "plus.circle")
+                            .foregroundStyle(.primary)
+                        Text("\(count) additional backend\(count == 1 ? "" : "s") with setup instructions")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 8)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("settings.models.addBackend")
+        }
+        .navigationDestination(isPresented: $showUnavailableBackends) {
+            SettingsUnavailableBackendsSubpage(
+                backends: backends,
+                unavailableStatuses: partitionedBackends.unavailable,
+                unavailableSections: partitionedSections.unavailable,
+                macName: remote.macName,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            )
+            .settingsBack(to: SettingsDestination.models.title)
+        }
+        #else
+        Section {
+            DisclosureGroup(isExpanded: $showUnavailableBackends) {
+                ForEach(partitionedBackends.unavailable) { status in
+                    CantripBackendRow(status: status, store: backends)
+                }
+                SettingsProjectedManifestSections(
+                    destination: .models,
+                    sections: partitionedSections.unavailable,
+                    macName: remote.macName,
+                    highlightedFieldKey: focus?.fieldKey,
+                    focus: focus
+                )
+            } label: {
+                VStack(alignment: .leading, spacing: 2) {
+                    Label("Add another backend…", systemImage: "plus.circle")
+                    Text("\(count) additional backend\(count == 1 ? "" : "s") not yet installed or configured")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .accessibilityIdentifier("settings.models.addBackend")
+        }
+        #endif
     }
 
     @ViewBuilder
@@ -111,6 +263,44 @@ struct SettingsModelsPage: View {
             tiersError = error.localizedDescription
         }
         fallback = await loadedFallback
+    }
+}
+
+/// Compact subpage on folded iOS listing unavailable / not-yet-installed backends with status & setup path.
+private struct SettingsUnavailableBackendsSubpage: View {
+    @ObservedObject var backends: CantripBackendsStore
+    let unavailableStatuses: [CantripBackendStatus]
+    let unavailableSections: [SettingsProjection.ProjectedSection]
+    let macName: String
+    var highlightedFieldKey: String? = nil
+    var focus: SettingsNavigationFocus? = nil
+
+    var body: some View {
+        Form {
+            if !unavailableStatuses.isEmpty {
+                Section("Available to install") {
+                    ForEach(unavailableStatuses) { status in
+                        NavigationLink {
+                            CantripBackendDetail(id: status.id, store: backends)
+                                .settingsBack(to: "Add another backend")
+                        } label: {
+                            CantripBackendSummary(status: status, store: backends)
+                        }
+                        .accessibilityIdentifier("backends.\(status.id)")
+                    }
+                }
+            }
+            SettingsProjectedManifestSections(
+                destination: .models,
+                sections: unavailableSections,
+                macName: macName,
+                highlightedFieldKey: highlightedFieldKey,
+                focus: focus
+            )
+        }
+        .formStyle(.grouped)
+        .navigationTitle("Add another backend")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

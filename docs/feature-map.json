@@ -38,7 +38,7 @@
         "Sources/Cantrip/DuplexVoiceBrain.swift",
         "Sources/Cantrip/WebSocketFrame.swift"
       ],
-      "navigation": "Start Voice on iPhone, Familiar, or Apple Watch while Studio Speech I/O worker is enabled in Settings -> Voice.",
+      "navigation": "Start Voice on iPhone, Familiar, or Apple Watch while Studio Speech I/O worker is enabled in Settings -> Voice & Alerts.",
       "driver": "shell-test",
       "spec": {
         "command": ["swift", "test", "--filter", "DuplexVoiceHostXCTests"]
@@ -84,7 +84,7 @@
         "Clients/CantripGatewayMac/windows/src/main/hooksBridge.ts",
         "Clients/CantripGatewayMac/windows/src/gateway/ui/sheets/HooksList.tsx"
       ],
-      "navigation": "Use `cantrip hooks list|test|trust|logs` CLI, open Launcher Settings > Cantrip hooks, Home Window / Cantrip Agent Settings > Tools & sign-ins > Cantrip Hooks, Familiar Settings > Automation & Safety > Cantrip Hooks, or Windows Gateway Settings > Tools & sign-ins.",
+      "navigation": "Use `cantrip hooks list|test|trust|logs` CLI, open Launcher Settings > Cantrip hooks, Home Window / Cantrip Agent Settings > Tools & Integrations > Cantrip Hooks, Familiar Settings > Automation & Safety > Cantrip Hooks, or Windows Gateway Settings > Tools & Integrations.",
       "driver": "shell-test",
       "spec": {
         "command": ["env", "CANTRIP_TAB_TEST_ONLY=hooks", "make", "test-session-tabs"]
@@ -289,7 +289,7 @@
         "Clients/CantripIOS/UITests/CantripPairingUITests.swift",
         "Clients/CantripIOS/Sources/CantripRemote.swift"
       ],
-      "navigation": "Launch Cantrip Agent unpaired (or Settings -> Macs -> Pair a Mac) -> enter host address & pairing token.",
+      "navigation": "Launch Cantrip Agent unpaired (or Settings -> Devices -> Pair a Mac) -> enter host address & pairing token.",
       "driver": "xcuitest",
       "simDevice": "iPhone",
       "spec": {

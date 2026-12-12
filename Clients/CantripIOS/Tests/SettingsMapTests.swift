@@ -72,16 +72,246 @@ final class SettingsMapTests: XCTestCase {
     }
 
     func testPagesFollowTheSharedMapAndReopenTheLastOne() {
-        XCTAssertEqual(SettingsPage.allCases.map(\.title), [
-            "Macs", "Models", "Tools & sign-ins", "Home & tabs", "Memory", "Voice", "Location", "Notifications", "Appearance",
-            "About & Updates",
+        XCTAssertEqual(SettingsDestination.allCases.map(\.title), [
+            "General", "Models", "Workspace & Memory", "Tools & Integrations", "Voice & Alerts", "Devices", "Privacy & Safety",
         ])
-        XCTAssertEqual(SettingsPage.available, SettingsPage.allCases, "the iPhone shows every page")
-        XCTAssertTrue(SettingsPage.allCases.allSatisfy { !$0.summary.isEmpty && !$0.systemImage.isEmpty })
+        XCTAssertEqual(SettingsDestination.available, SettingsDestination.allCases, "all 7 semantic destinations are shown")
+        XCTAssertTrue(SettingsDestination.allCases.allSatisfy { !$0.summary.isEmpty && !$0.systemImage.isEmpty })
         XCTAssertEqual(SettingsView.restoredPage("models"), .models)
-        XCTAssertEqual(SettingsView.restoredPage("gone"), .macs, "an unknown page opens Macs")
-        XCTAssertEqual(SettingsView.restoredPage(""), .macs)
-        XCTAssertEqual(SettingsPage.lastPageKey, "cantrip.settings.lastPage")
+        XCTAssertEqual(SettingsView.restoredPage("gone"), .devices, "an unknown page opens Devices")
+        XCTAssertEqual(SettingsView.restoredPage(""), .devices)
+        XCTAssertEqual(SettingsDestination.lastPageKey, "cantrip.settings.lastPage")
+        XCTAssertEqual(SettingsDestination.lastPageV2Key, "cantrip.settings.lastPage.v2")
+
+        // All 10 legacy 10-page lastPage keys migrate deterministically to the 7 destinations.
+        let legacyExpectations: [(String, SettingsDestination)] = [
+            ("macs", .devices), ("models", .models), ("tools", .tools), ("home", .workspace),
+            ("memory", .workspace), ("voice", .voice), ("location", .privacy),
+            ("notifications", .voice), ("appearance", .general), ("about", .general),
+        ]
+        for (legacy, expected) in legacyExpectations {
+            XCTAssertEqual(SettingsDestination.migrate(legacy), expected, "legacy \(legacy) -> \(expected)")
+        }
+
+        // Dual-write downgrade safety & v2 precedence.
+        let suiteName = "com.cantrip.test.settings-dest.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set("memory", forKey: SettingsDestination.lastPageKey)
+        XCTAssertEqual(SettingsDestinationStore.restore(defaults: defaults), .workspace)
+        SettingsDestinationStore.save(.privacy, defaults: defaults)
+        XCTAssertEqual(defaults.string(forKey: SettingsDestination.lastPageV2Key), "privacy")
+        XCTAssertEqual(defaults.string(forKey: SettingsDestination.lastPageKey), "location", "dual-writes legacy downgrade-safe key")
+        XCTAssertEqual(SettingsDestinationStore.restore(defaults: defaults), .privacy)
+    }
+
+    func testSevenPageProjectionSingleFieldInvariantMixedVersionSearchAndDuoHinge() throws {
+        // Synthetic full 8-wire-page manifest exercising every canonical wire page ID.
+        let wireJSON: [String: Any] = [
+            "version": 1, "revision": "rev-proj-1", "mac": "Test Mac", "local": true,
+            "pages": [
+                ["id": "macs", "title": "Macs", "sections": [
+                    ["id": "remote", "title": "Remote control", "fields": [
+                        ["key": "remoteControlEnabled", "type": "toggle", "label": "Remote control", "value": false],
+                        ["key": "remoteControlPort", "type": "port", "label": "HTTP port", "value": 8765,
+                         "visibleWhen": ["key": "remoteControlEnabled", "values": [true]]],
+                        ["key": "remoteLANPort", "type": "port", "label": "Direct port", "value": 0,
+                         "visibleWhen": ["key": "remoteControlEnabled", "values": [true]]],
+                        ["key": "remoteLANStatus", "type": "info", "label": "Local network", "value": "Listening on 8766"],
+                        ["key": "revokePairingTickets", "type": "action", "label": "Revoke Pending Pairing Codes"],
+                        ["key": "rotatePairingToken", "type": "action", "label": "Replace Pairing Token"],
+                    ]],
+                    ["id": "pairing", "title": "Pair a device", "fields": [
+                        ["key": "showPairingCode", "type": "action", "label": "Show Pairing Code"],
+                    ]],
+                    ["id": "watch", "title": "Apple Watch", "fields": [
+                        ["key": "watchInternetRouteEnabled", "type": "toggle", "label": "Watch internet route", "value": false],
+                    ]],
+                ]],
+                ["id": "models", "title": "Models", "sections": [
+                    ["id": "defaults", "title": "New tabs", "fields": [
+                        ["key": "backend", "type": "choice", "label": "Backend", "value": "Copilot"],
+                        ["key": "allowActions", "type": "toggle", "label": "Act on my behalf", "value": false],
+                    ]],
+                    ["id": "claude", "title": "Claude Code", "link": true, "fields": [
+                        ["key": "claudeModel", "type": "choice", "label": "Model", "value": ""],
+                    ]],
+                    ["id": "duplexVoice", "title": "Full-Duplex Voice brain", "fields": [
+                        ["key": "duplexVoiceEnabled", "type": "toggle", "label": "Full-Duplex Voice", "value": false],
+                        ["key": "duplexVoiceEffort", "type": "choice", "label": "Voice Effort", "value": "low"],
+                    ]],
+                ]],
+                ["id": "tools", "title": "Tools & sign-ins", "sections": [
+                    ["id": "endpoint", "title": "OpenAI-compatible API", "fields": [
+                        ["key": "openAIEndpointEnabled", "type": "toggle", "label": "OpenAI API", "value": false],
+                    ]],
+                    ["id": "cli", "title": "Command-line tools", "link": true, "fields": [
+                        ["key": "claudePath", "type": "path", "label": "claude", "value": "/opt/homebrew/bin/claude"],
+                    ]],
+                    ["id": "skills", "title": "Skills", "fields": [
+                        ["key": "skillsAutoLink", "type": "toggle", "label": "Link new skills automatically", "value": true],
+                    ]],
+                    ["id": "codeMode", "title": "Code mode", "fields": [
+                        ["key": "codeModeEnabled", "type": "toggle", "label": "Code mode", "value": false],
+                    ]],
+                    ["id": "muse", "title": "Muse", "fields": [
+                        ["key": "museEnabled", "type": "toggle", "label": "Muse", "value": false],
+                    ]],
+                ]],
+                ["id": "home", "title": "Home & tabs", "sections": [
+                    ["id": "home", "title": "Cantrip Home", "fields": [
+                        ["key": "cantripHomeEnabled", "type": "toggle", "label": "Cantrip Home", "value": true],
+                    ]],
+                    ["id": "childTabs", "title": "Child tabs", "fields": [
+                        ["key": "childTabsAutoFork", "type": "toggle", "label": "Auto-fork", "value": true],
+                    ]],
+                    ["id": "tabs", "title": "Tabs", "fields": [
+                        ["key": "claudeWorkdir", "type": "path", "label": "Default folder", "value": "/tmp/demo"],
+                    ]],
+                    ["id": "builds", "title": "Builds", "fields": [
+                        ["key": "buildQueueEnabled", "type": "toggle", "label": "Build queue", "value": false],
+                    ]],
+                ]],
+                ["id": "memory", "title": "Memory", "sections": [
+                    ["id": "memory", "title": "Memory", "fields": [
+                        ["key": "memoryEnabled", "type": "toggle", "label": "Memory vault", "value": false],
+                    ]],
+                    ["id": "context", "title": "Context", "fields": [
+                        ["key": "fileRAGEnabled", "type": "toggle", "label": "Document RAG", "value": false],
+                        ["key": "shareCalendar", "type": "toggle", "label": "Calendar context", "value": false],
+                    ]],
+                ]],
+                ["id": "location", "title": "Location", "sections": [
+                    ["id": "mac", "title": "This Mac", "fields": [
+                        ["key": "shareLocation", "type": "toggle", "label": "Share Mac location", "value": false],
+                    ]],
+                ]],
+                ["id": "appearance", "title": "Appearance", "sections": [
+                    ["id": "panel", "title": "Cantrip on this Mac", "fields": [
+                        ["key": "interfaceMode", "type": "choice", "label": "Interface", "value": "window"],
+                    ]],
+                ]],
+                ["id": "about", "title": "About & Updates", "sections": [
+                    ["id": "startup", "title": "Startup", "fields": [
+                        ["key": "launchAtLogin", "type": "toggle", "label": "Launch at login", "value": true],
+                    ]],
+                    ["id": "cli", "title": "Command-line tool", "fields": [
+                        ["key": "installCommandLineTool", "type": "action", "label": "Install cantrip CLI"],
+                    ]],
+                    ["id": "access", "title": "View Mac", "fields": [
+                        ["key": "remoteDesktopEnabled", "type": "toggle", "label": "Allow View Mac", "value": false],
+                    ]],
+                    ["id": "storage", "title": "Storage upkeep", "fields": [
+                        ["key": "storageUpkeepEnabled", "type": "toggle", "label": "Storage upkeep", "value": true],
+                    ]],
+                    ["id": "simulators", "title": "Simulator pool", "link": true, "fields": [
+                        ["key": "simulatorPoolPhone", "type": "text", "label": "iPhone model", "value": "iPhone 17 Pro"],
+                    ]],
+                ]],
+                // Mixed-version compatibility: unknown future wire page must not crash or vanish!
+                ["id": "futureExperimental", "title": "Future", "sections": [
+                    ["id": "beta", "title": "Beta", "fields": [
+                        ["key": "futureToggle", "type": "toggle", "label": "Future feature", "value": true],
+                    ]],
+                ]],
+            ],
+        ]
+        let manifest = try JSONDecoder().decode(CantripSettingsManifest.self, from: JSONSerialization.data(withJSONObject: wireJSON))
+
+        // Unfiltered projection: EVERY wire field must appear EXACTLY ONCE (0 duplicates, 0 drops).
+        let unfiltered = SettingsProjection.project(manifest, filterVisible: false)
+        let wireKeys = manifest.pages.flatMap { $0.sections.flatMap(\.fields) }.map(\.key)
+        let projectedKeys = SettingsDestination.allCases.flatMap { unfiltered[$0]!.allSections.flatMap { $0.section.fields.map(\.key) } }
+        XCTAssertEqual(projectedKeys.count, wireKeys.count, "Every wire field must appear once with zero drops")
+        XCTAssertEqual(Set(projectedKeys), Set(wireKeys), "Zero duplicate or missing wire fields")
+        XCTAssertEqual(projectedKeys.count, Set(projectedKeys).count, "No duplicate editable field occurrences")
+
+        // Verify canonical projections.
+        XCTAssertTrue(unfiltered[.voice]!.primary.contains { $0.wireSectionID == "duplexVoice" })
+        XCTAssertFalse(unfiltered[.models]!.allSections.contains { $0.wireSectionID == "duplexVoice" })
+        XCTAssertTrue(unfiltered[.privacy]!.primary.flatMap(\.section.fields).contains { $0.key == "allowActions" })
+        XCTAssertFalse(unfiltered[.models]!.allSections.flatMap(\.section.fields).contains { $0.key == "allowActions" })
+        XCTAssertTrue(unfiltered[.workspace]!.advanced.map(\.wireSectionID).contains("childTabs"))
+        XCTAssertTrue(unfiltered[.tools]!.advanced.map(\.wireSectionID).contains("codeMode"))
+        XCTAssertTrue(unfiltered[.devices]!.advanced.flatMap(\.section.fields).contains { $0.key == "remoteControlPort" })
+        XCTAssertTrue(unfiltered[.general]!.primary.flatMap(\.section.fields).contains { $0.key == "futureToggle" })
+
+        // Filtered projection prunes hidden `visibleWhen` sections cleanly (no empty Devices › Advanced group when remoteControlEnabled == false).
+        let filtered = SettingsProjection.project(manifest, filterVisible: true)
+        XCTAssertTrue(filtered[.devices]!.advanced.isEmpty, "Empty Advanced groups must be pruned before rendering")
+
+        // Unified Search: finds hidden prerequisite fields with explanation, finds native items, NEVER indexes private values/paths.
+        let portHits = SettingsSearchIndex.search(query: "HTTP port", manifest: manifest, macName: "Test Mac", isMacOS: false)
+        let portHit = try XCTUnwrap(portHits.first { $0.id == "field.remoteControlPort" })
+        XCTAssertEqual(portHit.destination, .devices)
+        XCTAssertTrue(portHit.isAdvanced)
+        XCTAssertEqual(portHit.prerequisiteFieldKey, "remoteControlEnabled")
+        XCTAssertTrue(portHit.prerequisiteHint?.contains("Remote control") == true)
+
+        let sandboxHits = SettingsSearchIndex.search(query: "seatbelt", manifest: manifest, macName: "Test Mac", isMacOS: false)
+        XCTAssertTrue(sandboxHits.contains { $0.destination == .privacy && $0.id == "native.sandbox" })
+
+        let privatePathLeakHits = SettingsSearchIndex.search(query: "/tmp/demo", manifest: manifest, macName: "Test Mac", isMacOS: false)
+        XCTAssertTrue(privatePathLeakHits.isEmpty, "Search must NEVER index field values or paths")
+
+        // Duplicate-free Duplex Voice search: returns ONE canonical hit on Voice & Alerts (no manifest duplicate).
+        let duplexHits = SettingsSearchIndex.search(query: "Full-Duplex Voice", manifest: manifest, macName: "Test Mac", isMacOS: false)
+        XCTAssertEqual(duplexHits.count, 1, "Duplex Voice search must deduplicate wire fields against native section")
+        XCTAssertEqual(duplexHits.first?.id, "native.duplexVoice")
+        XCTAssertEqual(duplexHits.first?.destination, .voice)
+
+        // Linked section inside Advanced: search resolves destination, isAdvanced=true, and sectionID="cli".
+        let cliHits = SettingsSearchIndex.search(query: "claude", manifest: manifest, macName: "Test Mac", isMacOS: false)
+        let cliPathHit = try XCTUnwrap(cliHits.first { $0.id == "field.claudePath" })
+        XCTAssertEqual(cliPathHit.destination, .tools)
+        XCTAssertTrue(cliPathHit.isAdvanced)
+        XCTAssertEqual(cliPathHit.sectionID, "cli")
+
+        // Unavailable backend search routing sets openUnavailableBackends=true + sectionID so the subpage pushes automatically.
+        let unavailHits = SettingsSearchIndex.search(
+            query: "Claude Code",
+            manifest: manifest,
+            macName: "Test Mac",
+            isMacOS: false,
+            unavailableBackendSectionIDs: ["claude"]
+        )
+        let claudeModelHit = try XCTUnwrap(unavailHits.first { $0.id == "field.claudeModel" })
+        XCTAssertEqual(claudeModelHit.destination, .models)
+        XCTAssertTrue(claudeModelHit.openUnavailableBackends)
+        XCTAssertEqual(claudeModelHit.sectionID, "claude")
+
+        // Shared SettingsFocusRouter survives subpage destruction/recreation:
+        // search unavailable Claude -> Back twice (destroying subpage) -> manual reopen MUST NOT re-push Claude detail!
+        let router = SettingsFocusRouter()
+        let focus = SettingsNavigationFocus(destination: .models, sectionID: "claude", fieldKey: "claudeModel", openUnavailableBackends: true)
+        router.set(focus)
+        XCTAssertEqual(router.consumeContainerPush(matching: .models)?.nonce, focus.nonce)
+        XCTAssertEqual(router.consumeLinkPush(matching: .models)?.nonce, focus.nonce)
+        // Simulate Back twice + recreated subpage reading the same shared router:
+        XCTAssertNil(router.consumeContainerPush(matching: .models), "Recreated page must not re-push container")
+        XCTAssertNil(router.consumeLinkPush(matching: .models), "Recreated subpage must not re-push link detail")
+        // Manual tap clears focus cleanly; a fresh search selection with a new nonce pushes once again.
+        router.clear()
+        XCTAssertNil(router.focus(for: .models))
+        let nextFocus = SettingsNavigationFocus(destination: .models, sectionID: "claude", fieldKey: "claudeModel", openUnavailableBackends: true)
+        router.set(nextFocus)
+        XCTAssertEqual(router.consumeContainerPush(matching: .models)?.nonce, nextFocus.nonce)
+        XCTAssertEqual(router.consumeLinkPush(matching: .models)?.nonce, nextFocus.nonce)
+
+        // Duo hinge-safe split metrics:
+        // - Upright unfolded Duo: hinge centered at exact screen midpoint, sidebar inside leading segment.
+        let duoPortrait = SettingsDuoSplitLayout.metrics(totalWidth: 800, isLandscape: false, hingeWidth: 16)
+        XCTAssertEqual(duoPortrait.hingeOriginX, 392, "Hinge gap must sit at exact center of upright unfolded Duo")
+        XCTAssertEqual(duoPortrait.leadingWidth, 392)
+        XCTAssertEqual(duoPortrait.hingeGap, 16)
+        XCTAssertEqual(duoPortrait.trailingWidth, 392)
+        XCTAssertEqual(duoPortrait.leadingWidth + duoPortrait.hingeGap + duoPortrait.trailingWidth, 800)
+
+        // - Landscape unfolded Duo: physical hinge is horizontal, so no vertical hinge gap splits panes off-center.
+        let duoLandscape = SettingsDuoSplitLayout.metrics(totalWidth: 960, isLandscape: true, hingeWidth: 16)
+        XCTAssertNil(duoLandscape.hingeOriginX)
+        XCTAssertEqual(duoLandscape.hingeGap, 0)
+        XCTAssertEqual(duoLandscape.leadingWidth + duoLandscape.trailingWidth, 960)
     }
 
     func testModelTiersLoadAndSaveOneCellOnTheMac() async throws {
@@ -297,9 +527,9 @@ final class SettingsMapTests: XCTestCase {
         XCTAssertEqual(stored(voicePage, "_voiceEngine", as: String.self), "qwen")
         XCTAssertEqual(stored(voicePage, "_voicePause", as: Double.self), 3.5)
         XCTAssertEqual(stored(voicePage, "_sttEngine", as: String.self), "apple")
-        let appearance = SettingsAppearancePage()
-        XCTAssertEqual(stored(appearance, "_showSteps", as: Bool.self), true)
-        XCTAssertEqual(stored(appearance, "_mascotName", as: String.self), "Mochi")
+        let general = SettingsGeneralPage(env: env, remote: remote)
+        XCTAssertEqual(stored(general, "_showSteps", as: Bool.self), true)
+        XCTAssertEqual(stored(general, "_mascotName", as: String.self), "Mochi")
         let qwen = QwenVoiceSettingsView()
         XCTAssertEqual(stored(qwen, "_presetId", as: String.self), "vivian-plain")
         XCTAssertEqual(stored(qwen, "_rate", as: Double.self), 1.3)
@@ -307,27 +537,33 @@ final class SettingsMapTests: XCTestCase {
         XCTAssertEqual(stored(SettingsPauseRow(), "_paused", as: Bool.self), true,
                        "Pause Agent in Settings reads the same key the chat's paused bar does")
 
-        // Every page draws at a narrow folded width and the largest text without scrolling sideways.
+        // Every one of the 7 projected pages draws at both 320pt and 382pt (folded Duo) and up to
+        // Accessibility 3 Dynamic Type without scrolling sideways.
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        var fallback: CantripUsageFallback? = nil
         let pages: [(String, AnyView)] = [
-            ("Voice", AnyView(voicePage)),
-            ("Appearance", AnyView(appearance)),
-            ("Macs", AnyView(SettingsMacsPage(env: env, remote: remote))),
-            ("About", AnyView(SettingsAboutPage(env: env, remote: remote))),
-            ("Notifications", AnyView(SettingsNotificationsPage(remote: remote))),
+            ("General", AnyView(general)),
+            ("Models", AnyView(SettingsModelsPage(env: env, remote: remote, fallback: Binding(get: { fallback }, set: { fallback = $0 })))),
+            ("Workspace & Memory", AnyView(SettingsWorkspaceMemoryPage(remote: remote))),
+            ("Tools & Integrations", AnyView(SettingsToolsPage(remote: remote))),
+            ("Voice & Alerts", AnyView(voicePage)),
+            ("Devices", AnyView(SettingsDevicesPage(env: env, remote: remote))),
+            ("Privacy & Safety", AnyView(SettingsPrivacySafetyPage(remote: remote))),
         ]
         for (name, page) in pages {
-            for size: DynamicTypeSize in [.large, .accessibility3] {
-                let controller = UIHostingController(rootView: NavigationStack { page }.environment(\.dynamicTypeSize, size))
-                let window = UIWindow(windowScene: scene)
-                window.frame = CGRect(x: 0, y: 0, width: 320, height: 700)
-                window.rootViewController = controller
-                window.makeKeyAndVisible()
-                defer { window.isHidden = true }
-                controller.view.layoutIfNeeded()
-                func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
-                for scroll in descendants(controller.view).compactMap({ $0 as? UIScrollView }) where scroll.bounds.width > 0 {
-                    XCTAssertLessThanOrEqual(scroll.contentSize.width, scroll.bounds.width + 1, "\(name) scrolls sideways at \(size)")
+            for width: CGFloat in [320, 382] {
+                for size: DynamicTypeSize in [.large, .accessibility3] {
+                    let controller = UIHostingController(rootView: NavigationStack { page }.environment(\.dynamicTypeSize, size))
+                    let window = UIWindow(windowScene: scene)
+                    window.frame = CGRect(x: 0, y: 0, width: width, height: 700)
+                    window.rootViewController = controller
+                    window.makeKeyAndVisible()
+                    defer { window.isHidden = true }
+                    controller.view.layoutIfNeeded()
+                    func descendants(_ view: UIView) -> [UIView] { [view] + view.subviews.flatMap(descendants) }
+                    for scroll in descendants(controller.view).compactMap({ $0 as? UIScrollView }) where scroll.bounds.width > 0 {
+                        XCTAssertLessThanOrEqual(scroll.contentSize.width, scroll.bounds.width + 1, "\(name) scrolls sideways at \(width)pt / \(size)")
+                    }
                 }
             }
         }

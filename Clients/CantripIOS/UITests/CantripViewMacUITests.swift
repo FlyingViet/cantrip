@@ -161,9 +161,9 @@ final class CantripViewMacUITests: XCTestCase {
     }
 
     func testSettingsKeepsTheMacsPermissions() {
-        launch(["-CantripUITestSettings", "about"])
+        launch(["-CantripUITestSettings", "devices"])
         let row = element("settings.macAccess")
-        XCTAssertTrue(row.waitForExistence(timeout: 30), "About & Updates lists the Mac's permissions")
+        XCTAssertTrue(row.waitForExistence(timeout: 30), "Devices lists the Mac's permissions")
         XCTAssertEqual(row.label, "Mac permissions")
         row.tap()
         XCTAssertTrue(element("cantrip.macAccess.viewMac").waitForExistence(timeout: 10), "It says where View Mac is")

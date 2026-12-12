@@ -1,89 +1,187 @@
 import SwiftUI
 
-/// Settings' pages, in the same order on iPhone, iPhone Duo and Gateway Mac.
-enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
-    case macs, models, tools, home, memory, voice, location, notifications, appearance, about
+/// The 7 user-facing Settings destinations shared across Cantrip Agent (iPhone, iPhone Duo),
+/// Gateway Mac, Web, and Windows. Strictly decoupled from the 8 immutable wire page IDs in
+/// `SettingsManifest.swift` (`macs`, `models`, `tools`, `home`, `memory`, `location`,
+/// `appearance`, `about`) so older/newer hosts and clients stay wire-compatible.
+enum SettingsDestination: String, CaseIterable, Identifiable, Hashable {
+    case general, models, workspace, tools, voice, devices, privacy
+
+    // Semantic aliases retaining source compatibility with older deep-link references.
+    static let macs: Self = .devices
+    static let home: Self = .workspace
+    static let memory: Self = .workspace
+    static let location: Self = .privacy
+    static let notifications: Self = .voice
+    static let appearance: Self = .general
+    static let about: Self = .general
 
     var id: String { rawValue }
 
     var title: String {
         switch self {
-        case .macs: return "Macs"
+        case .general: return "General"
         case .models: return "Models"
-        case .tools: return "Tools & sign-ins"
-        case .home: return "Home & tabs"
-        case .memory: return "Memory"
-        case .voice: return "Voice"
-        case .location: return "Location"
-        case .notifications: return "Notifications"
-        case .appearance: return "Appearance"
-        case .about: return "About & Updates"
+        case .workspace: return "Workspace & Memory"
+        case .tools: return "Tools & Integrations"
+        case .voice: return "Voice & Alerts"
+        case .devices: return "Devices"
+        case .privacy: return "Privacy & Safety"
         }
     }
 
     var systemImage: String {
         switch self {
-        case .macs: return "desktopcomputer"
+        case .general: return "gearshape"
         case .models: return "cpu"
-        case .tools: return "puzzlepiece.extension"
-        case .home: return "house"
-        case .memory: return "brain"
+        case .workspace: return "folder.badge.gearshape"
+        case .tools: return "wrench.and.screwdriver"
         case .voice: return "waveform"
-        case .location: return "location.fill"
-        case .notifications: return "bell.badge"
-        case .appearance: return "paintpalette"
-        case .about: return "info.circle"
+        case .devices: return "laptopcomputer.and.iphone"
+        case .privacy: return "hand.raised.fill"
         }
     }
 
     var tint: Color {
         switch self {
-        case .macs: return .blue
+        case .general: return .gray
         case .models: return .purple
+        case .workspace: return .cyan
         case .tools: return .orange
-        case .home: return .cyan
-        case .memory: return .pink
         case .voice: return .indigo
-        case .location: return .green
-        case .notifications: return .red
-        case .appearance: return .teal
-        case .about: return .gray
+        case .devices: return .blue
+        case .privacy: return .green
         }
     }
 
-    /// One line under the page's row.
+    /// One line under the destination's row.
     var summary: String {
         switch self {
-        case .macs: return "Pair, switch and remove Macs"
-        case .models: return "Default backend, each backend's model, tiers and backups"
-        case .tools: return "Backends, sign-ins, MCP servers, agent policy and secrets"
-        case .home: return "Cantrip Home, child tabs and new tabs' defaults"
-        case .memory: return "What Cantrip remembers on your Mac"
-        case .voice: return "Speech recognition and reply voice"
-        case .location: return "Answers for where this device is"
-        case .notifications: return "Alerts, widget and Live Activity"
-        case .appearance: return "Mascot and reply steps"
-        case .about: return "Version, updates, Mac permissions, skills and storage"
+        case .general: return "Interface, mascot, startup, CLI and updates"
+        case .models: return "Active backend, models, tiers, quotas and backups"
+        case .workspace: return "Cantrip Home, tabs, memory vault, Muse and build resources"
+        case .tools: return "MCP servers, Skills, Hooks, GitHub and OpenAI API"
+        case .voice: return "Full-Duplex Voice, speech, dictation, replies and alerts"
+        case .devices: return "Paired Macs, Remote Control, QR pairing, Watch and View Mac"
+        case .privacy: return "Location, personal context, Privacy Gate, Policy, Sandbox and Secrets"
         }
     }
 
-    /// The pages this device shows: the Mac has no push alerts or Live Activities.
-    static var available: [SettingsPage] {
-        #if os(macOS)
-        allCases.filter { $0 != .notifications }
-        #else
-        allCases
-        #endif
+    /// All 7 projected destinations are shown on iPhone, iPhone Duo, and Gateway Mac
+    /// (platform-specific sub-sections such as Push Notifications/Live Activities resolve cleanly per platform).
+    static var available: [SettingsDestination] { allCases }
+
+    /// Versioned storage key for the 7-page destination map.
+    static let lastPageV2Key = "cantrip.settings.lastPage.v2"
+    /// Legacy 10-page storage key (read on upgrade, dual-written for downgrade safety).
+    static let lastPageKey = "cantrip.settings.lastPage"
+
+    /// Representative legacy 10-page raw value dual-written to `cantrip.settings.lastPage` so
+    /// downgrading to an older client never restores an unrecognized blank page.
+    var legacyCompatibilityRawValue: String {
+        switch self {
+        case .general: return "appearance"
+        case .models: return "models"
+        case .workspace: return "home"
+        case .tools: return "tools"
+        case .voice: return "voice"
+        case .devices: return "macs"
+        case .privacy: return "location"
+        }
     }
 
-    /// The last page opened, shown again beside the list where Settings shows both.
-    static let lastPageKey = "cantrip.settings.lastPage"
+    /// Migrates any of the 7 new semantic IDs OR any of the 10 legacy `SettingsPage` raw values
+    /// (`macs`, `models`, `tools`, `home`, `memory`, `voice`, `location`, `notifications`,
+    /// `appearance`, `about`) to its canonical 7-page destination.
+    static func migrate(_ rawValue: String) -> SettingsDestination? {
+        let normalized = rawValue.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let current = SettingsDestination(rawValue: normalized) {
+            return current
+        }
+        switch normalized {
+        case "macs", "connection": return .devices
+        case "home", "memory", "home-tabs", "workspace-memory": return .workspace
+        case "notifications", "alerts", "voice-alerts": return .voice
+        case "location", "safety", "privacy-safety": return .privacy
+        case "appearance", "about", "updates": return .general
+        case "tools-integrations": return .tools
+        default: return nil
+        }
+    }
 }
 
-/// Who a setting changes, shown at the top of each page.
+typealias SettingsPage = SettingsDestination
+
+/// Versioned destination persistence with 10-to-7 migration and downgrade-safe dual-write.
+enum SettingsDestinationStore {
+    static func restore(defaults: UserDefaults = .standard) -> SettingsDestination {
+        if let v2 = defaults.string(forKey: SettingsDestination.lastPageV2Key),
+           let destination = SettingsDestination.migrate(v2),
+           SettingsDestination.available.contains(destination) {
+            return destination
+        }
+        if let legacy = defaults.string(forKey: SettingsDestination.lastPageKey),
+           let migrated = SettingsDestination.migrate(legacy),
+           SettingsDestination.available.contains(migrated) {
+            return migrated
+        }
+        return .devices
+    }
+
+    static func save(_ destination: SettingsDestination, defaults: UserDefaults = .standard) {
+        defaults.set(destination.rawValue, forKey: SettingsDestination.lastPageV2Key)
+        defaults.set(destination.legacyCompatibilityRawValue, forKey: SettingsDestination.lastPageKey)
+    }
+}
+
+/// Scope categories shown per section so mixed-scope pages stay unambiguous.
+enum SettingsScopeKind: String, Equatable, Hashable {
+    case thisDevice
+    case thisMac
+    case allTabs
+    case allPairedDevices
+    case thisTab
+
+    func label(macName: String) -> String {
+        switch self {
+        case .thisDevice:
+            #if os(macOS)
+            return "This Mac"
+            #else
+            return "This device"
+            #endif
+        case .thisMac:
+            return "This Mac"
+        case .allTabs:
+            return "All tabs on \(macName)"
+        case .allPairedDevices:
+            return "Affects all paired devices"
+        case .thisTab:
+            return "This tab"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .thisDevice:
+            #if os(macOS)
+            return "laptopcomputer"
+            #else
+            return "iphone"
+            #endif
+        case .thisMac: return "laptopcomputer"
+        case .allTabs: return "rectangle.stack"
+        case .allPairedDevices: return "exclamationmark.triangle"
+        case .thisTab: return "rectangle"
+        }
+    }
+}
+
+/// Who a setting changes, shown on pages and mixed-scope section headers.
 struct SettingsScopeLabel: View {
     let text: String
     let systemImage: String
+    var warning: Bool = false
 
     static func thisDevice() -> SettingsScopeLabel {
         #if os(macOS)
@@ -93,20 +191,52 @@ struct SettingsScopeLabel: View {
         #endif
     }
 
+    static func thisMac() -> SettingsScopeLabel {
+        SettingsScopeLabel(text: "This Mac", systemImage: "laptopcomputer")
+    }
+
     static func allTabs(on mac: String) -> SettingsScopeLabel {
         SettingsScopeLabel(text: "All tabs on \(mac)", systemImage: "rectangle.stack")
+    }
+
+    static func allPairedDevices() -> SettingsScopeLabel {
+        SettingsScopeLabel(text: "Affects all paired devices", systemImage: "exclamationmark.triangle", warning: true)
     }
 
     static func thisTab() -> SettingsScopeLabel {
         SettingsScopeLabel(text: "This tab", systemImage: "rectangle")
     }
 
+    static func forKind(_ kind: SettingsScopeKind, macName: String) -> SettingsScopeLabel {
+        SettingsScopeLabel(text: kind.label(macName: macName), systemImage: kind.systemImage, warning: kind == .allPairedDevices)
+    }
+
     var body: some View {
         Label(text, systemImage: systemImage)
             .font(.footnote)
-            .foregroundStyle(.secondary)
+            .foregroundStyle(warning ? Color.orange : Color.secondary)
             .accessibilityLabel("Applies to: \(text)")
             .accessibilityIdentifier("settings.scope")
+    }
+}
+
+/// Compact header combining a section title with its explicit scope badge on mixed-scope pages.
+struct SettingsScopedSectionHeader: View {
+    let title: String
+    let scope: SettingsScopeKind
+    let macName: String
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Text(title)
+            Spacer(minLength: 4)
+            Text(scope.label(macName: macName))
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(scope == .allPairedDevices ? Color.orange : Color.secondary)
+                .textCase(nil)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title), applies to \(scope.label(macName: macName))")
     }
 }
 

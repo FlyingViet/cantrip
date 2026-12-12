@@ -19,9 +19,9 @@ final class CantripPairingUITests: XCTestCase {
         let openSettings = app.buttons["Open Settings"].firstMatch
         XCTAssertTrue(openSettings.waitForExistence(timeout: 10))
         openSettings.tap()
-        let macs = app.buttons["settings.page.macs"].firstMatch
-        XCTAssertTrue(macs.waitForExistence(timeout: 5))
-        macs.tap()
+        let devices = app.buttons["settings.page.devices"].firstMatch
+        XCTAssertTrue(devices.waitForExistence(timeout: 5))
+        devices.tap()
         // Not "No Mac paired yet.": a simulator's Keychain outlives the app, so a reinstall can
         // bring back an older pairing. The link's host is unique, which is what the test checks.
         XCTAssertTrue(app.buttons["settings.pairMac"].firstMatch.waitForExistence(timeout: 5), "Settings › Macs is up")

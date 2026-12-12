@@ -1,25 +1,48 @@
 import SwiftUI
 import AVFoundation
 
-/// Settings: a status card, then one row per page (`SettingsPage`), the same map on every client.
-/// iPhone shows the list and opens a page over it; an unfolded iPhone Duo and Gateway Mac show the
-/// list and the open page side by side. Folding keeps the open page, with its back button.
+/// Settings: a status card, unified prerequisite-aware Search, and 7 semantic destinations
+/// (`SettingsDestination`) projected client-side from the 8 immutable `SettingsManifest` wire pages.
+/// iPhone shows the list and pushes pages with a top-left Back button; an unfolded iPhone Duo uses
+/// hinge-safe split geometry; Gateway Mac uses a balanced sidebar split. Folding preserves the open
+/// destination, search query, and disclosure focus.
 struct SettingsView: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     let voice: VoiceController
     var canChangeGateway = true
-    /// Gateway Mac's own sections for the Tools page (the local model's MCP tools).
+    /// Gateway Mac's own sections for Tools & Integrations (the local model's MCP tools).
     var macTools: AnyView? = nil
     /// The presenting chat's traits: a sheet's own window never hears the Duo's hinge.
     var displayTraits = ChatDisplayTraits()
-    /// Optional page to open immediately (e.g. `.macs` from the server selector footer).
-    var initialPage: SettingsPage? = nil
+    /// Optional destination to open immediately (e.g. `.devices` from the server selector footer).
+    var initialPage: SettingsDestination? = nil
     @Environment(\.dismiss) private var dismiss
-    @State private var page: SettingsPage?
+    @State private var page: SettingsDestination?
     @State private var fallback: CantripUsageFallback?
+    @State private var searchText = ""
+    @StateObject private var focusRouter = SettingsFocusRouter()
     @StateObject private var macSettings = CantripSettingsStore()
-    @AppStorage(SettingsPage.lastPageKey) private var lastPage = ""
+    @StateObject private var searchBackends: CantripBackendsStore
+
+    init(
+        env: HermesEnv,
+        remote: CantripRemoteModel,
+        voice: VoiceController,
+        canChangeGateway: Bool = true,
+        macTools: AnyView? = nil,
+        displayTraits: ChatDisplayTraits = ChatDisplayTraits(),
+        initialPage: SettingsDestination? = nil
+    ) {
+        self.env = env
+        self.remote = remote
+        self.voice = voice
+        self.canChangeGateway = canChangeGateway
+        self.macTools = macTools
+        self.displayTraits = displayTraits
+        self.initialPage = initialPage
+        _searchBackends = StateObject(wrappedValue: CantripBackendsStore(remote: remote))
+    }
 
     private var showsSideBySide: Bool {
         #if os(macOS)
@@ -29,11 +52,32 @@ struct SettingsView: View {
         #endif
     }
 
+    private var unavailableBackendSectionIDs: Set<String> {
+        let unavailable = SettingsProjection.partitionBackends(searchBackends.snapshot?.backends ?? []).unavailable
+        return Set(unavailable.map { SettingsProjection.backendSectionID(forBackendID: $0.id) })
+    }
+
+    private var searchHits: [SettingsSearchHit] {
+        #if os(macOS)
+        let isMacOS = true
+        #else
+        let isMacOS = false
+        #endif
+        return SettingsSearchIndex.search(
+            query: searchText,
+            manifest: macSettings.manifest,
+            macName: remote.macName,
+            isMacOS: isMacOS,
+            unavailableBackendSectionIDs: unavailableBackendSectionIDs
+        )
+    }
+
     var body: some View {
         Group {
             if showsSideBySide { split } else { stack }
         }
         .environment(\.cantripSettings, macSettings)
+        .environment(\.settingsFocusRouter, focusRouter)
         .cantripPersonalMascot(remote.privateMascot)
         .cantripHostMascot(remote.hostMascot)
         .task {
@@ -44,6 +88,9 @@ struct SettingsView: View {
             fallback = await CantripUsageFallbackSection.load(remote)
             _ = await env.refreshGateway()
         }
+        .task {
+            await searchBackends.poll()
+        }
         // Another device (or the Mac) changed a setting, or this device switched Macs.
         .onChange(of: remote.settingsRevision) { _, revision in
             Task { await macSettings.refresh(revision: revision) }
@@ -52,15 +99,21 @@ struct SettingsView: View {
             Task { await macSettings.refresh(revision: nil) }
         }
         .sheet(item: $macSettings.shownResult) { SettingsActionResultSheet(shown: $0) }
-        .onChange(of: page) { _, page in
-            if let page { lastPage = page.rawValue }
+        // Clear any pending search focus when the user backs out to the root list or switches destinations manually.
+        .onChange(of: page) { _, selected in
+            if let selected {
+                SettingsDestinationStore.save(selected)
+                if focusRouter.activeFocus?.destination != selected { focusRouter.clear() }
+            } else {
+                focusRouter.clear()
+            }
         }
         .onChange(of: showsSideBySide, initial: true) { _, sideBySide in
             if let initialPage, page == nil {
                 page = initialPage
             } else if sideBySide, page == nil {
-                // Beside the list a page is always open: the last one, or Macs.
-                page = Self.restoredPage(lastPage)
+                // Beside the list a page is always open: restored from v2 (or migrated legacy key), else Devices.
+                page = SettingsDestinationStore.restore()
             }
         }
         .onAppear {
@@ -80,9 +133,26 @@ struct SettingsView: View {
         #endif
     }
 
-    /// The saved page if this device shows it, else Macs.
-    static func restoredPage(_ saved: String) -> SettingsPage {
-        SettingsPage(rawValue: saved).flatMap { SettingsPage.available.contains($0) ? $0 : nil } ?? .macs
+    /// Restores a saved destination from either a 7-page v2 ID or any of the 10 legacy raw values.
+    static func restoredPage(_ saved: String) -> SettingsDestination {
+        SettingsDestination.migrate(saved).flatMap { SettingsDestination.available.contains($0) ? $0 : nil } ?? .devices
+    }
+
+    private func navigate(to focus: SettingsNavigationFocus) {
+        focusRouter.set(focus)
+        page = focus.destination
+    }
+
+    private func selectSearchHit(_ hit: SettingsSearchHit) {
+        let focus = SettingsNavigationFocus(
+            destination: hit.destination,
+            sectionID: hit.sectionID,
+            fieldKey: hit.fieldKey,
+            openAdvanced: hit.isAdvanced,
+            openUnavailableBackends: hit.openUnavailableBackends
+        )
+        searchText = ""
+        navigate(to: focus)
     }
 
     private var stack: some View {
@@ -91,7 +161,7 @@ struct SettingsView: View {
             set: { page = $0.last }
         )) {
             home
-                .navigationDestination(for: SettingsPage.self) { pageView($0) }
+                .navigationDestination(for: SettingsDestination.self) { pageView($0) }
         }
     }
 
@@ -99,30 +169,41 @@ struct SettingsView: View {
     private var split: some View {
         NavigationSplitView {
             home
-                .navigationSplitViewColumnWidth(min: 220, ideal: 250, max: 320)
+                .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
         } detail: {
             NavigationStack {
-                pageView(page ?? .macs)
+                pageView(page ?? .devices)
             }
             .id(page)
         }
         .navigationSplitViewStyle(.balanced)
     }
     #else
-    /// Two columns drawn directly: a presented view can stay compact even on an unfolded Duo,
-    /// which would collapse a `NavigationSplitView` back into a stack. The list widens with the
-    /// window (290–400 pt) so the status card's lines fit in landscape.
+    /// Hinge-aware two-column split for unfolded iPhone Duo: keeps the sidebar strictly inside the
+    /// leading display segment and detail strictly after the hinge gap so no text, row, or divider
+    /// ever renders beneath the center seam.
     private var split: some View {
         GeometryReader { proxy in
+            let layout = SettingsDuoSplitLayout.metrics(
+                totalWidth: proxy.size.width,
+                isLandscape: displayTraits.isLandscape
+            )
             HStack(spacing: 0) {
                 NavigationStack { home }
-                    .frame(width: min(400, max(290, proxy.size.width * 0.42)))
-                Divider()
-                    .ignoresSafeArea()
+                    .frame(width: layout.leadingWidth)
+                if layout.hingeGap > 0 {
+                    Color.clear
+                        .frame(width: layout.hingeGap)
+                        .accessibilityHidden(true)
+                } else {
+                    Divider()
+                        .ignoresSafeArea()
+                }
                 NavigationStack {
-                    pageView(page ?? .macs)
+                    pageView(page ?? .devices)
                 }
                 .id(page)
+                .frame(width: layout.trailingWidth)
             }
         }
     }
@@ -132,6 +213,7 @@ struct SettingsView: View {
         homeList
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $searchText, prompt: "Search settings")
             .toolbar {
                 #if os(iOS)
                 ToolbarItem(placement: .confirmationAction) {
@@ -159,59 +241,126 @@ struct SettingsView: View {
 
     @ViewBuilder
     private var homeRows: some View {
-        Section {
-            SettingsStatusCard(remote: remote, fallback: fallback)
-            SettingsPauseRow()
-        }
-        if let pending = macSettings.manifest?.pending {
-            SettingsPendingSection(store: macSettings, pending: pending)
-        }
-        Section {
-            ForEach(SettingsPage.available) { item in
-                #if os(iOS)
-                if showsSideBySide {
-                    Button { page = item } label: {
-                        SettingsPageRow(page: item)
+        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            if searchHits.isEmpty {
+                Section {
+                    Label("No settings match \"\(searchText)\"", systemImage: "magnifyingglass")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                Section("Search results (\(searchHits.count))") {
+                    ForEach(searchHits) { hit in
+                        Button {
+                            selectSearchHit(hit)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Text(hit.title)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.primary)
+                                    Spacer(minLength: 4)
+                                    Text(hit.destination.title)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                }
+                                Text(hit.subtitle)
+                                    .font(.caption)
+                                    .foregroundStyle(hit.prerequisiteHint != nil || hit.requiresNewerMac ? Color.orange : Color.secondary)
+                                    .lineLimit(2)
+                                Text(hit.scopeLabel)
+                                    .font(.caption2)
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .padding(.vertical, 2)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("settings.search.\(hit.id)")
                     }
-                    .foregroundStyle(.primary)
-                    .listRowBackground(page == item ? Color.accentColor.opacity(0.22) : nil)
-                    .accessibilityAddTraits(page == item ? .isSelected : [])
-                } else {
-                    NavigationLink(value: item) { SettingsPageRow(page: item) }
                 }
-                #else
-                NavigationLink(value: item) { SettingsPageRow(page: item) }
-                    .tag(item)
-                #endif
+            }
+        } else {
+            Section {
+                SettingsStatusCard(remote: remote, fallback: fallback)
+                SettingsPauseRow()
+            }
+            if let pending = macSettings.manifest?.pending {
+                SettingsPendingSection(store: macSettings, pending: pending)
+            }
+            Section {
+                ForEach(SettingsDestination.available) { item in
+                    #if os(iOS)
+                    if showsSideBySide {
+                        Button { page = item } label: {
+                            SettingsPageRow(page: item)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                        }
+                        .foregroundStyle(.primary)
+                        .listRowBackground(page == item ? Color.accentColor.opacity(0.22) : nil)
+                        .accessibilityAddTraits(page == item ? .isSelected : [])
+                    } else {
+                        NavigationLink(value: item) { SettingsPageRow(page: item) }
+                    }
+                    #else
+                    NavigationLink(value: item) { SettingsPageRow(page: item) }
+                        .tag(item)
+                    #endif
+                }
             }
         }
     }
 
     @ViewBuilder
-    private func pageView(_ page: SettingsPage) -> some View {
+    private func pageView(_ page: SettingsDestination) -> some View {
+        let activeFocus = focusRouter.focus(for: page)
         switch page {
-        case .macs:
-            SettingsMacsPage(env: env, remote: remote, canChangeGateway: canChangeGateway)
+        case .general:
+            SettingsGeneralPage(env: env, remote: remote, focus: activeFocus)
         case .models:
-            SettingsModelsPage(env: env, remote: remote, canChangeGateway: canChangeGateway, fallback: $fallback)
+            SettingsModelsPage(
+                env: env,
+                remote: remote,
+                canChangeGateway: canChangeGateway,
+                fallback: $fallback,
+                focus: activeFocus
+            )
+        case .workspace:
+            SettingsWorkspaceMemoryPage(
+                remote: remote,
+                focus: activeFocus,
+                onNavigate: navigate
+            )
         case .tools:
-            SettingsToolsPage(remote: remote, macTools: macTools, onOpenHome: openHome)
-        case .home:
-            SettingsHomeTabsPage(remote: remote)
-        case .memory:
-            SettingsMemoryPage(remote: remote)
+            SettingsToolsPage(
+                remote: remote,
+                macTools: macTools,
+                focus: activeFocus,
+                onOpenHome: openHome
+            )
         case .voice:
-            SettingsVoicePage(env: env, remote: remote, voice: voice)
-        case .location:
-            SettingsLocationPage(remote: remote)
-        case .notifications:
-            SettingsNotificationsPage(remote: remote)
-        case .appearance:
-            SettingsAppearancePage()
-        case .about:
-            SettingsAboutPage(env: env, remote: remote)
+            SettingsVoiceAlertsPage(
+                env: env,
+                remote: remote,
+                voice: voice,
+                focus: activeFocus
+            )
+        case .devices:
+            SettingsDevicesPage(
+                env: env,
+                remote: remote,
+                canChangeGateway: canChangeGateway,
+                focus: activeFocus,
+                onNavigate: navigate
+            )
+        case .privacy:
+            SettingsPrivacySafetyPage(
+                remote: remote,
+                focus: activeFocus,
+                onNavigate: navigate
+            )
         }
     }
 }

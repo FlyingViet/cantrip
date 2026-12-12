@@ -17,8 +17,13 @@ import { HooksList, type HooksSnapshot, type HooksTransport } from "./ui/sheets/
 import { MCPServerList, type MCPTransport } from "./ui/sheets/MCPServerList";
 import { VoiceSettingsPanel } from "./ui/voice/VoiceControls";
 import { forgetFix, PRECISE_KEY, readFlag, readPosition, SHARE_KEY, writeFlag } from "./state/location";
-import { MacSettingsBanner, MacSettingsPage, MacSettingsSectionPage, useMacSettings, type MacSettingsTransport } from "./ui/settings/MacSettings";
-import { isEditableTarget, normalizeManifest, settingsBackKey, settingsTabs, type SettingsRevisionInfo } from "./ui/settings/macSettingsLogic";
+import { MacSettingsBanner, MacSettingsProjectedList, MacSettingsSectionPage, useMacSettings, type MacSettingsTransport } from "./ui/settings/MacSettings";
+import { isEditableTarget, normalizeManifest, settingsBackKey, type SettingsRevisionInfo } from "./ui/settings/macSettingsLogic";
+import {
+  backendSectionID, BACKEND_SECTION_IDS, partitionWindowsBackends, projectSettingsManifest,
+  restoreSettingsDestination, saveSettingsDestination, scopeLabel, searchSettings, SETTINGS_DESTINATIONS,
+  type SettingsDestinationID, type SettingsSearchHit,
+} from "./ui/settings/settingsProjection";
 
 interface SavedMac {
   id: string;
@@ -160,26 +165,18 @@ const macSettingsTransport: MacSettingsTransport = {
   openLink: (url) => settings.openExternal(url),
 };
 
-/** This window's own pages, by the ids of iPhone's pages they match (Connection is `macs`). */
-const OWN_PAGES = [
-  { id: "macs", title: "Connection" },
-  { id: "tools", title: "Tools & sign-ins" },
-  { id: "voice", title: "Voice" },
-  { id: "location", title: "Location" },
-];
-const PAGE_ICONS: Record<string, IconName> = {
-  macs: "antenna.radiowaves.left.and.right", models: "cpu", tools: "point.3.connected", home: "house", memory: "brain",
-  voice: "waveform", location: "location", notifications: "bell", appearance: "eye", about: "info.circle",
-};
-
 function SettingsApp(): JSX.Element {
-  const [tab, setTab] = useState("macs");
+  const [tab, setTab] = useState<SettingsDestinationID>(() => restoreSettingsDestination(localStorage));
   const [state, setState] = useState<State | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [polled, setPolled] = useState<SettingsRevisionInfo | null>(null);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [highlightedFieldKey, setHighlightedFieldKey] = useState<string | null>(null);
+  const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
+  const [backendsSnapshot, setBackendsSnapshot] = useState<BackendsSnapshot | null>(null);
   /** A `link` section open as its own page, with a back button (Windows has no swipe back). */
-  const [opened, setOpened] = useState<string | null>(null);
+  const [opened, setOpened] = useState<SettingsSection | null>(null);
   const tabList = useRef<HTMLElement>(null);
   const backButton = useRef<HTMLButtonElement>(null);
   const goBackRef = useRef<(() => void) | null>(null);
@@ -193,7 +190,7 @@ function SettingsApp(): JSX.Element {
     });
     settings.onServers((value) => setState((previous) => ({ ...previous, ...value })));
     settings.onStatus((status) => setState((previous) => (previous ? { ...previous, status } : previous)));
-    settings.onLink((value) => { setTab("macs"); setLink(value); });
+    settings.onLink((value) => { setTab("devices"); setLink(value); });
     settings.onSettingsRevision((info) => setPolled(info));
     settings.onBack(() => goBackRef.current?.());
     document.documentElement.classList.add(`platform-${navigator.userAgent.includes("Windows") ? "win32" : "darwin"}`);
@@ -202,40 +199,69 @@ function SettingsApp(): JSX.Element {
   const mac = useMacSettings(macSettingsTransport, {
     server: state?.selectedID ?? null, polled, connected: state?.status.connected ?? false,
   });
-  const tabs = settingsTabs(OWN_PAGES, mac.manifest?.pages ?? []);
-  const current = tabs.find((item) => item.id === tab) ?? tabs[0];
-  const section = opened ? current.page?.sections.find((item) => item.id === opened) ?? null : null;
-  const choose = (id: string, focus = false) => {
+  const macName = mac.manifest?.mac || state?.status.server || "your Mac";
+  const projected = projectSettingsManifest(mac.manifest, mac.values, { filterVisible: true });
+  const current = SETTINGS_DESTINATIONS.find((item) => item.id === tab) ?? SETTINGS_DESTINATIONS[0];
+  const currentBucket = projected[current.id];
+  const unavailableBackendIDs = new Set(
+    partitionWindowsBackends(backendsSnapshot?.backends ?? []).unavailable.map((b) => backendSectionID(b.id)),
+  );
+  const searchHits = searchSettings(searchQuery, mac.manifest, mac.values, macName, unavailableBackendIDs);
+
+  const choose = (id: SettingsDestinationID, focus = false) => {
     setTab(id);
+    saveSettingsDestination(id, localStorage);
     setOpened(null);
+    setHighlightedFieldKey(null);
     if (focus) requestAnimationFrame(() => tabList.current?.querySelector<HTMLElement>(`[data-tab="${id}"]`)?.focus());
   };
+
+  const selectSearchHit = (hit: SettingsSearchHit) => {
+    setTab(hit.destination);
+    saveSettingsDestination(hit.destination, localStorage);
+    setSearchQuery("");
+    setHighlightedFieldKey(hit.fieldKey ?? null);
+    if (hit.isAdvanced) {
+      setAdvancedOpen((prev) => ({ ...prev, [hit.destination]: true }));
+    }
+    if (hit.openUnavailableBackends) {
+      setAdvancedOpen((prev) => ({ ...prev, "models-unavailable": true }));
+    }
+    if (hit.sectionID && mac.manifest) {
+      const targetBucket = projected[hit.destination];
+      const found = [...targetBucket.primary, ...targetBucket.advanced].find((s) => s.wireSectionID === hit.sectionID);
+      setOpened(found?.section ?? null);
+    } else {
+      setOpened(null);
+    }
+  };
+
   const onTabKey = (event: KeyboardEvent) => {
     if (event.altKey) return;
-    const index = tabs.findIndex((item) => item.id === current.id);
-    const next = event.key === "ArrowRight" ? index + 1 : event.key === "ArrowLeft" ? index - 1
-      : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : null;
+    const index = SETTINGS_DESTINATIONS.findIndex((item) => item.id === current.id);
+    const next = event.key === "ArrowDown" || event.key === "ArrowRight" ? index + 1
+      : event.key === "ArrowUp" || event.key === "ArrowLeft" ? index - 1
+      : event.key === "Home" ? 0 : event.key === "End" ? SETTINGS_DESTINATIONS.length - 1 : null;
     if (next === null) return;
     event.preventDefault();
-    choose(tabs[(next + tabs.length) % tabs.length].id, true);
+    choose(SETTINGS_DESTINATIONS[(next + SETTINGS_DESTINATIONS.length) % SETTINGS_DESTINATIONS.length].id, true);
   };
 
   const open = (item: SettingsSection) => {
-    setOpened(item.id);
+    setOpened(item);
     requestAnimationFrame(() => backButton.current?.focus());
   };
   const lastBack = useRef(0);
   const goBack = () => {
-    // The mouse's back button can arrive twice: as a DOM button and as the window's app command.
     if (!opened || Date.now() - lastBack.current < 400) return;
     lastBack.current = Date.now();
-    const row = opened;
+    const row = opened.id;
     setOpened(null);
     requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-section-row="${CSS.escape(row)}"]`)?.focus());
   };
-  goBackRef.current = section ? goBack : null;
+  goBackRef.current = opened ? goBack : null;
   useEffect(() => {
-    if (!section) return;
+    if (!opened) return;
     const onKey = (event: KeyboardEvent) => {
       const target = event.target instanceof HTMLElement ? event.target : null;
       const action = settingsBackKey({
@@ -254,44 +280,247 @@ function SettingsApp(): JSX.Element {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("mouseup", onMouse);
     };
-  }, [section?.id]);
+  }, [opened?.id]);
+
+  // Ready vs "Add another backend…" partitioning on Models
+  const modelPrimarySections = current.id === "models"
+    ? currentBucket.primary.filter((s) => !(BACKEND_SECTION_IDS.has(s.wireSectionID) && unavailableBackendIDs.has(s.wireSectionID)))
+    : currentBucket.primary;
+  const modelUnavailableSections = current.id === "models"
+    ? currentBucket.primary.filter((s) => BACKEND_SECTION_IDS.has(s.wireSectionID) && unavailableBackendIDs.has(s.wireSectionID))
+    : [];
+
+  const toProjectedItems = (items: typeof currentBucket.primary, includeScope: boolean) =>
+    items.map((item) => ({
+      id: item.id,
+      section: item.section,
+      scopeLabel: includeScope ? scopeLabel(item.scope, macName) : undefined,
+      warningScope: item.scope === "allPairedDevices",
+    }));
+
+  const isMixedScope = current.id === "general" || current.id === "voice" || current.id === "devices" || current.id === "privacy";
 
   return (
     <div class="settings-window">
       <header class="settings-titlebar">
-        <div class="settings-title">{section ? section.title : current.title}</div>
-        <nav ref={tabList} class="settings-tabs" role="tablist" aria-label="Settings" onKeyDown={onTabKey}>
-          {tabs.map((item) => (
-            <button key={item.id} type="button" role="tab" id={`settings-tab-${item.id}`} data-tab={item.id} class="settings-tab"
-              aria-selected={item.id === current.id} aria-controls="settings-panel" tabIndex={item.id === current.id ? 0 : -1}
-              onClick={() => choose(item.id)}>
-              <Icon name={PAGE_ICONS[item.id] ?? "gearshape"} size={20} /><span>{item.title}</span>
-            </button>
-          ))}
-        </nav>
+        <div class="settings-title">{opened ? opened.title : current.title}</div>
       </header>
-      <div class="settings-body" role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${current.id}`}>
-        <MacSettingsBanner model={mac} showLoadError={current.id === "macs"} />
-        {section ? (
-          <>
-            <div class="settings-back-row">
-              <button ref={backButton} type="button" class="btn plain settings-back" aria-label={`Back to ${current.title}`}
-                title={`Back to ${current.title} (Alt+Left)`} onClick={goBack}>
-                <Icon name="chevron.left" size={14} />
-                <span aria-hidden="true">{current.title}</span>
-              </button>
+      <div class="settings-shell">
+        <aside class="settings-sidebar" aria-label="Settings navigation">
+          <div class="settings-search-wrap">
+            <input
+              type="search"
+              class="text-field settings-search-input"
+              placeholder="Search settings"
+              aria-label="Search settings"
+              value={searchQuery}
+              onInput={(event) => setSearchQuery((event.target as HTMLInputElement).value)}
+            />
+          </div>
+          {searchQuery.trim() ? (
+            <div class="settings-search-results" role="list" aria-label="Search results">
+              {searchHits.length === 0 ? (
+                <p class="caption muted settings-search-empty">No settings match "{searchQuery}".</p>
+              ) : searchHits.map((hit) => (
+                <button key={hit.id} type="button" class="settings-search-hit" onClick={() => selectSearchHit(hit)}>
+                  <div class="row between gap-sm">
+                    <span class="label truncate">{hit.title}</span>
+                    <span class="caption muted">{SETTINGS_DESTINATIONS.find((d) => d.id === hit.destination)?.title}</span>
+                  </div>
+                  <div class={`caption ${hit.prerequisiteHint ? "warning" : "muted"} truncate`}>{hit.subtitle}</div>
+                  <div class="caption muted">{hit.scopeLabel}</div>
+                </button>
+              ))}
             </div>
-            <MacSettingsSectionPage key={section.id} model={mac} section={section} />
-          </>
-        ) : current.page ? <MacSettingsPage key={current.id} model={mac} page={current.page} onOpen={open} /> : null}
-        {current.id === "macs"
-          ? (state ? <Connection state={state} setState={setState} notice={notice} link={link} clearLink={() => setLink(null)} /> : <Spinner />)
-          : current.id === "tools"
-            ? (state?.selectedID
-              ? <ToolsPage />
-              : <p class="callout muted">Pair a Mac on Connection first.</p>)
-            : current.id === "location" ? <LocationSettings />
-              : current.id === "voice" ? <VoiceSettingsPanel /> : null}
+          ) : (
+            <nav ref={tabList} class="settings-nav" role="tablist" aria-orientation="vertical" aria-label="Settings" onKeyDown={onTabKey}>
+              {SETTINGS_DESTINATIONS.map((item) => (
+                <button key={item.id} type="button" role="tab" id={`settings-tab-${item.id}`} data-tab={item.id}
+                  class="settings-nav-item" aria-selected={item.id === current.id} aria-controls="settings-panel"
+                  tabIndex={item.id === current.id ? 0 : -1} onClick={() => choose(item.id)}>
+                  <Icon name={item.icon as IconName} size={18} />
+                  <span class="settings-nav-text">
+                    <span class="settings-nav-title">{item.title}</span>
+                  </span>
+                </button>
+              ))}
+            </nav>
+          )}
+        </aside>
+        <div class="settings-body" role="tabpanel" id="settings-panel" aria-labelledby={`settings-tab-${current.id}`}>
+          <MacSettingsBanner model={mac} showLoadError={current.id === "devices"} />
+          {opened ? (
+            <>
+              <div class="settings-back-row">
+                <button ref={backButton} type="button" class="btn plain settings-back" aria-label={`Back to ${current.title}`}
+                  title={`Back to ${current.title} (Alt+Left)`} onClick={goBack}>
+                  <Icon name="chevron.left" size={14} />
+                  <span aria-hidden="true">{current.title}</span>
+                </button>
+              </div>
+              <MacSettingsSectionPage key={opened.id} model={mac} section={opened} />
+            </>
+          ) : (
+            <>
+              {current.id === "general" ? (
+                <>
+                  <PauseAgent />
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.primary, true)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                  {state ? (
+                    <FormSection header={`About · ${scopeLabel("thisDevice", macName)}`}>
+                      <FormRow label="App version"><span class="muted">{state.version}</span></FormRow>
+                      <FormRow label="Diagnostic log">
+                        <button type="button" class="btn" onClick={() => settings.openLog()}>Open Log Folder</button>
+                      </FormRow>
+                    </FormSection>
+                  ) : null}
+                </>
+              ) : null}
+
+              {current.id === "models" ? (
+                <>
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(modelPrimarySections, false)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                  {state?.selectedID ? (
+                    <BackendStatusList transport={backendsTransport} onSnapshot={setBackendsSnapshot} />
+                  ) : (
+                    <p class="callout muted">Pair a Mac on Devices first to manage backends and models.</p>
+                  )}
+                  {modelUnavailableSections.length > 0 ? (
+                    <details class="settings-advanced" open={Boolean(advancedOpen["models-unavailable"])}
+                      onToggle={(e) => setAdvancedOpen((prev) => ({ ...prev, "models-unavailable": (e.target as HTMLDetailsElement).open }))}>
+                      <summary class="settings-advanced-summary">
+                        Add another backend… ({modelUnavailableSections.length})
+                      </summary>
+                      <MacSettingsProjectedList
+                        model={mac}
+                        sections={toProjectedItems(modelUnavailableSections, false)}
+                        onOpen={open}
+                        highlightedFieldKey={highlightedFieldKey}
+                      />
+                    </details>
+                  ) : null}
+                </>
+              ) : null}
+
+              {current.id === "workspace" ? (
+                <>
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.primary, false)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                  <FormSection footer="Spotlight document RAG and Calendar context toggles live in Privacy & Safety so personal-data permissions stay in one place.">
+                    <FormRow label="Personal context permissions">
+                      <button type="button" class="btn" onClick={() => choose("privacy")}>Open Privacy & Safety</button>
+                    </FormRow>
+                  </FormSection>
+                </>
+              ) : null}
+
+              {current.id === "tools" ? (
+                <>
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.primary, false)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                  {state?.selectedID ? (
+                    <>
+                      <GitHubSignIn github={backendsSnapshot?.github} loaded={backendsSnapshot !== null} />
+                      <HooksList transport={hooksTransport} />
+                      <MCPServerList transport={mcpTransport} />
+                    </>
+                  ) : (
+                    <p class="callout muted">Pair a Mac on Devices first.</p>
+                  )}
+                </>
+              ) : null}
+
+              {current.id === "voice" ? (
+                <>
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.primary, true)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                  <VoiceSettingsPanel />
+                </>
+              ) : null}
+
+              {current.id === "devices" ? (
+                <>
+                  {state ? <Connection state={state} setState={setState} notice={notice} link={link} clearLink={() => setLink(null)} /> : <Spinner />}
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.primary, true)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                </>
+              ) : null}
+
+              {current.id === "privacy" ? (
+                <>
+                  <LocationSettings />
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.primary, true)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                  <FormSection
+                    header={`Safety, Policy & Seatbelt Sandbox · ${scopeLabel("allTabs", macName)}`}
+                    footer="Per-tab macOS Seatbelt sandboxing defaults to Off globally and is opted in per tab or project folder; Agent Policy and Privacy Gate enforce every tool call and cloud route."
+                  >
+                    <FormRow label="Seatbelt Sandbox & Agent Policy">
+                      <span class="caption muted">Configure per-tab Seatbelt mode from any tab's Settings sheet, or edit rules on your Mac.</span>
+                    </FormRow>
+                  </FormSection>
+                  <FormSection
+                    header={`Network & Pairing Security · ${scopeLabel("allPairedDevices", macName)}`}
+                    footer="QR pairing codes use 5-minute single-use tickets. Manage Remote Control, LAN ports, ticket revocation, and token rotation in Devices."
+                  >
+                    <FormRow label="LAN listener & pairing revocation">
+                      <button type="button" class="btn" onClick={() => choose("devices")}>Manage in Devices</button>
+                    </FormRow>
+                  </FormSection>
+                </>
+              ) : null}
+
+              {currentBucket.advanced.length > 0 ? (
+                <details
+                  class="settings-advanced"
+                  open={Boolean(advancedOpen[current.id])}
+                  onToggle={(event) => {
+                    const isOpen = (event.target as HTMLDetailsElement).open;
+                    setAdvancedOpen((prev) => ({ ...prev, [current.id]: isOpen }));
+                  }}
+                >
+                  <summary class="settings-advanced-summary">Advanced</summary>
+                  <MacSettingsProjectedList
+                    model={mac}
+                    sections={toProjectedItems(currentBucket.advanced, isMixedScope)}
+                    onOpen={open}
+                    highlightedFieldKey={highlightedFieldKey}
+                  />
+                </details>
+              ) : null}
+            </>
+          )}
+        </div>
       </div>
       <MenuLayer />
       <ConfirmLayer />

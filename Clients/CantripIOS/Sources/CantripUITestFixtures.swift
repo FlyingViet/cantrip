@@ -165,8 +165,9 @@ enum CantripUITestFixtures {
 
     /// `-CantripUITestSettings models` opens Settings on that page once the Mac answers (`home`
     /// opens its list), and `-CantripUITestModelSettings YES` the tab's Model Settings, for screenshots.
+    /// Accepts both the 7 new semantic destination IDs and all 10 legacy `SettingsPage` raw values.
     static var settingsTarget: String? { UserDefaults.standard.string(forKey: "CantripUITestSettings") }
-    static var settingsPage: SettingsPage? { settingsTarget.flatMap(SettingsPage.init(rawValue:)) }
+    static var settingsPage: SettingsPage? { settingsTarget.flatMap(SettingsDestination.migrate) }
     static var opensModelSettings: Bool { UserDefaults.standard.bool(forKey: "CantripUITestModelSettings") }
 
     /// `-CantripUITestComposerText "/pl"` types that text into the composer and focuses it once a

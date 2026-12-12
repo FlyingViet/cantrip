@@ -9,7 +9,7 @@ extension RemoteControlServer {
         return encoder
     }
 
-    static let webAppRevision = SHA256.hash(data: Data((webAppTemplate + autonomyWebStyles + autonomyWebScript + harnessWebStyles + harnessWebScript).utf8))
+    static let webAppRevision = SHA256.hash(data: Data((webAppTemplate + autonomyWebStyles + autonomyWebScript + harnessWebStyles + harnessWebScript + webAppSettingsStyles + webAppSettingsScript).utf8))
         .map { String(format: "%02x", $0) }.joined()
     static let webApp = applyingHarnessWebAssets(applyingAutonomyWebAssets(webAppTemplate))
         .replacingOccurrences(of: "__CANTRIP_UI_REVISION__", with: webAppRevision)
@@ -156,16 +156,7 @@ extension RemoteControlServer {
     .privacy-gate{margin-top:16px;border-top:1px solid var(--line)}.privacy-gate h4{margin:16px 0 4px;font-size:13px}.privacy-controls,.privacy-classifier,.privacy-route{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.privacy-route{padding:6px 0;border-top:1px solid var(--line)}.privacy-route>label{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}.privacy-classifier>span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
     .privacy-gate select{flex:0 1 auto;width:auto;max-width:100%;height:auto;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:Canvas;color:var(--text);font-size:14px}.privacy-route select{flex:1 1 240px}#privacyTestResult:not(:empty),#privacyGateError:not(:empty){margin-top:6px;overflow-wrap:anywhere}#privacyTestResult.failed{color:var(--text)}
     #mcpEditor,#backendsEditor{width:min(calc(100% - 24px),760px);max-height:92vh;overflow:auto;padding:18px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}#mcpEditor::backdrop,#backendsEditor::backdrop{background:rgba(0,0,0,.35)}#secretsEditor{width:min(calc(100% - 24px),640px);max-height:92vh;overflow:auto;padding:18px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}#secretsEditor::backdrop{background:rgba(0,0,0,.35)}#secretsEditor button{min-height:44px}.secret-row{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line)}.secret-row code{font-weight:600}
-    #macSettingsEditor{width:min(calc(100% - 24px),680px);max-height:92vh;overflow:auto;padding:0 18px 18px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}#macSettingsEditor::backdrop{background:rgba(0,0,0,.35)}#macSettingsEditor button,#macSettingsEditor .backend-link{min-height:44px}#macSettingsEditor :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-    .settings-top{position:sticky;top:0;z-index:2;background:Canvas}.settings-top .tasks-bar{position:static;padding:10px 0}.settings-pending{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 8px;padding:6px 10px;border:1px solid var(--orange);border-radius:10px;background:var(--surface);font-variant-numeric:tabular-nums}
-    .settings-page>h3{margin:16px 0 6px;font-size:15px}.settings-section{margin:8px 0;padding:2px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface)}.settings-section>h4{margin:10px 0 6px;font-size:13px}
-    .settings-section>summary{display:flex;align-items:center;gap:8px;min-height:44px}.settings-section>summary:before{content:"›";width:12px;color:var(--tertiary);font-size:17px;transition:transform .12s}.settings-section[open]>summary:before{transform:rotate(90deg)}.settings-section>summary .muted{margin-left:auto;max-width:55%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    .settings-field{display:grid;gap:4px;padding:10px 0;border-top:1px solid var(--line)}.settings-section>h4+.settings-field{border-top:0}.settings-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px}.settings-row>label{flex:1 1 160px;min-width:0}
-    .settings-field input[type=checkbox]{flex:none;width:22px;height:22px;margin:0}.settings-field input[type=range]{flex:1 1 160px}.settings-field .wide{flex:1 1 220px;min-width:0}.settings-field textarea.wide{flex-basis:100%;min-height:80px}.settings-field input[type=number],.settings-field input.port{width:110px}
-    .settings-field select,.settings-field input:not([type=checkbox]):not([type=range]),.settings-field textarea{box-sizing:border-box;height:auto;max-width:100%;min-height:36px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:Canvas;color:var(--text);font-size:14px}.settings-field :disabled{opacity:.55;cursor:default}
-    .settings-help,.settings-note,.settings-footer{margin:0;color:var(--secondary);font-size:12px;overflow-wrap:anywhere}.settings-footer{padding:0 0 10px}.settings-problem{margin:0;color:var(--orange);font-size:12px}.settings-problem:empty{display:none}
-    .settings-info{margin:0;overflow-wrap:anywhere}.settings-info .settings-label{color:var(--secondary)}.settings-info.warning,.settings-info.warning .settings-label{color:var(--orange)}.settings-info.error,.settings-info.error .settings-label{color:var(--red)}.settings-value{min-width:48px;text-align:right;font-variant-numeric:tabular-nums}
-    .control.destructive{color:var(--red)}.settings-result{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:4px;padding:8px;border:1px solid var(--line);border-radius:8px}.settings-result>p,.settings-result>strong{flex-basis:100%;margin:0}.settings-result textarea{flex:1 1 220px;min-height:36px;font:12px ui-monospace,Menlo,monospace;user-select:all}
+    \(RemoteControlServer.webAppSettingsStyles)
     .mcp-row{border-top:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}.mcp-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mcp-head strong{flex:1}.mcp-status{font-size:13px}.mcp-status.attn{color:var(--accent,#0a84ff)}.mcp-status.warn{color:#c76a00}
     .mcp-switches{display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:13px}.mcp-switches label{display:inline-flex;align-items:center;gap:4px}@media(pointer:coarse){.mcp-switches label{min-height:44px;padding:0 4px}}.mcp-scope{border:0;margin:0;padding:0;display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:13px}.mcp-scope legend{float:left;margin-right:4px;padding:0;color:var(--secondary)}.mcp-page img{max-width:100%;max-height:340px;border:1px solid var(--line);border-radius:8px}#mcpEditor button,#skillsEditor button,#backendsEditor button,#backendsEditor .backend-link{min-height:44px}.backend-lines{font-size:13px;display:flex;flex-direction:column;gap:2px}.backend-code{font:600 22px ui-monospace,Menlo,monospace;letter-spacing:.08em;user-select:all}.backend-link{display:inline-flex;align-items:center}.mcp-warn{color:#c76a00;font-size:13px;margin:0}
     #desktopEditor::backdrop{background:rgba(0,0,0,.35)}#desktopEditor .tab-actions{flex-wrap:wrap}#desktopEditor button,#desktopEditor select{min-height:44px}
@@ -1390,133 +1381,7 @@ extension RemoteControlServer {
       if(data.lastError&&!data.syncing)$("secretsError").textContent=data.lastError;
       const list=$("secretsList");list.replaceChildren();for(const s of items){const row=el("div","secret-row");row.append(el("code","",s.name),el("span","muted",s.kind==="fields"?(s.fields||[]).join(" "):s.kind));list.append(row)}
       for(const skipped of data.skipped||[])list.append(el("p","muted",`Skipped ${skipped}`))}
-    let macSettingsState=null,macSettingsSupported=false;
-    // Mac Settings: the Mac's own settings, drawn from the manifest every client shares (GET/POST /api/v1/settings).
-    $("tabMacSettings").onclick=()=>{if(tabSaving||movingTab)return;$("tabEditor").close();editingTab=null;openMacSettings()};
-    $("macSettingsDone").onclick=()=>$("macSettingsEditor").close();$("macSettingsReload").onclick=()=>loadMacSettings();
-    $("macSettingsKeep").onclick=()=>answerMacSettingsPending("keep");$("macSettingsUndo").onclick=()=>answerMacSettingsPending("revert");
-    $("macSettingsEditor").addEventListener("close",()=>{const state=macSettingsState;if(state){clearTimeout(state.timer);clearTimeout(state.tick)}macSettingsState=null});
-    function openMacSettings(){macSettingsState={data:null,errors:{},error:"",queue:{},saving:false,loading:false,running:null,answering:false,result:null,open:new Set(),nodes:{},timer:null,tick:null,deadline:0,pendingID:null};
-      $("macSettingsError").textContent="";$("macSettingsStatus").textContent="";$("macSettingsPending").classList.add("hidden");$("macSettingsBody").replaceChildren(el("p","muted","Loading…"));$("macSettingsEditor").showModal();loadMacSettings()}
-    // The tab list carries settingsRevision, so an open sheet redraws when a setting changes anywhere.
-    function noteMacSettings(listed){macSettingsSupported=listed?.supportsSettings===true;$("tabMacSettings").classList.toggle("hidden",!macSettingsSupported);const state=macSettingsState;
-      if(state?.data&&typeof listed?.settingsRevision==="string"&&listed.settingsRevision!==state.data.revision&&!state.saving&&!state.running&&!state.answering)loadMacSettings()}
-    async function loadMacSettings(){const state=macSettingsState;if(!state||state.loading)return;clearTimeout(state.timer);state.loading=true;let retry=false;
-      try{const data=await api("/api/v1/settings");if(macSettingsState!==state)return;state.error="";showMacSettings(state,data)}
-      catch(error){if(macSettingsState!==state)return;retry=error.status!==404;
-        state.error=error.status===404?"Update Cantrip on the Mac to change its settings here.":state.data?`Can't reach the Mac (${error.message}). Still trying…`:(error.message||"The Mac's settings aren't available.");renderMacSettings()}
-      finally{if(macSettingsState===state){state.loading=false;if(retry){clearTimeout(state.timer);state.timer=setTimeout(loadMacSettings,2000)}}}}
-    function showMacSettings(state,data){if(!data||!Array.isArray(data.pages))return;state.data=data;const pending=data.pending,seconds=Math.max(0,Number(pending?.secondsLeft)||0);
-      // A change waiting to be kept (a new port can cut this browser off until it's undone) keeps it loading.
-      clearTimeout(state.timer);if(pending)state.timer=setTimeout(loadMacSettings,5000);state.deadline=pending?Date.now()+seconds*1000:0;if(pending&&pending.id!==state.pendingID)$("macSettingsStatus").textContent=`${pending.summary} is undone in ${seconds} seconds unless you keep it.`;
-      state.pendingID=pending?.id||null;renderMacSettings()}
-    function macSettingsValues(data){const values={};for(const page of data?.pages||[])for(const section of page.sections||[])for(const field of section.fields||[])values[field.key]=field.type==="secret"?field.isSet===true:field.value;return values}
-    function macSettingVisible(field,values){const rule=field.visibleWhen;return !rule||!Array.isArray(rule.values)||rule.values.some(value=>value===values[rule.key])}
-    function macSettingID(...parts){return "macSetting-"+parts.filter(Boolean).join("-").replace(/[^A-Za-z0-9_-]/g,"_")}
-    function macSettingNumber(text){const trimmed=String(text).trim();return /^-?[0-9]+$/.test(trimmed)?Number(trimmed):trimmed}
-    function macSettingAmount(field,value){return field.format==="percent"?`${Math.round(value*100)}%`:`${Number(value.toFixed(2))}${field.unit?" "+field.unit:""}`}
-    function renderMacSettings(){const state=macSettingsState;if(!state)return;$("macSettingsError").textContent=state.error||"";renderMacSettingsPending(state);const data=state.data;if(!data)return;
-      $("macSettingsTitle").textContent=data.mac?`Mac Settings · ${data.mac}`:"Mac Settings";
-      // A redraw keeps focus, what's being typed and the scroll position.
-      const active=document.activeElement,activeID=Object.keys(state.nodes).find(id=>state.nodes[id]===active),
-        draft=activeID&&active._saved!==undefined&&active.value!==active._saved?{value:active.value,start:active.selectionStart,end:active.selectionEnd}:null;
-      const sheet=$("macSettingsEditor"),scroll=sheet.scrollTop,values=macSettingsValues(data),pages=[];state.nodes={};
-      for(const page of data.pages){const sections=[];
-        for(const section of page.sections||[]){const fields=(section.fields||[]).filter(field=>macSettingVisible(field,values));if(!fields.length)continue;
-          const id=`${page.id}/${section.id}`,title=el(section.link?"strong":"h4","",section.title||"");title.id=macSettingID("section",id);let box;
-          if(section.link){box=el("details","settings-section");box.open=state.open.has(id);box.ontoggle=()=>{if(box.open)state.open.add(id);else state.open.delete(id)};
-            const summary=el("summary");summary.id=macSettingID("summary",id);state.nodes[summary.id]=summary;summary.append(title);if(section.summary)summary.append(el("span","muted",section.summary));box.append(summary)}
-          else{box=el("div","settings-section");box.setAttribute("role","group");box.append(title)}
-          box.setAttribute("aria-labelledby",title.id);for(const field of fields)box.append(macSettingField(state,field));
-          if(section.footer)box.append(el("p","settings-footer",section.footer));sections.push(box)}
-        if(!sections.length)continue;const node=el("section","settings-page"),heading=el("h3","",page.title||"");heading.id=macSettingID("page",page.id);node.setAttribute("aria-labelledby",heading.id);node.append(heading,...sections);pages.push(node)}
-      $("macSettingsBody").replaceChildren(...pages);sheet.scrollTop=scroll;
-      const again=activeID&&state.nodes[activeID];if(again){if(draft){again.value=draft.value;try{again.setSelectionRange(draft.start,draft.end)}catch{}}again.focus()}}
-    function macSettingField(state,field){const id=macSettingID(field.key),readOnly=field.readOnly===true,problem=state.errors[field.key],row=el("div",`settings-field ${field.type}`),line=el("div","settings-row"),notes=[];
-      const note=(className,text,part)=>{if(!text)return;const node=el("p",className,String(text));node.id=macSettingID(field.key,part);notes.push(node)};
-      note("settings-help",field.help,"help");if(readOnly)note("settings-note",field.readOnlyReason||"Read-only here.","reason");note("settings-problem",problem,"problem");
-      const label=()=>{const node=el("label","",field.label);node.htmlFor=id;return node};
-      const own=(node,part)=>{node.id=part?macSettingID(field.key,part):id;state.nodes[node.id]=node;if(readOnly)node.disabled=true;
-        if(!part){if(notes.length)node.setAttribute("aria-describedby",notes.map(item=>item.id).join(" "));if(problem)node.setAttribute("aria-invalid","true")}return node};
-      const input=type=>{const node=document.createElement("input");node.type=type;return node};
-      const button=(text,className,aria)=>{const node=el("button",className,text);node.type="button";if(aria)node.setAttribute("aria-label",aria);return node};
-      switch(field.type){
-        case "toggle":{const box=own(input("checkbox"));box.checked=field.value===true;box.onchange=()=>saveMacSetting(field.key,box.checked);line.append(box,label());break}
-        case "choice":{const select=own(document.createElement("select")),choices=Array.isArray(field.choices)?field.choices:[],index=choices.findIndex(choice=>choice.value===field.value);
-          if(index<0){const option=document.createElement("option");option.value="";option.disabled=true;option.textContent=field.value===undefined||field.value===null||field.value===""?"Not set":String(field.value);select.append(option)}
-          choices.forEach((choice,position)=>{const option=document.createElement("option");option.value=String(position);option.textContent=choice.label??String(choice.value);option.disabled=choice.disabled===true;select.append(option)});
-          select.value=index<0?"":String(index);
-          // Options carry their position: the saved value keeps its JSON type (a number stays a number).
-          select.onchange=()=>{const choice=choices[Number(select.value)];if(select.value!==""&&choice&&!choice.disabled)saveMacSetting(field.key,choice.value)};line.append(label(),select);break}
-        case "integer":{const box=own(input("number"));if(field.min!=null)box.min=String(field.min);if(field.max!=null)box.max=String(field.max);box.step=String(field.step??1);box.inputMode="numeric";
-          box.value=field.value==null?"":String(field.value);macSettingCommit(box,field.key,()=>macSettingNumber(box.value));line.append(label(),box);if(field.unit)line.append(el("span","muted",field.unit));break}
-        case "port":{const box=own(input("text")),zero=field.zeroLabel;box.className="port";box.inputMode="numeric";box.autocomplete="off";box.maxLength=5;box.placeholder=zero||field.placeholder||"";
-          box.value=field.value===0&&zero?"":field.value==null?"":String(field.value);macSettingCommit(box,field.key,()=>box.value.trim()===""&&zero?0:macSettingNumber(box.value));line.append(label(),box);break}
-        case "number":{const box=own(input("range")),min=Number(field.min??0),max=Number(field.max??1),shown=el("output","settings-value");box.min=String(min);box.max=String(max);box.step=String(field.step??(max-min)/100);box.value=String(field.value??min);
-          const show=()=>{shown.textContent=macSettingAmount(field,Number(box.value));box.setAttribute("aria-valuetext",shown.textContent)};show();shown.setAttribute("for",box.id);
-          box.oninput=show;box.onchange=()=>saveMacSetting(field.key,Number(box.value));line.append(label(),box,shown);break}
-        case "text":case "path":{const box=own(field.multiline?document.createElement("textarea"):input("text"));box.className="wide";box.autocomplete="off";if(field.type==="path")box.spellcheck=false;
-          if(field.maxLength)box.maxLength=field.maxLength;if(field.placeholder)box.placeholder=field.placeholder;box.value=field.value==null?"":String(field.value);macSettingCommit(box,field.key,()=>box.value);line.append(label(),box);break}
-        case "secret":{const set=el("span","muted",field.isSet?"Set":"Not set"),box=own(input("password")),save=own(button("Save","control",`Save ${field.label}`),"save"),clear=own(button("Clear","control",`Clear ${field.label}`),"clear");
-          set.id=macSettingID(field.key,"state");box.setAttribute("aria-describedby",[set.id,...notes.map(item=>item.id)].join(" "));box.className="wide";box.autocomplete="new-password";box._saved="";
-          if(field.maxLength)box.maxLength=field.maxLength;box.placeholder=field.isSet?"Type a new value to replace it":field.placeholder||"";clear.disabled=readOnly||field.isSet!==true;
-          save.onclick=()=>{if(!box.value)return;const value=box.value;box.value="";saveMacSetting(field.key,value)};box.onkeydown=event=>{if(event.key==="Enter"){event.preventDefault();save.onclick()}};
-          clear.onclick=()=>saveMacSetting(field.key,"");line.append(label(),set,box,save,clear);break}
-        case "action":{const busy=state.running===field.key,run=own(button(busy?`${field.label}…`:field.label,field.destructive?"control destructive":"control"));if(busy)run.setAttribute("aria-busy","true");
-          run.onclick=()=>runMacSettingAction(field);line.append(run);break}
-        default:{const text=el("p",`settings-info${field.tone==="warning"||field.tone==="error"?" "+field.tone:""}`);text.id=id;text.append(el("span","settings-label",`${field.label}: `),field.value==null?"":String(field.value));line.append(text)}}
-      row.append(line,...notes);if(state.result?.key===field.key)row.append(macSettingResult(state));return row}
-    // Typed values save on Enter or when the field loses focus, not on every keystroke.
-    function macSettingCommit(box,key,read){box._saved=box.value;const commit=()=>{if(box.value===box._saved)return;box._saved=box.value;saveMacSetting(key,read())};
-      box.onchange=commit;box.onkeydown=event=>{if(event.key==="Enter"&&(box.tagName!=="TEXTAREA"||event.metaKey||event.ctrlKey)){event.preventDefault();commit()}}}
-    function macSettingResult(state){const result=state.result,box=el("div","settings-result");if(result.title)box.append(el("strong","",result.title));if(result.message)box.append(el("p","settings-note",result.message));
-      const copyable=(text,name,part)=>{const area=document.createElement("textarea");area.readOnly=true;area.value=text;area.rows=1;area.spellcheck=false;area.id=macSettingID(result.key,part);area.setAttribute("aria-label",name);area.onfocus=()=>area.select();state.nodes[area.id]=area;
-        const copy=el("button","control","Copy");copy.type="button";copy.id=macSettingID(result.key,part,"copy");copy.setAttribute("aria-label",`Copy the ${name.toLowerCase()}`);copy.onclick=()=>macSettingCopy(area);state.nodes[copy.id]=copy;box.append(area,copy)};
-      if(typeof result.copy==="string")copyable(result.copy,result.title||"Text","copy");
-      if(typeof result.link==="string"){copyable(result.link,"Link","link");const open=el("a","control backend-link","Open Link");open.href=result.link;open.target="_blank";open.rel="noopener";box.append(open)}
-      if(typeof result.copy==="string"||typeof result.link==="string"){const hide=el("button","control","Hide");hide.type="button";hide.onclick=()=>{state.result=null;renderMacSettings();state.nodes[macSettingID(result.key)]?.focus()};box.append(hide)}
-      return box}
-    async function macSettingCopy(area){area.focus();area.select();try{await navigator.clipboard.writeText(area.value);$("macSettingsStatus").textContent="Copied."}catch{$("macSettingsStatus").textContent="Selected. Copy it with ⌘C or Ctrl+C."}}
-    function saveMacSetting(key,value){const state=macSettingsState;if(!state?.data)return;state.queue[key]=value;delete state.errors[key];flushMacSettings(state)}
-    // One save at a time: changes made meanwhile go out next, with the revision the last save returned.
-    async function flushMacSettings(state){if(state.saving||macSettingsState!==state||!Object.keys(state.queue).length)return;const changes=state.queue;state.queue={};state.saving=true;$("macSettingsStatus").textContent="Saving…";
-      try{const data=await api("/api/v1/settings",{method:"POST",body:JSON.stringify({revision:state.data.revision,changes})});if(macSettingsState!==state)return;
-        state.errors={};state.error="";$("macSettingsStatus").textContent="Saved.";showMacSettings(state,data)}
-      catch(error){if(macSettingsState===state)macSettingsFailure(state,error)}
-      finally{state.saving=false;flushMacSettings(state)}}
-    function macSettingsFailure(state,error){const body=error.data||{};$("macSettingsStatus").textContent="";state.error=body.error||error.message||"That didn't save.";
-      if(error.status===409&&body.settings){state.errors={};showMacSettings(state,body.settings);return}
-      if(error.status===422&&body.fields&&typeof body.fields==="object")state.errors={...state.errors,...body.fields};
-      renderMacSettings()}
-    async function runMacSettingAction(field){const state=macSettingsState;if(!state?.data||state.running)return;if(field.confirmation&&!confirm(field.confirmation))return;
-      state.running=field.key;state.result=null;state.error="";$("macSettingsStatus").textContent=`${field.label}…`;renderMacSettings();
-      try{const data=await api("/api/v1/settings",{method:"POST",body:JSON.stringify({action:field.key})}),result=data?.result&&typeof data.result==="object"?data.result:{};
-        // Replace Pairing Token from here: this browser moves to the new token, then keeps the change over it.
-        if(typeof result.pairingToken==="string"&&result.pairingToken)startTokenHandoff(result.pairingToken,data.pending);
-        if(macSettingsState!==state)return;state.running=null;$("macSettingsStatus").textContent=result.message||`${field.label}: done.`;
-        state.result=result.message||typeof result.copy==="string"||typeof result.link==="string"?{key:field.key,title:result.title,message:result.message,copy:result.copy,link:result.link}:null;showMacSettings(state,data)}
-      catch(error){if(macSettingsState===state){state.running=null;macSettingsFailure(state,error)}}
-      finally{if(macSettingsState===state&&state.running===field.key){state.running=null;renderMacSettings()}}}
-    function renderMacSettingsPending(state){const pending=state.data?.pending;clearTimeout(state.tick);$("macSettingsPending").classList.toggle("hidden",!pending);if(!pending)return;
-      const left=Math.max(0,Math.ceil((state.deadline-Date.now())/1000));$("macSettingsPendingText").textContent=left?`Keep ${pending.summary}? Undoes in ${left} s.`:`Undoing ${pending.summary}…`;
-      $("macSettingsKeep").disabled=!left;$("macSettingsUndo").disabled=!left;state.tick=setTimeout(()=>{if(macSettingsState!==state)return;if(left)renderMacSettingsPending(state);else loadMacSettings()},1000)}
-    async function answerMacSettingsPending(answer){const state=macSettingsState,pending=state?.data?.pending;if(!pending||state.answering)return;state.answering=true;const handoff=tokenHandoff?.id===pending.id?tokenHandoff:null;
-      try{const data=await api("/api/v1/settings",{method:"POST",body:JSON.stringify({[answer]:pending.id})});if(handoff)endTokenHandoff(handoff,answer==="keep","",data);
-        if(macSettingsState!==state)return;state.error="";$("macSettingsStatus").textContent=answer==="keep"?`Kept ${pending.summary}.`:`Undid ${pending.summary}.`;showMacSettings(state,data)}
-      catch(error){if(handoff&&error.status===409)endTokenHandoff(handoff,true,"");if(macSettingsState===state)macSettingsFailure(state,error)}
-      finally{if(macSettingsState===state)state.answering=false}}
-    // The Mac switches tokens a moment after replying and undoes it unless kept, so keep it over the
-    // new token until the Mac takes it; if it never does, go back to the old one when the Mac would.
-    function startTokenHandoff(newToken,pending){const handoff={previous:token,token:newToken,id:pending?.id||null,until:Date.now()+Math.max(5,Number(pending?.secondsLeft)||60)*1000};
-      tokenHandoff=handoff;token=newToken;try{localStorage.cantripToken=newToken}catch{}keepNewToken(handoff)}
-    async function keepNewToken(handoff){for(let attempt=0;tokenHandoff===handoff;attempt++){await new Promise(resolve=>setTimeout(resolve,attempt===0?600:attempt<10?1000:3000));
-        if(tokenHandoff!==handoff)return;if(Date.now()>handoff.until){endTokenHandoff(handoff,false,"The Mac went back to the old pairing token, so this device uses it again.");return}
-        try{const data=await api("/api/v1/settings",handoff.id?{method:"POST",body:JSON.stringify({keep:handoff.id})}:{});endTokenHandoff(handoff,true,"",data);return}
-        catch(error){if(error.status===409){endTokenHandoff(handoff,true,"",error.data?.settings);return}}}}
-    function endTokenHandoff(handoff,kept,message,data){if(tokenHandoff!==handoff)return;tokenHandoff=null;
-      if(!kept&&token===handoff.token){token=handoff.previous;try{localStorage.cantripToken=handoff.previous}catch{}}
-      const state=macSettingsState;if(state){state.error=message;$("macSettingsStatus").textContent=kept?"This device stays paired with the new token.":message;if(data?.pages)showMacSettings(state,data);else loadMacSettings()}
-      if(token)refresh()}
+    \(RemoteControlServer.webAppSettingsScript)
     function openDesktop(){desktopState={token,lease:null,frame:null,sequence:0,timer:null,saving:false,starting:false,generation:0};$("desktopError").textContent="";$("desktopEditor").showModal();loadDesktopStatus()}
     async function loadDesktopStatus(){const state=desktopState;if(!state)return;
       try{const data=await api("/api/v1/mac-access");if(desktopState!==state||token!==state.token)return;

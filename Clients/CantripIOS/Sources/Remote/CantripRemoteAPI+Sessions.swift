@@ -423,6 +423,10 @@ extension CantripRemoteAPI {
         return try await request(path: "/api/v1/sessions/\(try Self.pathComponent(id))/sandbox", method: "POST", body: data)
     }
 
+    func sandboxHostStatus() async throws -> CantripHostSandboxStatus {
+        try await request(path: "/api/v1/sandbox/status")
+    }
+
     func runSandboxSelfTest(mode: String = "workspace-write-offline") async throws -> CantripSandboxSelfTestReport {
         let data = try JSONSerialization.data(withJSONObject: ["mode": mode])
         return try await request(path: "/api/v1/sandbox/test", method: "POST", body: data)

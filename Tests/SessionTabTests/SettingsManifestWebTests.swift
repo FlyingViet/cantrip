@@ -2,19 +2,15 @@ import Foundation
 import JavaScriptCore
 
 extension SessionTabTests {
-    /// The browser Remote's Mac Settings sheet draws `/api/v1/settings`: hidden and read-only fields,
-    /// changes posted with the loaded revision in their JSON types, 422 and 409 answers, a typed draft
-    /// surviving a refresh, a change waiting to be kept, and Replace Pairing Token moving this browser
-    /// to the new token without ever showing it.
+    /// The browser Remote's 7-page Mac Settings sheet draws `/api/v1/settings`: 8-to-7 projection,
+    /// nested Advanced disclosures, 10-to-7 migration, prerequisite-aware unified Search, read-only &
+    /// hidden fields, typed revision saves, 422/409 recovery, live draft retention, Keep/Undo, and
+    /// Replace Pairing Token handoff without ever displaying the token.
     @MainActor
     static func testSettingsManifestWeb() throws {
-        // The sheet's script has no Swift escapes, so the source reads as the browser gets it.
-        let page = try String(contentsOfFile: "Sources/Cantrip/RemoteControl/RemoteWebApp.swift", encoding: .utf8)
-        guard let start = page.range(of: "    let macSettingsState="),
-              let end = page.range(of: "    function openDesktop(", range: start.upperBound..<page.endIndex) else {
-            preconditionFailure("The web app has no Mac Settings script")
-        }
-        precondition(!page[start.lowerBound..<end.lowerBound].contains("\\"), "Keep the Mac Settings script free of Swift escapes")
+        let script = RemoteControlServer.webAppSettingsScript
+        precondition(script.contains("SETTINGS_7_DESTINATIONS") && script.contains("searchMacSettings"),
+                     "The web app has the 7-page Mac Settings script")
         let context = JSContext()!
         context.exceptionHandler = { _, error in fatalError("Mac Settings JavaScript: \(error?.toString() ?? "")") }
         context.evaluateScript(#"""
@@ -25,7 +21,8 @@ extension SessionTabTests {
         function setTimeout(callback,ms){timers.push({callback,ms});return timers.length}
         function clearTimeout(){}
         function runTimers(ms){const due=timers.filter(timer=>timer.ms===ms);timers=timers.filter(timer=>timer.ms!==ms);for(const timer of due)timer.callback()}
-        function api(path,options={}){calls.push({path,method:options.method||"GET",body:options.body?JSON.parse(options.body):null,token});
+        function api(path,options={}){if(path==="/api/v1/sandbox/status")return Promise.resolve({available:true,tabs:[{id:"t1",effectiveMode:"workspace-write",verified:true}]});
+          calls.push({path,method:options.method||"GET",body:options.body?JSON.parse(options.body):null,token});
           const reply=replies.shift();if(!reply)return Promise.reject(new Error("No reply"));
           if(reply.status){const error=new Error(reply.error||`HTTP ${reply.status}`);error.status=reply.status;error.data=reply.data||{error:reply.error};return Promise.reject(error)}
           return Promise.resolve(JSON.parse(JSON.stringify(reply)))}
@@ -44,11 +41,18 @@ extension SessionTabTests {
         function row(key){return all().find(item=>String(item.className||"").startsWith("settings-field")&&all(item).some(child=>child.id==="macSetting-"+key))}
         function text(root){return all(root).map(item=>item.text??item.textContent??"").join(" ")}
         function sent(index){return JSON.stringify(calls[index].body)}
+        function goDest(id){byID("macSetting-dest-"+id).onclick()}
         function manifest(revision,values={},pending=null){const data={version:1,revision,mac:"Fixture Mac",local:false,pages:[
           {id:"macs",title:"Macs",sections:[{id:"remote",title:"Remote control",footer:"Paired devices connect here.",fields:[
             {key:"remoteControlEnabled",type:"toggle",label:"Remote control",value:true,readOnly:true,readOnlyReason:"Change this in Cantrip's Settings on the Mac."},
             {key:"remoteLANPort",type:"port",label:"Direct port",value:0,min:0,max:65535,zeroLabel:"Automatic",placeholder:"Automatic",guarded:true,visibleWhen:{key:"remoteControlEnabled",values:[true]}},
             {key:"rotatePairingToken",type:"action",label:"Replace Pairing Token",destructive:true,guarded:true,confirmation:"Every other device has to pair again."}]}]},
+          {id:"models",title:"Models",sections:[
+            {id:"defaults",title:"New tabs",fields:[
+              {key:"backend",type:"choice",label:"Backend",value:"Copilot",choices:[{value:"Copilot",label:"Copilot"}]},
+              {key:"allowActions",type:"toggle",label:"Act on my behalf",value:false}]},
+            {id:"duplexVoice",title:"Full-Duplex Voice brain",fields:[
+              {key:"duplexVoiceEnabled",type:"toggle",label:"Full-Duplex Voice",value:false}]}]},
           {id:"home",title:"Home & tabs",sections:[
             {id:"home",title:"Cantrip Home",fields:[
               {key:"cantripHomeEnabled",type:"toggle",label:"Cantrip Home",value:false},
@@ -67,34 +71,60 @@ extension SessionTabTests {
             if(field.key in values){if(field.type==="secret")field.isSet=values[field.key];else field.value=values[field.key]}
           if(pending)data.pending=pending;return data}
         """#)
-        context.evaluateScript(String(page[start.lowerBound..<end.lowerBound]))
+        context.evaluateScript(script)
         func check(_ script: String, _ message: String) {
             precondition(context.evaluateScript(script)?.toBool() == true, message)
         }
 
-        // Opening loads the manifest and draws it: read-only, hidden, collapsed and formatted fields.
-        context.evaluateScript(#"replies.push(manifest("r1"));$("tabMacSettings").onclick();"#)
+        // Legacy 10-to-7 migration on open: legacy "macs" opens Devices and dual-writes v2 + legacy.
+        context.evaluateScript(#"localStorage["cantrip.settings.lastPage"]="macs";replies.push(manifest("r1"));$("tabMacSettings").onclick();"#)
         check(#"calls.length===1&&calls[0].path==="/api/v1/settings"&&calls[0].method==="GET"&&$("macSettingsEditor").open"#,
               "Mac Settings loads the manifest when it opens")
-        check(#"$("macSettingsTitle").textContent==="Mac Settings · Fixture Mac"&&text().includes("Home & tabs")&&text().includes("Paired devices connect here.")"#,
-              "Pages, sections and footers are drawn")
+        check(#"macSettingsState.activeDest==="devices"&&SETTINGS_7_DESTINATIONS.length===7&&$("macSettingsTitle").textContent==="Mac Settings · Fixture Mac""#,
+              "Legacy macs migrates to Devices and exposes all 7 destinations")
         check(#"""
         control("remoteControlEnabled").disabled&&text(row("remoteControlEnabled")).includes("Change this in Cantrip's Settings on the Mac.")
           &&control("remoteControlEnabled").attributes["aria-describedby"].includes("macSetting-remoteControlEnabled-reason")
-        """#, "Read-only fields are disabled and say why")
-        check(#"control("remoteLANPort").value===""&&control("remoteLANPort").placeholder==="Automatic""#, "Port 0 shows its zero label")
-        check(#"control("cantripHomeParallelRuns")===undefined"#, "visibleWhen hides a field while its condition is false")
+          &&control("rotatePairingToken").className.includes("destructive")
+        """#, "Read-only fields and destructive actions render on Devices")
+        check(#"byID("macSetting-advanced-devices")&&control("remoteLANPort").value===""&&control("remoteLANPort").placeholder==="Automatic""#,
+              "Network ports nest under Devices › Advanced and Port 0 shows zero label")
+
+        // Single canonical occurrence: duplexVoice on Voice & Alerts, allowActions on Privacy & Safety.
+        context.evaluateScript(#"goDest("voice");"#)
+        check(#"control("duplexVoiceEnabled")!==undefined&&localStorage["cantrip.settings.lastPage.v2"]==="voice"&&localStorage["cantrip.settings.lastPage"]==="voice""#,
+              "duplexVoice projects to Voice & Alerts and dual-writes v2 + legacy keys")
+        context.evaluateScript(#"goDest("privacy");"#)
+        check(#"control("allowActions")!==undefined&&localStorage["cantrip.settings.lastPage.v2"]==="privacy"&&localStorage["cantrip.settings.lastPage"]==="location"&&text().includes("Verified Seatbelt Sandbox")"#,
+              "allowActions and Verified Seatbelt Sandbox render on Privacy & Safety and dual-write legacy location key")
+
+        // Prerequisite-aware unified Search: finds hidden Parallel runs + native Seatbelt; never leaks private paths.
+        context.evaluateScript(#"""
+        const searchBox=byID("macSettingsSearch");searchBox.value="Parallel runs";searchBox.oninput();
+        """#)
+        check(#"byID("macSetting-hit-field_cantripHomeParallelRuns")!==undefined&&text().includes("Requires Cantrip Home to be turned on")"#,
+              "Search reports prerequisite hint for hidden visibleWhen fields")
+        context.evaluateScript(#"byID("macSetting-hit-field_cantripHomeParallelRuns").onclick();"#)
+        check(#"macSettingsState.activeDest==="workspace"&&control("cantripHomeEnabled")!==undefined&&control("cantripHomeParallelRuns")===undefined"#,
+              "Selecting a hidden prerequisite hit navigates to Workspace & Memory without silently toggling it")
+        context.evaluateScript(#"""
+        const sb2=byID("macSettingsSearch");sb2.value="/usr/local/bin/claude";sb2.oninput();
+        """#)
+        check(#"text().includes("No settings match")"#, "Search never indexes field values or paths")
+        context.evaluateScript(#"const sb3=byID("macSettingsSearch");sb3.value="";sb3.oninput();"#)
+
+        // Narrow push back button switches to list view.
+        context.evaluateScript(#"byID("macSettingsBack").onclick();"#)
+        check(#"macSettingsState.mobileView==="list""#, "Top-left Back button returns narrow Web view to category list")
+        context.evaluateScript(#"goDest("workspace");"#)
+
+        // Workspace & Memory: linked CLI section, numeric choices, toggles, 422, 409.
         check(#"""
         all().some(item=>item.tagName==="DETAILS"&&!item.open&&text(item).includes("4 paths")&&text(item).includes("Command-line tools"))
           &&all().some(item=>item.tagName==="LABEL"&&item.htmlFor==="macSetting-copilotIdleReleaseMinutes")
-        """#, "Linked sections start collapsed with their summary; controls have labels")
-        check(#"""
-        control("panelOpacity").attributes["aria-valuetext"]==="70%"&&control("openAIEndpointStatus").className.includes("error")
-          &&control("rotatePairingToken").className.includes("destructive")&&text(row("localAPIKey")).includes("Not set")
-          &&byID("macSetting-localAPIKey-clear").disabled&&control("copilotIdleReleaseMinutes").children[3].disabled
-        """#, "Percent sliders, info tones, destructive actions, secrets and disabled choices")
+          &&control("copilotIdleReleaseMinutes").children[3].disabled
+        """#, "Linked sections start collapsed with summary; choices & disabled items render")
 
-        // A choice posts its value with its JSON type and the loaded revision; the reply is drawn.
         context.evaluateScript(#"""
         replies.push(manifest("r2",{copilotIdleReleaseMinutes:60}));const pick=control("copilotIdleReleaseMinutes");pick.value="2";pick.onchange();
         """#)
@@ -127,7 +157,13 @@ extension SessionTabTests {
           &&$("macSettingsError").textContent.includes("another device")&&!byID("macSetting-cantripHomeParallelRuns-problem")
         """#, "A stale save redraws from the current settings and says why")
 
-        // A refresh from the tab list's revision keeps what's being typed; it saves on blur.
+        // Tools & Integrations: percent sliders, info tones, secrets, draft retention across refresh, copyable action.
+        context.evaluateScript(#"goDest("tools");"#)
+        check(#"""
+        control("panelOpacity").attributes["aria-valuetext"]==="70%"&&control("openAIEndpointStatus").className.includes("error")
+          &&text(row("localAPIKey")).includes("Not set")&&byID("macSetting-localAPIKey-clear").disabled
+        """#, "Percent sliders, info tones, and secrets render on Tools & Integrations")
+
         context.evaluateScript(#"""
         const promptBox=control("localSystemPrompt");promptBox.focus();promptBox.value="Be brief and kind";
         replies.push(manifest("r5",{cantripHomeEnabled:true,copilotIdleReleaseMinutes:0,localSystemPrompt:"From another device"}));
@@ -144,8 +180,9 @@ extension SessionTabTests {
         check(#"calls.length===7&&sent(6)==='{"revision":"r5","changes":{"localSystemPrompt":"Be brief and kind"}}'"#,
               "Text saves when committed, and an unchanged revision doesn't reload")
 
-        // A guarded port change waits to be kept; an empty port with a zero label sends 0.
+        // Devices › Advanced: guarded port change waits to be kept; empty port sends 0.
         context.evaluateScript(#"""
+        goDest("devices");
         const now={cantripHomeEnabled:true,copilotIdleReleaseMinutes:0,localSystemPrompt:"Be brief and kind"};
         replies.push(manifest("r7",{...now,remoteLANPort:8766},{id:"p1",keys:["remoteLANPort"],summary:"Direct port 8766",secondsLeft:60,revertsAt:"2026-11-02T12:00:00Z"}));
         const port=control("remoteLANPort");port.value="8766";port.onchange();
@@ -159,8 +196,9 @@ extension SessionTabTests {
         context.evaluateScript(#"replies.push(manifest("r9",now));const automatic=control("remoteLANPort");automatic.value=" ";automatic.onchange();"#)
         check(#"sent(9)==='{"revision":"r8","changes":{"remoteLANPort":0}}'"#, "An empty port is its zero label, 0")
 
-        // Secrets: saved and cleared, never shown.
+        // Secrets & copyable action result on Tools & Integrations.
         context.evaluateScript(#"""
+        goDest("tools");
         replies.push(manifest("r10",{...now,localAPIKey:true}));control("localAPIKey").value="sk-fixture";byID("macSetting-localAPIKey-save").onclick();
         """#)
         check(#"""
@@ -169,8 +207,6 @@ extension SessionTabTests {
         """#, "A secret saves, clears its field and shows that it's set")
         context.evaluateScript(#"replies.push(manifest("r11",now));byID("macSetting-localAPIKey-clear").onclick();"#)
         check(#"sent(11)==='{"revision":"r10","changes":{"localAPIKey":""}}'"#, "Clear sends an empty secret")
-
-        // An action's text to copy shows once, beside it, and survives a refresh until hidden.
         context.evaluateScript(#"""
         replies.push({...manifest("r12",now),result:{message:"Copy the new key now: Cantrip won't show it again.",copy:"proxy-key-fixture"}});control("makeOpenAIEndpointKey").onclick();
         """#)
@@ -181,8 +217,9 @@ extension SessionTabTests {
         context.evaluateScript(#"replies.push(manifest("r13",now));noteMacSettings({supportsSettings:true,settingsRevision:"r13"});"#)
         check(#"byID("macSetting-makeOpenAIEndpointKey-copy")?.value==="proxy-key-fixture""#, "The copy text stays until hidden")
 
-        // Replace Pairing Token: this browser switches to the new token and keeps the change over it.
+        // Devices: Replace Pairing Token handoff & undo.
         context.evaluateScript(#"""
+        goDest("devices");
         replies.push({...manifest("r14",now,{id:"p2",keys:["pairingToken"],summary:"the new pairing token",secondsLeft:60}),
           result:{message:"Replaced. Other devices have to pair again.",pairingToken:"NEWTOKEN-fixture"}});control("rotatePairingToken").onclick();
         """#)
@@ -202,7 +239,6 @@ extension SessionTabTests {
           &&$("macSettingsStatus").textContent==="This device stays paired with the new token."
         """#, "Once kept, the new token stays")
 
-        // Undo while switching goes back to the previous token.
         context.evaluateScript(#"""
         replies.push({...manifest("r16",now,{id:"p3",keys:["pairingToken"],summary:"the new pairing token",secondsLeft:60}),result:{pairingToken:"SECOND-fixture"}});
         control("rotatePairingToken").onclick();
@@ -215,7 +251,6 @@ extension SessionTabTests {
         context.evaluateScript("const before=calls.length;runTimers(600);")
         check("calls.length===before", "An undone switch stops trying to keep it")
 
-        // Older Macs don't offer it; closing ends the sheet.
         context.evaluateScript("noteMacSettings({sessions:[]});")
         check(#"$("tabMacSettings").classList.contains("hidden")"#, "Macs without supportsSettings hide the entry")
         context.evaluateScript(#"noteMacSettings({supportsSettings:true,settingsRevision:"r17"});$("macSettingsDone").onclick();"#)

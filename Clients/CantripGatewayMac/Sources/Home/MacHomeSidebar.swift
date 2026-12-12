@@ -513,7 +513,7 @@ struct MacHomeSidebar: View {
                 }
             },
             onManageHosts: {
-                UserDefaults.standard.set(SettingsPage.macs.rawValue, forKey: SettingsPage.lastPageKey)
+                SettingsDestinationStore.save(.devices)
                 if let open = macOpenSettings {
                     open()
                 } else {

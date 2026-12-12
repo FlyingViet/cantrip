@@ -133,7 +133,8 @@ final class CantripLocationSharingTests: XCTestCase {
 
     func testSettingsPageListsLocationAndDescribesEachState() {
         XCTAssertTrue(SettingsPage.available.contains(.location))
-        XCTAssertEqual(SettingsPage.location.title, "Location")
+        XCTAssertEqual(SettingsPage.location, .privacy)
+        XCTAssertEqual(SettingsPage.location.title, "Privacy & Safety")
         XCTAssertEqual(SettingsLocationPage.status(.found("Mountain View, CA")), "Mountain View, CA")
         XCTAssertEqual(SettingsLocationPage.status(.denied), "Location access is off for this app")
         XCTAssertEqual(SettingsLocationPage.status(.off), "Off")

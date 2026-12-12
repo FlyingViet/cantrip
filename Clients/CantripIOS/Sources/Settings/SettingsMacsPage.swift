@@ -8,19 +8,28 @@ struct SettingsMacsPage: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     var canChangeGateway = true
+    var navigationTitleText = "Macs"
+    var manifestContent: AnyView? = nil
     @ObservedObject private var servers: ServerProfiles
     @State private var pairing = false
 
-    init(env: HermesEnv, remote: CantripRemoteModel, canChangeGateway: Bool = true) {
+    init(
+        env: HermesEnv,
+        remote: CantripRemoteModel,
+        canChangeGateway: Bool = true,
+        navigationTitleText: String = "Macs",
+        manifestContent: AnyView? = nil
+    ) {
         self.env = env
         self.remote = remote
         self.canChangeGateway = canChangeGateway
+        self.navigationTitleText = navigationTitleText
+        self.manifestContent = manifestContent
         _servers = ObservedObject(wrappedValue: remote.servers)
     }
 
     var body: some View {
         Form {
-            Section { SettingsScopeLabel.thisDevice() }
             Section {
                 if servers.servers.isEmpty {
                     Text("No Mac paired yet.").foregroundStyle(.secondary)
@@ -28,7 +37,7 @@ struct SettingsMacsPage: View {
                 ForEach(servers.servers) { mac in
                     NavigationLink {
                         SettingsMacDetail(remote: remote, macID: mac.id, canChange: canChangeGateway)
-                            .settingsBack(to: SettingsPage.macs.title)
+                            .settingsBack(to: navigationTitleText)
                     } label: {
                         SettingsMacRow(
                             mac: mac,
@@ -47,7 +56,7 @@ struct SettingsMacsPage: View {
                 .disabled(!canChangeGateway || servers.loadIssue != nil)
                 .accessibilityIdentifier("settings.pairMac")
             } header: {
-                Text("Macs")
+                SettingsScopedSectionHeader(title: "Paired Macs", scope: .thisDevice, macName: remote.macName)
             } footer: {
                 Text("This device works with one Mac at a time. Tap a Mac to switch to it, re-enter its pairing token, or remove it. Pairing tokens stay in this device's Keychain.")
             }
@@ -59,7 +68,11 @@ struct SettingsMacsPage: View {
                         .textSelection(.enabled)
                 }
             }
-            SettingsManifestSections(page: "macs")
+            if let manifestContent {
+                manifestContent
+            } else {
+                SettingsManifestSections(page: "macs")
+            }
             if env.hermesLanesShown {
                 ServerSettingsSections(
                     servers: env.servers,
@@ -78,7 +91,7 @@ struct SettingsMacsPage: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("Macs")
+        .navigationTitle(navigationTitleText)
         .navigationBarTitleDisplayMode(.inline)
         .task {
             servers.refreshCredentialStatus()

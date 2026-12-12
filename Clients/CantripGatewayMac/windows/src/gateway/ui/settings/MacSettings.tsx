@@ -377,6 +377,47 @@ export function MacSettingsBanner(props: { model: MacSettingsModel; showLoadErro
 
 // MARK: A page's sections
 
+/** Renders pre-projected manifest sections (`ProjectedSection[]`) with optional scope badges and field highlight. */
+export function MacSettingsProjectedList(props: {
+  model: MacSettingsModel;
+  sections: readonly { id: string; section: SettingsSection; scopeLabel?: string; warningScope?: boolean }[];
+  onOpen(section: SettingsSection): void;
+  highlightedFieldKey?: string | null;
+}): JSX.Element | null {
+  const { model, sections, onOpen, highlightedFieldKey } = props;
+  if (!model.manifest || !sections.length) return null;
+  const groups: Array<{ kind: "inline"; item: (typeof sections)[number] } | { kind: "links"; items: Array<(typeof sections)[number]> }> = [];
+  for (const item of sections) {
+    if (!visibleFields(item.section, model.values).length) continue;
+    const last = groups[groups.length - 1];
+    if (item.section.link && last?.kind === "links") last.items.push(item);
+    else if (item.section.link) groups.push({ kind: "links", items: [item] });
+    else groups.push({ kind: "inline", item });
+  }
+  if (!groups.length) return null;
+  return (
+    <div class="mac-settings">
+      {groups.map((group) => group.kind === "links" ? (
+        <FormSection key={group.items.map((i) => i.id).join()} header={group.items[0].scopeLabel} class="mac-links">
+          {group.items.map((item) => <LinkRow key={item.id} section={item.section} onOpen={onOpen} />)}
+        </FormSection>
+      ) : (
+        <FormSection
+          key={group.item.id}
+          header={group.item.scopeLabel ? `${group.item.section.title} · ${group.item.scopeLabel}` : (group.item.section.title || undefined)}
+          footer={group.item.section.footer}
+        >
+          {visibleFields(group.item.section, model.values).map((field) => (
+            <div key={field.key} class={highlightedFieldKey === field.key ? "settings-field-highlight" : undefined}>
+              <FieldRow field={field} model={model} />
+            </div>
+          ))}
+        </FormSection>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The Mac's sections for one page; consecutive `link` sections share one group of rows, each opening
  * that section as its own page (`onOpen`, like the Mac and iPhone).
