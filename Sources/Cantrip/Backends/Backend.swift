@@ -77,6 +77,9 @@ struct ToolActivity: Identifiable, Equatable {
     var transfer: TransferProgress?
     /// The end of `output` when it was too long to keep whole: where exit codes and results are.
     var outputTail: String?
+    /// Wall-clock start and completion times of this tool activity.
+    var startedAt: Date? = Date()
+    var finishedAt: Date? = nil
 
     /// Every subagent in this activity tree, parents before their nested agents.
     var subagentActivities: [ToolActivity] {
@@ -86,7 +89,10 @@ struct ToolActivity: Identifiable, Equatable {
     /// Ends this activity tree: unfinished steps and active subagents end as `state`.
     func finishing(as state: ToolActivityState, at date: Date = Date()) -> ToolActivity {
         var activity = self
-        if activity.state == .running { activity.state = state }
+        if activity.state == .running {
+            activity.state = state
+            activity.finishedAt = activity.finishedAt ?? date
+        }
         if let info = activity.subagent, info.isActive {
             activity.subagent?.status = SubagentInfo.Status(state)
             activity.subagent?.finishedAt = date
@@ -374,9 +380,17 @@ struct ReasoningStep: Equatable {
     static let titleLimit = 100
 
     /// `number` is the step's 1-based position in the whole reply or subagent run.
-    func snapshot(number: Int) -> [String: Any] { ["title": title, "text": text, "number": number] }
+    func snapshot(number: Int, timestamp: Date? = nil) -> [String: Any] {
+        var obj: [String: Any] = ["title": title, "text": text, "number": number]
+        if let timestamp { obj["timestamp"] = timestamp.timeIntervalSince1970 }
+        return obj
+    }
     /// The title alone; the text loads when the step is opened (`RemoteHistory.reasoning`).
-    func titleSnapshot(number: Int) -> [String: Any] { ["title": title, "text": "", "number": number] }
+    func titleSnapshot(number: Int, timestamp: Date? = nil) -> [String: Any] {
+        var obj: [String: Any] = ["title": title, "text": "", "number": number]
+        if let timestamp { obj["timestamp"] = timestamp.timeIntervalSince1970 }
+        return obj
+    }
 
     /// A line that is only `**Title**` starts a step (GPT reasoning summaries);
     /// otherwise each block is one step titled by its first sentence.

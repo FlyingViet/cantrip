@@ -37,6 +37,9 @@ enum RemoteHistory {
             },
         ]
         if let author = message.author { result["author"] = author }
+        if let createdAt = message.createdAt { result["createdAt"] = createdAt.timeIntervalSince1970 }
+        if let completedAt = message.completedAt { result["completedAt"] = completedAt.timeIntervalSince1970 }
+        if let ownerID = message.activityOwnerMessageID { result["activityOwnerMessageID"] = ownerID.uuidString }
         if let thread = message.threadID { result["threadID"] = thread.uuidString }
         if let replyTo = message.replyTo { result["replyTo"] = replyTo.snapshot }
         if message.role == .user, let usage = message.promptUsage, !usage.isEmpty {
@@ -63,11 +66,23 @@ enum RemoteHistory {
         if let card = message.museRequest { result["museRequest"] = card.snapshot }
         if let actionCard = message.actionCard { result["actionCard"] = actionCard.snapshot(includeApprovalNonce: false) }
         if !reasoning.isEmpty {
-            result["reasoning"] = reasoning.enumerated().map {
-                summarizesReasoning ? $1.titleSnapshot(number: $0 + 1) : $1.snapshot(number: $0 + 1)
+            result["reasoning"] = reasoning.enumerated().map { idx, step in
+                let ts = idx < message.reasoningTimes.count ? message.reasoningTimes[idx] : nil
+                return summarizesReasoning ? step.titleSnapshot(number: idx + 1, timestamp: ts)
+                    : step.snapshot(number: idx + 1, timestamp: ts)
             }
         }
         if summarizesReasoning { result["reasoningBytes"] = message.thinking.utf8.count }
+        if !message.builds.isEmpty {
+            result["builds"] = message.builds.map { run in
+                let log = message.activities.first(where: { $0.id == run.id }).flatMap { $0.outputTail ?? $0.output }
+                return run.activitySnapshot(logText: log)
+            }
+        }
+        let timeline = message.orderedActivityTimeline
+        if !timeline.isEmpty {
+            result["activityTimeline"] = timeline.map(\.snapshot)
+        }
         var subagents = message.activities.flatMap(\.subagentActivities)
         if subagents.isEmpty, message.role == .assistant {
             subagents = AntigravitySubagentTranscript.reconstructedActivities(fromText: message.text)
@@ -142,7 +157,10 @@ enum RemoteHistory {
     /// A reply's reasoning steps in full (`GET …/messages/<id>/reasoning`), for clients that got titles only.
     static func reasoning(_ message: ChatMessage) -> [String: Any] {
         let steps = ReasoningStep.steps(from: message.reasoningBlocks)
-        return ["reasoning": steps.enumerated().map { $1.snapshot(number: $0 + 1) },
+        return ["reasoning": steps.enumerated().map { idx, step in
+                    let ts = idx < message.reasoningTimes.count ? message.reasoningTimes[idx] : nil
+                    return step.snapshot(number: idx + 1, timestamp: ts)
+                },
                 "reasoningBytes": message.thinking.utf8.count]
     }
 
@@ -156,6 +174,8 @@ enum RemoteHistory {
         ]
         item["input"] = activity.input
         item["output"] = activity.output
+        if let startedAt = activity.startedAt { item["startedAt"] = startedAt.timeIntervalSince1970 }
+        if let finishedAt = activity.finishedAt { item["finishedAt"] = finishedAt.timeIntervalSince1970 }
         if BrowserPreview.isBrowserTool(activity.toolName) { item["browser"] = true }
         return item
     }

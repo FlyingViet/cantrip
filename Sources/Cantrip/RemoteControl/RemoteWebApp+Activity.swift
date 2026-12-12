@@ -1,0 +1,202 @@
+import Foundation
+
+extension RemoteControlServer {
+    static let webAppActivityStyles = """
+    .msg-head{display:flex;align-items:center;gap:7px;margin-bottom:2px;font-size:12px}
+    .msg-who{font-weight:600;color:var(--secondary)}
+    .msg-clock{font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .message.user .msg-clock{display:block;text-align:right;margin-top:3px}
+    .activity-strip{position:relative;display:flex;align-items:center;gap:8px;width:100%;min-height:42px;margin:6px 0 2px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;overflow:hidden;transition:border-color .14s,background .14s}
+    .activity-strip:hover{background:var(--surface-2)}
+    .activity-strip.selected{border-color:color-mix(in srgb,var(--accent) 55%,transparent);background:var(--surface-2)}
+    .activity-strip-glyph{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;font-size:13px;font-weight:700}
+    .activity-strip-glyph.done{color:var(--green)}.activity-strip-glyph.failed{color:var(--red)}.activity-strip-glyph.input{color:var(--orange)}.activity-strip-glyph.running{color:var(--accent)}
+    .activity-strip-label{flex:none;font-size:13px;font-weight:600}
+    .activity-strip-sep{flex:none;color:var(--tertiary)}
+    .activity-strip-summary{flex:1;min-width:0;display:flex;align-items:center;gap:5px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:12.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .activity-strip-summary .tone-active{color:var(--accent);font-weight:500}
+    .activity-strip-summary .tone-warning{color:var(--orange);font-weight:500}
+    .activity-strip-summary .tone-danger{color:var(--red);font-weight:500}
+    .activity-strip-right{flex:none;display:inline-flex;align-items:center;gap:5px;font-size:12px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .activity-progress-track{position:absolute;left:0;right:0;bottom:0;height:2px;background:color-mix(in srgb,var(--text) 7%,transparent)}
+    .activity-progress-bar{height:100%;background:linear-gradient(90deg,var(--accent),var(--green));transition:width .3s ease}
+    @media (pointer:coarse){.activity-strip{min-height:48px}.insp-filter,.insp-link,.insp-head button,.insp-turn-bar button{min-height:44px;min-width:44px;display:inline-flex;align-items:center;justify-content:center}}
+    .activity-inspector{position:fixed;top:0;right:0;bottom:0;z-index:20;width:min(380px,92vw);display:flex;flex-direction:column;background:var(--chrome,Canvas);border-left:1px solid var(--line);box-shadow:-6px 0 24px rgba(0,0,0,.18)}
+    .activity-inspector.hidden{display:none}
+    @media (min-width:960px){body.inspector-open #app{padding-right:380px}}
+    @media (max-width:959px){.activity-inspector{top:auto;left:0;right:0;bottom:0;width:100%;height:min(76vh,620px);border-left:0;border-top:1px solid var(--line);border-radius:16px 16px 0 0;box-shadow:0 -8px 28px rgba(0,0,0,.28)}}
+    .insp-head{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--line)}
+    .insp-tab-pill{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:8px;background:var(--surface-2);font-size:12.5px;font-weight:600}
+    .insp-live-dot{width:7px;height:7px;border-radius:999px;background:var(--orange)}
+    .insp-head-spacer{flex:1}
+    .insp-turn-bar{display:flex;align-items:center;gap:6px;padding:10px 14px 6px;font-size:12px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .insp-turn-bar strong{color:var(--text)}
+    .insp-filters{display:flex;gap:6px;padding:4px 14px 10px;overflow-x:auto;border-bottom:1px solid var(--line)}
+    .insp-filter{flex:none;padding:5px 10px;border:1px solid var(--line);border-radius:8px;background:var(--surface);color:var(--secondary);font:inherit;font-size:12px;font-weight:500;cursor:pointer;font-variant-numeric:tabular-nums}
+    .insp-filter.active{border-color:color-mix(in srgb,var(--accent) 50%,transparent);background:var(--surface-2);color:var(--text);font-weight:600}
+    .insp-body{flex:1;min-height:0;overflow:auto;padding:12px 14px;display:grid;gap:9px;align-content:start}
+    .insp-card{padding:10px 11px;border:1px solid var(--line);border-radius:10px;background:var(--surface);display:grid;gap:5px;font-size:12.5px}
+    .insp-card-head{display:flex;align-items:flex-start;gap:7px;min-width:0}
+    .insp-card-title{flex:1;min-width:0;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+    .insp-card-meta{display:flex;flex-wrap:wrap;gap:5px;font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    .insp-card-detail{font-size:12px;color:var(--secondary);white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+    .insp-pill{flex:none;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;border:1px solid var(--line);color:var(--secondary)}
+    .insp-pill.passed,.insp-pill.complete{color:var(--green);border-color:color-mix(in srgb,var(--green) 38%,transparent)}
+    .insp-pill.working{color:var(--orange);border-color:color-mix(in srgb,var(--orange) 38%,transparent)}
+    .insp-pill.failed{color:var(--red);border-color:color-mix(in srgb,var(--red) 38%,transparent)}
+    .insp-card-actions{display:flex;justify-content:flex-end;gap:8px}
+    .insp-link{border:0;background:transparent;color:var(--accent);font:inherit;font-size:12px;font-weight:600;cursor:pointer;padding:2px 4px}
+    .insp-log{margin:4px 0 0;padding:8px;border-radius:7px;background:color-mix(in srgb,var(--text) 6%,transparent);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;line-height:1.4;max-height:190px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+    .insp-resolved{padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:12px;color:var(--secondary)}
+    .insp-resolved summary{cursor:pointer;font-weight:500}
+    .insp-resolved-list{margin-top:8px;display:grid;gap:7px}
+    .insp-agent-run{display:flex;align-items:center;gap:6px;padding-top:6px;border-top:1px solid var(--line);font-size:11.5px;color:var(--secondary);font-variant-numeric:tabular-nums}
+    """
+
+    static let webAppActivityScript = """
+    let activityInspectorOpen=false,activityInspectorMessageID=null,activityInspectorFilter="timeline";
+    const activityExpanded=new Set(),activityReasoningCache=new Map(),activityStepCache=new Map();
+    function activityClock(sec){if(!sec||!Number.isFinite(sec))return "";return new Date(sec*1000).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})}
+    function activityDuration(sec){if(sec==null||!Number.isFinite(sec)||sec<0)return "";const total=Math.floor(sec);if(total<60)return `0:${String(total).padStart(2,"0")}`;const m=Math.floor(total/60),s=total%60;if(m<60)return `${m}m ${String(s).padStart(2,"0")}s`;return `${Math.floor(m/60)}h ${m%60}m`}
+    function activityLiveDur(start,end){if(!start||!Number.isFinite(start))return "";const stop=(end&&Number.isFinite(end))?end:Date.now()/1000;return activityDuration(Math.max(0,stop-start))}
+    function foldWebConsultations(messages){const byOwner=new Map(),foldedIDs=new Set(),assistantIDs=new Set(messages.filter(isAssistantReply).map(m=>m.id));
+      for(let i=0;i<messages.length;i++){const msg=messages[i];if(!(msg.role==="handoff"&&msg.handoffResult&&msg.handoffResult.kind==="ask"))continue;
+        let owner=null;if(msg.activityOwnerMessageID&&assistantIDs.has(msg.activityOwnerMessageID))owner=msg.activityOwnerMessageID;
+        else if(msg.threadID){const match=[...messages].reverse().find(m=>isAssistantReply(m)&&m.threadID===msg.threadID);if(match)owner=match.id}
+        if(!owner){const prev=messages.slice(0,i).reverse().find(isAssistantReply),next=messages.slice(i+1).find(isAssistantReply);owner=prev?.id||next?.id||null}
+        if(owner){if(!byOwner.has(owner))byOwner.set(owner,[]);byOwner.get(owner).push(msg.handoffResult);foldedIDs.add(msg.id)}}
+      return {byOwner,foldedIDs}}
+    function isEventActive(ev){return ["running","working","needsInput","queued","idle"].includes(ev.state)}
+    function buildWebTurnActivityModel(message,foldedConsults,session,isLive){
+      const events=Array.isArray(message.activityTimeline)?message.activityTimeline.map(e=>({...e})):[];
+      const seen=new Set(events.map(e=>e.id));let seq=events.reduce((m,e)=>Math.max(m,e.sequence||0),0)+1;
+      const builds=Array.isArray(message.builds)?message.builds:[];
+      for(const b of builds){const id=`build:${b.id}`;if(seen.has(id))continue;seen.add(id);
+        events.push({id,kind:"build",title:b.title||"Build",detail:b.project||"",state:b.state||"succeeded",startedAt:b.startedAt,finishedAt:b.finishedAt,timelineAt:b.finishedAt||b.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:b.duration,exitCode:b.exitCode,project:b.project,isTransfer:b.isTransfer,logText:b.logText,activityID:b.id})}
+      if(!builds.length&&Array.isArray(message.cards)){
+        for(const c of message.cards){if(c.type!=="build"&&c.type!=="transfer")continue;const id=`build:${c.id}`;if(seen.has(id))continue;seen.add(id);
+          const hdr=(c.blocks||[]).find(b=>b.type==="header"),prog=(c.blocks||[]).find(b=>b.type==="progress");
+          const sSec=prog?.startedAt?Date.parse(prog.startedAt)/1000:null,eSec=prog?.finishedAt?Date.parse(prog.finishedAt)/1000:null;
+          const st=prog?.tone==="negative"?"failed":prog?.tone==="warning"?"stopped":eSec?"succeeded":"running";
+          events.push({id,kind:"build",title:hdr?.title||c.source?.name||"Build",detail:prog?.detail||"",state:st,startedAt:sSec,finishedAt:eSec,timelineAt:eSec||sSec||message.createdAt||0,sequence:seq++,durationSeconds:(sSec&&eSec)?Math.max(0,eSec-sSec):null,isTransfer:c.type==="transfer"})}}
+      const rSteps=Array.isArray(message.reasoning)&&message.reasoning.length?message.reasoning:(message.thinking?[{title:"Reasoning",text:message.thinking,number:1}]:[]);
+      rSteps.forEach((st,idx)=>{const num=st.number||idx+1,id=`reasoning:${num}`;const existing=events.find(e=>e.id===id);
+        if(existing){if(!existing.detail&&st.text)existing.detail=st.text;return}
+        seen.add(id);events.push({id,kind:"reasoning",title:st.title||`Reasoning ${num}`,detail:st.text||"",state:(isLive&&idx===rSteps.length-1)?"running":"completed",startedAt:st.timestamp,finishedAt:st.timestamp,timelineAt:st.timestamp||message.createdAt||0,sequence:seq++,stepNumber:num})});
+      const buildActIDs=new Set(builds.map(b=>b.id));
+      for(const act of message.activities||[]){if(buildActIDs.has(act.id))continue;const id=`step:${act.id}`;if(seen.has(id))continue;seen.add(id);
+        events.push({id,kind:"step",title:act.title||act.toolName||"Step",detail:act.input||"",state:act.state||"succeeded",startedAt:act.startedAt,finishedAt:act.finishedAt,timelineAt:act.finishedAt||act.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(act.startedAt&&act.finishedAt)?Math.max(0,act.finishedAt-act.startedAt):null,toolName:act.toolName,logText:act.output||"",activityID:act.id,detailBytes:act.detailBytes})}
+      for(const sub of message.subagents||[]){const id=`subagent:${sub.id}`;if(seen.has(id))continue;seen.add(id);
+        events.push({id,kind:"subagent",title:sub.name||sub.agentType||"Subagent",detail:sub.summary||sub.latestMessage||"",state:subagentActive(sub)?"running":(sub.status==="failed"?"failed":"completed"),startedAt:sub.startedAt,finishedAt:sub.finishedAt,timelineAt:sub.finishedAt||sub.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(sub.startedAt&&sub.finishedAt)?Math.max(0,sub.finishedAt-sub.startedAt):null,activityID:sub.id})}
+      for(const card of foldedConsults||[]){const id=`consult:${card.delegationID}`;const name=card.tabTitle||"Specialist Agent",done=!["working","needsInput"].includes(card.state),end=done?(card.finishedAt||card.updatedAt):null,out=(card.fullOutput||card.detail||"").trim();
+        const existing=events.find(e=>e.id===id);if(existing){if(!existing.fullOutput&&out)existing.fullOutput=out;continue}
+        seen.add(id);events.push({id,kind:"consultation",title:card.kind==="ask"?`Consulted @${name}`:name,detail:(card.summary||"").trim(),state:card.state||"completed",startedAt:card.startedAt,finishedAt:end,timelineAt:end||card.startedAt||message.createdAt||0,sequence:seq++,durationSeconds:(card.startedAt&&end)?Math.max(0,end-card.startedAt):null,agentName:name,delegationID:card.delegationID,tabID:card.tabID,isAsk:card.kind==="ask",fullOutput:out,rawCard:card})}
+      events.sort((a,b)=>((a.timelineAt||0)-(b.timelineAt||0))||((a.sequence||0)-(b.sequence||0)));
+      const text=(message.images?.length&&message.displayText)||message.text||"";let notesText="",noteCount=0;
+      if(message.work&&message.work.noteBlocks>0&&!session.isLocalPrivate&&(isLive||message.work.hasAnswer)){const starts=replyBlockStarts(text),cut=message.work.noteBlocks<starts.length?starts[message.work.noteBlocks]:text.length;notesText=text.slice(0,cut).replace(/\\s+$/,"");noteCount=Math.max(1,message.work.notes||0)}
+      const buildEvs=events.filter(e=>e.kind==="build"),consultEvs=events.filter(e=>e.kind==="consultation"),stepEvs=events.filter(e=>["step","subagent","reasoning","note"].includes(e.kind));
+      const latestBuild=buildEvs.findLast?.(isEventActive)??buildEvs.at(-1)??null;
+      const resolvedFailed=(latestBuild&&latestBuild.state==="succeeded")?buildEvs.filter(e=>e.id!==latestBuild.id&&e.state==="failed"):[];
+      const running=Boolean(isLive)||events.some(isEventActive),needsInput=consultEvs.some(e=>e.state==="needsInput"),failed=(latestBuild?.state==="failed")||consultEvs.some(e=>e.state==="failed");
+      return {messageID:message.id,sessionID:session.id,title:message.author||(session.isCantripHome?"Cantrip Home":"Cantrip"),createdAt:message.createdAt,completedAt:message.completedAt,isLive:Boolean(isLive),isRunning:running,needsInput,hasUnresolvedFailure:failed,timeline:events,builds:buildEvs,consultations:consultEvs,steps:stepEvs,latestBuild,resolvedFailed,notesText,noteCount,reasoningBytes:message.reasoningBytes||0,hasActivity:events.length>0||Boolean(notesText.trim()),totalItems:Math.max(events.length-resolvedFailed.length,noteCount)}}
+    function standaloneConsultActivityModel(message,session){const card=message.handoffResult,name=card.tabTitle||"Specialist Agent",done=!["working","needsInput"].includes(card.state),end=done?(card.finishedAt||card.updatedAt):null,out=(card.fullOutput||card.detail||"").trim();
+      const ev={id:`consult:${card.delegationID}`,kind:"consultation",title:card.kind==="ask"?`Consulted @${name}`:name,detail:(card.summary||"").trim(),state:card.state||"completed",startedAt:card.startedAt,finishedAt:end,timelineAt:end||card.startedAt||0,sequence:1,durationSeconds:(card.startedAt&&end)?Math.max(0,end-card.startedAt):null,agentName:name,delegationID:card.delegationID,tabID:card.tabID,isAsk:card.kind==="ask",fullOutput:out,rawCard:card};
+      return {messageID:message.id,sessionID:session.id,title:`@${name}`,createdAt:card.startedAt,completedAt:end,isLive:card.state==="working",isRunning:card.state==="working",needsInput:card.state==="needsInput",hasUnresolvedFailure:card.state==="failed",timeline:[ev],builds:[],consultations:[ev],steps:[],latestBuild:null,resolvedFailed:[],notesText:"",noteCount:0,reasoningBytes:0,hasActivity:true,totalItems:1}}
+    function activitySummaryParts(model){const parts=[];
+      if(model.latestBuild){const dur=activityLiveDur(model.latestBuild.startedAt,model.latestBuild.finishedAt);parts.push({text:[model.latestBuild.title,dur].filter(Boolean).join(" "),tone:model.latestBuild.state==="failed"?"danger":isEventActive(model.latestBuild)?"active":"muted"})}
+      if(model.consultations.length){const done=model.consultations.filter(e=>!isEventActive(e)).length,act=model.consultations.filter(isEventActive).length;
+        if(done&&act){parts.push({text:`${done} ${done===1?"consult":"consults"} done`,tone:"muted"});parts.push({text:`${act} working`,tone:"warning"})}
+        else if(act)parts.push({text:`${act} ${act===1?"consult":"consults"} working`,tone:"warning"});
+        else parts.push({text:`${done} ${done===1?"consult":"consults"}`,tone:"muted"})}
+      const toolSteps=model.timeline.filter(e=>e.kind==="step"||e.kind==="subagent").length,rSteps=model.timeline.filter(e=>e.kind==="reasoning").length;
+      if(toolSteps)parts.push({text:`${toolSteps} ${toolSteps===1?"step":"steps"}`,tone:"muted"});
+      else if(rSteps&&!parts.length){const lastR=model.timeline.findLast?.(e=>e.kind==="reasoning");parts.push({text:(model.isRunning&&lastR?.title)?lastR.title:`${rSteps} ${rSteps===1?"step":"steps"}`,tone:"muted"})}
+      if(!parts.length&&model.noteCount)parts.push({text:`${model.noteCount} ${model.noteCount===1?"note":"notes"}`,tone:"muted"});
+      if(!model.isRunning){const end=model.completedAt||Math.max(0,...model.timeline.map(e=>e.finishedAt||e.timelineAt||0));if(model.createdAt&&end-model.createdAt>=1)parts.push({text:activityDuration(end-model.createdAt),tone:"muted"});const clk=activityClock(end||model.createdAt);if(clk)parts.push({text:clk,tone:"muted"})}
+      return parts}
+    function renderWebActivityStrip(model){const btn=document.createElement("button");btn.type="button";btn.className=`activity-strip${activityInspectorOpen&&activityInspectorMessageID===model.messageID?" selected":""}`;
+      const glyph=document.createElement("span");glyph.className=`activity-strip-glyph ${model.isRunning?"running":model.needsInput?"input":model.hasUnresolvedFailure?"failed":"done"}`;
+      if(model.isRunning){const sp=document.createElement("span");sp.className="spinner";glyph.append(sp)}else glyph.textContent=model.needsInput?"?":model.hasUnresolvedFailure?"×":"✓";
+      const lbl=document.createElement("span");lbl.className="activity-strip-label";lbl.textContent="Activity";
+      const parts=activitySummaryParts(model);btn.append(glyph,lbl);
+      if(parts.length){const sep=document.createElement("span");sep.className="activity-strip-sep";sep.textContent="·";const sum=document.createElement("span");sum.className="activity-strip-summary";
+        parts.forEach((p,idx)=>{if(idx>0){const dot=document.createElement("span");dot.textContent="·";dot.className="activity-strip-sep";sum.append(dot)}const t=document.createElement("span");t.className=`tone-${p.tone}`;t.textContent=p.text;sum.append(t)});
+        btn.append(sep,sum)}
+      const right=document.createElement("span");right.className="activity-strip-right";
+      if(model.totalItems>0){const cnt=document.createElement("span");cnt.textContent=`${model.totalItems} ${model.totalItems===1?"item":"items"}`;right.append(cnt)}
+      const chev=document.createElement("span");chev.textContent="›";right.append(chev);btn.append(right);
+      if(model.isRunning){const track=document.createElement("div");track.className="activity-progress-track";const bar=document.createElement("div");bar.className="activity-progress-bar";bar.style.width="58%";track.append(bar);btn.append(track)}
+      btn.setAttribute("aria-label",`Activity: ${parts.map(p=>p.text).join(", ")}`);
+      btn.onclick=()=>openActivityInspector(model.messageID);return btn}
+    let lastRenderedSession=null;
+    function openActivityInspector(messageID){activityInspectorOpen=true;if(messageID)activityInspectorMessageID=messageID;document.body.classList.add("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","true");renderActivityInspector(lastRenderedSession);document.querySelectorAll(".activity-strip").forEach(el=>el.classList.toggle("selected",el.dataset.messageId===activityInspectorMessageID))}
+    function closeActivityInspector(){activityInspectorOpen=false;document.body.classList.remove("inspector-open");const btn=$("toggleInspector");if(btn)btn.setAttribute("aria-expanded","false");$("activityInspector")?.classList.add("hidden")}
+    function openActivityEventModal(ev){if(ev.rawCard){openAgentOutputModal(ev.rawCard);return}
+      openAgentOutputModal({delegationID:ev.delegationID||ev.id,tabID:ev.tabID||"",tabTitle:ev.agentName||ev.title,summary:ev.detail||"",state:ev.state||"completed",detail:ev.fullOutput||ev.detail||"",fullOutput:ev.fullOutput||ev.detail||"",startedAt:ev.startedAt,finishedAt:ev.finishedAt,updatedAt:ev.finishedAt||ev.startedAt,kind:ev.isAsk?"ask":undefined})}
+    function renderInspectorEventCard(ev,model){const card=document.createElement("div");card.className="insp-card";
+      const head=document.createElement("div");head.className="insp-card-head";
+      const g=document.createElement("span");g.className=`activity-strip-glyph ${isEventActive(ev)?"running":ev.state==="failed"?"failed":ev.state==="needsInput"?"input":"done"}`;
+      if(isEventActive(ev)){const sp=document.createElement("span");sp.className="spinner";g.append(sp)}else g.textContent=ev.state==="failed"?"×":ev.state==="needsInput"?"?":ev.kind==="reasoning"?"◈":"✓";
+      const title=document.createElement("span");title.className="insp-card-title";title.textContent=ev.title;head.append(g,title);
+      if(ev.kind==="build"||ev.kind==="consultation"||isEventActive(ev)){const pill=document.createElement("span");const dur=activityLiveDur(ev.startedAt,ev.finishedAt);const cls=isEventActive(ev)?"working":ev.state==="failed"?"failed":ev.kind==="build"?"passed":"complete";
+        pill.className=`insp-pill ${cls}`;pill.textContent=isEventActive(ev)?(dur||"Working"):ev.state==="failed"?(["Failed",dur].filter(Boolean).join(" · ")):([ev.kind==="build"?"Passed":"Complete",dur].filter(Boolean).join(" · "));head.append(pill)}
+      card.append(head);
+      const meta=document.createElement("div");meta.className="insp-card-meta";
+      const kLabel={reasoning:"Reasoning",step:"Step",build:"Build",consultation:"Consult",subagent:"Subagent",note:"Note"}[ev.kind]||"Activity";
+      const clk=activityClock(ev.finishedAt||ev.startedAt||ev.timelineAt),dur=(isEventActive(ev)||((ev.finishedAt||0)-(ev.startedAt||0)>=1))?activityLiveDur(ev.startedAt,ev.finishedAt):"";
+      meta.textContent=[kLabel,clk,dur,ev.state==="failed"&&ev.exitCode!=null?`exit ${ev.exitCode}`:""].filter(Boolean).join(" · ");card.append(meta);
+      const open=activityExpanded.has(ev.id),rLoaded=activityReasoningCache.get(model.messageID),sLoaded=ev.activityID?activityStepCache.get(`${model.messageID}:${ev.activityID}`):null;
+      const detail=(ev.kind==="reasoning"&&rLoaded)?(rLoaded.find(s=>s.number===ev.stepNumber)?.text||ev.detail||""):(sLoaded?.input||ev.detail||"");
+      const log=sLoaded?.output||ev.logText||"";
+      if(!open&&ev.kind==="consultation"&&detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
+      const actions=document.createElement("div");actions.className="insp-card-actions";
+      if(ev.kind==="consultation"&&(ev.fullOutput||ev.detail)&&!isEventActive(ev)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(ev);actions.append(b)}
+      else if(detail||log||(ev.kind==="reasoning"&&model.reasoningBytes)||(ev.kind==="step"&&ev.detailBytes)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent=ev.kind==="build"?(open?"Hide logs":"Logs ›"):(open?"Hide":"Details ›");
+        b.onclick=async()=>{if(activityExpanded.has(ev.id))activityExpanded.delete(ev.id);else{activityExpanded.add(ev.id);
+          if(ev.kind==="reasoning"&&model.reasoningBytes&&!activityReasoningCache.has(model.messageID)){try{const d=await api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/reasoning`);activityReasoningCache.set(model.messageID,d.reasoning||[])}catch{}}
+          if(ev.kind==="step"&&ev.activityID&&ev.detailBytes&&!activityStepCache.has(`${model.messageID}:${ev.activityID}`)){try{const d=await api(`/api/v1/sessions/${encodeURIComponent(model.sessionID)}/messages/${encodeURIComponent(model.messageID)}/steps/${encodeURIComponent(ev.activityID)}`);if(d.step)activityStepCache.set(`${model.messageID}:${ev.activityID}`,d.step)}catch{}}}
+          renderActivityInspector(lastRenderedSession)};actions.append(b)}
+      if(actions.childElementCount)card.append(actions);
+      if(open){if(detail){const p=document.createElement("p");p.className="insp-card-detail";p.textContent=detail;card.append(p)}
+        if(log){const pre=document.createElement("pre");pre.className="insp-log";pre.textContent=log;card.append(pre)}}
+      return card}
+    function renderActivityInspector(session){const panel=$("activityInspector");if(!panel)return;
+      if(!activityInspectorOpen){panel.classList.add("hidden");return}
+      panel.classList.remove("hidden");panel.replaceChildren();
+      const turns=[];if(session&&Array.isArray(session.messages)){const folded=foldWebConsultations(session.messages),liveID=session.isStreaming?(session.messages.findLast?.(isAssistantReply)?.id??null):null;
+        for(const msg of session.messages){if(isAssistantReply(msg)){const m=buildWebTurnActivityModel(msg,folded.byOwner.get(msg.id)||[],session,msg.id===liveID);if(m.hasActivity)turns.push(m)}
+          else if(msg.role==="handoff"&&msg.handoffResult?.kind==="ask"&&!folded.foldedIDs.has(msg.id))turns.push(standaloneConsultActivityModel(msg,session))}}
+      let idx=turns.findIndex(t=>t.messageID===activityInspectorMessageID);if(idx<0)idx=turns.length-1;const model=turns[idx]||null;if(model)activityInspectorMessageID=model.messageID;
+      const head=document.createElement("div");head.className="insp-head";const tabPill=document.createElement("span");tabPill.className="insp-tab-pill";
+      if(session?.isStreaming){const dot=document.createElement("span");dot.className="insp-live-dot";tabPill.append(dot)}tabPill.append("Activity");
+      const spacer=document.createElement("span");spacer.className="insp-head-spacer";const closeBtn=document.createElement("button");closeBtn.type="button";closeBtn.className="control quiet";closeBtn.textContent="×";closeBtn.setAttribute("aria-label","Close Activity Inspector");closeBtn.onclick=closeActivityInspector;
+      head.append(tabPill,spacer,closeBtn);panel.append(head);
+      if(!model){const body=document.createElement("div");body.className="insp-body";const p=document.createElement("p");p.className="muted";p.textContent="Click any turn’s Activity strip to inspect its chronological timeline, build logs, and consultations.";body.append(p);panel.append(body);return}
+      const turnBar=document.createElement("div");turnBar.className="insp-turn-bar";const strong=document.createElement("strong");strong.textContent=model.title;turnBar.append(strong);
+      const tClk=activityClock(model.createdAt);if(tClk)turnBar.append(tClk);if(model.isRunning){const w=document.createElement("span");w.className="insp-pill working";w.textContent="Working";turnBar.append(w)}
+      const tSp=document.createElement("span");tSp.className="insp-head-spacer";turnBar.append(tSp);
+      if(turns.length>1){const prev=document.createElement("button");prev.type="button";prev.className="control quiet";prev.textContent="‹";prev.disabled=idx===0;prev.onclick=()=>{activityInspectorMessageID=turns[idx-1].messageID;renderActivityInspector(session)};
+        const next=document.createElement("button");next.type="button";next.className="control quiet";next.textContent="›";next.disabled=idx>=turns.length-1;next.onclick=()=>{activityInspectorMessageID=turns[idx+1].messageID;renderActivityInspector(session)};
+        turnBar.append(prev,next);if(idx<turns.length-1){const lat=document.createElement("button");lat.type="button";lat.className="insp-link";lat.textContent="Latest";lat.onclick=()=>{activityInspectorMessageID=turns.at(-1).messageID;renderActivityInspector(session)};turnBar.append(lat)}}
+      panel.append(turnBar);
+      const filters=document.createElement("div");filters.className="insp-filters";
+      for(const [id,label,cnt] of [["timeline","All",Math.max(0,model.timeline.length-model.resolvedFailed.length)],["builds","Builds",model.builds.length],["agents","Agents",model.consultations.length],["steps","Steps",model.steps.length]]){
+        const b=document.createElement("button");b.type="button";b.className=`insp-filter${activityInspectorFilter===id?" active":""}`;b.textContent=cnt?`${label} (${cnt})`:label;
+        b.onclick=()=>{activityInspectorFilter=id;renderActivityInspector(session)};filters.append(b)}
+      panel.append(filters);
+      const body=document.createElement("div");body.className="insp-body";const hiddenFailed=new Set(model.resolvedFailed.map(e=>e.id));
+      const appendResolved=()=>{if(!model.resolvedFailed.length)return;const det=document.createElement("details");det.className="insp-resolved";const sum=document.createElement("summary");sum.textContent=`${model.resolvedFailed.length} earlier failed ${model.resolvedFailed.length===1?"attempt":"attempts"} (resolved)`;const list=document.createElement("div");list.className="insp-resolved-list";for(const f of model.resolvedFailed)list.append(renderInspectorEventCard(f,model));det.append(sum,list);body.append(det)};
+      if(activityInspectorFilter==="timeline"){for(const ev of model.timeline){if(hiddenFailed.has(ev.id))continue;body.append(renderInspectorEventCard(ev,model));if(ev.id===model.latestBuild?.id)appendResolved()}
+        if(model.notesText.trim()){const det=document.createElement("details");det.className="insp-resolved";const sum=document.createElement("summary");sum.textContent="Progress notes";const div=document.createElement("div");div.className="insp-resolved-list";appendProse(div,model.notesText);det.append(sum,div);body.append(det)}}
+      else if(activityInspectorFilter==="builds"){if(!model.builds.length){const p=document.createElement("p");p.className="muted";p.textContent="No builds or tests in this turn.";body.append(p)}else{for(const ev of [...model.builds].reverse())if(!hiddenFailed.has(ev.id))body.append(renderInspectorEventCard(ev,model));appendResolved()}}
+      else if(activityInspectorFilter==="agents"){if(!model.consultations.length){const p=document.createElement("p");p.className="muted";p.textContent="No agent consultations in this turn.";body.append(p)}
+        else{const groups=new Map();for(const c of model.consultations){const k=c.agentName||c.title;if(!groups.has(k))groups.set(k,[]);groups.get(k).push(c)}
+          for(const [name,runs] of groups){runs.sort((a,b)=>(b.timelineAt||0)-(a.timelineAt||0));const card=document.createElement("div");card.className="insp-card";const h=document.createElement("div");h.className="insp-card-head";const t=document.createElement("span");t.className="insp-card-title";t.textContent=`@${name}`;h.append(t);card.append(h);
+            runs.forEach((r,i)=>{const row=document.createElement("div");row.className="insp-agent-run";const lbl=document.createElement("span");lbl.textContent=`Run ${runs.length-i} · ${activityClock(r.finishedAt||r.startedAt)} ${activityLiveDur(r.startedAt,r.finishedAt)?`(${activityLiveDur(r.startedAt,r.finishedAt)})`:""}`.trim();row.append(lbl);
+              const sp=document.createElement("span");sp.className="insp-head-spacer";row.append(sp);
+              if((r.fullOutput||r.detail)&&!isEventActive(r)){const b=document.createElement("button");b.type="button";b.className="insp-link";b.textContent="Read ›";b.onclick=()=>openActivityEventModal(r);row.append(b)}card.append(row)});body.append(card)}}}
+      else{if(!model.steps.length){const p=document.createElement("p");p.className="muted";p.textContent="No reasoning or tool steps recorded yet.";body.append(p)}else for(const ev of model.steps)body.append(renderInspectorEventCard(ev,model))}
+      panel.append(body)}
+    const toggleInspBtn=$("toggleInspector");if(toggleInspBtn)toggleInspBtn.onclick=()=>{if(activityInspectorOpen)closeActivityInspector();else openActivityInspector(activityInspectorMessageID)};
+    """
+}

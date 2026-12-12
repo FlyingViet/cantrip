@@ -35,6 +35,7 @@ import { toast } from "../kit";
 import { isSafeSpaceLink, sanitizeAccentHex } from "../spaces/spaceKit";
 import { SpaceFrame } from "../spaces/SpaceView";
 import { TerminalPane } from "../transcript/TerminalPane";
+import { ActivityInspectorSegment } from "../activity/TurnActivity";
 
 export function inspectorAttentionCount(): number {
   const tabInputs = remote.sessions.value.reduce((acc, s) => acc + Math.max(0, s.pendingInputCount ?? 0), 0);
@@ -54,19 +55,20 @@ export function InspectorPane(): JSX.Element {
   return <HomeInspector />;
 }
 
-// MARK: - Home / Tab Live Inspector (Live | Spaces | Terminal)
+// MARK: - Home / Tab Live Inspector (Activity | Live | Spaces | Terminal)
 
 function HomeInspector(): JSX.Element {
   const seg = nav.inspectorSegment.value;
   const terminalBusy = Boolean(remote.selectedSession.value?.terminalBusy);
+  const streaming = Boolean(remote.selectedSession.value?.isStreaming);
 
   return (
     <aside class="inspector" aria-label="Inspector" data-id="home.inspector">
       <div class="inspector-header">
         <div class="inspector-seg" role="tablist" aria-label="Inspector mode">
-          {(["live", "spaces", "terminal"] as const).map((item) => {
+          {(["activity", "live", "spaces", "terminal"] as const).map((item) => {
             const active = seg === item;
-            const label = item === "live" ? "Live" : item === "spaces" ? "Spaces" : "Terminal";
+            const label = item === "activity" ? "Activity" : item === "live" ? "Live" : item === "spaces" ? "Spaces" : "Terminal";
             return (
               <button
                 key={item}
@@ -77,6 +79,7 @@ function HomeInspector(): JSX.Element {
                 data-id={`inspector.segment.${item}`}
                 onClick={() => { nav.inspectorSegment.value = item; }}
               >
+                {item === "activity" && streaming ? <span class="inspector-dot amber" aria-hidden="true" /> : null}
                 <span>{label}</span>
                 {item === "terminal" && terminalBusy ? <span class="inspector-dot amber" aria-hidden="true" /> : null}
                 {item === "spaces" && homeSpaces.value.length > 0 ? <span class="inspector-count">{homeSpaces.value.length}</span> : null}
@@ -91,7 +94,7 @@ function HomeInspector(): JSX.Element {
       </div>
 
       <div class="inspector-body">
-        {seg === "live" ? <LiveSegment /> : seg === "spaces" ? <SpacesSegment /> : <InspectorTerminalSegment />}
+        {seg === "activity" ? <ActivityInspectorSegment /> : seg === "live" ? <LiveSegment /> : seg === "spaces" ? <SpacesSegment /> : <InspectorTerminalSegment />}
       </div>
     </aside>
   );
@@ -425,9 +428,9 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
     <aside class="inspector" aria-label={`${agent.name} Inspector`} data-id="agent.inspector.root">
       <div class="inspector-header">
         <div class="inspector-seg" role="tablist" aria-label="Agent inspector">
-          {(["profile", "spaces", "comms"] as const).map((item) => {
+          {(["activity", "profile", "spaces", "comms"] as const).map((item) => {
             const active = seg === item;
-            const label = item === "profile" ? "Profile" : item === "spaces" ? "Spaces" : "Comms";
+            const label = item === "activity" ? "Activity" : item === "profile" ? "Profile" : item === "spaces" ? "Spaces" : "Comms";
             return (
               <button
                 key={item}
@@ -448,6 +451,9 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
         </button>
       </div>
 
+      {seg === "activity" ? (
+        <div class="inspector-body"><ActivityInspectorSegment /></div>
+      ) : (
       <div class="inspector-scroll">
         {seg === "profile" ? (
           <>
@@ -563,6 +569,7 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
           </section>
         )}
       </div>
+      )}
     </aside>
   );
 }

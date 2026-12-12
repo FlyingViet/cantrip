@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// The three segments of the collapsible right Inspector pane (Concept 2).
+/// Segments of the collapsible right Inspector pane (`Activity` | `Live` | `Spaces` | `Terminal`).
 enum CantripInspectorSegment: String, CaseIterable, Identifiable {
+    case activity
     case live
     case spaces
     case terminal
@@ -9,6 +10,7 @@ enum CantripInspectorSegment: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .activity: "Activity"
         case .live: "Live"
         case .spaces: "Spaces"
         case .terminal: "Terminal"
@@ -238,6 +240,7 @@ struct CantripHomeInspectorView: View {
     @ObservedObject var remote: CantripRemoteModel
     @Binding var segment: CantripInspectorSegment
     @Binding var selectedSpaceID: String?
+    var inspectedActivityMessageID: Binding<String?> = .constant(nil)
     let onOpenTab: (String) -> Void
     let onOpenHomeChat: (String?) -> Void
     let onSendToHomeChat: (String) -> Void
@@ -248,6 +251,7 @@ struct CantripHomeInspectorView: View {
     /// True when presented in a sheet on compact iPhone (adds a Done button in the header).
     var showsCloseButton: Bool = false
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var showingNewSpaceSheet = false
     @State private var spaceSearch = ""
 
@@ -278,6 +282,12 @@ struct CantripHomeInspectorView: View {
             Divider().overlay(CantripHomeTheme.hairline)
             Group {
                 switch segment {
+                case .activity:
+                    CantripActivityInspectorSegmentView(
+                        remote: remote,
+                        selectedMessageID: inspectedActivityMessageID,
+                        onOpenTab: onOpenTab
+                    )
                 case .live:
                     liveBody
                 case .spaces:
@@ -288,7 +298,7 @@ struct CantripHomeInspectorView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background(CantripHomeTheme.inspectorBackground)
+        .background(CantripHomeTheme.inspectorBackground(for: colorScheme))
         .onAppear {
             remote.setHomeInspectorShown(true)
         }
@@ -321,22 +331,28 @@ struct CantripHomeInspectorView: View {
                         }
                     } label: {
                         HStack(spacing: 4) {
+                            if item == .activity, remote.selectedSession?.isStreaming == true {
+                                Circle()
+                                    .fill(CantripHomeTheme.workingAmber)
+                                    .frame(width: 6, height: 6)
+                            }
                             Text(item.title)
-                                .font(.system(size: 12, weight: active ? .semibold : .medium))
+                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                                .lineLimit(1)
                             if item == .terminal, remote.selectedSession?.terminalBusy == true {
                                 Circle()
                                     .fill(CantripHomeTheme.workingAmber)
                                     .frame(width: 6, height: 6)
                             }
                         }
-                        .foregroundStyle(active ? Color.white : Color.primary.opacity(0.6))
+                        .foregroundStyle(active ? (colorScheme == .dark ? Color.white : Color.primary) : Color.primary.opacity(0.6))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
                         .background(
-                            active ? CantripHomeTheme.elevatedSurface : Color.clear,
+                            active ? CantripHomeTheme.elevatedSurface(for: colorScheme) : Color.clear,
                             in: RoundedRectangle(cornerRadius: 7, style: .continuous)
                         )
-                        .shadow(color: active ? .black.opacity(0.28) : .clear, radius: 2, y: 1)
+                        .shadow(color: active ? .black.opacity(colorScheme == .dark ? 0.28 : 0.10) : .clear, radius: 2, y: 1)
                         .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
                     }
                     .buttonStyle(.plain)
@@ -345,15 +361,17 @@ struct CantripHomeInspectorView: View {
                 }
             }
             .padding(3)
-            .background(Color.white.opacity(0.045), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .background(colorScheme == .dark ? Color.white.opacity(0.045) : Color.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
 
             if showsCloseButton {
                 Button(action: onClose) {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 28, height: 28)
-                        .background(Color.white.opacity(0.06), in: Circle())
+                        .frame(width: 30, height: 30)
+                        .background(colorScheme == .dark ? Color.white.opacity(0.08) : Color.black.opacity(0.07), in: Circle())
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close Inspector")

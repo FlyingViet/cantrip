@@ -36,6 +36,8 @@ struct CantripRemoteActivity: Decodable, Equatable, Identifiable {
     var detailBytes: Int? = nil
     /// From the Mac's `browser` MCP server (agent-only Chrome): the reply shows a live preview card.
     var browser: Bool? = nil
+    var startedAt: TimeInterval? = nil
+    var finishedAt: TimeInterval? = nil
 }
 
 enum CantripRemoteSubagentStatus: Equatable {
@@ -128,15 +130,17 @@ struct CantripRemoteReasoningStep: Decodable, Equatable {
     let text: String
     /// 1-based position in the whole reply or subagent run; subagents send only their latest steps.
     let number: Int?
+    let timestamp: TimeInterval?
 
     enum CodingKeys: String, CodingKey {
-        case title, text, number
+        case title, text, number, timestamp
     }
 
-    init(title: String, text: String = "", number: Int? = nil) {
+    init(title: String, text: String = "", number: Int? = nil, timestamp: TimeInterval? = nil) {
         self.title = title
         self.text = text
         self.number = number
+        self.timestamp = timestamp
     }
 
     init(from decoder: Decoder) throws {
@@ -144,8 +148,62 @@ struct CantripRemoteReasoningStep: Decodable, Equatable {
         self.init(
             title: container.decodeLenient(String.self, forKey: .title, default: ""),
             text: container.decodeLenient(String.self, forKey: .text, default: ""),
-            number: container.decodeLenient(Int.self, forKey: .number)
+            number: container.decodeLenient(Int.self, forKey: .number),
+            timestamp: container.decodeLenient(TimeInterval.self, forKey: .timestamp)
         )
+    }
+}
+
+struct CantripRemoteBuildStep: Decodable, Equatable {
+    let current: Int
+    let total: Int
+}
+
+struct CantripRemoteBuildRun: Decodable, Equatable, Identifiable {
+    let id: String
+    let title: String
+    let verb: String
+    var project: String? = nil
+    let state: String
+    let startedAt: TimeInterval?
+    var finishedAt: TimeInterval? = nil
+    var duration: TimeInterval? = nil
+    var exitCode: Int? = nil
+    var expectedSeconds: Double? = nil
+    var timedRuns: Int? = nil
+    var isTransfer: Bool? = nil
+    var queue: String? = nil
+    var step: CantripRemoteBuildStep? = nil
+    var logText: String? = nil
+}
+
+struct CantripTurnActivityEvent: Decodable, Equatable, Identifiable {
+    let id: String
+    let kind: String
+    let title: String
+    var detail: String? = nil
+    let state: String
+    var startedAt: TimeInterval? = nil
+    var finishedAt: TimeInterval? = nil
+    let timelineAt: TimeInterval
+    let sequence: Int
+    var durationSeconds: Double? = nil
+    var toolName: String? = nil
+    var exitCode: Int? = nil
+    var project: String? = nil
+    var isTransfer: Bool? = nil
+    var agentName: String? = nil
+    var agentAccent: String? = nil
+    var delegationID: String? = nil
+    var tabID: String? = nil
+    var isAsk: Bool? = nil
+    var fullOutput: String? = nil
+    var logText: String? = nil
+    var stepNumber: Int? = nil
+    var activityID: String? = nil
+
+    var isActive: Bool {
+        state == "running" || state == "working" || state == "needsInput" || state == "queued" || state == "idle"
     }
 }
 
@@ -762,6 +820,15 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     /// Set when `reasoning` holds step titles only (`reasoning=summary`): the reasoning's size on the
     /// Mac. The text loads when the reasoning is opened (`reasoningSteps`). Absent from older Macs.
     var reasoningBytes: Int? = nil
+    /// Message creation and completion timestamps (Unix seconds); absent on older transcripts.
+    var createdAt: TimeInterval? = nil
+    var completedAt: TimeInterval? = nil
+    /// Owning assistant message ID for folded consultation `.handoff` rows.
+    var activityOwnerMessageID: String? = nil
+    /// Structured build/test/transfer runs attached to this turn.
+    var builds: [CantripRemoteBuildRun]? = nil
+    /// Chronological completion-ordered turn activity timeline.
+    var activityTimeline: [CantripTurnActivityEvent]? = nil
 
     var presentedText: String { displayText ?? text }
     /// Result cards Cantrip posts into Home's chat; never a model reply.

@@ -36,6 +36,8 @@ struct LauncherView: View {
     @State var pinned = false
     @State var showSteps = false
     @State var progressPaneSection = ProgressPaneSection.steps
+    /// Turn currently focused in the right Activity Inspector (nil = latest turn with activity).
+    @State var inspectedActivityMessageID: UUID? = nil
     @StateObject var fileSearch = FileSearch.shared
     @ObservedObject var usage = UsageTracker.shared
     @ObservedObject var updater = UpdateChecker.shared
@@ -1329,9 +1331,25 @@ struct LauncherView: View {
     }
 
     var stepsSidebar: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let folded = LauncherTurnActivityModel.foldConsultations(in: session.messages)
+        let liveReplyID = session.isStreaming ? session.messages.last(where: { $0.role == .assistant })?.id : nil
+        let activityTurns: [LauncherTurnActivityModel] = session.messages.compactMap { msg in
+            guard msg.role == .assistant else { return nil }
+            let model = LauncherTurnActivityModel.make(
+                message: msg,
+                foldedConsultations: folded.byOwner[msg.id] ?? [],
+                streaming: msg.id == liveReplyID,
+                localOnly: session.isLocalPrivate
+            )
+            return model.hasActivity ? model : nil
+        }
+        let selectedModel = inspectedActivityMessageID.flatMap { target in
+            activityTurns.first(where: { $0.messageID == target })
+        } ?? activityTurns.last
+        let hasLater = selectedModel != nil && activityTurns.last?.messageID != selectedModel?.messageID
+        return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Progress")
+                Text("Inspector")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 if session.isStreaming {
@@ -1345,10 +1363,9 @@ struct LauncherView: View {
                 }
                 .buttonStyle(.plain)
             }
-            let steps = allActivities.filter { $0.subagent == nil }
             ProgressPaneTabs(
                 selection: $progressPaneSection,
-                steps: steps.count + foregroundSubagents.count,
+                steps: selectedModel?.totalItemCount ?? 0,
                 backgroundTasks: backgroundTasks.count
             )
             if progressPaneSection == .background {
@@ -1364,32 +1381,12 @@ struct LauncherView: View {
                     .frame(maxHeight: 620)
                 }
             } else {
-                if steps.isEmpty && foregroundSubagents.isEmpty {
-                    Text("No steps yet — tool activity will appear here.")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                if !foregroundSubagents.isEmpty {
-                    let running = foregroundSubagents.filter { $0.subagent?.isActive == true }.count
-                    progressSectionTitle("Subagents", detail: running > 0 ? "\(running) running" : nil)
-                    ScrollView {
-                        SubagentMonitorView(activities: foregroundSubagents, stop: stopSubagent)
-                    }
-                    .frame(maxHeight: 320)
-                }
-                if !steps.isEmpty {
-                    if !foregroundSubagents.isEmpty { progressSectionTitle("Steps").padding(.top, 4) }
-                    ScrollViewReader { proxy in
-                        ScrollView {
-                            ToolProgressView(activities: steps)
-                                .id("steps-end")
-                        }
-                        .frame(maxHeight: foregroundSubagents.isEmpty ? 560 : 300)
-                        .onChange(of: steps.count) {
-                            proxy.scrollTo("steps-end", anchor: .bottom)
-                        }
-                    }
-                }
+                LauncherActivityInspectorView(
+                    model: selectedModel,
+                    hasLaterTurns: hasLater,
+                    onSelectLatest: { inspectedActivityMessageID = activityTurns.last?.messageID }
+                )
+                .frame(maxHeight: 620)
             }
             Spacer(minLength: 0)
         }

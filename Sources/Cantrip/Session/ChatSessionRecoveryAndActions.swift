@@ -1733,10 +1733,14 @@ extension ChatSession {
         for update in updates where messages.indices.contains(update.messageIndex) {
             if update.removed {
                 messages[update.messageIndex].remove(update.run)
+                messages[update.messageIndex].removeBuildTimeline(id: update.run.id)
                 Log.write("build: never ran, card removed (\(id.uuidString.prefix(8)), call \(update.run.id.suffix(8)))")
                 continue
             }
             messages[update.messageIndex].apply(update.run)
+            let buildLog = messages[update.messageIndex].activities.first(where: { $0.id == update.run.id })
+                .flatMap { $0.outputTail ?? $0.output }
+            messages[update.messageIndex].recordBuildTimeline(update.run, logText: buildLog)
             let kind = update.run.isTransfer ? "transfer" : "build"
             if update.ended {
                 BuildHistory.shared.record(update.run)
@@ -1755,22 +1759,42 @@ extension ChatSession {
         }) ?? messages.lastIndex(where: { $0.role == .assistant }) else {
             return
         }
+        let now = Date()
         if let activityIndex = messages[messageIndex].activities.firstIndex(
             where: { $0.id == activity.id }
         ) {
-            messages[messageIndex].activities[activityIndex] = activity
-            observeContent(activity)
+            let existing = messages[messageIndex].activities[activityIndex]
+            var updated = activity
+            updated.startedAt = existing.startedAt ?? updated.startedAt ?? now
+            if updated.state != .running {
+                updated.finishedAt = existing.finishedAt ?? updated.finishedAt ?? now
+            } else {
+                updated.finishedAt = nil
+            }
+            messages[messageIndex].activities[activityIndex] = updated
+            if !messages[messageIndex].builds.contains(where: { $0.id == updated.id }) {
+                messages[messageIndex].recordStepTimeline(updated, at: now)
+            }
+            observeContent(updated)
         } else {
-            messages[messageIndex].activities.append(activity)
-            observeContent(activity)
+            var inserted = activity
+            inserted.startedAt = inserted.startedAt ?? now
+            if inserted.state != .running {
+                inserted.finishedAt = inserted.finishedAt ?? now
+            }
+            messages[messageIndex].activities.append(inserted)
+            if !messages[messageIndex].builds.contains(where: { $0.id == inserted.id }) {
+                messages[messageIndex].recordStepTimeline(inserted, at: now)
+            }
+            observeContent(inserted)
             // Text so far is progress notes once a tool call follows it.
             if messages[messageIndex].role == .assistant {
                 messages[messageIndex].toolMarks.append(messages[messageIndex].text.utf8.count)
                 messages[messageIndex].breaksBeforeText = true
                 if isLocalPrivate {
-                    let input = activity.input ?? ""
+                    let input = inserted.input ?? ""
                     messages[messageIndex].toolCalls.append(ConversationToolCall(
-                        name: activity.toolName, arguments: input.count <= 2_000 ? input : "{}"))
+                        name: inserted.toolName, arguments: input.count <= 2_000 ? input : "{}"))
                 }
             }
         }
@@ -1814,16 +1838,25 @@ extension ChatSession {
     }
 
     func finalizeRunningActivities(as state: ToolActivityState) {
+        let now = Date()
         if !isLocalPrivate {
             applyBuildUpdates(BuildTracker.endingUnfinished(in: messages, stopped: state == .cancelled))
         }
         for messageIndex in messages.indices {
+            if messages[messageIndex].role == .assistant,
+               (messages[messageIndex].runID == currentRunID || messageIndex == messages.indices.last),
+               messages[messageIndex].completedAt == nil {
+                messages[messageIndex].completedAt = now
+            }
             for activityIndex in messages[messageIndex].activities.indices {
                 let finalized = finalize(
                     messages[messageIndex].activities[activityIndex],
                     as: state
                 )
                 messages[messageIndex].activities[activityIndex] = finalized
+                if !messages[messageIndex].builds.contains(where: { $0.id == finalized.id }) {
+                    messages[messageIndex].recordStepTimeline(finalized, at: now)
+                }
                 shell.mirror(finalized)
                 if messages[messageIndex].runID == currentRunID {
                     recordActivity(finalized, messageID: messages[messageIndex].id)

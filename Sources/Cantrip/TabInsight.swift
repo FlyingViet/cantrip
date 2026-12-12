@@ -959,6 +959,14 @@ final class TabAskCoordinator {
         guard let askerID = ask.askerID, let asker = manager?.managedSession(id: askerID),
               !asker.isPrivate, !asker.isLocalPrivate else { return }
         var card = CantripHomeHandoffResult(ask: ask, now: now)
+        let ownerIndex: Int? = {
+            if let threadID = asker.currentThreadID,
+               let match = asker.messages.lastIndex(where: { $0.role == .assistant && $0.threadID == threadID }) {
+                return match
+            }
+            return asker.messages.lastIndex(where: { $0.role == .assistant })
+        }()
+        let ownerID = ownerIndex.map { asker.messages[$0].id }
         if let index = asker.messages.lastIndex(where: { $0.handoffResult?.delegationID == ask.id }),
            let existing = asker.messages[index].handoffResult {
             card.updatedAt = existing.updatedAt
@@ -966,9 +974,18 @@ final class TabAskCoordinator {
             card.updatedAt = now
             asker.messages[index].handoffResult = card
             asker.messages[index].text = card.fallbackText
+            if asker.messages[index].activityOwnerMessageID == nil {
+                asker.messages[index].activityOwnerMessageID = ownerID
+            }
+            let targetOwnerID = asker.messages[index].activityOwnerMessageID ?? ownerID
+            if let targetOwnerID,
+               let idx = asker.messages.lastIndex(where: { $0.id == targetOwnerID }) {
+                asker.messages[idx].recordConsultationTimeline(card, at: now)
+            }
         } else {
             var message = ChatMessage(role: .handoff, text: card.fallbackText)
             message.handoffResult = card
+            message.activityOwnerMessageID = ownerID
             // The card belongs to the thread that asked: a reply to the request Home is answering,
             // under it and before Home's reply that's still being written (thread tags).
             message.threadID = asker.currentThreadID
@@ -976,6 +993,9 @@ final class TabAskCoordinator {
                 asker.messages.insert(message, at: asker.messages.count - 1)
             } else {
                 asker.messages.append(message)
+            }
+            if let ownerID, let idx = asker.messages.lastIndex(where: { $0.id == ownerID }) {
+                asker.messages[idx].recordConsultationTimeline(card, at: now)
             }
         }
         asker.persistTranscript()

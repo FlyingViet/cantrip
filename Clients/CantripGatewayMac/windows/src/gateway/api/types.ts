@@ -224,8 +224,11 @@ export interface RemoteActivity {
   input?: string;
   /** Tool output text; omitted when none. */
   output?: string;
+  detailBytes?: Int;
   /** From the Mac's `browser` MCP server (agent-only Chrome): the reply shows a live preview card. */
   browser?: boolean;
+  startedAt?: UnixSeconds;
+  finishedAt?: UnixSeconds;
 }
 
 /** `GET /api/v1/browser/frame`: a JPEG (base64) of the tab the agent-only Chrome is working in. */
@@ -256,6 +259,51 @@ export interface RemoteReasoningStep {
   text: string;
   /** 1-based position in the whole reply or subagent run (stable across dropped steps). */
   number: Int;
+  timestamp?: UnixSeconds;
+}
+
+export interface RemoteBuildRun {
+  id: string;
+  title: string;
+  verb: string;
+  project?: string;
+  state: string;
+  startedAt?: UnixSeconds;
+  finishedAt?: UnixSeconds;
+  duration?: number;
+  exitCode?: Int;
+  expectedSeconds?: number;
+  timedRuns?: Int;
+  isTransfer?: boolean;
+  queue?: string;
+  step?: { current: Int; total: Int };
+  logText?: string;
+}
+
+export interface RemoteTurnActivityEvent {
+  id: string;
+  kind: "reasoning" | "step" | "build" | "consultation" | "subagent" | "note";
+  title: string;
+  detail?: string;
+  state: string;
+  startedAt?: UnixSeconds;
+  finishedAt?: UnixSeconds;
+  timelineAt: UnixSeconds;
+  sequence: Int;
+  durationSeconds?: number;
+  toolName?: string;
+  exitCode?: Int;
+  project?: string;
+  isTransfer?: boolean;
+  agentName?: string;
+  agentAccent?: string;
+  delegationID?: string;
+  tabID?: string;
+  isAsk?: boolean;
+  fullOutput?: string;
+  logText?: string;
+  stepNumber?: Int;
+  activityID?: string;
 }
 
 /** Subagent monitor card (`RemoteHistory.subagent`). */
@@ -894,6 +942,11 @@ export interface RemoteMessage {
   /** Set when `reasoning` holds step titles only (`reasoning=summary`): the reasoning's size. Its text loads when
    * it's opened (`GET …/messages/<id>/reasoning`). Absent from older Macs. */
   reasoningBytes?: number;
+  createdAt?: UnixSeconds;
+  completedAt?: UnixSeconds;
+  activityOwnerMessageID?: UUIDString;
+  builds?: RemoteBuildRun[];
+  activityTimeline?: RemoteTurnActivityEvent[];
   /** Assistant replies: text before the last tool call is notes, folded above the answer. */
   work?: RemoteWork;
   subagents?: RemoteSubagent[];

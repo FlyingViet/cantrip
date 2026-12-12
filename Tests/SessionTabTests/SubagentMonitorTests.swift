@@ -433,7 +433,7 @@ extension SessionTabTests {
             agent("d", "Check iOS build", "task", .failed, tokens: 950, error: "xcodebuild exited with 65",
                   steps: [.failed]),
         ]
-        precondition(ProgressPaneSection.steps.title == "Steps"
+        precondition(ProgressPaneSection.steps.title == "Activity"
                      && ProgressPaneSection.background.title == "Background")
         precondition(agents.filter { $0.subagent?.background == true }.map(\.id) == ["b", "q"],
                      "background agents should be available to the dedicated tab")

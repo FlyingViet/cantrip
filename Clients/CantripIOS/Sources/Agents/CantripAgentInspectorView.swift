@@ -1,8 +1,9 @@
 import SwiftUI
 
 /// Right-hand Inspector pane for a selected Specialist Agent on macOS (and iPad/Duo):
-/// `Profile` | `Spaces` | `Comms` matching `cantrip-mac-agents.png`.
+/// `Activity` | `Profile` | `Spaces` | `Comms`.
 enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
+    case activity
     case profile
     case spaces
     case comms
@@ -10,6 +11,7 @@ enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
+        case .activity: return "Activity"
         case .profile: return "Profile"
         case .spaces: return "Spaces"
         case .comms: return "Comms"
@@ -21,6 +23,7 @@ struct CantripAgentInspectorView: View {
     @ObservedObject var remote: CantripRemoteModel
     let agent: CantripSpecialistAgent
     @Binding var segment: CantripAgentInspectorSegment
+    var inspectedActivityMessageID: Binding<String?> = .constant(nil)
     let onEditProfile: () -> Void
     let onOpenRuleLibrary: () -> Void
     let onOpenSpace: (String) -> Void
@@ -28,6 +31,7 @@ struct CantripAgentInspectorView: View {
     let onClose: () -> Void
     /// True when presented in a sheet on compact iPhone/folded Duo (adds a Done button).
     var showsCloseButton: Bool = false
+    @Environment(\.colorScheme) private var colorScheme
 
     private var detail: CantripAgentDetailResponse? {
         remote.agentDetails[agent.id]
@@ -91,21 +95,31 @@ struct CantripAgentInspectorView: View {
         VStack(spacing: 0) {
             segmentBar
             Divider().overlay(CantripHomeTheme.hairline)
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    switch segment {
-                    case .profile:
-                        profileContent
-                    case .spaces:
-                        spacesContent
-                    case .comms:
-                        commsContent
+            if segment == .activity {
+                CantripActivityInspectorSegmentView(
+                    remote: remote,
+                    selectedMessageID: inspectedActivityMessageID,
+                    onOpenTab: onSelectAgent
+                )
+            } else {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        switch segment {
+                        case .activity:
+                            EmptyView()
+                        case .profile:
+                            profileContent
+                        case .spaces:
+                            spacesContent
+                        case .comms:
+                            commsContent
+                        }
                     }
+                    .padding(14)
                 }
-                .padding(14)
             }
         }
-        .background(CantripHomeTheme.inspectorBackground)
+        .background(CantripHomeTheme.inspectorBackground(for: colorScheme))
         .task(id: agent.id) {
             _ = await remote.loadAgentDetail(id: agent.id)
         }

@@ -133,6 +133,12 @@ struct MessageRow: View {
     var onReply: (() -> Void)? = nil
     /// Jumps to a referenced message when clicking a user prompt's quoted reply chip.
     var onJumpToMessage: ((UUID) -> Void)? = nil
+    /// Opens the right Activity Inspector focused on this turn's timeline.
+    var onOpenActivity: (() -> Void)? = nil
+    /// Consultations folded from adjacent `.handoff` `isAsk` messages owned by this turn.
+    var foldedConsultations: [CantripHomeHandoffResult] = []
+    /// Highlights the Activity strip while this turn is open in the Inspector.
+    var isActivityInspected = false
     /// This is the reply the tab is still writing.
     var streaming = false
 
@@ -181,6 +187,12 @@ struct MessageRow: View {
                 PromptTextView(text: message.text)
                     .font(.callout.weight(.semibold))
                     .foregroundStyle(.secondary)
+                if let clock = LauncherActivityFormat.clock(message.createdAt) {
+                    Text(clock)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.tertiary)
+                }
                 if let usage = message.promptUsage, !usage.isEmpty {
                     PromptUsageLine(usage: usage)
                 }
@@ -190,43 +202,66 @@ struct MessageRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         case .assistant:
-            // Tool steps render in the progress sidebar, not inline; MCP App
-            // views (e.g. galleries) are part of the reply.
+            // Tool steps, reasoning, builds and folded consultations collapse into one quiet Activity strip.
             let placed = placedSubagents
             let showsLinks = !localOnly && AppSettings.shared.linkPreviewsEnabled
-            let cards = localOnly ? [] : message.cardDocuments(linkPreviews: showsLinks)
+            let allCards = localOnly ? [] : message.cardDocuments(linkPreviews: showsLinks)
+            // Build/transfer Smart Cards live inside the Activity strip + Inspector -> Activity on Cantrip.
+            let cards = allCards.filter { $0.type != "build" && $0.type != "transfer" }
+            let activityModel = LauncherTurnActivityModel.make(
+                message: message,
+                foldedConsultations: foldedConsultations,
+                streaming: streaming,
+                localOnly: localOnly
+            )
             if message.text.isEmpty && message.thinking.isEmpty && message.author == nil
-                && visibleApps.isEmpty && placed.isEmpty && cards.isEmpty {
+                && visibleApps.isEmpty && placed.isEmpty && cards.isEmpty && !activityModel.hasActivity {
                 EmptyView()
             } else {
                 let fold = localOnly ? nil : WorkFold(message: message, streaming: streaming)
                 VStack(alignment: .leading, spacing: 6) {
-                    if let author = message.author {
-                        let isVerdict = author.hasPrefix("Verdict")
-                        let isConsolidated = SpecialistAgentReportBack.isConsolidatedAuthor(author)
-                        Label(author, systemImage: isVerdict
-                              ? "checkmark.seal" : isConsolidated ? "sparkles" : "person.crop.circle")
-                            .font(.caption2)
-                            .foregroundStyle((isVerdict || isConsolidated)
-                                             ? AnyShapeStyle(Color.accentColor)
-                                             : AnyShapeStyle(.tertiary))
-                    }
-                    if !message.thinking.isEmpty {
-                        ThinkingDisclosure(text: message.thinking)
+                    HStack(spacing: 6) {
+                        if let author = message.author {
+                            let isVerdict = author.hasPrefix("Verdict")
+                            let isConsolidated = SpecialistAgentReportBack.isConsolidatedAuthor(author)
+                            Label(author, systemImage: isVerdict
+                                  ? "checkmark.seal" : isConsolidated ? "sparkles" : "person.crop.circle")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle((isVerdict || isConsolidated)
+                                                 ? AnyShapeStyle(Color.accentColor)
+                                                 : AnyShapeStyle(.secondary))
+                        } else {
+                            Text("Cantrip")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                        }
+                        if let ts = LauncherActivityFormat.clock(message.createdAt) {
+                            Text(streaming ? "\(ts) · Working" : ts)
+                                .font(.caption2)
+                                .monospacedDigit()
+                                .foregroundStyle(.tertiary)
+                        } else if streaming {
+                            Text("Working")
+                                .font(.caption2)
+                                .foregroundStyle(.tertiary)
+                        }
                     }
                     ForEach(visibleApps) { app in
                         MCPAppInlineView(app: app, actions: appActions)
                     }
                     if let fold {
-                        // Notes written between tool calls fold above the answer.
-                        WorkNotesDisclosure(fold: fold) {
-                            replyParts(fold.notes, placed: placed.filter { $0.block <= fold.noteBlocks },
-                                       size: .small)
-                        }
+                        // Answer text stays clean; notes live inside Inspector -> Activity.
                         replyParts(fold.answer, placed: placed.filter { $0.block > fold.noteBlocks }
                             .map { (block: $0.block - fold.noteBlocks, agents: $0.agents) })
                     } else {
                         replyParts(message.text, placed: placed)
+                    }
+                    if activityModel.hasActivity {
+                        LauncherActivityStrip(
+                            model: activityModel,
+                            isSelected: isActivityInspected,
+                            onOpen: { onOpenActivity?() }
+                        )
                     }
                     if !cards.isEmpty {
                         CardDocumentStack(cards: cards, links: showsLinks ? message.visibleLinkPreviews : [])

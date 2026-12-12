@@ -45,6 +45,7 @@ final class MacHomeNavigation: ObservableObject {
     }
     @Published var inspectorSegment: CantripInspectorSegment = .live
     @Published var inspectorSpaceID: String? = nil
+    @Published var inspectedActivityMessageID: String? = nil
     @Published var agentInspectorSegment: CantripAgentInspectorSegment = .profile
     @Published var editingAgent: CantripSpecialistAgent? = nil
     /// The terminal was just opened, so its command line takes the cursor; a tab switch with it

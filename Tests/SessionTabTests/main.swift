@@ -163,6 +163,10 @@ struct SessionTabTests {
             try await testRunMetricAndVisualDiffLedger()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "activity-timeline" {
+            try await testActivityTimelineAndTimestamps()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "wait-queue-suite" {
             try await testUpcomingWaits()
             try await testWaitNoticesDuringTurn()

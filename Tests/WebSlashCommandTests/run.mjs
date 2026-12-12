@@ -8,6 +8,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.swift`, "utf8");
 const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Replies.swift`, "utf8");
 const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
+const activitySwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;
@@ -41,9 +42,11 @@ const templateInterpolations = {
     "RemoteControlServer.webAppReplyScript": extractSwiftMultilineLiteral(repliesSwift, "static let webAppReplyScript"),
     "RemoteControlServer.webAppQueueStyles": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueStyles"),
     "RemoteControlServer.webAppQueueScript": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueScript"),
+    "RemoteControlServer.webAppActivityStyles": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityStyles"),
+    "RemoteControlServer.webAppActivityScript": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityScript"),
 };
 function expandTemplateInterpolations(text) {
-    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript)\)/g, (_, name) =>
+    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript)\)/g, (_, name) =>
         templateInterpolations[`RemoteControlServer.${name}`]
     );
 }
@@ -627,6 +630,58 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     const cmpText = collectText(cmpNode);
     expect(cmpText.includes("Main Screen") && cmpText.includes("Baseline") && cmpText.includes("Candidate"),
         "Web imageCompareBlock renders title and before/after labels");
+
+    // Option 1 Activity Strip + Inspector -> Activity (Web): folding, chronological ordering, resolved failures, timestamps.
+    const inspEl = makeNode("aside");
+    const actContext = vm.createContext({
+        document: {
+            createElement: makeNode,
+            body: makeNode("body"),
+            querySelectorAll: () => [],
+        },
+        $: id => (id === "activityInspector" ? inspEl : null),
+        isAssistantReply: m => m.role === "assistant" && !m.childResult,
+        subagentActive: () => false,
+        replyBlockStarts: () => [0],
+        appendProse(parent, text) { parent.children.push({ textContent: text }); },
+        openAgentOutputModal() {},
+        api: async () => ({}),
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), actContext);
+    const baseSec = 1765500000;
+    const msgs = [
+        { id: "u1", role: "user", text: "Run tests and consult", createdAt: baseSec },
+        {
+            id: "a1", role: "assistant", text: "All tests pass and reviews are green.",
+            createdAt: baseSec + 1, completedAt: baseSec + 120,
+            activityTimeline: [
+                { id: "reasoning:1", kind: "reasoning", title: "Plan checks", state: "completed", startedAt: baseSec + 2, finishedAt: baseSec + 2, timelineAt: baseSec + 2, sequence: 1 },
+                { id: "build:b0", kind: "build", title: "swift test", state: "failed", startedAt: baseSec + 3, finishedAt: baseSec + 10, timelineAt: baseSec + 10, sequence: 2, durationSeconds: 7, exitCode: 1, logText: "err" },
+                { id: "reasoning:2", kind: "reasoning", title: "Fix & re-run", state: "completed", startedAt: baseSec + 12, finishedAt: baseSec + 12, timelineAt: baseSec + 12, sequence: 3 },
+                { id: "build:b1", kind: "build", title: "swift test", state: "succeeded", startedAt: baseSec + 15, finishedAt: baseSec + 69, timelineAt: baseSec + 69, sequence: 4, durationSeconds: 54, logText: "All tests passed." },
+            ],
+        },
+        {
+            id: "h1", role: "handoff", text: "Consulted @Design Critic", activityOwnerMessageID: "a1",
+            handoffResult: {
+                delegationID: "d1", tabID: "t1", tabTitle: "Design Critic", summary: "Review Option 1",
+                state: "completed", detail: "Looks great", fullOutput: "GO", startedAt: baseSec + 20, finishedAt: baseSec + 110, kind: "ask", isAgent: true,
+            },
+        },
+    ];
+    const folded = actContext.foldWebConsultations(msgs);
+    expect(folded.foldedIDs.has("h1") && folded.byOwner.get("a1").length === 1,
+        "Web consultation folding absorbs ask handoff into owning assistant turn");
+    const actModel = actContext.buildWebTurnActivityModel(msgs[1], folded.byOwner.get("a1"), { id: "s1", isLocalPrivate: false }, false);
+    same(actModel.timeline.map(e => e.id), ["reasoning:1", "build:b0", "reasoning:2", "build:b1", "consult:d1"],
+        "Web activity timeline preserves strict chronological completion order");
+    same(actModel.resolvedFailed.length, 1, "Web activity model tucks earlier failed build once latest succeeded");
+    const stripNode = actContext.renderWebActivityStrip(actModel);
+    const stripText = collectText(stripNode);
+    expect(stripText.includes("Activity") && stripText.includes("swift test 0:54") && stripText.includes("1 consult"),
+        "Web Activity strip renders concise neutral summary with build duration & consult count");
+    same(actContext.activityDuration(54), "0:54", "Web activityDuration formats sub-minute elapsed");
+    same(actContext.activityDuration(113), "1m 53s", "Web activityDuration formats multi-minute elapsed");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

@@ -5,7 +5,7 @@ enum ProgressPaneSection: String, CaseIterable, Identifiable {
     case background
 
     var id: Self { self }
-    var title: String { self == .steps ? "Steps" : "Background" }
+    var title: String { self == .steps ? "Activity" : "Background" }
 }
 
 struct ProgressPaneTabs: View {

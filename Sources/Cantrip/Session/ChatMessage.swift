@@ -4,6 +4,10 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var id = UUID()
     let role: Role
     var text: String
+    /// Local creation timestamp for message headers and timeline ordering (nil on legacy transcripts).
+    var createdAt: Date? = Date()
+    /// When an assistant turn finished streaming (nil while still running or on legacy transcripts).
+    var completedAt: Date? = nil
     var activities: [ToolActivity] = [] {
         didSet { recordSubagentEnds() }
     }
@@ -20,6 +24,12 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var thinking: String = ""
     /// UTF-8 offsets in `thinking` where each reasoning block starts.
     var reasoningStarts: [Int] = []
+    /// Wall-clock start timestamps parallel to `reasoningStarts`.
+    var reasoningTimes: [Date] = []
+    /// Chronological activity timeline for this turn (reasoning, steps, builds, consultations, subagents).
+    var activityTimeline: [TurnActivityEvent] = []
+    /// Monotonic sequence counter for `activityTimeline` completion-order tie-breaking.
+    var nextTimelineSequence: Int = 0
     /// Tool calls and answer length at the last reasoning; a change starts a new block.
     var reasoningMark: ReasoningMark?
     /// Which model produced this (council mode) — shown as a caption.
@@ -74,6 +84,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var museRequest: MuseRequestCard?
     /// An approval-gated Action Broker card awaiting explicit human Approve / Edit / Cancel.
     var actionCard: ActionBrokerCard?
+    /// Assistant message ID that owns a consultation `.handoff` card in Cantrip's Activity strip & timeline.
+    var activityOwnerMessageID: UUID? = nil
     /// `handoff`: a Home result card posted by Cantrip, never a model turn.
     /// `freshStart`: the Start Fresh divider; turns above it are never sent to the model.
     enum Role: String, Codable { case user, assistant, error, handoff, freshStart }
@@ -83,10 +95,10 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     }
     // Activities and thinking are runtime-only; transcripts skip them.
     private enum CodingKeys: String, CodingKey {
-        case id, role, text, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
+        case id, role, text, createdAt, completedAt, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
         case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest, actionCard
-        case toolMarks, toolCalls
+        case toolMarks, toolCalls, reasoningTimes, activityTimeline, nextTimelineSequence, activityOwnerMessageID
     }
 }
 
@@ -112,14 +124,16 @@ extension ChatMessage {
     }
 
     /// Appends streamed reasoning. Reasoning after a new tool call or answer text is a new block.
-    mutating func appendThinking(_ delta: String) {
-        defer { thinking += delta }
+    mutating func appendThinking(_ delta: String, at date: Date = Date()) {
+        thinking += delta
         guard delta.contains(where: { !$0.isWhitespace }) else { return }
         let mark = ReasoningMark(activities: activities.count, textBytes: text.utf8.count)
         if reasoningStarts.isEmpty || reasoningMark != mark {
-            reasoningStarts.append(thinking.utf8.count)
+            reasoningStarts.append(max(0, thinking.utf8.count - delta.utf8.count))
+            reasoningTimes.append(date)
         }
         reasoningMark = mark
+        recordReasoningTimeline(at: date)
     }
 
     /// Notes where the reply had got to when each subagent ended; a revived agent is re-noted.
@@ -201,6 +215,8 @@ extension ChatMessage {
         id = try container.decode(UUID.self, forKey: .id)
         let storedRole = try container.decode(Role.self, forKey: .role)
         text = try container.decode(String.self, forKey: .text)
+        createdAt = try? container.decodeIfPresent(Date.self, forKey: .createdAt)
+        completedAt = try? container.decodeIfPresent(Date.self, forKey: .completedAt)
         author = try container.decodeIfPresent(String.self, forKey: .author)
         runID = try container.decodeIfPresent(UUID.self, forKey: .runID)
         apps = (try? container.decodeIfPresent([MCPAppPayload].self, forKey: .apps)) ?? []
@@ -235,6 +251,10 @@ extension ChatMessage {
         actionCard = try? container.decodeIfPresent(ActionBrokerCard.self, forKey: .actionCard)
         toolMarks = (try? container.decodeIfPresent([Int].self, forKey: .toolMarks)) ?? []
         toolCalls = (try? container.decodeIfPresent([ConversationToolCall].self, forKey: .toolCalls)) ?? []
+        reasoningTimes = (try? container.decodeIfPresent([Date].self, forKey: .reasoningTimes)) ?? []
+        activityTimeline = (try? container.decodeIfPresent([TurnActivityEvent].self, forKey: .activityTimeline)) ?? []
+        nextTimelineSequence = (try? container.decodeIfPresent(Int.self, forKey: .nextTimelineSequence)) ?? activityTimeline.map(\.sequence).max() ?? 0
+        activityOwnerMessageID = try? container.decodeIfPresent(UUID.self, forKey: .activityOwnerMessageID)
         // A saved build still running was cut off (Cantrip restarted): nothing will finish it.
         builds = ((try? container.decodeIfPresent([BuildRun].self, forKey: .builds)) ?? []).map { build in
             var build = build
@@ -265,6 +285,8 @@ extension ChatMessage {
         try container.encode(storedRole, forKey: .role)
         if role == .freshStart { try container.encode(true, forKey: .freshStart) }
         try container.encode(text, forKey: .text)
+        try container.encodeIfPresent(createdAt, forKey: .createdAt)
+        try container.encodeIfPresent(completedAt, forKey: .completedAt)
         try container.encodeIfPresent(author, forKey: .author)
         try container.encodeIfPresent(runID, forKey: .runID)
         if !apps.isEmpty { try container.encode(apps, forKey: .apps) }
@@ -290,6 +312,10 @@ extension ChatMessage {
         try container.encodeIfPresent(actionCard, forKey: .actionCard)
         if !toolMarks.isEmpty { try container.encode(toolMarks, forKey: .toolMarks) }
         if !toolCalls.isEmpty { try container.encode(toolCalls, forKey: .toolCalls) }
+        if !reasoningTimes.isEmpty { try container.encode(reasoningTimes, forKey: .reasoningTimes) }
+        if !activityTimeline.isEmpty { try container.encode(activityTimeline, forKey: .activityTimeline) }
+        if nextTimelineSequence > 0 { try container.encode(nextTimelineSequence, forKey: .nextTimelineSequence) }
+        try container.encodeIfPresent(activityOwnerMessageID, forKey: .activityOwnerMessageID)
     }
 }
 

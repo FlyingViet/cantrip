@@ -84,6 +84,7 @@ struct ChatView: View {
     @State var inspectorSegment: CantripInspectorSegment = .live
     @State var agentInspectorSegment: CantripAgentInspectorSegment = .profile
     @State var inspectorSpaceID: String? = nil
+    @State var inspectedActivityMessageID: String? = nil
     @State var editingAgent: CantripSpecialistAgent? = nil
     @State var showingAgentCreator = false
     @State var showingRuleLibrary = false
@@ -777,6 +778,7 @@ struct ChatView: View {
                 remote: remote,
                 agent: agent,
                 segment: $agentInspectorSegment,
+                inspectedActivityMessageID: $inspectedActivityMessageID,
                 onEditProfile: {
                     if !usesInlineInspector { showInspector = false }
                     editingAgent = agent
@@ -803,6 +805,7 @@ struct ChatView: View {
                 remote: remote,
                 segment: $inspectorSegment,
                 selectedSpaceID: $inspectorSpaceID,
+                inspectedActivityMessageID: $inspectedActivityMessageID,
                 onOpenTab: { id in
                     if !usesInlineInspector { showInspector = false }
                     openTab(id)
@@ -1419,41 +1422,64 @@ struct ChatView: View {
             let hasOutboxItems = vm.activeLane.usesCantripRemote
                 && remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
             if vm.turns.isEmpty && !hasOutboxItems { emptyState }
+            let transcriptMessages = remote.selectedSession?.transcript ?? []
             let threadLines = vm.activeLane.usesCantripRemote
-                ? CantripThreadLine.lines(in: remote.selectedSession?.transcript ?? []) : [:]
+                ? CantripThreadLine.lines(in: transcriptMessages) : [:]
+            let foldedConsultations = vm.activeLane.usesCantripRemote
+                ? CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
+                : (byOwner: [String: [CantripRemoteHandoffResult]](), foldedIDs: Set<String>())
             let canReply = vm.activeLane.usesCantripRemote
                 && remote.selectedSession?.supportsMessageReplies == true
             ForEach(vm.turns) { turn in
                 let remoteMessage = vm.activeLane.usesCantripRemote ? vm.remoteMessage(for: turn.id) : nil
-                TurnView(
-                    turn: turn,
-                    remote: remote,
-                    cantripSessionID: vm.activeLane.usesCantripRemote ? remote.selectedSessionID : nil,
-                    remoteMessage: remoteMessage,
-                    // Swipes that start on a card's button don't press it.
-                    onAction: CantripSwipeTaps.tap { vm.send($0.command) },
-                    onApproval: CantripSwipeTaps.tap { vm.approveRun($0, for: turn.id) },
-                    // Home's handoff cards and a parent tab's child-tab cards open tabs.
-                    onOpenTab: vm.activeLane.usesCantripRemote ? CantripSwipeTaps.tap { openTab($0) } : nil,
-                    onOpenSpace: vm.activeLane == .home ? CantripSwipeTaps.tap { openHomeSpace($0) } : nil,
-                    onReply: canReply ? CantripSwipeTaps.tap { draft in
-                        guard let sessionID = remote.selectedSessionID else { return }
-                        replyDrafts[remoteDraftKey(sessionID)] = draft
-                        composerFocused = true
-                    } : nil,
-                    onJumpToMessage: CantripSwipeTaps.tap { messageID in
-                        guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
-                        jumpToTurnID = turnID
-                        jumpToTurnNonce += 1
-                    },
-                    threadLine: remoteMessage.flatMap { threadLines[$0.id] }
-                )
-                .equatable()
-                .id(turn.id)
-                if vm.activeLane.usesCantripRemote, let message = remoteMessage,
-                   message.isPreview == true {
-                    CantripMessageDetailsButton(model: remote, message: message,
-                                                sessionID: remote.selectedSessionID ?? "")
+                if let remoteMessage, foldedConsultations.foldedIDs.contains(remoteMessage.id) {
+                    EmptyView()
+                } else {
+                    TurnView(
+                        turn: turn,
+                        remote: remote,
+                        cantripSessionID: vm.activeLane.usesCantripRemote ? remote.selectedSessionID : nil,
+                        remoteMessage: remoteMessage,
+                        // Swipes that start on a card's button don't press it.
+                        onAction: CantripSwipeTaps.tap { vm.send($0.command) },
+                        onApproval: CantripSwipeTaps.tap { vm.approveRun($0, for: turn.id) },
+                        // Home's handoff cards and a parent tab's child-tab cards open tabs.
+                        onOpenTab: vm.activeLane.usesCantripRemote ? CantripSwipeTaps.tap { openTab($0) } : nil,
+                        onOpenSpace: vm.activeLane == .home ? CantripSwipeTaps.tap { openHomeSpace($0) } : nil,
+                        onReply: canReply ? CantripSwipeTaps.tap { draft in
+                            guard let sessionID = remote.selectedSessionID else { return }
+                            replyDrafts[remoteDraftKey(sessionID)] = draft
+                            composerFocused = true
+                        } : nil,
+                        onJumpToMessage: CantripSwipeTaps.tap { messageID in
+                            guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
+                            jumpToTurnID = turnID
+                            jumpToTurnNonce += 1
+                        },
+                        onOpenActivity: vm.activeLane.usesCantripRemote ? {
+                            guard CantripSwipeTaps.allowsTap() else { return }
+                            inspectedActivityMessageID = remoteMessage?.id
+                            if vm.activeLane == .cantrip, remote.selectedAgent != nil {
+                                agentInspectorSegment = .activity
+                            } else {
+                                inspectorSegment = .activity
+                            }
+                            showInspector = true
+                        } : nil,
+                        foldedConsultations: remoteMessage.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
+                        isActivityInspected: showInspector
+                            && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .activity)
+                                || inspectorSegment == .activity)
+                            && inspectedActivityMessageID == remoteMessage?.id,
+                        threadLine: remoteMessage.flatMap { threadLines[$0.id] }
+                    )
+                    .equatable()
+                    .id(turn.id)
+                    if vm.activeLane.usesCantripRemote, let message = remoteMessage,
+                       message.isPreview == true {
+                        CantripMessageDetailsButton(model: remote, message: message,
+                                                    sessionID: remote.selectedSessionID ?? "")
+                    }
                 }
             }
             if vm.activeLane.usesCantripRemote {

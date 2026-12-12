@@ -17,6 +17,12 @@ import { homeSpaces, matchMentionedSpace } from "../../state/agentsAndSpaces";
 import { mentionSafeCut, plainMentions, plainMentionsDeep } from "../../state/tabMentions";
 import { threadReplies, threadTag, type ThreadLine } from "../../state/threads";
 import { SubagentStack } from "../activity/Subagents";
+import {
+  buildTurnActivityModel,
+  formatActivityClock,
+  standaloneConsultationModel,
+  TurnActivityStrip,
+} from "../activity/TurnActivity";
 import { Icon, StatusIcon, symbolIcon } from "../icons";
 import { sanitizeAccentHex } from "../spaces/spaceKit";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "../kit";
@@ -221,10 +227,12 @@ export function Popover(props: { open: boolean; onClose: () => void; anchor: JSX
 
 // MARK: Replies
 
-function LaneBadge(props: { lane: Lane }): JSX.Element {
-  return props.lane === "home"
+function LaneBadge(props: { lane: Lane; clock?: string }): JSX.Element {
+  const badge = props.lane === "home"
     ? <span class="lane-badge home"><Icon name="house" size={12} />Home · Cantrip</span>
     : <span class="lane-badge tab"><Icon name="rectangle.stack" size={12} />Tab · Cantrip</span>;
+  if (!props.clock) return badge;
+  return <span class="lane-with-clock">{badge}<span class="msg-clock mono-digits">{props.clock}</span></span>;
 }
 
 function stepLabel(count: number): string {
@@ -713,6 +721,7 @@ export function MessageRow(props: {
   reported: Set<string>;
   /** Home: this row's place on a quoted reply's thread line (`threadLines`). */
   threadLine?: ThreadLine;
+  foldedConsultations?: RemoteHandoffResult[];
   onReply?: (draft: ReplyDraft) => void;
   onJumpToMessage?: (messageID: string) => void;
 }): JSX.Element | null {
@@ -748,6 +757,17 @@ export function MessageRow(props: {
     return <div class={`turn${line}`} data-message-id={message.id}>{head()}{rest(<MuseRequestCard card={message.museRequest} />)}</div>;
   }
   if (message.role === "handoff" && message.handoffResult) {
+    if (message.handoffResult.kind === "ask") {
+      const standalone = standaloneConsultationModel(message, plainMentionsDeep(message.handoffResult), session.id);
+      const selected = nav.inspectorOpen.value && nav.inspectedActivityMessageID.value === message.id
+        && (nav.openAgentID.value ? nav.agentInspectorSegment.value === "activity" : nav.inspectorSegment.value === "activity");
+      return (
+        <div class={`turn${line}`} data-message-id={message.id}>
+          {head()}
+          {rest(<TurnActivityStrip model={standalone} selected={selected} onOpen={() => nav.openActivityInspector(message.id)} />)}
+        </div>
+      );
+    }
     return <div class={`turn${line}`} data-message-id={message.id}>{head()}{rest(<HandoffResultCard result={plainMentionsDeep(message.handoffResult)} />)}</div>;
   }
   if (message.role === "freshStart") {
@@ -776,6 +796,7 @@ export function MessageRow(props: {
           </button>
         ) : null}
         {deletable ? <div class="bubble-line"><MessageMenuButton session={session} messageID={message.id} align="end" />{bubble}</div> : bubble}
+        {message.createdAt ? <div class="msg-clock user-clock mono-digits">{formatActivityClock(message.createdAt)}</div> : null}
         {replies ? <ThreadRepliesButton sessionID={session.id} promptID={message.id} prompt={text ?? ""} count={replies} /> : null}
         {message.privacy ? <PrivacyBadgeLine privacy={message.privacy} /> : null}
         {message.promptUsage ? <PromptUsageLine usage={message.promptUsage} /> : null}
@@ -789,7 +810,16 @@ export function MessageRow(props: {
   const apps = message.apps ?? [];
   const handoffs = (message.delegations ?? []).filter((handoff) => !props.reported.has(handoff.id));
   const text = isError ? "" : (message.displayText ?? message.text ?? "");
-  const thinking = props.streaming && !text && !steps.length && !apps.length && !subagents.length;
+  const activityModel = isError ? null : buildTurnActivityModel(message, props.foldedConsultations ?? [], session, props.streaming);
+  const hasActivityStrip = Boolean(activityModel?.hasActivity);
+  const activitySelected = Boolean(
+    hasActivityStrip && nav.inspectorOpen.value && nav.inspectedActivityMessageID.value === message.id
+      && (nav.openAgentID.value ? nav.agentInspectorSegment.value === "activity" : nav.inspectorSegment.value === "activity"),
+  );
+  const nonBuildCards = Array.isArray(message.cards)
+    ? message.cards.filter((c) => c.type !== "build" && c.type !== "transfer")
+    : [];
+  const thinking = props.streaming && !text && !steps.length && !apps.length && !subagents.length && !hasActivityStrip;
   const canReply = Boolean(onReply && !isError && !props.streaming && text.trim());
   const triggerReply = canReply ? () => {
     const rowNode = typeof document !== "undefined"
@@ -803,7 +833,11 @@ export function MessageRow(props: {
   const onContextMenu = (deletable || triggerReply)
     ? (event: MouseEvent) => openMessageMenu(event, session, message.id, triggerReply, deletable)
     : undefined;
-  const lane = <LaneBadge lane={props.lane} />;
+  const clockLabel = [formatActivityClock(message.createdAt), props.streaming ? "Working" : ""].filter(Boolean).join(" · ");
+  const lane = <LaneBadge lane={props.lane} clock={clockLabel || undefined} />;
+  const foldForCleanAnswer = (!isError && hasActivityStrip && !(session.isLocalPrivate || message.isLocalPrivate))
+    ? workFold(text, message.work, props.streaming)
+    : null;
   return (
     <div class={`turn assistant${line}`} data-message-id={message.id} onContextMenu={onContextMenu}>
       {head(deletable || triggerReply ? <span class="lane-line">{lane}<MessageMenuButton session={session} messageID={message.id} align="start" onReply={triggerReply} canDelete={deletable} /></span> : lane)}
@@ -814,15 +848,32 @@ export function MessageRow(props: {
               {message.author}
             </div>
           ) : null}
-          {steps.length ? <ReasoningSteps steps={steps} streaming={props.streaming}
+          {!hasActivityStrip && steps.length ? <ReasoningSteps steps={steps} streaming={props.streaming}
             load={message.reasoningBytes ? () => remote.reasoningSteps(session.id, message.id, props.streaming) : undefined} /> : null}
           {apps.length ? <MCPAppStack sessionID={session.id} apps={apps} /> : null}
           {showsBrowserPreview(message.activities, props.streaming) ? (
             <BrowserCard live={props.streaming} activityKey={latestBrowserActivityKey(message.activities)} />
           ) : null}
-          {!isError ? <ReplyText message={message} session={session} settled={settled} streaming={props.streaming} /> : null}
-          {isError ? null : Array.isArray(message.cards) && message.cards.length ? (
-            <CardStack cards={message.cards} />
+          {!isError ? (
+            foldForCleanAnswer ? (
+              foldForCleanAnswer.answer.trim() ? (
+                <ReplyParts text={foldForCleanAnswer.answer} message={message} session={session} settled={[]} base={foldForCleanAnswer.noteBlocks} />
+              ) : props.streaming && latestNote(foldForCleanAnswer.notes) ? (
+                <div class="reasoning-now"><Markdown text={latestNote(foldForCleanAnswer.notes)} /></div>
+              ) : null
+            ) : (
+              <ReplyText message={message} session={session} settled={hasActivityStrip ? [] : settled} streaming={props.streaming} />
+            )
+          ) : null}
+          {hasActivityStrip && activityModel ? (
+            <TurnActivityStrip
+              model={activityModel}
+              selected={activitySelected}
+              onOpen={() => nav.openActivityInspector(message.id)}
+            />
+          ) : null}
+          {isError ? null : nonBuildCards.length ? (
+            <CardStack cards={nonBuildCards} />
           ) : (
             <>
               {message.weatherCard ? <WeatherCardView card={message.weatherCard} /> : null}

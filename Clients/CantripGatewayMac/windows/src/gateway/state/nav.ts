@@ -14,8 +14,8 @@ export const SECTIONS: { id: Section; title: string; icon: "bubble.left.and.bubb
   { id: "artifacts", title: "Artifacts", icon: "square.grid.2x2" },
 ];
 
-export type InspectorSegment = "live" | "spaces" | "terminal";
-export type AgentInspectorSegment = "profile" | "spaces" | "comms";
+export type InspectorSegment = "activity" | "live" | "spaces" | "terminal";
+export type AgentInspectorSegment = "activity" | "profile" | "spaces" | "comms";
 
 export type SheetState =
   | { kind: "background"; focusSessionID?: string }
@@ -75,6 +75,16 @@ export const inspectorOpen = persisted("gateway.inspectorOpen", true);
 export const inspectorSegment = signal<InspectorSegment>("live");
 export const agentInspectorSegment = signal<AgentInspectorSegment>("profile");
 export const inspectorSpaceID = signal<string | null>(null);
+export const inspectedActivityMessageID = signal<string | null>(null);
+
+export function openActivityInspector(messageID?: string): void {
+  batch(() => {
+    if (messageID) inspectedActivityMessageID.value = messageID;
+    if (openAgentID.value) agentInspectorSegment.value = "activity";
+    else inspectorSegment.value = "activity";
+    inspectorOpen.value = true;
+  });
+}
 /** Inline sidebar tab search state. */
 export const tabSearchOpen = signal(false);
 export const tabSearchQuery = signal("");

@@ -152,38 +152,58 @@ struct MacHomeChatView: View {
             }
             let hasOutboxItems = remote.selectedSessionID.map { !remote.outboxItems(forSession: $0).isEmpty } == true
             if vm.turns.isEmpty && !hasOutboxItems { emptyState }
-            let threadLines = CantripThreadLine.lines(in: remote.selectedSession?.transcript ?? [])
+            let transcriptMessages = remote.selectedSession?.transcript ?? []
+            let threadLines = CantripThreadLine.lines(in: transcriptMessages)
+            let foldedConsultations = CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
             let canReply = remote.selectedSession?.supportsMessageReplies == true
             ForEach(vm.turns) { turn in
                 let message = vm.remoteMessage(for: turn.id)
-                TurnView(
-                    turn: turn,
-                    remote: remote,
-                    cantripSessionID: remote.selectedSessionID,
-                    remoteMessage: message,
-                    onAction: { vm.send($0.command) },
-                    onApproval: { vm.approveRun($0, for: turn.id) },
-                    // Handoff cards open the tab right here, in the sidebar's Tabs section.
-                    onOpenTab: { navigation.openTab($0) },
-                    onOpenSpace: isTab ? nil : { navigation.openSpace($0) },
-                    onReply: canReply ? { draft in
-                        guard let sessionID = remote.selectedSessionID else { return }
-                        replyDrafts[remoteDraftKey(sessionID)] = draft
-                        focusComposerField()
-                    } : nil,
-                    onJumpToMessage: { messageID in
-                        guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
-                        jumpToTurnID = turnID
-                        jumpToTurnNonce += 1
-                    },
-                    threadLine: message.flatMap { threadLines[$0.id] }
-                )
-                .equatable()
-                .id(turn.id)
-                if let message, message.isPreview == true {
-                    CantripMessageDetailsButton(
-                        model: remote, message: message, sessionID: remote.selectedSessionID ?? ""
+                if let message, foldedConsultations.foldedIDs.contains(message.id) {
+                    EmptyView()
+                } else {
+                    TurnView(
+                        turn: turn,
+                        remote: remote,
+                        cantripSessionID: remote.selectedSessionID,
+                        remoteMessage: message,
+                        onAction: { vm.send($0.command) },
+                        onApproval: { vm.approveRun($0, for: turn.id) },
+                        // Handoff cards open the tab right here, in the sidebar's Tabs section.
+                        onOpenTab: { navigation.openTab($0) },
+                        onOpenSpace: isTab ? nil : { navigation.openSpace($0) },
+                        onReply: canReply ? { draft in
+                            guard let sessionID = remote.selectedSessionID else { return }
+                            replyDrafts[remoteDraftKey(sessionID)] = draft
+                            focusComposerField()
+                        } : nil,
+                        onJumpToMessage: { messageID in
+                            guard let turnID = vm.turnID(forRemoteMessageID: messageID) else { return }
+                            jumpToTurnID = turnID
+                            jumpToTurnNonce += 1
+                        },
+                        onOpenActivity: {
+                            navigation.inspectedActivityMessageID = message?.id
+                            if isTab, remote.selectedAgent != nil {
+                                navigation.agentInspectorSegment = .activity
+                            } else {
+                                navigation.inspectorSegment = .activity
+                            }
+                            navigation.showingInspector = true
+                        },
+                        foldedConsultations: message.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
+                        isActivityInspected: navigation.showingInspector
+                            && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)
+                                || navigation.inspectorSegment == .activity)
+                            && navigation.inspectedActivityMessageID == message?.id,
+                        threadLine: message.flatMap { threadLines[$0.id] }
                     )
+                    .equatable()
+                    .id(turn.id)
+                    if let message, message.isPreview == true {
+                        CantripMessageDetailsButton(
+                            model: remote, message: message, sessionID: remote.selectedSessionID ?? ""
+                        )
+                    }
                 }
             }
             CantripOutboxTranscript(model: remote, sessionID: remote.selectedSessionID, style: .cantrip)

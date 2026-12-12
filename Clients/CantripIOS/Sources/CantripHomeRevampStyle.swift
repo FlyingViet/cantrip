@@ -36,6 +36,14 @@ enum CantripHomeTheme {
 
     // Appearance-aware helpers: preserve exact Concept 1 charcoal surfaces in Dark Mode while
     // keeping top bar, sidebar, and chat canvas seamless if rendered in Light Mode.
+    static func inspectorBackground(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? inspectorBackground : Color(red: 0.945, green: 0.955, blue: 0.972)
+    }
+
+    static func elevatedSurface(for colorScheme: ColorScheme) -> Color {
+        colorScheme == .dark ? elevatedSurface : Color.white
+    }
+
     static func canvasSurface(for colorScheme: ColorScheme) -> Color {
         colorScheme == .dark ? canvasBackground : Color(red: 0.969, green: 0.973, blue: 0.980)
     }

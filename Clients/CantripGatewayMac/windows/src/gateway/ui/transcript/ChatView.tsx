@@ -15,6 +15,7 @@ import {
 import { toReplyWirePayload, type ReplyDraft } from "../../state/messageReply";
 import { threadLines } from "../../state/threads";
 import { BackgroundTaskButton, PinnedSubagents } from "../activity/Subagents";
+import { foldTurnConsultations } from "../activity/TurnActivity";
 import { QueueButton } from "../activity/Queue";
 import { Icon } from "../icons";
 import { alertDialog, openMenu, Spinner, toast } from "../kit";
@@ -271,20 +272,24 @@ function Transcript(props: {
           ) : null}
           {props.isTab && session?.parentID && session.child ? <ChildBanner parentID={session.parentID} child={session.child} /> : null}
           {!messages.length ? <EmptyState isTab={props.isTab} log={props.log} loaded={props.detailLoaded} /> : null}
-          {session ? messages.map((message) => (
-            <MessageRow key={message.id} message={message} session={session} lane={lane}
-              streaming={Boolean(session.isStreaming && message.id === lastAssistantID)} reported={reported} threadLine={lines.get(message.id)}
-              onReply={props.onReply}
-              onJumpToMessage={(targetID) => {
-                const node = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(targetID)}"]`);
-                if (!node) return;
-                follow.current = false;
-                node.scrollIntoView({ behavior: "smooth", block: "center" });
-                node.classList.remove("jump-flash");
-                void node.offsetWidth;
-                node.classList.add("jump-flash");
-              }} />
-          )) : null}
+          {session ? (() => {
+            const folded = foldTurnConsultations(messages);
+            return messages.filter((m) => !folded.foldedIDs.has(m.id)).map((message) => (
+              <MessageRow key={message.id} message={message} session={session} lane={lane}
+                streaming={Boolean(session.isStreaming && message.id === lastAssistantID)} reported={reported} threadLine={lines.get(message.id)}
+                foldedConsultations={folded.byOwner.get(message.id) ?? []}
+                onReply={props.onReply}
+                onJumpToMessage={(targetID) => {
+                  const node = scroller.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(targetID)}"]`);
+                  if (!node) return;
+                  follow.current = false;
+                  node.scrollIntoView({ behavior: "smooth", block: "center" });
+                  node.classList.remove("jump-flash");
+                  void node.offsetWidth;
+                  node.classList.add("jump-flash");
+                }} />
+            ));
+          })() : null}
           {session && !props.log ? <InputTranscript session={session} /> : null}
         </div>
       </div>

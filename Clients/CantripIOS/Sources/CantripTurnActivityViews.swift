@@ -1,0 +1,1488 @@
+import SwiftUI
+import MarkdownUI
+#if canImport(UIKit)
+import UIKit
+#elseif canImport(AppKit)
+import AppKit
+#endif
+
+// MARK: - Formatting helpers (timestamps & durations)
+
+enum CantripActivityTimeFormat {
+    private static let clockFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateStyle = .none
+        df.timeStyle = .short
+        return df
+    }()
+
+    static func clock(_ unixSeconds: TimeInterval?) -> String? {
+        guard let unixSeconds, unixSeconds.isFinite, unixSeconds > 0 else { return nil }
+        return clockFormatter.string(from: Date(timeIntervalSince1970: unixSeconds))
+    }
+
+    static func duration(_ seconds: TimeInterval?) -> String? {
+        guard let seconds, seconds.isFinite, seconds >= 0 else { return nil }
+        let total = Int(seconds.rounded(.down))
+        if total < 60 {
+            return String(format: "0:%02d", total)
+        }
+        let mins = total / 60
+        let secs = total % 60
+        if mins < 60 {
+            return "\(mins)m \(String(format: "%02d", secs))s"
+        }
+        let hours = mins / 60
+        let remMins = mins % 60
+        return "\(hours)h \(remMins)m"
+    }
+
+    static func liveDuration(startedAt: TimeInterval?, finishedAt: TimeInterval?, now: Date) -> String? {
+        guard let startedAt, startedAt.isFinite, startedAt > 0 else { return nil }
+        let end = finishedAt ?? now.timeIntervalSince1970
+        return duration(max(0, end - startedAt))
+    }
+}
+
+// MARK: - Turn Activity Model (Option 1 — Cantrip iOS / Duo / macOS Home Window)
+
+struct CantripTurnActivityModel: Equatable {
+    enum SummaryTone: Equatable {
+        case muted, active, warning, danger
+    }
+
+    let messageID: String
+    let sessionID: String?
+    let turnTitle: String
+    let createdAt: TimeInterval?
+    let completedAt: TimeInterval?
+    let isStreaming: Bool
+    let timeline: [CantripTurnActivityEvent]
+    let builds: [CantripRemoteBuildRun]
+    let notesText: String?
+    let noteCount: Int
+    let reasoningBytes: Int?
+    let activitiesByID: [String: CantripRemoteActivity]
+
+    var buildEvents: [CantripTurnActivityEvent] { timeline.filter { $0.kind == "build" } }
+    var consultationEvents: [CantripTurnActivityEvent] { timeline.filter { $0.kind == "consultation" } }
+    var stepEvents: [CantripTurnActivityEvent] {
+        timeline.filter { $0.kind == "step" || $0.kind == "subagent" || $0.kind == "reasoning" || $0.kind == "note" }
+    }
+
+    var hasActivity: Bool {
+        !timeline.isEmpty || !(notesText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var activeCount: Int {
+        timeline.filter(\.isActive).count
+    }
+
+    var isRunning: Bool {
+        isStreaming || activeCount > 0
+    }
+
+    var latestBuildEvent: CantripTurnActivityEvent? {
+        buildEvents.last(where: \.isActive) ?? buildEvents.last
+    }
+
+    var resolvedEarlierFailedBuilds: [CantripTurnActivityEvent] {
+        guard let latest = latestBuildEvent, latest.state == "succeeded" else { return [] }
+        return buildEvents.filter { $0.id != latest.id && $0.state == "failed" }
+    }
+
+    var hasUnresolvedFailure: Bool {
+        if let latest = latestBuildEvent, latest.state == "failed" { return true }
+        return consultationEvents.contains { $0.state == "failed" }
+    }
+
+    var needsInput: Bool {
+        consultationEvents.contains { $0.state == "needsInput" }
+    }
+
+    var totalItemCount: Int {
+        max(timeline.count - resolvedEarlierFailedBuilds.count, noteCount)
+    }
+
+    var progressFraction: Double? {
+        guard isRunning else { return nil }
+        if let runningBuild = builds.last(where: { $0.state == "running" }) {
+            if let step = runningBuild.step, step.total > 0 {
+                return max(0.08, min(1.0, Double(step.current) / Double(step.total)))
+            }
+            if let start = runningBuild.startedAt, let exp = runningBuild.expectedSeconds, exp > 0 {
+                let elapsed = max(0, Date().timeIntervalSince1970 - start)
+                return max(0.08, min(0.95, elapsed / exp))
+            }
+        }
+        if !consultationEvents.isEmpty {
+            let done = consultationEvents.filter { !$0.isActive }.count
+            if done > 0, done < consultationEvents.count {
+                return Double(done) / Double(consultationEvents.count)
+            }
+        }
+        return nil
+    }
+
+    /// Maps each assistant message ID to its folded `isAsk` consultation `.handoff` results,
+    /// returning the set of `.handoff` message IDs absorbed into those assistant turns.
+    static func foldConsultations(in messages: [CantripRemoteMessage]) -> (byOwner: [String: [CantripRemoteHandoffResult]], foldedIDs: Set<String>) {
+        var byOwner: [String: [CantripRemoteHandoffResult]] = [:]
+        var foldedIDs: Set<String> = []
+        let assistantIDs = Set(messages.filter(\.isAssistantReply).map(\.id))
+
+        for (index, msg) in messages.enumerated() {
+            guard msg.isHandoffResult, let result = msg.handoffResult, result.isAsk else { continue }
+            var owner: String?
+            if let explicit = msg.activityOwnerMessageID, assistantIDs.contains(explicit) {
+                owner = explicit
+            } else if let threadID = msg.threadID {
+                owner = messages.last(where: { $0.isAssistantReply && $0.threadID == threadID })?.id
+            }
+            if owner == nil {
+                owner = messages[..<index].last(where: \.isAssistantReply)?.id
+                    ?? messages[(index + 1)...].first(where: \.isAssistantReply)?.id
+            }
+            if let owner {
+                byOwner[owner, default: []].append(result)
+                foldedIDs.insert(msg.id)
+            }
+        }
+        return (byOwner, foldedIDs)
+    }
+
+    static func make(
+        message: CantripRemoteMessage,
+        sessionID: String?,
+        foldedConsultations: [CantripRemoteHandoffResult],
+        streaming: Bool,
+        isLocalPrivate: Bool
+    ) -> CantripTurnActivityModel {
+        var events = message.activityTimeline ?? []
+        var seen = Set(events.map(\.id))
+        var seq = (events.map(\.sequence).max() ?? 0) + 1
+
+        // Backfill structured builds if the host didn't populate activityTimeline.
+        let builds = message.builds ?? []
+        for run in builds {
+            let eid = "build:\(run.id)"
+            guard !seen.contains(eid) else { continue }
+            seen.insert(eid)
+            let anchor = run.finishedAt ?? run.startedAt ?? message.createdAt ?? 0
+            events.append(CantripTurnActivityEvent(
+                id: eid,
+                kind: "build",
+                title: run.title,
+                detail: run.project,
+                state: run.state,
+                startedAt: run.startedAt,
+                finishedAt: run.finishedAt,
+                timelineAt: anchor,
+                sequence: seq,
+                durationSeconds: run.duration,
+                exitCode: run.exitCode,
+                project: run.project,
+                isTransfer: run.isTransfer,
+                logText: run.logText,
+                activityID: run.id
+            ))
+            seq += 1
+        }
+
+        // Backfill legacy build CardDocument if connected to an older Mac host without `builds`.
+        if builds.isEmpty, let cards = message.cards {
+            let iso = ISO8601DateFormatter()
+            for card in cards where card.type == "build" || card.type == "transfer" {
+                let eid = "build:\(card.id)"
+                guard !seen.contains(eid) else { continue }
+                seen.insert(eid)
+                let title = card.blocks.first(where: { $0.type == "header" })?.title ?? card.source?.name ?? "Build"
+                let progress = card.blocks.first(where: { $0.type == "progress" })
+                let startSec = progress?.startedAt.flatMap { iso.date(from: $0)?.timeIntervalSince1970 }
+                let endSec = progress?.finishedAt.flatMap { iso.date(from: $0)?.timeIntervalSince1970 }
+                let stateRaw: String = {
+                    if endSec == nil && progress?.tone == nil { return "running" }
+                    switch progress?.tone {
+                    case "negative": return "failed"
+                    case "warning": return "stopped"
+                    case "positive": return "succeeded"
+                    default: return endSec == nil ? "running" : "succeeded"
+                    }
+                }()
+                let anchor = endSec ?? startSec ?? message.createdAt ?? 0
+                let dur: Double? = (startSec != nil && endSec != nil) ? max(0, endSec! - startSec!) : nil
+                events.append(CantripTurnActivityEvent(
+                    id: eid,
+                    kind: "build",
+                    title: title,
+                    detail: progress?.detail,
+                    state: stateRaw,
+                    startedAt: startSec,
+                    finishedAt: endSec,
+                    timelineAt: anchor,
+                    sequence: seq,
+                    durationSeconds: dur,
+                    isTransfer: card.type == "transfer"
+                ))
+                seq += 1
+            }
+        }
+
+        // Backfill reasoning steps if absent from activityTimeline.
+        let rSteps = CantripReasoningFormat.steps(for: message, thinking: message.thinking)
+        for (idx, step) in rSteps.enumerated() {
+            let num = step.number ?? (idx + 1)
+            let eid = "reasoning:\(num)"
+            if let existingIdx = events.firstIndex(where: { $0.id == eid }) {
+                if (events[existingIdx].detail ?? "").isEmpty, !step.text.isEmpty {
+                    events[existingIdx].detail = step.text
+                }
+                continue
+            }
+            seen.insert(eid)
+            let ts = step.timestamp ?? message.createdAt ?? 0
+            events.append(CantripTurnActivityEvent(
+                id: eid,
+                kind: "reasoning",
+                title: step.title,
+                detail: step.text.isEmpty ? nil : step.text,
+                state: streaming && idx == rSteps.count - 1 ? "running" : "completed",
+                startedAt: step.timestamp,
+                finishedAt: step.timestamp,
+                timelineAt: ts,
+                sequence: seq,
+                stepNumber: num
+            ))
+            seq += 1
+        }
+
+        // Backfill non-build tool activities.
+        let buildActivityIDs = Set(builds.map(\.id))
+        for act in message.activities where !buildActivityIDs.contains(act.id) {
+            let eid = "step:\(act.id)"
+            guard !seen.contains(eid) else { continue }
+            seen.insert(eid)
+            let anchor = act.finishedAt ?? act.startedAt ?? message.createdAt ?? 0
+            let dur: Double? = (act.startedAt != nil && act.finishedAt != nil)
+                ? max(0, act.finishedAt! - act.startedAt!) : nil
+            events.append(CantripTurnActivityEvent(
+                id: eid,
+                kind: "step",
+                title: act.title,
+                detail: act.input,
+                state: act.state,
+                startedAt: act.startedAt,
+                finishedAt: act.finishedAt,
+                timelineAt: anchor,
+                sequence: seq,
+                durationSeconds: dur,
+                toolName: act.toolName,
+                logText: act.output,
+                activityID: act.id
+            ))
+            seq += 1
+        }
+
+        // Backfill subagents.
+        for sub in message.subagents ?? [] {
+            let eid = "subagent:\(sub.id)"
+            guard !seen.contains(eid) else { continue }
+            seen.insert(eid)
+            let anchor = sub.finishedAt ?? sub.startedAt ?? message.createdAt ?? 0
+            let dur: Double? = (sub.startedAt != nil && sub.finishedAt != nil)
+                ? max(0, sub.finishedAt! - sub.startedAt!) : nil
+            events.append(CantripTurnActivityEvent(
+                id: eid,
+                kind: "subagent",
+                title: sub.name.isEmpty ? sub.agentType : sub.name,
+                detail: sub.summary.isEmpty ? sub.latestMessage : sub.summary,
+                state: sub.status.isLive ? "running" : (sub.status == .failed ? "failed" : "completed"),
+                startedAt: sub.startedAt,
+                finishedAt: sub.finishedAt,
+                timelineAt: anchor,
+                sequence: seq,
+                durationSeconds: dur,
+                activityID: sub.id
+            ))
+            seq += 1
+        }
+
+        // Merge folded consultations (ensuring fullOutput & completion order are preserved).
+        for card in foldedConsultations {
+            let eid = "consult:\(card.delegationID)"
+            let name = card.tabTitle.isEmpty ? "Specialist Agent" : card.tabTitle
+            let end = (card.state != .working && card.state != .needsInput) ? (card.finishedAt ?? card.updatedAt) : nil
+            if let existingIdx = events.firstIndex(where: { $0.id == eid }) {
+                if (events[existingIdx].fullOutput ?? "").isEmpty, !card.formattedOutput.isEmpty {
+                    events[existingIdx].fullOutput = card.formattedOutput
+                }
+                continue
+            }
+            seen.insert(eid)
+            let dur: Double? = (card.startedAt != nil && end != nil) ? max(0, end! - card.startedAt!) : nil
+            events.append(CantripTurnActivityEvent(
+                id: eid,
+                kind: "consultation",
+                title: card.isAsk ? "Consulted @\(name)" : name,
+                detail: card.summary.trimmingCharacters(in: .whitespacesAndNewlines),
+                state: card.state.rawValue,
+                startedAt: card.startedAt,
+                finishedAt: end,
+                timelineAt: end ?? card.startedAt ?? message.createdAt ?? 0,
+                sequence: seq,
+                durationSeconds: dur,
+                agentName: name,
+                agentAccent: card.agentAccent,
+                delegationID: card.delegationID,
+                tabID: card.tabID,
+                isAsk: card.isAsk,
+                fullOutput: card.formattedOutput.isEmpty ? nil : card.formattedOutput
+            ))
+            seq += 1
+        }
+
+        events.sort { lhs, rhs in
+            if lhs.timelineAt != rhs.timelineAt { return lhs.timelineAt < rhs.timelineAt }
+            return lhs.sequence < rhs.sequence
+        }
+
+        let fold = isLocalPrivate ? nil : CantripWorkFold.make(text: message.presentedText, work: message.work, streaming: streaming)
+        let title = (message.author?.isEmpty == false) ? message.author! : "Cantrip"
+        let actMap = Dictionary(message.activities.map { ($0.id, $0) }, uniquingKeysWith: { _, latest in latest })
+
+        return CantripTurnActivityModel(
+            messageID: message.id,
+            sessionID: sessionID,
+            turnTitle: title,
+            createdAt: message.createdAt,
+            completedAt: message.completedAt,
+            isStreaming: streaming,
+            timeline: events,
+            builds: builds,
+            notesText: fold?.notes,
+            noteCount: fold?.work.notes ?? 0,
+            reasoningBytes: message.reasoningBytes,
+            activitiesByID: actMap
+        )
+    }
+
+    /// Standalone fallback for an unattached `isAsk` handoff card with no adjacent assistant turn.
+    static func standaloneConsultation(
+        messageID: String,
+        sessionID: String?,
+        result: CantripRemoteHandoffResult
+    ) -> CantripTurnActivityModel {
+        let name = result.tabTitle.isEmpty ? "Specialist Agent" : result.tabTitle
+        let end = (result.state != .working && result.state != .needsInput) ? (result.finishedAt ?? result.updatedAt) : nil
+        let dur: Double? = (result.startedAt != nil && end != nil) ? max(0, end! - result.startedAt!) : nil
+        let event = CantripTurnActivityEvent(
+            id: "consult:\(result.delegationID)",
+            kind: "consultation",
+            title: result.isAsk ? "Consulted @\(name)" : name,
+            detail: result.summary.trimmingCharacters(in: .whitespacesAndNewlines),
+            state: result.state.rawValue,
+            startedAt: result.startedAt,
+            finishedAt: end,
+            timelineAt: end ?? result.startedAt ?? 0,
+            sequence: 1,
+            durationSeconds: dur,
+            agentName: name,
+            agentAccent: result.agentAccent,
+            delegationID: result.delegationID,
+            tabID: result.tabID,
+            isAsk: result.isAsk,
+            fullOutput: result.formattedOutput.isEmpty ? nil : result.formattedOutput
+        )
+        return CantripTurnActivityModel(
+            messageID: messageID,
+            sessionID: sessionID,
+            turnTitle: "@\(name)",
+            createdAt: result.startedAt,
+            completedAt: end,
+            isStreaming: result.state == .working,
+            timeline: [event],
+            builds: [],
+            notesText: nil,
+            noteCount: 0,
+            reasoningBytes: nil,
+            activitiesByID: [:]
+        )
+    }
+
+    func summarySegments(now: Date) -> [(text: String, tone: SummaryTone)] {
+        var parts: [(String, SummaryTone)] = []
+
+        if let latest = latestBuildEvent {
+            let dur = CantripActivityTimeFormat.liveDuration(startedAt: latest.startedAt, finishedAt: latest.finishedAt, now: now)
+            let label = [latest.title, dur].compactMap { $0 }.joined(separator: " ")
+            let tone: SummaryTone = latest.state == "failed" ? .danger : (latest.isActive ? .active : .muted)
+            parts.append((label, tone))
+        }
+
+        if !consultationEvents.isEmpty {
+            let done = consultationEvents.filter { !$0.isActive }.count
+            let active = consultationEvents.filter(\.isActive).count
+            if done > 0 && active > 0 {
+                parts.append(("\(done) \(done == 1 ? "consult" : "consults") done", .muted))
+                parts.append(("\(active) working", .warning))
+            } else if active > 0 {
+                parts.append(("\(active) \(active == 1 ? "consult" : "consults") working", .warning))
+            } else {
+                parts.append(("\(done) \(done == 1 ? "consult" : "consults")", .muted))
+            }
+        }
+
+        let toolCount = timeline.filter { $0.kind == "step" || $0.kind == "subagent" }.count
+        let reasoningCount = timeline.filter { $0.kind == "reasoning" }.count
+        if toolCount > 0 {
+            parts.append(("\(toolCount) \(toolCount == 1 ? "step" : "steps")", .muted))
+        } else if reasoningCount > 0 && parts.isEmpty {
+            if isRunning, let latestReasoning = timeline.last(where: { $0.kind == "reasoning" }) {
+                parts.append((latestReasoning.title, .muted))
+            } else {
+                parts.append(("\(reasoningCount) \(reasoningCount == 1 ? "step" : "steps")", .muted))
+            }
+        }
+
+        if parts.isEmpty && noteCount > 0 {
+            parts.append(("\(noteCount) \(noteCount == 1 ? "note" : "notes")", .muted))
+        }
+
+        if !isRunning {
+            if let start = createdAt, let end = completedAt ?? timeline.compactMap(\.finishedAt).max(),
+               end - start >= 1,
+               let dur = CantripActivityTimeFormat.duration(end - start) {
+                parts.append((dur, .muted))
+            }
+            if let ts = CantripActivityTimeFormat.clock(completedAt ?? timeline.map(\.timelineAt).filter({ $0 > 0 }).max() ?? createdAt) {
+                parts.append((ts, .muted))
+            }
+        } else if let start = createdAt ?? timeline.compactMap(\.startedAt).filter({ $0 > 0 }).min(),
+                  latestBuildEvent == nil,
+                  let live = CantripActivityTimeFormat.liveDuration(startedAt: start, finishedAt: nil, now: now) {
+            parts.append((live, .muted))
+        }
+
+        return parts
+    }
+}
+
+// MARK: - Option 1 Single Quiet Activity Strip (Cantrip Chat)
+
+struct CantripTurnActivityStrip: View {
+    let model: CantripTurnActivityModel
+    var isSelected: Bool = false
+    let onOpen: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    private var minStripHeight: CGFloat {
+        #if os(macOS)
+        return 42
+        #else
+        return 48
+        #endif
+    }
+
+    private var surfaceFill: Color {
+        if colorScheme == .dark {
+            return isSelected ? Color(red: 0.145, green: 0.165, blue: 0.215) : Color(red: 0.105, green: 0.118, blue: 0.148)
+        }
+        return isSelected ? Color.black.opacity(0.065) : Color.black.opacity(0.038)
+    }
+
+    private var borderStroke: Color {
+        if isSelected {
+            return CantripHomeTheme.accentSky.opacity(0.55)
+        }
+        return colorScheme == .dark ? Color.white.opacity(0.09) : Color.black.opacity(0.10)
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: model.isRunning ? 1 : 60)) { context in
+            let segments = model.summarySegments(now: context.date)
+            Button(action: onOpen) {
+                VStack(spacing: 0) {
+                    Group {
+                        if dynamicTypeSize.isAccessibilitySize {
+                            VStack(alignment: .leading, spacing: 6) {
+                                HStack(spacing: 8) {
+                                    statusGlyph
+                                    Text("Activity")
+                                        .font(.callout.weight(.semibold))
+                                        .foregroundStyle(.primary)
+                                    Spacer(minLength: 4)
+                                    trailingCountAndChevron
+                                }
+                                if !segments.isEmpty {
+                                    Text(segments.map(\.text).joined(separator: " · "))
+                                        .font(.footnote)
+                                        .monospacedDigit()
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                        } else {
+                            HStack(spacing: 8) {
+                                statusGlyph
+                                Text("Activity")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .fixedSize()
+                                if !segments.isEmpty {
+                                    Text("·")
+                                        .font(.system(size: 12.5))
+                                        .foregroundStyle(.tertiary)
+                                    summaryRow(segments)
+                                        .frame(minWidth: 0, alignment: .leading)
+                                        .layoutPriority(1)
+                                }
+                                Spacer(minLength: 6)
+                                trailingCountAndChevron
+                            }
+                            .padding(.horizontal, 12)
+                            .frame(minHeight: minStripHeight)
+                        }
+                    }
+                    .contentShape(Rectangle())
+
+                    if model.isRunning {
+                        progressHairline
+                    }
+                }
+                .background(surfaceFill, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .strokeBorder(borderStroke, lineWidth: 1)
+                )
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(accessibilityLabel(segments))
+            .accessibilityHint("Opens Activity Inspector")
+            .accessibilityIdentifier("cantrip.activity.strip.\(model.messageID)")
+        }
+    }
+
+    private func summaryAttributedString(_ segments: [(text: String, tone: CantripTurnActivityModel.SummaryTone)]) -> AttributedString {
+        var result = AttributedString()
+        for (idx, seg) in segments.enumerated() {
+            if idx > 0 {
+                var sep = AttributedString(" · ")
+                sep.foregroundColor = .secondary.opacity(0.65)
+                result.append(sep)
+            }
+            var piece = AttributedString(seg.text)
+            piece.foregroundColor = color(for: seg.tone)
+            piece.font = .system(size: 12.5, weight: seg.tone == .muted ? .regular : .medium).monospacedDigit()
+            result.append(piece)
+        }
+        return result
+    }
+
+    private func summaryRow(_ segments: [(text: String, tone: CantripTurnActivityModel.SummaryTone)]) -> some View {
+        Text(summaryAttributedString(segments))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var trailingCountAndChevron: some View {
+        HStack(spacing: 4) {
+            if model.totalItemCount > 0 {
+                #if os(macOS)
+                Text("\(model.totalItemCount) \(model.totalItemCount == 1 ? "item" : "items")")
+                    .font(.system(size: 12))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                #else
+                Text("\(model.totalItemCount)")
+                    .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                #endif
+            }
+            Image(systemName: "chevron.right")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.tertiary)
+        }
+    }
+
+    private func semanticGreen() -> Color {
+        colorScheme == .dark ? Color(red: 0.24, green: 0.86, blue: 0.56) : Color(red: 0.05, green: 0.48, blue: 0.24)
+    }
+
+    private func semanticAmber() -> Color {
+        colorScheme == .dark ? Color(red: 0.99, green: 0.76, blue: 0.22) : Color(red: 0.60, green: 0.34, blue: 0.0)
+    }
+
+    private func semanticRed() -> Color {
+        colorScheme == .dark ? Color(red: 1.0, green: 0.42, blue: 0.42) : Color(red: 0.76, green: 0.11, blue: 0.11)
+    }
+
+    private func semanticBlue() -> Color {
+        colorScheme == .dark ? Color(red: 0.38, green: 0.66, blue: 0.99) : Color(red: 0.04, green: 0.37, blue: 0.83)
+    }
+
+    @ViewBuilder
+    private var statusGlyph: some View {
+        if model.isRunning {
+            ProgressView()
+                .controlSize(.small)
+                #if os(macOS)
+                .scaleEffect(0.72)
+                #endif
+                .tint(semanticBlue())
+                .frame(width: 16, height: 16)
+        } else if model.needsInput {
+            Image(systemName: "questionmark.circle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(semanticAmber())
+        } else if model.hasUnresolvedFailure {
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(semanticRed())
+        } else {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(semanticGreen())
+        }
+    }
+
+    private var progressHairline: some View {
+        GeometryReader { geo in
+            let fraction = max(0.20, min(1.0, model.progressFraction ?? 0.56))
+            ZStack(alignment: .leading) {
+                Rectangle().fill(colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.06))
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            colors: [semanticBlue(), semanticGreen()],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: geo.size.width * fraction)
+            }
+        }
+        .frame(height: 2)
+    }
+
+    private func color(for tone: CantripTurnActivityModel.SummaryTone) -> Color {
+        switch tone {
+        case .muted: return .secondary
+        case .active: return semanticBlue()
+        case .warning: return semanticAmber()
+        case .danger: return semanticRed()
+        }
+    }
+
+    private func accessibilityLabel(_ segments: [(text: String, tone: CantripTurnActivityModel.SummaryTone)]) -> String {
+        let joined = segments.map(\.text).joined(separator: ", ")
+        let state = model.isRunning ? "Running" : (model.hasUnresolvedFailure ? "Failed" : "Completed")
+        return joined.isEmpty ? "Activity, \(state)" : "Activity, \(state): \(joined)"
+    }
+}
+
+// MARK: - Inspector -> Activity Segment View
+
+enum CantripActivityInspectorFilter: String, CaseIterable, Identifiable {
+    case timeline
+    case builds
+    case agents
+    case steps
+
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .timeline: return "All"
+        case .builds: return "Builds"
+        case .agents: return "Agents"
+        case .steps: return "Steps"
+        }
+    }
+}
+
+struct CantripActivityInspectorSegmentView: View {
+    @ObservedObject var remote: CantripRemoteModel
+    @Binding var selectedMessageID: String?
+    let onOpenTab: (String) -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var filter: CantripActivityInspectorFilter = .timeline
+    @State private var expandedIDs: Set<String> = []
+    @State private var showResolvedFailures = false
+    @State private var loadedReasoningByMsg: [String: [CantripRemoteReasoningStep]] = [:]
+    @State private var loadingReasoningMsgID: String? = nil
+    @State private var loadedStepOutputByKey: [String: (input: String?, output: String?)] = [:]
+    @State private var loadingStepKey: String? = nil
+    @State private var readingEvent: CantripTurnActivityEvent? = nil
+
+    private var session: CantripRemoteSession? {
+        remote.selectedSession
+    }
+
+    private var activityTurns: [CantripTurnActivityModel] {
+        guard let session else { return [] }
+        let transcript = session.transcript
+        let folded = CantripTurnActivityModel.foldConsultations(in: transcript)
+        let liveReplyID = session.isStreaming ? transcript.last(where: \.isAssistantReply)?.id : nil
+        var list: [CantripTurnActivityModel] = []
+        for msg in transcript {
+            if msg.isAssistantReply {
+                let model = CantripTurnActivityModel.make(
+                    message: msg,
+                    sessionID: session.id,
+                    foldedConsultations: folded.byOwner[msg.id] ?? [],
+                    streaming: msg.id == liveReplyID,
+                    isLocalPrivate: session.isLocalPrivate == true || msg.isLocalPrivate == true
+                )
+                if model.hasActivity { list.append(model) }
+            } else if msg.isHandoffResult, let result = msg.handoffResult, result.isAsk, !folded.foldedIDs.contains(msg.id) {
+                list.append(CantripTurnActivityModel.standaloneConsultation(
+                    messageID: msg.id,
+                    sessionID: session.id,
+                    result: result
+                ))
+            }
+        }
+        return list
+    }
+
+    private var activeIndex: Int? {
+        guard !activityTurns.isEmpty else { return nil }
+        if let target = selectedMessageID,
+           let idx = activityTurns.firstIndex(where: { $0.messageID == target }) {
+            return idx
+        }
+        return activityTurns.indices.last
+    }
+
+    private var activeModel: CantripTurnActivityModel? {
+        activeIndex.map { activityTurns[$0] }
+    }
+
+    private var cardSurface: Color {
+        colorScheme == .dark ? Color.white.opacity(0.04) : Color.black.opacity(0.035)
+    }
+
+    private var cardBorder: Color {
+        colorScheme == .dark ? Color.white.opacity(0.085) : Color.black.opacity(0.11)
+    }
+
+    private var minTouchDimension: CGFloat {
+        #if os(iOS)
+        return 44
+        #else
+        return 26
+        #endif
+    }
+
+    private var semanticGreen: Color {
+        colorScheme == .dark ? Color(red: 0.24, green: 0.86, blue: 0.56) : Color(red: 0.05, green: 0.48, blue: 0.24)
+    }
+
+    private var semanticAmber: Color {
+        colorScheme == .dark ? Color(red: 0.99, green: 0.76, blue: 0.22) : Color(red: 0.60, green: 0.34, blue: 0.0)
+    }
+
+    private var semanticRed: Color {
+        colorScheme == .dark ? Color(red: 1.0, green: 0.42, blue: 0.42) : Color(red: 0.76, green: 0.11, blue: 0.11)
+    }
+
+    private var semanticLinkBlue: Color {
+        colorScheme == .dark ? Color(red: 0.42, green: 0.70, blue: 1.0) : Color(red: 0.04, green: 0.37, blue: 0.83)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if let model = activeModel, let idx = activeIndex {
+                    turnHeader(model: model, index: idx, total: activityTurns.count)
+                    filterPills(model: model)
+                    switch filter {
+                    case .timeline:
+                        timelineList(model: model)
+                    case .builds:
+                        buildsList(model: model)
+                    case .agents:
+                        groupedAgentsList(model: model)
+                    case .steps:
+                        stepsList(model: model)
+                    }
+                } else {
+                    emptyState
+                }
+            }
+            .padding(14)
+        }
+        .accessibilityIdentifier("inspector.activity")
+        .sheet(item: $readingEvent) { event in
+            CantripActivityTranscriptSheet(
+                event: event,
+                onOpenTab: event.isAsk == true ? nil : event.tabID.map { id in { onOpenTab(id) } }
+            )
+        }
+    }
+
+    private var emptyState: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("No turn activity yet", systemImage: "clock.arrow.circlepath")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
+            Text("Tap any turn’s Activity strip to inspect its chronological timeline, build logs, and specialist consultations here.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+    }
+
+    private func turnHeader(model: CantripTurnActivityModel, index: Int, total: Int) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text(model.turnTitle)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    if let ts = CantripActivityTimeFormat.clock(model.createdAt) {
+                        Text(ts)
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                    }
+                }
+                HStack(spacing: 6) {
+                    if model.isRunning {
+                        Text("Working")
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .foregroundStyle(semanticAmber)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(semanticAmber.opacity(0.14), in: Capsule())
+                    }
+                    if total > 1 {
+                        Text("Turn \(index + 1) of \(total)")
+                            .font(.system(size: 11))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+            }
+            Spacer(minLength: 4)
+            if total > 1 {
+                HStack(spacing: 4) {
+                    Button {
+                        if index > 0 { selectedMessageID = activityTurns[index - 1].messageID }
+                    } label: {
+                        Image(systemName: "chevron.left")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                            .background(cardSurface, in: Circle())
+                            .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(index == 0)
+                    .accessibilityLabel("Previous turn activity")
+
+                    Button {
+                        if index + 1 < total { selectedMessageID = activityTurns[index + 1].messageID }
+                    } label: {
+                        Image(systemName: "chevron.right")
+                            .font(.system(size: 12, weight: .semibold))
+                            .frame(width: 28, height: 28)
+                            .background(cardSurface, in: Circle())
+                            .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(index + 1 >= total)
+                    .accessibilityLabel("Next turn activity")
+
+                    if index + 1 < total {
+                        Button {
+                            selectedMessageID = activityTurns.last?.messageID
+                        } label: {
+                            Text("Latest")
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(semanticLinkBlue)
+                                .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func filterPills(model: CantripTurnActivityModel) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach(CantripActivityInspectorFilter.allCases) { item in
+                    let count = filterCount(item, in: model)
+                    let active = filter == item
+                    Button {
+                        withAnimation(.easeOut(duration: 0.14)) { filter = item }
+                    } label: {
+                        Text(count > 0 ? "\(item.title) (\(count))" : item.title)
+                            .font(.system(size: 11.5, weight: active ? .semibold : .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(active ? .primary : .secondary)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 6)
+                            .background(
+                                active
+                                    ? (colorScheme == .dark ? Color.white.opacity(0.12) : Color.black.opacity(0.09))
+                                    : cardSurface,
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(active ? semanticLinkBlue.opacity(0.55) : cardBorder, lineWidth: 1)
+                            )
+                            .frame(minHeight: minTouchDimension)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(active ? .isSelected : [])
+                    .accessibilityIdentifier("inspector.activity.filter.\(item.rawValue)")
+                }
+            }
+        }
+    }
+
+    private func filterCount(_ item: CantripActivityInspectorFilter, in model: CantripTurnActivityModel) -> Int {
+        switch item {
+        case .timeline: return max(0, model.timeline.count - model.resolvedEarlierFailedBuilds.count)
+        case .builds: return model.buildEvents.count
+        case .agents: return model.consultationEvents.count
+        case .steps: return model.stepEvents.count
+        }
+    }
+
+    @ViewBuilder
+    private func timelineList(model: CantripTurnActivityModel) -> some View {
+        let hiddenResolvedIDs = Set(model.resolvedEarlierFailedBuilds.map(\.id))
+        let visibleEvents = model.timeline.filter { !hiddenResolvedIDs.contains($0.id) }
+
+        if visibleEvents.isEmpty && (model.notesText ?? "").isEmpty {
+            Text("No activity entries recorded for this turn yet.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(visibleEvents) { event in
+                    eventCard(event, in: model)
+                    if event.id == model.latestBuildEvent?.id, !model.resolvedEarlierFailedBuilds.isEmpty {
+                        resolvedFailuresRow(model.resolvedEarlierFailedBuilds, in: model)
+                    }
+                }
+            }
+        }
+
+        if let notes = model.notesText, !notes.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            DisclosureGroup("Progress notes") {
+                Markdown(notes)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 6)
+            }
+            .font(.system(size: 12, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .padding(11)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        }
+    }
+
+    @ViewBuilder
+    private func buildsList(model: CantripTurnActivityModel) -> some View {
+        if model.buildEvents.isEmpty {
+            Text("No builds or test runs in this turn.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        } else {
+            let hiddenResolved = Set(model.resolvedEarlierFailedBuilds.map(\.id))
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(model.buildEvents.reversed().filter { !hiddenResolved.contains($0.id) }) { event in
+                    eventCard(event, in: model)
+                }
+                if !model.resolvedEarlierFailedBuilds.isEmpty {
+                    resolvedFailuresRow(model.resolvedEarlierFailedBuilds, in: model)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func groupedAgentsList(model: CantripTurnActivityModel) -> some View {
+        if model.consultationEvents.isEmpty {
+            Text("No agent consultations in this turn.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        } else {
+            let grouped = Dictionary(grouping: model.consultationEvents) { $0.agentName ?? $0.title }
+            let orderedNames = grouped.keys.sorted { a, b in
+                let la = grouped[a]?.map(\.timelineAt).max() ?? 0
+                let lb = grouped[b]?.map(\.timelineAt).max() ?? 0
+                return la > lb
+            }
+            TimelineView(.periodic(from: .now, by: model.isRunning ? 1 : 60)) { context in
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(orderedNames, id: \.self) { name in
+                        let runs = (grouped[name] ?? []).sorted { $0.timelineAt > $1.timelineAt }
+                        let latest = runs.first
+                        VStack(alignment: .leading, spacing: 8) {
+                            HStack(spacing: 8) {
+                                statusGlyph(state: latest?.state ?? "completed", kind: "consultation")
+                                Text("@\(name)")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer(minLength: 4)
+                                if let latest {
+                                    statusPill(for: latest, now: context.date)
+                                }
+                            }
+                            if let prompt = latest?.detail, !prompt.isEmpty {
+                                Text(prompt)
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                            Divider().overlay(cardBorder)
+                            ForEach(Array(runs.enumerated()), id: \.element.id) { idx, run in
+                                let runNum = runs.count - idx
+                                HStack(spacing: 6) {
+                                    statusGlyph(state: run.state, kind: "consultation")
+                                    Text("Run \(runNum)")
+                                        .font(.system(size: 11.5, weight: .semibold))
+                                        .foregroundStyle(.secondary)
+                                    if let ts = CantripActivityTimeFormat.clock(run.finishedAt ?? run.startedAt) {
+                                        Text("· \(ts)")
+                                            .font(.system(size: 11.5))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    if let dur = CantripActivityTimeFormat.liveDuration(startedAt: run.startedAt, finishedAt: run.finishedAt, now: context.date) {
+                                        Text("(\(dur))")
+                                            .font(.system(size: 11.5))
+                                            .monospacedDigit()
+                                            .foregroundStyle(.tertiary)
+                                    }
+                                    Spacer(minLength: 4)
+                                    if !(run.fullOutput ?? run.detail ?? "").isEmpty, !run.isActive {
+                                        Button("Read ›") { readingEvent = run }
+                                            .font(.system(size: 12, weight: .semibold))
+                                            .foregroundStyle(CantripHomeTheme.accentSky)
+                                            .buttonStyle(.plain)
+                                    }
+                                }
+                            }
+                        }
+                        .padding(11)
+                        .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func stepsList(model: CantripTurnActivityModel) -> some View {
+        if model.stepEvents.isEmpty {
+            Text("No reasoning or tool steps recorded yet.")
+                .font(.caption)
+                .foregroundStyle(.tertiary)
+        } else {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(model.stepEvents) { event in
+                    eventCard(event, in: model)
+                }
+            }
+        }
+    }
+
+    private func resolvedFailuresRow(_ failed: [CantripTurnActivityEvent], in model: CantripTurnActivityModel) -> some View {
+        DisclosureGroup(isExpanded: $showResolvedFailures) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(failed) { item in
+                    eventCard(item, in: model)
+                }
+            }
+            .padding(.top, 8)
+        } label: {
+            Text("\(failed.count) earlier failed \(failed.count == 1 ? "attempt" : "attempts") (resolved)")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(.secondary)
+        }
+        .tint(.secondary)
+        .padding(.horizontal, 11)
+        .padding(.vertical, 8)
+        .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+    }
+
+    private func eventCard(_ event: CantripTurnActivityEvent, in model: CantripTurnActivityModel) -> some View {
+        let isOpen = expandedIDs.contains(event.id)
+        let resolvedDetail = detailText(for: event, in: model)
+        let resolvedLog = logText(for: event, in: model)
+        let canLoadReasoning = event.kind == "reasoning" && model.reasoningBytes != nil && resolvedDetail == nil
+        let canLoadStep = event.kind == "step" && event.activityID != nil
+            && model.activitiesByID[event.activityID ?? ""]?.detailBytes != nil
+            && loadedStepOutputByKey["\(model.messageID):\(event.activityID ?? "")"] == nil
+        let hasBody = !(resolvedDetail ?? "").isEmpty || !(resolvedLog ?? "").isEmpty || canLoadReasoning || canLoadStep
+
+        return TimelineView(.periodic(from: .now, by: event.isActive ? 1 : 60)) { context in
+            let showsPill = event.kind == "build" || event.kind == "consultation" || event.isActive
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .top, spacing: 8) {
+                    statusGlyph(state: event.state, kind: event.kind)
+                        .padding(.top, 2)
+                    VStack(alignment: .leading, spacing: 4) {
+                        ViewThatFits(in: .horizontal) {
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(event.title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                    .fixedSize(horizontal: true, vertical: false)
+                                Spacer(minLength: 4)
+                                if showsPill {
+                                    statusPill(for: event, now: context.date)
+                                }
+                            }
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(event.title)
+                                    .font(.system(size: 12.5, weight: .semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(isOpen ? nil : 2)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                if showsPill {
+                                    statusPill(for: event, now: context.date)
+                                }
+                            }
+                        }
+                        HStack(spacing: 5) {
+                            Text(kindLabel(event.kind))
+                            if let ts = CantripActivityTimeFormat.clock(event.finishedAt ?? event.startedAt ?? (event.timelineAt > 0 ? event.timelineAt : nil)) {
+                                Text("· \(ts)").monospacedDigit()
+                            }
+                            if let start = event.startedAt,
+                               event.isActive || ((event.finishedAt ?? start) - start >= 1),
+                               let dur = CantripActivityTimeFormat.liveDuration(startedAt: start, finishedAt: event.finishedAt, now: context.date) {
+                                Text("· \(dur)").monospacedDigit()
+                            }
+                            if let code = event.exitCode, event.state == "failed" {
+                                Text("· exit \(code)").monospacedDigit().foregroundStyle(semanticRed)
+                            }
+                        }
+                        .font(.system(size: 11.5))
+                        .foregroundStyle(.secondary)
+
+                        if !isOpen, event.kind == "consultation", let prompt = event.detail, !prompt.isEmpty {
+                            Text(prompt)
+                                .font(.system(size: 12))
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                    }
+                }
+
+                if event.kind == "consultation", !(event.fullOutput ?? event.detail ?? "").isEmpty, !event.isActive {
+                    HStack {
+                        Spacer()
+                        Button {
+                            readingEvent = event
+                        } label: {
+                            Text("Read ›")
+                                .font(.system(size: 12.5, weight: .semibold))
+                                .foregroundStyle(semanticLinkBlue)
+                                .padding(.horizontal, 8)
+                                .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                } else if hasBody {
+                    HStack {
+                        Spacer()
+                        Button {
+                            toggleEvent(event, in: model, needsReasoning: canLoadReasoning, needsStep: canLoadStep)
+                        } label: {
+                            let label: String = {
+                                if event.kind == "build" { return isOpen ? "Hide logs" : "Logs ›" }
+                                return isOpen ? "Hide" : "Details ›"
+                            }()
+                            Text(label)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(semanticLinkBlue)
+                                .padding(.horizontal, 8)
+                                .frame(minWidth: minTouchDimension, minHeight: minTouchDimension)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                if isOpen {
+                    if loadingReasoningMsgID == model.messageID && event.kind == "reasoning" && resolvedDetail == nil {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading reasoning…").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if loadingStepKey == "\(model.messageID):\(event.activityID ?? "")" {
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.small)
+                            Text("Loading step details…").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    if let detail = resolvedDetail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    if let log = resolvedLog, !log.isEmpty {
+                        ScrollView([.horizontal, .vertical], showsIndicators: true) {
+                            Text(log)
+                                .font(.system(size: 11, design: .monospaced))
+                                .foregroundStyle(.secondary)
+                                .textSelection(.enabled)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                        }
+                        .frame(maxHeight: 200)
+                        .padding(8)
+                        .background(
+                            colorScheme == .dark ? Color.black.opacity(0.32) : Color.black.opacity(0.05),
+                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                        )
+                    }
+                }
+            }
+            .padding(11)
+            .background(cardSurface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(cardBorder, lineWidth: 1))
+        }
+    }
+
+    private func toggleEvent(_ event: CantripTurnActivityEvent, in model: CantripTurnActivityModel, needsReasoning: Bool, needsStep: Bool) {
+        if expandedIDs.contains(event.id) {
+            expandedIDs.remove(event.id)
+            return
+        }
+        expandedIDs.insert(event.id)
+        if needsReasoning, let sessionID = model.sessionID {
+            loadingReasoningMsgID = model.messageID
+            Task {
+                defer { if loadingReasoningMsgID == model.messageID { loadingReasoningMsgID = nil } }
+                if let steps = try? await remote.reasoningSteps(sessionID: sessionID, messageID: model.messageID, live: model.isStreaming) {
+                    loadedReasoningByMsg[model.messageID] = steps
+                }
+            }
+        }
+        if needsStep, let sessionID = model.sessionID, let actID = event.activityID {
+            let key = "\(model.messageID):\(actID)"
+            loadingStepKey = key
+            Task {
+                defer { if loadingStepKey == key { loadingStepKey = nil } }
+                let bytes = model.activitiesByID[actID]?.detailBytes ?? 0
+                if let loaded = try? await remote.stepDetails(CantripRemoteStepRef(sessionID: sessionID, messageID: model.messageID, stepID: actID, bytes: bytes)) {
+                    loadedStepOutputByKey[key] = (loaded.input, loaded.output)
+                }
+            }
+        }
+    }
+
+    private func detailText(for event: CantripTurnActivityEvent, in model: CantripTurnActivityModel) -> String? {
+        if event.kind == "reasoning", let loaded = loadedReasoningByMsg[model.messageID] {
+            if let num = event.stepNumber, let match = loaded.first(where: { $0.number == num }), !match.text.isEmpty {
+                return match.text
+            }
+        }
+        if event.kind == "step", let actID = event.activityID,
+           let loaded = loadedStepOutputByKey["\(model.messageID):\(actID)"]?.input, !loaded.isEmpty {
+            return loaded
+        }
+        return event.detail
+    }
+
+    private func logText(for event: CantripTurnActivityEvent, in model: CantripTurnActivityModel) -> String? {
+        if event.kind == "step", let actID = event.activityID,
+           let loaded = loadedStepOutputByKey["\(model.messageID):\(actID)"]?.output, !loaded.isEmpty {
+            return loaded
+        }
+        return event.logText
+    }
+
+    @ViewBuilder
+    private func statusPill(for event: CantripTurnActivityEvent, now: Date) -> some View {
+        let dur = CantripActivityTimeFormat.liveDuration(startedAt: event.startedAt, finishedAt: event.finishedAt, now: now)
+        let (label, color): (String, Color) = {
+            switch event.state {
+            case "running", "working", "queued", "idle":
+                return (dur ?? "Working", semanticAmber)
+            case "needsInput":
+                return ("Needs Input", semanticAmber)
+            case "failed":
+                return ([ "Failed", dur ].compactMap { $0 }.joined(separator: " · "), semanticRed)
+            case "cancelled", "stopped":
+                return ("Stopped", .secondary)
+            default:
+                let base = event.kind == "build" ? "Passed" : "Complete"
+                return ([ base, dur ].compactMap { $0 }.joined(separator: " · "), semanticGreen)
+            }
+        }()
+        Text(label)
+            .font(.system(size: 11, weight: .semibold))
+            .monospacedDigit()
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundStyle(color)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2.5)
+            .background(color.opacity(colorScheme == .dark ? 0.14 : 0.11), in: Capsule())
+    }
+
+    @ViewBuilder
+    private func statusGlyph(state: String, kind: String) -> some View {
+        switch state {
+        case "running", "working", "queued", "idle":
+            ProgressView()
+                .controlSize(.small)
+                #if os(macOS)
+                .scaleEffect(0.65)
+                #endif
+                .tint(semanticAmber)
+                .frame(width: 14, height: 14)
+        case "failed":
+            Image(systemName: "xmark.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(semanticRed)
+        case "needsInput":
+            Image(systemName: "questionmark.circle.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(semanticAmber)
+        case "cancelled", "stopped":
+            Image(systemName: "stop.circle")
+                .font(.system(size: 13))
+                .foregroundStyle(.secondary)
+        default:
+            if kind == "reasoning" {
+                Image(systemName: "brain")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+            } else {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(semanticGreen)
+            }
+        }
+    }
+
+    private func kindLabel(_ kind: String) -> String {
+        switch kind {
+        case "reasoning": return "Reasoning"
+        case "step": return "Step"
+        case "build": return "Build"
+        case "consultation": return "Consult"
+        case "subagent": return "Subagent"
+        case "note": return "Note"
+        default: return "Activity"
+        }
+    }
+}
+
+// MARK: - Full Consultation Transcript Sheet
+
+private struct CantripActivityTranscriptSheet: View {
+    let event: CantripTurnActivityEvent
+    var onOpenTab: (() -> Void)? = nil
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var copied = false
+
+    private var markdownBody: String {
+        let full = (event.fullOutput ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        return full.isEmpty ? (event.detail ?? "") : full
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 6) {
+                        if let ts = CantripActivityTimeFormat.clock(event.finishedAt ?? event.startedAt) {
+                            Text("Finished \(ts)").monospacedDigit()
+                        }
+                        if let dur = CantripActivityTimeFormat.duration(event.durationSeconds) {
+                            Text("· \(dur)").monospacedDigit()
+                        }
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+
+                    if let prompt = event.detail, !prompt.isEmpty, prompt != markdownBody {
+                        Text(prompt)
+                            .font(.callout.weight(.medium))
+                            .foregroundStyle(.secondary)
+                            .textSelection(.enabled)
+                        Divider()
+                    }
+                    Markdown(markdownBody)
+                        .textSelection(.enabled)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+            }
+            .navigationTitle(event.title)
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItemGroup(placement: .cancellationAction) {
+                    Button(copied ? "Copied" : "Copy") {
+                        #if canImport(UIKit)
+                        UIPasteboard.general.string = markdownBody
+                        #elseif canImport(AppKit)
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(markdownBody, forType: .string)
+                        #endif
+                        copied = true
+                    }
+                    if let onOpenTab {
+                        Button("Open Chat") {
+                            dismiss()
+                            onOpenTab()
+                        }
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 520, idealWidth: 660, minHeight: 440, idealHeight: 580)
+        #endif
+    }
+}

@@ -475,7 +475,8 @@ extension LauncherView {
                     }
                     LauncherTabControlBar(session: session)
                     let liveReplyID = session.isStreaming ? transcriptMessages.last { $0.role == .assistant }?.id : nil
-                    ForEach(transcriptMessages) { message in
+                    let folded = LauncherTurnActivityModel.foldConsultations(in: transcriptMessages)
+                    ForEach(transcriptMessages.filter { !folded.foldedIDs.contains($0.id) }) { message in
                         let canReply = message.role == .assistant && !session.isMuseTab
                             && !message.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                             && message.id != liveReplyID
@@ -501,6 +502,12 @@ extension LauncherView {
                                    },
                                    onReply: canReply ? { startReply(to: message) } : nil,
                                    onJumpToMessage: { targetID in scrollToMessageID = targetID },
+                                   onOpenActivity: {
+                                       inspectedActivityMessageID = message.id
+                                       openProgressPane(.steps)
+                                   },
+                                   foldedConsultations: folded.byOwner[message.id] ?? [],
+                                   isActivityInspected: showSteps && progressPaneSection == .steps && inspectedActivityMessageID == message.id,
                                    streaming: message.id == liveReplyID)
                             .modifier(DeleteMessageAction(
                                 isAvailable: MessageDeletionRequest.offers(message, in: session),

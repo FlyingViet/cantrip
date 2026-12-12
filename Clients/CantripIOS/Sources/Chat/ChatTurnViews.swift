@@ -17,8 +17,15 @@ struct TurnView: View, Equatable {
     var onReply: ((CantripMessageReplyDraft) -> Void)? = nil
     /// Jumps to a referenced message ID when the user taps a quoted-reply preview on a prompt.
     var onJumpToMessage: ((String) -> Void)? = nil
+    /// Opens Cantrip's right Inspector (`Activity` tab) focused on this turn without moving scroll position.
+    var onOpenActivity: (() -> Void)? = nil
+    /// Consultation `.handoff` results folded into this turn's Activity strip & timeline.
+    var foldedConsultations: [CantripRemoteHandoffResult] = []
+    /// True while `Inspector -> Activity` is focused on this turn.
+    var isActivityInspected: Bool = false
     /// Cantrip Home: this row's place on a quoted reply's thread line.
     var threadLine: CantripThreadLine? = nil
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Parse inline markdown (bold/italic/code/links) while preserving the
     /// newlines streamed from the agent; keeps valid spans formatted on partial
@@ -57,7 +64,18 @@ struct TurnView: View, Equatable {
                 } else if threadLine == .end {
                     CantripThreadLaneRow()
                 }
-                if result.isAgent == true {
+                if result.isAsk {
+                    let standalone = CantripTurnActivityModel.standaloneConsultation(
+                        messageID: remoteMessage?.id ?? turn.id.uuidString,
+                        sessionID: cantripSessionID,
+                        result: result
+                    )
+                    CantripTurnActivityStrip(
+                        model: standalone,
+                        isSelected: isActivityInspected,
+                        onOpen: { onOpenActivity?() }
+                    )
+                } else if result.isAgent == true {
                     CantripAgentResultCard(result: result, onOpenAgent: onOpenTab)
                 } else {
                     CantripHandoffResultCard(result: result, onOpenTab: onOpenTab)
@@ -78,7 +96,7 @@ struct TurnView: View, Equatable {
                     .padding(.bottom, 2)
                 }
                 HStack {
-                    Spacer(minLength: 40)
+                    Spacer(minLength: dynamicTypeSize.isAccessibilitySize ? 8 : 40)
                     VStack(alignment: .leading, spacing: 8) {
                         if !turn.text.isEmpty { PromptTextView(text: turn.text, mentionStyle: .onAccent) }
                         ChatImageGallery(images: turn.images ?? [], remote: remote)
@@ -111,6 +129,13 @@ struct TurnView: View, Equatable {
                 if let message = remoteMessage, let sessionID = cantripSessionID {
                     TurnThreadReplies(remote: remote, message: message, sessionID: sessionID)
                 }
+                if let clock = CantripActivityTimeFormat.clock(remoteMessage?.createdAt) {
+                    Text(clock)
+                        .font(.caption2)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 6)
+                }
                 if let usage = remoteMessage?.promptUsage {
                     CantripPromptUsageLine(usage: usage)
                         .padding(.trailing, 6)
@@ -123,13 +148,15 @@ struct TurnView: View, Equatable {
             }
         } else {
             VStack(alignment: .leading, spacing: 8) {
-                if let message = remoteMessage, message.thread != nil {
-                    CantripThreadHeader(lane: turn.executionLane, tag: message.thread, messageID: message.id,
-                                        sessionID: cantripSessionID, remote: remote, continues: threadLine == .start)
-                } else if threadLine == .end {
-                    CantripThreadLaneRow(lane: turn.executionLane)
-                } else if let lane = turn.executionLane {
-                    ExecutionLaneBadge(lane: lane)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 6) {
+                        assistantHeaderBadge
+                        assistantTimestampLabel
+                    }
+                    VStack(alignment: .leading, spacing: 3) {
+                        assistantHeaderBadge
+                        assistantTimestampLabel
+                    }
                 }
                 if let author = turn.author, !author.isEmpty {
                     if author.hasPrefix("Consolidated") || author.hasPrefix("Summary · ") {
@@ -145,14 +172,23 @@ struct TurnView: View, Equatable {
                 let fold = turn.isLocalPrivate == true ? nil
                     : CantripWorkFold.make(text: turn.text, work: remoteMessage?.work, streaming: turn.streaming)
                 let placed = CantripReplyBlocks.placed(cantripSubagents)
-                if !cantripReasoning.isEmpty {
-                    CantripReasoningSteps(steps: cantripReasoning, streaming: turn.streaming, load: reasoningLoader)
-                } else if turn.executionLane?.usesCantripRemote != true, hasIntermediateSteps {
+                let activityModel: CantripTurnActivityModel? = {
+                    guard turn.executionLane?.usesCantripRemote == true, let message = remoteMessage else { return nil }
+                    let m = CantripTurnActivityModel.make(
+                        message: message,
+                        sessionID: cantripSessionID,
+                        foldedConsultations: foldedConsultations,
+                        streaming: turn.streaming,
+                        isLocalPrivate: turn.isLocalPrivate == true
+                    )
+                    return m.hasActivity ? m : nil
+                }()
+                if turn.executionLane?.usesCantripRemote != true, hasIntermediateSteps {
                     IntermediateStepsView(
                         thinking: turn.thinking,
                         tools: turn.tools,
                         streaming: turn.streaming,
-                        fullToolOutput: turn.executionLane?.usesCantripRemote == true
+                        fullToolOutput: false
                     )
                 }
                 if !cantripApps.isEmpty {
@@ -167,19 +203,42 @@ struct TurnView: View, Equatable {
                     )
                 }
                 if let fold {
-                    // Notes written between tool calls fold above the answer.
-                    let split = fold.place(placed)
-                    CantripWorkNotes(fold: fold) {
-                        replyParts(fold.notes, placed: split.notes, size: .small)
+                    if activityModel != nil {
+                        // Answer text stays clean; progress notes & steps live inside Inspector -> Activity.
+                        let answerText = fold.answer.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if !answerText.isEmpty {
+                            replyParts(fold.answer, placed: [])
+                        } else if turn.streaming {
+                            let latest = fold.latestNote
+                            if !latest.isEmpty {
+                                ChatAssistantText(text: latest, images: [], remote: remote, size: .small, secondary: true, loadsImages: false)
+                            }
+                        }
+                    } else {
+                        let split = fold.place(placed)
+                        CantripWorkNotes(fold: fold) {
+                            replyParts(fold.notes, placed: split.notes, size: .small)
+                        }
+                        replyParts(fold.answer, placed: split.answer)
                     }
-                    replyParts(fold.answer, placed: split.answer)
                 } else {
-                    replyParts(turn.text, placed: placed)
+                    replyParts(turn.text, placed: activityModel != nil ? [] : placed)
                 }
-                let cards = CantripCard.forReply(cards: remoteMessage?.cards ?? turn.cards,
-                                                 weather: remoteMessage?.weatherCard ?? turn.weatherCard,
-                                                 places: remoteMessage?.placeCard ?? turn.placeCard,
-                                                 links: remoteMessage?.linkPreviews ?? turn.linkPreviews)
+                if let activityModel {
+                    CantripTurnActivityStrip(
+                        model: activityModel,
+                        isSelected: isActivityInspected,
+                        onOpen: { onOpenActivity?() }
+                    )
+                }
+                let rawCards = CantripCard.forReply(cards: remoteMessage?.cards ?? turn.cards,
+                                                    weather: remoteMessage?.weatherCard ?? turn.weatherCard,
+                                                    places: remoteMessage?.placeCard ?? turn.placeCard,
+                                                    links: remoteMessage?.linkPreviews ?? turn.linkPreviews)
+                // Build & transfer Smart Cards are consolidated into the quiet Activity strip + Inspector -> Activity on Cantrip.
+                let cards = turn.executionLane?.usesCantripRemote == true
+                    ? rawCards.filter { $0.type != "build" && $0.type != "transfer" }
+                    : rawCards
                 if !cards.isEmpty, turn.isLocalPrivate != true {
                     CantripCardStack(cards: cards, remote: remote)
                 }
@@ -266,6 +325,35 @@ struct TurnView: View, Equatable {
         }
     }
 
+    @ViewBuilder
+    private var assistantHeaderBadge: some View {
+        if let message = remoteMessage, message.thread != nil {
+            CantripThreadHeader(lane: turn.executionLane, tag: message.thread, messageID: message.id,
+                                sessionID: cantripSessionID, remote: remote, continues: threadLine == .start)
+        } else if threadLine == .end {
+            CantripThreadLaneRow(lane: turn.executionLane)
+        } else if let lane = turn.executionLane {
+            ExecutionLaneBadge(lane: lane)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
+    @ViewBuilder
+    private var assistantTimestampLabel: some View {
+        if let ts = CantripActivityTimeFormat.clock(remoteMessage?.createdAt) {
+            Text(turn.streaming ? "\(ts) · Working" : ts)
+                .font(.caption2)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+        } else if turn.streaming && turn.executionLane?.usesCantripRemote == true {
+            Text("Working")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+    }
+
     /// Reply text with each finished subagent's card where the reply had got to when it ended.
     @ViewBuilder
     func replyParts(_ text: String, placed: [(block: Int, subagents: [CantripRemoteSubagent])],
@@ -296,6 +384,8 @@ struct TurnView: View, Equatable {
     static func == (lhs: TurnView, rhs: TurnView) -> Bool {
         lhs.turn == rhs.turn && lhs.remoteMessage == rhs.remoteMessage && lhs.remote === rhs.remote
             && lhs.cantripSessionID == rhs.cantripSessionID && lhs.threadLine == rhs.threadLine
+            && lhs.foldedConsultations == rhs.foldedConsultations
+            && lhs.isActivityInspected == rhs.isActivityInspected
             && (lhs.onReply == nil) == (rhs.onReply == nil)
     }
 
