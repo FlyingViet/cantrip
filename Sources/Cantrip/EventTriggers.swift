@@ -290,10 +290,12 @@ enum EventTriggerSecurity {
         return (Int64(info.pbi_start_tvsec), name)
     }
 
-    /// Generates a 256-bit random hex HMAC secret for a webhook trigger.
-    static func generateWebhookSecret() -> String {
+    /// Generates a 256-bit random hex HMAC secret for a webhook trigger (fails closed if CSPRNG fails).
+    static func generateWebhookSecret() throws -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw EventTriggerError(500, "Secure random generator unavailable while creating webhook secret.")
+        }
         return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
@@ -328,6 +330,9 @@ final class EventTriggerEngine {
     var storageURL: URL = CantripPaths.cache
         .appendingPathComponent("triggers", isDirectory: true)
         .appendingPathComponent("triggers.json")
+    var noncesURL: URL = CantripPaths.cache
+        .appendingPathComponent("triggers", isDirectory: true)
+        .appendingPathComponent("nonces.json")
     var now: () -> Date = Date.init
     var memoryProvider: () -> SimulatorPool.Memory = { SimulatorPool.Memory.current() }
     var freeDiskGBProvider: () -> Double = {
@@ -354,6 +359,7 @@ final class EventTriggerEngine {
         timer?.invalidate()
         timer = nil
         storageURL = storageDir.appendingPathComponent("triggers.json")
+        noncesURL = storageDir.appendingPathComponent("nonces.json")
         triggers = [:]
         seenNonces = [:]
         onDeliverWake = nil
@@ -434,7 +440,7 @@ final class EventTriggerEngine {
             targetAgentID: proposal.targetAgentID,
             cooldownSeconds: cooldown,
             dedupeWindowSeconds: dedupe,
-            webhookSecret: proposal.kind == .webhook ? EventTriggerSecurity.generateWebhookSecret() : nil,
+            webhookSecret: proposal.kind == .webhook ? try EventTriggerSecurity.generateWebhookSecret() : nil,
             watchPath: resolvedWatchPath,
             jsonFieldPath: proposal.jsonFieldPath,
             matchOperator: proposal.matchOperator,
@@ -534,6 +540,7 @@ final class EventTriggerEngine {
             throw EventTriggerError(401, "Invalid webhook HMAC signature.")
         }
         seenNonces[nonceKey] = current
+        persistNonces()
 
         let bodyDigest = SHA256.hash(data: body).map { String(format: "%02x", $0) }.joined()
         let parsedBody = (try? JSONSerialization.jsonObject(with: body)) ?? String(decoding: body, as: UTF8.self)
@@ -780,9 +787,24 @@ final class EventTriggerEngine {
     }
 
     private func loadFromDisk() {
-        guard let data = try? Data(contentsOf: storageURL),
-              let list = try? JSONDecoder().decode([EventTriggerSpec].self, from: data) else { return }
-        triggers = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        if let data = try? Data(contentsOf: storageURL),
+           let list = try? JSONDecoder().decode([EventTriggerSpec].self, from: data) {
+            triggers = Dictionary(uniqueKeysWithValues: list.map { ($0.id, $0) })
+        }
+        if let nData = try? Data(contentsOf: noncesURL),
+           let saved = try? JSONDecoder().decode([String: Date].self, from: nData) {
+            seenNonces = saved
+            pruneNonces(now: now())
+        }
+    }
+
+    private func persistNonces() {
+        let dir = noncesURL.deletingLastPathComponent()
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        if let data = try? JSONEncoder().encode(seenNonces) {
+            try? data.write(to: noncesURL, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: noncesURL.path)
+        }
     }
 
     private func persist() {

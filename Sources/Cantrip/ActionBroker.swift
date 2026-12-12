@@ -141,8 +141,14 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
         return copy
     }
 
-    /// Deterministic length-prefixed SHA-256 digest binding domain, actionID, revision, kind, and every field.
-    func canonicalDigest(actionID: UUID, revision: Int, kind: ActionBrokerKind) -> String {
+    /// Deterministic length-prefixed SHA-256 digest binding domain, actionID, revision, kind,
+    /// resolved execution manifest (for service/script actions), and every payload field.
+    func canonicalDigest(
+        actionID: UUID,
+        revision: Int,
+        kind: ActionBrokerKind,
+        manifest: ActionBrokerResolvedManifest? = nil
+    ) -> String {
         var hasher = SHA256()
         func feed(_ tag: String, _ value: String) {
             let t = Array(tag.utf8)
@@ -163,6 +169,15 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
         feed("actionID", actionID.uuidString)
         feed("revision", String(revision))
         feed("kind", kind.rawValue)
+        if let manifest {
+            if let d = manifest.serviceDriver { feed("manifest.driver", d) }
+            if let t = manifest.serviceTarget { feed("manifest.target", t) }
+            if let p = manifest.scriptPath { feed("manifest.scriptPath", p) }
+            if let h = manifest.scriptSHA256 { feed("manifest.scriptSHA256", h) }
+            if let w = manifest.workingDirectory { feed("manifest.workdir", w) }
+            feedList("manifest.allowedArgs", manifest.allowedArgKeys)
+            if let to = manifest.timeoutSeconds { feed("manifest.timeout", String(to)) }
+        }
         feedList("to", to)
         feedList("cc", cc)
         feedList("bcc", bcc)
@@ -264,6 +279,18 @@ struct ActionBrokerPayload: Codable, Equatable, Sendable {
     }
 }
 
+/// Immutable execution target snapshot resolved at proposal/edit time and bound into `payloadDigest`
+/// so config edits between proposal and approval cannot retarget a service or script.
+struct ActionBrokerResolvedManifest: Codable, Equatable, Sendable {
+    var serviceDriver: String?
+    var serviceTarget: String?
+    var scriptPath: String?
+    var scriptSHA256: String?
+    var workingDirectory: String?
+    var allowedArgKeys: [String]?
+    var timeoutSeconds: Int?
+}
+
 struct ActionBrokerProposal: Decodable, Equatable {
     let kind: ActionBrokerKind
     let title: String?
@@ -277,8 +304,11 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
     var title: String
     var targetSummary: String
     var payload: ActionBrokerPayload
+    var resolvedManifest: ActionBrokerResolvedManifest?
     var revision: Int
     var payloadDigest: String
+    /// Single-use per-revision 256-bit host-minted nonce required to confirm approval.
+    var approvalNonce: String
     var idempotencyKey: String
     var state: ActionBrokerState
     var findings: [String]?
@@ -332,6 +362,10 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
     }
 
     var snapshot: [String: Any] {
+        snapshot(includeApprovalNonce: true)
+    }
+
+    func snapshot(includeApprovalNonce: Bool) -> [String: Any] {
         var obj: [String: Any] = [
             "id": id.uuidString,
             "kind": kind.rawValue,
@@ -352,6 +386,9 @@ struct ActionBrokerCard: Codable, Equatable, Identifiable, Sendable {
             "updatedAt": updatedAt.timeIntervalSince1970,
             "actions": isOpen ? ["approve", "edit", "cancel"] : [String](),
         ]
+        if includeApprovalNonce && isOpen {
+            obj["approvalNonce"] = approvalNonce
+        }
         if let privacyNotice { obj["privacyNotice"] = privacyNotice }
         if let findings, !findings.isEmpty { obj["findings"] = findings }
         if let detail { obj["detail"] = detail }
@@ -794,10 +831,13 @@ final class ActionBroker {
     ) throws -> ActionBrokerCard {
         let payload = proposal.payload.normalized()
         try validate(kind: proposal.kind, payload: payload)
+        let config = configProvider()
+        let manifest = try resolveExecutionManifest(kind: proposal.kind, payload: payload, config: config)
         let currentTime = now()
         let id = UUID()
         let ttlMinutes = min(max(proposal.expiresInMinutes ?? 60, 5), 24 * 60)
-        let digest = payload.canonicalDigest(actionID: id, revision: 1, kind: proposal.kind)
+        let digest = payload.canonicalDigest(actionID: id, revision: 1, kind: proposal.kind, manifest: manifest)
+        let nonce = try Self.generateApprovalNonce()
         let findings = scanOutboundPrivacy(kind: proposal.kind, payload: payload)
         let state: ActionBrokerState = findings.isEmpty ? .pending : .held
         let target = payload.targetSummary(kind: proposal.kind)
@@ -808,8 +848,10 @@ final class ActionBroker {
             title: (title?.isEmpty == false) ? title! : proposal.kind.verbTitle,
             targetSummary: target,
             payload: payload,
+            resolvedManifest: manifest,
             revision: 1,
             payloadDigest: digest,
+            approvalNonce: nonce,
             idempotencyKey: "act-\(id.uuidString)-r1",
             state: state,
             findings: findings.isEmpty ? nil : findings,
@@ -836,7 +878,7 @@ final class ActionBroker {
         return card
     }
 
-    /// Edits an open action card's payload, creating a new revision and recomputing its canonical digest.
+    /// Edits an open action card's payload, creating a new revision, manifest snapshot, digest, and nonce.
     @discardableResult
     func edit(id: UUID, newPayload: ActionBrokerPayload) throws -> ActionBrokerCard {
         expireOverdue()
@@ -844,10 +886,13 @@ final class ActionBroker {
         guard card.isOpen else { throw ActionBrokerError(409, "Action card is already \(card.state.rawValue) and cannot be edited.") }
         let normalized = newPayload.normalized()
         try validate(kind: card.kind, payload: normalized)
+        let manifest = try resolveExecutionManifest(kind: card.kind, payload: normalized, config: configProvider())
         card.payload = normalized
+        card.resolvedManifest = manifest
         card.targetSummary = normalized.targetSummary(kind: card.kind)
         card.revision += 1
-        card.payloadDigest = normalized.canonicalDigest(actionID: card.id, revision: card.revision, kind: card.kind)
+        card.payloadDigest = normalized.canonicalDigest(actionID: card.id, revision: card.revision, kind: card.kind, manifest: manifest)
+        card.approvalNonce = try Self.generateApprovalNonce()
         card.idempotencyKey = "act-\(card.id.uuidString)-r\(card.revision)"
         let findings = scanOutboundPrivacy(kind: card.kind, payload: normalized)
         card.findings = findings.isEmpty ? nil : findings
@@ -862,12 +907,40 @@ final class ActionBroker {
         return card
     }
 
-    /// Explicitly approves and executes an open action card. Strictly bound to revision + canonical digest + human gesture.
+    var confirmRemotePresence: (ActionBrokerCard) -> Bool = ActionBroker.defaultMacPresencePrompt
+
+    nonisolated static func defaultMacPresencePrompt(_ card: ActionBrokerCard) -> Bool {
+        let preview = card.payload.previewLines(kind: card.kind).prefix(4).joined(separator: "\n")
+        let msg = """
+        A paired remote client requested approval for:
+
+        \(card.explicitHeadline)
+        \(card.kind.riskLabel)
+
+        \(preview)
+        """
+        let script = """
+        on run argv
+            set msg to item 1 of argv
+            activate
+            set choice to button returned of (display dialog msg with title "Cantrip — Confirm Action Broker Approval" buttons {"Cancel", "Approve"} default button "Cancel" cancel button "Cancel" with icon caution giving up after 90)
+            return choice
+        end run
+        """
+        guard let res = try? ProcessRunner.run("/usr/bin/osascript", ["-", msg], input: Data(script.utf8),
+                                               errorOutput: .capture, timeout: 100),
+              res.succeeded else { return false }
+        return res.text == "Approve"
+    }
+
+    /// Explicitly approves and executes an open action card. Bound to revision + canonical digest
+    /// (including snapshotted execution manifest) + single-use host-minted approvalNonce + server-verified provenance.
     @discardableResult
     func approve(
         id: UUID,
         revision: Int,
         payloadDigest: String,
+        approvalNonce: String,
         gesture: String,
         executorLabel: String
     ) async throws -> ActionBrokerCard {
@@ -889,11 +962,19 @@ final class ActionBroker {
             throw ActionBrokerError(409, "Action card expired before approval.")
         }
         guard card.revision == revision,
-              DefaultActionBrokerExecutor.constantTimeEquals(card.payloadDigest, payloadDigest) else {
-            throw ActionBrokerError(409, "Action card changed since it was viewed. Review the updated preview before approving.")
+              DefaultActionBrokerExecutor.constantTimeEquals(card.payloadDigest, payloadDigest),
+              DefaultActionBrokerExecutor.constantTimeEquals(card.approvalNonce, approvalNonce) else {
+            throw ActionBrokerError(409, "Action card changed or approval nonce invalid. Review the updated preview before approving.")
+        }
+        // Verify mutable config still matches the snapshotted execution manifest bound into the approved digest.
+        let config = configProvider()
+        let currentManifest = try resolveExecutionManifest(kind: card.kind, payload: card.payload, config: config)
+        guard currentManifest == card.resolvedManifest else {
+            throw ActionBrokerError(409, "Local adapter configuration changed since this action was proposed. Propose a fresh action card.")
         }
 
-        // Single-consumption state transition before awaiting adapter I/O.
+        // Single-consumption state transition before awaiting adapter I/O; burn nonce immediately.
+        card.approvalNonce = ""
         card.state = .executing
         card.executor = executorLabel
         card.updatedAt = now()
@@ -903,7 +984,6 @@ final class ActionBroker {
         appendAudit(event: "approved", card: card, actor: gesture)
 
         let snapshotCard = card
-        let config = configProvider()
         do {
             let receipt = try await executor.execute(card: snapshotCard, config: config)
             guard var current = cards[id] else { return snapshotCard }
@@ -963,6 +1043,41 @@ final class ActionBroker {
         case .safeScript:
             guard let id = payload.scriptID, !id.isEmpty else { throw ActionBrokerError(422, "safe_script requires an allowlisted `scriptID`.") }
         }
+    }
+
+    private func resolveExecutionManifest(
+        kind: ActionBrokerKind,
+        payload: ActionBrokerPayload,
+        config: ActionBrokerConfig
+    ) throws -> ActionBrokerResolvedManifest? {
+        switch kind {
+        case .serviceRestart:
+            guard let id = payload.serviceID, let entry = config.services[id] else {
+                throw ActionBrokerError(403, "Service ID “\(payload.serviceID ?? "")” is not in the operator ActionBroker allowlist.")
+            }
+            return ActionBrokerResolvedManifest(serviceDriver: entry.driver, serviceTarget: entry.target)
+        case .safeScript:
+            guard let id = payload.scriptID, let entry = config.scripts[id] else {
+                throw ActionBrokerError(403, "Script ID “\(payload.scriptID ?? "")” is not in the operator ActionBroker allowlist.")
+            }
+            return ActionBrokerResolvedManifest(
+                scriptPath: entry.path,
+                scriptSHA256: entry.sha256.lowercased(),
+                workingDirectory: entry.workingDirectory,
+                allowedArgKeys: entry.allowedArgKeys.sorted(),
+                timeoutSeconds: entry.timeoutSeconds ?? 60
+            )
+        default:
+            return nil
+        }
+    }
+
+    private static func generateApprovalNonce() throws -> String {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        guard SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess else {
+            throw ActionBrokerError(500, "Secure random generator unavailable.")
+        }
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 
     private func scanOutboundPrivacy(kind: ActionBrokerKind, payload: ActionBrokerPayload) -> [String] {
@@ -1053,13 +1168,14 @@ final class ActionBroker {
         do {
             switch request["action"] as? String {
             case "list", nil:
-                return ["actions": allCards().map(\.snapshot)]
+                // CLI never receives approvalNonce so non-UI scripts cannot forge approvals.
+                return ["actions": allCards().map { $0.snapshot(includeApprovalNonce: false) }]
             case "status":
                 guard let raw = request["id"] as? String, let id = UUID(uuidString: raw),
                       let found = card(id: id) else {
                     throw ActionBrokerError(404, "Action card not found.")
                 }
-                return ["action": found.snapshot]
+                return ["action": found.snapshot(includeApprovalNonce: false)]
             case "propose":
                 guard let payloadText = request["payload"] as? String else {
                     throw ActionBrokerError(400, "Provide a JSON proposal.")
@@ -1068,13 +1184,13 @@ final class ActionBroker {
                 let fromID = (request["from"] as? String).flatMap(UUID.init(uuidString:))
                 let session = fromID.flatMap { id in manager?.sessions.first { $0.id == id } } ?? manager?.homeSession
                 let created = try propose(proposal, originSessionID: fromID, attachTo: session)
-                return ["ok": true, "action": created.snapshot]
+                return ["ok": true, "action": created.snapshot(includeApprovalNonce: false)]
             case "cancel":
                 guard let raw = request["id"] as? String, let id = UUID(uuidString: raw) else {
                     throw ActionBrokerError(400, "Provide an action card UUID.")
                 }
                 let updated = try cancel(id: id, actor: "cli")
-                return ["ok": true, "action": updated.snapshot]
+                return ["ok": true, "action": updated.snapshot(includeApprovalNonce: false)]
             default:
                 throw ActionBrokerError(403, "Unknown or prohibited CLI action. Approvals require explicit human confirmation in Cantrip UI or Apple Watch.")
             }

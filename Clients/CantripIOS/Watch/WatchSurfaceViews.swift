@@ -281,13 +281,11 @@ struct WatchApprovalBlockView: View {
         VStack(alignment: .leading, spacing: 5) {
             if let detail = block.detail, !detail.isEmpty {
                 Text(detail)
-                    .font(.system(size: 10, design: looksLikeCommand(detail) ? .monospaced : .default))
-                    .foregroundStyle(.primary.opacity(0.90))
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.88)
+                    .font(.system(size: 11, design: looksLikeCommand(detail) ? .monospaced : .default))
+                    .foregroundStyle(.primary.opacity(0.92))
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 4)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(Color.black.opacity(0.32), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
             }
@@ -307,7 +305,7 @@ struct WatchApprovalBlockView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.bordered)
                     .tint(.red)
@@ -329,7 +327,7 @@ struct WatchApprovalBlockView: View {
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
                         }
-                        .frame(maxWidth: .infinity, minHeight: 32)
+                        .frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .buttonStyle(.borderedProminent)
                     .tint(.green)

@@ -23,7 +23,7 @@ extension RemoteControlServer {
                 handleWatchDecisions(request, json: json, on: connection)
                 return
             }
-            handleVoice(request, on: connection, voiceOnly: true)
+            handleVoice(request, on: connection, voiceOnly: true, watchAuthenticated: true)
             return
         }
         // Frame navigations cannot carry the pairing header, so views load
@@ -57,6 +57,7 @@ extension RemoteControlServer {
         }
         if request.path.hasPrefix("/api/v1/voice/"), request.path != "/api/v1/voice/vocabulary" {
             // The pairing token, or the signature of a registered Apple Watch (voice only).
+            var watchAuthenticated = false
             if !authorized(request.headers["authorization"]) {
                 guard WatchDeviceRegistry.isSigned(request.headers) else {
                     sendError(401, "invalid pairing token", on: connection)
@@ -67,8 +68,9 @@ extension RemoteControlServer {
                     sendError(401, failure.localizedDescription, on: connection)
                     return
                 }
+                watchAuthenticated = true
             }
-            handleVoice(request, on: connection, voiceOnly: false)
+            handleVoice(request, on: connection, voiceOnly: false, watchAuthenticated: watchAuthenticated)
             return
         }
         if request.path == "/api/v1/watch/location" {

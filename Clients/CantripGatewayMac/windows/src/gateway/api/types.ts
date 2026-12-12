@@ -337,6 +337,7 @@ export interface RemoteActionCard {
   previewLines: string[];
   revision: number;
   payloadDigest: string;
+  approvalNonce?: string;
   state: "pending" | "held" | "approved" | "executing" | "succeeded" | "failed" | "cancelled" | "expired" | string;
   isHighRisk: boolean;
   riskLabel: string;

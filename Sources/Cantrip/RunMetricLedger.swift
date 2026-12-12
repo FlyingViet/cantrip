@@ -324,17 +324,22 @@ final class RunMetricLedger {
         runs.values.sorted { $0.updatedAt > $1.updatedAt }.prefix(limit).map { $0 }
     }
 
-    /// Reads an attached visual capture image by hex ID (fallback for `GET /api/v1/link-previews/image`).
+    /// Reads an attached visual capture image by hex ID using `O_NOFOLLOW` + regular-file verification.
     nonisolated func imageData(id: String) -> Data? {
         guard LinkPreviewSecurity.isValidImageID(id) else { return nil }
         let url = CantripPaths.cache
             .appendingPathComponent("run-ledger", isDirectory: true)
             .appendingPathComponent("images", isDirectory: true)
             .appendingPathComponent("\(id).img")
-        guard let data = try? Data(contentsOf: url), !data.isEmpty, data.count <= Self.maxImageBytes else {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size > 0, st.st_size <= Self.maxImageBytes else {
             return nil
         }
-        return data
+        return try? FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd()
     }
 
     @discardableResult

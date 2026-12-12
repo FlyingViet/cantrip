@@ -137,7 +137,7 @@ extension RemoteControlServer {
     function confirmLeaseRelease(lease,control){const dialog=$("viewConfirm"),message=$("viewConfirmMessage"),keep=$("viewConfirmCancel"),go=$("viewConfirmGo");
       setText($("viewConfirmTitle"),`Release lease “${lease.resource}”?`);setText(message,`Held by ${lease.ownerLabel||"active task"}.`);message.hidden=false;go.textContent="Release";go.classList.add("danger");keep.textContent="Keep";dialog.returnValue="";
       dialog.onclose=()=>{dialog.onclose=null;go.classList.remove("danger");keep.textContent="Cancel";if(control.isConnected)control.focus();if(dialog.returnValue==="go")releaseLeaseWeb(lease)};dialog.showModal();keep.focus()}
-    function leasesSection(state){const items=state.leases;if(!Array.isArray(items)||(!items.length&&!state.leaseMemory))return null;const body=homeNode("div");
+    function leasesSection(state){const items=state.leases,gates=Array.isArray(state.hardwareGates)?state.hardwareGates:[];if(!Array.isArray(items)||(!items.length&&!state.leaseMemory&&!gates.length))return null;const body=homeNode("div");
       if(!homeSectionCollapsed("leases")){if(state.leaseMemory){const m=state.leaseMemory;body.append(homeNode("p","lease-memory",`RAM pressure: ${m.pressureLevel} · ${Number(m.availableGB||0).toFixed(1)} GB available (${m.admitsBuildSlot?"admits build slots":"deferring build slots"})`))}
         if(Array.isArray(state.hardwareGates)&&state.hardwareGates.length){const gl=homeNode("ul","lease-list");for(const g of state.hardwareGates){const li=homeNode("li","lease-row"),head=homeNode("div","lease-head");
           const pillTone=g.admits?"completed":(g.dominantStatus==="Status unavailable"?"paused":"failed");
@@ -166,7 +166,8 @@ extension RemoteControlServer {
           const kindBadge=homeNode("span","goal-pill",t.kindLabel||t.kind);
           const stateBadge=homeNode("span",`goal-pill ${t.enabled?"active":"paused"}`,t.enabled?"Armed":"Paused");
           head.append(kindBadge,homeNode("strong","goal-title",t.name||"Trigger"),stateBadge);
-          const meta=homeNode("div","upcoming-meta",`${t.conditionSummary||""} · cooldown ${t.cooldownSeconds||60}s${t.fireCount?` · fired ${t.fireCount}×`:""}`);
+          const lastStr=t.lastFiredAt?` · last fired ${new Date(t.lastFiredAt*1000).toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}`:"";
+          const meta=homeNode("div","upcoming-meta",`${t.conditionSummary||""} · cooldown ${t.cooldownSeconds||60}s${t.fireCount?` · fired ${t.fireCount}×`:""}${lastStr}`);
           const acts=homeNode("div","lease-actions");
           const tog=homeNode("button","control",t.enabled?"Pause":"Resume");tog.type="button";tog.disabled=state.triggersBusy===t.id;tog.onclick=()=>triggerActionWeb(t,"toggle",{enabled:!t.enabled});
           const tst=homeNode("button","control quiet","Test");tst.type="button";tst.disabled=state.triggersBusy===t.id;tst.onclick=()=>triggerActionWeb(t,"test",{});

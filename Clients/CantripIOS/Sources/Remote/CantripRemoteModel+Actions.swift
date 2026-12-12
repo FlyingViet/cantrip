@@ -995,7 +995,7 @@ extension CantripRemoteModel {
     }
 
     @discardableResult
-    func approveActionCard(id: String, revision: Int, payloadDigest: String) async -> Bool {
+    func approveActionCard(id: String, revision: Int, payloadDigest: String, approvalNonce: String) async -> Bool {
         #if os(macOS)
         let executor = "Cantrip Gateway Mac"
         #else
@@ -1004,7 +1004,7 @@ extension CantripRemoteModel {
         let body: [String: Any] = [
             "revision": revision,
             "payloadDigest": payloadDigest,
-            "gesture": "human_ui",
+            "approvalNonce": approvalNonce,
             "executor": executor,
         ]
         guard let data = try? JSONSerialization.data(withJSONObject: body) else { return false }

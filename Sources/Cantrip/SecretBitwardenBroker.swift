@@ -223,18 +223,27 @@ enum SecretBitwardenBroker {
         executeChild: ChildExecutor = runMaskedChild
     ) throws -> Int32 {
         let execPath = try resolveExecutable(plan.command[0])
-        let execHash = try sha256OfFile(execPath)
+        let verifiedExec = try readAndHashExecutable(execPath)
         let cwd = FileManager.default.currentDirectoryPath
         let context = BitwardenRunApprovalContext.build(
             plan: plan,
             executablePath: execPath,
-            executableSHA256: execHash,
+            executableSHA256: verifiedExec.sha256,
             workingDirectory: cwd
         )
 
         // 1. Explicit per-run human approval (fails closed if denied or non-interactive).
         guard try approve(context) else {
             throw SecretCLI.Failure(message: "Bitwarden secret run was not approved. Nothing was unlocked or executed.", code: 126)
+        }
+
+        // Stage exact hashed executable bytes for non-SIP binaries to defeat post-approval replacement TOCTOU;
+        // for SIP-protected system binaries (/usr/bin, /bin, /sbin), revalidate O_NOFOLLOW + inode + SHA-256 right before launch.
+        let launchInfo = try prepareVerifiedExecutableForLaunch(path: execPath, verified: verifiedExec)
+        defer {
+            if let cleanupDir = launchInfo.cleanupDir {
+                try? FileManager.default.removeItem(at: cleanupDir)
+            }
         }
 
         // 2. Serialized unlock -> fetch -> scrubbed child execution -> verified lock.
@@ -302,7 +311,7 @@ enum SecretBitwardenBroker {
             }
 
             var masker = SecretMasker(maskPairs, maskAllLengths: true)
-            let exitStatus = try executeChild(execPath, Array(plan.command.dropFirst()), childEnv, &masker)
+            let exitStatus = try executeChild(launchInfo.executablePath, Array(plan.command.dropFirst()), childEnv, &masker)
 
             // Verify vault lock succeeded explicitly before returning exit status.
             do {
@@ -374,9 +383,64 @@ enum SecretBitwardenBroker {
         throw SecretCLI.Failure(message: "Command not found in PATH: \(command)")
     }
 
-    private static func sha256OfFile(_ path: String) throws -> String {
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    private struct VerifiedExecutable {
+        let bytes: Data
+        let sha256: String
+        let inode: UInt64
+    }
+
+    private static func readAndHashExecutable(_ path: String) throws -> VerifiedExecutable {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { throw SecretCLI.Failure(message: "Executable could not be opened safely (missing or symlink): \(path)") }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            throw SecretCLI.Failure(message: "Executable must be a regular file: \(path)")
+        }
+        let bytes = try FileHandle(fileDescriptor: fd, closeOnDealloc: false).readToEnd() ?? Data()
+        let sha = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return VerifiedExecutable(bytes: bytes, sha256: sha, inode: st.st_ino)
+    }
+
+    private static func prepareVerifiedExecutableForLaunch(
+        path: String,
+        verified: VerifiedExecutable
+    ) throws -> (executablePath: String, cleanupDir: URL?) {
+        let isSIPSystemBinary = path.hasPrefix("/usr/bin/") || path.hasPrefix("/bin/") || path.hasPrefix("/sbin/")
+        if isSIPSystemBinary {
+            let recheck = try readAndHashExecutable(path)
+            guard recheck.inode == verified.inode,
+                  DefaultActionBrokerExecutor.constantTimeEquals(recheck.sha256, verified.sha256) else {
+                throw SecretCLI.Failure(message: "Executable changed between approval and launch; refusing execution.")
+            }
+            return (path, nil)
+        }
+        // Non-system executables/scripts are staged from the exact approved bytes into an immutable 0700 copy.
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-bw-exec-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        let staged = stageDir.appendingPathComponent("exec")
+        let fd = open(staged.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o700)
+        guard fd >= 0 else {
+            try? FileManager.default.removeItem(at: stageDir)
+            throw SecretCLI.Failure(message: "Failed creating immutable executable staging copy.")
+        }
+        defer { close(fd) }
+        let ok = verified.bytes.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return true }
+            var remaining = raw.count, offset = 0
+            while remaining > 0 {
+                let n = write(fd, base.advanced(by: offset), remaining)
+                if n <= 0 { return false }
+                remaining -= n; offset += n
+            }
+            return true
+        }
+        guard ok else {
+            try? FileManager.default.removeItem(at: stageDir)
+            throw SecretCLI.Failure(message: "Failed writing immutable executable staging copy.")
+        }
+        return (staged.path, stageDir)
     }
 
     private static func writePrivateSecretFile(content: String) throws -> URL {
@@ -418,30 +482,32 @@ enum SecretBitwardenBroker {
         unlink(url.path)
     }
 
+    /// Runs child process with concurrent bounded stdout/stderr draining and timeout (prevents pipe deadlocks
+    /// that would otherwise hold Bitwarden unlocked indefinitely).
     private static func runMaskedChild(
         executable: String,
         arguments: [String],
         environment: [String: String],
         masker: inout SecretMasker
     ) throws -> Int32 {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = arguments
-        process.environment = environment
-        let stdoutPipe = Pipe()
-        let stderrPipe = Pipe()
-        process.standardOutput = stdoutPipe
-        process.standardError = stderrPipe
-        try process.run()
-        let outData = stdoutPipe.fileHandleForReading.readDataToEndOfFile()
-        let errData = stderrPipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        if !outData.isEmpty {
-            FileHandle.standardOutput.write(masker.mask(outData))
+        // 2 MiB per stream keeps combined stdout + stderr strictly <= 4 MiB total.
+        let result = try ProcessRunner.run(
+            executable,
+            arguments,
+            environment: environment,
+            errorOutput: .capture,
+            timeout: 120,
+            outputLimit: 2 * 1_048_576
+        )
+        if !result.output.isEmpty {
+            FileHandle.standardOutput.write(masker.mask(result.output))
         }
-        if !errData.isEmpty {
-            FileHandle.standardError.write(masker.mask(errData))
+        if !result.errorOutput.isEmpty {
+            FileHandle.standardError.write(masker.mask(result.errorOutput))
         }
-        return process.terminationStatus
+        if result.timedOut {
+            throw SecretCLI.Failure(message: "Command timed out after 120s and was terminated; Bitwarden has been relocked.", code: 124)
+        }
+        return result.status
     }
 }

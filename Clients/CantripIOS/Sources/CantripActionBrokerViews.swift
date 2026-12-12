@@ -12,6 +12,7 @@ struct CantripRemoteActionCard: Decodable, Equatable, Identifiable {
     let previewLines: [String]
     let revision: Int
     let payloadDigest: String
+    let approvalNonce: String?
     let state: String
     let isHighRisk: Bool
     let riskLabel: String
@@ -270,7 +271,8 @@ struct CantripActionBrokerCardView: View {
         isActing = true
         Task {
             let ok = await remote.approveActionCard(
-                id: card.id, revision: card.revision, payloadDigest: card.payloadDigest
+                id: card.id, revision: card.revision, payloadDigest: card.payloadDigest,
+                approvalNonce: card.approvalNonce ?? ""
             )
             isActing = false
             if !ok { errorText = remote.errorMessage ?? "Approval failed." }
@@ -294,22 +296,41 @@ private struct CantripActionBrokerEditSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var toText: String
+    @State private var ccText: String
+    @State private var bccText: String
     @State private var subjectText: String
     @State private var bodyText: String
     @State private var recipientText: String
     @State private var titleText: String
+    @State private var calendarText: String
+    @State private var startISOText: String
+    @State private var endISOText: String
+    @State private var timeZoneText: String
+    @State private var attendeesText: String
+    @State private var listText: String
+    @State private var dueISOText: String
     @State private var notesText: String
     @State private var reasonText: String
     @State private var isSaving = false
+    @State private var saveError: String?
 
     init(card: CantripRemoteActionCard, onSave: @escaping (CantripRemoteActionCard.EditablePayload) async -> Bool) {
         self.card = card
         self.onSave = onSave
         _toText = State(initialValue: (card.payload?.to ?? []).joined(separator: ", "))
+        _ccText = State(initialValue: (card.payload?.cc ?? []).joined(separator: ", "))
+        _bccText = State(initialValue: (card.payload?.bcc ?? []).joined(separator: ", "))
         _subjectText = State(initialValue: card.payload?.subject ?? "")
         _bodyText = State(initialValue: card.payload?.body ?? "")
         _recipientText = State(initialValue: card.payload?.recipient ?? "")
         _titleText = State(initialValue: card.payload?.title ?? "")
+        _calendarText = State(initialValue: card.payload?.calendar ?? "")
+        _startISOText = State(initialValue: card.payload?.startISO ?? "")
+        _endISOText = State(initialValue: card.payload?.endISO ?? "")
+        _timeZoneText = State(initialValue: card.payload?.timeZone ?? "")
+        _attendeesText = State(initialValue: (card.payload?.attendees ?? []).joined(separator: ", "))
+        _listText = State(initialValue: card.payload?.list ?? "")
+        _dueISOText = State(initialValue: card.payload?.dueISO ?? "")
         _notesText = State(initialValue: card.payload?.notes ?? "")
         _reasonText = State(initialValue: card.payload?.reason ?? "")
     }
@@ -317,9 +338,18 @@ private struct CantripActionBrokerEditSheet: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let saveError {
+                    Section {
+                        Text(verbatim: saveError)
+                            .font(.caption)
+                            .foregroundStyle(CantripChildTabStyle.bad)
+                    }
+                }
                 if card.kind == "mail_draft" || card.kind == "mail_send" {
                     Section("Email") {
                         TextField("To (comma-separated)", text: $toText)
+                        TextField("CC (optional)", text: $ccText)
+                        TextField("BCC (optional)", text: $bccText)
                         TextField("Subject", text: $subjectText)
                         TextEditor(text: $bodyText).frame(minHeight: 120)
                     }
@@ -328,10 +358,22 @@ private struct CantripActionBrokerEditSheet: View {
                         TextField("Recipient", text: $recipientText)
                         TextEditor(text: $bodyText).frame(minHeight: 120)
                     }
-                } else if card.kind == "calendar_create" || card.kind == "reminder_create" {
-                    Section("Details") {
+                } else if card.kind == "calendar_create" {
+                    Section("Calendar Event") {
                         TextField("Title", text: $titleText)
-                        TextEditor(text: $notesText).frame(minHeight: 100)
+                        TextField("Calendar", text: $calendarText)
+                        TextField("Start (ISO-8601)", text: $startISOText)
+                        TextField("End (ISO-8601)", text: $endISOText)
+                        TextField("Time Zone", text: $timeZoneText)
+                        TextField("Attendees (comma-separated)", text: $attendeesText)
+                        TextEditor(text: $notesText).frame(minHeight: 90)
+                    }
+                } else if card.kind == "reminder_create" {
+                    Section("Reminder") {
+                        TextField("Title", text: $titleText)
+                        TextField("List", text: $listText)
+                        TextField("Due (ISO-8601)", text: $dueISOText)
+                        TextEditor(text: $notesText).frame(minHeight: 90)
                     }
                 } else {
                     Section("Execution Note") {
@@ -352,23 +394,41 @@ private struct CantripActionBrokerEditSheet: View {
                     Button("Save") {
                         isSaving = true
                         var updated = card.payload ?? CantripRemoteActionCard.EditablePayload()
+                        let splitCSV: (String) -> [String]? = { raw in
+                            let items = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                            return items.isEmpty ? nil : items
+                        }
                         if card.kind == "mail_draft" || card.kind == "mail_send" {
-                            updated.to = toText.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                            updated.to = splitCSV(toText)
+                            updated.cc = splitCSV(ccText)
+                            updated.bcc = splitCSV(bccText)
                             updated.subject = subjectText
                             updated.body = bodyText
                         } else if card.kind == "message_send" {
                             updated.recipient = recipientText
                             updated.body = bodyText
-                        } else if card.kind == "calendar_create" || card.kind == "reminder_create" {
+                        } else if card.kind == "calendar_create" {
                             updated.title = titleText
+                            updated.calendar = calendarText
+                            updated.startISO = startISOText
+                            updated.endISO = endISOText
+                            updated.timeZone = timeZoneText
+                            updated.attendees = splitCSV(attendeesText)
+                            updated.notes = notesText
+                        } else if card.kind == "reminder_create" {
+                            updated.title = titleText
+                            updated.list = listText
+                            updated.dueISO = dueISOText
                             updated.notes = notesText
                         } else {
                             updated.reason = reasonText
                         }
+                        saveError = nil
                         Task {
                             let ok = await onSave(updated)
                             isSaving = false
                             if ok { dismiss() }
+                            else { saveError = "Could not save edits. Check the fields and try again." }
                         }
                     }
                     .disabled(isSaving)

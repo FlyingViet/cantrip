@@ -51,11 +51,12 @@ struct CantripTriggersSectionView: View {
     @State private var triggers: [CantripRemoteTrigger] = []
     @State private var busyID: String?
     @State private var pendingRemove: CantripRemoteTrigger?
+    @State private var errorMessage: String?
     @State private var loaded = false
 
     var body: some View {
         Group {
-            if !triggers.isEmpty {
+            if !triggers.isEmpty || errorMessage != nil {
                 VStack(alignment: .leading, spacing: 8) {
                     HStack(spacing: 6) {
                         Text("Event Triggers")
@@ -67,6 +68,16 @@ struct CantripTriggersSectionView: View {
                             .padding(.vertical, 2)
                             .background(CantripChildTabStyle.neutralFill, in: Capsule())
                         Spacer()
+                    }
+                    if let errorMessage {
+                        HStack(spacing: 6) {
+                            Image(systemName: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(CantripChildTabStyle.work)
+                            Text(verbatim: errorMessage)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     ForEach(triggers) { trigger in
                         triggerRow(trigger)
@@ -146,7 +157,7 @@ struct CantripTriggersSectionView: View {
                 .font(.caption.weight(.semibold))
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .frame(minHeight: 36)
+                .frame(minHeight: 44)
 
                 Menu {
                     Button("Test trigger", systemImage: "bolt.fill") {
@@ -172,15 +183,29 @@ struct CantripTriggersSectionView: View {
     }
 
     private func reload() async {
-        guard let result = try? await remote.performHistoryRead({ try await $0.homeTriggers() }) else { return }
-        triggers = result
-        loaded = true
+        do {
+            let result = try await remote.performHistoryRead { try await $0.homeTriggers() }
+            triggers = result
+            errorMessage = nil
+            loaded = true
+        } catch CantripRemoteError.http(404, _), CantripRemoteError.http(405, _) {
+            errorMessage = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            errorMessage = "Could not load triggers: \(error.localizedDescription)"
+        }
     }
 
     private func performAction(_ id: String, _ work: @escaping (CantripRemoteAPI) async throws -> Void) {
         busyID = id
         Task {
-            _ = try? await remote.performHistoryRead { api in try await work(api) }
+            do {
+                try await remote.performHistoryRead { api in try await work(api) }
+                errorMessage = nil
+            } catch {
+                errorMessage = "Trigger action failed: \(error.localizedDescription)"
+            }
             await reload()
             busyID = nil
         }

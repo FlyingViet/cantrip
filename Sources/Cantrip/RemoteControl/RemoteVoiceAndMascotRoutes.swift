@@ -50,19 +50,24 @@ extension RemoteControlServer {
     /// Finds the active non-private session owning `requestID` and delivers `answer`. Refuses `.secret`
     /// requests so passwords never transit Watch voice endpoints.
     @MainActor
-    func respondToWatchInput(requestID: UUID, answer: InputRequestAnswer) throws -> String {
+    func respondToWatchInput(requestID: UUID, answer: InputRequestAnswer, isWatchSigned: Bool = false) throws -> String {
         if let actionCard = ActionBroker.shared.card(id: requestID) {
             guard actionCard.isOpen else {
                 throw WatchSurfaceActionError.conflict("This action was already \(actionCard.state.rawValue).")
             }
             switch answer.decision {
             case .approve:
+                // Never allow plain bearer-token callers on /api/v1/voice/ to forge Watch approvals.
+                guard isWatchSigned else {
+                    throw WatchSurfaceActionError.forbidden("Action Broker approval via Watch requires a cryptographically signed Apple Watch device.")
+                }
                 let rev = actionCard.revision
                 let digest = actionCard.payloadDigest
+                let nonce = actionCard.approvalNonce
                 Task { @MainActor in
                     _ = try? await ActionBroker.shared.approve(
                         id: actionCard.id, revision: rev, payloadDigest: digest,
-                        gesture: "watch", executorLabel: "Apple Watch"
+                        approvalNonce: nonce, gesture: "watch", executorLabel: "Apple Watch"
                     )
                 }
                 return "approved"
@@ -383,7 +388,12 @@ extension RemoteControlServer {
     /// Auth (pairing token or Watch P-256 `cantrip-device-v1` signature) has already been verified
     /// by `route(_:json:on:voiceOnly:)` before reaching this handler.
     @MainActor
-    func handleVoice(_ request: HTTPRequest, on connection: RemoteRequestConnection, voiceOnly: Bool = false) {
+    func handleVoice(
+        _ request: HTTPRequest,
+        on connection: RemoteRequestConnection,
+        voiceOnly: Bool = false,
+        watchAuthenticated: Bool = false
+    ) {
         let parts = request.path.split(separator: "/").dropFirst(3).map(String.init)
         switch (request.method, parts.count, parts.first) {
         case ("GET", 1, "config"):
@@ -539,7 +549,7 @@ extension RemoteControlServer {
                     value: value,
                     respondInput: { [weak self] reqID, answer in
                         guard let self else { throw WatchSurfaceActionError.conflict("Host unavailable.") }
-                        return try self.respondToWatchInput(requestID: reqID, answer: answer)
+                        return try self.respondToWatchInput(requestID: reqID, answer: answer, isWatchSigned: watchAuthenticated)
                     },
                     startTurn: { [weak self] prompt in
                         guard let self else { throw VoiceTurns.StartError.homeOff }
@@ -575,7 +585,7 @@ extension RemoteControlServer {
             }
             do {
                 let answer = try JSONDecoder().decode(InputRequestAnswer.self, from: request.body)
-                let status = try respondToWatchInput(requestID: requestID, answer: answer)
+                let status = try respondToWatchInput(requestID: requestID, answer: answer, isWatchSigned: watchAuthenticated)
                 sendJSON([
                     "accepted": true,
                     "requestId": requestID.uuidString,

@@ -150,6 +150,15 @@ struct SessionTabTests {
             try await testHardwareAwareLeases()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "six-features" {
+            try await testLiveTabSteerAndCleanPause()
+            try await testActionBrokerAndBitwardenInjection()
+            try await testEventAndThresholdTriggers()
+            try await testMultiItemHandoffBatchingAndChaining()
+            try await testHardwareAwareLeases()
+            try await testRunMetricAndVisualDiffLedger()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "run-ledger" {
             try await testRunMetricAndVisualDiffLedger()
             return

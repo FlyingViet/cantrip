@@ -812,7 +812,7 @@ struct CantripLeasesSectionView: View {
     }
 
     var body: some View {
-        if remote.homeLeasesSupported && (!remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || remote.homeLeasesError != nil) {
+        if remote.homeLeasesSupported && (!remote.homeLeases.isEmpty || remote.homeLeaseMemory != nil || !remote.homeHardwareGates.isEmpty || remote.homeLeasesError != nil) {
             TimelineView(.periodic(from: .now, by: 30)) { context in
                 VStack(alignment: .leading, spacing: 8) {
                     HStack {

@@ -5,6 +5,8 @@ struct LauncherActionBrokerCardView: View {
     let card: ActionBrokerCard
     @State private var isActing = false
     @State private var confirmingApprove = false
+    @State private var showingEditor = false
+    @State private var editDraftJSON = ""
     @State private var showingDetails = false
     @State private var errorText: String?
 
@@ -76,6 +78,19 @@ struct LauncherActionBrokerCardView: View {
                     .buttonStyle(.borderedProminent)
                     .disabled(isActing)
 
+                    Button("Edit") {
+                        if let data = try? JSONEncoder().encode(card.payload),
+                           let obj = try? JSONSerialization.jsonObject(with: data),
+                           let pretty = try? JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys]) {
+                            editDraftJSON = String(decoding: pretty, as: UTF8.self)
+                        } else {
+                            editDraftJSON = "{}"
+                        }
+                        showingEditor = true
+                    }
+                    .buttonStyle(.bordered)
+                    .disabled(isActing)
+
                     Button("Cancel", role: .cancel) {
                         isActing = true
                         _ = try? ActionBroker.shared.cancel(id: card.id, actor: "mac_panel")
@@ -115,6 +130,35 @@ struct LauncherActionBrokerCardView: View {
         } message: {
             Text(card.privacyNotice ?? card.kind.riskLabel)
         }
+        .popover(isPresented: $showingEditor) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Edit \(card.kind.verbTitle)").font(.headline)
+                if let errorText {
+                    Text(errorText).font(.caption).foregroundStyle(.red)
+                }
+                TextEditor(text: $editDraftJSON)
+                    .font(.system(.caption, design: .monospaced))
+                    .frame(width: 360, height: 180)
+                    .padding(4)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                HStack {
+                    Spacer()
+                    Button("Cancel") { showingEditor = false }
+                    Button("Save") {
+                        do {
+                            let decoded = try JSONDecoder().decode(ActionBrokerPayload.self, from: Data(editDraftJSON.utf8))
+                            _ = try ActionBroker.shared.edit(id: card.id, newPayload: decoded)
+                            errorText = nil
+                            showingEditor = false
+                        } catch {
+                            errorText = error.localizedDescription
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
+            }
+            .padding(12)
+        }
     }
 
     private func approveNow() {
@@ -126,6 +170,7 @@ struct LauncherActionBrokerCardView: View {
                     id: card.id,
                     revision: card.revision,
                     payloadDigest: card.payloadDigest,
+                    approvalNonce: card.approvalNonce,
                     gesture: "mac_panel",
                     executorLabel: "Mac Launcher"
                 )

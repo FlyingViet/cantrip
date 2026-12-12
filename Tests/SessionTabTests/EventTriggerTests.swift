@@ -16,6 +16,9 @@ extension SessionTabTests {
         let hugeWebhook = Data("POST /api/v1/webhooks/00000000-0000-0000-0000-000000000001 HTTP/1.1\r\nContent-Length: 70000\r\n\r\n".utf8)
         precondition(!HTTPRequest.needsMoreData(hugeWebhook) && HTTPRequest.parse(hugeWebhook) == nil,
                      "Webhooks larger than 64 KiB must be rejected before buffering")
+        let overflowCL = Data("POST /api/v1/sessions HTTP/1.1\r\nContent-Length: 9223372036854775807\r\n\r\n".utf8)
+        precondition(!HTTPRequest.needsMoreData(overflowCL) && HTTPRequest.parse(overflowCL) == nil,
+                     "Int.max Content-Length must reject safely without integer-overflow crash")
 
         // 2. Cantrip internal state watch path strictly blocked.
         var blockedInternal = false

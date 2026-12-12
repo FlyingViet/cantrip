@@ -1,5 +1,6 @@
 // Goal-Driven Autonomy views matching CantripAutonomyViews.swift (Decisions Queue, Goals & KPIs, Resource Leases).
 import type { JSX } from "preact";
+import { signal } from "@preact/signals";
 import { useEffect, useState } from "preact/hooks";
 import { api, pathComponent } from "../../api/client";
 import type { CantripGoal, EventTriggerItem, GoalDecision, GoalDecisionOption, GoalMilestone, GoalTelemetrySnapshot, ResourceLease } from "../../api/types";
@@ -15,11 +16,16 @@ import { confirmDialog, Spinner, toast } from "../kit";
 import { ErrorLine, SectionHeading } from "./parts";
 import * as tasksNav from "./tasksNav";
 
+const triggersListSignal = signal<EventTriggerItem[]>([]);
+const triggersErrorSignal = signal<string | null>(null);
+
 export function hasAutonomyContent(): boolean {
   const pending = pendingDecisionsOf(remote.homeDecisions.value);
   return (remote.homeDecisionsSupported.value && (pending.length > 0 || remote.homeDecisionsError.value !== null))
     || (remote.homeGoalsSupported.value && (remote.homeGoals.value.length > 0 || remote.homeGoalsError.value !== null))
-    || (remote.homeLeasesSupported.value && (remote.homeLeases.value.length > 0 || remote.homeLeaseMemory.value !== null || remote.homeLeasesError.value !== null));
+    || (remote.homeLeasesSupported.value && (remote.homeLeases.value.length > 0 || remote.homeLeaseMemory.value !== null || remote.homeHardwareGates.value.length > 0 || remote.homeLeasesError.value !== null))
+    || triggersListSignal.value.length > 0
+    || triggersErrorSignal.value !== null;
 }
 
 // MARK: - Decisions Waiting (Non-Blocking 1-Tap Choice Queue)
@@ -397,16 +403,21 @@ export function LeasesSection(): JSX.Element | null {
 // MARK: - Event & Threshold Triggers
 
 export function TriggersSection(): JSX.Element | null {
-  const [items, setItems] = useState<EventTriggerItem[]>([]);
+  const items = triggersListSignal.value;
+  const errorText = triggersErrorSignal.value;
   const [busyID, setBusyID] = useState<string | null>(null);
   const connected = remote.isConnected.value;
 
   const reload = async () => {
     try {
       const resp = await api<{ triggers: EventTriggerItem[] }>("/api/v1/home/triggers");
-      if (Array.isArray(resp.triggers)) setItems(resp.triggers);
-    } catch {
-      // Older hosts return 404; hide cleanly.
+      if (Array.isArray(resp.triggers)) triggersListSignal.value = resp.triggers;
+      triggersErrorSignal.value = null;
+    } catch (err) {
+      const status = (err as { status?: number })?.status;
+      if (status !== 404 && status !== 405) {
+        triggersErrorSignal.value = `Could not load triggers: ${(err as Error).message}`;
+      }
     }
   };
 
@@ -414,7 +425,7 @@ export function TriggersSection(): JSX.Element | null {
     if (connected) void reload();
   }, [connected]);
 
-  if (!items.length) return null;
+  if (!items.length && !errorText) return null;
 
   const toggle = async (trig: EventTriggerItem) => {
     setBusyID(trig.id);
@@ -466,9 +477,11 @@ export function TriggersSection(): JSX.Element | null {
         <span class="hm-autonomy-title">Event Triggers</span>
         <span class="hm-autonomy-pill neutral">{items.length}</span>
       </div>
+      <ErrorLine text={errorText} class="hm-error-banner" />
       <ul class="hm-lease-list">
         {items.map((trig) => {
           const busy = busyID === trig.id;
+          const lastFired = trig.lastFiredAt ? ` · last fired ${new Date(trig.lastFiredAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : "";
           return (
             <li key={trig.id} class="hm-lease-row">
               <div class="hm-lease-info">
@@ -478,7 +491,7 @@ export function TriggersSection(): JSX.Element | null {
                   <span class={`pill ${trig.enabled ? "accent" : "warning"}`}>{trig.enabled ? "Armed" : "Paused"}</span>
                 </div>
                 <div class="caption muted">
-                  {trig.conditionSummary} · cooldown {trig.cooldownSeconds}s{trig.fireCount ? ` · fired ${trig.fireCount}×` : ""}
+                  {trig.conditionSummary} · cooldown {trig.cooldownSeconds}s{trig.fireCount ? ` · fired ${trig.fireCount}×` : ""}{lastFired}
                 </div>
               </div>
               <div class="row" style="gap:6px">

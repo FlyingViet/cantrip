@@ -69,10 +69,16 @@ extension RemoteControlServer {
     .cd-compare-stage img{width:100%;height:auto;display:block}
     .cd-compare-overlay{position:absolute;inset:0;overflow:hidden}
     .cd-compare-slider{width:100%;margin-top:4px}
+    @media(pointer:coarse){.tab-ctrl-bar .control,.queue-menu button,.cd-compare .control{min-height:44px;min-width:44px}}
     """
 
     static let webAppQueueScript = """
     const queueUIState={mode:"browse",sessionID:null,selected:new Set(),expanded:new Set(),dragID:null};
+    if(typeof window!=="undefined"&&typeof window.matchMedia==="function"){
+      const mq=window.matchMedia("(max-width:560px)");
+      const onFoldChange=()=>{if(typeof renderedPayload!=="undefined")renderedPayload="";if(typeof refresh==="function")refresh()};
+      if(typeof mq.addEventListener==="function")mq.addEventListener("change",onFoldChange);
+    }
     function resetQueueModeIfSessionChanged(sessionID){if(queueUIState.sessionID!==sessionID){queueUIState.sessionID=sessionID;queueUIState.mode="browse";queueUIState.selected.clear();queueUIState.expanded.clear()}}
     function queuePlainText(item){return plainMentions(String(item.displayText??item.text??"")).replace(/\\r\\n/g,"\\n").trim()}
     function queueDeps(item,plain){if(Array.isArray(item.dependsOn)&&item.dependsOn.length)return item.dependsOn;
@@ -219,8 +225,14 @@ extension RemoteControlServer {
       else if(isSteered){const p=document.createElement("span");p.className="tab-ctrl-pill steered";p.textContent=`↪ Steered · ${queueShort(session.steeredNote,56)}`;bar.append(p)}
       const sp=document.createElement("span");sp.className="grow";bar.append(sp);
       if(canResume){const r=document.createElement("button");r.type="button";r.className="control primary";r.textContent="Resume";r.onclick=()=>queueMutate(`/api/v1/sessions/${session.id}/resumeTab`,{method:"POST"},"Couldn't resume tab");bar.append(r)}
-      if(canSteer){const s=document.createElement("button");s.type="button";s.className="control";s.textContent="Steer…";s.onclick=()=>openSteerModal(session);bar.append(s)}
-      if(canPause){const p=document.createElement("button");p.type="button";p.className="control";p.textContent="Clean Pause";p.onclick=()=>{if(confirm("Checkpoint current work and pause queued work?"))queueMutate(`/api/v1/sessions/${session.id}/pause`,{method:"POST"},"Couldn't pause tab")};bar.append(p)}
+      const compact=(typeof window!=="undefined"&&(window.innerWidth||800)<=560);
+      if(compact&&canSteer&&canPause){const mw=document.createElement("div");mw.className="queue-menu-wrap";const mb=document.createElement("button");mb.type="button";mb.className="control";mb.textContent="Run controls ▾";mb.setAttribute("aria-label","Run controls: Steer or Clean Pause");
+        mb.onclick=e=>{e.stopPropagation();const wasOpen=activeQueueMenu&&mw.contains(activeQueueMenu);closeQueueMenu();if(wasOpen)return;const menu=document.createElement("div");menu.className="queue-menu";menu.setAttribute("role","menu");
+          const s=document.createElement("button");s.type="button";s.textContent="Steer…";s.onclick=()=>{closeQueueMenu();openSteerModal(session)};
+          const p=document.createElement("button");p.type="button";p.textContent="Clean Pause";p.onclick=()=>{closeQueueMenu();if(confirm("Checkpoint current work and pause queued work?"))queueMutate(`/api/v1/sessions/${session.id}/pause`,{method:"POST"},"Couldn't pause tab")};
+          menu.append(s,p);mw.append(menu);activeQueueMenu=menu};mw.append(mb);bar.append(mw)}
+      else{if(canSteer){const s=document.createElement("button");s.type="button";s.className="control";s.textContent="Steer…";s.onclick=()=>openSteerModal(session);bar.append(s)}
+        if(canPause){const p=document.createElement("button");p.type="button";p.className="control";p.textContent="Clean Pause";p.onclick=()=>{if(confirm("Checkpoint current work and pause queued work?"))queueMutate(`/api/v1/sessions/${session.id}/pause`,{method:"POST"},"Couldn't pause tab")};bar.append(p)}}
       return bar}
     function actionBrokerCard(card){const box=document.createElement("section");box.className=`muse-card ${card.state}`;box.setAttribute("role","group");box.setAttribute("aria-label",card.headline||card.title);
       const label=document.createElement("span"),title=document.createElement("strong"),status=document.createElement("p");
@@ -233,7 +245,7 @@ extension RemoteControlServer {
         const app=document.createElement("button"),ed=document.createElement("button"),can=document.createElement("button");
         app.type=ed.type=can.type="button";app.className="control primary";app.textContent=card.state==="held"?"Approve anyway":"Approve";
         app.onclick=async()=>{if((card.requiresConfirm||card.state==="held")&&!confirm(`Confirm: ${card.headline}?\\n\\n${card.privacyNotice||card.riskLabel||""}`))return;
-          app.disabled=true;await queueMutate(`/api/v1/actions/${card.id}/approve`,{method:"POST",body:JSON.stringify({revision:card.revision,payloadDigest:card.payloadDigest,gesture:"human_ui",executor:"Cantrip Web"})},"Approval failed");app.disabled=false};
+          app.disabled=true;await queueMutate(`/api/v1/actions/${card.id}/approve`,{method:"POST",body:JSON.stringify({revision:card.revision,payloadDigest:card.payloadDigest,approvalNonce:card.approvalNonce||"",executor:"Cantrip Web"})},"Approval failed");app.disabled=false};
         ed.className="control";ed.textContent="Edit";ed.onclick=()=>openActionBrokerEditor(card);
         can.className="control quiet";can.textContent="Cancel";can.onclick=()=>queueMutate(`/api/v1/actions/${card.id}/cancel`,{method:"POST",body:"{}"},"Cancel failed");
         row.append(app,ed,can);box.append(row)}
@@ -251,11 +263,14 @@ extension RemoteControlServer {
       const wrap=document.createElement("div");wrap.className="cd-compare";
       const head=document.createElement("div");head.className="cd-compare-head";
       const ttl=document.createElement("strong");ttl.textContent=b.title||"Visual comparison";
-      const toggle=document.createElement("button");toggle.type="button";toggle.className="control quiet";toggle.textContent="Slider";
-      head.append(ttl,toggle);wrap.append(head);
-      const body=document.createElement("div");wrap.append(body);
-      let mode="side";
+      const compact=(typeof window!=="undefined"&&(window.innerWidth||800)<=560);
+      const modes=compact?[["before","Before"],["after","After"],["compare","Compare"]]:[["side","Side-by-side"],["compare","Slider"]];
+      let mode=compact?"compare":"side";
+      const seg=document.createElement("div");seg.className="queue-headbar-actions";seg.setAttribute("role","tablist");
+      const btns=new Map();
+      const body=document.createElement("div");
       const draw=()=>{body.replaceChildren();
+        for(const [k,el] of btns){el.className=`control${mode===k?" primary":" quiet"}`;el.setAttribute("aria-selected",mode===k?"true":"false")}
         const bLbl=b.beforeLabel||"Before",aLbl=b.afterLabel||"After";
         if(mode==="side"){const grid=document.createElement("div");grid.className="cd-compare-grid";
           for(const [id,lbl] of [[b.beforeImageID,bLbl],[b.afterImageID,aLbl]]){
@@ -263,6 +278,11 @@ extension RemoteControlServer {
             const cap=document.createElement("span");cap.className="cd-compare-label";cap.textContent=lbl;
             const img=document.createElement("img");img.alt=lbl;img.decoding="async";loadLinkPreviewImage(id,img);
             pane.append(cap,img);grid.append(pane)}body.append(grid)}
+        else if(mode==="before"||mode==="after"){const pane=document.createElement("div");pane.className="cd-compare-pane";
+          const lbl=mode==="before"?bLbl:aLbl,id=mode==="before"?b.beforeImageID:b.afterImageID;
+          const cap=document.createElement("span");cap.className="cd-compare-label";cap.textContent=lbl;
+          const img=document.createElement("img");img.alt=lbl;img.decoding="async";loadLinkPreviewImage(id,img);
+          pane.append(cap,img);body.append(pane)}
         else{const stage=document.createElement("div");stage.className="cd-compare-stage";
           const imgA=document.createElement("img");imgA.alt=aLbl;loadLinkPreviewImage(b.afterImageID,imgA);
           const ov=document.createElement("div");ov.className="cd-compare-overlay";ov.style.clipPath="inset(0 50% 0 0)";
@@ -272,7 +292,7 @@ extension RemoteControlServer {
           rng.setAttribute("aria-label","Before and after reveal position");
           rng.oninput=()=>{ov.style.clipPath=`inset(0 ${100-Number(rng.value)}% 0 0)`};
           body.append(stage,rng)}};
-      toggle.onclick=()=>{mode=mode==="side"?"slider":"side";toggle.textContent=mode==="side"?"Slider":"Side-by-side";draw()};
-      draw();return wrap}
+      for(const [k,label] of modes){const btn=document.createElement("button");btn.type="button";btn.setAttribute("role","tab");btn.textContent=label;btn.onclick=()=>{mode=k;draw()};btns.set(k,btn);seg.append(btn)}
+      head.append(ttl,seg);wrap.append(head,body);draw();return wrap}
     """
 }

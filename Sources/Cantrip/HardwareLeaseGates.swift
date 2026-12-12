@@ -298,13 +298,49 @@ enum HardwareLeaseEvaluator {
             )
         }
 
+        // Stage exact verified bytes into a private 0700 O_EXCL|O_NOFOLLOW copy to defeat replacement TOCTOU.
+        let stageDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-hw-probe-\(UUID().uuidString)", isDirectory: true)
+        guard (try? FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])) != nil else {
+            return HardwareCheckResult(
+                id: "probe-\(probeID)", kind: "probe", label: entry.label, state: .unavailable,
+                detail: "Status unavailable (could not create probe staging directory)"
+            )
+        }
+        defer { try? FileManager.default.removeItem(at: stageDir) }
+        let stagedPath = stageDir.appendingPathComponent("probe").path
+        let outFD = open(stagedPath, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o700)
+        guard outFD >= 0 else {
+            return HardwareCheckResult(
+                id: "probe-\(probeID)", kind: "probe", label: entry.label, state: .unavailable,
+                detail: "Status unavailable (could not stage probe binary)"
+            )
+        }
+        let wroteAll = bytes.withUnsafeBytes { raw -> Bool in
+            guard let base = raw.baseAddress else { return true }
+            var remaining = raw.count, offset = 0
+            while remaining > 0 {
+                let n = write(outFD, base.advanced(by: offset), remaining)
+                if n <= 0 { return false }
+                remaining -= n; offset += n
+            }
+            return true
+        }
+        close(outFD)
+        guard wroteAll else {
+            return HardwareCheckResult(
+                id: "probe-\(probeID)", kind: "probe", label: entry.label, state: .unavailable,
+                detail: "Status unavailable (failed staging probe binary)"
+            )
+        }
+
         // Scrubbed environment, no stdin, bounded 8 KiB output, timeout <= 15s.
         var env = ProcessInfo.processInfo.environment
         for key in DefaultActionBrokerExecutor.dangerousEnvKeys { env.removeValue(forKey: key) }
         env["PATH"] = "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin"
         let timeout = TimeInterval(min(max(entry.timeoutSeconds ?? 8, 2), 15))
         guard let res = try? ProcessRunner.run(
-            resolved.path, entry.arguments, environment: env, errorOutput: .capture, timeout: timeout, outputLimit: 8_192
+            stagedPath, entry.arguments, environment: env, errorOutput: .capture, timeout: timeout, outputLimit: 8_192
         ), res.succeeded else {
             return HardwareCheckResult(
                 id: "probe-\(probeID)", kind: "probe", label: entry.label, state: .unavailable,

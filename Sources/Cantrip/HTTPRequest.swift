@@ -67,11 +67,11 @@ struct HTTPRequest {
         }
         let target = String(requestParts[1])
         guard let components = URLComponents(string: target) else { return nil }
-        if components.path.hasPrefix("/api/v1/webhooks/"), contentLength > 65_536 {
-            return nil
-        }
+        let maxBodyBytes = components.path.hasPrefix("/api/v1/webhooks/") ? 65_536 : 16 * 1_048_576
+        guard contentLength <= maxBodyBytes else { return nil }
         let bodyStart = headerRange.upperBound
-        guard data.count >= bodyStart + contentLength else { return nil }
+        // Subtraction-safe framing check prevents Int overflow on adversarial Content-Length.
+        guard data.count >= bodyStart, data.count - bodyStart >= contentLength else { return nil }
         return HTTPRequest(
             method: String(requestParts[0]).uppercased(),
             path: components.path,
@@ -91,6 +91,7 @@ struct HTTPRequest {
         ) else { return false }
         let lines = headerText.components(separatedBy: "\r\n")
         let isWebhook = (lines.first?.contains(" /api/v1/webhooks/") == true)
+        let maxBodyBytes = isWebhook ? 65_536 : 16 * 1_048_576
         var contentLength = 0
         var sawContentLength = false
         for line in lines.dropFirst() {
@@ -102,10 +103,10 @@ struct HTTPRequest {
             sawContentLength = true
             let raw = line[line.index(after: colon)...]
                 .trimmingCharacters(in: .whitespaces)
-            guard let parsed = Int(raw), parsed >= 0 else { return false }
-            if isWebhook, parsed > 65_536 { return false }
+            guard let parsed = Int(raw), parsed >= 0, parsed <= maxBodyBytes else { return false }
             contentLength = parsed
         }
-        return data.count < headerRange.upperBound + contentLength
+        let bodyStart = headerRange.upperBound
+        return data.count >= bodyStart && (data.count - bodyStart) < contentLength
     }
 }

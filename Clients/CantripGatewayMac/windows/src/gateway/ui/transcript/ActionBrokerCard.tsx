@@ -28,7 +28,7 @@ export function ActionBrokerCard(props: { card: RemoteActionCard }): JSX.Element
     }
     setBusy(true);
     try {
-      await remote.actionBrokerApprove(card.id, card.revision, card.payloadDigest);
+      await remote.actionBrokerApprove(card.id, card.revision, card.payloadDigest, card.approvalNonce ?? "");
     } catch (error) {
       toast(`Approval failed: ${(error as Error).message}`);
     } finally {
