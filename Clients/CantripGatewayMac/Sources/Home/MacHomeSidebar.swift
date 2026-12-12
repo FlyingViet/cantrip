@@ -326,7 +326,7 @@ struct MacHomeSidebar: View {
     /// Rows reorder inside their list; dropping one on a section's header files it there.
     private func tabRows(_ sessions: [CantripRemoteSession]) -> some View {
         ForEach(sessions) { session in
-            MacHomeTabRow(session: session)
+            MacHomeTabRow(session: session, isSelected: session.id == selectedTabID)
                 .tag(MacHomeDestination.tab(session.id))
                 .contextMenu {
                     CantripTabActions(
@@ -484,6 +484,20 @@ struct MacHomeSidebar: View {
                     .padding(.vertical, 1)
                     .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
             }
+            let waiting = CantripHomeTabCounts.waiting(in: remote.sessions)
+            if waiting > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("\(waiting) waiting")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(CantripHomeTheme.waitingIndigo)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(CantripHomeTheme.waitingIndigo.opacity(0.14), in: Capsule())
+            }
             Spacer(minLength: 4)
             Button {
                 navigation.createTab()
@@ -582,10 +596,11 @@ struct MacDirectLocalRow: View {
 /// Hides repeated lock icons by default (keeping Private Local's shield and lock metadata in tooltip/VoiceOver).
 struct MacHomeTabRow: View {
     let session: CantripRemoteSession
+    var isSelected = false
 
     var body: some View {
         HStack(spacing: 8) {
-            CantripTabStatusIndicator(session: session)
+            CantripTabStatusIndicator(session: session, isSelected: isSelected)
                 .frame(width: 14)
             HStack(spacing: 4) {
                 if session.isChildTab {

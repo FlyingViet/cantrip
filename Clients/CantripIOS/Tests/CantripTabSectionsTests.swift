@@ -43,12 +43,17 @@ private final class SectionRequestProtocol: URLProtocol {
 
 @MainActor
 final class CantripTabSectionsTests: XCTestCase {
-    private func tab(_ id: String, section: String? = nil, streaming: Bool = false, inputs: Int = 0) -> CantripRemoteSession {
+    private func tab(_ id: String, section: String? = nil, streaming: Bool = false, inputs: Int = 0, waiting: Bool = false) -> CantripRemoteSession {
         var session = CantripRemoteSession(id: id, title: id, workdir: "/tmp", isStreaming: streaming, canResume: false,
                                            councilMode: false, queuedCount: 0, status: nil, messages: nil,
                                            supportsImageAttachments: true, queued: nil)
         session.sectionID = section
         session.pendingInputCount = inputs
+        if waiting {
+            session.isWaiting = true
+            session.activeWaitCount = 1
+            session.activeWaitTitles = ["Wait for build"]
+        }
         return session
     }
 
@@ -71,18 +76,19 @@ final class CantripTabSectionsTests: XCTestCase {
 
     func testGroupsFollowTheMacsOrderAndCollapsedSectionsKeepActiveTabs() throws {
         let sessions = [tab("a"), tab("b", section: "s2"), tab("c", section: "s1", streaming: true),
-                        tab("d", section: "gone"), tab("e", section: "s1"), tab("f", section: "s1", inputs: 1)]
+                        tab("d", section: "gone"), tab("e", section: "s1"), tab("f", section: "s1", inputs: 1),
+                        tab("w", section: "s1", waiting: true)]
         XCTAssertNil(CantripTabGrouping.groups(sessions, sections: []), "Without sections the list stays flat")
         let sections = [CantripTabSection(id: "s1", name: "Work"), CantripTabSection(id: "s2", name: "Home")]
         let groups = try XCTUnwrap(CantripTabGrouping.groups(sessions, sections: sections))
         XCTAssertEqual(groups.map(\.name), ["Work", "Home", "Tabs"], "Unfiled tabs come after every section")
-        XCTAssertEqual(groups.map { $0.sessions.map(\.id) }, [["c", "e", "f"], ["b"], ["a", "d"]],
+        XCTAssertEqual(groups.map { $0.sessions.map(\.id) }, [["c", "e", "f", "w"], ["b"], ["a", "d"]],
                        "Tabs of a deleted section show under Tabs; order follows the Mac")
         XCTAssertNil(groups[2].section)
-        XCTAssertEqual(CantripTabGrouping.visible(groups[0], collapsed: false, selectedID: nil).map(\.id), ["c", "e", "f"])
-        XCTAssertEqual(CantripTabGrouping.visible(groups[0], collapsed: true, selectedID: nil).map(\.id), ["c", "f"],
-                       "A collapsed section keeps working tabs and tabs waiting for an answer")
-        XCTAssertEqual(CantripTabGrouping.visible(groups[0], collapsed: true, selectedID: "e").map(\.id), ["c", "e", "f"],
+        XCTAssertEqual(CantripTabGrouping.visible(groups[0], collapsed: false, selectedID: nil).map(\.id), ["c", "e", "f", "w"])
+        XCTAssertEqual(CantripTabGrouping.visible(groups[0], collapsed: true, selectedID: nil).map(\.id), ["c", "f", "w"],
+                       "A collapsed section keeps working, waiting, and needs-input tabs")
+        XCTAssertEqual(CantripTabGrouping.visible(groups[0], collapsed: true, selectedID: "e").map(\.id), ["c", "e", "f", "w"],
                        "and the open tab")
         XCTAssertEqual(CantripTabGrouping.sectionID(of: tab("x", section: "gone"), sections: sections), nil)
         XCTAssertEqual(CantripTabGrouping.sectionID(of: tab("x", section: "s2"), sections: sections), "s2")

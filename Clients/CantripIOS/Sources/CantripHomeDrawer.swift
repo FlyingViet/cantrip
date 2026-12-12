@@ -10,6 +10,11 @@ enum CantripHomeTabCounts {
     static func needingInput(in sessions: [CantripRemoteSession]) -> Int {
         sessions.filter { ($0.pendingInputCount ?? 0) > 0 }.count
     }
+
+    /// Tabs passively waiting on a registered `cantrip schedule wait`.
+    static func waiting(in sessions: [CantripRemoteSession]) -> Int {
+        sessions.filter(\.isWaitingOnWait).count
+    }
 }
 
 /// Short "now / 5m / 3h / 2d / 4w" ages for tab lists.
@@ -39,6 +44,8 @@ enum CantripTabRowText {
         let text: String
         /// Working or waiting on the user: shown in the active tint.
         let isActive: Bool
+        /// Waiting on a registered `cantrip schedule wait`: shown in `waitingIndigo`.
+        var isWaiting: Bool = false
     }
 
     static func detail(for session: CantripRemoteSession) -> Detail? {
@@ -47,6 +54,11 @@ enum CantripTabRowText {
         }
         if session.isStreaming {
             return Detail(text: nonEmpty(session.status) ?? "Working…", isActive: true)
+        }
+        if session.isWaitingOnWait {
+            var parts: [String] = [session.activeWaitSummary() ?? "Waiting"]
+            if session.queuedCount > 0 { parts.append("\(session.queuedCount) queued") }
+            return Detail(text: parts.joined(separator: " · "), isActive: false, isWaiting: true)
         }
         var parts: [String] = []
         if session.queuedCount > 0 { parts.append("\(session.queuedCount) queued") }
@@ -60,7 +72,7 @@ enum CantripTabRowText {
         return parts.isEmpty ? nil : Detail(text: parts.joined(separator: " · "), isActive: false)
     }
 
-    /// Working, Needs input, Idle, … for a tab's header and the Mac toolbar.
+    /// Working, Waiting, Needs input, Idle, … for a tab's header and the Mac toolbar.
     static func state(for session: CantripRemoteSession?, connection: CantripRemoteConnectionState) -> Detail {
         switch connection {
         case .reconnecting: return Detail(text: "Reconnecting…", isActive: false)
@@ -70,6 +82,7 @@ enum CantripTabRowText {
         guard let session else { return Detail(text: "Idle", isActive: false) }
         if (session.pendingInputCount ?? 0) > 0 { return Detail(text: "Needs input", isActive: true) }
         if session.isStreaming { return Detail(text: "Working", isActive: true) }
+        if session.isWaitingOnWait { return Detail(text: "Waiting", isActive: false, isWaiting: true) }
         if session.queuedCount > 0 { return Detail(text: "\(session.queuedCount) queued", isActive: false) }
         return Detail(text: "Idle", isActive: false)
     }
@@ -80,9 +93,11 @@ enum CantripTabRowText {
     }
 }
 
-/// A tab's spinner while working, a question mark while it waits on the user, else a dot.
+/// A tab's spinner while working, a question mark while it waits on the user, an hourglass while
+/// waiting on a registered wait, else a dot.
 struct CantripTabStatusIndicator: View {
     let session: CantripRemoteSession
+    var isSelected = false
 
     var body: some View {
         Group {
@@ -93,6 +108,10 @@ struct CantripTabStatusIndicator: View {
                 ProgressView()
                     .controlSize(.small)
                     .tint(CantripHomeBackgroundStyle.activeTint)
+            } else if session.isWaitingOnWait {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(isSelected ? Color.white : CantripHomeTheme.waitingIndigo)
             } else {
                 Circle()
                     .fill(Color.secondary.opacity(0.7))
@@ -138,11 +157,12 @@ extension CantripRemoteSession {
     }
 }
 
-/// Cantrip Home's top-left button: opens the tab drawer. The badge counts working tabs, or shows
-/// a question mark while a tab or background job waits on the user.
+/// Cantrip Home's top-left button: opens the tab drawer. The badge prioritizes needs-input `?`,
+/// then working tab count, then waiting tab count with an hourglass.
 struct CantripHomeTabsButton: View {
     let workingCount: Int
     var inputCount = 0
+    var waitingCount = 0
     var isEnabled = true
     let action: () -> Void
 
@@ -151,7 +171,7 @@ struct CantripHomeTabsButton: View {
             ChatHeaderIcon(systemName: "sidebar.left")
                 .chatBarItemFrame()
                 .overlay(alignment: .topTrailing) {
-                    CantripTabsBadge(workingCount: workingCount, inputCount: inputCount)
+                    CantripTabsBadge(workingCount: workingCount, inputCount: inputCount, waitingCount: waitingCount)
                 }
                 .contentShape(Rectangle())
         }
@@ -163,14 +183,15 @@ struct CantripHomeTabsButton: View {
     }
 
     private var accessibilityValue: String {
-        CantripTabsBadge.accessibilityValue(workingCount: workingCount, inputCount: inputCount)
+        CantripTabsBadge.accessibilityValue(workingCount: workingCount, inputCount: inputCount, waitingCount: waitingCount)
     }
 }
 
-/// The tabs button's count: "?" while a tab needs input, else how many are working.
+/// The tabs button's count: "?" while a tab needs input, else working count, else hourglass + waiting count.
 struct CantripTabsBadge: View {
     let workingCount: Int
     var inputCount = 0
+    var waitingCount = 0
 
     var body: some View {
         if inputCount > 0 {
@@ -178,13 +199,39 @@ struct CantripTabsBadge: View {
         } else if workingCount > 0 {
             badge(Text(workingCount > 9 ? "9+" : "\(workingCount)")
                 .font(.caption2.weight(.bold)).monospacedDigit())
+        } else if waitingCount > 0 {
+            HStack(spacing: 1.5) {
+                Image(systemName: "hourglass")
+                    .font(.system(size: 8.5, weight: .bold))
+                Text(waitingCount > 9 ? "9+" : "\(waitingCount)")
+                    .font(.caption2.weight(.bold))
+                    .monospacedDigit()
+            }
+            .foregroundStyle(CantripHomeTheme.waitingBadgeText)
+            .padding(.horizontal, 4.5)
+            .frame(minWidth: 18, minHeight: 18)
+            .background(CantripHomeTheme.waitingIndigo, in: Capsule())
+            .offset(x: 4, y: -2)
+            .accessibilityHidden(true)
         }
     }
 
-    static func accessibilityValue(workingCount: Int, inputCount: Int) -> String {
-        let working = workingCount == 0 ? "None working" : "\(workingCount) working"
-        guard inputCount > 0 else { return working }
-        return "\(inputCount) \(inputCount == 1 ? "needs" : "need") your input, " + working.lowercased()
+    static func accessibilityValue(workingCount: Int, inputCount: Int, waitingCount: Int = 0) -> String {
+        var parts: [String] = []
+        if inputCount > 0 {
+            parts.append("\(inputCount) \(inputCount == 1 ? "needs" : "need") your input")
+        }
+        if workingCount > 0 {
+            parts.append("\(workingCount) working")
+        }
+        if waitingCount > 0 {
+            parts.append("\(waitingCount) waiting")
+        }
+        if parts.isEmpty { return "None working" }
+        if inputCount > 0 && workingCount == 0 && waitingCount == 0 {
+            return "\(inputCount) \(inputCount == 1 ? "needs" : "need") your input, none working"
+        }
+        return parts.joined(separator: ", ")
     }
 
     private func badge(_ content: some View) -> some View {
@@ -272,12 +319,20 @@ struct CantripTabHeaderTitle: View {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(CantripHomeBackgroundStyle.activeTint)
+                } else if state.isWaiting, connectionState == .connected {
+                    Image(systemName: "hourglass")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.waitingIndigo)
                 }
                 Text(state.text)
                     .lineLimit(1)
             }
             .font(.caption.weight(.semibold))
-            .foregroundStyle(state.isActive ? CantripHomeBackgroundStyle.activeTint : Color.secondary)
+            .foregroundStyle(
+                state.isActive ? CantripHomeBackgroundStyle.activeTint
+                    : state.isWaiting ? CantripHomeTheme.waitingIndigo
+                    : Color.secondary
+            )
         }
         .foregroundStyle(.primary)
         .frame(minHeight: 44)

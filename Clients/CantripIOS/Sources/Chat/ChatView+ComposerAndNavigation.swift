@@ -280,6 +280,9 @@ extension ChatView {
         if remote.selectedSession?.isStreaming == true {
             return Color(red: 0.96, green: 0.76, blue: 0.42)
         }
+        if remote.selectedSession?.isWaitingOnWait == true {
+            return CantripHomeTheme.waitingIndigo
+        }
         switch remote.connectionState {
         case .connected: return .green
         case .reconnecting: return .orange
@@ -314,6 +317,7 @@ extension ChatView {
         let busy = vm.sending || importingImages || submittingRemote
         let working = CantripHomeTabCounts.working(in: remote.sessions)
         let needingInput = CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount
+        let waiting = CantripHomeTabCounts.waiting(in: remote.sessions)
         let navOpen = effectiveTraits.isUnfoldedDuo ? isDuoSidebarOpen : showRemoteTabs
         let showsWideAux = barWidth >= 560
         let showsDesktopBackgroundPill = barWidth >= 680 && vm.activeLane.usesCantripRemote
@@ -323,6 +327,7 @@ extension ChatView {
             isSidebarOpen: navOpen,
             workingCount: working,
             inputCount: needingInput,
+            waitingCount: waiting,
             statusColor: duoTopBarStatusColor,
             showsInlineClockAndBattery: hidesSystemSideColumn,
             isNavigationEnabled: effectiveTraits.isUnfoldedDuo ? vm.activeLane.usesCantripRemote : remoteTabsEnabled,
@@ -514,8 +519,8 @@ extension ChatView {
             let state = CantripTabRowText.state(for: remote.selectedSession, connection: remote.connectionState)
             let meta = remote.selectedSession?.compactContextMetadata
             let subtitleText = activeAgent.map {
-                state.isActive ? state.text : "\($0.modelTier.capitalized) · \($0.effectiveActiveRuleCount) rules"
-            } ?? (state.isActive ? state.text : (meta ?? state.text))
+                (state.isActive || state.isWaiting) ? state.text : "\($0.modelTier.capitalized) · \($0.effectiveActiveRuleCount) rules"
+            } ?? ((state.isActive || state.isWaiting) ? state.text : (meta ?? state.text))
             let showsSubtitle = !subtitleText.isEmpty
                 && subtitleText.caseInsensitiveCompare(titleText) != .orderedSame
             HStack(spacing: 6) {
@@ -532,14 +537,28 @@ extension ChatView {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 if barWidth >= 520, showsSubtitle {
-                    Text(subtitleText)
-                        .font(.caption)
-                        .foregroundStyle(state.isActive ? CantripHomeTheme.workingAmber : .secondary)
-                        .lineLimit(1)
+                    HStack(spacing: 3) {
+                        if state.isWaiting {
+                            Image(systemName: "hourglass")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        Text(subtitleText)
+                            .font(.caption)
+                            .lineLimit(1)
+                    }
+                    .foregroundStyle(
+                        state.isActive ? CantripHomeTheme.workingAmber
+                            : state.isWaiting ? CantripHomeTheme.waitingIndigo
+                            : .secondary
+                    )
                 } else if remote.selectedSession?.isStreaming == true {
                     ProgressView()
                         .controlSize(.mini)
                         .tint(CantripHomeTheme.workingAmber)
+                } else if remote.selectedSession?.isWaitingOnWait == true {
+                    Image(systemName: "hourglass")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(CantripHomeTheme.waitingIndigo)
                 }
             }
             .padding(.leading, 4)
@@ -702,6 +721,7 @@ extension ChatView {
         CantripHomeTabsButton(
             workingCount: CantripHomeTabCounts.working(in: remote.sessions),
             inputCount: CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount,
+            waitingCount: CantripHomeTabCounts.waiting(in: remote.sessions),
             isEnabled: remoteTabsEnabled
         ) {
             composerFocused = false
@@ -730,7 +750,8 @@ extension ChatView {
         return AnyView(CantripDuoSidebarToggle(
             isOpen: isDuoSidebarOpen,
             workingCount: CantripHomeTabCounts.working(in: remote.sessions),
-            inputCount: CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount
+            inputCount: CantripHomeTabCounts.needingInput(in: remote.sessions) + homeBackgroundInputCount,
+            waitingCount: CantripHomeTabCounts.waiting(in: remote.sessions)
         ) {
             // The bar stays open: the sidebar changes this screen, so the toggle is wanted again.
             composerFocused = false

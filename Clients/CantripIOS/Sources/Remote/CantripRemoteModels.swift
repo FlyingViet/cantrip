@@ -871,6 +871,19 @@ struct CantripRemoteQueuedPrompt: Decodable, Equatable, Identifiable {
     var presentedText: String { displayText ?? text }
 }
 
+/// One active `cantrip schedule wait` registered by a tab, exposed additively on session snapshots.
+struct CantripRemoteActiveWait: Decodable, Equatable, Identifiable {
+    let id: String
+    let title: String
+    var detail: String? = nil
+    var until: TimeInterval? = nil
+    var createdAt: TimeInterval? = nil
+
+    var untilDate: Date? {
+        until.flatMap { $0.isFinite && $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+    }
+}
+
 struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     let id: String
     let title: String
@@ -893,6 +906,12 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var activeWaitCount: Int? = nil
     /// Titles of running tab-owned `cantrip schedule wait` waiters holding this tab's queue.
     var activeWaitTitles: [String]? = nil
+    /// Structured active `cantrip schedule wait` entries (with optional detail & deadline).
+    var activeWaits: [CantripRemoteActiveWait]? = nil
+    /// Earliest deadline (Unix seconds) among active tab-owned waits, if any.
+    var activeWaitUntil: TimeInterval? = nil
+    /// True when the host considers this tab in the passive Waiting state (idle with active wait).
+    var isWaiting: Bool? = nil
     /// True while a child tab's branch is actively merging into this tab's checkout.
     var childMergeHold: Bool? = nil
     /// True when an interrupted or failed turn holds the queue until Continue/Send now.
@@ -1036,6 +1055,73 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// Runs a parent's queued message in its own tab (and branch) until its work merges back.
     var isChildTab: Bool { parentID != nil }
     var lastActivityDate: Date? { lastActivityAt.map(Date.init(timeIntervalSince1970:)) }
+
+    /// Count of active `cantrip schedule wait` waiters on this tab (compatible with older hosts
+    /// that only send `activeWaitCount` / `activeWaitTitles`).
+    var effectiveActiveWaitCount: Int {
+        let titled = (activeWaitTitles ?? []).filter { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }.count
+        return max(activeWaitCount ?? 0, activeWaits?.count ?? 0, titled, isWaiting == true ? 1 : 0)
+    }
+
+    var hasActiveWaits: Bool { effectiveActiveWaitCount > 0 }
+
+    /// Passive waiting state (precedence: Needs input > Working > Waiting > Idle).
+    var isWaitingOnWait: Bool {
+        (pendingInputCount ?? 0) == 0 && !isStreaming && hasActiveWaits
+    }
+
+    var primaryActiveWaitTitle: String? {
+        if let first = activeWaits?.first?.title.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty {
+            return first
+        }
+        if let first = activeWaitTitles?.first?.trimmingCharacters(in: .whitespacesAndNewlines), !first.isEmpty {
+            return first
+        }
+        return nil
+    }
+
+    var primaryActiveWaitDetail: String? {
+        let detail = activeWaits?.first?.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return detail?.isEmpty == false ? detail : nil
+    }
+
+    var nextActiveWaitUntilDate: Date? {
+        let fromList = activeWaits?.compactMap(\.untilDate).min()
+        if let fromList { return fromList }
+        return activeWaitUntil.flatMap { $0.isFinite && $0 > 0 ? Date(timeIntervalSince1970: $0) : nil }
+    }
+
+    /// Formats a wait deadline ("10:30 PM" today, "Dec 13, 10:30 PM" on another day).
+    static func formatWaitDeadline(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = calendar
+        if calendar.isDate(date, inSameDayAs: now) {
+            formatter.dateStyle = .none
+            formatter.timeStyle = .short
+        } else {
+            formatter.setLocalizedDateFormatFromTemplate("MMMd jm")
+        }
+        return formatter.string(from: date)
+    }
+
+    /// Concise summary of active registered wait(s), including deadline when exposed by the host.
+    func activeWaitSummary(now: Date = Date(), includeDeadline: Bool = true) -> String? {
+        let count = effectiveActiveWaitCount
+        guard count > 0 else { return nil }
+        let deadlineSuffix: String
+        if includeDeadline, let until = nextActiveWaitUntilDate {
+            deadlineSuffix = " · until \(Self.formatWaitDeadline(until, now: now))"
+        } else {
+            deadlineSuffix = ""
+        }
+        if count == 1, let title = primaryActiveWaitTitle {
+            return "Waiting on “\(title)”\(deadlineSuffix)"
+        }
+        if count > 1 {
+            return "Waiting on \(count) waits\(deadlineSuffix)"
+        }
+        return "Waiting on an active wait\(deadlineSuffix)"
+    }
 
     /// Shows background agents the Mac no longer runs as finished. Replies paged in earlier are
     /// kept without being fetched again, so a watcher that finished after its reply left the

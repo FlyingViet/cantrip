@@ -323,6 +323,12 @@ struct MacHomeWindow: View {
         }
     }
 
+    private var isSelectedTabWaiting: Bool {
+        isTabOpen && !navigation.showingDirectLocal && !navigation.showingFamiliar
+            && !paused && !vm.isWorking && remote.isConnected
+            && remote.selectedSession?.isWaitingOnWait == true
+    }
+
     /// Single-line inline title + muted metadata aligned vertically with the window traffic lights (Concept 1).
     private var inlineHeaderTitle: some View {
         HStack(alignment: .firstTextBaseline, spacing: 10) {
@@ -330,6 +336,17 @@ struct MacHomeWindow: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.primary)
                 .lineLimit(1)
+            if isSelectedTabWaiting {
+                HStack(spacing: 4) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 11, weight: .semibold))
+                    Text("Waiting")
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(CantripHomeTheme.waitingIndigo)
+                .help(remote.selectedSession?.activeWaitSummary() ?? "Waiting on an active wait")
+                .accessibilityIdentifier("home.header.waiting")
+            }
             if !detailNavigationSubtitle.isEmpty {
                 Text(detailNavigationSubtitle)
                     .font(.system(size: 12.5, weight: .regular))

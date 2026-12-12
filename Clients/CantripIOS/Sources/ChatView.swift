@@ -1099,6 +1099,7 @@ struct ChatView: View {
     var hasRemoteNotices: Bool {
         remote.showsSavedCopy
             || remote.isUsingFallbackRemote
+            || (vm.activeLane == .cantrip && remote.selectedSession?.isWaitingOnWait == true)
             || remoteIdleStatus != nil
             || remote.selectedSession?.deliveryStatus != nil
             || remote.errorMessage != nil
@@ -1109,6 +1110,9 @@ struct ChatView: View {
         if hasRemoteNotices {
             VStack(spacing: 8) {
                 CantripSavedCopyNotice(model: remote, scope: .chat, inBand: true)
+                if vm.activeLane == .cantrip, let session = remote.selectedSession, session.isWaitingOnWait {
+                    CantripTabWaitingBanner(session: session, compact: compactActivity)
+                }
                 if remote.isUsingFallbackRemote {
                     Label("Using Fallback HTTPS", systemImage: "network")
                         .font(.caption)

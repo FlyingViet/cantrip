@@ -161,6 +161,7 @@ enum TabMentions {
         var parentTitle: String?
         var isStreaming = false
         var needsAnswer = false
+        var isWaiting = false
         var isAgent = false
         var agentIcon: String? = nil
         var agentAccent: String? = nil
@@ -183,7 +184,9 @@ enum TabMentions {
             }
             if let parentTitle { parts.append("Child of \(parentTitle)") }
             if let project, project.caseInsensitiveCompare(title) != .orderedSame { parts.append(project) }
-            if needsAnswer { parts.append("Needs your answer") } else if isStreaming { parts.append("Working") }
+            if needsAnswer { parts.append("Needs your answer") }
+            else if isStreaming { parts.append("Working") }
+            else if isWaiting { parts.append("Waiting") }
             return parts.joined(separator: " · ")
         }
 
@@ -192,7 +195,9 @@ enum TabMentions {
             if isAgent { parts.append("specialist agent") }
             if let parentTitle { parts.append("child of \(parentTitle)") }
             if let project, project.caseInsensitiveCompare(title) != .orderedSame { parts.append("project \(project)") }
-            if needsAnswer { parts.append("needs your answer") } else if isStreaming { parts.append("working") }
+            if needsAnswer { parts.append("needs your answer") }
+            else if isStreaming { parts.append("working") }
+            else if isWaiting { parts.append("waiting") }
             return parts.joined(separator: ", ")
         }
     }
@@ -306,7 +311,8 @@ enum TabMentions {
                     parentTitle = manager.sessions.first { $0.id == parentID }?.title ?? store.record(tab.id)?.parentTitle
                 }
                 return Candidate(id: tab.id, title: tab.title, workdir: tab.workdir, parentTitle: parentTitle,
-                                 isStreaming: tab.isStreaming, needsAnswer: !tab.pendingInputs.isEmpty)
+                                 isStreaming: tab.isStreaming, needsAnswer: !tab.pendingInputs.isEmpty,
+                                 isWaiting: !tab.isStreaming && tab.pendingInputs.isEmpty && tab.hasQueueHoldingActiveWaits)
             }
         }
 

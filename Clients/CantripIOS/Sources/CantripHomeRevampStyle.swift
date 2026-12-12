@@ -22,6 +22,17 @@ enum CantripHomeTheme {
     static let accentBlue = Color(red: 0.231, green: 0.510, blue: 0.965)              // #3B82F6
     static let accentSky = Color(red: 0.376, green: 0.647, blue: 0.980)               // #60A5FA
     static let workingAmber = Color(red: 0.984, green: 0.749, blue: 0.141)            // #FBBF24
+    /// Distinct WCAG-AA indigo for passive waiting tabs (#4338CA light / #A5B4FC dark).
+    static let waitingIndigo = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.647, green: 0.706, blue: 0.988, alpha: 1)
+            : UIColor(red: 0.263, green: 0.220, blue: 0.792, alpha: 1)
+    })
+    static let waitingBadgeText = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark
+            ? UIColor(red: 0.086, green: 0.090, blue: 0.102, alpha: 1)
+            : .white
+    })
     static let connectedGreen = Color(red: 0.204, green: 0.827, blue: 0.600)          // #34D399
     static let idleDot = Color(red: 0.420, green: 0.443, blue: 0.494)                 // #6B717E
     static let sectionHeaderText = Color(red: 0.569, green: 0.596, blue: 0.659)       // #9198A8 (~6.4:1 on #16171A)

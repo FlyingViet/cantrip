@@ -458,7 +458,7 @@ struct LauncherView: View {
             if let replyTarget = replyTargets[session.id] {
                 replyChip(replyTarget)
             }
-            if !session.queued.isEmpty || session.isStreaming || session.deliveryStatus != nil {
+            if !session.queued.isEmpty || session.isStreaming || session.deliveryStatus != nil || session.isWaitingOnActiveWait {
                 queueView
             }
             if showTerminal {
@@ -938,12 +938,32 @@ struct LauncherView: View {
         }
     }
 
+    /// Distinct WCAG-AA indigo token for tabs waiting on a registered `schedule wait` (#4338CA light / #A5B4FC dark).
+    static let waitingIndigo = Color(nsColor: NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [.darkAqua, .vibrantDark, .accessibilityHighContrastDarkAqua, .aqua, .vibrantLight])
+        let isDark = match == .darkAqua || match == .vibrantDark || match == .accessibilityHighContrastDarkAqua
+        return isDark
+            ? NSColor(srgbRed: 0.647, green: 0.706, blue: 0.988, alpha: 1)
+            : NSColor(srgbRed: 0.263, green: 0.220, blue: 0.792, alpha: 1)
+    })
+
     /// A tab's pill; `position` is its place in `order`, the strip's display order.
     func tabPill(_ chat: ChatSession, position: Int, order: [ChatSession]) -> some View {
-        HStack(spacing: 0) {
+        let waitSummary = chat.isWaitingOnActiveWait ? chat.activeWaitSummary : nil
+        return HStack(spacing: 0) {
             HStack(spacing: 5) {
-                if chat.isStreaming {
+                if !chat.pendingInputs.isEmpty {
+                    Image(systemName: "questionmark.circle.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.orange)
+                        .accessibilityHidden(true)
+                } else if chat.isStreaming {
                     ProgressView().controlSize(.mini)
+                } else if chat.isWaitingOnActiveWait {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(Self.waitingIndigo)
+                        .accessibilityHidden(true)
                 }
                 if position < 8 {
                     shortcutBadge(position + 2)
@@ -974,6 +994,11 @@ struct LauncherView: View {
                 }
             }
             .accessibilityElement(children: .combine)
+            .accessibilityValue(
+                !chat.pendingInputs.isEmpty ? "Needs your input"
+                : chat.isStreaming ? "Working"
+                : waitSummary ?? ""
+            )
             .accessibilityAddTraits(.isButton)
             .accessibilityHint(childParentTitle(chat).map { "Child tab of \($0)" } ?? "")
             .accessibilityAction { manager.select(chat.id) }
@@ -1005,7 +1030,8 @@ struct LauncherView: View {
                   id != chat.id else { return false }
             return moveTab(id, relativeTo: chat.id, after: source < target)
         }
-        .help("Drag to reorder. Right-click for tab actions.")
+        .help(waitSummary.map { "\($0) — Drag to reorder. Right-click for tab actions." }
+              ?? "Drag to reorder. Right-click for tab actions.")
         .contextMenu {
             Button(chat.isLocalPrivate ? "Private Local Settings..." : "Model Settings...") { modelSettingsSession = chat }
             Button("Start Fresh") { startFresh(chat) }

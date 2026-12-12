@@ -48,10 +48,10 @@ enum CantripTabGrouping {
         return groups
     }
 
-    /// A collapsed group still shows the open tab and tabs that are working or waiting for an answer.
+    /// A collapsed group still shows the open tab and tabs that are working, waiting on a registered wait, or waiting for an answer.
     static func visible(_ group: Group, collapsed: Bool, selectedID: String?) -> [CantripRemoteSession] {
         guard collapsed else { return group.sessions }
-        return group.sessions.filter { $0.id == selectedID || $0.isStreaming || ($0.pendingInputCount ?? 0) > 0 }
+        return group.sessions.filter { $0.id == selectedID || $0.isStreaming || ($0.pendingInputCount ?? 0) > 0 || $0.isWaitingOnWait }
     }
 
     /// A list drag (`onMove`: `destination` counts rows before the move) as the section's new
@@ -227,6 +227,20 @@ struct CantripTabSectionTitle: View {
                     .padding(.horizontal, 6)
                     .padding(.vertical, 1)
                     .background(CantripHomeTheme.workingAmber.opacity(0.14), in: Capsule())
+            }
+            let waiting = CantripHomeTabCounts.waiting(in: group.sessions)
+            if waiting > 0 {
+                HStack(spacing: 3) {
+                    Image(systemName: "hourglass")
+                        .font(.system(size: 9, weight: .semibold))
+                    Text("\(waiting) waiting")
+                        .font(.system(size: 10, weight: .semibold))
+                        .monospacedDigit()
+                }
+                .foregroundStyle(CantripHomeTheme.waitingIndigo)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 1)
+                .background(CantripHomeTheme.waitingIndigo.opacity(0.14), in: Capsule())
             }
         }
         .textCase(uppercase ? .uppercase : nil)

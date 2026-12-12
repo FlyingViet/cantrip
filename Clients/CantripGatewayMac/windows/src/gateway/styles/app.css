@@ -34,6 +34,7 @@
   --yellow: #ffd60a;
   --teal: #64d2ff;
   --indigo: #5e5ce6;
+  --waiting: #a5b4fc;
   --active-tint: #ff9f0a;
   --child-lane: #64d2ff;
   --font: "Segoe UI Variable Text", "Segoe UI", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -89,6 +90,7 @@ a:hover { text-decoration: underline; }
 .orange { color: var(--orange); }
 .red { color: var(--red); }
 .accent { color: var(--accent); }
+.waiting { color: var(--waiting); }
 
 /* Scrollbars: thin overlay-style like macOS. */
 ::-webkit-scrollbar { width: 11px; height: 11px; }
@@ -162,6 +164,7 @@ a:hover { text-decoration: underline; }
 .toolbar .toolbar-title { -webkit-app-region: drag; min-width: 0; flex: 1; display: flex; flex-direction: column; justify-content: center; }
 .toolbar .toolbar-title h1 { margin: 0; font: 600 15px/1.2 var(--font-display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .toolbar .toolbar-title .subtitle { font-size: 11px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toolbar .toolbar-title .subtitle-waiting { display: inline-flex; align-items: center; gap: 4px; color: var(--waiting); font-weight: 500; }
 .window.sidebar-hidden .toolbar { padding-left: 12px; }
 .platform-darwin .window.sidebar-hidden .toolbar { padding-left: 86px; }
 .glass-group {
@@ -223,6 +226,7 @@ a:hover { text-decoration: underline; }
 .sidebar-row.drop-after::after { bottom: -1px; }
 .sidebar-section { display: flex; align-items: center; gap: 4px; padding: 14px 8px 4px; font-size: 11px; font-weight: 600; color: var(--secondary); }
 .sidebar-section .working { color: var(--active-tint); font-weight: 500; }
+.sidebar-section .waiting { display: inline-flex; align-items: center; gap: 3px; color: var(--waiting); font-weight: 500; }
 .sidebar-section .icon-btn { width: 20px; height: 20px; border-radius: 5px; }
 .sidebar-empty { padding: 6px 8px; color: var(--secondary); }
 .sidebar-footer { flex: none; padding: 6px 12px 10px; display: flex; flex-direction: column; gap: 6px; }
@@ -329,6 +333,12 @@ textarea.text-field { resize: vertical; line-height: 1.4; }
 .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 8px; border-radius: 10px; font-size: 11px; font-weight: 600; background: rgba(255, 255, 255, 0.1); color: var(--secondary); white-space: nowrap; }
 .notice-bar { padding: 8px 16px; background: rgba(255, 255, 255, 0.04); border-bottom: 0.5px solid var(--separator); }
 .notice-bar > div { max-width: var(--readable); margin: 0 auto; display: flex; flex-direction: column; gap: 6px; }
+.waiting-banner {
+  display: flex; align-items: center; gap: 7px; padding: 6px 10px; border-radius: 8px;
+  background: rgba(165, 180, 252, 0.11); border: 0.5px solid rgba(165, 180, 252, 0.25);
+  color: var(--text); font-size: 12px; font-weight: 500;
+}
+.waiting-banner .icon { color: var(--waiting); flex: none; }
 .empty-state { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 80px 30px 0; text-align: center; }
 .empty-state > .icon { color: var(--accent); }
 .empty-state p { margin: 0; color: var(--secondary); font-size: 12.5px; max-width: 420px; }
@@ -356,6 +366,7 @@ textarea.text-field { resize: vertical; line-height: 1.4; }
 .sidebar-row[aria-current="true"] .row-icon { color: #fff; }
 .sidebar-row[aria-current="true"] .count, .sidebar-row[aria-current="true"] .age { color: rgba(255, 255, 255, 0.82); }
 .sidebar-row[aria-current="true"] .tab-background { color: rgba(255, 255, 255, 0.92); }
+.sidebar-row[aria-current="true"] .tab-status .waiting { color: #fff; }
 body.inactive .sidebar-row[aria-current="true"] { background: var(--row-selected); color: var(--text); }
 body.inactive .sidebar-row[aria-current="true"] .row-icon { color: var(--accent); }
 .sidebar-row[aria-current="true"]:focus-visible { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.55) inset; }

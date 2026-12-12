@@ -54,10 +54,70 @@ function nonEmpty(value: string | undefined | null): string | null {
   return trimmed ? trimmed : null;
 }
 
+/** Count of active `cantrip schedule wait` waiters on a tab (compatible with older hosts). */
+export function effectiveActiveWaitCount(
+  session: Pick<RemoteSessionSummary, "activeWaitCount" | "activeWaitTitles" | "activeWaits" | "isWaiting"> | null | undefined,
+): number {
+  if (!session) return 0;
+  const titled = (session.activeWaitTitles ?? []).filter((t) => t.trim()).length;
+  return Math.max(session.activeWaitCount ?? 0, session.activeWaits?.length ?? 0, titled, session.isWaiting ? 1 : 0);
+}
+
+export function hasActiveWaits(
+  session: Pick<RemoteSessionSummary, "activeWaitCount" | "activeWaitTitles" | "activeWaits" | "isWaiting"> | null | undefined,
+): boolean {
+  return effectiveActiveWaitCount(session) > 0;
+}
+
+/** Passive waiting state (precedence: Needs input > Working > Waiting > Idle). */
+export function isWaitingTab(
+  session: Pick<RemoteSessionSummary, "pendingInputCount" | "isStreaming" | "activeWaitCount" | "activeWaitTitles" | "activeWaits" | "isWaiting"> | null | undefined,
+): boolean {
+  if (!session) return false;
+  return (session.pendingInputCount ?? 0) === 0 && !session.isStreaming && hasActiveWaits(session);
+}
+
+export function formatWaitDeadline(seconds: number | undefined, now = Date.now()): string | null {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds <= 0) return null;
+  const date = new Date(seconds * 1000);
+  const current = new Date(now);
+  const sameDay = date.getFullYear() === current.getFullYear()
+    && date.getMonth() === current.getMonth()
+    && date.getDate() === current.getDate();
+  return sameDay
+    ? clockTime(date)
+    : date.toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
+export function activeWaitSummary(
+  session: Pick<RemoteSessionSummary, "activeWaitCount" | "activeWaitTitles" | "activeWaits" | "activeWaitUntil" | "isWaiting"> | null | undefined,
+  now = Date.now(),
+): string | null {
+  const count = effectiveActiveWaitCount(session);
+  if (!session || count <= 0) return null;
+  const listTitles = (session.activeWaits ?? []).map((w) => w.title?.trim() ?? "").filter(Boolean);
+  const fallbackTitles = (session.activeWaitTitles ?? []).map((t) => t.trim()).filter(Boolean);
+  const titles = listTitles.length ? listTitles : fallbackTitles;
+  const deadlines = (session.activeWaits ?? [])
+    .map((w) => w.until)
+    .filter((v): v is number => typeof v === "number" && Number.isFinite(v) && v > 0);
+  const earliest = deadlines.length ? Math.min(...deadlines) : session.activeWaitUntil;
+  const until = formatWaitDeadline(earliest, now);
+  const suffix = until ? ` · until ${until}` : "";
+  if (count === 1 && titles[0]) return `Waiting on “${titles[0]}”${suffix}`;
+  if (count > 1) return `Waiting on ${count} waits${suffix}`;
+  return `Waiting on an active wait${suffix}`;
+}
+
 /** A tab row's second line (CantripTabRowText.detail). */
-export function tabRowDetail(session: RemoteSessionSummary): { text: string; active: boolean } | null {
+export function tabRowDetail(session: RemoteSessionSummary): { text: string; active: boolean; waiting?: boolean } | null {
   if ((session.pendingInputCount ?? 0) > 0) return { text: "Needs your input", active: true };
   if (session.isStreaming) return { text: nonEmpty(session.status) ?? "Working…", active: true };
+  if (isWaitingTab(session)) {
+    const parts = [activeWaitSummary(session) ?? "Waiting"];
+    if (session.queuedCount > 0) parts.push(`${session.queuedCount} queued`);
+    return { text: parts.join(" · "), active: false, waiting: true };
+  }
   const parts: string[] = [];
   if (session.queuedCount > 0) parts.push(`${session.queuedCount} queued`);
   const preview = nonEmpty(plainMentions(session.preview));
@@ -70,13 +130,14 @@ export function tabRowDetail(session: RemoteSessionSummary): { text: string; act
   return parts.length ? { text: parts.join(" · "), active: false } : null;
 }
 
-/** Working, Needs input, Idle… for a tab's toolbar subtitle (CantripTabRowText.state). */
+/** Working, Waiting, Needs input, Idle… for a tab's toolbar subtitle (CantripTabRowText.state). */
 export function tabState(session: RemoteSessionSummary | null, connection: "connecting" | "connected" | "reconnecting"): string {
   if (connection === "reconnecting") return "Reconnecting…";
   if (connection === "connecting") return "Connecting…";
   if (!session) return "Idle";
   if ((session.pendingInputCount ?? 0) > 0) return "Needs input";
   if (session.isStreaming) return "Working";
+  if (isWaitingTab(session)) return "Waiting";
   if (session.queuedCount > 0) return `${session.queuedCount} queued`;
   return "Idle";
 }
@@ -117,6 +178,10 @@ export function homeBackgroundActive(home: (RemoteSessionSummary & { messages?: 
 
 export function workingTabs(sessions: RemoteSessionSummary[]): number {
   return sessions.filter((session) => session.isStreaming).length;
+}
+
+export function waitingTabs(sessions: RemoteSessionSummary[]): number {
+  return sessions.filter((session) => isWaitingTab(session)).length;
 }
 
 export function runningTasks(tasks: HomeTask[] | undefined): number {

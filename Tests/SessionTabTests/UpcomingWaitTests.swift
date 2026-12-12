@@ -207,7 +207,8 @@ extension SessionTabTests {
         }
         try await testActiveWaitQueueHoldAndWakePriority()
         try await testConversationalSessionsNeverHoldQueueForActiveWaits()
-        print("Upcoming waits: cancel + re-register, outliving the runtime, own follow-up, deadline, relaunch, active-wait queue hold, conversational exemptions, logged and woken passed")
+        try await testWaitingTabSnapshotAndHomeSummary()
+        print("Upcoming waits: cancel + re-register, outliving the runtime, own follow-up, deadline, relaunch, active-wait queue hold, conversational exemptions, waiting-tab snapshots, logged and woken passed")
     }
 
     /// Active tab-owned waits hold dependent queued work, keep the arming Home handoff open until
@@ -646,5 +647,117 @@ extension SessionTabTests {
         precondition(projectBackend.requests[0].userMessage == "Run post-build verification")
         projectBackend.finishTurn(reply: "Verification passed.")
         try await waitForJournalTest { !projectTab.isStreaming && projectTab.queued.isEmpty }
+    }
+
+    /// Host snapshots, Home's open-tabs summary, `TabInsight`, and collapsed sections all expose
+    /// active registered waits (`isWaiting`, `activeWaits`, `activeWaitUntil`, and `waiting on …`)
+    /// and clear them immediately when the wait ends or is cancelled.
+    @MainActor
+    static func testWaitingTabSnapshotAndHomeSummary() async throws {
+        let backend = ControlledWaitQueueBackend()
+        let homeChat = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: WaitFakeBackend(),
+                                   makeJournal: { _ in try RunJournal(sessionID: UUID()) })
+        let manager = SessionManager(homeSession: homeChat, homeBackgroundSession: ChatSession(
+            id: ChatSession.cantripHomeBackgroundID, copilotBackend: WaitFakeBackend(),
+            makeJournal: { _ in try RunJournal(sessionID: UUID()) }))
+        let tab = try manager.addTab(ChatSession(copilotBackend: backend), inSection: nil)
+        try tab.updateTab(name: "Studio Bench")
+
+        let settings = AppSettings.shared
+        let saved = (settings.backend, settings.memoryEnabled)
+        (settings.backend, settings.memoryEnabled) = (.copilot, false)
+        BackendLimitTracker.shared.clear()
+        defer { (settings.backend, settings.memoryEnabled) = saved }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("wait-indicator-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let upcoming = HomeUpcoming()
+        upcoming.store = UpcomingStore(url: folder.appendingPathComponent("upcoming.json"))
+        upcoming.start(manager: manager)
+        var started: [Int32] = []
+        defer {
+            upcoming.stop()
+            for pid in started { kill(-pid, SIGKILL) }
+            try? FileManager.default.removeItem(at: folder)
+        }
+
+        let flag = folder.appendingPathComponent("done").path
+        let waiter = try CantripCLI.startWaiter(["/bin/sh", "-c", "while [ ! -e '\(flag)' ]; do sleep 0.05; done"])
+        started.append(waiter.pid)
+        let deadline = Date().addingTimeInterval(1_800)
+        let reply = upcoming.handle([
+            "action": "wait",
+            "title": "Wait for Mac Studio benchmark",
+            "detail": "Exits once FPS log finishes writing",
+            "pid": Int(waiter.pid),
+            "output": waiter.output,
+            "status": waiter.status,
+            "ownGroup": true,
+            "tab": tab.id.uuidString,
+            "until": deadline.timeIntervalSince1970,
+        ])
+        let waitID = try requireHome(reply["id"] as? String)
+
+        let server = RemoteControlServer(manager: manager)
+        let port = Int.random(in: 22_000...46_000)
+        let token = UUID().uuidString
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        let base = URL(string: "http://127.0.0.1:\(port)")!
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 5
+        let client = URLSession(configuration: cfg)
+
+        func fetchTabSnapshot() async throws -> [String: Any] {
+            var req = URLRequest(url: base.appendingPathComponent("/api/v1/sessions"))
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, resp) = try await client.data(for: req)
+            precondition((resp as? HTTPURLResponse)?.statusCode == 200)
+            let obj = (try? JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
+            let sessions = obj["sessions"] as? [[String: Any]] ?? []
+            return try requireHome(sessions.first { ($0["id"] as? String) == tab.id.uuidString })
+        }
+
+        // 1) Idle tab with an active wait reports isWaiting + structured activeWaits + activeWaitUntil.
+        let waitingSnap = try await fetchTabSnapshot()
+        precondition(waitingSnap["isWaiting"] as? Bool == true, "Idle tab with active wait must set isWaiting: \(waitingSnap)")
+        precondition(waitingSnap["activeWaitCount"] as? Int == 1)
+        precondition(waitingSnap["activeWaitTitles"] as? [String] == ["Wait for Mac Studio benchmark"])
+        let activeWaits = waitingSnap["activeWaits"] as? [[String: Any]] ?? []
+        precondition(activeWaits.count == 1)
+        precondition(activeWaits[0]["title"] as? String == "Wait for Mac Studio benchmark")
+        precondition(activeWaits[0]["detail"] as? String == "Exits once FPS log finishes writing")
+        precondition(abs((activeWaits[0]["until"] as? Double ?? 0) - deadline.timeIntervalSince1970) < 2)
+        precondition(abs((waitingSnap["activeWaitUntil"] as? Double ?? 0) - deadline.timeIntervalSince1970) < 2)
+        let waitingRevision = try requireHome(waitingSnap["historyRevision"] as? String)
+
+        // 2) Home open-tabs summary and TabInsight report waiting + deadline instead of (idle).
+        let delegations = CantripHomeDelegations()
+        delegations.attach(manager: manager)
+        let roster = delegations.homeOpenTabsRosterData
+        precondition(roster.contains("waiting on “Wait for Mac Studio benchmark” until "), "Home roster should show waiting state with deadline: \(roster)")
+        precondition(!roster.contains("Studio Bench\" (idle)") && !roster.contains("Studio Bench” (idle)"), "Waiting tab must not appear idle in Home roster: \(roster)")
+        precondition(TabInsight.state(of: tab).contains("waiting on “Wait for Mac Studio benchmark” until "))
+
+        // 3) Collapsed sections keep waiting tabs visible on macOS Launcher.
+        let group = TabSectionGroup(section: nil, sessions: [tab])
+        precondition(TabSectionCollapse.visible(group, collapsed: true, activeID: nil).map(\.id) == [tab.id])
+
+        // 4) While streaming, Working takes precedence over isWaiting (activeWaits metadata still present).
+        tab.submitRemote("Quick status check", mode: .interrupt)
+        try await waitForJournalTest { tab.isStreaming }
+        let streamingSnap = try await fetchTabSnapshot()
+        precondition(streamingSnap["isStreaming"] as? Bool == true)
+        precondition(streamingSnap["isWaiting"] == nil, "Working must take precedence over isWaiting while streaming")
+        precondition(streamingSnap["activeWaitCount"] as? Int == 1)
+        backend.finishTurn(reply: "Done.")
+        try await waitForJournalTest { !tab.isStreaming }
+
+        // 5) Cancelling the wait clears waiting snapshot fields, bumps revision, and returns Home roster to idle.
+        _ = upcoming.handle(["action": "cancel", "id": waitID])
+        let idleSnap = try await fetchTabSnapshot()
+        precondition(idleSnap["isWaiting"] == nil && idleSnap["activeWaitCount"] == nil && idleSnap["activeWaits"] == nil && idleSnap["activeWaitUntil"] == nil)
+        precondition((idleSnap["historyRevision"] as? String) != waitingRevision)
+        precondition(delegations.homeOpenTabsRosterData.contains("(idle)"))
     }
 }

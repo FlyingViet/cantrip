@@ -95,10 +95,62 @@ final class CantripHomeTabDrawerTests: XCTestCase {
                     session(bassID, "Bass", inputs: 2), session(newID, "New", streaming: true)]
         XCTAssertEqual(CantripHomeTabCounts.working(in: tabs), 2)
         XCTAssertEqual(CantripHomeTabCounts.needingInput(in: tabs), 1)
+        XCTAssertEqual(CantripHomeTabCounts.waiting(in: tabs), 0)
         let value = session(bassID, "Bass Compass", preview: "Resolved", age: 7_300, locked: true)
             .tabRowAccessibilityValue
         XCTAssertTrue(value.hasPrefix("Locked, Resolved, "), value)
         XCTAssertTrue(value.contains("2 hours"), value)
+    }
+
+    func testWaitingTabStatePrecedenceDeadlinesAndBadge() throws {
+        let now = Date()
+        let deadline = now.addingTimeInterval(3_600)
+        let enrichedJSON = """
+        {"id":"\(plexID)","title":"Studio Bench","workdir":"/tmp","isStreaming":false,"canResume":false,
+         "councilMode":false,"queuedCount":0,"isWaiting":true,"activeWaitCount":1,
+         "activeWaitTitles":["Wait for benchmark"],
+         "activeWaits":[{"id":"w1","title":"Wait for benchmark","detail":"Polls FPS log","until":\(deadline.timeIntervalSince1970)}],
+         "activeWaitUntil":\(deadline.timeIntervalSince1970)}
+        """
+        let waiting = try JSONDecoder().decode(CantripRemoteSession.self, from: Data(enrichedJSON.utf8))
+        XCTAssertTrue(waiting.isWaitingOnWait)
+        XCTAssertEqual(waiting.primaryActiveWaitTitle, "Wait for benchmark")
+        XCTAssertEqual(waiting.primaryActiveWaitDetail, "Polls FPS log")
+        XCTAssertNotNil(waiting.nextActiveWaitUntilDate)
+        XCTAssertEqual(CantripTabRowText.state(for: waiting, connection: .connected),
+                       .init(text: "Waiting", isActive: false, isWaiting: true))
+        let waitingDetail = try XCTUnwrap(CantripTabRowText.detail(for: waiting))
+        XCTAssertTrue(waitingDetail.isWaiting)
+        XCTAssertTrue(waitingDetail.text.contains("Waiting on “Wait for benchmark”"), waitingDetail.text)
+        XCTAssertTrue(waitingDetail.text.contains("until "), waitingDetail.text)
+
+        // Legacy host compatibility: activeWaitCount + activeWaitTitles without isWaiting/activeWaits still shows Waiting.
+        let legacyJSON = """
+        {"id":"\(bassID)","title":"Legacy","workdir":"/tmp","isStreaming":false,"canResume":false,
+         "councilMode":false,"queuedCount":0,"activeWaitCount":2,"activeWaitTitles":["Wait A","Wait B"]}
+        """
+        let legacyWaiting = try JSONDecoder().decode(CantripRemoteSession.self, from: Data(legacyJSON.utf8))
+        XCTAssertTrue(legacyWaiting.isWaitingOnWait)
+        XCTAssertEqual(legacyWaiting.activeWaitSummary(), "Waiting on 2 waits")
+
+        // Precedence: Needs Input > Working > Waiting > Idle.
+        var workingWithWait = waiting
+        workingWithWait = try JSONDecoder().decode(
+            CantripRemoteSession.self,
+            from: Data(enrichedJSON.replacingOccurrences(of: "\"isStreaming\":false", with: "\"isStreaming\":true").utf8)
+        )
+        XCTAssertFalse(workingWithWait.isWaitingOnWait)
+        XCTAssertEqual(CantripTabRowText.state(for: workingWithWait, connection: .connected).text, "Working")
+
+        var inputWithWait = waiting
+        inputWithWait.pendingInputCount = 1
+        XCTAssertFalse(inputWithWait.isWaitingOnWait)
+        XCTAssertEqual(CantripTabRowText.state(for: inputWithWait, connection: .connected).text, "Needs input")
+
+        XCTAssertEqual(CantripHomeTabCounts.waiting(in: [waiting, legacyWaiting, workingWithWait, inputWithWait]), 2)
+        XCTAssertEqual(CantripTabsBadge.accessibilityValue(workingCount: 0, inputCount: 0, waitingCount: 2), "2 waiting")
+        XCTAssertEqual(CantripTabsBadge.accessibilityValue(workingCount: 1, inputCount: 0, waitingCount: 2), "1 working, 2 waiting")
+        XCTAssertEqual(CantripTabsBadge.accessibilityValue(workingCount: 0, inputCount: 1, waitingCount: 1), "1 needs your input, 1 waiting")
     }
 
     func testSearchMatchesNameFolderAndOutcome() {

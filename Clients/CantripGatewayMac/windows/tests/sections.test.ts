@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { RemoteSessionSummary } from "../src/gateway/api/types";
+import { activeWaitSummary, isWaitingTab, tabRowDetail, tabState, waitingTabs } from "../src/gateway/state/format";
 import {
   collapsedSections, LOOSE_ID, movedSections, normalizeSectionName, sectionDropPosition, sectionNameError, sectionOf, tabGroups,
   toggleCollapsed, visibleTabs,
@@ -35,12 +36,13 @@ describe("tab sections", () => {
     }
   });
 
-  it("keeps the open, working and waiting tabs of a collapsed section", () => {
+  it("keeps the open, working, waiting and needs-input tabs of a collapsed section", () => {
     const group = tabGroups([tab("a", { sectionID: "s1" }), tab("b", { sectionID: "s1", isStreaming: true }),
-      tab("c", { sectionID: "s1", pendingInputCount: 2 }), tab("d", { sectionID: "s1" })], sections)!.find((item) => item.id === "s1")!;
-    expect(visibleTabs(group, false, null).map((item) => item.id)).toEqual(["a", "b", "c", "d"]);
-    expect(visibleTabs(group, true, null).map((item) => item.id)).toEqual(["b", "c"]);
-    expect(visibleTabs(group, true, "d").map((item) => item.id)).toEqual(["b", "c", "d"]);
+      tab("c", { sectionID: "s1", pendingInputCount: 2 }), tab("w", { sectionID: "s1", isWaiting: true, activeWaitCount: 1, activeWaitTitles: ["Wait for CI"] }),
+      tab("d", { sectionID: "s1" })], sections)!.find((item) => item.id === "s1")!;
+    expect(visibleTabs(group, false, null).map((item) => item.id)).toEqual(["a", "b", "c", "w", "d"]);
+    expect(visibleTabs(group, true, null).map((item) => item.id)).toEqual(["b", "c", "w"]);
+    expect(visibleTabs(group, true, "d").map((item) => item.id)).toEqual(["b", "c", "w", "d"]);
   });
 
   it("remembers collapsed sections per Mac", () => {
@@ -60,5 +62,38 @@ describe("tab sections", () => {
     expect(sectionNameError("   ")).toMatch(/name/);
     expect(sectionNameError("x".repeat(41))).toMatch(/40/);
     expect(sectionNameError("x".repeat(40))).toBeNull();
+  });
+
+  it("distinguishes waiting tab state, deadlines, and precedence", () => {
+    const now = Date.now();
+    const until = Math.floor(now / 1000) + 1800;
+    const waiting = tab("w1", {
+      isWaiting: true,
+      activeWaitCount: 1,
+      activeWaitTitles: ["Mac Studio benchmark"],
+      activeWaits: [{ id: "wait-1", title: "Mac Studio benchmark", until }],
+      activeWaitUntil: until,
+      queuedCount: 0,
+    });
+    expect(isWaitingTab(waiting)).toBe(true);
+    expect(tabState(waiting, "connected")).toBe("Waiting");
+    const detail = tabRowDetail(waiting);
+    expect(detail?.waiting).toBe(true);
+    expect(detail?.text).toContain("Waiting on “Mac Studio benchmark”");
+    expect(detail?.text).toContain("until ");
+
+    const legacyWaiting = tab("w2", { activeWaitCount: 2, activeWaitTitles: ["CI", "Deploy"], queuedCount: 0 });
+    expect(isWaitingTab(legacyWaiting)).toBe(true);
+    expect(activeWaitSummary(legacyWaiting, now)).toBe("Waiting on 2 waits");
+
+    const streamingWithWait = tab("w3", { isStreaming: true, activeWaitCount: 1, activeWaitTitles: ["CI"], queuedCount: 0 });
+    expect(isWaitingTab(streamingWithWait)).toBe(false);
+    expect(tabState(streamingWithWait, "connected")).toBe("Working");
+
+    const inputWithWait = tab("w4", { pendingInputCount: 1, activeWaitCount: 1, activeWaitTitles: ["CI"], queuedCount: 0 });
+    expect(isWaitingTab(inputWithWait)).toBe(false);
+    expect(tabState(inputWithWait, "connected")).toBe("Needs input");
+
+    expect(waitingTabs([waiting, legacyWaiting, streamingWithWait, inputWithWait, tab("idle")])).toBe(2);
   });
 });

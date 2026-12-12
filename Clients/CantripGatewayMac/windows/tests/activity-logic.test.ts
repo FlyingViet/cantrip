@@ -320,6 +320,7 @@ describe("queue", () => {
     });
     expect(queueBanner({ ...base, activeWaitCount: 2, activeWaitTitles: ["CI", "Deploy"] })).toMatchObject({
       title: "Waiting on 2 active waits",
+      tone: "waiting",
       waitTitles: ["CI", "Deploy"],
       action: "pause",
     });

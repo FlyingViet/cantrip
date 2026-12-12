@@ -653,6 +653,7 @@ struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: Vie
     let isSidebarOpen: Bool
     let workingCount: Int
     let inputCount: Int
+    var waitingCount: Int = 0
     let statusColor: Color
     let showsInlineClockAndBattery: Bool
     let isNavigationEnabled: Bool
@@ -680,7 +681,7 @@ struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: Vie
                     .overlay(Circle().strokeBorder(CantripHomeTheme.toolbarPillBorder(for: .dark), lineWidth: 1))
                     .overlay(alignment: .topTrailing) {
                         if !isSidebarOpen {
-                            CantripTabsBadge(workingCount: workingCount, inputCount: inputCount)
+                            CantripTabsBadge(workingCount: workingCount, inputCount: inputCount, waitingCount: waitingCount)
                         }
                     }
                     .contentShape(Circle())
@@ -695,7 +696,8 @@ struct CantripDuoTopBar<TitleContent: View, Auxiliary: View, CapsuleActions: Vie
             .accessibilityValue(
                 isSidebarOpen ? "" : CantripTabsBadge.accessibilityValue(
                     workingCount: workingCount,
-                    inputCount: inputCount
+                    inputCount: inputCount,
+                    waitingCount: waitingCount
                 )
             )
             .accessibilityIdentifier(isUnfolded ? "duo.rail.sidebar" : "home.tabs")

@@ -138,6 +138,7 @@ struct CantripDuoSidebarToggle: View {
     let isOpen: Bool
     var workingCount = 0
     var inputCount = 0
+    var waitingCount = 0
     let onToggle: () -> Void
 
     var body: some View {
@@ -146,13 +147,14 @@ struct CantripDuoSidebarToggle: View {
                 .symbolVariant(isOpen ? .fill : .none)
                 .chatBarItemFrame()
                 .overlay(alignment: .topTrailing) {
-                    if !isOpen { CantripTabsBadge(workingCount: workingCount, inputCount: inputCount) }
+                    if !isOpen { CantripTabsBadge(workingCount: workingCount, inputCount: inputCount, waitingCount: waitingCount) }
                 }
                 .contentShape(Rectangle())
         }
         .accessibilityLabel(isOpen ? "Hide Sidebar" : "Show Sidebar")
         .accessibilityValue(isOpen ? "" : CantripTabsBadge.accessibilityValue(workingCount: workingCount,
-                                                                             inputCount: inputCount))
+                                                                             inputCount: inputCount,
+                                                                             waitingCount: waitingCount))
         .accessibilityIdentifier("duo.rail.sidebar")
     }
 }

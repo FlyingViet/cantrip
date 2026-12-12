@@ -5,7 +5,7 @@ import { signal } from "@preact/signals";
 import type { RemoteSessionSummary } from "../api/types";
 import { bridge, shortcut } from "../bridge";
 import { now } from "../state/clock";
-import { relativeShort, runningTasks, tabRowDetail, workingTabs } from "../state/format";
+import { isWaitingTab, relativeShort, runningTasks, tabRowDetail, waitingTabs, workingTabs } from "../state/format";
 import { tabBackgroundLabel } from "./activity/activityLogic";
 import * as nav from "../state/nav";
 import * as remote from "../state/remote";
@@ -315,6 +315,7 @@ function SidebarList(): JSX.Element {
     : allTabs;
   const openID = nav.openTabID.value;
   const working = workingTabs(tabs);
+  const waiting = waitingTabs(tabs);
   const hasHome = remote.homeSummary.value !== null || !remote.listed.value;
   const [drag, setDrag] = useState<{ id: string; over: string | null; after: boolean } | null>(null);
   const [overSection, setOverSection] = useState<string | null>(null);
@@ -352,6 +353,7 @@ function SidebarList(): JSX.Element {
       {groups ? groups.map((group) => {
         const isCollapsed = collapsed.has(group.id);
         const groupWorking = workingTabs(group.sessions);
+        const groupWaiting = waitingTabs(group.sessions);
         return [
           <div key={`section-${group.id}`}
             class={`sidebar-section tab-section${overSection === group.id ? " drop-target" : ""}${sectionDrag === group.id ? " dragging" : ""}`}
@@ -394,6 +396,7 @@ function SidebarList(): JSX.Element {
             </button>
             <span class="grow" />
             {groupWorking > 0 ? <span class="working">{groupWorking} working</span> : null}
+            {groupWaiting > 0 ? <span class="waiting"><Icon name="hourglass" size={12} />{groupWaiting} waiting</span> : null}
             <button type="button" class="icon-btn" title={group.section ? `New Tab in ${group.name}` : `New Tab (${shortcut("Ctrl+T")})`}
               aria-label={group.section ? `New Tab in ${group.name}` : "New Tab"}
               disabled={!remote.listed.value || remote.isMutating.value}
@@ -412,6 +415,7 @@ function SidebarList(): JSX.Element {
           <span>Tabs · {tabs.length}</span>
           <span class="grow" />
           {working > 0 ? <span class="working">{working} working</span> : null}
+          {waiting > 0 ? <span class="waiting"><Icon name="hourglass" size={12} />{waiting} waiting</span> : null}
           <button type="button" class="icon-btn" title={`New Tab (${shortcut("Ctrl+T")})`} aria-label="New Tab"
             disabled={!remote.listed.value || remote.isMutating.value} onClick={() => void nav.createTab()}>
             <Icon name="plus" size={14} />
@@ -464,7 +468,9 @@ function TabRow(props: {
   const age = session.lastActivityAt ? relativeShort(new Date(session.lastActivityAt * 1000), now.value) : null;
   const status = (session.pendingInputCount ?? 0) > 0
     ? <StatusIcon kind="needsInput" size={15} />
-    : session.isStreaming ? <Spinner size="small" tint="tint" /> : <span class="dot gray" />;
+    : session.isStreaming ? <Spinner size="small" tint="tint" />
+    : isWaitingTab(session) ? <Icon name="hourglass" size={14} class="waiting" />
+    : <span class="dot gray" />;
   const lock = session.isLocalPrivate ? <Icon name="lock.shield.fill" size={12} /> : session.isLocked ? <Icon name="lock.fill" size={12} /> : null;
   const parent = session.parentID ? `child tab of ${session.child?.parentTitle || "another tab"}` : null;
   const background = Math.max(0, session.backgroundTaskCount ?? 0);

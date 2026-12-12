@@ -1,6 +1,12 @@
 import Foundation
 
 extension RemoteControlServer {
+    static func applyingSettingsWebAssets(_ template: String) -> String {
+        template
+            .replacingOccurrences(of: "__SETTINGS_WEB_STYLES__", with: webAppSettingsStyles)
+            .replacingOccurrences(of: "__SETTINGS_WEB_SCRIPT__", with: webAppSettingsScript)
+    }
+
     /// Responsive CSS for the 7-page Mac Settings dialog in the browser Remote:
     /// wide (`>= 640px`) sidebar + search + detail pane; narrow (`< 640px`) category list with
     /// top-left Back push navigation, 44px touch targets, WCAG contrast, and scope pills.

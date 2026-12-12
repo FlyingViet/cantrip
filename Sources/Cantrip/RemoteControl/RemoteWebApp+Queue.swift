@@ -2,12 +2,17 @@ import Foundation
 
 extension RemoteControlServer {
     static let webAppQueueStyles = """
+    .waiting-indicator{display:none;flex:none;width:13px;height:13px;margin-right:4px;vertical-align:-2px;color:var(--waiting)}
+    [data-waiting=true] .waiting-indicator{display:inline-block}[data-waiting=true] .brain-indicator{display:none}
+    .tab-indicator{display:inline-flex;align-items:center;margin-right:4px;vertical-align:-2px}.tab-indicator svg{width:12px;height:12px}.tab-indicator.waiting{color:var(--waiting)}.tab-indicator.working{color:var(--orange)}.tab-indicator.input{color:var(--orange);font-weight:800}
+    .section-waiting{display:inline-flex;align-items:center;gap:2px;margin-left:4px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--waiting) 14%,transparent);color:var(--waiting);font-size:10.5px;font-weight:600}.section-waiting svg{width:10px;height:10px}
+    .waiting-banner{display:flex;align-items:center;gap:7px;margin:0 14px 8px;padding:6px 10px;border:1px solid color-mix(in srgb,var(--waiting) 28%,transparent);border-radius:9px;background:color-mix(in srgb,var(--waiting) 11%,transparent);color:var(--text);font-size:12px;font-weight:500}.waiting-banner svg{flex:none;width:13px;height:13px;color:var(--waiting)}.waiting-banner span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
     .queue-list{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;padding-top:12px;border-top:1px solid var(--line)}
     .queue-headbar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
     .queue-headbar h3{margin:0;color:var(--secondary);font-size:11.5px;font-weight:700;letter-spacing:.04em;text-transform:uppercase}
     .queue-headbar-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
     .queue-banner{display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;padding:9px 11px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:var(--surface);font-size:12.5px}
-    .queue-banner.warning{border-left-color:var(--orange)}.queue-banner.danger{border-left-color:var(--red)}.queue-banner.info{border-left-color:var(--child-lane)}
+    .queue-banner.waiting{border-left-color:var(--waiting)}.queue-banner.warning{border-left-color:var(--orange)}.queue-banner.danger{border-left-color:var(--red)}.queue-banner.info{border-left-color:var(--child-lane)}
     .queue-banner-main{flex:1 1 200px;min-width:0;display:grid;gap:2px}
     .queue-banner-title{font-weight:650;color:var(--text)}.queue-banner-sub{color:var(--secondary);font-size:12px;overflow-wrap:anywhere}
     .queue-waits-detail{flex-basis:100%;font-size:12px;color:var(--secondary);padding-top:4px}.queue-waits-detail ul{margin:4px 0 0 18px;padding:0}
@@ -29,6 +34,7 @@ extension RemoteControlServer {
     .queue-pill{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 7px;border-radius:999px;background:var(--surface-2);color:var(--secondary);font-size:11px;font-weight:600;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
     .queue-pill.accent{background:color-mix(in srgb,var(--accent) 15%,transparent);color:var(--accent)}
     .queue-pill.info{background:color-mix(in srgb,var(--child-lane) 14%,transparent);color:var(--child-lane)}
+    .queue-pill.waiting{background:color-mix(in srgb,var(--waiting) 15%,transparent);color:var(--waiting)}
     .queue-pill.warning{background:color-mix(in srgb,var(--orange) 15%,transparent);color:var(--orange)}
     .queue-pill.danger{background:color-mix(in srgb,var(--red) 15%,transparent);color:var(--red)}
     .queue-card-controls{flex:none;display:flex;align-items:center;gap:4px}
@@ -73,6 +79,32 @@ extension RemoteControlServer {
     """
 
     static let webAppQueueScript = """
+    function hourglassIndicator(cls="waiting-indicator"){const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");if(cls)icon.setAttribute("class",cls);icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
+      for(const d of ["M5 22h14","M5 2h14","M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22","M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"]){
+        const p=document.createElementNS(icon.namespaceURI,"path");p.setAttribute("d",d);p.setAttribute("fill","none");p.setAttribute("stroke","currentColor");p.setAttribute("stroke-width","1.9");p.setAttribute("stroke-linecap","round");p.setAttribute("stroke-linejoin","round");icon.append(p)}return icon}
+    function isSessionWaiting(session){if(!session||session.pendingInputCount||session.isStreaming)return false;return Boolean(session.isWaiting===true||(Number(session.activeWaitCount)||0)>0||(Array.isArray(session.activeWaits)&&session.activeWaits.length>0)||(Array.isArray(session.activeWaitTitles)&&session.activeWaitTitles.some(Boolean)))}
+    function waitDeadlineText(session){const list=Array.isArray(session?.activeWaits)?session.activeWaits.map(w=>Number(w?.until)).filter(v=>Number.isFinite(v)&&v>0):[];
+      const sec=list.length?Math.min(...list):(Number.isFinite(Number(session?.activeWaitUntil))&&Number(session.activeWaitUntil)>0?Number(session.activeWaitUntil):null);
+      if(sec===null)return "";const d=new Date(sec*1000),now=new Date(),sameDay=d.getFullYear()===now.getFullYear()&&d.getMonth()===now.getMonth()&&d.getDate()===now.getDate();
+      return sameDay?d.toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}):d.toLocaleString([],{month:"short",day:"numeric",hour:"numeric",minute:"2-digit"})}
+    function waitSummaryText(session){const waits=Array.isArray(session?.activeWaits)?session.activeWaits:[];const titles=waits.map(w=>String(w?.title||"").trim()).filter(Boolean);
+      const fallback=(session?.activeWaitTitles||[]).map(t=>String(t||"").trim()).filter(Boolean);const names=titles.length?titles:fallback;
+      const count=Math.max(Number(session?.activeWaitCount)||0,waits.length,names.length,session?.isWaiting===true?1:0);
+      const until=waitDeadlineText(session),suffix=until?` · until ${until}`:"";
+      if(count===1&&names[0])return `Waiting on “${names[0]}”${suffix}`;if(count>1)return `Waiting on ${count} waits${suffix}`;return `Waiting on an active wait${suffix}`}
+    function renderWaitingBanner(session){const el=$("waitingBanner");if(!el)return;const waiting=isSessionWaiting(session);el.classList.toggle("hidden",!waiting);
+      if(!waiting){el.dataset.summary="";el.replaceChildren();return}const summary=waitSummaryText(session);
+      if(el.dataset.summary!==summary){el.dataset.summary=summary;el.replaceChildren(hourglassIndicator(""),Object.assign(document.createElement("span"),{textContent:summary}))}}
+    function updateStripTabButton(button,item,waiting){let label=button.querySelector(".session-label");if(!label){button.textContent="";label=document.createElement("span");label.className="session-label";button.append(label)}
+      setText(label,item.title);let ind=button.querySelector(".tab-indicator");const stateKey=item.pendingInputCount?"input":item.isStreaming?"working":waiting?"waiting":"";
+      if(stateKey){if(!ind||ind.dataset.state!==stateKey){if(ind)ind.remove();ind=document.createElement("span");ind.className=`tab-indicator ${stateKey}`;ind.dataset.state=stateKey;ind.setAttribute("aria-hidden","true");
+        if(stateKey==="waiting")ind.append(hourglassIndicator(""));else ind.textContent=stateKey==="input"?"?":"•";button.prepend(ind)}}
+      else if(ind)ind.remove();
+      const summary=progressSummary(item);button.title=stateKey?`${item.title} — ${summary}`:item.title;button.setAttribute("aria-label",button.title)}
+    function updateSectionWaitingBadge(toggle,items){const waiting=items.filter(isSessionWaiting).length;let badge=toggle.querySelector(".section-waiting");
+      if(waiting>0){if(!badge){badge=document.createElement("span");badge.className="section-waiting";badge.setAttribute("aria-hidden","true");toggle.append(badge)}
+        if(badge.dataset.count!==String(waiting)){badge.dataset.count=String(waiting);badge.replaceChildren(hourglassIndicator(""),document.createTextNode(`${waiting} waiting`))}}
+      else if(badge)badge.remove()}
     const queueUIState={mode:"browse",sessionID:null,selected:new Set(),expanded:new Set(),dragID:null};
     if(typeof window!=="undefined"&&typeof window.matchMedia==="function"){
       const mq=window.matchMedia("(max-width:560px)");
@@ -104,7 +136,7 @@ extension RemoteControlServer {
       const raw=String(item.text||"").trim();return !raw.startsWith("/")&&!raw.startsWith("!")}
     function queuePills(session,item,summary,index){const pills=[];
       if(summary.isWaitNotice)pills.push({label:"Wait notice",tone:"info"});
-      else if(index===0){if(session.queuePaused)pills.push({label:"Paused",tone:"warning"});else if(session.childMergeHold)pills.push({label:"Child merging",tone:"info"});else if((session.activeWaitCount||0)>0)pills.push({label:"Waiting on wait",tone:"warning"});else pills.push({label:"Next",tone:"accent"})}
+      else if(index===0){if(session.queuePaused)pills.push({label:"Paused",tone:"warning"});else if(session.childMergeHold)pills.push({label:"Child merging",tone:"info"});else if((session.activeWaitCount||0)>0)pills.push({label:"Waiting on wait",tone:"waiting"});else pills.push({label:"Next",tone:"accent"})}
       if(summary.deps.length===1)pills.push({label:`Depends on: ${queueShort(summary.deps[0],34)}`,tone:"warning"});
       else if(summary.deps.length>1)pills.push({label:`Blocked by ${summary.deps.length}`,tone:"warning"});
       if(summary.mergedCount)pills.push({label:`Merged ×${summary.mergedCount}`,tone:"info"});
@@ -117,7 +149,7 @@ extension RemoteControlServer {
       if(session.queueHeldByFailedRun)return {tone:"danger",title:"Queue stopped after an error",sub:session.currentTaskSummary||session.deliveryStatus||"Continue the stopped run, or Send now on a queued item."};
       if(session.childMergeHold)return {tone:"info",title:"Waiting for child tab to merge",sub:session.currentTaskSummary||"Queued items resume automatically once the merge finishes.",action:canPause?"pause":null,actionLabel:"Pause queue"};
       const waitTitles=(session.activeWaitTitles||[]).filter(Boolean),waitCount=Math.max(session.activeWaitCount||0,waitTitles.length);
-      if(waitCount>0)return {tone:"warning",title:waitCount===1&&waitTitles[0]?`Waiting for “${waitTitles[0]}”`:waitCount>1?`Waiting on ${waitCount} active waits`:"Waiting on an active wait",sub:`${label} will run once ${waitCount===1?"this wait finishes":"all waits finish"}.`,waitTitles,action:canPause?"pause":null,actionLabel:"Pause queue"};
+      if(waitCount>0)return {tone:"waiting",title:waitCount===1&&waitTitles[0]?`Waiting for “${waitTitles[0]}”`:waitCount>1?`Waiting on ${waitCount} active waits`:"Waiting on an active wait",sub:`${label} will run once ${waitCount===1?"this wait finishes":"all waits finish"}.`,waitTitles,action:canPause?"pause":null,actionLabel:"Pause queue"};
       if(session.isStreaming)return {tone:"accent",title:"Current task running",sub:session.currentTaskSummary||(session.status?`${session.status} · ${label} will follow`:`${label} will follow in order.`),action:canPause?"pause":null,actionLabel:"Pause queue"};
       if(session.queueHoldReason)return {tone:"warning",title:"Queue held",sub:session.deliveryStatus||`Waiting: ${session.queueHoldReason}.`};
       return null}

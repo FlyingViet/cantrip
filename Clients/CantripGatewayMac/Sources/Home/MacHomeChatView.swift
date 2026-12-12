@@ -308,6 +308,7 @@ struct MacHomeChatView: View {
         // Unpaired, the empty state already explains what to do.
         guard remote.isConfigured else { return false }
         return remote.isUsingFallbackRemote
+            || (isTab && remote.selectedSession?.isWaitingOnWait == true)
             || idleStatus != nil || remote.selectedSession?.deliveryStatus != nil
             || remote.errorMessage != nil || remote.detailError != nil
     }
@@ -319,6 +320,9 @@ struct MacHomeChatView: View {
                     Label("Using Fallback HTTPS", systemImage: "network")
                         .font(.caption).foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                if isTab, let session = remote.selectedSession, session.isWaitingOnWait {
+                    CantripTabWaitingBanner(session: session)
                 }
                 if let status = idleStatus {
                     Text(status).font(.caption).foregroundStyle(.secondary).lineLimit(1)

@@ -11,7 +11,7 @@ extension RemoteControlServer {
 
     static let webAppRevision = SHA256.hash(data: Data((webAppTemplate + autonomyWebStyles + autonomyWebScript + harnessWebStyles + harnessWebScript + webAppSettingsStyles + webAppSettingsScript).utf8))
         .map { String(format: "%02x", $0) }.joined()
-    static let webApp = applyingHarnessWebAssets(applyingAutonomyWebAssets(webAppTemplate))
+    static let webApp = applyingSettingsWebAssets(applyingHarnessWebAssets(applyingAutonomyWebAssets(webAppTemplate)))
         .replacingOccurrences(of: "__CANTRIP_UI_REVISION__", with: webAppRevision)
         .replacingOccurrences(of: "__PRIVATE_OPENAI_LABEL__", with: PrivateLocalAPI.openAI.pickerLabel)
     static let webAppTemplate = """
@@ -20,8 +20,8 @@ extension RemoteControlServer {
     <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="dark light"><title>Cantrip Remote</title>
     <style>
-    :root{color-scheme:light dark;--chrome:rgba(240,240,242,.72);--surface:rgba(0,0,0,.045);--surface-2:rgba(0,0,0,.075);--line:rgba(0,0,0,.12);--text:rgba(20,20,24,.92);--secondary:rgba(20,20,24,.62);--tertiary:rgba(20,20,24,.42);--accent:#4169d8;--green:#28a745;--orange:#d97900;--red:#dc3545;--thread-line:rgba(20,20,24,.32);--thread-gray:#e9e9eb;--thread-scrim:rgba(255,255,255,.42)}
-    @media(prefers-color-scheme:dark){:root{--chrome:rgba(44,45,50,.72);--surface:rgba(255,255,255,.045);--surface-2:rgba(255,255,255,.09);--line:rgba(255,255,255,.11);--text:rgba(255,255,255,.92);--secondary:rgba(255,255,255,.62);--tertiary:rgba(255,255,255,.38);--accent:#6b8cff;--green:#35c759;--orange:#ff9f0a;--red:#ff453a;--thread-line:rgba(255,255,255,.36);--thread-gray:#2c2c30;--thread-scrim:rgba(0,0,0,.42)}}
+    :root{color-scheme:light dark;--chrome:rgba(240,240,242,.72);--surface:rgba(0,0,0,.045);--surface-2:rgba(0,0,0,.075);--line:rgba(0,0,0,.12);--text:rgba(20,20,24,.92);--secondary:rgba(20,20,24,.62);--tertiary:rgba(20,20,24,.42);--accent:#4169d8;--green:#28a745;--orange:#d97900;--red:#dc3545;--waiting:#4338ca;--thread-line:rgba(20,20,24,.32);--thread-gray:#e9e9eb;--thread-scrim:rgba(255,255,255,.42)}
+    @media(prefers-color-scheme:dark){:root{--chrome:rgba(44,45,50,.72);--surface:rgba(255,255,255,.045);--surface-2:rgba(255,255,255,.09);--line:rgba(255,255,255,.11);--text:rgba(255,255,255,.92);--secondary:rgba(255,255,255,.62);--tertiary:rgba(255,255,255,.38);--accent:#6b8cff;--green:#35c759;--orange:#ff9f0a;--red:#ff453a;--waiting:#a5b4fc;--thread-line:rgba(255,255,255,.36);--thread-gray:#2c2c30;--thread-scrim:rgba(0,0,0,.42)}}
     *{box-sizing:border-box}html,body{min-height:100%;background:transparent}body{margin:0;color:var(--text);font:14px -apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
     button,select,input,textarea{font:inherit;color:inherit}button{cursor:pointer}.hidden{display:none!important}.grow{flex:1;min-width:0}.muted{color:var(--secondary);font-size:12px}
     #app{min-height:100vh}.workspace{position:sticky;top:0;z-index:4;background:var(--chrome);border-bottom:1px solid var(--line);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px)}
@@ -131,7 +131,7 @@ extension RemoteControlServer {
     .session-name{font-weight:600}.session-status{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--secondary);font-size:11px;font-weight:400}
     .brain-indicator{display:inline-block;flex:none;width:16px;height:16px;margin-right:4px;vertical-align:-3px;color:var(--tertiary);visibility:hidden}
     [data-streaming=true] .brain-indicator{visibility:visible;color:var(--accent);animation:pulse 1.1s ease-in-out infinite}
-    #sessionProgress{min-width:0;padding:0 14px 9px;font-size:12px}#sessionProgress .brain-indicator{margin:0}#sessionProgressText{display:-webkit-box;min-width:0;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
+    #sessionProgress{min-width:0;padding:0 14px 9px;font-size:12px}#sessionProgress .brain-indicator,#sessionProgress .waiting-indicator{margin:0}#sessionProgressText{display:-webkit-box;min-width:0;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
     [data-cantrip-connected=false] .brain-indicator,[data-cantrip-connected=false].remote-sidebar .status-icon.running{animation:none;color:var(--tertiary)}
     @media(prefers-reduced-motion:reduce){.brain-indicator,.spinner,.status-icon.running{animation:none}}
     .session-tab[draggable=true]{cursor:grab}.session-tab.drop-target{outline:2px solid var(--accent);outline-offset:-2px}
@@ -156,7 +156,7 @@ extension RemoteControlServer {
     .privacy-gate{margin-top:16px;border-top:1px solid var(--line)}.privacy-gate h4{margin:16px 0 4px;font-size:13px}.privacy-controls,.privacy-classifier,.privacy-route{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px}.privacy-route{padding:6px 0;border-top:1px solid var(--line)}.privacy-route>label{flex:1 1 180px;min-width:0;overflow-wrap:anywhere}.privacy-classifier>span{flex:1 1 220px;min-width:0;overflow-wrap:anywhere}
     .privacy-gate select{flex:0 1 auto;width:auto;max-width:100%;height:auto;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:Canvas;color:var(--text);font-size:14px}.privacy-route select{flex:1 1 240px}#privacyTestResult:not(:empty),#privacyGateError:not(:empty){margin-top:6px;overflow-wrap:anywhere}#privacyTestResult.failed{color:var(--text)}
     #mcpEditor,#backendsEditor{width:min(calc(100% - 24px),760px);max-height:92vh;overflow:auto;padding:18px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}#mcpEditor::backdrop,#backendsEditor::backdrop{background:rgba(0,0,0,.35)}#secretsEditor{width:min(calc(100% - 24px),640px);max-height:92vh;overflow:auto;padding:18px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}#secretsEditor::backdrop{background:rgba(0,0,0,.35)}#secretsEditor button{min-height:44px}.secret-row{display:flex;gap:10px;align-items:baseline;padding:6px 0;border-top:1px solid var(--line)}.secret-row code{font-weight:600}
-    \(RemoteControlServer.webAppSettingsStyles)
+    __SETTINGS_WEB_STYLES__
     .mcp-row{border-top:1px solid var(--line);padding:10px 0;display:flex;flex-direction:column;gap:6px}.mcp-head{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.mcp-head strong{flex:1}.mcp-status{font-size:13px}.mcp-status.attn{color:var(--accent,#0a84ff)}.mcp-status.warn{color:#c76a00}
     .mcp-switches{display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:13px}.mcp-switches label{display:inline-flex;align-items:center;gap:4px}@media(pointer:coarse){.mcp-switches label{min-height:44px;padding:0 4px}}.mcp-scope{border:0;margin:0;padding:0;display:flex;gap:12px;flex-wrap:wrap;align-items:center;font-size:13px}.mcp-scope legend{float:left;margin-right:4px;padding:0;color:var(--secondary)}.mcp-page img{max-width:100%;max-height:340px;border:1px solid var(--line);border-radius:8px}#mcpEditor button,#skillsEditor button,#backendsEditor button,#backendsEditor .backend-link{min-height:44px}.backend-lines{font-size:13px;display:flex;flex-direction:column;gap:2px}.backend-code{font:600 22px ui-monospace,Menlo,monospace;letter-spacing:.08em;user-select:all}.backend-link{display:inline-flex;align-items:center}.mcp-warn{color:#c76a00;font-size:13px;margin:0}
     #desktopEditor::backdrop{background:rgba(0,0,0,.35)}#desktopEditor .tab-actions{flex-wrap:wrap}#desktopEditor button,#desktopEditor select{min-height:44px}
@@ -327,7 +327,7 @@ extension RemoteControlServer {
     <div class="tools"><nav id="sessions" aria-label="Remote sessions"></nav><button id="newSection" class="round hidden" title="New section" aria-label="New section"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z"/><path d="M8 7.5v4M6 9.5h4"/></svg></button><button id="newSession" class="round" title="New remote session" aria-label="New remote session">+</button><a id="openFamiliarWeb" class="control quiet" href="/familiar" style="text-decoration:none" title="Open Familiar Atmosphere">✦ Familiar</a>    <button id="homeTasks" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home tasks">Tasks</button><button id="homeEfficiency" class="control quiet" aria-haspopup="dialog" title="Harness Efficiency & Deterministic Evals">Efficiency</button><button id="homeArtifacts" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home artifacts">Artifacts</button><button id="homeBackground" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home background runs">Background</button>    <button id="homeStartFresh" class="control quiet hidden" title="Keep Home's messages, but don't send them to the model">Start Fresh</button><button id="tabSandboxPill" class="control quiet sandbox-pill hidden" title="Seatbelt Sandbox">🛡 Off</button><button id="toggleInspector" class="control quiet" title="Toggle Activity Inspector" aria-expanded="false">Inspector</button><span class="tools-spacer"></span>
     <select id="mode" aria-label="Delivery override"><option value="auto">Auto</option><option value="queue">Queue</option><option value="interrupt">Redirect</option><option value="inject">Inject</option></select>
     <span class="connection"><span class="connection-dot"></span><span class="connection-label">Connected</span></span><button id="forget" class="control quiet">Unpair</button></div>
-    <div id="sessionProgress" class="run-status hidden" role="status" aria-live="polite" aria-atomic="true"><span id="sessionProgressText"></span></div>
+    <div id="sessionProgress" class="run-status hidden" role="status" aria-live="polite" aria-atomic="true"><span id="sessionProgressText"></span></div><div id="waitingBanner" class="waiting-banner hidden" role="status" aria-live="polite"></div>
     <div id="sessionEnvironment" class="run-status environment-line hidden"></div>
     <section id="homeInputs" class="home-inputs hidden" aria-labelledby="homeInputsTitle"><h2 id="homeInputsTitle" tabindex="-1">Cantrip Home needs your input</h2><div id="homeInputCards"></div></section><div id="homeInputsStatus" class="sr-only" role="status" aria-live="polite"></div></header>
     <div id="uiUpdateStatus" class="muted" role="status" aria-live="polite"></div><div id="actionError" role="alert"></div><button id="inputBanner" class="control hidden">Your input is needed</button><div id="historyError" role="alert"></div><div id="olderHistory" class="older-history hidden" data-state="idle"><span class="spinner" aria-hidden="true"></span><span id="olderHistoryText" role="status" aria-live="polite"></span><button id="olderMessages" class="control hidden" aria-label="Retry loading older messages">Retry</button><button id="olderHistoryReader" class="sr-only" tabindex="-1">Load older messages</button></div>    <section id="messages"></section><section id="liveSubagents" class="live-subagents hidden" aria-label="Running subagents"></section></main><aside id="activityInspector" class="activity-inspector hidden" aria-label="Activity Inspector"></aside>
@@ -546,19 +546,19 @@ extension RemoteControlServer {
     // The native Mac embed exposes this bridge; ordinary browsers keep the top tab strip.
     // Native shells (Mac Remote, Cantrip Gateway for Windows) get the left tab list and an unpair hook.
     const sidebarLayout=Boolean(window.webkit?.messageHandlers?.cantripRemoteUnpair||window.cantripGateway?.sidebarLayout);
-    if(sidebarLayout){document.documentElement.classList.add("remote-sidebar");$("sessionSidebar").classList.remove("hidden");$("sessionSidebar").append($("sessions"));$("sessionSidebarHeader").append($("newSection"),$("newSession"));$("sessionProgress").prepend(brainIndicator())}
+    if(sidebarLayout){document.documentElement.classList.add("remote-sidebar");$("sessionSidebar").classList.remove("hidden");$("sessionSidebar").append($("sessions"));$("sessionSidebarHeader").append($("newSection"),$("newSession"));$("sessionProgress").prepend(brainIndicator(),hourglassIndicator())}
     function connection(active){document.documentElement.dataset.cantripConnected=active?"true":"false";const label=document.querySelector(".connection-label");if(label)label.textContent=active?"Connected":"Reconnecting…";updateProgressConnection();renderPersonalMascot()}
     function brainIndicator(){const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");icon.setAttribute("class","brain-indicator");icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
       const path=document.createElementNS(icon.namespaceURI,"path");path.setAttribute("d","M12 5C12 1 6 1 6 5C3 5 2 8 4 10C1 12 2 16 5 17C4 21 10 23 12 19C14 23 20 21 19 17C22 16 23 12 20 10C22 8 21 5 18 5C18 1 12 1 12 5V19M6 5C6 8 9 7 9 10M4 10C7 10 8 12 6 14M5 17C8 16 10 17 10 19M18 5C18 8 15 7 15 10M20 10C17 10 16 12 18 14M19 17C16 16 14 17 14 19");path.setAttribute("fill","none");path.setAttribute("stroke","currentColor");path.setAttribute("stroke-width","1.5");path.setAttribute("stroke-linecap","round");path.setAttribute("stroke-linejoin","round");icon.append(path);return icon}
     function setText(node,text){if(node.textContent!==text)node.textContent=text}
-    function progressSummary(session){const parts=[session.pendingInputCount?"Needs your input":session.isStreaming?(session.status||"Working…"):(session.canResume?"Paused":"Ready")];if(session.isLocalPrivate)parts.unshift("Self-hosted, saved");if(session.queuedCount>0)parts.push(`${session.queuedCount} queued`);return parts.join(" · ")}
+    function progressSummary(session){const parts=[session.pendingInputCount?"Needs your input":session.isStreaming?(session.status||"Working…"):isSessionWaiting(session)?waitSummaryText(session):(session.canResume?"Paused":"Ready")];if(session.isLocalPrivate)parts.unshift("Self-hosted, saved");if(session.queuedCount>0)parts.push(`${session.queuedCount} queued`);return parts.join(" · ")}
     function updateProgressConnection(){if(!sidebarLayout)return;const connected=document.documentElement.dataset.cantripConnected==="true";
       for(const button of $("sessions").querySelectorAll(".session-select")){const summary=connected?button.dataset.status:`Last known: ${button.dataset.status}`;setText(button.querySelector(".session-status"),summary);button.title=`${button.dataset.title} — ${summary}${button.dataset.locked==="true"?" · Locked":""}`;button.setAttribute("aria-label",button.title)}
       const progress=$("sessionProgress");if(!progress.classList.contains("hidden")){const summary=connected?progress.dataset.status:`Reconnecting… Last known: ${progress.dataset.status}`;setText($("sessionProgressText"),summary);progress.title=summary}}
     function renderEnvironment(session){const line=$("sessionEnvironment"),env=session?.environment;line.classList.toggle("hidden",!env);if(!env){line.textContent="";line.title="";return}
       const text=`${env.name} · ${env.label}`;if(line.textContent!==text)line.textContent=text;line.classList.toggle("warn",Boolean(env.problems?.length));
       line.title=[env.developerDir?`DEVELOPER_DIR=${env.developerDir}`:"",env.path?.length?`PATH first: ${env.path.join(":")}`:"",env.variables?.length?`Variables: ${env.variables.join(" ")}`:"",...(env.problems||[])].filter(Boolean).join("\\n")}
-    function renderProgress(session){renderEnvironment(session);if(!sidebarLayout)return;const progress=$("sessionProgress");progress.classList.toggle("hidden",!session);progress.dataset.streaming=String(Boolean(session?.isStreaming));progress.dataset.status=session?progressSummary(session):"";if(!session)setText($("sessionProgressText"),"");updateProgressConnection()}
+    function renderProgress(session){renderEnvironment(session);renderWaitingBanner(session);if(!sidebarLayout)return;const progress=$("sessionProgress");progress.classList.toggle("hidden",!session);progress.dataset.streaming=String(Boolean(session?.isStreaming));progress.dataset.waiting=String(isSessionWaiting(session));progress.dataset.status=session?progressSummary(session):"";if(!session)setText($("sessionProgressText"),"");updateProgressConnection()}
     function atBottom(){const root=document.scrollingElement||document.documentElement;return root.scrollHeight-root.clientHeight-root.scrollTop<=4}
     // historyScrollIntent: the latest input gesture points upward (cleared by each render).
     // historyReading: the reader is heading into older history, so loaded pages may chain.
@@ -739,7 +739,7 @@ extension RemoteControlServer {
         const item=entry.item;let tab=existing.get(item.id);
         if(!tab){tab=document.createElement("span");tab.dataset.sessionId=item.id;
           const button=document.createElement("button");button.className="session-select";
-          if(sidebarLayout){const title=document.createElement("span"),status=document.createElement("span");title.className="session-name";status.className="session-status";button.append(brainIndicator(),title,status)}
+          if(sidebarLayout){const title=document.createElement("span"),status=document.createElement("span");title.className="session-name";status.className="session-status";button.append(brainIndicator(),hourglassIndicator(),title,status)}
           const close=document.createElement("button");close.className="session-close";tab.append(button,close)}
         tab.className=`session-tab ${item.id===selected?"active":""}${item.isCantripHome?" home-tab":""}${item.parentID?" child-tab":""}`;
         tab.draggable=Boolean(item.supportsTabReordering);
@@ -752,7 +752,7 @@ extension RemoteControlServer {
           if(id&&id!==item.id&&source>=0&&target>=0&&item.supportsTabReordering)moveTab(id,item.id,source<target)};
         tab.onkeydown=event=>{if(!event.altKey||!item.supportsTabReordering)return;const earlier=sidebarLayout?"ArrowUp":"ArrowLeft",later=sidebarLayout?"ArrowDown":"ArrowRight";
           if(event.key===earlier||event.key===later){event.preventDefault();moveTabBy(item.id,event.key===earlier?-1:1)}};
-        const button=tab.children[0];if(sidebarLayout){setText(button.querySelector(".session-name"),item.title);tab.dataset.streaming=String(Boolean(item.isStreaming));button.dataset.title=item.title;button.dataset.status=progressSummary(item);button.dataset.locked=String(Boolean(item.isLocked))}else{button.textContent=item.title;button.title=item.title}
+        const button=tab.children[0],waiting=isSessionWaiting(item);tab.dataset.streaming=String(Boolean(item.isStreaming));tab.dataset.waiting=String(waiting);if(sidebarLayout){setText(button.querySelector(".session-name"),item.title);button.dataset.title=item.title;button.dataset.status=progressSummary(item);button.dataset.locked=String(Boolean(item.isLocked))}else{updateStripTabButton(button,item,waiting)}
         // A tab's running background agents: "⚙ 2" beside its name.
         const backgroundCount=Math.max(0,Number(item.backgroundTaskCount)||0);let backgroundBadge=button.querySelector(".session-bg");
         if(backgroundCount){if(!backgroundBadge){backgroundBadge=document.createElement("span");backgroundBadge.className="session-bg";backgroundBadge.setAttribute("role","img")}
@@ -775,7 +775,7 @@ extension RemoteControlServer {
       event.preventDefault();const unit=event.deltaMode===1?16:event.deltaMode===2?nav.clientWidth:1;nav.scrollLeft+=event.deltaY*unit
     },{passive:false});
     // Home first, then each section in the Mac's order, then unfiled tabs under "Tabs". A collapsed
-    // section still shows the open tab and tabs that are working or waiting for an answer.
+    // section still shows the open tab and tabs that are working, waiting on a wait, or waiting for an answer.
     function sectionedOrder(items){if(!tabSections.length)return items.map(item=>({item}));
       const known=new Set(tabSections.map(section=>section.id)),groups=[],order=[];
       const loose=items.filter(item=>!item.isCantripHome&&!known.has(item.sectionID));
@@ -783,7 +783,7 @@ extension RemoteControlServer {
       for(const section of tabSections)groups.push({id:section.id,name:section.name,items:items.filter(item=>item.sectionID===section.id)});
       if(loose.length)groups.push({id:looseSectionID,name:"Tabs",items:loose});
       for(const group of groups){order.push({group});const collapsed=collapsedSections.has(group.id);
-        for(const item of group.items)if(!collapsed||item.id===selected||item.isStreaming||item.pendingInputCount>0)order.push({item})}
+        for(const item of group.items)if(!collapsed||item.id===selected||item.isStreaming||item.pendingInputCount>0||isSessionWaiting(item))order.push({item})}
       return order}
     function sectionHeader(id){const header=document.createElement("div"),toggle=document.createElement("button"),name=document.createElement("span"),count=document.createElement("span"),menu=document.createElement("button");
       header.className="section-header";header.dataset.sectionId=id;toggle.type="button";toggle.className="section-toggle";name.className="section-name";count.className="section-count";toggle.append(name,count);
@@ -802,8 +802,7 @@ extension RemoteControlServer {
       toggle.onkeydown=event=>{if(!event.altKey||id===looseSectionID)return;const earlier=sidebarLayout?"ArrowUp":"ArrowLeft",later=sidebarLayout?"ArrowDown":"ArrowRight";
         if(event.key===earlier||event.key===later){event.preventDefault();moveSectionBy(id,event.key===earlier?-1:1)}};
       return header}
-    function updateSectionHeader(header,group){const collapsed=collapsedSections.has(group.id),toggle=header.children[0],menu=header.children[1];
-      setText(toggle.children[0],`${collapsed?"▸":"▾"} ${group.name}`);setText(toggle.children[1],String(group.items.length));
+    function updateSectionHeader(header,group){const collapsed=collapsedSections.has(group.id),toggle=header.children[0],menu=header.children[1];setText(toggle.children[0],`${collapsed?"▸":"▾"} ${group.name}`);setText(toggle.children[1],String(group.items.length));updateSectionWaitingBadge(toggle,group.items);
       const movable=group.id!==looseSectionID&&sectionsSupported,arrows=sidebarLayout?"Alt+ArrowUp Alt+ArrowDown":"Alt+ArrowLeft Alt+ArrowRight";header.draggable=movable;
       if(movable)toggle.setAttribute("aria-keyshortcuts",arrows);else toggle.removeAttribute("aria-keyshortcuts");
       toggle.setAttribute("aria-expanded",String(!collapsed));toggle.title=`${collapsed?"Expand":"Collapse"} ${group.name}${movable?` - drag to reorder sections, or press ${sidebarLayout?"Alt+↑/↓":"Alt+←/→"}`:""}`;
@@ -1381,7 +1380,7 @@ extension RemoteControlServer {
       if(data.lastError&&!data.syncing)$("secretsError").textContent=data.lastError;
       const list=$("secretsList");list.replaceChildren();for(const s of items){const row=el("div","secret-row");row.append(el("code","",s.name),el("span","muted",s.kind==="fields"?(s.fields||[]).join(" "):s.kind));list.append(row)}
       for(const skipped of data.skipped||[])list.append(el("p","muted",`Skipped ${skipped}`))}
-    \(RemoteControlServer.webAppSettingsScript)
+    __SETTINGS_WEB_SCRIPT__
     function openDesktop(){desktopState={token,lease:null,frame:null,sequence:0,timer:null,saving:false,starting:false,generation:0};$("desktopError").textContent="";$("desktopEditor").showModal();loadDesktopStatus()}
     async function loadDesktopStatus(){const state=desktopState;if(!state)return;
       try{const data=await api("/api/v1/mac-access");if(desktopState!==state||token!==state.token)return;
@@ -1947,10 +1946,10 @@ extension RemoteControlServer {
       let number=2;while(taken.has(suffixed(` ${number}`)))number++;return suffixed(` ${number}`)}
     function mentionCandidates(session){if(!session?.supportsTabMentions)return [];const titles=new Map(sessionItems.map(item=>[item.id,item.title]));
       return sessionItems.filter(item=>item.mentionable===true&&item.id!==session.id).map(item=>({id:item.id,title:item.title||"Untitled",project:mentionProject(item.workdir),
-        parentTitle:item.parentID?titles.get(item.parentID)||null:null,isStreaming:Boolean(item.isStreaming),needsAnswer:(item.pendingInputCount||0)>0}))}
+        parentTitle:item.parentID?titles.get(item.parentID)||null:null,isStreaming:Boolean(item.isStreaming),needsAnswer:(item.pendingInputCount||0)>0,isWaiting:isSessionWaiting(item)}))}
     function mentionDetail(row,spoken=false){const parts=[],same=row.project&&row.project.toLowerCase()===String(row.title).toLowerCase();
       if(row.parentTitle)parts.push(`${spoken?"child":"Child"} of ${row.parentTitle}`);if(row.project&&!same)parts.push(spoken?`project ${row.project}`:row.project);
-      if(row.needsAnswer)parts.push(spoken?"needs your answer":"Needs your answer");else if(row.isStreaming)parts.push(spoken?"working":"Working");return parts.join(spoken?", ":" · ")}
+      if(row.needsAnswer)parts.push(spoken?"needs your answer":"Needs your answer");else if(row.isStreaming)parts.push(spoken?"working":"Working");else if(row.isWaiting)parts.push(spoken?"waiting":"Waiting");return parts.join(spoken?", ":" · ")}
     function matchMentions(query,candidates){const q=mentionFold(query),words=q.split(" ").filter(Boolean),rows=[];
       candidates.forEach((row,index)=>{const title=mentionFold(row.title),titleWords=title.split(/[ \\-_/.]+/).filter(Boolean);let score=null;
         if(!q||title.startsWith(q))score=0;else if(words.length&&words.every(word=>titleWords.some(part=>part.startsWith(word))))score=1;

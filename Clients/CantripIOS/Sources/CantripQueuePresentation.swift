@@ -7,6 +7,7 @@ import SwiftUI
 enum CantripQueueTone: Equatable {
     case accent
     case info
+    case waiting
     case warning
     case danger
     case neutral
@@ -15,6 +16,7 @@ enum CantripQueueTone: Equatable {
         switch self {
         case .accent: return .accentColor
         case .info: return CantripChildTabStyle.lane
+        case .waiting: return CantripHomeTheme.waitingIndigo
         case .warning: return CantripChildTabStyle.work
         case .danger: return CantripChildTabStyle.bad
         case .neutral: return .secondary
@@ -25,6 +27,7 @@ enum CantripQueueTone: Equatable {
         switch self {
         case .accent: return Color.accentColor.opacity(0.14)
         case .info: return CantripChildTabStyle.lane.opacity(0.14)
+        case .waiting: return CantripHomeTheme.waitingIndigo.opacity(0.15)
         case .warning: return CantripChildTabStyle.work.opacity(0.14)
         case .danger: return CantripChildTabStyle.bad.opacity(0.14)
         case .neutral: return CantripChildTabStyle.neutralFill
@@ -108,7 +111,7 @@ struct CantripQueueItemSummary: Equatable {
             } else if childMergeHold {
                 all.append(CantripQueuePill(id: "child-merge", label: "Child merging", icon: CantripChildTabStyle.glyph, tone: .warning))
             } else if activeWaitHold {
-                all.append(CantripQueuePill(id: "wait-hold", label: "Waiting on wait", icon: "hourglass", tone: .warning))
+                all.append(CantripQueuePill(id: "wait-hold", label: "Waiting on wait", icon: "hourglass", tone: .waiting))
             } else {
                 all.append(CantripQueuePill(id: "next", label: "Next", icon: "arrow.right.circle", tone: .accent))
             }
@@ -364,7 +367,7 @@ struct CantripQueueBanner: Equatable {
             return CantripQueueBanner(
                 kind: .activeWait,
                 icon: "hourglass",
-                tone: .warning,
+                tone: .waiting,
                 title: title,
                 subtitle: subtitle,
                 waitTitles: waitTitles,

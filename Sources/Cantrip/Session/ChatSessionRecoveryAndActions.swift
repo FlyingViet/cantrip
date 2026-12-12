@@ -195,6 +195,30 @@ extension ChatSession {
         return status.hasPrefix(activeWaitQueueStatusPrefix) && status.hasSuffix(activeWaitQueueStatusSuffix)
     }
 
+    /// True when this tab is idle (no streaming turn or pending user input) with an active registered wait.
+    var isWaitingOnActiveWait: Bool {
+        pendingInputs.isEmpty && !isStreaming && hasQueueHoldingActiveWaits
+    }
+
+    /// Concise user-facing summary of this tab's active registered wait(s), including deadline if set.
+    var activeWaitSummary: String? {
+        let waits = queueHoldingActiveWaits
+        guard !waits.isEmpty else { return nil }
+        let untilText: String
+        if waits.count == 1, let until = waits[0].until {
+            untilText = " · until \(HomeUpcoming.clock(until))"
+        } else if waits.count > 1, let earliest = waits.compactMap(\.until).min() {
+            untilText = " · until \(HomeUpcoming.clock(earliest))"
+        } else {
+            untilText = ""
+        }
+        if waits.count == 1 {
+            let title = waits[0].title.trimmingCharacters(in: .whitespacesAndNewlines)
+            return title.isEmpty ? "Waiting on an active wait\(untilText)" : "Waiting on “\(title)”\(untilText)"
+        }
+        return "Waiting on \(waits.count) waits\(untilText)"
+    }
+
     /// Called by `HomeUpcoming` whenever a wait owned by this tab is registered, finished, or
     /// cancelled: keeps remote snapshots fresh, unblocks held queued work when no active waits
     /// remain, and updates `deliveryStatus` / auto-fork planning while waits are running.
