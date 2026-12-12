@@ -548,6 +548,13 @@ final class CantripViewTests: XCTestCase {
                       "a refresh waits on the Mac's tools")
         XCTAssertTrue(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/views/6A1F/actions/a1"))
         XCTAssertFalse(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/views/6A1F/pin"))
+        XCTAssertTrue(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/spaces/6A1F/refresh"),
+                      "a Space refresh waits on the Mac's tools")
+        XCTAssertTrue(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/spaces/6A1F/refresh?history=recent"))
+        XCTAssertTrue(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/spaces/6A1F/actions/a1"))
+        XCTAssertFalse(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/spaces/6A1F/pin"))
+        XCTAssertFalse(CantripRemoteAPI.isSlowWrite(method: "POST", path: "/api/v1/home/spaces/6A1F/state"))
+        XCTAssertFalse(CantripRemoteAPI.isSlowWrite(method: "GET", path: "/api/v1/home/spaces/6A1F/refresh"))
     }
 
     func testDetailDecoding() throws {
@@ -617,5 +624,130 @@ final class CantripViewTests: XCTestCase {
             XCTAssertEqual(message, "This view is no longer on the Mac.")
         }
         XCTAssertEqual(viewRequests().map(\.method), ["GET"], "nothing is posted for a view that's gone")
+    }
+
+    func testSpaceCompactDataHydrationAndHeader() async throws {
+        var compactHeaders: [String: String] = [:]
+        let spaceDetailJSON = """
+        {
+          "space": {"id": "sp-1", "name": "Metrics", "pinned": true},
+          "bundle": {"html": "<div>ok</div>", "css": "", "js": "", "revision": "b1"},
+          "state": {},
+          "stateRevision": "s1",
+          "data": {
+            "compactSingle": {
+              "root": {"ok": true, "count": 7},
+              "fetchedAt": "2026-12-12T00:00:00Z"
+            },
+            "legacySingle": {
+              "rows": [{"ok": true, "count": 9}],
+              "root": {"ok": true, "count": 9}
+            },
+            "arrayRoot": {
+              "rows": [{"id": 1}, {"id": 2}],
+              "root": [{"id": 1}, {"id": 2}]
+            }
+          },
+          "actions": [],
+          "refreshAfter": 15
+        }
+        """
+        ViewRequestProtocol.handler = { request, _ in
+            let path = request.url?.path ?? ""
+            if let value = request.value(forHTTPHeaderField: "X-Cantrip-Space-Data") {
+                compactHeaders["\(request.httpMethod ?? "") \(path)"] = value
+            }
+            return (200, Data(spaceDetailJSON.utf8))
+        }
+        addTeardownBlock { @MainActor in ViewRequestProtocol.handler = nil }
+
+        let api = try self.api()
+        let fetched = try await api.homeSpace(id: "sp-1")
+        let refreshed = try await api.refreshHomeSpace(id: "sp-1")
+        XCTAssertEqual(compactHeaders["GET /api/v1/home/spaces/sp-1"], "compact")
+        XCTAssertEqual(compactHeaders["POST /api/v1/home/spaces/sp-1/refresh"], "compact")
+
+        for detail in [fetched, refreshed] {
+            guard case .object(let compactEntry)? = detail.data["compactSingle"],
+                  case .array(let hydratedRows)? = compactEntry["rows"],
+                  case .object(let rootObj)? = compactEntry["root"] else {
+                return XCTFail("Expected compact single-object source to hydrate rows from root")
+            }
+            XCTAssertEqual(hydratedRows, [.object(rootObj)])
+            guard case .object(let legacyEntry)? = detail.data["legacySingle"],
+                  case .array(let legacyRows)? = legacyEntry["rows"] else {
+                return XCTFail("Expected legacy source rows to decode unchanged")
+            }
+            XCTAssertEqual(legacyRows.count, 1)
+        }
+    }
+
+    func testSpaceRefreshFallsBackAcrossRoutesWhileMutationsStaySingleRoute() async throws {
+        var hostsHit: [String] = []
+        let spaceDetailJSON = Data("""
+        {
+          "space": {"id": "sp-fallback", "name": "Ops Board", "pinned": true},
+          "bundle": {"html": "<div>ok</div>", "css": "", "js": "", "revision": "b1"},
+          "state": {},
+          "stateRevision": "s1",
+          "data": {"status": {"root": {"healthy": true}}},
+          "actions": [],
+          "refreshAfter": 15
+        }
+        """.utf8)
+        ViewRequestProtocol.handler = { request, _ in
+            let host = request.url?.host ?? ""
+            let path = request.url?.path ?? ""
+            if path.hasPrefix("/api/v1/home/spaces/") {
+                hostsHit.append(host)
+                if host == "primary.cantrip.example" {
+                    return (503, Data(#"{"error":"route down"}"#.utf8))
+                }
+                return (200, spaceDetailJSON)
+            }
+            return (200, Data(#"{"sessions":[]}"#.utf8))
+        }
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ViewRequestProtocol.self]
+        let suite = "CantripSpaceFallback.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var secrets: [String: String] = [:]
+        let credentials = ServerCredentialStore(
+            read: { secrets[$0] }, write: { secrets[$0] = $1 }, remove: { secrets[$0] = nil }
+        )
+        let profiles = ServerProfiles(kind: .cantrip, defaults: defaults, credentials: credentials)
+        let server = try profiles.add(ServerDraft(
+            name: "Primary",
+            url: "https://primary.cantrip.example",
+            credential: "tok-space-fallback",
+            tailscaleOnly: true,
+            fallbackURL: "https://fallback.cantrip.example"
+        ))
+        try profiles.select(server)
+        let model = CantripRemoteModel(urlSession: URLSession(configuration: configuration), servers: profiles)
+        addTeardownBlock { @MainActor in
+            model.setAppActive(false)
+            ViewRequestProtocol.handler = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        // Non-idempotent Space mutation (pin) does NOT replay across routes on a transport failure.
+        hostsHit = []
+        do {
+            _ = try await model.setHomeSpacePinned(id: "sp-fallback", pinned: false)
+            XCTFail("Expected non-idempotent pin write not to fall back")
+        } catch {}
+        XCTAssertEqual(hostsHit, ["primary.cantrip.example"])
+
+        // Idempotent Space data refresh falls back from primary (503) to fallback (200).
+        hostsHit = []
+        let detail = try await model.refreshHomeSpace(id: "sp-fallback")
+        XCTAssertEqual(detail.space.id, "sp-fallback")
+        XCTAssertEqual(hostsHit, ["primary.cantrip.example", "fallback.cantrip.example"])
+        guard case .object(let statusEntry)? = detail.data["status"],
+              case .array(let rows)? = statusEntry["rows"] else {
+            return XCTFail("Expected hydrated rows after fallback refresh")
+        }
+        XCTAssertEqual(rows.count, 1)
     }
 }

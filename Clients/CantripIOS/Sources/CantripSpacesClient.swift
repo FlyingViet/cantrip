@@ -238,9 +238,28 @@ struct CantripSpaceDetail: Decodable, Equatable, Sendable {
         bundle = try c.decode(CantripSpaceBundle.self, forKey: .bundle)
         state = (try? c.decodeIfPresent([String: CantripAnyJSON].self, forKey: .state)) ?? [:]
         stateRevision = (try? c.decodeIfPresent(String.self, forKey: .stateRevision)) ?? space.stateRevision
-        data = (try? c.decodeIfPresent([String: CantripAnyJSON].self, forKey: .data)) ?? [:]
+        let rawData = (try? c.decodeIfPresent([String: CantripAnyJSON].self, forKey: .data)) ?? [:]
+        data = Self.hydrateData(rawData)
         actions = (try? c.decodeIfPresent([CantripSpaceAction].self, forKey: .actions)) ?? []
         refreshAfter = max(5, (try? c.decodeIfPresent(Int.self, forKey: .refreshAfter)) ?? 15)
+    }
+
+    /// Hydrates compact single-object source entries where the host omitted `"rows"` because it
+    /// was identical to `[root]`, so Space scripts always see `{rows, root, fetchedAt, error}`.
+    static func hydrateData(_ data: [String: CantripAnyJSON]) -> [String: CantripAnyJSON] {
+        var result: [String: CantripAnyJSON] = [:]
+        result.reserveCapacity(data.count)
+        for (name, value) in data {
+            guard case .object(var entry) = value else {
+                result[name] = value
+                continue
+            }
+            if entry["rows"] == nil, case .object = entry["root"] {
+                entry["rows"] = .array([entry["root"]!])
+            }
+            result[name] = .object(entry)
+        }
+        return result
     }
 }
 
@@ -467,8 +486,10 @@ extension CantripRemoteAPI {
         )
     }
 
+    static let compactSpaceDataHeaders = ["X-Cantrip-Space-Data": "compact"]
+
     func homeSpace(id: String) async throws -> CantripSpaceDetail {
-        try await request(path: try Self.homeSpacePath(id))
+        try await request(path: try Self.homeSpacePath(id), extraHeaders: Self.compactSpaceDataHeaders)
     }
 
     func updateHomeSpaceState(
@@ -486,7 +507,12 @@ extension CantripRemoteAPI {
     }
 
     func refreshHomeSpace(id: String) async throws -> CantripSpaceDetail {
-        try await request(path: try Self.homeSpacePath(id, "refresh"), method: "POST", body: Data("{}".utf8))
+        try await request(
+            path: try Self.homeSpacePath(id, "refresh"),
+            method: "POST",
+            body: Data("{}".utf8),
+            extraHeaders: Self.compactSpaceDataHeaders
+        )
     }
 
     func pinHomeSpace(id: String, pinned: Bool) async throws -> CantripSpaceSummary {
@@ -647,7 +673,10 @@ extension CantripRemoteModel {
     }
 
     func refreshHomeSpace(id: String) async throws -> CantripSpaceDetail {
-        try await performIndependentWrite { try await $0.refreshHomeSpace(id: id) }
+        // Space data refresh re-runs verified read-only data sources and is safe to fall back across routes.
+        let refreshed = try await performHistoryRead { try await $0.refreshHomeSpace(id: id) }
+        replaceCachedHomeSpace(refreshed.space)
+        return refreshed
     }
 
     func setHomeSpacePinned(id: String, pinned: Bool) async throws -> CantripSpaceSummary {

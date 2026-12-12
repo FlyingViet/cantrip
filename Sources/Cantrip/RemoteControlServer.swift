@@ -620,6 +620,9 @@ final class RemoteControlServer {
             }
             var next = buffer
             if let data { next.append(data) }
+            if isComplete {
+                connection.markPeerReadClosed()
+            }
             if next.count > self.maximumRequestBytes {
                 self.sendError(413, "request too large", on: connection)
                 return

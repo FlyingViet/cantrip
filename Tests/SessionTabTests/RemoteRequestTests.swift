@@ -126,6 +126,7 @@ extension SessionTabTests {
         precondition(privateLog.snapshot().count == 1)
         precondition(!privateLog.snapshot()[0].contains("SECRET"))
         try await testResponseWriteFailures()
+        try await testLargeLANTLSPSKResponsesFlushCleanly()
     }
 
     static func testResponseWriteFailures() async throws {
@@ -184,5 +185,375 @@ extension SessionTabTests {
                 precondition(lines[0].contains("outcome=send_timeout"), "slow readers need a bounded send")
             }
         }
+    }
+
+    private final class WeakConnectionBox: @unchecked Sendable {
+        private let lock = NSLock()
+        private weak var value: RemoteRequestConnection?
+        func set(_ connection: RemoteRequestConnection) {
+            lock.lock()
+            value = connection
+            lock.unlock()
+        }
+        func isAlive() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return value != nil
+        }
+    }
+
+    private final class ChunkedTestStreamBody: RemoteStreamBody {
+        let data: Data
+        var offset = 0
+        var length: Int { data.count }
+        init(data: Data) { self.data = data }
+        func next(maxBytes: Int) throws -> Data? {
+            guard offset < data.count else { return nil }
+            let end = min(data.count, offset + max(1, maxBytes))
+            let chunk = data[offset..<end]
+            offset = end
+            return Data(chunk)
+        }
+    }
+
+    /// Deterministic high-entropy bytes so TLS + gzip transfers stay above 256 KB on the wire.
+    private static func pseudoRandomBytes(count: Int, seed: UInt64 = 0x5EED_CAFE_1234_5678) -> Data {
+        var state = seed
+        var bytes = [UInt8](repeating: 0, count: count)
+        for i in 0..<count {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            bytes[i] = UInt8(truncatingIfNeeded: state >> 56)
+        }
+        return Data(bytes)
+    }
+
+    /// Checks whether a raw HTTP/1.1 response buffer contains complete headers and all `Content-Length` bytes.
+    private static func hasCompleteHTTPResponse(_ buffer: Data) -> Bool {
+        let sep = Data("\r\n\r\n".utf8)
+        guard let range = buffer.range(of: sep),
+              let header = String(data: buffer[..<range.lowerBound], encoding: .utf8) else {
+            return false
+        }
+        for line in header.components(separatedBy: "\r\n").dropFirst() {
+            let parts = line.split(separator: ":", maxSplits: 1)
+            if parts.count == 2,
+               parts[0].trimmingCharacters(in: .whitespaces).lowercased() == "content-length",
+               let length = Int(parts[1].trimmingCharacters(in: .whitespaces)) {
+                return buffer.count - range.upperBound >= length
+            }
+        }
+        return false
+    }
+
+    /// Sends one HTTP request over a real TLS-PSK NWConnection and reads the entire Content-Length
+    /// response (optionally throttled to mimic remote Wi-Fi pacing so `.contentProcessed` completes
+    /// long before the peer finishes draining the TLS/TCP send buffers).
+    private static func lanTLSPSKExchange(
+        port: UInt16,
+        token: String,
+        rawRequest: Data,
+        chunkDelayNs: UInt64 = 0,
+        chunkSize: Int = 16 * 1024,
+        keepOpenAfterRead: Bool = false
+    ) async throws -> (response: Data, heldConnection: NWConnection?) {
+        let connection = NWConnection(
+            host: "127.0.0.1",
+            port: NWEndpoint.Port(rawValue: port)!,
+            using: RemoteLANProtocol.parameters(token: token)
+        )
+        let queue = DispatchQueue(label: "cantrip.test.lan-tls-client.\(UUID().uuidString)")
+        return try await withCheckedThrowingContinuation { continuation in
+            var finished = false
+            var buffer = Data()
+            func finish(_ result: Result<(Data, NWConnection?), Error>) {
+                guard !finished else { return }
+                finished = true
+                if !keepOpenAfterRead {
+                    connection.stateUpdateHandler = nil
+                    connection.cancel()
+                }
+                continuation.resume(with: result.map { (response: $0.0, heldConnection: $0.1) })
+            }
+            func receiveNext() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: chunkSize) { data, _, isComplete, error in
+                    if let data { buffer.append(data) }
+                    if Self.hasCompleteHTTPResponse(buffer) {
+                        finish(.success((buffer, keepOpenAfterRead ? connection : nil)))
+                        return
+                    }
+                    if let error {
+                        finish(.failure(error))
+                        return
+                    }
+                    if isComplete {
+                        finish(.failure(NSError(domain: "RemoteRequestTests", code: 2,
+                                                userInfo: [NSLocalizedDescriptionKey: "Truncated response (\(buffer.count) bytes)"])))
+                        return
+                    }
+                    if chunkDelayNs > 0 {
+                        queue.asyncAfter(deadline: .now() + .nanoseconds(Int(chunkDelayNs))) {
+                            receiveNext()
+                        }
+                    } else {
+                        receiveNext()
+                    }
+                }
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: rawRequest, completion: .contentProcessed { error in
+                        if let error {
+                            finish(.failure(error))
+                        } else {
+                            receiveNext()
+                        }
+                    })
+                case .failed(let error):
+                    finish(.failure(error))
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+            queue.asyncAfter(deadline: .now() + 10) {
+                finish(.failure(NSError(domain: "RemoteRequestTests", code: 1,
+                                        userInfo: [NSLocalizedDescriptionKey: "TLS-PSK exchange timed out"])))
+            }
+        }
+    }
+
+    private static func parseMetric(_ line: String, key: String) -> Double? {
+        guard let range = line.range(of: "\(key)=") else { return nil }
+        let tail = line[range.upperBound...]
+        let token = tail.prefix { $0 != " " && $0 != "\n" }
+        return Double(token)
+    }
+
+    @MainActor
+    static func testLargeLANTLSPSKResponsesFlushCleanly() async throws {
+        // 1A + 1B: Direct RemoteRequestConnection.send() and sendStream() with >256 KB incompressible
+        // responses over real NWConnection TLS-PSK to a throttled reader.
+        for useStream in [false, true] {
+            let token = UUID().uuidString
+            let payload = pseudoRandomBytes(count: useStream ? 320 * 1024 : 384 * 1024,
+                                            seed: useStream ? 0x1111_2222_3333_4444 : 0xABCD_EF01_2345_6789)
+            let head = Data((
+                "HTTP/1.1 200 OK\r\n"
+                + "Content-Type: application/octet-stream\r\n"
+                + "Content-Length: \(payload.count)\r\n"
+                + "Connection: close\r\n\r\n"
+            ).utf8)
+            let queue = DispatchQueue(label: "cantrip.test.large-tls-\(useStream ? "stream" : "send")")
+            let logs = RequestLogCapture()
+            let ready = DispatchSemaphore(value: 0)
+            let listener = try NWListener(using: RemoteLANProtocol.listenerParameters(token: token), on: .any)
+            let tracked = WeakConnectionBox()
+            listener.stateUpdateHandler = { state in
+                if case .ready = state { ready.signal() }
+            }
+            listener.newConnectionHandler = { socket in
+                let conn = RemoteRequestConnection(socket: socket, queue: queue, sendTimeout: 5,
+                                                   drainTimeout: 3, log: logs.append)
+                tracked.set(conn)
+                conn.start()
+                socket.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+                    if useStream {
+                        conn.sendStream(head: head, body: ChunkedTestStreamBody(data: payload),
+                                        status: 200, pieceBytes: 64 * 1024)
+                    } else {
+                        var response = head
+                        response.append(payload)
+                        conn.send(response, status: 200, bodyBytes: payload.count, wireBytes: payload.count)
+                    }
+                }
+            }
+            listener.start(queue: queue)
+            defer { listener.cancel() }
+            precondition(ready.wait(timeout: .now() + 3) == .success)
+            let port = listener.port!.rawValue
+
+            let rawReq = Data("GET /large HTTP/1.1\r\nHost: cantrip.local\r\nConnection: close\r\n\r\n".utf8)
+            let started = Date()
+            let result = try await lanTLSPSKExchange(
+                port: port, token: token, rawRequest: rawReq,
+                chunkDelayNs: 4_000_000, chunkSize: 16 * 1024
+            )
+            let elapsedMs = Date().timeIntervalSince(started) * 1000
+            let expected = head + payload
+            precondition(result.response.count == expected.count,
+                         "Expected \(expected.count) bytes, got \(result.response.count) (useStream=\(useStream))")
+            precondition(result.response == expected, "Large TLS-PSK payload bytes must match exactly")
+
+            // Give the server's drainPeer callback a moment to observe EOF and release the connection.
+            var released = false
+            for _ in 0..<40 {
+                if !tracked.isAlive() { released = true; break }
+                try await Task.sleep(nanoseconds: 25_000_000)
+            }
+            precondition(released, "RemoteRequestConnection must release cleanly after peer EOF")
+            let lines = logs.snapshot()
+            precondition(lines.count == 1, "Expected exactly 1 terminal log line, got \(lines)")
+            precondition(lines[0].contains("outcome=sent"), "Expected outcome=sent, got \(lines[0])")
+            if !useStream, let sendMs = parseMetric(lines[0], key: "send_ms") {
+                precondition(sendMs < elapsedMs,
+                             "send_ms (\(sendMs) ms) must not be inflated by peer drain time (\(elapsedMs) ms)")
+            }
+        }
+
+        // 1C: Bounded drainTimeout cleans up connections whose peer never closes after reading.
+        do {
+            let token = UUID().uuidString
+            let payload = pseudoRandomBytes(count: 280 * 1024, seed: 0x9988_7766_5544_3322)
+            let head = Data("HTTP/1.1 200 OK\r\nContent-Length: \(payload.count)\r\nConnection: close\r\n\r\n".utf8)
+            let queue = DispatchQueue(label: "cantrip.test.drain-timeout")
+            let logs = RequestLogCapture()
+            let ready = DispatchSemaphore(value: 0)
+            let listener = try NWListener(using: RemoteLANProtocol.listenerParameters(token: token), on: .any)
+            let tracked = WeakConnectionBox()
+            listener.stateUpdateHandler = { state in
+                if case .ready = state { ready.signal() }
+            }
+            listener.newConnectionHandler = { socket in
+                let conn = RemoteRequestConnection(socket: socket, queue: queue, sendTimeout: 5,
+                                                   drainTimeout: 0.25, log: logs.append)
+                tracked.set(conn)
+                conn.start()
+                socket.receive(minimumIncompleteLength: 1, maximumLength: 8192) { _, _, _, _ in
+                    conn.send(head + payload, status: 200, bodyBytes: payload.count, wireBytes: payload.count)
+                }
+            }
+            listener.start(queue: queue)
+            defer { listener.cancel() }
+            precondition(ready.wait(timeout: .now() + 3) == .success)
+
+            let rawReq = Data("GET /keep-open HTTP/1.1\r\nHost: cantrip.local\r\nConnection: close\r\n\r\n".utf8)
+            let exchange = try await lanTLSPSKExchange(
+                port: listener.port!.rawValue, token: token, rawRequest: rawReq,
+                chunkDelayNs: 0, chunkSize: 32 * 1024, keepOpenAfterRead: true
+            )
+            defer { exchange.heldConnection?.cancel() }
+            precondition(exchange.response == head + payload)
+
+            var released = false
+            for _ in 0..<40 {
+                if !tracked.isAlive() { released = true; break }
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            precondition(released, "drainTimeout must cancel and release connections even if peer never closes")
+            let lines = logs.snapshot()
+            precondition(lines.count == 1 && lines[0].contains("outcome=sent"))
+        }
+
+        // 1D: End-to-end RemoteControlServer LAN TLS-PSK Space GET and POST /refresh (>256 KB wire bytes).
+        do {
+            let previousHomeEnabled = AppSettings.shared.cantripHomeEnabled
+            AppSettings.shared.cantripHomeEnabled = true
+            let spaces = HomeSpaces.shared
+            let saved = (spaces.tasks, spaces.servers, spaces.callTool, spaces.policy, spaces.privateServers)
+            defer {
+                (spaces.tasks, spaces.servers, spaces.callTool, spaces.policy, spaces.privateServers) = saved
+                spaces.reset()
+                AppSettings.shared.cantripHomeEnabled = previousHomeEnabled
+            }
+            spaces.reset(loading: true)
+            spaces.tasks = { [] }
+            spaces.servers = { [MCPServer(name: "metrics", command: "relay")] }
+            spaces.policy = { _, _ in nil }
+            spaces.privateServers = { [] }
+            // Generate ~220 KB of high-entropy base64 inside a single JSON object so that legacy
+            // (doubled rows+root) gzip wire bytes exceed 256 KB while compact halves the JSON payload.
+            let blobA = pseudoRandomBytes(count: 155 * 1024, seed: 0xA1A2_A3A4_A5A6_A7A8).base64EncodedString()
+            let largeToolJSON = #"{"status":"ok","items":12,"blob":"\#(blobA)"}"#
+            spaces.callTool = { _ in largeToolJSON }
+
+            let proposal = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: """
+            {
+              "id": null,
+              "name": "Large Payload Space",
+              "html": "<main><h1>Large</h1></main>",
+              "data": {
+                "metrics": {"tool": {"server": "metrics", "name": "metrics_snapshot", "arguments": {}}}
+              }
+            }
+            """)
+            let savedSpace = try spaces.apply(proposal, activities: [], allowCodeEdit: true)
+            let spaceID = savedSpace.space!.id
+            await spaces.refresh(spaceID)
+
+            let manager = SessionManager()
+            let logs = RequestLogCapture()
+            let server = RemoteControlServer(manager: manager, requestLog: logs.append)
+            server.advertisesLANService = false
+            var lanPortReady: Int?
+            server.onLANStatus = { status in
+                DispatchQueue.main.async { lanPortReady = status?.port }
+            }
+            let httpPort = Int.random(in: 20_000...30_000)
+            let pinnedLAN = Int.random(in: 30_001...40_000)
+            let token = UUID().uuidString
+            server.start(port: httpPort, token: token, lanPort: pinnedLAN)
+            defer { server.stop() }
+            for _ in 0..<100 where lanPortReady == nil {
+                try await Task.sleep(nanoseconds: 50_000_000)
+            }
+            let lanPort = UInt16(lanPortReady!)
+
+            func lanHTTP(method: String, path: String, body: String = "", compact: Bool) async throws -> (wireBodyBytes: Int, json: [String: Any]) {
+                let extra = compact ? "X-Cantrip-Space-Data: compact\r\n" : ""
+                let bodyData = Data(body.utf8)
+                let req = "\(method) \(path) HTTP/1.1\r\n"
+                    + "Host: cantrip.local\r\n"
+                    + "Authorization: Bearer \(token)\r\n"
+                    + "Accept: application/json\r\n"
+                    + "Accept-Encoding: gzip\r\n"
+                    + "Content-Type: application/json\r\n"
+                    + "Content-Length: \(bodyData.count)\r\n"
+                    + extra
+                    + "Connection: close\r\n\r\n"
+                let res = try await lanTLSPSKExchange(
+                    port: lanPort, token: token, rawRequest: Data(req.utf8) + bodyData,
+                    chunkDelayNs: 2_000_000, chunkSize: 16 * 1024
+                )
+                let sep = Data("\r\n\r\n".utf8)
+                let range = res.response.range(of: sep)!
+                let headStr = String(decoding: res.response[..<range.lowerBound], as: UTF8.self)
+                precondition(headStr.hasPrefix("HTTP/1.1 200 OK"), "Expected 200 OK, got \(headStr.prefix(64))")
+                let wireBody = Data(res.response[range.upperBound...])
+                let decoded: Data
+                if headStr.lowercased().contains("content-encoding: gzip") {
+                    decoded = HTTPCompression.gunzip(wireBody, limit: 32 << 20)!
+                } else {
+                    decoded = wireBody
+                }
+                let json = try JSONSerialization.jsonObject(with: decoded) as! [String: Any]
+                return (wireBody.count, json)
+            }
+
+            // Legacy client (no compact header): >256 KB gzipped wire bytes on BOTH GET and POST /refresh.
+            let legacyGet = try await lanHTTP(method: "GET", path: "/api/v1/home/spaces/\(spaceID.uuidString)", compact: false)
+            precondition(legacyGet.wireBodyBytes > 256 * 1024,
+                         "Expected >256 KB wire bytes for legacy GET, got \(legacyGet.wireBodyBytes)")
+            let legacyMetrics = (legacyGet.json["data"] as? [String: Any])?["metrics"] as? [String: Any]
+            precondition(legacyMetrics?["rows"] != nil && legacyMetrics?["root"] != nil,
+                         "Legacy Space response must preserve both rows and root")
+
+            let legacyRefresh = try await lanHTTP(
+                method: "POST", path: "/api/v1/home/spaces/\(spaceID.uuidString)/refresh", body: "{}", compact: false
+            )
+            precondition(legacyRefresh.wireBodyBytes > 256 * 1024,
+                         "Expected >256 KB wire bytes for legacy POST /refresh, got \(legacyRefresh.wireBodyBytes)")
+
+            // Compact client (`X-Cantrip-Space-Data: compact`): omits duplicate rows on single-object output.
+            let compactRefresh = try await lanHTTP(
+                method: "POST", path: "/api/v1/home/spaces/\(spaceID.uuidString)/refresh", body: "{}", compact: true
+            )
+            let compactMetrics = (compactRefresh.json["data"] as? [String: Any])?["metrics"] as? [String: Any]
+            precondition(compactMetrics?["rows"] == nil && compactMetrics?["root"] != nil,
+                         "Compact Space refresh must omit duplicate single-object rows while keeping root")
+            precondition(compactRefresh.wireBodyBytes * 10 < legacyRefresh.wireBodyBytes * 7,
+                         "Compact wire bytes (\(compactRefresh.wireBodyBytes)) should be substantially smaller than legacy (\(legacyRefresh.wireBodyBytes))")
+        }
+        print("Large LAN TLS-PSK (>256 KB send/sendStream/Space refresh + graceful drain) tests passed")
     }
 }

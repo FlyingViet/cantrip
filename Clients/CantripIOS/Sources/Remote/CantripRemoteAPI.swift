@@ -59,7 +59,7 @@ struct CantripRemoteAPI {
         return encoded
     }
 
-    /// A view's refresh (and its buttons, Refresh among them) waits up to 20 s for its tools on the Mac.
+    /// A view or Space refresh (and its buttons/actions, Refresh among them) waits up to 20 s for its tools on the Mac.
     /// Mascot generation/import runs an LLM SVG design + 6-state rasterization or Vision cutout (up to ~60 s).
     static func isSlowWrite(method: String, path: String) -> Bool {
         let parts = (URLComponents(string: path)?.percentEncodedPath ?? "").split(separator: "/")
@@ -70,7 +70,9 @@ struct CantripRemoteAPI {
         if method == "POST", (parts == ["api", "v1", "agents", "draft"] || parts == ["api", "v1", "rules", "polish"]) {
             return true
         }
-        return method == "POST" && parts.count >= 6 && parts.prefix(4) == ["api", "v1", "home", "views"]
+        return method == "POST" && parts.count >= 6
+            && (parts.prefix(4) == ["api", "v1", "home", "views"]
+                || parts.prefix(4) == ["api", "v1", "home", "spaces"])
             && (parts[5] == "refresh" || parts[5] == "actions")
     }
 

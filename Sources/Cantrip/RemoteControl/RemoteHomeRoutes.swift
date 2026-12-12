@@ -117,6 +117,8 @@ extension RemoteControlServer {
     func handleHomeSpaces(_ request: HTTPRequest, json: [String: Any]?, parts: [Substring],
                                   manager: SessionManager, on connection: RemoteRequestConnection) {
         let spaces = HomeSpaces.shared
+        let compactSpaceData = request.query("spaceData")?.lowercased() == "compact"
+            || request.headers["x-cantrip-space-data"]?.lowercased() == "compact"
         do {
             if parts.count == 4 {
                 guard request.method == "GET" else {
@@ -136,7 +138,7 @@ extension RemoteControlServer {
                     throw CantripHomeError(400, "Provide a valid inline canvas payload to save as a Space.")
                 }
                 let created = try spaces.createFromCanvas(proposal)
-                sendJSON(spaces.payload(created), status: 201, on: connection)
+                sendJSON(spaces.payload(created, compactData: compactSpaceData), status: 201, on: connection)
                 return
             }
             guard let id = UUID(uuidString: String(parts[4])), spaces.find(id) != nil else {
@@ -145,7 +147,7 @@ extension RemoteControlServer {
             if parts.count == 5 {
                 switch request.method {
                 case "GET":
-                    sendJSON(try spaces.detail(id), on: connection)
+                    sendJSON(try spaces.detail(id, compactData: compactSpaceData), on: connection)
                 case "DELETE":
                     try spaces.delete(id)
                     sendJSON(["deleted": true], on: connection)
@@ -174,7 +176,7 @@ extension RemoteControlServer {
                 guard request.method == "GET", let space = spaces.find(id) else {
                     throw CantripHomeError(405, "method not allowed")
                 }
-                let resolved = spaces.resolveData(for: space)
+                let resolved = spaces.resolveData(for: space, compact: compactSpaceData)
                 sendJSON([
                     "data": resolved.sources,
                     "problems": resolved.problems,
@@ -188,7 +190,7 @@ extension RemoteControlServer {
                 Task { @MainActor in
                     _ = await RunCards.bounded(20) { await spaces.refresh(id); return true }
                     guard let space = spaces.find(id) else { return self.sendError(404, "space not found", on: connection) }
-                    self.sendJSON(spaces.payload(space), on: connection)
+                    self.sendJSON(spaces.payload(space, compactData: compactSpaceData), on: connection)
                 }
             case "pin" where parts.count == 6:
                 guard request.method == "POST", request.body.count <= 4_096,
@@ -226,6 +228,7 @@ extension RemoteControlServer {
                     resolved.action, spaceID: id,
                     extraInput: extraInput.map(String.init),
                     target: target,
+                    compactData: compactSpaceData,
                     manager: manager, on: connection
                 )
             default:
@@ -241,7 +244,7 @@ extension RemoteControlServer {
 
     @MainActor
     func performSpaceAction(_ action: HomeSpaceAction, spaceID: UUID, extraInput: String?,
-                                    target: String? = nil,
+                                    target: String? = nil, compactData: Bool = false,
                                     manager: SessionManager, on connection: RemoteRequestConnection) throws {
         let spaces = HomeSpaces.shared
         switch action.kind {
@@ -257,7 +260,7 @@ extension RemoteControlServer {
             Task { @MainActor in
                 _ = await RunCards.bounded(20) { await spaces.refresh(spaceID); return true }
                 guard let space = spaces.find(spaceID) else { return self.sendError(404, "space not found", on: connection) }
-                var body = spaces.payload(space)
+                var body = spaces.payload(space, compactData: compactData)
                 body["result"] = "refreshed"
                 self.sendJSON(body, on: connection)
             }
