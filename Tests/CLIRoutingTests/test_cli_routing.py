@@ -27,7 +27,8 @@ class CLIRoutingTests(unittest.TestCase):
         return self.cli.is_host_command(list(args))
 
     def test_every_app_command_is_routed(self):
-        source = open(os.path.join(ROOT, "Sources", "Cantrip", "CantripCLI.swift")).read()
+        with open(os.path.join(ROOT, "Sources", "Cantrip", "CantripCLI.swift")) as f:
+            source = f.read()
         commands = set(re.findall(r'"([a-z-]+)"', re.search(r"static let commands: Set<String> = \[([^\]]+)\]", source).group(1)))
         self.assertTrue(commands)
         for command in sorted(commands):
@@ -36,7 +37,8 @@ class CLIRoutingTests(unittest.TestCase):
     def test_every_dispatched_command_is_listed(self):
         """A command `CantripCLI.run` handles but `commands` leaves out never runs: the app binary
         opens its window instead (how `schedule` shipped unreachable)."""
-        source = open(os.path.join(ROOT, "Sources", "Cantrip", "CantripCLI.swift")).read()
+        with open(os.path.join(ROOT, "Sources", "Cantrip", "CantripCLI.swift")) as f:
+            source = f.read()
         listed = set(re.findall(r'"([a-z-]+)"', re.search(r"static let commands: Set<String> = \[([^\]]+)\]", source).group(1)))
         dispatch = source[source.index("static func run("):source.index("default: print(usage)")]
         handled = {name for line in re.findall(r"^\s*case (\"[^:]+):", dispatch, re.M) for name in re.findall(r'"([a-z-]+)"', line)}
@@ -49,7 +51,17 @@ class CLIRoutingTests(unittest.TestCase):
                      ["handoffs", "fork", "8C1E3F7A-0B7E-4C4B-9F0E-2D7B6A1C5E90"],
                      ["sim", "acquire", "--device", "iPhone"], ["sim", "release"], ["api", "key", "new"], ["api", "--json"],
                      ["weather", "Portland, OR"], ["build-queue", "run"], ["seed-worktree", "/tmp/x"],
-                     ["tab", "list"], ["mcp", "list"], ["mcp", "bitwarden-auth", "set"],
+                     ["tab", "list"], ["tab", "steer", "ABCDEF12", "focus on tests"],
+                     ["tab", "pause", "ABCDEF12", "--reason", "reprioritizing"], ["tab", "resume", "ABCDEF12"],
+                     ["action", "list"], ["action", "status", "12345678"], ["action", "propose", "--payload", "{}"],
+                     ["action", "cancel", "12345678"], ["action", "approve", "12345678"],
+                     ["trigger", "list"], ["trigger", "add", "--payload", "{}"], ["trigger", "remove", "12345678"],
+                     ["trigger", "test", "12345678"], ["trigger", "enable", "12345678"], ["trigger", "disable", "12345678"],
+                     ["artifact", "attach", "--run", "run-1", "--metric", "fps=60"],
+                     ["runs", "list"], ["runs", "list", "--json"], ["runs", "compare", "run-a", "run-b"],
+                     ["lease", "gate", "status"], ["lease", "gate", "set", "--min-free-ram-gb", "4"],
+                     ["mascot", "list"], ["mascot", "name", "Pip"], ["mascot", "use", "default"],
+                     ["mcp", "list"], ["mcp", "bitwarden-auth", "set"],
                      ["mcp", "bitwarden-auth", "status"], ["mcp", "bitwarden-auth", "clear"], ["status"], ["doctor"],
                      ["schedule", "list"], ["schedule", "add", "--at", "22:35", "--title", "Check", "--", "x"],
                      ["schedule", "cancel", "step:1"], ["schedule"],
@@ -66,10 +78,37 @@ class CLIRoutingTests(unittest.TestCase):
         for args in [["privacy", "settings", "for", "my", "tabs?"], ["muse", "about", "this"],
                      ["sim", "racing", "games?"], ["api", "design", "review"], ["handoffs", "from", "today?"],
                      ["tab", "completion", "in", "zsh?"], ["schedule", "a", "meeting", "for", "me"],
+                     ["action", "movies", "tonight?"], ["trigger", "warning", "rules?"],
+                     ["artifact", "in", "my", "shader?"], ["mascot", "ideas", "for", "an", "app?"],
                      ["queue", "theory", "explained?"], ["restart", "my", "router?"],
                      ["why", "is", "the", "sky", "blue"], ["summarize", "privacy", "test"]]:
             self.assertFalse(self.routed(*args), args)
         self.assertFalse(self.routed())
+
+    def test_runs_dispatch_preserves_journal_and_ledger(self):
+        calls = []
+        orig_host = self.cli.run_host_command
+        orig_inspect = self.cli.inspect_runs
+        orig_argv = sys.argv
+        try:
+            self.cli.run_host_command = lambda a: (calls.append(("host", a)) or 0)
+            self.cli.inspect_runs = lambda ident=None: (calls.append(("inspect", ident)) or 0)
+            for argv in [["cantrip", "runs"], ["cantrip", "runs", "8c1e3f7a"],
+                         ["cantrip", "runs", "list"], ["cantrip", "runs", "compare", "a", "b"],
+                         ["cantrip", "runs", "--json"]]:
+                sys.argv = argv
+                self.assertEqual(self.cli.main(), 0)
+        finally:
+            self.cli.run_host_command = orig_host
+            self.cli.inspect_runs = orig_inspect
+            sys.argv = orig_argv
+        self.assertEqual(calls, [
+            ("inspect", None),
+            ("inspect", "8c1e3f7a"),
+            ("host", ["runs", "list"]),
+            ("host", ["runs", "compare", "a", "b"]),
+            ("host", ["runs", "--json"]),
+        ])
 
 
 if __name__ == "__main__":
