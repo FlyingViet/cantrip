@@ -739,6 +739,7 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     /// A Muse request Home wrote (role `handoff`), sent only when the user taps Send. Absent from
     /// older Macs, which show `text` instead.
     var museRequest: CantripRemoteMuseRequest? = nil
+    var actionCard: CantripRemoteActionCard? = nil
     /// Where the reply's progress notes end and its answer begins. Absent from older Macs.
     var work: CantripRemoteWork? = nil
     /// Set when `reasoning` holds step titles only (`reasoning=summary`): the reasoning's size on the

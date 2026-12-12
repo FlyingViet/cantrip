@@ -139,6 +139,8 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/hooks"
                 || request.path == "/api/v1/muse"
                 || request.path.hasPrefix("/api/v1/muse/")
+                || request.path == "/api/v1/actions"
+                || request.path.hasPrefix("/api/v1/actions/")
                 || request.path == "/api/v1/model-tiers"
                 || request.path == "/api/v1/mcp"
                 || request.path == "/api/v1/backends"
@@ -434,6 +436,10 @@ extension RemoteControlServer {
         }
         if request.path == "/api/v1/muse" || request.path.hasPrefix("/api/v1/muse/") {
             handleMuse(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/actions" || request.path.hasPrefix("/api/v1/actions/") {
+            handleActionBroker(request, on: connection)
             return
         }
         if request.path == "/api/v1/policy/privacy-test" {

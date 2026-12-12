@@ -1205,6 +1205,7 @@ final class CantripHomeStore: ObservableObject {
         runner.attach(manager: manager)
         reconcileInterruptedRuns()
         CantripHomeDelegations.shared.attach(manager: manager)
+        CantripHomeCapabilities.attach(manager: manager)
         timer?.invalidate()
         timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick() }
@@ -2459,8 +2460,7 @@ extension ChatSession {
                 + "\n\n" + HomeSpaces.protocolGuidance
                 + "\n\n" + HomeSuggestions.protocolGuidance
                 + "\n\n" + SpecialistAgentHomeBlocks.protocolGuidance
-                + "\n\n" + CantripHomeQueueBlocks.protocolGuidance
-                + "\n\n" + CantripHomeTabControlBlocks.protocolGuidance
+                + "\n\n" + CantripHomeQueueBlocks.protocolGuidance + "\n\n" + CantripHomeCapabilities.protocolGuidance
                 + (compact ? "" : [
                     CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false),
                     SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents),
@@ -2812,6 +2812,8 @@ extension ChatSession {
             return try CantripHomeRestartBlocks.apply(block.payload, allowed: isCantripHome, from: id)
         case .tabControl:
             return try CantripHomeTabControlBlocks.apply(block.payload, allowed: isAttendedHomeOrFamiliar, from: id)
+        case .action:
+            return try CantripHomeActionBlocks.apply(block.payload, session: self)
         case .records:
             let batch = try CantripHomeProtocol.decode(CantripHomeTaskRecordBatch.self, from: block.payload)
             let result = try store.apply(batch)

@@ -17,6 +17,7 @@ struct CantripHomeBlock: Equatable {
         case queue = "cantrip-queue"
         case restart = "cantrip-restart"
         case tabControl = "cantrip-tab-control"
+        case action = "cantrip-action"
 
         var item: String {
             switch self {
@@ -34,6 +35,7 @@ struct CantripHomeBlock: Equatable {
             case .queue: return "queue update"
             case .restart: return "graceful restart"
             case .tabControl: return "tab control"
+            case .action: return "action request"
             }
         }
     }
@@ -254,6 +256,8 @@ enum CantripHomeProtocol {
             return .restart
         case "cantrip-tab-control", "cantrip-tab-steer", "cantrip-tab-pause":
             return .tabControl
+        case "cantrip-action", "cantrip-actions":
+            return .action
         default:
             return nil
         }
@@ -489,6 +493,8 @@ enum CantripHomeProtocol {
             return #"{"mode":"when-idle|now","reason":"short reason for restarting Cantrip gracefully"}"#
         case .tabControl:
             return #"{"action":"steer|pause|resume","tabID":"tab UUID","message":"steering note (for steer)","reason":"optional pause reason"}"#
+        case .action:
+            return #"{"kind":"mail_draft|mail_send|message_send|calendar_create|reminder_create|service_restart|safe_script","title":"short title","payload":{"to":["..."],"subject":"...","body":"...","recipient":"...","title":"...","startISO":"...","endISO":"...","attendees":[],"serviceID":"...","scriptID":"...","args":{},"reason":"..."}}"#
         }
     }
 

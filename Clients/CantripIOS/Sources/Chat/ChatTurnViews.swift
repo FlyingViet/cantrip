@@ -45,6 +45,8 @@ struct TurnView: View, Equatable {
                 onOpenTab: onOpenTab,
                 onReplyToChildMessage: onReply
             )
+        } else if let actionCard = remoteMessage?.actionCard, remoteMessage?.isHandoffResult == true {
+            CantripActionBrokerCardView(card: actionCard, remote: remote)
         } else if let request = remoteMessage?.museRequest, remoteMessage?.isHandoffResult == true {
             CantripMuseRequestCard(card: request, remote: remote)
         } else if let result = remoteMessage?.handoffResult, remoteMessage?.isHandoffResult == true {

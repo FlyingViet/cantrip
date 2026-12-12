@@ -12,13 +12,14 @@ struct SecretMasker {
     private var byFirstByte: [UInt8: [Int]] = [:]
     private var pending: [UInt8] = []
 
-    init(_ values: [(label: String, value: String)]) {
+    init(_ values: [(label: String, value: String)], maskAllLengths: Bool = false) {
+        let minLen = maskAllLengths ? 1 : Self.minimumLength
         var seen = Set<[UInt8]>()
         var list: [(bytes: [UInt8], label: [UInt8])] = []
         for (label, value) in values {
-            for form in Self.forms(of: value) {
+            for form in Self.forms(of: value, includeEncodings: maskAllLengths) {
                 let bytes = Array(form.utf8)
-                guard bytes.count >= Self.minimumLength, seen.insert(bytes).inserted else { continue }
+                guard bytes.count >= minLen, seen.insert(bytes).inserted else { continue }
                 list.append((bytes, Array("[secret:\(label)]".utf8)))
             }
         }
@@ -28,15 +29,21 @@ struct SecretMasker {
 
     var isEmpty: Bool { patterns.isEmpty }
 
-    /// The value, its JSON-escaped form, and each long line of a multi-line value (a key printed
-    /// line by line).
-    static func forms(of value: String) -> [String] {
+    /// The value, its JSON-escaped form, optional Base64/URL-encoded forms, and each long line of a
+    /// multi-line value (a key printed line by line).
+    static func forms(of value: String, includeEncodings: Bool = false) -> [String] {
         var forms = [value]
         if let data = try? JSONSerialization.data(withJSONObject: [value], options: [.fragmentsAllowed]),
            let json = String(data: data, encoding: .utf8) {
             forms.append(String(json.dropFirst(2).dropLast(2)))
             let unescapedSlashes = forms.last!.replacingOccurrences(of: "\\/", with: "/")
             forms.append(unescapedSlashes)
+        }
+        if includeEncodings, !value.isEmpty {
+            forms.append(Data(value.utf8).base64EncodedString())
+            if let urlEncoded = value.addingPercentEncoding(withAllowedCharacters: .alphanumerics), urlEncoded != value {
+                forms.append(urlEncoded)
+            }
         }
         if value.contains("\n") {
             forms += value.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }

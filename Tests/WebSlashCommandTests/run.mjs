@@ -586,6 +586,16 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     const steeredText = collectText(steeredBar);
     expect(steeredText.includes("Steered · Focus on API compatibility"), "Web tab control bar shows transient Steered pill");
     expect(steeredText.includes("Steer…") && steeredText.includes("Clean Pause"), "Web tab control bar offers Steer and Clean Pause while streaming");
+
+    const actCard = context.actionBrokerCard({
+        id: "act-1", kind: "mail_send", verbTitle: "Send email", title: "Status update",
+        headline: "Send email to ops@example.com", previewLines: ["To: ops@example.com", "Subject: Green build"],
+        revision: 1, payloadDigest: "abcdef0123456789", state: "pending", requiresConfirm: true,
+        riskLabel: "Sends email externally", statusLine: "Waiting for your approval.", actions: ["approve", "edit", "cancel"],
+    });
+    const actText = collectText(actCard);
+    expect(actText.includes("Send email to ops@example.com"), "Web action card renders explicit target headline");
+    expect(actText.includes("Approve") && actText.includes("Edit") && actText.includes("Cancel"), "Web action card renders Approve, Edit, Cancel buttons");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

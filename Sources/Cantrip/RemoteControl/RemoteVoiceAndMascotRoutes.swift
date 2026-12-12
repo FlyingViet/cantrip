@@ -51,6 +51,28 @@ extension RemoteControlServer {
     /// requests so passwords never transit Watch voice endpoints.
     @MainActor
     func respondToWatchInput(requestID: UUID, answer: InputRequestAnswer) throws -> String {
+        if let actionCard = ActionBroker.shared.card(id: requestID) {
+            guard actionCard.isOpen else {
+                throw WatchSurfaceActionError.conflict("This action was already \(actionCard.state.rawValue).")
+            }
+            switch answer.decision {
+            case .approve:
+                let rev = actionCard.revision
+                let digest = actionCard.payloadDigest
+                Task { @MainActor in
+                    _ = try? await ActionBroker.shared.approve(
+                        id: actionCard.id, revision: rev, payloadDigest: digest,
+                        gesture: "watch", executorLabel: "Apple Watch"
+                    )
+                }
+                return "approved"
+            case .deny, .cancel:
+                _ = try ActionBroker.shared.cancel(id: actionCard.id, actor: "watch")
+                return "cancelled"
+            case .submit:
+                throw WatchSurfaceActionError.badRequest("Use Approve or Cancel on Apple Watch; edit on iPhone or Mac.")
+            }
+        }
         var candidates: [ChatSession] = []
         if let home = voiceTurns.home() { candidates.append(home) }
         candidates.append(contentsOf: manager?.sessions ?? [])

@@ -447,6 +447,46 @@ enum WatchSurfaceBuilder {
 
     /// Converts a live non-secret `InputRequestSnapshot` into a priority approval or question WatchSurface.
     /// Returns `nil` for `.secret` requests (passwords never transit Watch voice endpoints).
+    static func actionBrokerSurfaceID(for actionID: UUID) -> String {
+        "action-broker-\(actionID.uuidString)"
+    }
+
+    static func fromActionBrokerCard(_ card: ActionBrokerCard, now: Date = Date()) -> WatchSurface {
+        let surfaceID = actionBrokerSurfaceID(for: card.id)
+        let nowISO = isoFormatter.string(from: now)
+        let publishISO = publishISOFormatter.string(from: now)
+        let preview = card.payload.previewLines(kind: card.kind).prefix(3).joined(separator: "\n")
+        var detail = card.kind.riskLabel
+        if let notice = card.privacyNotice { detail += "\n\(notice)" }
+        if !preview.isEmpty { detail += "\n\n\(preview)" }
+        var block = WatchSurface.Block(type: "approval")
+        block.id = "action-broker-\(card.id.uuidString)"
+        block.requestId = card.id.uuidString
+        block.source = "Action Broker"
+        block.title = card.explicitHeadline
+        block.detail = String(detail.prefix(800))
+        block.approveLabel = "Approve"
+        block.denyLabel = "Cancel"
+        block.expiresAt = card.expiresAt.timeIntervalSince1970
+        block.resolvedState = card.isOpen ? nil : card.state.rawValue
+
+        return WatchSurface(
+            id: surfaceID,
+            kind: "approval",
+            title: card.explicitHeadline,
+            subtitle: card.kind.riskLabel,
+            symbol: card.kind.symbol,
+            accent: card.state == .held ? "warning" : (card.isOpen ? "accent" : (card.state == .succeeded ? "positive" : "neutral")),
+            priority: 95,
+            status: card.isOpen ? "active" : card.state.rawValue,
+            statusDetail: card.isOpen ? nil : card.statusLine,
+            expiresAt: card.expiresAt.timeIntervalSince1970,
+            source: .init(kind: "policy", name: "Action Broker", updatedAt: nowISO),
+            blocks: [block],
+            updatedAt: publishISO
+        ).withFallbackText()
+    }
+
     static func fromInput(
         _ request: InputRequestSnapshot,
         sessionID: UUID,
@@ -1320,6 +1360,16 @@ final class WatchSurfaceStore {
             return
         }
         publish(surface, sessionID: sessionID, requestID: request.id)
+    }
+
+    func publishActionBrokerCard(_ card: ActionBrokerCard) {
+        let surface = WatchSurfaceBuilder.fromActionBrokerCard(card, now: now())
+        publish(surface, sessionID: card.originSessionID, requestID: card.id)
+    }
+
+    func markActionBrokerResolved(_ card: ActionBrokerCard) {
+        let surface = WatchSurfaceBuilder.fromActionBrokerCard(card, now: now())
+        publish(surface, sessionID: card.originSessionID, requestID: card.id)
     }
 
     /// Marks an input request surface resolved (approved, denied, submitted, cancelled, expired)

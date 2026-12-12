@@ -87,6 +87,24 @@ struct BitwardenCLI {
         _ = try? run(["lock", "--nointeraction"], environment(session: nil), nil)
     }
 
+    /// Locks the Bitwarden vault and verifies exit status so lock failures are never silently ignored.
+    func lockChecked() throws {
+        let result = try run(["lock", "--nointeraction"], environment(session: nil), nil)
+        guard result.succeeded else {
+            let detail = result.errorText.split(whereSeparator: \.isNewline).first.map(String.init) ?? "exit \(result.status)"
+            throw Failure(message: "Bitwarden failed to relock: \(detail.prefix(200))")
+        }
+    }
+
+    /// Fetches one Bitwarden item by exact UUID or name without persisting it to disk.
+    func fetchItem(_ query: String, session: String) throws -> [String: Any] {
+        let data = try call(["get", "item", query], session: session, action: "get item “\(query)”")
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw Failure(message: "Bitwarden item “\(query)” was not readable JSON.")
+        }
+        return object
+    }
+
     func folderID(named name: String, session: String, create: Bool) throws -> String? {
         let data = try call(["list", "folders", "--search", name], session: session, action: "list folders")
         let folders = (try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]) ?? []

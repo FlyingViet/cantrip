@@ -26,6 +26,7 @@ import { MCPAppStack } from "./MCPApp";
 import { BrowserCard, latestBrowserActivityKey, showsBrowserPreview } from "./BrowserPreview";
 import { MentionText } from "./TabMentions";
 import { MuseRequestCard } from "./MuseRequest";
+import { ActionBrokerCard } from "./ActionBrokerCard";
 import { Markdown, type InlineImages } from "./Markdown";
 import { latestNote, replyBlockStarts, workFold, workSummary, type WorkFold } from "./workNotes";
 import { CardStack } from "./Cards";
@@ -730,6 +731,9 @@ export function MessageRow(props: {
         )}
       </div>
     );
+  }
+  if (message.role === "handoff" && message.actionCard) {
+    return <div class={`turn${line}`} data-message-id={message.id}>{head()}{rest(<ActionBrokerCard card={message.actionCard} />)}</div>;
   }
   if (message.role === "handoff" && message.museRequest) {
     return <div class={`turn${line}`} data-message-id={message.id}>{head()}{rest(<MuseRequestCard card={message.museRequest} />)}</div>;

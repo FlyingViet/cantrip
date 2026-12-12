@@ -321,6 +321,35 @@ export interface RemoteDelegation {
   consultedAgents?: string[];
 }
 
+/** Approval-Gated Action Broker card (`ActionBrokerCard.snapshot`). */
+export interface RemoteActionCard {
+  id: string;
+  kind: string;
+  symbol: string;
+  verbTitle: string;
+  title: string;
+  headline: string;
+  targetSummary: string;
+  previewLines: string[];
+  revision: number;
+  payloadDigest: string;
+  state: "pending" | "held" | "approved" | "executing" | "succeeded" | "failed" | "cancelled" | "expired" | string;
+  isHighRisk: boolean;
+  riskLabel: string;
+  requiresConfirm: boolean;
+  statusLine: string;
+  expiresAt: number;
+  updatedAt: number;
+  actions: string[];
+  privacyNotice?: string;
+  findings?: string[];
+  detail?: string;
+  resultReference?: string;
+  executor?: string;
+  edited?: boolean;
+  payload?: Record<string, unknown>;
+}
+
 /** A Muse request Home wrote (`MuseRequestCard.snapshot`), sent only when the user taps Send. */
 export interface RemoteMuseRequest {
   id: string;
@@ -848,6 +877,8 @@ export interface RemoteMessage {
   handoffResult?: RemoteHandoffResult;
   /** role === 'handoff' only: a Muse request Home wrote, waiting for the user's Send. */
   museRequest?: RemoteMuseRequest;
+  /** role === 'handoff' only: an approval-gated Action Broker card awaiting human Approve/Edit/Cancel. */
+  actionCard?: RemoteActionCard;
   /** A child tab's card in its parent (role `assistant`; `text` is a plain fallback). */
   childResult?: RemoteChildResult;
   reasoning?: RemoteReasoningStep[];

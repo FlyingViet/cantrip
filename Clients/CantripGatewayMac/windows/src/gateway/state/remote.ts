@@ -1117,6 +1117,33 @@ export async function museRequestAction(id: string, action: "send" | "edit" | "c
   }
 }
 
+export async function actionBrokerApprove(id: string, revision: number, payloadDigest: string): Promise<void> {
+  try {
+    await mutate(() => api(`/api/v1/actions/${pathComponent(id)}/approve`, {
+      method: "POST",
+      body: { revision, payloadDigest, gesture: "human_ui", executor: "Cantrip Gateway Windows" },
+    }));
+  } finally {
+    void refresh();
+  }
+}
+
+export async function actionBrokerEdit(id: string, payload: Record<string, unknown>): Promise<void> {
+  try {
+    await mutate(() => api(`/api/v1/actions/${pathComponent(id)}/edit`, { method: "POST", body: { payload } }));
+  } finally {
+    void refresh();
+  }
+}
+
+export async function actionBrokerCancel(id: string): Promise<void> {
+  try {
+    await mutate(() => api(`/api/v1/actions/${pathComponent(id)}/cancel`, { method: "POST", body: {} }));
+  } finally {
+    void refresh();
+  }
+}
+
 export async function childAction(parentID: string, childID: string, action: ChildTabAction): Promise<void> {
   try {
     await mutate(() => sessionAction(parentID, `children/${pathComponent(childID)}/${pathComponent(action)}`, {}));

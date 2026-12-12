@@ -18,6 +18,10 @@ enum SecretCLI {
                                       the path in VAR
           --temp-files                Private files instead of pipes, for tools that read a file twice
                                       (files and pipes are deleted when COMMAND exits)
+      cantrip secret run --bitwarden ITEM [--field KEY]... [--prefix PFX] [--file VAR=FIELD] -- COMMAND [ARGS...]
+                                      Zero-exposure Bitwarden broker: prompts one human approval bound to the
+                                      executable hash and arguments, injects fields into child env only, masks
+                                      output, and relocks Bitwarden immediately on exit
       cantrip secret import FOLDER [--apply] [--update]
                                       Make a Bitwarden item in \(SecretIndex.defaultFolder) for each secret file in FOLDER,
                                       sync, and compare each file with the keychain by hash. Without --apply, a preview;
@@ -52,6 +56,9 @@ enum SecretCLI {
         case "sync":
             try sync()
         case "run":
+            if let bwPlan = try BitwardenSecretRunPlan.parse(rest) {
+                return try SecretBitwardenBroker.run(bwPlan, bitwarden: try bitwarden())
+            }
             return try SecretRunner.run(try SecretRunPlan.parse(rest))
         case "import":
             try importFolder(rest)

@@ -72,6 +72,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var muse: MuseExchange?
     /// A Muse request Home wrote, waiting for the user's Send (`MuseRequests`).
     var museRequest: MuseRequestCard?
+    /// An approval-gated Action Broker card awaiting explicit human Approve / Edit / Cancel.
+    var actionCard: ActionBrokerCard?
     /// `handoff`: a Home result card posted by Cantrip, never a model turn.
     /// `freshStart`: the Start Fresh divider; turns above it are never sent to the model.
     enum Role: String, Codable { case user, assistant, error, handoff, freshStart }
@@ -83,7 +85,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     private enum CodingKeys: String, CodingKey {
         case id, role, text, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
-        case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest
+        case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest, actionCard
         case toolMarks, toolCalls
     }
 }
@@ -230,6 +232,7 @@ extension ChatMessage {
         watchSurface = try? container.decodeIfPresent(WatchSurface.self, forKey: .watchSurface)
         muse = try? container.decodeIfPresent(MuseExchange.self, forKey: .muse)
         museRequest = try? container.decodeIfPresent(MuseRequestCard.self, forKey: .museRequest)
+        actionCard = try? container.decodeIfPresent(ActionBrokerCard.self, forKey: .actionCard)
         toolMarks = (try? container.decodeIfPresent([Int].self, forKey: .toolMarks)) ?? []
         toolCalls = (try? container.decodeIfPresent([ConversationToolCall].self, forKey: .toolCalls)) ?? []
         // A saved build still running was cut off (Cantrip restarted): nothing will finish it.
@@ -284,6 +287,7 @@ extension ChatMessage {
         if !builds.isEmpty { try container.encode(builds, forKey: .builds) }
         try container.encodeIfPresent(muse, forKey: .muse)
         try container.encodeIfPresent(museRequest, forKey: .museRequest)
+        try container.encodeIfPresent(actionCard, forKey: .actionCard)
         if !toolMarks.isEmpty { try container.encode(toolMarks, forKey: .toolMarks) }
         if !toolCalls.isEmpty { try container.encode(toolCalls, forKey: .toolCalls) }
     }

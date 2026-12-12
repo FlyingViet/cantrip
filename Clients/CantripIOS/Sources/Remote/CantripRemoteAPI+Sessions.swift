@@ -629,6 +629,15 @@ extension CantripRemoteAPI {
         return response.card
     }
 
+    /// Action Broker card approve / edit / cancel (`POST /api/v1/actions/{id}/{action}`).
+    func actionBrokerAction(id: String, action: String, body: Data) async throws {
+        struct Ack: Decodable { let ok: Bool? }
+        let _: Ack = try await request(
+            path: "/api/v1/actions/\(try Self.pathComponent(id))/\(try Self.pathComponent(action))",
+            method: "POST", body: body
+        )
+    }
+
     func moveTab(id: String, body: Data) async throws -> [CantripRemoteSession] {
         let response: CantripSessionsResponse = try await request(
             path: "/api/v1/sessions/\(id)/move", method: "POST", body: body

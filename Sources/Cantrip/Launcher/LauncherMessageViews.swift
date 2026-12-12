@@ -283,6 +283,8 @@ struct MessageRow: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 4)
             .accessibilityElement(children: .combine)
+        case .handoff where message.actionCard != nil:
+            if let card = message.actionCard { LauncherActionBrokerCardView(card: card) }
         case .handoff where message.museRequest != nil:
             if let card = message.museRequest { MuseRequestCardView(card: card) }
         case .handoff where message.muse != nil:

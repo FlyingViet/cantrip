@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -19,6 +19,7 @@ enum CantripCLI {
             case "cleanup": return cleanup(Array(arguments.dropFirst()))
             case "seed-worktree": return try seedWorktree(Array(arguments.dropFirst()))
             case "tab", "tabs": return try tab(Array(arguments.dropFirst()))
+            case "action": return try action(Array(arguments.dropFirst()))
             case "handoffs": return try handoffs(Array(arguments.dropFirst()))
             case "queue": return try queue(Array(arguments.dropFirst()))
             case "restart": return try restart(Array(arguments.dropFirst()))
@@ -456,6 +457,56 @@ enum CantripCLI {
                 let resumedTurn = response["resumedTurn"] as? Bool == true
                 print(resumedTurn ? "Resumed “\(title)” from its clean-pause checkpoint." : "Resumed “\(title)”.")
             }
+        }
+        return 0
+    }
+
+    /// `cantrip action list|status|propose|cancel` (strictly NO `approve` CLI command).
+    static func action(_ arguments: [String]) throws -> Int32 {
+        let jsonOut = arguments.contains("--json")
+        let usage = "Usage: cantrip action list [--json] | status ID [--json] | propose --payload JSON [--json] | cancel ID"
+        switch arguments.first {
+        case nil, "list":
+            let res = try request(["command": "action", "action": "list"])
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let list = res["actions"] as? [[String: Any]] ?? []
+                if list.isEmpty { print("No Action Broker cards.") }
+                for item in list {
+                    print("\(item["id"] as? String ?? "")  [\(item["state"] as? String ?? "")]  \(item["headline"] as? String ?? "")")
+                }
+            }
+        case "status":
+            let positional = arguments.dropFirst().filter { !$0.hasPrefix("-") }
+            guard let id = positional.first else { throw Failure(message: usage, code: 2) }
+            let res = try request(["command": "action", "action": "status", "id": id])
+            let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+            print(String(decoding: data, as: UTF8.self))
+        case "propose":
+            guard let idx = arguments.firstIndex(of: "--payload"), idx + 1 < arguments.count else {
+                throw Failure(message: "Provide --payload JSON for `cantrip action propose`.", code: 2)
+            }
+            var payload: [String: Any] = ["command": "action", "action": "propose", "payload": arguments[idx + 1]]
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+            let res = try request(payload)
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let card = res["action"] as? [String: Any]
+                print("Proposed action \(card?["id"] as? String ?? ""): \(card?["headline"] as? String ?? "") (awaiting human approval)")
+            }
+        case "cancel":
+            let positional = arguments.dropFirst().filter { !$0.hasPrefix("-") }
+            guard let id = positional.first else { throw Failure(message: usage, code: 2) }
+            _ = try request(["command": "action", "action": "cancel", "id": id])
+            print("Cancelled action \(id).")
+        case "approve":
+            throw Failure(message: "Action Broker approvals are prohibited via CLI; approve explicitly in Cantrip UI or Apple Watch.", code: 2)
+        default:
+            throw Failure(message: usage, code: 2)
         }
         return 0
     }
