@@ -2051,11 +2051,17 @@ final class DuplexVoiceHostXCTests: XCTestCase {
 
     func testXCTestHostIsolatesCacheLogsAndLiveFamiliarJournal() throws {
         XCTAssertTrue(CantripPaths.isXCTestHost, "swift test must detect xctest host isolation")
-        let realHome = FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
-        let realCachePrefix = realHome + "/.cache/Cantrip"
-        let realLogsPrefix = realHome + "/Library/Logs"
-        let realAppSupportPrefix = realHome + "/Library/Application Support/Cantrip"
+        let liveUserHome: String = {
+            if let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir {
+                return URL(fileURLWithPath: String(cString: dir)).standardizedFileURL.path
+            }
+            return FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL.path
+        }()
+        let realCachePrefix = liveUserHome + "/.cache/Cantrip"
+        let realLogsPrefix = liveUserHome + "/Library/Logs"
+        let realAppSupportPrefix = liveUserHome + "/Library/Application Support/Cantrip"
 
+        XCTAssertNotNil(CantripPaths.xctestHomeDirectory, "swift test must always allocate a PID-isolated scratch home")
         XCTAssertFalse(
             CantripPaths.cache.standardizedFileURL.path.hasPrefix(realCachePrefix),
             "CantripPaths.cache must never point to the live user cache during swift test: \(CantripPaths.cache.path)"
@@ -2087,6 +2093,46 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         XCTAssertFalse(
             PrivateMascot.directory.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
             "PrivateMascot must stay isolated under swift test: \(PrivateMascot.directory.path)"
+        )
+        XCTAssertFalse(
+            AgentPolicyStore.defaultURL.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "AgentPolicyStore.defaultURL must never read live policy.json during swift test: \(AgentPolicyStore.defaultURL.path)"
+        )
+        XCTAssertFalse(
+            AgentPolicyStore.shared.url.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "AgentPolicyStore.shared must never read live policy.json during swift test: \(AgentPolicyStore.shared.url.path)"
+        )
+        XCTAssertFalse(
+            CantripHooksStore.defaultAppSupportDir.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "CantripHooksStore must stay isolated under swift test: \(CantripHooksStore.defaultAppSupportDir.path)"
+        )
+        XCTAssertFalse(
+            CodeModeShapes.shared.file.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "CodeModeShapes must stay isolated under swift test: \(CodeModeShapes.shared.file.path)"
+        )
+        XCTAssertFalse(
+            CodeModeRecipes.folder.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "CodeModeRecipes must stay isolated under swift test: \(CodeModeRecipes.folder.path)"
+        )
+        XCTAssertFalse(
+            MemorySearchIndex.defaultURL.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "MemorySearchIndex must stay isolated under swift test: \(MemorySearchIndex.defaultURL.path)"
+        )
+        XCTAssertFalse(
+            SkillsLibrary().folder.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "SkillsLibrary must stay isolated under swift test: \(SkillsLibrary().folder.path)"
+        )
+        XCTAssertFalse(
+            FolderInstructions().folder.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "FolderInstructions must stay isolated under swift test: \(FolderInstructions().folder.path)"
+        )
+        XCTAssertFalse(
+            AgentPolicyFiles.current.backups.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "AgentPolicyFiles.current must stay isolated under swift test: \(AgentPolicyFiles.current.home)"
+        )
+        XCTAssertFalse(
+            AgentPolicySetup.files.backups.standardizedFileURL.path.hasPrefix(realAppSupportPrefix),
+            "AgentPolicySetup.files must stay isolated under swift test: \(AgentPolicySetup.files.home)"
         )
         XCTAssertTrue(CantripPaths.defaults !== UserDefaults.standard, "xctest must use an isolated UserDefaults suite")
     }

@@ -8,7 +8,7 @@ import Foundation
 struct SkillsLibrary {
     let home: URL
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
+    init(home: URL = CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
 
     var folder: URL { home.appendingPathComponent("Library/Application Support/Cantrip/skills", isDirectory: true) }
     var manifestFile: URL { home.appendingPathComponent("Library/Application Support/Cantrip/skills-manifest.json") }

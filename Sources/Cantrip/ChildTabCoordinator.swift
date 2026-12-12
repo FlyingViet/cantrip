@@ -1401,13 +1401,7 @@ enum ChildTabMerge {
         var passedLabel: String? = nil
         do {
             if let gate = try PreMergeGateLoader.resolve(in: worktree, baseCommit: baseCommit) {
-                var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
-                env["CANTRIP_PRE_MERGE_CHECK"] = "1"
-                env["CANTRIP_PRE_MERGE_GATE_ID"] = gate.gateID
-                env["PYTHONDONTWRITEBYTECODE"] = "1"
-                if let baseCommit, !baseCommit.isEmpty {
-                    env["CANTRIP_CHECK_BASE"] = baseCommit
-                }
+                let env = PreMergeGateLoader.commandEnvironment(gateID: gate.gateID, baseCommit: baseCommit)
                 let timeout = max(0.2, gate.timeout)
                 do {
                     let result = try ProcessRunner.run(

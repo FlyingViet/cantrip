@@ -75,8 +75,7 @@ final class MemorySearchIndex {
 
     /// Where Cantrip keeps the index: `~/Library/Application Support/Cantrip/memory-index.sqlite`.
     static var defaultURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Cantrip/memory-index.sqlite")
+        CantripPaths.appSupport("memory-index.sqlite")
     }
 
     let url: URL

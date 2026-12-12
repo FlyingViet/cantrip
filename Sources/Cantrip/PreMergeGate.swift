@@ -56,6 +56,18 @@ enum PreMergeGateLoader {
     static let legacyScriptRelativePath = ".cantrip/pre-merge-check"
     static let maximumConfigBytes = 16_384
 
+    /// Scrubbed subprocess environment passed to pre-merge verification gates.
+    static func commandEnvironment(gateID: String, baseCommit: String?) -> [String: String] {
+        var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+        env["CANTRIP_PRE_MERGE_CHECK"] = "1"
+        env["CANTRIP_PRE_MERGE_GATE_ID"] = gateID
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        if let baseCommit, !baseCommit.isEmpty {
+            env["CANTRIP_CHECK_BASE"] = baseCommit
+        }
+        return env
+    }
+
     /// Resolves a repository's pre-merge gate in priority order:
     /// 1. `.cantrip/gate.json` (explicit repo-declared gate command or repo-contained executable script)
     /// 2. `.cantrip/pre-merge-check` (executable script contained strictly inside the worktree)

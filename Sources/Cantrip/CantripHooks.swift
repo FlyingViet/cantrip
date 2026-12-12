@@ -414,11 +414,7 @@ final class CantripHooksStore: @unchecked Sendable {
     private var fireLog: [CantripHookFireRecord] = []
 
     static var defaultAppSupportDir: URL {
-        if let xctestHome = CantripPaths.xctestHomeDirectory {
-            return xctestHome.appendingPathComponent("Library/Application Support/Cantrip", isDirectory: true)
-        }
-        return FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Cantrip", isDirectory: true)
+        CantripPaths.appSupport
     }
 
     init(

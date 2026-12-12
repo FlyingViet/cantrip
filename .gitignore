@@ -23,3 +23,8 @@ windows/dist/
 windows/dist-electron/
 windows/release/
 windows/*.log
+
+# Python bytecode
+__pycache__/
+*.pyc
+*.pyo

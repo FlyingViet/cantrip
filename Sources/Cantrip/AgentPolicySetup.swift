@@ -4,7 +4,9 @@ import Foundation
 struct AgentPolicyFiles {
     var home: String
 
-    static var current: Self { Self(home: FileManager.default.homeDirectoryForCurrentUser.path) }
+    static var current: Self {
+        Self(home: (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser).path)
+    }
 
     private func url(_ path: String) -> URL { URL(fileURLWithPath: home).appendingPathComponent(path) }
     var claudeSettings: URL { url(".claude/settings.json") }

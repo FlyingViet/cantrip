@@ -14,8 +14,11 @@ enum Log {
             || ProcessInfo.processInfo.processName == "swiftpm-testing-helper")
             && NSClassFromString("XCTestCase") != nil
         let base: URL
-        if isXCTest, env["CFFIXED_USER_HOME"] == nil {
-            base = FileManager.default.temporaryDirectory
+        if isXCTest {
+            let parent = env["CFFIXED_USER_HOME"]
+                .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+                ?? FileManager.default.temporaryDirectory
+            base = parent
                 .appendingPathComponent("cantrip-xctest-home-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         } else {
             base = FileManager.default.homeDirectoryForCurrentUser

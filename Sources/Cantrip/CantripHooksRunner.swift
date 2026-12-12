@@ -930,6 +930,14 @@ final class CantripHookEngine: @unchecked Sendable {
         var launchError: String?
     }
 
+    /// Scrubbed subprocess environment passed to hook child processes.
+    static func hookEnvironment() -> [String: String] {
+        var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+        env["CANTRIP_HOOK"] = "1"
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return env
+    }
+
     private func runProcess(
         executable: String,
         arguments: [String],
@@ -940,10 +948,7 @@ final class CantripHookEngine: @unchecked Sendable {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
-        var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
-        env["CANTRIP_HOOK"] = "1"
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        process.environment = env
+        process.environment = Self.hookEnvironment()
         if FileManager.default.fileExists(atPath: workdir) {
             process.currentDirectoryURL = URL(fileURLWithPath: workdir)
         }

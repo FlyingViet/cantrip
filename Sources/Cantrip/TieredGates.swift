@@ -807,6 +807,15 @@ final class TieredGatesEngine: @unchecked Sendable {
         let rawLogPath: String?
     }
 
+    /// Scrubbed subprocess environment passed to tiered gate command runners.
+    static func commandGateEnvironment(tier: VerificationTier, gateID: String) -> [String: String] {
+        var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+        env["CANTRIP_GATE_TIER"] = tier.rawValue
+        env["CANTRIP_GATE_ID"] = gateID
+        env["PYTHONDONTWRITEBYTECODE"] = "1"
+        return env
+    }
+
     private func executeCommandGate(
         _ gate: TieredCommandGate,
         repoRoot: String,
@@ -824,10 +833,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                 if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) }
             }
 
-            var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
-            env["CANTRIP_GATE_TIER"] = tier.rawValue
-            env["CANTRIP_GATE_ID"] = gate.id
-            env["PYTHONDONTWRITEBYTECODE"] = "1"
+            let env = Self.commandGateEnvironment(tier: tier, gateID: gate.id)
 
             // Strictly confine EVERY repository-declared gate inside offline default-deny Seatbelt
             // with kernel-enforced process-exec allowlisting (root-owned system/Xcode roots +

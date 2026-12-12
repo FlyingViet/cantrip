@@ -28,8 +28,7 @@ final class MascotLibrary: @unchecked Sendable {
     static let maxFrameDimension = 1024
 
     static var defaultRootDirectory: URL {
-        (CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser)
-            .appendingPathComponent("Library/Application Support/Cantrip/Mascots", isDirectory: true)
+        CantripPaths.appSupport("Mascots", isDirectory: true)
     }
 
     // MARK: - Models
