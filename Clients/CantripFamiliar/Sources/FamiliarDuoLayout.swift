@@ -591,7 +591,7 @@ struct FamiliarTopBar: View {
             Spacer(minLength: 6)
 
             HStack(spacing: 2) {
-                if store.selectedTab == .chat,
+                if store.selectedTab == .home,
                    let activeID = store.activeAgentID,
                    let activeAgent = remote.agents.first(where: { $0.id == activeID }) {
                     Button {
@@ -607,7 +607,7 @@ struct FamiliarTopBar: View {
                     .buttonStyle(.plain)
                     .accessibilityLabel("Edit \(activeAgent.name) profile")
                     .accessibilityIdentifier("familiar.duo.editAgent")
-                } else if store.selectedTab == .chat, remote.supportsSpecialistAgents || !remote.agents.isEmpty {
+                } else if store.selectedTab == .home, remote.supportsSpecialistAgents || !remote.agents.isEmpty {
                     Button {
                         guard CantripSwipeTaps.allowsTap() else { return }
                         store.showingRuleLibrary = true
@@ -781,11 +781,11 @@ struct FamiliarSidebarView: View {
             .padding(.vertical, 10)
             .background(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .fill(store.activeAgentID == nil && store.selectedTab == .chat ? Color.white.opacity(0.09) : Color.white.opacity(0.03))
+                    .fill(store.activeAgentID == nil && store.selectedTab == .home ? FamiliarAtmosphereTheme.pillActiveFill(.dark) : Color.white.opacity(0.03))
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(store.activeAgentID == nil && store.selectedTab == .chat ? CantripHomeTheme.accentSky.opacity(0.40) : CantripHomeTheme.cardBorder, lineWidth: 1)
+                    .strokeBorder(store.activeAgentID == nil && store.selectedTab == .home ? FamiliarAtmosphereTheme.accentViolet.opacity(0.50) : CantripHomeTheme.cardBorder, lineWidth: 1)
             )
         }
         .buttonStyle(.plain)
@@ -809,12 +809,12 @@ struct FamiliarSidebarView: View {
                         Text(tab.title)
                             .font(.system(size: 15, weight: .medium))
                         Spacer()
-                        if tab == .today && !store.suggestions.isEmpty {
+                        if tab == .home && !store.suggestions.isEmpty {
                             Text("\(store.suggestions.count)")
                                 .font(.caption2.weight(.bold))
                                 .padding(.horizontal, 7)
                                 .padding(.vertical, 2)
-                                .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
+                                .background(FamiliarAtmosphereTheme.accentAmber, in: Capsule())
                                 .foregroundStyle(.black)
                         } else if tab == .spaces && !store.spaces.isEmpty {
                             Text("\(store.spaces.count)")

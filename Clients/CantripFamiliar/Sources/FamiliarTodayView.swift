@@ -60,7 +60,7 @@ struct FamiliarTodayView: View {
             NavigationStack {
                 CantripHomeViewScreen(remote: remote, summary: summary) {
                     openedNativeView = nil
-                    store.selectedTab = .chat
+                    store.selectedTab = .home
                     store.requestChatScrollToLatest()
                 }
                 .toolbar {

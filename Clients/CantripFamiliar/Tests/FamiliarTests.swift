@@ -107,11 +107,11 @@ final class FamiliarTests: XCTestCase {
     @MainActor
     func testFamiliarStoreSpacePromptAndToastLifecycle() {
         let store = FamiliarStore()
-        XCTAssertEqual(FamiliarTab.allCases.first, .chat)
-        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertEqual(FamiliarTab.allCases, [.home, .team, .spaces, .connect])
+        XCTAssertEqual(store.selectedTab, .home)
 
         store.requestNewSpace(description: "a daily water tracker")
-        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertEqual(store.selectedTab, .home)
         XCTAssertNil(store.activeSpaceID)
         XCTAssertTrue(store.pendingChatPrompt?.contains("cantrip-space") == true)
         XCTAssertTrue(store.pendingChatPrompt?.contains("daily water tracker") == true)
@@ -120,9 +120,9 @@ final class FamiliarTests: XCTestCase {
         store.showToast("Saved")
         XCTAssertEqual(store.toastMessage, "Saved")
 
-        // Opening a Space from Today or Chat and dismissing by swipe preserves the previous tab
+        // Opening a Space from Spaces or Team and dismissing by swipe preserves the previous tab
         // and marks dismissedSpaceBySwipe so SwiftUI skips double slide-out animation.
-        store.selectedTab = .today
+        store.selectedTab = .team
         store.openSpace(id: "trip-space")
         XCTAssertEqual(store.activeSpaceID, "trip-space")
         XCTAssertFalse(store.dismissedSpaceBySwipe)
@@ -130,7 +130,7 @@ final class FamiliarTests: XCTestCase {
         store.closeSpace(bySwipe: true)
         XCTAssertNil(store.activeSpaceID)
         XCTAssertTrue(store.dismissedSpaceBySwipe)
-        XCTAssertEqual(store.selectedTab, .today, "Closing a Space must return directly to the previous tab")
+        XCTAssertEqual(store.selectedTab, .team, "Closing a Space must return directly to the previous tab")
 
         store.openSpace(id: "bills-space")
         XCTAssertFalse(store.dismissedSpaceBySwipe, "Re-opening a Space must restore normal slide-in transition")
@@ -161,11 +161,11 @@ final class FamiliarTests: XCTestCase {
             defaults: defaults
         )
         let store = FamiliarStore()
-        store.selectedTab = .today
+        store.selectedTab = .spaces
         store.spaces = [
             CantripSpaceSummary(
                 id: "trip",
-                name: "Toronto Trip",
+                name: "City Trip",
                 subtitle: "Dec 12–29",
                 icon: "airplane",
                 accent: "#38BDF8",
@@ -207,7 +207,7 @@ final class FamiliarTests: XCTestCase {
             0,
             "Closing Familiar Space by swipe must detach the recognizer cleanly"
         )
-        XCTAssertEqual(store.selectedTab, .today, "Swiping back from Space opened over Today must stay on Today")
+        XCTAssertEqual(store.selectedTab, .spaces, "Swiping back from Space opened over Spaces must stay on Spaces")
     }
 
     @MainActor
@@ -1248,20 +1248,20 @@ final class FamiliarTests: XCTestCase {
         ]))
         XCTAssertTrue(alerts.accepts(approvalTarget))
 
-        // 4. Tapping an approval push switches to Chat, dismisses overlays, loads pending approval, and marks seen.
+        // 4. Tapping an approval push switches to Home, dismisses overlays, loads pending approval, and marks seen.
         model.setAppActive(true)
         store.selectedTab = .spaces
         store.showingSettings = true
         let openedApproval = await model.openFamiliarNotification(approvalTarget)
         XCTAssertTrue(openedApproval)
         await store.handleNotificationTarget(approvalTarget)
-        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertEqual(store.selectedTab, .home)
         XCTAssertFalse(store.showingSettings)
         XCTAssertTrue(model.isFamiliarSelected)
         XCTAssertEqual(model.pendingInputRequests.first?.kind, "approval")
         XCTAssertEqual(model.pendingInputRequests.first?.source, "bitwarden")
 
-        // 5. Tapping a proactive Scout suggestion deep-links directly to Today.
+        // 5. Tapping a proactive Scout suggestion opens Home + Live Pulse drawer.
         let suggestionTarget = try XCTUnwrap(CantripNotificationTarget(userInfo: [
             "cantrip": ["eventID": UUID().uuidString, "sessionID": UUID().uuidString,
                         "serverID": mac.id.uuidString, "fingerprint": fp,
@@ -1271,7 +1271,8 @@ final class FamiliarTests: XCTestCase {
         let openedSuggestion = await model.openFamiliarNotification(suggestionTarget)
         XCTAssertTrue(openedSuggestion)
         await store.handleNotificationTarget(suggestionTarget)
-        XCTAssertEqual(store.selectedTab, .today)
+        XCTAssertEqual(store.selectedTab, .home)
+        XCTAssertTrue(store.showingPulseSheet)
 
         // 6. Unregistering sends Familiar's topic cleanly.
         try await model.setCompletionNotifications(enabled: false)
@@ -1532,7 +1533,7 @@ final class FamiliarTests: XCTestCase {
         let store = FamiliarStore()
         XCTAssertEqual(store.chatScrollToLatestRequest, 0)
         store.askFamiliarInChat("Summarize my week")
-        XCTAssertEqual(store.selectedTab, .chat)
+        XCTAssertEqual(store.selectedTab, .home)
         XCTAssertEqual(store.chatScrollToLatestRequest, 1)
     }
 
@@ -1862,5 +1863,57 @@ final class FamiliarTests: XCTestCase {
             )
             XCTAssertGreaterThan(composerRect.height, 20)
         }
+    }
+
+    @MainActor
+    func testFamiliarAtmosphereInlineCanvasCSPDuoSplitAndTeamState() {
+        // 1. Offline-CSP inline canvas HTML neutralizes closing script tags and injects Atmosphere tokens.
+        let canvas = CantripInlineCanvas(
+            title: "Trip Budget Mixer",
+            subtitle: "Adjust daily targets",
+            kind: "calculator",
+            icon: "slider.horizontal.3",
+            accent: "#A855F7",
+            html: "<div class='box'>Hello</div>",
+            css: ".box{padding:8px}</style>",
+            js: "const x = '</script><script>alert(1)';",
+            heightHint: 280
+        )
+        let darkDoc = FamiliarInlineCanvasHTML.document(for: canvas, isDark: true)
+        XCTAssertTrue(darkDoc.contains("connect-src 'none'"))
+        XCTAssertTrue(darkDoc.contains("--atm-canvas: #0C1020"))
+        XCTAssertFalse(darkDoc.lowercased().contains("alert(1)'</script>"))
+        let lightDoc = FamiliarInlineCanvasHTML.document(for: canvas, isDark: false)
+        XCTAssertTrue(lightDoc.contains("--atm-canvas: #F3F5FC"))
+
+        // 2. Duo 60/40 right pane transitions cleanly between Space, Inline Canvas, and Shared Context.
+        let store = FamiliarStore()
+        XCTAssertNil(store.duoRightPane)
+        store.pinCanvasToDuoPane(canvas)
+        XCTAssertEqual(store.duoRightPane, .canvas(canvas))
+
+        let ctx = FamiliarSharedContextModel(
+            chipLabel: "Shared analytics · 2 metrics",
+            title: "Launch Metrics",
+            fromAgentName: "Ops Lead",
+            recipientNames: ["Growth", "Finance"],
+            sources: ["analytics"],
+            metrics: [.init(key: "Saves", value: "2.1x", tone: "positive")]
+        )
+        store.inspectSharedContext(ctx, preferSplitPane: true)
+        XCTAssertEqual(store.duoRightPane, .sharedContext(ctx))
+        XCTAssertNil(store.presentedSharedContext)
+
+        store.inspectSharedContext(ctx, preferSplitPane: false)
+        XCTAssertEqual(store.presentedSharedContext, ctx)
+
+        store.closeDuoRightPane()
+        XCTAssertNil(store.duoRightPane)
+
+        // 3. Mascot resolution assigns illustrated presets deterministically.
+        XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Finance Coach").species, "owl")
+        XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Travel Planner").species, "otter")
+        XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Growth Lead").species, "shiba")
+        XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Helper", isCoding: true).species, "bot")
     }
 }

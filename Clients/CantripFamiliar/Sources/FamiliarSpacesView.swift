@@ -1,11 +1,14 @@
 import SwiftUI
 
-/// Dedicated launcher for all agent-built interactive Spaces and Cantrip native Views.
+/// Dedicated launcher for all Live Widget Spaces, Duo 60/40 Split launches,
+/// Connected Capabilities summary, and Cantrip native Views.
 struct FamiliarSpacesView: View {
     @ObservedObject var store: FamiliarStore
     @ObservedObject var remote: CantripRemoteModel
+    var isUnfoldedWide: Bool = false
     @Environment(\.chatDisplayTraits) private var displayTraits
     @Environment(\.familiarUsesTopBar) private var usesTopBar
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var searchText = ""
     @State private var openedNativeView: CantripHomeViewSummary?
@@ -37,33 +40,39 @@ struct FamiliarSpacesView: View {
                 } else {
                     if !filteredSpaces.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Interactive Spaces")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                            Text("PINNED LIVE SPACES")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
                             LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 148, maximum: 260), spacing: 10)],
+                                columns: [GridItem(.adaptive(minimum: 152, maximum: 260), spacing: 10)],
                                 spacing: 10
                             ) {
                                 ForEach(filteredSpaces) { space in
-                                    FamiliarSpaceTile(space: space) {
-                                        store.openSpace(id: space.id)
-                                    } onTogglePin: {
-                                        Task { await store.togglePinSpace(id: space.id) }
-                                    } onEdit: {
-                                        store.askFamiliarInChat("Update my Space “\(space.name)” (\(space.id)): ")
-                                    } onDelete: {
-                                        Task { await store.deleteSpace(id: space.id) }
-                                    }
+                                    FamiliarLiveSpaceTile(
+                                        space: space,
+                                        isPinnedToPane: store.duoRightPane == .space(id: space.id),
+                                        onOpen: {
+                                            if isUnfoldedWide {
+                                                store.openSpaceBesideChat(id: space.id)
+                                            } else {
+                                                store.openSpace(id: space.id)
+                                            }
+                                        },
+                                        onOpenBeside: isUnfoldedWide ? { store.openSpaceBesideChat(id: space.id) } : nil,
+                                        onTogglePin: { Task { await store.togglePinSpace(id: space.id) } }
+                                    )
                                 }
                             }
                         }
                     }
 
+                    connectedSummaryStrip
+
                     if !filteredViews.isEmpty {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("Cantrip Native Views")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
+                            Text("LIVE VIEWS")
+                                .font(.caption2.weight(.bold))
+                                .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
                             CantripHomeViewGridView(views: filteredViews, remote: remote) { viewID in
                                 openedNativeView = remote.homeViews.first(where: { $0.id == viewID })
                             }
@@ -81,18 +90,19 @@ struct FamiliarSpacesView: View {
             if remote.isConfigured && remote.homeViews.isEmpty {
                 await remote.refreshHomeViews()
             }
+            await remote.refreshFamiliarConnect()
         }
         .refreshable {
             await store.refreshAll(silent: false)
             await remote.refreshHomeViews()
             await remote.refreshHomeViewThumbnails()
         }
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+        .background(Color.clear)
         .sheet(item: $openedNativeView) { summary in
             NavigationStack {
                 CantripHomeViewScreen(remote: remote, summary: summary) {
                     openedNativeView = nil
-                    store.selectedTab = .chat
+                    store.selectedTab = .home
                     store.requestChatScrollToLatest()
                 }
                 .toolbar {
@@ -101,26 +111,79 @@ struct FamiliarSpacesView: View {
                     }
                 }
             }
-            .preferredColorScheme(.dark)
+        }
+    }
+
+    @ViewBuilder
+    private var connectedSummaryStrip: some View {
+        if let connect = remote.familiarConnect {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    Text("CONNECTED CAPABILITIES")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
+                    Spacer()
+                    Button("\(connect.servers.filter(\.enabled).count) active ›") {
+                        store.selectedTab = .connect
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                    .buttonStyle(.plain)
+                }
+
+                VStack(spacing: 8) {
+                    ForEach(connect.servers.prefix(3)) { server in
+                        Button {
+                            store.selectedTab = .connect
+                        } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: server.remote ? "globe" : "cpu")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(FamiliarAtmosphereTheme.toneColor(server.health))
+                                    .frame(width: 28, height: 28)
+                                    .background(FamiliarAtmosphereTheme.toneColor(server.health).opacity(0.15), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                VStack(alignment: .leading, spacing: 1) {
+                                    Text(server.displayName)
+                                        .font(.subheadline.weight(.semibold))
+                                        .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
+                                    Text(server.healthDetail)
+                                        .font(.caption2)
+                                        .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
+                                }
+                                Spacer()
+                                Circle()
+                                    .fill(FamiliarAtmosphereTheme.toneColor(server.health))
+                                    .frame(width: 7, height: 7)
+                            }
+                            .padding(11)
+                            .familiarGlassCard(cornerRadius: 14, elevated: false)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    FamiliarCodingHubCard(status: connect.codingHub) {
+                        store.selectedTab = .connect
+                    }
+                }
+            }
         }
     }
 
     private var header: some View {
         HStack {
-            Text("Spaces")
-                .font(.system(size: 28, weight: .bold, design: .rounded))
-                .foregroundStyle(.white)
+            Text("Spaces & Connect")
+                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
             Spacer()
             if !usesTopBar {
                 Button {
                     store.showingNewSpaceSheet = true
                 } label: {
-                    Label("New Space", systemImage: "plus")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.black)
+                    Label("Add New", systemImage: "plus")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(.white)
                         .padding(.horizontal, 13)
                         .padding(.vertical, 8)
-                        .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
+                        .background(FamiliarAtmosphereTheme.userBubbleGradient, in: Capsule())
                 }
                 .accessibilityIdentifier("spaces.new")
             }

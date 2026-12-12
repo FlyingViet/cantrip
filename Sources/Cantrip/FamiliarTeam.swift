@@ -782,7 +782,7 @@ extension RemoteControlServer {
                         if let current = manager.tabAsks.asks[ask.id], current.tracking.status != .running {
                             return current.fullReply ?? current.reply
                         }
-                        try? await Task.sleep(for: .milliseconds(250))
+                        try? await Task.sleep(for: .milliseconds(250)) // check:allow-timer: bounded poll waiting for read-only tab-ask consult completion
                     }
                     let latest = manager.tabAsks.asks[ask.id]
                     return latest?.fullReply ?? latest?.reply

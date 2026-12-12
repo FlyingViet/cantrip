@@ -94,6 +94,11 @@ final class CantripRemoteModel: ObservableObject {
     @Published var agentsError: String?
     var agentsRevision: String?
     var rulesRevision: String?
+    /// Familiar Atmosphere: Mascot Team Rooms, catalog, and Plug-and-Play Connect snapshot.
+    @Published var familiarTeamRooms: [FamiliarTeamRoomModel] = []
+    @Published var familiarMascotCatalog: [FamiliarMascotPresetModel] = []
+    @Published var familiarConnect: FamiliarConnectSnapshotModel? = nil
+    var familiarTeamRevision: String?
     /// Cantrip Home's latest listed summary, kept current while a project tab is open.
     @Published var homeSummary: CantripRemoteSession?
     /// Familiar's latest listed summary, kept current alongside the tab list.

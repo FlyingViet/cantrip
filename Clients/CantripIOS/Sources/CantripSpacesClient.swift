@@ -81,6 +81,10 @@ struct CantripSpaceSummary: Decodable, Equatable, Identifiable, Sendable {
     var actionCount: Int
     var bundleRevision: String
     var stateRevision: String
+    var liveMetricValue: String? = nil
+    var liveMetricLabel: String? = nil
+    var liveBadge: String? = nil
+    var liveDelta: String? = nil
     var createdAt: Date?
     var updatedAt: Date?
     var refreshedAt: Date?
@@ -89,12 +93,15 @@ struct CantripSpaceSummary: Decodable, Equatable, Identifiable, Sendable {
 
     private enum Keys: String, CodingKey {
         case id, name, subtitle, icon, accent, pinned, isPrivate = "private", sources, actionCount
-        case bundleRevision, stateRevision, createdAt, updatedAt, refreshedAt, refreshing, problems
+        case bundleRevision, stateRevision, liveMetricValue, liveMetricLabel, liveBadge, liveDelta
+        case createdAt, updatedAt, refreshedAt, refreshing, problems
     }
 
     init(id: String, name: String, subtitle: String? = nil, icon: String? = nil, accent: String? = nil,
          pinned: Bool = true, isPrivate: Bool = false, sources: [String] = [], actionCount: Int = 0,
-         bundleRevision: String = "", stateRevision: String = "", createdAt: Date? = nil,
+         bundleRevision: String = "", stateRevision: String = "",
+         liveMetricValue: String? = nil, liveMetricLabel: String? = nil, liveBadge: String? = nil, liveDelta: String? = nil,
+         createdAt: Date? = nil,
          updatedAt: Date? = nil, refreshedAt: Date? = nil, refreshing: Bool = false, problems: [String] = []) {
         self.id = id
         self.name = name
@@ -107,6 +114,10 @@ struct CantripSpaceSummary: Decodable, Equatable, Identifiable, Sendable {
         self.actionCount = actionCount
         self.bundleRevision = bundleRevision
         self.stateRevision = stateRevision
+        self.liveMetricValue = liveMetricValue
+        self.liveMetricLabel = liveMetricLabel
+        self.liveBadge = liveBadge
+        self.liveDelta = liveDelta
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.refreshedAt = refreshedAt
@@ -127,6 +138,10 @@ struct CantripSpaceSummary: Decodable, Equatable, Identifiable, Sendable {
         actionCount = (try? c.decodeIfPresent(Int.self, forKey: .actionCount)) ?? 0
         bundleRevision = (try? c.decodeIfPresent(String.self, forKey: .bundleRevision)) ?? ""
         stateRevision = (try? c.decodeIfPresent(String.self, forKey: .stateRevision)) ?? ""
+        liveMetricValue = (try? c.decodeIfPresent(String.self, forKey: .liveMetricValue)) ?? nil
+        liveMetricLabel = (try? c.decodeIfPresent(String.self, forKey: .liveMetricLabel)) ?? nil
+        liveBadge = (try? c.decodeIfPresent(String.self, forKey: .liveBadge)) ?? nil
+        liveDelta = (try? c.decodeIfPresent(String.self, forKey: .liveDelta)) ?? nil
         createdAt = Self.decodeDate(c, .createdAt)
         updatedAt = Self.decodeDate(c, .updatedAt)
         refreshedAt = Self.decodeDate(c, .refreshedAt)

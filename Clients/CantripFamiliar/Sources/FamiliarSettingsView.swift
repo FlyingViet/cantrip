@@ -29,6 +29,18 @@ struct FamiliarSettingsView: View {
                     }
                 }
 
+                Section("Atmosphere Appearance") {
+                    Picker("Theme", selection: Binding(
+                        get: { UserDefaults.standard.string(forKey: "familiar.appearance") ?? "dark" },
+                        set: { UserDefaults.standard.set($0, forKey: "familiar.appearance") }
+                    )) {
+                        Text("Atmosphere Dark").tag("dark")
+                        Text("Atmosphere Light").tag("light")
+                        Text("Match System").tag("system")
+                    }
+                    .pickerStyle(.segmented)
+                }
+
                 Section("Companion") {
                     NavigationLink {
                         CantripMascotCustomizationView(embedded: true)

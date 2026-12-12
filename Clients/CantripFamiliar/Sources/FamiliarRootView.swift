@@ -17,6 +17,7 @@ struct FamiliarRootView: View {
 
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.colorScheme) private var colorScheme
 
     @State private var displayTraits = ChatDisplayTraits()
     @State private var hingeStatus: FamiliarHingeStatus = .none
@@ -26,6 +27,8 @@ struct FamiliarRootView: View {
     @State private var overlaySidebarOpen = false
     @State private var showingSpaceEditSheet = false
     @State private var showingSpaceDeleteConfirm = false
+    @State private var mascotDraftID = "fox"
+    @State private var mascotDraftAccent = "#A855F7"
 
     private var isPad: Bool {
         #if os(iOS)
@@ -193,6 +196,48 @@ struct FamiliarRootView: View {
                 .cantripPersonalMascot(remote.privateMascot)
                 .cantripHostMascot(remote.hostMascot)
         }
+        .sheet(isPresented: $store.showingPulseSheet) {
+            NavigationStack {
+                FamiliarTodayView(store: store, remote: remote)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Done") { store.showingPulseSheet = false }
+                        }
+                    }
+            }
+            .presentationDetents([.large])
+        }
+        .sheet(item: $store.presentedSharedContext) { ctx in
+            NavigationStack {
+                FamiliarSharedContextInspectorView(context: ctx) {
+                    store.presentedSharedContext = nil
+                }
+                .background(FamiliarAtmosphereBackdrop(domain: .team))
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .sheet(item: $store.mascotPickerAgent) { agent in
+            FamiliarMascotPickerSheet(
+                agentName: agent.name,
+                selectedMascotID: $mascotDraftID,
+                selectedAccentHex: $mascotDraftAccent
+            ) {
+                Task {
+                    _ = try? await remote.updateAgent(
+                        id: agent.id,
+                        patch: CantripAgentPatchBody(
+                            accent: mascotDraftAccent,
+                            mascotID: mascotDraftID
+                        )
+                    )
+                    store.showToast("Updated \(agent.name)'s mascot")
+                }
+            }
+            .onAppear {
+                mascotDraftID = agent.mascotID ?? FamiliarMascotSpec.resolve(mascotID: nil, agentName: agent.name).id
+                mascotDraftAccent = agent.accent
+            }
+        }
         .fullScreenCover(isPresented: $store.showingVoiceMode) {
             FamiliarVoiceView(store: store, remote: remote) {
                 store.showingVoiceMode = false
@@ -206,12 +251,12 @@ struct FamiliarRootView: View {
     }
 
     private func syncVisibleTab() {
-        let chatVisible = remote.isConfigured && store.activeSpaceID == nil && store.selectedTab == .chat
+        let chatVisible = remote.isConfigured && store.activeSpaceID == nil && store.selectedTab == .home
         let activeID = store.activeAgentID ?? CantripFamiliarIdentity.sessionID
         remote.setVisibleTab(chatVisible ? activeID : nil)
     }
 
-    // MARK: - Paired Adaptive Shell (Single Inline Top Bar on Duo)
+    // MARK: - Paired Adaptive Shell (Atmosphere Floating Dock + Unfolded Duo 60/40 Split)
 
     @ViewBuilder
     private var pairedShell: some View {
@@ -222,7 +267,7 @@ struct FamiliarRootView: View {
                 standardPairedShell
             }
         }
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+        .background(FamiliarAtmosphereBackdrop(domain: store.activeAmbientDomain))
         .cantripTabDrawer(
             isPresented: $showingDrawer,
             isEnabled: usesDrawerNavigation && store.activeSpaceID == nil,
@@ -248,10 +293,10 @@ struct FamiliarRootView: View {
                     showsFooterSettings: true,
                     onDismiss: {}
                 )
-                Divider().overlay(Color.white.opacity(0.08)).ignoresSafeArea()
+                Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme)).ignoresSafeArea()
             }
 
-            centerContent(spaceHeaderTrailingInset: 0)
+            centerContent(spaceHeaderTrailingInset: 0, showFloatingDock: !isPad)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { containerSize = $0 }
@@ -283,14 +328,17 @@ struct FamiliarRootView: View {
         let liveOverlays = !isPad && FamiliarDuoLayoutMetrics.overlaysSidebar(containerWidth: geo.size.width)
         let canSwipeSidebar = usesSidebarNavigation && !isPad && !spaceOpen
 
+        let isUnfoldedWide = effectiveTraits.isUnfoldedDuo && geo.size.width >= 680
+        let showsFoldedDock = !isUnfoldedWide && store.activeSpaceID == nil
+
         return ZStack(alignment: .topLeading) {
             // Keep the root Duo shell (top bar, optional sidebar, and tabs) frozen underneath so
             // interactive swipe-back reveals the real previous screen with zero layout reflow.
             ZStack(alignment: .topLeading) {
                 VStack(spacing: 0) {
-                    Color(red: 0.07, green: 0.078, blue: 0.115)
+                    Color.clear
                         .frame(height: topLayout.headerBackgroundHeight)
-                    Divider().overlay(Color.white.opacity(0.08))
+                    Divider().overlay(FamiliarAtmosphereTheme.subtleDivider(colorScheme))
 
                     FamiliarDuoShellColumns(
                         isSidebarOpen: isSidebarCurrentlyOpen,
@@ -330,7 +378,7 @@ struct FamiliarRootView: View {
                             )
                         },
                         content: {
-                            centerTabs
+                            duoWorkspaceContent(isUnfoldedWide: isUnfoldedWide, showFloatingDock: showsFoldedDock)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     )
@@ -340,17 +388,30 @@ struct FamiliarRootView: View {
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                FamiliarTopBar(
-                    store: store,
-                    remote: remote,
-                    isUnfolded: effectiveTraits.isUnfoldedDuo,
-                    isSidebarOpen: isSidebarCurrentlyOpen,
-                    showsInlineClockAndBattery: hidesSystemSideColumn,
-                    barWidth: topLayout.barRect.width,
-                    onToggleNavigation: toggleNavigationMenu
-                )
-                .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
-                .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+                if isUnfoldedWide {
+                    FamiliarUnfoldedAtmosphereBar(
+                        store: store,
+                        remote: remote,
+                        isSidebarOpen: isSidebarCurrentlyOpen,
+                        showsInlineClockAndBattery: hidesSystemSideColumn,
+                        barWidth: topLayout.barRect.width,
+                        onToggleNavigation: toggleNavigationMenu
+                    )
+                    .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
+                    .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+                } else {
+                    FamiliarTopBar(
+                        store: store,
+                        remote: remote,
+                        isUnfolded: effectiveTraits.isUnfoldedDuo,
+                        isSidebarOpen: isSidebarCurrentlyOpen,
+                        showsInlineClockAndBattery: hidesSystemSideColumn,
+                        barWidth: topLayout.barRect.width,
+                        onToggleNavigation: toggleNavigationMenu
+                    )
+                    .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
+                    .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
+                }
             }
             .allowsHitTesting(!spaceOpen)
             .accessibilityHidden(spaceOpen)
@@ -405,35 +466,96 @@ struct FamiliarRootView: View {
         }
     }
 
-    private var centerTabs: some View {
-        // Keep the 3 tabs mounted in one stable TabView so drafts and scroll positions
-        // survive folding, unfolding, rotation, and launching/closing Spaces.
-        TabView(selection: $store.selectedTab) {
-            FamiliarChatView(store: store, remote: remote)
-                .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
-                .tabItem { Label(FamiliarTab.chat.title, systemImage: FamiliarTab.chat.symbol) }
-                .tag(FamiliarTab.chat)
+    @ViewBuilder
+    private func duoWorkspaceContent(isUnfoldedWide: Bool, showFloatingDock: Bool) -> some View {
+        if isUnfoldedWide, let rightPane = store.duoRightPane {
+            GeometryReader { splitGeo in
+                let gap: CGFloat = 10
+                let usable = max(0, splitGeo.size.width - gap - 20)
+                let leftWidth = floor(usable * 0.60)
+                let rightWidth = max(240, usable - leftWidth)
+                HStack(spacing: gap) {
+                    atmospherePages(isUnfoldedWide: true)
+                        .frame(width: leftWidth, height: splitGeo.size.height)
+                        .familiarGlassCard(cornerRadius: 20, elevated: false)
+                        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
 
-            FamiliarTodayView(store: store, remote: remote)
-                .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
-                .tabItem { Label(FamiliarTab.today.title, systemImage: FamiliarTab.today.symbol) }
-                .tag(FamiliarTab.today)
-                .badge(store.suggestions.count)
-
-            FamiliarSpacesView(store: store, remote: remote)
-                .toolbar(showsBottomTabBar ? .visible : .hidden, for: .tabBar)
-                .tabItem { Label(FamiliarTab.spaces.title, systemImage: FamiliarTab.spaces.symbol) }
-                .tag(FamiliarTab.spaces)
+                    FamiliarDuoRightPaneView(store: store, remote: remote, content: rightPane)
+                        .frame(width: rightWidth, height: splitGeo.size.height)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .accessibilityIdentifier("familiar.duo.split6040")
+        } else {
+            VStack(spacing: 0) {
+                atmospherePages(isUnfoldedWide: isUnfoldedWide)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showFloatingDock {
+                    FamiliarFloatingPillDock(
+                        selectedTab: $store.selectedTab,
+                        livePulseCount: store.suggestions.count,
+                        activeTeamCount: remote.familiarTeamRooms.first?.speakingAgentIDs.count ?? 0
+                    )
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+                }
+            }
         }
-        .tint(Color(red: 0.96, green: 0.76, blue: 0.42))
     }
 
     @ViewBuilder
-    private func centerContent(spaceHeaderTrailingInset: CGFloat) -> some View {
+    private func atmospherePages(isUnfoldedWide: Bool) -> some View {
         ZStack {
-            centerTabs
-                .allowsHitTesting(store.activeSpaceID == nil)
-                .accessibilityHidden(store.activeSpaceID != nil)
+            FamiliarChatView(store: store, remote: remote, canPinToDuoPane: isUnfoldedWide)
+                .opacity(store.selectedTab == .home ? 1 : 0)
+                .allowsHitTesting(store.selectedTab == .home)
+                .accessibilityHidden(store.selectedTab != .home)
+
+            if store.selectedTab == .team {
+                FamiliarTeamChatView(
+                    remote: remote,
+                    selectedRoomID: $store.selectedTeamRoomID,
+                    onInspectSharedContext: { ctx in
+                        store.inspectSharedContext(ctx, preferSplitPane: isUnfoldedWide)
+                    },
+                    onOpenDirectAgentChat: { agentID in
+                        store.selectAgent(agentID)
+                    },
+                    onEditMascot: { agent in
+                        store.mascotPickerAgent = agent
+                    }
+                )
+            }
+
+            if store.selectedTab == .spaces {
+                FamiliarSpacesView(store: store, remote: remote, isUnfoldedWide: isUnfoldedWide)
+            }
+
+            if store.selectedTab == .connect {
+                FamiliarConnectHubView(remote: remote)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func centerContent(spaceHeaderTrailingInset: CGFloat, showFloatingDock: Bool) -> some View {
+        ZStack {
+            VStack(spacing: 0) {
+                atmospherePages(isUnfoldedWide: false)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                if showFloatingDock && store.activeSpaceID == nil {
+                    FamiliarFloatingPillDock(
+                        selectedTab: $store.selectedTab,
+                        livePulseCount: store.suggestions.count,
+                        activeTeamCount: remote.familiarTeamRooms.first?.speakingAgentIDs.count ?? 0
+                    )
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+                }
+            }
+            .allowsHitTesting(store.activeSpaceID == nil)
+            .accessibilityHidden(store.activeSpaceID != nil)
 
             if let openSpaceID = store.activeSpaceID {
                 FamiliarSpaceRunnerView(
@@ -456,19 +578,15 @@ struct FamiliarRootView: View {
     private var onboardingView: some View {
         VStack(spacing: 20) {
             Spacer()
-            Image(systemName: "sparkles")
-                .font(.system(size: 52))
-                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
-                .padding(24)
-                .background(Color(red: 0.96, green: 0.76, blue: 0.42).opacity(0.14), in: Circle())
+            FamiliarMascotAvatar(mascotID: "fox", accentHex: "#F59E6C", size: 84, presence: .speaking)
 
             VStack(spacing: 8) {
                 Text("Meet Familiar")
                     .font(.system(size: 30, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white)
-                Text("Your proactive personal agent backed by your Cantrip Mac. Get timely suggestions and launch custom interactive Spaces—without waiting for app updates.")
+                    .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
+                Text("Your personal & business AI companion backed by your Cantrip Mac. Enjoy dynamic live widgets, mascot team rooms, live Spaces, and plug-and-play Connect.")
                     .font(.subheadline)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 330)
             }
@@ -478,21 +596,21 @@ struct FamiliarRootView: View {
             } label: {
                 Label("Pair with Cantrip Mac", systemImage: "link.badge.plus")
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(.white)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 14)
-                    .background(Color(red: 0.96, green: 0.76, blue: 0.42), in: Capsule())
+                    .background(FamiliarAtmosphereTheme.userBubbleGradient, in: Capsule())
             }
             .accessibilityIdentifier("onboarding.pair")
 
             Text("Or scan a pairing link printed by `cantrip pair` on your Mac.")
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
             Spacer()
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(red: 0.05, green: 0.055, blue: 0.08).ignoresSafeArea())
+        .background(FamiliarAtmosphereBackdrop(domain: .home))
     }
 }
 

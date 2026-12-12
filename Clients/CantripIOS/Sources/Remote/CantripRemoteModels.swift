@@ -731,6 +731,8 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     /// Every card under the reply as blocks (weather, places, links, tool results); absent from
     /// older Macs, which send only the three fields above.
     var cards: [CantripCard]? = nil
+    /// Tier 3 unconstrained inline live canvases (`cantrip-canvas`) embedded inside this reply.
+    var inlineCanvases: [CantripInlineCanvas]? = nil
     /// Cantrip Home prompts: the Privacy Gate's decision, which can arrive a moment after the
     /// message. Absent from Macs before the gate.
     var privacy: CantripPrivacyBadge? = nil

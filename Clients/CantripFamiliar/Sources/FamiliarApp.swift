@@ -37,9 +37,19 @@ struct FamiliarApp: App {
         }
     }
 
+    @AppStorage("familiar.appearance") private var appearanceMode = "dark"
+
+    private var preferredScheme: ColorScheme? {
+        switch appearanceMode {
+        case "light": return .light
+        case "system": return nil
+        default: return .dark
+        }
+    }
+
     private var mainScene: some View {
         FamiliarRootView(env: env, remote: remoteModel, store: store)
-                .preferredColorScheme(.dark)
+                .preferredColorScheme(preferredScheme)
                 .onAppear {
                     if scenePhase == .active {
                         notifications.clearBadge()
@@ -111,7 +121,7 @@ struct FamiliarApp: App {
                 .onChange(of: remoteModel.selectedServerID) { _, newID in
                     guard newID != nil, remoteModel.isConfigured else { return }
                     store.closeSpace()
-                    store.selectedTab = .chat
+                    store.selectedTab = .home
                     Task {
                         await remoteModel.selectFamiliar()
                         await store.refreshAll(silent: false)

@@ -3,34 +3,46 @@ import Foundation
 import SwiftUI
 
 enum FamiliarTab: String, CaseIterable, Identifiable {
-    case chat
-    case today
+    case home
+    case team
     case spaces
+    case connect
 
     var id: Self { self }
 
     var title: String {
         switch self {
-        case .chat: return "Chat"
-        case .today: return "Today"
+        case .home: return "Home"
+        case .team: return "Team"
         case .spaces: return "Spaces"
+        case .connect: return "Connect"
         }
     }
 
     var symbol: String {
         switch self {
-        case .chat: return "bubble.left.and.bubble.right"
-        case .today: return "sparkles"
+        case .home: return "sparkles"
+        case .team: return "person.2.wave.2"
         case .spaces: return "square.grid.2x2"
+        case .connect: return "circle.hexagongrid"
+        }
+    }
+
+    var atmosphereTab: FamiliarAtmosphereTab {
+        switch self {
+        case .home: return .home
+        case .team: return .team
+        case .spaces: return .spaces
+        case .connect: return .connect
         }
     }
 }
 
-/// Coordinates Familiar's Proactive Suggestions, Spaces, native Views, and active Space hot-reload
-/// on top of CantripRemoteModel.
+/// Coordinates Familiar's Atmosphere shell, Home concierge, Mascot Team rooms, Live Spaces,
+/// Duo 60/40 right pane, and Plug-and-Play Connect hub on top of CantripRemoteModel.
 @MainActor
 final class FamiliarStore: ObservableObject {
-    @Published var selectedTab: FamiliarTab = .chat
+    @Published var selectedTab: FamiliarTab = .home
     @Published var spaces: [CantripSpaceSummary] = []
     @Published var suggestions: [CantripSuggestion] = []
     @Published var snoozedCount: Int = 0
@@ -50,9 +62,17 @@ final class FamiliarStore: ObservableObject {
     @Published var showingVoiceMode: Bool = false
     @Published var showingAgentCreator: Bool = false
     @Published var showingRuleLibrary: Bool = false
+    @Published var showingPulseSheet: Bool = false
     @Published var editingAgent: CantripSpecialistAgent?
-    /// Active Specialist Agent ID in Familiar Chat; nil = Familiar Main Feed.
+    @Published var mascotPickerAgent: CantripSpecialistAgent?
+    /// Active Specialist Agent ID in Familiar Home; nil = Familiar Main Feed.
     @Published var activeAgentID: String?
+    /// Active Team room ID on the Team tab.
+    @Published var selectedTeamRoomID: String?
+    /// Right 40% split pane on unfolded Duo (Space, pinned Inline Canvas, or Shared Context).
+    @Published var duoRightPane: FamiliarRightPaneContent?
+    /// Sheet inspector for Shared Context chips on folded/compact screens.
+    @Published var presentedSharedContext: FamiliarSharedContextModel?
     @Published var pendingChatPrompt: String?
     @Published var chatScrollToLatestRequest: Int = 0
 
@@ -70,9 +90,14 @@ final class FamiliarStore: ObservableObject {
         spaces.filter(\.pinned)
     }
 
+    var activeAmbientDomain: FamiliarAmbientDomain {
+        let activeName = activeAgentID.flatMap { id in remote?.agents.first(where: { $0.id == id })?.name }
+        return FamiliarAmbientDomain.resolve(tab: selectedTab.atmosphereTab, agentName: activeName)
+    }
+
     func selectAgent(_ id: String?) {
         activeAgentID = id
-        selectedTab = .chat
+        selectedTab = .home
         guard let remote else { return }
         Task {
             if let id {
@@ -128,13 +153,19 @@ final class FamiliarStore: ObservableObject {
         async let goalsFetch: Void = remote.refreshHomeGoals(force: !silent)
         async let decisionsFetch: Void = remote.refreshHomeDecisions(force: !silent)
         async let leasesFetch: Void = remote.refreshHomeLeases(force: !silent)
+        async let teamFetch: Void = remote.refreshFamiliarTeam(force: !silent)
+        async let connectFetch: Void = remote.refreshFamiliarConnect()
         let needsAgentsRefresh = !silent || remote.agents.isEmpty || remote.agentsRevision == nil
         async let agentsFetch: Void = {
             if needsAgentsRefresh {
                 await remote.refreshAgentsAndRules(silent: silent)
             }
         }()
-        _ = await (spacesFetch, suggestionsFetch, viewsFetch, goalsFetch, decisionsFetch, leasesFetch, agentsFetch)
+        _ = await (spacesFetch, suggestionsFetch, viewsFetch, goalsFetch, decisionsFetch, leasesFetch, teamFetch, connectFetch, agentsFetch)
+
+        if selectedTeamRoomID == nil {
+            selectedTeamRoomID = remote.familiarTeamRooms.first?.id
+        }
 
         if let openID = activeSpaceID,
            let summary = spaces.first(where: { $0.id == openID }),
@@ -181,10 +212,61 @@ final class FamiliarStore: ObservableObject {
         Task { await reloadActiveSpace(id: id, silent: false) }
     }
 
+    func openSpaceBesideChat(id: String) {
+        duoRightPane = .space(id: id)
+        if activeSpaceDetail?.space.id != id {
+            Task { await reloadPaneSpace(id: id) }
+        }
+    }
+
+    func pinCanvasToDuoPane(_ canvas: CantripInlineCanvas) {
+        duoRightPane = .canvas(canvas)
+        showToast("Pinned \(canvas.title) to Duo pane")
+    }
+
+    func inspectSharedContext(_ context: FamiliarSharedContextModel, preferSplitPane: Bool) {
+        if preferSplitPane {
+            duoRightPane = .sharedContext(context)
+        } else {
+            presentedSharedContext = context
+        }
+    }
+
+    func closeDuoRightPane() {
+        duoRightPane = nil
+    }
+
+    func saveCanvasAsSpace(_ canvas: CantripInlineCanvas) async {
+        guard let remote else { return }
+        do {
+            let detail = try await remote.saveCanvasAsSpace(canvas)
+            replaceSpaceSummary(detail.space)
+            spacesRevision = nil
+            showToast("Saved “\(detail.space.name)” to Spaces")
+        } catch {
+            showToast("Couldn't save Space: \(error.localizedDescription)")
+        }
+    }
+
     func closeSpace(bySwipe: Bool = false) {
         dismissedSpaceBySwipe = bySwipe
         activeSpaceID = nil
-        activeSpaceDetail = nil
+        if case .space = duoRightPane {
+            // Keep right pane detail if still pinned beside chat.
+        } else {
+            activeSpaceDetail = nil
+        }
+    }
+
+    func reloadPaneSpace(id: String) async {
+        guard let remote else { return }
+        do {
+            let detail = try await remote.fetchHomeSpace(id: id)
+            activeSpaceDetail = detail
+            replaceSpaceSummary(detail.space)
+        } catch {
+            showToast("Couldn't load Space: \(error.localizedDescription)")
+        }
     }
 
     func reloadActiveSpace(id: String, silent: Bool) async {
@@ -194,7 +276,7 @@ final class FamiliarStore: ObservableObject {
         do {
             let previousBundleRev = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.bundle.revision : nil
             let detail = try await remote.fetchHomeSpace(id: id)
-            guard activeSpaceID == id else { return }
+            guard activeSpaceID == id || duoRightPane == .space(id: id) else { return }
             activeSpaceDetail = detail
             replaceSpaceSummary(detail.space)
             if let previousBundleRev, previousBundleRev != detail.bundle.revision {
@@ -206,10 +288,14 @@ final class FamiliarStore: ObservableObject {
     }
 
     func refreshActiveSpaceSources() async -> CantripSpaceDetail? {
-        guard let remote, let id = activeSpaceID else { return nil }
+        let targetID: String? = activeSpaceID ?? {
+            if case .space(let id) = duoRightPane { return id }
+            return nil
+        }()
+        guard let remote, let id = targetID else { return nil }
         do {
             let detail = try await remote.refreshHomeSpace(id: id)
-            if activeSpaceID == id { activeSpaceDetail = detail }
+            if activeSpaceID == id || duoRightPane == .space(id: id) { activeSpaceDetail = detail }
             replaceSpaceSummary(detail.space)
             return detail
         } catch {
@@ -255,6 +341,7 @@ final class FamiliarStore: ObservableObject {
             try await remote.deleteHomeSpace(id: id)
             spaces.removeAll { $0.id == id }
             if activeSpaceID == id { closeSpace() }
+            if duoRightPane == .space(id: id) { duoRightPane = nil }
             spacesRevision = nil
             showToast("Space deleted")
         } catch {
@@ -267,7 +354,7 @@ final class FamiliarStore: ObservableObject {
         let result = try await remote.runHomeSpaceAction(spaceID: spaceID, actionID: actionID, input: input)
         if result.result == "sent" {
             closeSpace()
-            selectedTab = .chat
+            selectedTab = .home
             requestChatScrollToLatest()
             showToast(result.message ?? "Sent to Familiar")
         } else if result.result == "started" {
@@ -294,7 +381,8 @@ final class FamiliarStore: ObservableObject {
             suggestionsRevision = nil
             switch result.result {
             case "sent":
-                selectedTab = .chat
+                showingPulseSheet = false
+                selectedTab = .home
                 requestChatScrollToLatest()
                 showToast(result.message ?? "Started in Familiar")
                 Task {
@@ -302,6 +390,7 @@ final class FamiliarStore: ObservableObject {
                     await remote.refreshNow()
                 }
             case "openSpace":
+                showingPulseSheet = false
                 if let spaceID = result.spaceID { openSpace(id: spaceID) }
             case "started":
                 showToast(result.message ?? "Running in background")
@@ -377,23 +466,25 @@ final class FamiliarStore: ObservableObject {
         let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
         activeSpaceID = nil
-        selectedTab = .chat
+        showingPulseSheet = false
+        selectedTab = .home
         requestChatScrollToLatest()
         pendingChatPrompt = trimmed
     }
 
-    /// Routes a tapped Familiar push notification to Today (for Scout suggestions) or Chat
+    /// Routes a tapped Familiar push notification to Live Pulse (for Scout suggestions) or Home
     /// (for finished replies and Bitwarden/policy approvals), dismissing overlays first.
     func handleNotificationTarget(_ target: CantripNotificationTarget) async {
         showingSettings = false
         showingNewSpaceSheet = false
         showingVoiceMode = false
         closeSpace()
+        selectedTab = .home
         if target.kind == "proactiveSuggestion" {
-            selectedTab = .today
+            showingPulseSheet = true
             await refreshAll(silent: false)
         } else {
-            selectedTab = .chat
+            showingPulseSheet = false
             requestChatScrollToLatest()
             remote?.setVisibleTab(CantripFamiliarIdentity.sessionID)
         }

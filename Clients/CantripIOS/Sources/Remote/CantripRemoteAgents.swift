@@ -205,6 +205,8 @@ struct CantripSpecialistAgent: Codable, Equatable, Hashable, Identifiable, Senda
     var isStreaming: Bool?
     var pendingInputCount: Int?
     var status: String?
+    var mascotID: String? = nil
+    var connectPermissions: [String: String]? = nil
 
     var effectiveActiveRuleCount: Int {
         if let activeRuleCount { return activeRuleCount }
@@ -311,6 +313,7 @@ struct CantripAgentDraft: Codable, Equatable, Sendable {
     var modelTier: String
     var privacyMode: String
     var notificationTarget: CantripAgentNotificationTarget
+    var mascotID: String? = nil
 
     static var empty: CantripAgentDraft {
         CantripAgentDraft(
@@ -391,6 +394,8 @@ struct CantripAgentPatchBody: Encodable {
     var modelTier: String? = nil
     var privacyMode: String? = nil
     var notificationTarget: CantripAgentNotificationTarget? = nil
+    var mascotID: String? = nil
+    var connectPermissions: [String: String]? = nil
 }
 
 struct CantripRuleUpsertBody: Encodable {
