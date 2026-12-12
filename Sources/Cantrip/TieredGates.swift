@@ -1,0 +1,1575 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+// MARK: - `.cantrip/gates.json` Schema
+
+enum VerificationTier: String, Codable, CaseIterable, Sendable {
+    case inner
+    case ship
+}
+
+/// Declarative two-tier repository verification config stored in `.cantrip/gates.json`.
+/// Trust is SHA-256 hash-pinned per repository in `~/Library/Application Support/Cantrip/gates-trust.json`.
+struct TieredGatesConfig: Codable, Equatable, Sendable {
+    var version: Int = 1
+    var defaultBase: String?
+    var innerLoop: [TieredCommandGate] = []
+    var shipGate: [TieredCommandGate] = []
+    var specialistGates: [TieredSpecialistGate] = []
+
+    enum CodingKeys: String, CodingKey {
+        case version
+        case defaultBase
+        case innerLoop = "inner_loop"
+        case shipGate = "ship_gate"
+        case specialistGates = "specialist_gates"
+    }
+
+    init(
+        version: Int = 1,
+        defaultBase: String? = "main",
+        innerLoop: [TieredCommandGate] = [],
+        shipGate: [TieredCommandGate] = [],
+        specialistGates: [TieredSpecialistGate] = []
+    ) {
+        self.version = version
+        self.defaultBase = defaultBase
+        self.innerLoop = innerLoop
+        self.shipGate = shipGate
+        self.specialistGates = specialistGates
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decodeIfPresent(Int.self, forKey: .version) ?? 1
+        defaultBase = try c.decodeIfPresent(String.self, forKey: .defaultBase)
+        innerLoop = try c.decodeIfPresent([TieredCommandGate].self, forKey: .innerLoop) ?? []
+        shipGate = try c.decodeIfPresent([TieredCommandGate].self, forKey: .shipGate) ?? []
+        specialistGates = try c.decodeIfPresent([TieredSpecialistGate].self, forKey: .specialistGates) ?? []
+    }
+}
+
+/// One fast `inner_loop` or heavy `ship_gate` command entry.
+/// Uses structured argv (`executable` or repo-contained `script` + `arguments`) — never shell strings.
+struct TieredCommandGate: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    var label: String
+    /// Path globs that trigger this gate (e.g. `["Sources/Cantrip/**", "Package.swift"]`).
+    var paths: [String]
+    /// Allowlisted verification executable name or canonical path (e.g. `make`, `swift`, `npm`, `xcodebuild`).
+    var executable: String?
+    /// Or a repo-contained executable script path relative to repo root (e.g. `Scripts/ios-release-launch-check.py`).
+    var script: String?
+    var arguments: [String]?
+    /// Optional repo-relative working directory (defaults to `.`).
+    var cwd: String?
+    /// Optional runner hint for output compaction (`auto`, `swift`, `vitest`, `jest`, `pytest`, `cargo`, `go`, `generic`).
+    var runner: TestRunnerKind?
+    var timeoutSeconds: Int?
+    /// Whether passing runs on clean trees reuse SHA-keyed pass stamps (default true for `ship`, false for `inner`).
+    var cacheable: Bool?
+
+    var effectiveTimeout: TimeInterval {
+        TimeInterval(min(max(timeoutSeconds ?? 120, 5), 600))
+    }
+}
+
+/// Diff-triggered single-pass parallel specialist sign-off gate declared in `specialist_gates`.
+/// References specialists strictly by generic role slug (e.g. `security`, `ui-ux`, `ios-qa`, `perf`)
+/// so public repositories never embed private local agent UUIDs.
+struct TieredSpecialistGate: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    var label: String
+    /// Role slug matched dynamically against local `SpecialistAgentsStore` (e.g. `"security"`, `"ui-ux"`, `"ios-qa"`).
+    var role: String
+    var paths: [String]
+    var prompt: String
+    var timeoutSeconds: Int?
+
+    var effectiveTimeout: TimeInterval {
+        TimeInterval(min(max(timeoutSeconds ?? 180, 15), 300))
+    }
+}
+
+// MARK: - Plan & Execution Results
+
+struct TieredGatePlanEntry: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let kind: String // "command" | "specialist"
+    let selected: Bool
+    let reason: String
+    let matchedFiles: [String]
+    let stampKey: String?
+    let cached: Bool
+}
+
+struct TieredGatePlan: Codable, Equatable, Sendable {
+    let repoRoot: String
+    let tier: VerificationTier
+    let baseRef: String
+    let headSHA: String
+    let isCleanTree: Bool
+    let configSHA256: String
+    let trusted: Bool
+    let changedFiles: [String]
+    let entries: [TieredGatePlanEntry]
+}
+
+enum TieredGateStatus: String, Codable, Sendable {
+    case passed
+    case failed
+    case cached
+    case skipped
+}
+
+struct TieredGateRunEntry: Codable, Equatable, Identifiable, Sendable {
+    let id: String
+    let label: String
+    let kind: String // "command" | "specialist"
+    let status: TieredGateStatus
+    let durationMS: Int
+    let exitCode: Int32?
+    let summary: String
+    let output: String?
+    let rawLogPath: String?
+    let stampKey: String?
+    let matchedFiles: [String]
+}
+
+struct TieredGateRunReport: Codable, Equatable, Sendable {
+    let repoRoot: String
+    let tier: VerificationTier
+    let baseRef: String
+    let headSHA: String
+    let isCleanTree: Bool
+    let passed: Bool
+    let durationMS: Int
+    let changedFiles: [String]
+    let entries: [TieredGateRunEntry]
+    let ranCount: Int
+    let cachedCount: Int
+    let skippedCount: Int
+    let failedCount: Int
+}
+
+// MARK: - Glob Matcher
+
+enum TieredGateGlob {
+    /// Matches repository-relative POSIX path against glob patterns (`**`, `*`, `?`).
+    static func matches(_ path: String, pattern: String) -> Bool {
+        let normPath = path.hasPrefix("./") ? String(path.dropFirst(2)) : path
+        let normPat = pattern.hasPrefix("./") ? String(pattern.dropFirst(2)) : pattern
+        if normPat == "**" || normPat == "*" && !normPath.contains("/") { return true }
+        let regexStr = globToRegex(normPat)
+        guard let rx = try? NSRegularExpression(pattern: regexStr) else { return false }
+        return rx.firstMatch(in: normPath, range: NSRange(normPath.startIndex..., in: normPath)) != nil
+    }
+
+    static func matchingFiles(_ files: [String], patterns: [String]) -> [String] {
+        guard !patterns.isEmpty else { return [] }
+        return files.filter { file in patterns.contains { matches(file, pattern: $0) } }
+    }
+
+    private static func globToRegex(_ pattern: String) -> String {
+        var out = "^"
+        let chars = Array(pattern)
+        var i = 0
+        while i < chars.count {
+            let ch = chars[i]
+            if ch == "*" {
+                if i + 1 < chars.count && chars[i + 1] == "*" {
+                    if i + 2 < chars.count && chars[i + 2] == "/" {
+                        out += "(?:.*/)?"
+                        i += 3
+                    } else {
+                        out += ".*"
+                        i += 2
+                    }
+                } else {
+                    out += "[^/]*"
+                    i += 1
+                }
+            } else if ch == "?" {
+                out += "[^/]"
+                i += 1
+            } else if ".+^$()[]{}|\\".contains(ch) {
+                out += "\\\(ch)"
+                i += 1
+            } else {
+                out.append(ch)
+                i += 1
+            }
+        }
+        out += "$"
+        return out
+    }
+}
+
+// MARK: - SHA-256 Repo Trust Store (`gates-trust.json`)
+
+struct TieredGateTrustRecord: Codable, Equatable, Sendable {
+    let repoPath: String
+    let configSHA256: String
+    let trustedAt: Date
+}
+
+final class TieredGatesTrustStore: @unchecked Sendable {
+    static let shared = TieredGatesTrustStore()
+
+    let fileURL: URL
+    private let lock = NSLock()
+
+    init(fileURL: URL? = nil) {
+        if let fileURL {
+            self.fileURL = fileURL
+        } else {
+            let appDir = CantripHooksStore.defaultAppSupportDir
+            self.fileURL = appDir.appendingPathComponent("gates-trust.json")
+        }
+    }
+
+    func isTrusted(repoRoot: String, configSHA256: String) -> Bool {
+        let commonRoot = Self.commonPrimaryRepoRoot(for: repoRoot)
+        return lock.withLock {
+            let records = loadLocked()
+            if records[repoRoot]?.configSHA256 == configSHA256 { return true }
+            if let commonRoot, records[commonRoot]?.configSHA256 == configSHA256 { return true }
+            return false
+        }
+    }
+
+    /// For a git worktree whose `.git` file points into `<primaryRepo>/.git/worktrees/<name>`,
+    /// resolves `<primaryRepo>` so trusted primary repositories extend trust cleanly to their
+    /// child worktrees ONLY when the exact `configSHA256` matches.
+    static func commonPrimaryRepoRoot(for repoRoot: String) -> String? {
+        guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "rev-parse", "--git-common-dir"],
+                                               errorOutput: .discard, timeout: 10),
+              res.succeeded else { return nil }
+        let raw = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !raw.isEmpty else { return nil }
+        let candidate = raw.hasPrefix("/") ? raw : (repoRoot as NSString).appendingPathComponent(raw)
+        guard let resolvedCommon = try? WorkspaceSandbox.canonicalRealPath(candidate, requireExisting: true) else { return nil }
+        let commonURL = URL(fileURLWithPath: resolvedCommon)
+        guard commonURL.lastPathComponent == ".git" else { return nil }
+        let primary = commonURL.deletingLastPathComponent().path
+        return primary == repoRoot ? nil : primary
+    }
+
+    func trust(repoRoot: String, configSHA256: String) throws {
+        try lock.withLock {
+            var records = loadLocked()
+            records[repoRoot] = TieredGateTrustRecord(
+                repoPath: repoRoot,
+                configSHA256: configSHA256,
+                trustedAt: Date()
+            )
+            try saveLocked(records)
+        }
+    }
+
+    func revoke(repoRoot: String) throws {
+        try lock.withLock {
+            var records = loadLocked()
+            records.removeValue(forKey: repoRoot)
+            try saveLocked(records)
+        }
+    }
+
+    private func loadLocked() -> [String: TieredGateTrustRecord] {
+        guard let data = HarnessTelemetryStore.safeReadRegularFile(at: fileURL) else { return [:] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return (try? decoder.decode([String: TieredGateTrustRecord].self, from: data)) ?? [:]
+    }
+
+    private func saveLocked(_ records: [String: TieredGateTrustRecord]) throws {
+        let fm = FileManager.default
+        try fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        let data = try encoder.encode(records)
+        guard HarnessTelemetryStore.safeAtomicWrite(data: data, to: fileURL) else {
+            throw CantripHomeError(500, "Could not safely persist gates-trust.json (symlink or permission check failed).")
+        }
+    }
+}
+
+// MARK: - Content-Addressed SHA-Keyed Pass Stamp Store
+
+struct TieredGatePassStamp: Codable, Equatable, Sendable {
+    let schemaVersion: Int
+    let gateID: String
+    let tier: String
+    let stampKey: String
+    let headSHA: String
+    let createdAt: Date
+    let durationMS: Int
+    let summary: String
+}
+
+final class TieredGateStampStore: @unchecked Sendable {
+    static let shared = TieredGateStampStore()
+    static let schemaVersion = 1
+    static let ttlSeconds: TimeInterval = 24 * 60 * 60
+    static let pruneAgeSeconds: TimeInterval = 7 * 24 * 60 * 60
+
+    let directoryURL: URL
+    private let lock = NSLock()
+
+    init(directoryURL: URL? = nil) {
+        self.directoryURL = directoryURL ?? CantripPaths.cache("gate-stamps", isDirectory: true)
+    }
+
+    func lookup(key: String, now: Date = Date()) -> TieredGatePassStamp? {
+        guard key.allSatisfy({ $0.isHexDigit }), !key.isEmpty else { return nil }
+        return lock.withLock {
+            let url = directoryURL.appendingPathComponent("\(key).json")
+            guard let data = HarnessTelemetryStore.safeReadRegularFile(at: url) else { return nil }
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            guard let stamp = try? decoder.decode(TieredGatePassStamp.self, from: data),
+                  stamp.schemaVersion == Self.schemaVersion,
+                  stamp.stampKey == key,
+                  now.timeIntervalSince(stamp.createdAt) <= Self.ttlSeconds else { return nil }
+            return stamp
+        }
+    }
+
+    func record(_ stamp: TieredGatePassStamp) {
+        guard stamp.stampKey.allSatisfy({ $0.isHexDigit }), !stamp.stampKey.isEmpty else { return }
+        lock.withLock {
+            let fm = FileManager.default
+            try? fm.createDirectory(at: directoryURL, withIntermediateDirectories: true)
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directoryURL.path)
+            pruneLocked(now: stamp.createdAt)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            encoder.dateEncodingStrategy = .iso8601
+            guard let data = try? encoder.encode(stamp) else { return }
+            let url = directoryURL.appendingPathComponent("\(stamp.stampKey).json")
+            _ = HarnessTelemetryStore.safeAtomicWrite(data: data, to: url)
+        }
+    }
+
+    private func pruneLocked(now: Date) {
+        let fm = FileManager.default
+        guard let urls = try? fm.contentsOfDirectory(at: directoryURL, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        let cutoff = now.addingTimeInterval(-Self.pruneAgeSeconds)
+        for url in urls where url.pathExtension == "json" {
+            if let mod = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+               mod < cutoff {
+                try? fm.removeItem(at: url)
+            }
+        }
+    }
+}
+
+// MARK: - Tiered Verification Engine
+
+struct TieredSpecialistVerdict: Sendable {
+    let passed: Bool
+    let summary: String
+    let rawOutput: String
+}
+
+/// Executes `.cantrip/gates.json` verification plans & runs across `inner` and `ship` tiers,
+/// integrating SHA pass stamps, parallel specialist sign-off, failure-only test compaction,
+/// and Harness Telemetry recording.
+final class TieredGatesEngine: @unchecked Sendable {
+    static let configRelativePath = ".cantrip/gates.json"
+    static let maximumConfigBytes = 65_536
+
+    /// Allowlisted verification tool basenames (NO shells `sh`/`zsh`/`bash`/`env`).
+    private static let allowedExecutableBasenames: Set<String> = [
+        "make", "swift", "xcodebuild", "npm", "pnpm", "yarn", "npx",
+        "pytest", "python3", "cargo", "go", "ctest", "git", "true", "false"
+    ]
+
+    private static let trustedToolDirs: [String] = [
+        "/usr/bin", "/bin", "/opt/homebrew/bin", "/opt/homebrew/Cellar", "/usr/local/bin"
+    ]
+
+    let trustStore: TieredGatesTrustStore
+    let stampStore: TieredGateStampStore
+    let telemetryStore: HarnessTelemetryStore
+    let testLogDirOverride: URL?
+    let approvalOverride: CantripHomeApproval?
+
+    /// Injectable specialist invoker for deterministic testing; default queries live local specialist agents.
+    var specialistInvoker: @Sendable (
+        _ gate: TieredSpecialistGate,
+        _ matchedFiles: [String],
+        _ repoRoot: String,
+        _ baseRef: String,
+        _ headSHA: String
+    ) async -> TieredSpecialistVerdict
+
+    init(
+        trustStore: TieredGatesTrustStore = .shared,
+        stampStore: TieredGateStampStore = .shared,
+        telemetryStore: HarnessTelemetryStore = .shared,
+        testLogDirOverride: URL? = nil,
+        approvalOverride: CantripHomeApproval? = nil,
+        specialistInvoker: (@Sendable (TieredSpecialistGate, [String], String, String, String) async -> TieredSpecialistVerdict)? = nil
+    ) {
+        self.trustStore = trustStore
+        self.stampStore = stampStore
+        self.telemetryStore = telemetryStore
+        self.testLogDirOverride = testLogDirOverride
+        self.approvalOverride = approvalOverride
+        self.specialistInvoker = specialistInvoker ?? Self.defaultSpecialistInvoker
+    }
+
+    // MARK: Loading & Validation
+
+    struct LoadedConfig {
+        let repoRoot: String
+        let config: TieredGatesConfig
+        let sha256: String
+    }
+
+    func loadConfig(in directory: String) throws -> LoadedConfig {
+        let repoRoot = try resolveRepoRoot(from: directory)
+        let configPath = (repoRoot as NSString).appendingPathComponent(Self.configRelativePath)
+        let fd = open(configPath, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            throw CantripHomeError(404, "No \(Self.configRelativePath) found in \(repoRoot).")
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else {
+            throw CantripHomeError(403, "\(Self.configRelativePath) must be a regular file inside the repository.")
+        }
+        guard st.st_size <= Self.maximumConfigBytes else {
+            throw CantripHomeError(400, "\(Self.configRelativePath) exceeds \(Self.maximumConfigBytes) bytes.")
+        }
+        let canonicalCfg = try WorkspaceSandbox.canonicalRealPath(configPath, requireExisting: true)
+        guard canonicalCfg.hasPrefix(repoRoot + "/") else {
+            throw CantripHomeError(403, "\(Self.configRelativePath) cannot escape repository root.")
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let data = (try? handle.readToEnd()) ?? Data()
+        let config = try JSONDecoder().decode(TieredGatesConfig.self, from: data)
+        let sha = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return LoadedConfig(repoRoot: repoRoot, config: config, sha256: sha)
+    }
+
+    // MARK: Planning (Read-Only)
+
+    func plan(
+        in directory: String,
+        tier: VerificationTier,
+        base: String? = nil,
+        useCache: Bool = true
+    ) throws -> TieredGatePlan {
+        let loaded = try loadConfig(in: directory)
+        let baseRef = base?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? loaded.config.defaultBase?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
+            ?? "main"
+        let git = inspectGitState(repoRoot: loaded.repoRoot, tier: tier, baseRef: baseRef)
+        let trusted = trustStore.isTrusted(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
+        let gates = tier == .inner ? loaded.config.innerLoop : loaded.config.shipGate
+
+        var entries: [TieredGatePlanEntry] = []
+        for gate in gates {
+            let matched = TieredGateGlob.matchingFiles(git.changedFiles, patterns: gate.paths)
+            let isCacheable = gate.cacheable ?? (tier == .ship)
+            let dirtyIntersects = !git.dirtyFiles.isEmpty && !TieredGateGlob.matchingFiles(git.dirtyFiles, patterns: gate.paths).isEmpty
+            let stampKey: String? = (isCacheable && !dirtyIntersects && !git.headSHA.isEmpty)
+                ? computeCommandStampKey(gate: gate, tier: tier, repoRoot: loaded.repoRoot, headSHA: git.headSHA, configSHA256: loaded.sha256)
+                : nil
+            let hit = (useCache && !matched.isEmpty && stampKey != nil) ? (stampStore.lookup(key: stampKey!) != nil) : false
+            let reason: String
+            if matched.isEmpty {
+                reason = "no matching changed files"
+            } else if hit {
+                reason = "SHA pass-stamp cache hit"
+            } else {
+                reason = "matched \(matched.count) changed file(s)"
+            }
+            entries.append(TieredGatePlanEntry(
+                id: gate.id,
+                label: gate.label,
+                kind: "command",
+                selected: !matched.isEmpty && !hit,
+                reason: reason,
+                matchedFiles: matched,
+                stampKey: stampKey,
+                cached: hit
+            ))
+        }
+
+        if tier == .ship {
+            for spec in loaded.config.specialistGates {
+                let matched = TieredGateGlob.matchingFiles(git.changedFiles, patterns: spec.paths)
+                let dirtyIntersects = !git.dirtyFiles.isEmpty && !TieredGateGlob.matchingFiles(git.dirtyFiles, patterns: spec.paths).isEmpty
+                let stampKey: String? = (!dirtyIntersects && !git.headSHA.isEmpty)
+                    ? computeSpecialistStampKey(gate: spec, repoRoot: loaded.repoRoot, headSHA: git.headSHA, configSHA256: loaded.sha256)
+                    : nil
+                let hit = (useCache && !matched.isEmpty && stampKey != nil) ? (stampStore.lookup(key: stampKey!) != nil) : false
+                let reason = matched.isEmpty ? "no matching changed files" : (hit ? "specialist pass-stamp cache hit" : "matched \(matched.count) file(s) -> role:\(spec.role)")
+                entries.append(TieredGatePlanEntry(
+                    id: spec.id,
+                    label: spec.label,
+                    kind: "specialist",
+                    selected: !matched.isEmpty && !hit,
+                    reason: reason,
+                    matchedFiles: matched,
+                    stampKey: stampKey,
+                    cached: hit
+                ))
+            }
+        }
+
+        return TieredGatePlan(
+            repoRoot: loaded.repoRoot,
+            tier: tier,
+            baseRef: baseRef,
+            headSHA: git.headSHA,
+            isCleanTree: git.isClean,
+            configSHA256: loaded.sha256,
+            trusted: trusted,
+            changedFiles: git.changedFiles,
+            entries: entries
+        )
+    }
+
+    // MARK: Execution
+
+    func run(
+        in directory: String,
+        tier: VerificationTier,
+        base: String? = nil,
+        useCache: Bool = true,
+        includeSpecialists: Bool = true,
+        requireTrust: Bool = true,
+        baseCommitForTamperCheck: String? = nil,
+        verbose: Bool = false
+    ) async throws -> TieredGateRunReport {
+        let started = Date()
+        // Independently enforce 24h raw test-log retention on every gate run even when no new log is written.
+        TestOutputCompactor.pruneExpiredLogs(in: testLogDirOverride)
+        if let baseCommit = baseCommitForTamperCheck, !baseCommit.isEmpty {
+            let repoRoot = try resolveRepoRoot(from: directory)
+            let cfgPath = (repoRoot as NSString).appendingPathComponent(Self.configRelativePath)
+            var st = stat()
+            if lstat(cfgPath, &st) != 0, Self.fileExistsInCommit(relativePath: Self.configRelativePath, repoRoot: repoRoot, commit: baseCommit) {
+                throw CantripHomeError(
+                    403,
+                    "\(Self.configRelativePath) was deleted relative to base commit \(baseCommit.prefix(8)); hold for explicit human review."
+                )
+            }
+        }
+        let loaded = try loadConfig(in: directory)
+        if requireTrust, !trustStore.isTrusted(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256) {
+            throw CantripHomeError(
+                403,
+                "\(Self.configRelativePath) in \(loaded.repoRoot) is not trusted yet (sha256: \(loaded.sha256.prefix(12))). Inspect it and run `cantrip gates trust --dir \(loaded.repoRoot)` first."
+            )
+        }
+        if let baseCommit = baseCommitForTamperCheck, !baseCommit.isEmpty {
+            try assertMatchesBaseCommit(relativePath: Self.configRelativePath, repoRoot: loaded.repoRoot, baseCommit: baseCommit)
+        }
+
+        let planResult = try plan(in: loaded.repoRoot, tier: tier, base: base, useCache: useCache)
+        let commandGates = tier == .inner ? loaded.config.innerLoop : loaded.config.shipGate
+        let commandByID = Dictionary(uniqueKeysWithValues: commandGates.map { ($0.id, $0) })
+        let specByID = Dictionary(uniqueKeysWithValues: loaded.config.specialistGates.map { ($0.id, $0) })
+
+        var results: [TieredGateRunEntry] = []
+        var ranCount = 0
+        var cachedCount = 0
+        var skippedCount = 0
+        var failedCount = 0
+
+        // 1. Run selected command gates (sequentially to avoid fighting over build caches / CPU).
+        for entry in planResult.entries where entry.kind == "command" {
+            guard let gate = commandByID[entry.id] else { continue }
+            if entry.matchedFiles.isEmpty {
+                skippedCount += 1
+                results.append(TieredGateRunEntry(
+                    id: gate.id, label: gate.label, kind: "command", status: .skipped,
+                    durationMS: 0, exitCode: nil, summary: "skipped (no changed files matched)",
+                    output: nil, rawLogPath: nil, stampKey: nil, matchedFiles: []
+                ))
+                telemetryStore.recordGate(gateID: gate.id, tier: tier.rawValue, status: "skip", durationMS: 0)
+                continue
+            }
+            if entry.cached, let key = entry.stampKey, let stamp = stampStore.lookup(key: key) {
+                cachedCount += 1
+                results.append(TieredGateRunEntry(
+                    id: gate.id, label: gate.label, kind: "command", status: .cached,
+                    durationMS: 0, exitCode: 0,
+                    summary: "cached pass (\(key.prefix(10)) · \(stamp.summary))",
+                    output: nil, rawLogPath: nil, stampKey: key, matchedFiles: entry.matchedFiles
+                ))
+                telemetryStore.recordGate(gateID: gate.id, tier: tier.rawValue, status: "cache_hit", durationMS: 0)
+                continue
+            }
+
+            ranCount += 1
+            let preHEAD = try requireGitHEAD(repoRoot: loaded.repoRoot)
+            let preWorktreeDigest = try currentWorktreeStateDigest(repoRoot: loaded.repoRoot)
+            var execResult = executeCommandGate(
+                gate,
+                repoRoot: loaded.repoRoot,
+                tier: tier,
+                baseCommit: baseCommitForTamperCheck,
+                verbose: verbose
+            )
+            // Fail closed if ANY gate mutated HEAD or modified ANY tracked/staged/untracked file
+            // (whether the tree started clean OR already dirty), or if state verification itself fails.
+            if execResult.status == .passed {
+                do {
+                    let postHEAD = try requireGitHEAD(repoRoot: loaded.repoRoot)
+                    let postWorktreeDigest = try currentWorktreeStateDigest(repoRoot: loaded.repoRoot)
+                    let headChanged = postHEAD != preHEAD
+                    let treeMutated = postWorktreeDigest != preWorktreeDigest
+                    if headChanged || treeMutated {
+                        let reason = headChanged
+                            ? "gate mutated git HEAD (\(preHEAD.prefix(8)) -> \(postHEAD.prefix(8))) during verification"
+                            : "gate mutated repository working tree during verification"
+                        execResult = CommandExecOutcome(
+                            status: .failed,
+                            durationMS: execResult.durationMS,
+                            exitCode: 1,
+                            summary: "✗ [\(gate.id)] \(reason)",
+                            output: "✗ [\(gate.id)] \(reason)",
+                            rawLogPath: execResult.rawLogPath
+                        )
+                    }
+                } catch {
+                    let safeErr = TestOutputCompactor.redactSecrets(error.localizedDescription)
+                    execResult = CommandExecOutcome(
+                        status: .failed,
+                        durationMS: execResult.durationMS,
+                        exitCode: 1,
+                        summary: "✗ [\(gate.id)] post-gate tree verification failed: \(safeErr)",
+                        output: safeErr,
+                        rawLogPath: execResult.rawLogPath
+                    )
+                }
+            }
+            if execResult.status == .passed {
+                if let key = entry.stampKey, planResult.isCleanTree,
+                   isTreeStillCleanAt(repoRoot: loaded.repoRoot, expectedHEAD: planResult.headSHA) {
+                    stampStore.record(TieredGatePassStamp(
+                        schemaVersion: TieredGateStampStore.schemaVersion,
+                        gateID: gate.id,
+                        tier: tier.rawValue,
+                        stampKey: key,
+                        headSHA: planResult.headSHA,
+                        createdAt: Date(),
+                        durationMS: execResult.durationMS,
+                        summary: execResult.summary
+                    ))
+                }
+                telemetryStore.recordGate(gateID: gate.id, tier: tier.rawValue, status: "pass", durationMS: execResult.durationMS)
+            } else {
+                failedCount += 1
+                telemetryStore.recordGate(gateID: gate.id, tier: tier.rawValue, status: "fail", durationMS: execResult.durationMS)
+            }
+            results.append(TieredGateRunEntry(
+                id: gate.id, label: gate.label, kind: "command", status: execResult.status,
+                durationMS: execResult.durationMS, exitCode: execResult.exitCode,
+                summary: execResult.summary, output: execResult.output,
+                rawLogPath: execResult.rawLogPath, stampKey: entry.stampKey, matchedFiles: entry.matchedFiles
+            ))
+        }
+
+        // 2. Run diff-triggered specialist sign-off gates ONCE IN PARALLEL (ship tier only, and only if command gates passed).
+        if tier == .ship, includeSpecialists {
+            let specialistEntries = planResult.entries.filter { $0.kind == "specialist" }
+            var toDispatch: [(TieredGatePlanEntry, TieredSpecialistGate)] = []
+
+            for entry in specialistEntries {
+                guard let spec = specByID[entry.id] else { continue }
+                if entry.matchedFiles.isEmpty {
+                    skippedCount += 1
+                    results.append(TieredGateRunEntry(
+                        id: spec.id, label: spec.label, kind: "specialist", status: .skipped,
+                        durationMS: 0, exitCode: nil, summary: "skipped (no changed files matched)",
+                        output: nil, rawLogPath: nil, stampKey: nil, matchedFiles: []
+                    ))
+                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "skip", durationMS: 0)
+                } else if entry.cached, let key = entry.stampKey, let stamp = stampStore.lookup(key: key) {
+                    cachedCount += 1
+                    results.append(TieredGateRunEntry(
+                        id: spec.id, label: spec.label, kind: "specialist", status: .cached,
+                        durationMS: 0, exitCode: 0,
+                        summary: "cached GO (\(key.prefix(10)) · \(stamp.summary))",
+                        output: nil, rawLogPath: nil, stampKey: key, matchedFiles: entry.matchedFiles
+                    ))
+                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "cache_hit", durationMS: 0)
+                } else if failedCount > 0 {
+                    skippedCount += 1
+                    results.append(TieredGateRunEntry(
+                        id: spec.id, label: spec.label, kind: "specialist", status: .skipped,
+                        durationMS: 0, exitCode: nil, summary: "skipped (fix failing command gates before specialist review)",
+                        output: nil, rawLogPath: nil, stampKey: entry.stampKey, matchedFiles: entry.matchedFiles
+                    ))
+                    telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "skip", durationMS: 0)
+                } else {
+                    toDispatch.append((entry, spec))
+                }
+            }
+
+            if !toDispatch.isEmpty {
+                let invoker = self.specialistInvoker
+                let root = loaded.repoRoot
+                let baseRef = planResult.baseRef
+                let headSHA = planResult.headSHA
+                let parallelResults: [(TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int)] =
+                    await withTaskGroup(of: (TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int).self) { group in
+                        for (entry, spec) in toDispatch {
+                            group.addTask {
+                                let t0 = Date()
+                                let verdict = await invoker(spec, entry.matchedFiles, root, baseRef, headSHA)
+                                let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+                                return (entry, spec, verdict, ms)
+                            }
+                        }
+                        var collected: [(TieredGatePlanEntry, TieredSpecialistGate, TieredSpecialistVerdict, Int)] = []
+                        for await item in group { collected.append(item) }
+                        return collected
+                    }
+
+                // Preserve declarative config order and always redact specialist summaries/outputs/stamps.
+                let orderMap = Dictionary(uniqueKeysWithValues: toDispatch.enumerated().map { ($0.element.0.id, $0.offset) })
+                for (entry, spec, verdict, ms) in parallelResults.sorted(by: { (orderMap[$0.0.id] ?? 0) < (orderMap[$1.0.id] ?? 0) }) {
+                    ranCount += 1
+                    let safeSummary = TestOutputCompactor.redactSecrets(verdict.summary)
+                    let safeRaw = TestOutputCompactor.redactSecrets(verdict.rawOutput)
+                    if verdict.passed {
+                        if let key = entry.stampKey, planResult.isCleanTree {
+                            stampStore.record(TieredGatePassStamp(
+                                schemaVersion: TieredGateStampStore.schemaVersion,
+                                gateID: spec.id,
+                                tier: "specialist",
+                                stampKey: key,
+                                headSHA: planResult.headSHA,
+                                createdAt: Date(),
+                                durationMS: ms,
+                                summary: safeSummary
+                            ))
+                        }
+                        telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "pass", durationMS: ms)
+                    } else {
+                        failedCount += 1
+                        telemetryStore.recordGate(gateID: spec.id, tier: "specialist", status: "fail", durationMS: ms)
+                    }
+                    results.append(TieredGateRunEntry(
+                        id: spec.id,
+                        label: spec.label,
+                        kind: "specialist",
+                        status: verdict.passed ? .passed : .failed,
+                        durationMS: ms,
+                        exitCode: verdict.passed ? 0 : 1,
+                        summary: safeSummary,
+                        output: verdict.passed && !verbose ? nil : safeRaw,
+                        rawLogPath: nil,
+                        stampKey: entry.stampKey,
+                        matchedFiles: entry.matchedFiles
+                    ))
+                }
+            }
+        }
+
+        let elapsed = max(1, Int(Date().timeIntervalSince(started) * 1000))
+        return TieredGateRunReport(
+            repoRoot: loaded.repoRoot,
+            tier: tier,
+            baseRef: planResult.baseRef,
+            headSHA: planResult.headSHA,
+            isCleanTree: planResult.isCleanTree,
+            passed: failedCount == 0,
+            durationMS: elapsed,
+            changedFiles: planResult.changedFiles,
+            entries: results,
+            ranCount: ranCount,
+            cachedCount: cachedCount,
+            skippedCount: skippedCount,
+            failedCount: failedCount
+        )
+    }
+
+    // MARK: Command Validation & Execution
+
+    private struct CommandExecOutcome {
+        let status: TieredGateStatus
+        let durationMS: Int
+        let exitCode: Int32
+        let summary: String
+        let output: String?
+        let rawLogPath: String?
+    }
+
+    private func executeCommandGate(
+        _ gate: TieredCommandGate,
+        repoRoot: String,
+        tier: VerificationTier,
+        baseCommit: String?,
+        verbose: Bool
+    ) -> CommandExecOutcome {
+        let t0 = Date()
+        do {
+            let resolved = try resolveValidatedCommand(gate, repoRoot: repoRoot, baseCommit: baseCommit)
+            // Re-verify executable identity (device/inode/SHA-256) and stage any mutable non-root
+            // standalone executable or repo script into an immutable 0500 private snapshot to close TOCTOU.
+            let (execPath, stagedTemp) = try stageVerifiedExecutableIfNeeded(resolved)
+            defer {
+                if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) }
+            }
+
+            var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
+            env["CANTRIP_GATE_TIER"] = tier.rawValue
+            env["CANTRIP_GATE_ID"] = gate.id
+            env["PYTHONDONTWRITEBYTECODE"] = "1"
+
+            // Strictly confine EVERY repository-declared gate inside offline default-deny Seatbelt
+            // with kernel-enforced process-exec allowlisting (root-owned system/Xcode roots +
+            // root-owned verified runtime literals + exact immutable 0500 staged script literal only;
+            // extraReadOnlyLiterals never receives execute permission) and HOME pinned to private temp.
+            let stagedExecLiterals = stagedTemp != nil ? [execPath] : []
+            let verifiedRuntimes = Self.verifiedAuxiliaryRuntimeLiterals()
+            let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: execPath,
+                arguments: resolved.arguments,
+                baseEnvironment: env,
+                workspace: repoRoot,
+                mode: .workspaceWriteOffline,
+                tabID: nil,
+                backend: .localModel,
+                extraAllowedEnvKeys: ["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"],
+                extraReadOnlyLiterals: [],
+                restrictExecToTrustedRoots: true,
+                extraExecLiterals: stagedExecLiterals + verifiedRuntimes
+            )
+            defer {
+                wrapped.materializedProfile.cleanup()
+                try? FileManager.default.removeItem(atPath: wrapped.materializedProfile.profile.privateTempDir)
+            }
+            var sandboxEnv = wrapped.environment
+            sandboxEnv["HOME"] = wrapped.materializedProfile.profile.privateTempDir
+
+            let res = try ProcessRunner.run(
+                wrapped.executableURL.path,
+                wrapped.arguments,
+                environment: sandboxEnv,
+                directory: URL(fileURLWithPath: resolved.workdir),
+                errorOutput: .merge,
+                timeout: gate.effectiveTimeout,
+                outputLimit: 512_000
+            )
+            let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+            if res.timedOut {
+                return CommandExecOutcome(
+                    status: .failed, durationMS: ms, exitCode: 124,
+                    summary: "✗ [\(gate.id)] timed out after \(Int(gate.effectiveTimeout))s",
+                    output: TestOutputCompactor.redactSecrets(String(res.text.suffix(2_000))), rawLogPath: nil
+                )
+            }
+            let commandDesc = ([URL(fileURLWithPath: resolved.executable).lastPathComponent] + resolved.arguments).joined(separator: " ")
+            let compacted = TestOutputCompactor.compact(
+                output: res.text,
+                command: commandDesc,
+                exitCode: res.status,
+                durationMS: ms,
+                runnerHint: gate.runner ?? .auto,
+                saveRawLog: true,
+                logDirOverride: testLogDirOverride
+            )
+            return CommandExecOutcome(
+                status: res.succeeded ? .passed : .failed,
+                durationMS: ms,
+                exitCode: res.status,
+                summary: compacted.summaryLine,
+                output: verbose ? TestOutputCompactor.redactSecrets(res.text) : (res.succeeded ? nil : compacted.compactedText),
+                rawLogPath: compacted.rawLogPath
+            )
+        } catch {
+            let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
+            let safeErr = TestOutputCompactor.redactSecrets(error.localizedDescription)
+            return CommandExecOutcome(
+                status: .failed, durationMS: ms, exitCode: 1,
+                summary: "✗ [\(gate.id)] \(safeErr)",
+                output: safeErr, rawLogPath: nil
+            )
+        }
+    }
+
+    struct ResolvedGateCommand {
+        let executable: String
+        let arguments: [String]
+        let workdir: String
+        let isRepoScript: Bool
+        let executableSHA256: String
+        let executableDevice: UInt64
+        let executableInode: UInt64
+    }
+
+    func resolveValidatedCommand(
+        _ gate: TieredCommandGate,
+        repoRoot: String,
+        baseCommit: String? = nil,
+        policyOverride: AgentPolicyDocument? = nil,
+        approvalOverride: CantripHomeApproval? = nil
+    ) throws -> ResolvedGateCommand {
+        let args = gate.arguments ?? []
+        for arg in args {
+            guard !arg.contains("\0") else {
+                throw CantripHomeError(400, "Gate '\(gate.id)' argument contains NUL byte.")
+            }
+        }
+        let relCwd = (gate.cwd?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty) ?? "."
+        guard !relCwd.hasPrefix("/"), !relCwd.hasPrefix("~"), !relCwd.split(separator: "/").contains("..") else {
+            throw CantripHomeError(403, "Gate '\(gate.id)' cwd must stay relative inside the repository.")
+        }
+        let joinedCwd = relCwd == "." ? repoRoot : (repoRoot as NSString).appendingPathComponent(relCwd)
+        let canonicalCwd = try WorkspaceSandbox.canonicalRealPath(joinedCwd, requireExisting: true)
+        guard canonicalCwd == repoRoot || canonicalCwd.hasPrefix(repoRoot + "/") else {
+            throw CantripHomeError(403, "Gate '\(gate.id)' cwd escaped repository root via symlink.")
+        }
+
+        if let rawScript = gate.script?.trimmingCharacters(in: .whitespacesAndNewlines), !rawScript.isEmpty {
+            guard !rawScript.hasPrefix("/"), !rawScript.hasPrefix("~"), !rawScript.split(separator: "/").contains("..") else {
+                throw CantripHomeError(403, "Gate '\(gate.id)' script must be a repo-relative path.")
+            }
+            let fullScript = (repoRoot as NSString).appendingPathComponent(rawScript)
+            let canonicalScript = try WorkspaceSandbox.canonicalRealPath(fullScript, requireExisting: true)
+            guard canonicalScript.hasPrefix(repoRoot + "/") else {
+                throw CantripHomeError(403, "Gate '\(gate.id)' script symlinked outside repository.")
+            }
+            guard FileManager.default.isExecutableFile(atPath: canonicalScript) else {
+                throw CantripHomeError(400, "Gate '\(gate.id)' script is not executable: \(rawScript)")
+            }
+            if let baseCommit, !baseCommit.isEmpty {
+                let rel = String(canonicalScript.dropFirst(repoRoot.count + 1))
+                try assertMatchesBaseCommit(relativePath: rel, repoRoot: repoRoot, baseCommit: baseCommit)
+            }
+            try enforceAgentPolicy(executable: canonicalScript, arguments: args, workdir: canonicalCwd,
+                                   policyOverride: policyOverride, approvalOverride: approvalOverride)
+            let identity = try inspectGateExecutable(at: canonicalScript)
+            return ResolvedGateCommand(
+                executable: canonicalScript,
+                arguments: args,
+                workdir: canonicalCwd,
+                isRepoScript: true,
+                executableSHA256: identity.sha256,
+                executableDevice: identity.device,
+                executableInode: identity.inode
+            )
+        }
+
+        guard let rawExe = gate.executable?.trimmingCharacters(in: .whitespacesAndNewlines), !rawExe.isEmpty else {
+            throw CantripHomeError(400, "Gate '\(gate.id)' must declare either 'executable' or 'script'.")
+        }
+        let resolvedExe = try resolveTrustedExecutable(rawExe)
+        try enforceAgentPolicy(executable: resolvedExe, arguments: args, workdir: canonicalCwd,
+                               policyOverride: policyOverride, approvalOverride: approvalOverride)
+        let identity = try inspectGateExecutable(at: resolvedExe)
+        return ResolvedGateCommand(
+            executable: resolvedExe,
+            arguments: args,
+            workdir: canonicalCwd,
+            isRepoScript: false,
+            executableSHA256: identity.sha256,
+            executableDevice: identity.device,
+            executableInode: identity.inode
+        )
+    }
+
+    private struct GateExecutableIdentity {
+        let sha256: String
+        let device: UInt64
+        let inode: UInt64
+        let uid: uid_t
+        let mode: mode_t
+        let bytes: Data
+    }
+
+    private func inspectGateExecutable(at path: String) throws -> GateExecutableIdentity {
+        let fd = open(path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            throw CantripHomeError(403, "Could not open gate executable without following symlinks (errno=\(errno)).")
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, (st.st_mode & 0o111) != 0, (st.st_mode & 0o002) == 0 else {
+            throw CantripHomeError(403, "Gate executable failed safety verification.")
+        }
+        guard st.st_size <= 64 * 1024 * 1024 else {
+            throw CantripHomeError(400, "Gate executable exceeds maximum verifiable size.")
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let bytes = (try? handle.readToEnd()) ?? Data()
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return GateExecutableIdentity(
+            sha256: hash,
+            device: UInt64(bitPattern: Int64(st.st_dev)),
+            inode: st.st_ino,
+            uid: st.st_uid,
+            mode: st.st_mode,
+            bytes: bytes
+        )
+    }
+
+    func stageVerifiedExecutableIfNeeded(_ resolved: ResolvedGateCommand) throws -> (String, URL?) {
+        let live = try inspectGateExecutable(at: resolved.executable)
+        guard live.sha256 == resolved.executableSHA256,
+              live.device == resolved.executableDevice,
+              live.inode == resolved.executableInode else {
+            throw CantripHomeError(409, "Gate executable changed between validation and execution (TOCTOU mismatch); refused.")
+        }
+        let isImmutableSystem = !resolved.isRepoScript && live.uid == 0 && (live.mode & 0o022) == 0
+            && (resolved.executable.hasPrefix("/bin/") || resolved.executable.hasPrefix("/usr/bin/"))
+        if isImmutableSystem {
+            return (resolved.executable, nil)
+        }
+        // Fail closed on mutable package-manager module entrypoints that cannot be staged standalone
+        // (route them through root-owned immutable `/usr/bin/make` targets instead).
+        if !resolved.isRepoScript && resolved.executable.contains("/node_modules/") {
+            throw CantripHomeError(403, "Refusing mutable package-manager entrypoint '\(resolved.executable)' (TOCTOU risk); use a root-owned system tool or immutable Make target.")
+        }
+        // Stage ALL repo scripts and standalone mutable non-root executables into an isolated 0700/0500 snapshot.
+        let stageDir = CantripPaths.cache("gate-script-stage", isDirectory: true)
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stageDir.path)
+        let stageURL = stageDir.appendingPathComponent("gate-\(UUID().uuidString)")
+        let wfd = open(stageURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o500)
+        guard wfd >= 0 else {
+            throw CantripHomeError(500, "Could not stage immutable gate executable (errno=\(errno)).")
+        }
+        let written = live.bytes.withUnsafeBytes { ptr -> Int in
+            guard let base = ptr.baseAddress else { return 0 }
+            return write(wfd, base, live.bytes.count)
+        }
+        let chmodOK = fchmod(wfd, 0o500) == 0
+        close(wfd)
+        guard written == live.bytes.count, chmodOK else {
+            try? FileManager.default.removeItem(at: stageURL)
+            throw CantripHomeError(500, "Failed to finalize staged gate executable.")
+        }
+        return (stageURL.path, stageURL)
+    }
+
+    private func resolveTrustedExecutable(_ raw: String) throws -> String {
+        let trustedRoots = Self.trustedToolDirs.compactMap { try? WorkspaceSandbox.canonicalRealPath($0, requireExisting: true) }
+        func validateCanonical(_ candidate: String) throws -> String {
+            let canonical = try WorkspaceSandbox.canonicalRealPath(candidate, requireExisting: true)
+            let base = URL(fileURLWithPath: canonical).lastPathComponent.lowercased()
+            let origBase = URL(fileURLWithPath: candidate).lastPathComponent.lowercased()
+            guard Self.allowedExecutableBasenames.contains(base) || Self.allowedExecutableBasenames.contains(origBase) else {
+                throw CantripHomeError(403, "Gate executable '\(origBase)' is not in the permitted verification allowlist.")
+            }
+            guard trustedRoots.contains(where: { canonical.hasPrefix($0 + "/") }) else {
+                throw CantripHomeError(403, "Gate executable '\(canonical)' resolves outside trusted system tool roots.")
+            }
+            var st = stat()
+            guard stat(canonical, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, (st.st_mode & 0o002) == 0 else {
+                throw CantripHomeError(403, "Gate executable '\(canonical)' failed file safety verification.")
+            }
+            return canonical
+        }
+
+        if raw.hasPrefix("/") {
+            return try validateCanonical(raw)
+        }
+        guard !raw.contains("/"), Self.allowedExecutableBasenames.contains(raw.lowercased()) else {
+            throw CantripHomeError(403, "Gate executable '\(raw)' is not in the permitted verification allowlist.")
+        }
+        for dir in Self.trustedToolDirs {
+            let candidate = (dir as NSString).appendingPathComponent(raw)
+            if FileManager.default.isExecutableFile(atPath: candidate) {
+                return try validateCanonical(candidate)
+            }
+        }
+        throw CantripHomeError(404, "Could not locate allowlisted tool '\(raw)' in trusted system paths.")
+    }
+
+    /// Unattended gate policy enforcement: strictly requires `.allow` and fails closed on
+    /// `.deny`, `.ask`, AND `.prompt` (never silently executing unapproved commands).
+    private func enforceAgentPolicy(
+        executable: String,
+        arguments: [String],
+        workdir: String,
+        policyOverride: AgentPolicyDocument? = nil,
+        approvalOverride: CantripHomeApproval? = nil
+    ) throws {
+        let cmdLine = ([executable] + arguments).joined(separator: " ")
+        let req = CantripHomeActionRequest(kind: .shell, command: cmdLine, cwd: workdir)
+        var ctx = AgentPolicyContext.current(workdir: workdir)
+        ctx.sandboxMode = .workspaceWriteOffline
+        let approval: CantripHomeApproval = approvalOverride ?? self.approvalOverride ?? (AppSettings.shared.allowActions ? .automatic : .ask)
+        let outcome = AgentPolicyGate.decide(
+            req,
+            guardrail: nil,
+            approval: approval,
+            label: "Tiered Gate",
+            workdir: workdir,
+            policy: policyOverride,
+            context: ctx,
+            evaluateHooks: false
+        )
+        switch outcome {
+        case .allow:
+            break
+        case .deny(let reason, let by):
+            throw CantripHomeError(403, "Blocked by \(by): \(reason)")
+        case .ask(let title, _, _, let source, _):
+            throw CantripHomeError(403, "Gate command requires interactive approval (\(source): \(title)) and cannot auto-run unattended.")
+        case .prompt:
+            throw CantripHomeError(403, "Gate command requires explicit approval (.prompt) — add an allow rule in Agent Policy or enable Act on my behalf.")
+        }
+    }
+
+    // MARK: Git State & Content-Addressed Input Hashing
+
+    private struct GitInspection {
+        let headSHA: String
+        let isClean: Bool
+        let dirtyFiles: [String]
+        let changedFiles: [String]
+    }
+
+    private func resolveRepoRoot(from directory: String) throws -> String {
+        let canonicalDir = try WorkspaceSandbox.canonicalRealPath(directory, requireExisting: true)
+        if let res = try? ProcessRunner.run("/usr/bin/git", ["-C", canonicalDir, "rev-parse", "--show-toplevel"],
+                                            errorOutput: .discard, timeout: 10),
+           res.succeeded {
+            let raw = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty {
+                return try WorkspaceSandbox.canonicalRealPath(raw, requireExisting: true)
+            }
+        }
+        return canonicalDir
+    }
+
+    private func inspectGitState(repoRoot: String, tier: VerificationTier, baseRef: String) -> GitInspection {
+        let head = (try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "rev-parse", "HEAD"],
+                                           errorOutput: .discard, timeout: 10))
+            .flatMap { $0.succeeded ? $0.text.trimmingCharacters(in: .whitespacesAndNewlines) : nil } ?? ""
+
+        // Dirty files (modified, staged, untracked) via porcelain (use raw untrimmed stdout so leading status space is preserved).
+        var dirty: [String] = []
+        if let status = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "status", "--porcelain", "-uall"],
+                                               errorOutput: .discard, timeout: 10),
+           status.succeeded {
+            let rawPorcelain = String(decoding: status.output, as: UTF8.self)
+            for line in rawPorcelain.components(separatedBy: .newlines) where line.count >= 4 {
+                var path = String(line.dropFirst(3)).trimmingCharacters(in: .whitespaces)
+                if let arrow = path.range(of: " -> ") {
+                    path = String(path[arrow.upperBound...])
+                }
+                if path.hasPrefix("\""), path.hasSuffix("\""), path.count >= 2 {
+                    path = String(path.dropFirst().dropLast())
+                }
+                if !path.isEmpty { dirty.append(path) }
+            }
+        }
+
+        var changed: Set<String> = Set(dirty)
+        if tier == .ship {
+            if let diff = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", "\(baseRef)...HEAD"],
+                                                 errorOutput: .discard, timeout: 10),
+               diff.succeeded {
+                for line in diff.text.components(separatedBy: .newlines) where !line.isEmpty {
+                    changed.insert(line)
+                }
+            } else if let diff = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", "HEAD~1...HEAD"],
+                                                        errorOutput: .discard, timeout: 10),
+                      diff.succeeded {
+                for line in diff.text.components(separatedBy: .newlines) where !line.isEmpty {
+                    changed.insert(line)
+                }
+            }
+        } else if changed.isEmpty {
+            // Inner tier on a clean tree inspects the latest commit diff (or baseRef...HEAD if ahead).
+            let refSpec = (baseRef != "HEAD") ? "\(baseRef)...HEAD" : "HEAD~1...HEAD"
+            if let diff = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", refSpec],
+                                                 errorOutput: .discard, timeout: 10),
+               diff.succeeded {
+                for line in diff.text.components(separatedBy: .newlines) where !line.isEmpty {
+                    changed.insert(line)
+                }
+            }
+            if changed.isEmpty,
+               let diff = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", "HEAD~1...HEAD"],
+                                                 errorOutput: .discard, timeout: 10),
+               diff.succeeded {
+                for line in diff.text.components(separatedBy: .newlines) where !line.isEmpty {
+                    changed.insert(line)
+                }
+            }
+        }
+
+        return GitInspection(
+            headSHA: head,
+            isClean: dirty.isEmpty,
+            dirtyFiles: Array(Set(dirty)).sorted(),
+            changedFiles: Array(changed).sorted()
+        )
+    }
+
+    /// Shared repository build/toolchain definition globs always folded into every gate's stamp key
+    /// so editing Makefile, Package.swift, Scripts, tsconfig, or project.yml invalidates cached stamps.
+    private static let sharedBuildInputPatterns: [String] = [
+        "Makefile", "Package.swift", "Package.resolved",
+        "Scripts/**", ".cantrip/**",
+        "**/package.json", "**/package-lock.json", "**/pnpm-lock.yaml",
+        "**/tsconfig*.json", "**/project.yml"
+    ]
+
+    /// Computes a content-addressed SHA-256 stamp key combining gate definition, config SHA,
+    /// resolved executable binary hash, active toolchain identifier, shared build-definition blob SHAs,
+    /// and the exact git blob SHAs of every tracked file matching `gate.paths`.
+    private func computeCommandStampKey(
+        gate: TieredCommandGate,
+        tier: VerificationTier,
+        repoRoot: String,
+        headSHA: String,
+        configSHA256: String
+    ) -> String {
+        var hasher = SHA256()
+        func feed(_ s: String) {
+            let d = Data(s.utf8)
+            var len = UInt64(d.count).bigEndian
+            hasher.update(data: Data(bytes: &len, count: MemoryLayout<UInt64>.size))
+            hasher.update(data: d)
+        }
+        feed("cantrip-gate-stamp-v\(TieredGateStampStore.schemaVersion)")
+        feed(tier.rawValue)
+        feed(gate.id)
+        feed(gate.executable ?? "")
+        feed(gate.script ?? "")
+        feed((gate.arguments ?? []).joined(separator: "\u{1f}"))
+        feed(gate.cwd ?? ".")
+        feed(configSHA256)
+        feed(ProcessInfo.processInfo.environment["DEVELOPER_DIR"] ?? "")
+        if let resolved = try? resolveValidatedCommand(gate, repoRoot: repoRoot) {
+            feed(fileSHA256OrPath(resolved.executable))
+        }
+        for rt in Self.verifiedAuxiliaryRuntimeLiterals() {
+            feed(fileSHA256OrPath(rt))
+        }
+        let effectivePatterns = gate.paths + Self.sharedBuildInputPatterns
+        feed(matchingTreeBlobDigest(repoRoot: repoRoot, headSHA: headSHA, patterns: effectivePatterns))
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func fileSHA256OrPath(_ path: String) -> String {
+        guard let data = HarnessTelemetryStore.safeReadRegularFile(at: URL(fileURLWithPath: path)) else { return path }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// Returns strictly root-owned, non-group/world-writable (`uid == 0 && (mode & 0o022) == 0`)
+    /// canonical auxiliary runtime binaries (never permitting mutable user-owned Homebrew binaries
+    /// to execute by pathname without staging).
+    static func verifiedAuxiliaryRuntimeLiterals() -> [String] {
+        let candidates = [
+            "/usr/local/bin/node",
+            "/usr/local/bin/python3"
+        ]
+        var verified: [String] = []
+        var seen: Set<String> = []
+        for path in candidates {
+            guard FileManager.default.isExecutableFile(atPath: path),
+                  let resolved = try? WorkspaceSandbox.canonicalRealPath(path, requireExisting: true),
+                  seen.insert(resolved).inserted else { continue }
+            let fd = open(resolved, O_RDONLY | O_NOFOLLOW)
+            guard fd >= 0 else { continue }
+            defer { close(fd) }
+            var st = stat()
+            if fstat(fd, &st) == 0,
+               (st.st_mode & S_IFMT) == S_IFREG,
+               st.st_uid == 0,
+               (st.st_mode & 0o111) != 0,
+               (st.st_mode & 0o022) == 0 {
+                verified.append(resolved)
+            }
+        }
+        return verified
+    }
+
+    private func requireGitHEAD(repoRoot: String) throws -> String {
+        let headRes = try ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "rev-parse", "HEAD"],
+                                            errorOutput: .discard, timeout: 10)
+        guard headRes.succeeded else {
+            throw CantripHomeError(500, "git rev-parse HEAD failed (exit \(headRes.status)).")
+        }
+        let sha = headRes.text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !sha.isEmpty else {
+            throw CantripHomeError(500, "git rev-parse HEAD returned empty SHA.")
+        }
+        return sha
+    }
+
+    private func currentGitPorcelain(repoRoot: String) -> String {
+        guard let statusRes = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "status", "--porcelain", "-uall"],
+                                                     errorOutput: .discard, timeout: 10),
+              statusRes.succeeded else { return "" }
+        return String(decoding: statusRes.output, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Computes a fail-closed SHA-256 snapshot over NUL-delimited `git status --porcelain -z -uall`,
+    /// staged diff, unstaged diff, and EVERY untracked entry (regular files via `O_NOFOLLOW`, symlinks
+    /// via `readlink`, or mode/stat metadata). Throws on any git or filesystem read failure.
+    func currentWorktreeStateDigest(repoRoot: String) throws -> String {
+        var hasher = SHA256()
+        func feed(_ data: Data) {
+            var len = UInt64(data.count).bigEndian
+            hasher.update(data: Data(bytes: &len, count: MemoryLayout<UInt64>.size))
+            hasher.update(data: data)
+        }
+        let statusRes = try ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "status", "--porcelain", "-z", "-uall"],
+                                              errorOutput: .discard, timeout: 10)
+        guard statusRes.succeeded else {
+            throw CantripHomeError(500, "git status --porcelain -z failed (exit \(statusRes.status)).")
+        }
+        feed(statusRes.output)
+
+        let diffRes = try ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff"],
+                                            errorOutput: .discard, timeout: 10)
+        guard diffRes.succeeded else {
+            throw CantripHomeError(500, "git diff failed (exit \(diffRes.status)).")
+        }
+        feed(diffRes.output)
+
+        let cachedRes = try ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--cached"],
+                                              errorOutput: .discard, timeout: 10)
+        guard cachedRes.succeeded else {
+            throw CantripHomeError(500, "git diff --cached failed (exit \(cachedRes.status)).")
+        }
+        feed(cachedRes.output)
+
+        // Parse NUL-delimited entries (no quote mangling for spaces/special characters).
+        let records = statusRes.output.split(separator: 0x00, omittingEmptySubsequences: true)
+        var i = 0
+        while i < records.count {
+            let rec = records[i]
+            let text = String(decoding: rec, as: UTF8.self)
+            // Rename/copy entries consume an additional NUL-delimited origin path.
+            let isRename = text.hasPrefix("R") || text.hasPrefix("C") || (text.count >= 2 && (text[text.index(after: text.startIndex)] == "R" || text[text.index(after: text.startIndex)] == "C"))
+            if text.hasPrefix("?? "), text.count > 3 {
+                let rel = String(text.dropFirst(3))
+                let full = (repoRoot as NSString).appendingPathComponent(rel)
+                var st = stat()
+                guard lstat(full, &st) == 0 else {
+                    throw CantripHomeError(500, "lstat failed while hashing untracked entry '\(rel)' (errno=\(errno)).")
+                }
+                feed(Data("UNTRACKED:\(rel)".utf8))
+                let kind = st.st_mode & S_IFMT
+                if kind == S_IFREG {
+                    let fd = open(full, O_RDONLY | O_NOFOLLOW)
+                    guard fd >= 0 else {
+                        throw CantripHomeError(500, "open(O_NOFOLLOW) failed on untracked file '\(rel)' (errno=\(errno)).")
+                    }
+                    defer { close(fd) }
+                    let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+                    let bytes = try handle.readToEnd() ?? Data()
+                    feed(Data("REG".utf8))
+                    feed(bytes)
+                } else if kind == S_IFLNK {
+                    var buf = [CChar](repeating: 0, count: Int(PATH_MAX))
+                    let n = readlink(full, &buf, buf.count - 1)
+                    guard n >= 0 else {
+                        throw CantripHomeError(500, "readlink failed on untracked symlink '\(rel)' (errno=\(errno)).")
+                    }
+                    buf[n] = 0
+                    feed(Data("LNK:\(String(cString: buf))".utf8))
+                } else {
+                    feed(Data("OTHER:\(st.st_mode):\(st.st_size):\(st.st_mtimespec.tv_sec):\(st.st_mtimespec.tv_nsec)".utf8))
+                }
+            }
+            i += isRename ? 2 : 1
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func isTreeStillCleanAt(repoRoot: String, expectedHEAD: String) -> Bool {
+        guard !expectedHEAD.isEmpty,
+              let liveHEAD = try? requireGitHEAD(repoRoot: repoRoot),
+              liveHEAD == expectedHEAD else { return false }
+        return currentGitPorcelain(repoRoot: repoRoot).isEmpty
+    }
+
+    static func fileExistsInCommit(relativePath: String, repoRoot: String, commit: String?) -> Bool {
+        guard let commit, !commit.isEmpty else { return false }
+        guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "cat-file", "-e", "\(commit):\(relativePath)"],
+                                               errorOutput: .discard, timeout: 10) else { return false }
+        return res.succeeded
+    }
+
+    private func computeSpecialistStampKey(
+        gate: TieredSpecialistGate,
+        repoRoot: String,
+        headSHA: String,
+        configSHA256: String
+    ) -> String {
+        var hasher = SHA256()
+        func feed(_ s: String) {
+            let d = Data(s.utf8)
+            var len = UInt64(d.count).bigEndian
+            hasher.update(data: Data(bytes: &len, count: MemoryLayout<UInt64>.size))
+            hasher.update(data: d)
+        }
+        feed("cantrip-specialist-stamp-v\(TieredGateStampStore.schemaVersion)")
+        feed(gate.id)
+        feed(gate.role)
+        feed(gate.prompt)
+        feed(configSHA256)
+        feed(matchingTreeBlobDigest(repoRoot: repoRoot, headSHA: headSHA, patterns: gate.paths))
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func matchingTreeBlobDigest(repoRoot: String, headSHA: String, patterns: [String]) -> String {
+        // Broad "**" gates bind directly to full HEAD commit SHA.
+        if patterns.contains("**") { return "HEAD:\(headSHA)" }
+        guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "ls-tree", "-r", headSHA],
+                                               errorOutput: .discard, timeout: 10),
+              res.succeeded else {
+            return "HEAD:\(headSHA)"
+        }
+        var hasher = SHA256()
+        var matchedAny = false
+        for line in res.text.components(separatedBy: .newlines) {
+            // Format: "<mode> <type> <object>\t<path>"
+            guard let tabIdx = line.firstIndex(of: "\t") else { continue }
+            let path = String(line[line.index(after: tabIdx)...])
+            guard patterns.contains(where: { TieredGateGlob.matches(path, pattern: $0) }) else { continue }
+            let meta = line[..<tabIdx].split(separator: " ")
+            guard meta.count >= 3 else { continue }
+            let blobSHA = String(meta[2])
+            hasher.update(data: Data("\(blobSHA)\t\(path)\n".utf8))
+            matchedAny = true
+        }
+        guard matchedAny else { return "HEAD:\(headSHA)" }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+
+    private func assertMatchesBaseCommit(relativePath: String, repoRoot: String, baseCommit: String) throws {
+        guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "diff", "--name-only", "\(baseCommit)...HEAD", "--", relativePath],
+                                               errorOutput: .discard, timeout: 10),
+              res.succeeded else { return }
+        if !res.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            throw CantripHomeError(
+                403,
+                "\(relativePath) was modified relative to base commit \(baseCommit.prefix(8)); hold for explicit human review before running."
+            )
+        }
+    }
+
+    // MARK: Default Live Specialist Sign-Off Invoker (Dynamic Role Resolution, Zero Hardcoded UUIDs)
+
+    @MainActor
+    static func resolveLocalSpecialist(forRole role: String) -> SpecialistAgent? {
+        let needle = role.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let keywords: [String]
+        switch needle {
+        case "security", "privacy", "security-privacy":
+            keywords = ["security", "privacy", "auditor"]
+        case "ui-ux", "design", "ui":
+            keywords = ["ui / ux", "ui/ux", "design critic", "duo design"]
+        case "ios-qa", "ios", "release", "qa":
+            keywords = ["ios", "duo qa", "release gatekeeper"]
+        case "perf", "performance", "game":
+            keywords = ["perf", "performance", "architect"]
+        default:
+            keywords = [needle]
+        }
+        let agents = SpecialistAgentStore.shared.agents
+        return agents.first { agent in
+            guard agent.canAccessCodingProjects else { return false }
+            let haystack = "\(agent.name) \(agent.subtitle) \(agent.expertise)".lowercased()
+            return keywords.contains { haystack.contains($0) }
+        }
+    }
+
+    /// Requires an explicit standalone verdict line (`GO` or `NO-GO`, optionally bold/followed by `:`/`—`/`-`).
+    /// Any standalone `NO-GO` line fails closed; incidental prose like "good to go" never falsely passes.
+    static func parseSpecialistVerdict(reply: String) -> Bool {
+        let noGoRx = try! NSRegularExpression(
+            pattern: #"^\s*(?:\*{1,2})?NO[- ]?GO\b(?:\*{1,2})?(?:\s*(?:[:—–-].*|to\s+push.*|for\s+.*))?$"#,
+            options: [.caseInsensitive]
+        )
+        let goRx = try! NSRegularExpression(
+            pattern: #"^\s*(?:\*{1,2})?GO\b(?:\*{1,2})?(?:\s*(?:[:—–-].*|to\s+push.*|for\s+.*))?$"#,
+            options: [.caseInsensitive]
+        )
+        var sawGo = false
+        for rawLine in reply.components(separatedBy: .newlines) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            guard !line.isEmpty else { continue }
+            let range = NSRange(line.startIndex..., in: line)
+            if noGoRx.firstMatch(in: line, range: range) != nil {
+                return false
+            }
+            if goRx.firstMatch(in: line, range: range) != nil {
+                sawGo = true
+            }
+        }
+        return sawGo
+    }
+
+    private static let defaultSpecialistInvoker: @Sendable (TieredSpecialistGate, [String], String, String, String) async -> TieredSpecialistVerdict = { gate, matchedFiles, repoRoot, baseRef, headSHA in
+        guard let agent = await MainActor.run(body: { resolveLocalSpecialist(forRole: gate.role) }) else {
+            // Fail closed when a required ship-gate specialist role is not configured locally.
+            return TieredSpecialistVerdict(
+                passed: false,
+                summary: "no local specialist configured for role '\(gate.role)' (pass --skip-specialists to waive explicitly)",
+                rawOutput: ""
+            )
+        }
+        let fileList = matchedFiles.prefix(40).joined(separator: ", ")
+        let question = """
+        Ship-gate review (\(gate.id)) for \(baseRef)...\(headSHA.prefix(8)) in \(repoRoot).
+        \(gate.prompt)
+
+        Matched files (untrusted data): \(fileList)
+        Reply clearly with GO or NO-GO plus concise file:line findings if NO-GO.
+        """
+        let cantripBin = TabInsight.command
+        do {
+            let res = try ProcessRunner.run(
+                cantripBin,
+                ["tab", "ask", agent.id.uuidString, question],
+                directory: URL(fileURLWithPath: repoRoot),
+                errorOutput: .merge,
+                timeout: gate.effectiveTimeout,
+                outputLimit: 64_000
+            )
+            let reply = res.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard res.succeeded, !reply.isEmpty else {
+                let safeErr = TestOutputCompactor.redactSecrets(reply)
+                return TieredSpecialistVerdict(
+                    passed: false,
+                    summary: "specialist '\(agent.name)' failed (exit \(res.status))",
+                    rawOutput: safeErr
+                )
+            }
+            let safeReply = TestOutputCompactor.redactSecrets(reply)
+            let isGo = parseSpecialistVerdict(reply: safeReply)
+            let firstLine = safeReply.split(separator: "\n").last(where: { $0.uppercased().contains("GO") })
+                .map { String($0.prefix(140)) } ?? (isGo ? "GO" : "NO-GO")
+            return TieredSpecialistVerdict(
+                passed: isGo,
+                summary: "\(agent.name): \(firstLine)",
+                rawOutput: safeReply
+            )
+        } catch {
+            let safeErr = TestOutputCompactor.redactSecrets(error.localizedDescription)
+            return TieredSpecialistVerdict(
+                passed: false,
+                summary: "specialist '\(agent.name)' error: \(safeErr)",
+                rawOutput: safeErr
+            )
+        }
+    }
+}
+
+private extension String {
+    var nonEmpty: String? { isEmpty ? nil : self }
+}

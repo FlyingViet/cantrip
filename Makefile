@@ -39,7 +39,7 @@ test-specialist-agents:
 	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test --filter SpecialistAgentsXCTests
 
 test-agent-policy:
-	@BIN="/tmp/cantrip-agent-policy-tests-$$$$"; HOME_DIR="$$(mktemp -d)"; \
+	@BIN="$${TMPDIR:-/tmp}/cantrip-agent-policy-tests-$$$$"; HOME_DIR="$$(mktemp -d)"; \
 	trap 'rm -rf "$$BIN" "$$HOME_DIR"' EXIT; \
 	swiftc Sources/Cantrip/ShellCommandText.swift Sources/Cantrip/AgentActionRequest.swift Sources/Cantrip/AgentPolicy.swift Sources/Cantrip/PrivacyGateSettings.swift Sources/Cantrip/AgentPolicySetup.swift Tests/AgentPolicyTests/ImportTests.swift Tests/AgentPolicyTests/main.swift -o "$$BIN" && HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" "$$BIN"
 
@@ -151,7 +151,7 @@ test-remote-images:
 	swiftc Sources/Cantrip/Log.swift Sources/Cantrip/SecretMasking.swift Sources/Cantrip/RemoteImageAttachments.swift Sources/Cantrip/RemoteGeneratedImages.swift Sources/Cantrip/PrivateMascot.swift Sources/Cantrip/SessionOutputFolders.swift Sources/Cantrip/CantripPaths.swift Tests/RemoteImageTests/main.swift -o "$$BIN" && "$$BIN"
 
 test-context:
-	@BIN="/tmp/cantrip-context-tests-$$$$"; \
+	@BIN="$${TMPDIR:-/tmp}/cantrip-context-tests-$$$$"; \
 	trap 'rm -f "$$BIN"' EXIT; \
 	swiftc Sources/Cantrip/ConversationContext.swift Tests/ContextTests/main.swift -o "$$BIN"; \
 	"$$BIN"
@@ -347,6 +347,22 @@ test-mcp-relay:
 # Runs the browser Remote's slash-command matching and caching code straight from webAppTemplate.
 test-web-slash:
 	@node Tests/WebSlashCommandTests/run.mjs
+
+test-windows-typecheck:
+	@cd Clients/CantripGatewayMac/windows && node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node ./node_modules/typescript/bin/tsc -p tsconfig.gateway.json
+
+test-windows:
+	@cd Clients/CantripGatewayMac/windows && node ./node_modules/typescript/bin/tsc -p tsconfig.json --noEmit && node ./node_modules/typescript/bin/tsc -p tsconfig.gateway.json && node ./node_modules/vitest/vitest.mjs run
+
+# Pre-push iOS/Duo Release (-O) simulator launch check reading bundle ID dynamically from project.yml.
+test-ios-release-launch:
+	@BUNDLE_ID="$$(awk '/PRODUCT_BUNDLE_IDENTIFIER:/ { print $$2; exit }' Clients/CantripIOS/project.yml)"; \
+	python3 Scripts/ios-release-launch-check.py \
+		--project Clients/CantripIOS/Hermes.xcodeproj \
+		--scheme Hermes \
+		--bundle-id "$$BUNDLE_ID" \
+		--device "iPhone Duo" \
+		--stay-alive 10
 
 run: app
 	-/usr/bin/osascript -e 'tell application id "com.brian.agentspotlight" to quit' 2>/dev/null

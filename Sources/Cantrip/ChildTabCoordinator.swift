@@ -1397,6 +1397,64 @@ enum ChildTabMerge {
             return .failed(label: ".cantrip/gate.json", detail: error.localizedDescription)
         }
 
+        // Compose with declarative `.cantrip/gates.json` ship gates when present on disk OR in baseCommit
+        // (deleting `.cantrip/gates.json` on a child branch fails closed and holds for human review).
+        let tieredPath = (worktree as NSString).appendingPathComponent(TieredGatesEngine.configRelativePath)
+        var tieredStat = stat()
+        let tieredPresentOnDisk = (lstat(tieredPath, &tieredStat) == 0)
+        let tieredPresentInBase = TieredGatesEngine.fileExistsInCommit(
+            relativePath: TieredGatesEngine.configRelativePath,
+            repoRoot: worktree,
+            commit: baseCommit
+        )
+        if tieredPresentOnDisk || tieredPresentInBase {
+            if !tieredPresentOnDisk && tieredPresentInBase {
+                return .failed(
+                    label: ".cantrip/gates.json",
+                    detail: "Child branch deleted .cantrip/gates.json relative to base commit; hold for explicit human review."
+                )
+            }
+            let engine = TieredGatesEngine()
+            let sem = DispatchSemaphore(value: 0)
+            final class Box: @unchecked Sendable { var result: Result<TieredGateRunReport, Error>? }
+            let box = Box()
+            Task.detached {
+                do {
+                    box.result = .success(try await engine.run(
+                        in: worktree,
+                        tier: .ship,
+                        base: baseCommit,
+                        useCache: true,
+                        includeSpecialists: false,
+                        requireTrust: true,
+                        baseCommitForTamperCheck: baseCommit,
+                        verbose: false
+                    ))
+                } catch {
+                    box.result = .failure(error)
+                }
+                sem.signal()
+            }
+            sem.wait()
+            switch box.result {
+            case .success(let report):
+                if !report.passed {
+                    let failed = report.entries.first { $0.status == .failed }
+                    return .failed(
+                        label: "gates:\(failed?.id ?? "ship")",
+                        detail: failed?.output ?? failed?.summary ?? "Ship gate failed."
+                    )
+                }
+                if passedLabel == nil {
+                    passedLabel = "gates:ship (\(report.ranCount) ran, \(report.cachedCount) cached)"
+                }
+            case .failure(let err):
+                return .failed(label: ".cantrip/gates.json", detail: err.localizedDescription)
+            case nil:
+                return .failed(label: ".cantrip/gates.json", detail: "Tiered ship gate did not return a result.")
+            }
+        }
+
         // Compose with Cantrip Hooks `PreMerge` event (global + hash-pinned trusted repo hooks).
         let hookGate = CantripHookEngine.shared.runPreMergeGate(
             worktree: worktree,

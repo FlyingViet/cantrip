@@ -135,7 +135,8 @@ extension CantripCLI {
             "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate))",
             "  Wall time: median=\(fmtMS(s.medianWallClockMS)) p95=\(fmtMS(s.p95WallClockMS)) · Avg turns/handoff: \(s.avgTurnsToDone.map { String(format: "%.1f", $0) } ?? "n/a")",
             "  Fallbacks: \(s.fallbackTurnCount) (\(fmtPct(s.fallbackRate))) · Done-When 1st-pass: \(s.doneWhenFirstPassCount)/\(s.doneWhenCheckedCount) (\(fmtPct(s.doneWhenFirstPassRate)))",
-            "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMS(s.avgSpecialistConsultMS)))"
+            "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMS(s.avgSpecialistConsultMS)))",
+            "  Gates: \(s.gateRuns) ran (\(s.gatePasses) pass / \(s.gateFails) fail) · \(s.gateCacheHits) cache hits (\(fmtPct(s.gateCacheHitRate))) · \(s.gateSkips) skipped · avg inner=\(fmtMS(s.avgInnerGateMS)) ship=\(fmtMS(s.avgShipGateMS))"
         ]
 
         switch s.groupBy {

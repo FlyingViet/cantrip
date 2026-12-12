@@ -321,6 +321,19 @@ final class CantripHookEngine: @unchecked Sendable {
         summary: String?
     ) -> String? {
         guard !Self.isPrivateContext(context) else { return nil }
+        // Failure-only test output compaction at the tool/hook boundary: collapses verbose passing
+        // test chatter into one concise summary line while preserving failure diagnostics & raw log path.
+        let effectiveSummary: String?
+        if let command, let raw = summary,
+           let compacted = TestOutputCompactor.compactToolOutputIfTestRunner(
+               command: command,
+               output: raw,
+               exitCode: Int32(exitCode ?? 0)
+           ) {
+            effectiveSummary = String(compacted.compactedText.prefix(1_200))
+        } else {
+            effectiveSummary = summary.map { String($0.prefix(600)) }
+        }
         let payload = CantripHookPayload(
             tabID: context.tabID,
             project: context.project,
@@ -333,7 +346,7 @@ final class CantripHookEngine: @unchecked Sendable {
             command: Self.maskSecrets(command),
             files: files?.isEmpty == false ? files : nil,
             exitCode: exitCode,
-            summary: Self.maskSecrets(summary.map { String($0.prefix(600)) })
+            summary: Self.maskSecrets(effectiveSummary)
         )
         let resolution = matchingHooks(for: .postToolUse, payload: payload)
         guard !resolution.hooks.isEmpty else { return nil }

@@ -287,6 +287,7 @@ COMMAND_ACTIONS = {
     "sandbox": {"status", "profile", "test", "set", "help"},
     "telemetry": {"summary", "help"},
     "eval": {"run", "help"},
+    "gates": {"plan", "run", "trust", "compact", "help"},
     "build-queue": {"run", "status", "list", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
 }

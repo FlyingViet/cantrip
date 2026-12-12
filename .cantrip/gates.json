@@ -1,0 +1,255 @@
+{
+  "version": 1,
+  "defaultBase": "main",
+  "inner_loop": [
+    {
+      "id": "cli-routing",
+      "label": "CLI routing unit tests (<1s)",
+      "paths": [
+        "Scripts/cantrip",
+        "Sources/Cantrip/CantripCLI.swift",
+        "Tests/CLIRoutingTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-cli-routing"],
+      "cwd": ".",
+      "runner": "pytest",
+      "timeoutSeconds": 10,
+      "cacheable": false
+    },
+    {
+      "id": "web-slash",
+      "label": "Web client tests (<1s)",
+      "paths": [
+        "Sources/Cantrip/RemoteControl/RemoteWebApp*.swift",
+        "Clients/CantripWeb/**",
+        "Tests/WebSlashCommandTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-web-slash"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 10,
+      "cacheable": false
+    },
+    {
+      "id": "windows-typecheck",
+      "label": "Windows Gateway TypeScript typecheck (<5s)",
+      "paths": [
+        "Clients/CantripGatewayMac/windows/**",
+        "Clients/CantripWindows/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-windows-typecheck"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 30,
+      "cacheable": false
+    },
+    {
+      "id": "repo-lint",
+      "label": "Repo linter, parity & privacy scan (<5s)",
+      "paths": [
+        "Sources/Cantrip/**",
+        "Clients/**",
+        "Scripts/**",
+        ".cantrip/**"
+      ],
+      "executable": "make",
+      "arguments": ["check"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 30,
+      "cacheable": false
+    },
+    {
+      "id": "host-policy-fast",
+      "label": "Fast host AgentPolicy unit suite (<3s)",
+      "paths": [
+        "Sources/Cantrip/AgentPolicy*.swift",
+        "Sources/Cantrip/ShellCommandText.swift",
+        "Sources/Cantrip/AgentActionRequest.swift",
+        "Sources/Cantrip/PrivacyGateSettings.swift",
+        "Tests/AgentPolicyTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-agent-policy"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 30,
+      "cacheable": false
+    },
+    {
+      "id": "host-context-fast",
+      "label": "Fast host ConversationContext unit suite (<3s)",
+      "paths": [
+        "Sources/Cantrip/ConversationContext.swift",
+        "Tests/ContextTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-context"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 30,
+      "cacheable": false
+    }
+  ],
+  "ship_gate": [
+    {
+      "id": "repo-check-and-privacy",
+      "label": "Full static lint, parity & public-repo privacy check",
+      "paths": ["**"],
+      "executable": "make",
+      "arguments": ["check"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 60,
+      "cacheable": true
+    },
+    {
+      "id": "cli-routing-ship",
+      "label": "CLI routing suite",
+      "paths": [
+        "Scripts/cantrip",
+        "Sources/Cantrip/CantripCLI.swift",
+        "Tests/CLIRoutingTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-cli-routing"],
+      "cwd": ".",
+      "runner": "pytest",
+      "timeoutSeconds": 30,
+      "cacheable": true
+    },
+    {
+      "id": "host-swift-ship",
+      "label": "Host SwiftPM verification suite",
+      "paths": [
+        "Sources/Cantrip/**",
+        "Tests/DuplexVoiceTests/**",
+        "Package.swift"
+      ],
+      "executable": "swift",
+      "arguments": [
+        "test",
+        "--filter",
+        "WorkspaceSandboxXCTests|HarnessTelemetryAndEvalXCTests|TieredGatesXCTests|HomeContextBloatXCTests"
+      ],
+      "cwd": ".",
+      "runner": "swift",
+      "timeoutSeconds": 240,
+      "cacheable": true
+    },
+    {
+      "id": "web-client-ship",
+      "label": "Web client suite",
+      "paths": [
+        "Sources/Cantrip/RemoteControl/RemoteWebApp*.swift",
+        "Clients/CantripWeb/**",
+        "Tests/WebSlashCommandTests/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-web-slash"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 60,
+      "cacheable": true
+    },
+    {
+      "id": "windows-client-ship",
+      "label": "Windows Electron typecheck & Vitest suite",
+      "paths": [
+        "Clients/CantripGatewayMac/windows/**",
+        "Clients/CantripWindows/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-windows"],
+      "cwd": ".",
+      "runner": "vitest",
+      "timeoutSeconds": 120,
+      "cacheable": true
+    },
+    {
+      "id": "gateway-mac-ship",
+      "label": "CantripGatewayMac macOS build-for-testing",
+      "paths": [
+        "Clients/CantripGatewayMac/Sources/**",
+        "Clients/CantripGatewayMac/Tests/**",
+        "Clients/CantripGatewayMac/project.yml",
+        "Clients/CantripIOS/Sources/**"
+      ],
+      "executable": "xcodebuild",
+      "arguments": [
+        "-project",
+        "Clients/CantripGatewayMac/CantripGatewayMac.xcodeproj",
+        "-scheme",
+        "CantripGatewayMac",
+        "-destination",
+        "platform=macOS",
+        "build-for-testing",
+        "CODE_SIGNING_ALLOWED=NO"
+      ],
+      "cwd": ".",
+      "runner": "swift",
+      "timeoutSeconds": 300,
+      "cacheable": true
+    },
+    {
+      "id": "ios-release-launch-ship",
+      "label": "Cantrip iOS / Duo Release (-O) simulator launch check",
+      "paths": [
+        "Clients/CantripIOS/**"
+      ],
+      "executable": "make",
+      "arguments": ["test-ios-release-launch"],
+      "cwd": ".",
+      "runner": "generic",
+      "timeoutSeconds": 420,
+      "cacheable": true
+    }
+  ],
+  "specialist_gates": [
+    {
+      "id": "security-privacy-signoff",
+      "label": "Security, Privacy & Public-Repo Auditor",
+      "role": "security",
+      "paths": [
+        "Sources/Cantrip/AgentPolicy*.swift",
+        "Sources/Cantrip/WorkspaceSandbox*.swift",
+        "Sources/Cantrip/ActionBroker*.swift",
+        "Sources/Cantrip/Secret*.swift",
+        "Sources/Cantrip/EventTriggers.swift",
+        "Sources/Cantrip/TieredGates*.swift",
+        "Sources/Cantrip/HarnessTelemetry.swift",
+        ".cantrip/**"
+      ],
+      "prompt": "Audit the stabilized ship diff for security bypasses, command/path injection, secret exposure, or public-repo privacy leaks.",
+      "timeoutSeconds": 180
+    },
+    {
+      "id": "ui-ux-design-signoff",
+      "label": "UI / UX & Duo Design Critic",
+      "role": "ui-ux",
+      "paths": [
+        "Clients/CantripIOS/Sources/**",
+        "Clients/CantripGatewayMac/Sources/**",
+        "Clients/CantripGatewayMac/windows/src/gateway/ui/**",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp*.swift",
+        "Sources/Cantrip/Launcher/**"
+      ],
+      "prompt": "Review UI layout, Duo HIG parity, WCAG AA contrast, touch targets, and empty/error states in the stabilized diff.",
+      "timeoutSeconds": 180
+    },
+    {
+      "id": "ios-qa-release-signoff",
+      "label": "iOS / Duo QA & Release Gatekeeper",
+      "role": "ios-qa",
+      "paths": [
+        "Clients/CantripIOS/**",
+        "Clients/CantripFamiliar/**"
+      ],
+      "prompt": "Verify iOS/Duo Release build stability, simulator launch checks, and crash-safety for the stabilized diff.",
+      "timeoutSeconds": 180
+    }
+  ]
+}

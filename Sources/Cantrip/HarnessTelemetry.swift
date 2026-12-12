@@ -16,6 +16,7 @@ enum HarnessTelemetryEventKind: String, Codable, Sendable {
     case handoff
     case hook
     case consult
+    case gate
 }
 
 /// Coarse tab category — never stores free-form tab titles or repository paths.
@@ -68,6 +69,11 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
 
     // Specialist consult metrics
     var specialistKind: String?
+
+    // Tiered verification gate metrics (anonymized gateKey for custom repo gates)
+    var gateKey: String?
+    var gateTier: String?
+    var gateStatus: String?
 }
 
 // MARK: - Aggregation Summary (Real Data Only — Optional When Absent)
@@ -144,6 +150,15 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
 
     let sandboxedTurnCount: Int
     let sandboxViolationTotal: Int
+
+    let gateRuns: Int
+    let gatePasses: Int
+    let gateFails: Int
+    let gateCacheHits: Int
+    let gateSkips: Int
+    let gateCacheHitRate: Double?
+    let avgInnerGateMS: Int?
+    let avgShipGateMS: Int?
 
     let byModel: [HarnessModelBreakdown]
     let byTab: [HarnessTabBreakdown]
@@ -366,6 +381,29 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         append(rec)
     }
 
+    func recordGate(
+        gateID: String,
+        tier: String,
+        status: String,
+        durationMS: Int,
+        timestamp: Date = Date()
+    ) {
+        let allowedTiers: Set<String> = ["inner", "ship", "specialist"]
+        let allowedStatuses: Set<String> = ["pass", "fail", "cache_hit", "skip", "hit"]
+        let safeTier = allowedTiers.contains(tier.lowercased()) ? tier.lowercased() : "inner"
+        let safeStatus = allowedStatuses.contains(status.lowercased()) ? status.lowercased() : "hit"
+        let rec = HarnessTelemetryRecord(
+            schemaVersion: 1,
+            kind: .gate,
+            timestamp: timestamp,
+            wallClockMS: max(0, durationMS),
+            gateKey: anonymizedID(gateID, prefix: "gate"),
+            gateTier: safeTier,
+            gateStatus: safeStatus
+        )
+        append(rec)
+    }
+
     // MARK: Persistence (O_NOFOLLOW + fstat owner/mode verified, fail-closed on symlinks)
 
     @discardableResult
@@ -478,6 +516,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         let handoffs = records.filter { $0.kind == .handoff }
         let hooks = records.filter { $0.kind == .hook }
         let consults = records.filter { $0.kind == .consult }
+        let gates = records.filter { $0.kind == .gate }
 
         let turnsWithInput = turns.compactMap(\.inputTokens)
         let turnsWithCached = turns.compactMap(\.cachedTokens)
@@ -513,6 +552,18 @@ final class HarnessTelemetryStore: @unchecked Sendable {
 
         let sandboxedTurns = turns.filter { $0.sandboxMode == WorkspaceSandboxMode.workspaceWrite.rawValue || $0.sandboxMode == WorkspaceSandboxMode.workspaceWriteOffline.rawValue }.count
         let sandboxViolations = turns.compactMap(\.sandboxViolationCount).reduce(0, +)
+
+        let gatePasses = gates.filter { $0.gateStatus == "pass" }.count
+        let gateFails = gates.filter { $0.gateStatus == "fail" }.count
+        let gateCacheHits = gates.filter { $0.gateStatus == "cache_hit" }.count
+        let gateSkips = gates.filter { $0.gateStatus == "skip" }.count
+        let gateRuns = gatePasses + gateFails
+        let gateCacheDenom = gateRuns + gateCacheHits
+        let gateCacheHitRate: Double? = gateCacheDenom == 0 ? nil : Double(gateCacheHits) / Double(gateCacheDenom)
+        let innerMS = gates.filter { $0.gateTier == "inner" && ($0.gateStatus == "pass" || $0.gateStatus == "fail") }.compactMap(\.wallClockMS)
+        let shipMS = gates.filter { $0.gateTier == "ship" && ($0.gateStatus == "pass" || $0.gateStatus == "fail") }.compactMap(\.wallClockMS)
+        let avgInnerGateMS: Int? = innerMS.isEmpty ? nil : innerMS.reduce(0, +) / innerMS.count
+        let avgShipGateMS: Int? = shipMS.isEmpty ? nil : shipMS.reduce(0, +) / shipMS.count
 
         // By Model
         let modelGroups = Dictionary(grouping: turns) { "\($0.backend ?? "other")|\($0.model ?? "default")" }
@@ -613,6 +664,14 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             doneWhenFirstPassRate: firstPassRate,
             sandboxedTurnCount: sandboxedTurns,
             sandboxViolationTotal: sandboxViolations,
+            gateRuns: gateRuns,
+            gatePasses: gatePasses,
+            gateFails: gateFails,
+            gateCacheHits: gateCacheHits,
+            gateSkips: gateSkips,
+            gateCacheHitRate: gateCacheHitRate,
+            avgInnerGateMS: avgInnerGateMS,
+            avgShipGateMS: avgShipGateMS,
             byModel: byModel,
             byTab: byTab,
             byHook: byHook

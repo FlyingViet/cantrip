@@ -364,7 +364,7 @@ enum WorkspaceSandbox {
     static func verifyNoMultiLinkFiles(
         in directory: String,
         label: String = "writable root",
-        maxEntries: Int = 50_000
+        maxEntries: Int = 250_000
     ) throws {
         var stack: [String] = [directory]
         var checked = 0
@@ -420,7 +420,10 @@ enum WorkspaceSandbox {
         backend: BackendKind? = nil,
         includeBuildCaches: Bool = true,
         localEndpointPort: Int? = nil,
-        privateTempRootOverride: URL? = nil
+        privateTempRootOverride: URL? = nil,
+        extraReadOnlyLiterals: [String] = [],
+        restrictExecToTrustedRoots: Bool = false,
+        extraExecLiterals: [String] = []
     ) throws -> WorkspaceSandboxProfile {
         guard mode.isActive else {
             throw WorkspaceSandboxError(400, "Cannot generate a Seatbelt profile for sandbox mode 'off'.")
@@ -456,7 +459,9 @@ enum WorkspaceSandbox {
         }
 
         // Narrow read-only config files + isolated per-tab backend runtime state (never global multi-tab session trees).
-        var extraReadLiterals: [String] = []
+        var extraReadLiterals: [String] = (extraReadOnlyLiterals + extraExecLiterals).compactMap {
+            try? canonicalRealPath($0, requireExisting: true)
+        }
         let gitconfigPath = "\(homeReal)/.gitconfig"
         if FileManager.default.fileExists(atPath: gitconfigPath),
            let resolvedGitConfig = try? canonicalRealPath(gitconfigPath, requireExisting: true) {
@@ -502,7 +507,29 @@ enum WorkspaceSandbox {
             "",
             ";; Minimal process, dyld, PTY, and POSIX runtime rules",
             "(allow process-fork)",
-            "(allow process-exec)",
+        ]
+        if restrictExecToTrustedRoots {
+            var execSubpaths = [
+                "/bin", "/usr/bin", "/sbin", "/usr/sbin", "/System"
+            ] + verifiedRootOwnedXcodeRoots()
+            execSubpaths = orderedUnique(execSubpaths)
+            // Strictly separate read-only literals from execute literals (read-only grants NEVER imply process-exec).
+            let execLits = orderedUnique(extraExecLiterals.compactMap {
+                try? canonicalRealPath($0, requireExisting: true)
+            })
+            lines.append(";; Kernel-enforced child process-exec allowlist (root-owned system/Xcode roots + explicit staged exec literals only)")
+            lines.append("(allow process-exec")
+            for sp in execSubpaths {
+                lines.append("  (subpath \"\(escapeSBPLString(sp))\")")
+            }
+            for lit in execLits {
+                lines.append("  (literal \"\(escapeSBPLString(lit))\")")
+            }
+            lines.append(")")
+        } else {
+            lines.append("(allow process-exec)")
+        }
+        lines += [
             "(allow signal (target self))",
             "(allow process-info* (target self))",
             "(allow sysctl-read)",
@@ -707,7 +734,10 @@ enum WorkspaceSandbox {
         tabID: UUID? = nil,
         backend: BackendKind? = nil,
         extraAllowedEnvKeys: Set<String> = [],
-        localEndpointPort: Int? = nil
+        localEndpointPort: Int? = nil,
+        extraReadOnlyLiterals: [String] = [],
+        restrictExecToTrustedRoots: Bool = false,
+        extraExecLiterals: [String] = []
     ) throws -> WrappedLaunch {
         let profile = try generateProfile(
             mode: mode,
@@ -715,7 +745,10 @@ enum WorkspaceSandbox {
             tabID: tabID,
             backend: backend,
             includeBuildCaches: true,
-            localEndpointPort: localEndpointPort
+            localEndpointPort: localEndpointPort,
+            extraReadOnlyLiterals: extraReadOnlyLiterals,
+            restrictExecToTrustedRoots: restrictExecToTrustedRoots,
+            extraExecLiterals: extraExecLiterals
         )
         let materialized = try materializeProfile(profile)
         let env = sanitizedEnvironment(
@@ -1284,13 +1317,27 @@ enum WorkspaceSandbox {
     }
 
     /// Resolves versioned active Xcode bundles (e.g. `/Applications/Xcode_26.6.app`, `/Applications/Xcode-beta.app`)
-    /// from `DEVELOPER_DIR` and `/var/db/xcode_select_link` so `xcrun` toolchains work read-only under Seatbelt.
+    /// from `DEVELOPER_DIR` and `/var/db/xcode_select_link`, verifying root ownership (`uid == 0`) and
+    /// non-group/world-writability (`(mode & 0o022) == 0`) on the bundle and `Contents/Developer`.
     private static func activeXcodeReadRoots() -> [String] {
-        var candidates: [String] = []
-        if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
-            candidates.append(devDir)
+        verifiedRootOwnedXcodeRoots()
+    }
+
+    static func verifiedRootOwnedXcodeRoots(
+        candidatesOverride: [String]? = nil,
+        allowedPrefix: String = "/Applications/Xcode",
+        requiredUID: uid_t = 0
+    ) -> [String] {
+        var candidates: [String]
+        if let candidatesOverride {
+            candidates = candidatesOverride
+        } else {
+            candidates = ["/Applications/Xcode.app"]
+            if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
+                candidates.append(devDir)
+            }
+            candidates.append("/var/db/xcode_select_link")
         }
-        candidates.append("/var/db/xcode_select_link")
         var roots: [String] = []
         for raw in candidates {
             guard let resolved = try? canonicalRealPath(raw, requireExisting: true) else { continue }
@@ -1300,9 +1347,19 @@ enum WorkspaceSandbox {
             } else {
                 bundleRoot = resolved
             }
-            if bundleRoot.hasPrefix("/Applications/Xcode"), bundleRoot.hasSuffix(".app") {
-                roots.append(bundleRoot)
-            }
+            guard bundleRoot.hasPrefix(allowedPrefix), bundleRoot.hasSuffix(".app") else { continue }
+            var rootStat = stat()
+            guard lstat(bundleRoot, &rootStat) == 0,
+                  (rootStat.st_mode & S_IFMT) == S_IFDIR,
+                  rootStat.st_uid == requiredUID,
+                  (rootStat.st_mode & 0o022) == 0 else { continue }
+            let devPath = (bundleRoot as NSString).appendingPathComponent("Contents/Developer")
+            var devStat = stat()
+            guard lstat(devPath, &devStat) == 0,
+                  (devStat.st_mode & S_IFMT) == S_IFDIR,
+                  devStat.st_uid == requiredUID,
+                  (devStat.st_mode & 0o022) == 0 else { continue }
+            roots.append(bundleRoot)
         }
         return orderedUnique(roots)
     }

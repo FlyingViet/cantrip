@@ -77,7 +77,9 @@ class CLIRoutingTests(unittest.TestCase):
                      ["sandbox", "set", "ABCDEF12", "workspace-write"],
                      ["telemetry"], ["telemetry", "summary", "--days", "7", "--by", "model"],
                      ["telemetry", "summary", "--by", "hook", "--json"],
-                     ["eval"], ["eval", "run"], ["eval", "run", "--suite", "policy", "--json"]]:
+                     ["eval"], ["eval", "run"], ["eval", "run", "--suite", "policy", "--json"],
+                     ["gates"], ["gates", "plan"], ["gates", "plan", "--tier", "ship", "--base", "main"],
+                     ["gates", "run", "--tier", "inner"], ["gates", "trust"], ["gates", "compact"]]:
             self.assertTrue(self.routed(*args), args)
 
     def test_questions_stay_questions(self):
@@ -90,6 +92,7 @@ class CLIRoutingTests(unittest.TestCase):
                      ["sandbox", "games", "for", "switch?"],
                      ["telemetry", "basics", "for", "games?"],
                      ["eval", "expression", "in", "python?"],
+                     ["gates", "of", "hell", "meaning?"],
                      ["why", "is", "the", "sky", "blue"], ["summarize", "privacy", "test"]]:
             self.assertFalse(self.routed(*args), args)
         self.assertFalse(self.routed())

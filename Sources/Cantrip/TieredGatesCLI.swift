@@ -1,0 +1,258 @@
+import Foundation
+
+// MARK: - CLI (`cantrip gates plan|run|trust|compact`)
+
+extension CantripCLI {
+    static let gatesUsage = """
+    Usage:
+      cantrip gates plan [--tier inner|ship] [--base REF] [--dir PATH] [--no-cache] [--json]
+      cantrip gates run --tier inner|ship [--base REF] [--dir PATH] [--no-cache] [--skip-specialists] [--verbose] [--json]
+      cantrip gates trust [--dir PATH] [--revoke] [--json]
+      cantrip gates compact [--runner auto|swift|vitest|jest|pytest|cargo|go] [--exit-code N] [--command CMD] [--json]
+    """
+
+    static func gates(_ arguments: [String]) throws -> Int32 {
+        let first = arguments.first?.lowercased() ?? "plan"
+        if first == "help" || first == "--help" || first == "-h" {
+            print(gatesUsage)
+            return 0
+        }
+        let rest = arguments.first == nil ? [] : Array(arguments.dropFirst())
+        let json = rest.contains("--json")
+
+        switch first {
+        case "plan":
+            var tier: VerificationTier = .inner
+            var base: String?
+            var dir = FileManager.default.currentDirectoryPath
+            var useCache = true
+            var idx = 0
+            while idx < rest.count {
+                switch rest[idx] {
+                case "--tier":
+                    idx += 1
+                    guard idx < rest.count, let parsed = VerificationTier(rawValue: rest[idx].lowercased()) else {
+                        throw Failure(message: "--tier must be inner or ship.", code: 2)
+                    }
+                    tier = parsed
+                case "--base":
+                    idx += 1
+                    guard idx < rest.count else { throw Failure(message: "--base requires a git ref.", code: 2) }
+                    base = rest[idx]
+                case "--dir":
+                    idx += 1
+                    guard idx < rest.count else { throw Failure(message: "--dir requires a path.", code: 2) }
+                    dir = rest[idx]
+                case "--no-cache":
+                    useCache = false
+                case "--json":
+                    break
+                default:
+                    throw Failure(message: "Unknown option \(rest[idx]).\n\(gatesUsage)", code: 2)
+                }
+                idx += 1
+            }
+            let engine = TieredGatesEngine()
+            let plan = try engine.plan(in: dir, tier: tier, base: base, useCache: useCache)
+            if json {
+                printEncodedJSON(plan)
+            } else {
+                print("Cantrip gates plan (\(plan.tier.rawValue)) — \(plan.repoRoot)")
+                print("  Base: \(plan.baseRef) · HEAD: \(plan.headSHA.prefix(8)) · Tree: \(plan.isCleanTree ? "clean" : "dirty") · Trust: \(plan.trusted ? "trusted" : "untrusted (run `cantrip gates trust`)")")
+                print("  Changed files (\(plan.changedFiles.count)): \(plan.changedFiles.prefix(8).joined(separator: ", "))\(plan.changedFiles.count > 8 ? " …" : "")")
+                for entry in plan.entries {
+                    let tag = entry.cached ? "CACHE" : (entry.selected ? "RUN  " : "SKIP ")
+                    print("  [\(tag)] \(entry.id) (\(entry.kind)) — \(entry.reason)")
+                }
+            }
+            return 0
+
+        case "run":
+            var tier: VerificationTier = .inner
+            var base: String?
+            var dir = FileManager.default.currentDirectoryPath
+            var useCache = true
+            var includeSpecialists = true
+            var verbose = false
+            var idx = 0
+            while idx < rest.count {
+                switch rest[idx] {
+                case "--tier":
+                    idx += 1
+                    guard idx < rest.count, let parsed = VerificationTier(rawValue: rest[idx].lowercased()) else {
+                        throw Failure(message: "--tier must be inner or ship.", code: 2)
+                    }
+                    tier = parsed
+                case "--base":
+                    idx += 1
+                    guard idx < rest.count else { throw Failure(message: "--base requires a git ref.", code: 2) }
+                    base = rest[idx]
+                case "--dir":
+                    idx += 1
+                    guard idx < rest.count else { throw Failure(message: "--dir requires a path.", code: 2) }
+                    dir = rest[idx]
+                case "--no-cache":
+                    useCache = false
+                case "--skip-specialists":
+                    includeSpecialists = false
+                case "--verbose":
+                    verbose = true
+                case "--json":
+                    break
+                default:
+                    throw Failure(message: "Unknown option \(rest[idx]).\n\(gatesUsage)", code: 2)
+                }
+                idx += 1
+            }
+            let engine = TieredGatesEngine()
+            let capturedDir = dir
+            let capturedTier = tier
+            let capturedBase = base
+            let capturedUseCache = useCache
+            let capturedSpecialists = includeSpecialists
+            let capturedVerbose = verbose
+            let report = try runAsyncSync {
+                try await engine.run(
+                    in: capturedDir,
+                    tier: capturedTier,
+                    base: capturedBase,
+                    useCache: capturedUseCache,
+                    includeSpecialists: capturedSpecialists,
+                    requireTrust: true,
+                    verbose: capturedVerbose
+                )
+            }
+            if json {
+                printEncodedJSON(report)
+            } else {
+                let verdict = report.passed ? "PASS" : "FAIL"
+                print("Cantrip gates (\(report.tier.rawValue)) — \(verdict) in \(report.durationMS)ms · ran=\(report.ranCount) cached=\(report.cachedCount) skipped=\(report.skippedCount) failed=\(report.failedCount)")
+                for entry in report.entries {
+                    let badge: String
+                    switch entry.status {
+                    case .passed: badge = "PASS "
+                    case .failed: badge = "FAIL "
+                    case .cached: badge = "CACHE"
+                    case .skipped: badge = "SKIP "
+                    }
+                    print("  [\(badge)] \(entry.id) — \(entry.summary)")
+                    if let out = entry.output, !out.isEmpty {
+                        print(out)
+                    }
+                }
+            }
+            return report.passed ? 0 : 1
+
+        case "trust":
+            var dir = FileManager.default.currentDirectoryPath
+            var revoke = false
+            var idx = 0
+            while idx < rest.count {
+                switch rest[idx] {
+                case "--dir":
+                    idx += 1
+                    guard idx < rest.count else { throw Failure(message: "--dir requires a path.", code: 2) }
+                    dir = rest[idx]
+                case "--revoke":
+                    revoke = true
+                case "--json":
+                    break
+                default:
+                    throw Failure(message: "Unknown option \(rest[idx]).\n\(gatesUsage)", code: 2)
+                }
+                idx += 1
+            }
+            let engine = TieredGatesEngine()
+            let loaded = try engine.loadConfig(in: dir)
+            if revoke {
+                try engine.trustStore.revoke(repoRoot: loaded.repoRoot)
+                if json {
+                    printJSON(["repoRoot": loaded.repoRoot, "trusted": false])
+                } else {
+                    print("Revoked trust for \(loaded.repoRoot)/.cantrip/gates.json")
+                }
+            } else {
+                try engine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
+                if json {
+                    printJSON(["repoRoot": loaded.repoRoot, "trusted": true, "sha256": loaded.sha256])
+                } else {
+                    print("Trusted \(loaded.repoRoot)/.cantrip/gates.json (sha256: \(loaded.sha256.prefix(16)))")
+                }
+            }
+            return 0
+
+        case "compact":
+            var runner: TestRunnerKind = .auto
+            var exitCode: Int32 = 0
+            var command: String?
+            var idx = 0
+            while idx < rest.count {
+                switch rest[idx] {
+                case "--runner":
+                    idx += 1
+                    guard idx < rest.count, let parsed = TestRunnerKind(rawValue: rest[idx].lowercased()) else {
+                        throw Failure(message: "--runner must be auto, swift, vitest, jest, pytest, cargo, go, or generic.", code: 2)
+                    }
+                    runner = parsed
+                case "--exit-code":
+                    idx += 1
+                    guard idx < rest.count, let code = Int32(rest[idx]) else {
+                        throw Failure(message: "--exit-code must be an integer.", code: 2)
+                    }
+                    exitCode = code
+                case "--command":
+                    idx += 1
+                    guard idx < rest.count else { throw Failure(message: "--command requires text.", code: 2) }
+                    command = rest[idx]
+                case "--json":
+                    break
+                default:
+                    throw Failure(message: "Unknown option \(rest[idx]).\n\(gatesUsage)", code: 2)
+                }
+                idx += 1
+            }
+            let raw = String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self)
+            let result = TestOutputCompactor.compact(
+                output: raw,
+                command: command,
+                exitCode: exitCode,
+                runnerHint: runner,
+                saveRawLog: true
+            )
+            if json {
+                printEncodedJSON(result)
+            } else {
+                print(result.compactedText)
+            }
+            return exitCode == 0 ? 0 : 1
+
+        default:
+            throw Failure(message: "Unknown gates action \(first).\n\(gatesUsage)", code: 2)
+        }
+    }
+
+    private static func printEncodedJSON<T: Encodable>(_ value: T) {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        encoder.dateEncodingStrategy = .iso8601
+        if let data = try? encoder.encode(value), let text = String(data: data, encoding: .utf8) {
+            print(text)
+        }
+    }
+
+    private static func runAsyncSync<T: Sendable>(_ work: @escaping @Sendable () async throws -> T) throws -> T {
+        let sem = DispatchSemaphore(value: 0)
+        let box = AsyncResultBox<T>()
+        Task.detached {
+            do { box.result = .success(try await work()) }
+            catch { box.result = .failure(error) }
+            sem.signal()
+        }
+        sem.wait()
+        return try box.result!.get()
+    }
+}
+
+private final class AsyncResultBox<V>: @unchecked Sendable {
+    var result: Result<V, Error>?
+}
