@@ -9,6 +9,7 @@ enum CantripHomeCapabilities {
             CantripHomeTabControlBlocks.protocolGuidance,
             CantripHomeActionBlocks.protocolGuidance,
             CantripHomeTriggerBlocks.protocolGuidance,
+            CantripHandoffChaining.protocolGuidance,
         ].joined(separator: "\n\n")
     }
 

@@ -71,6 +71,14 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
     var originSessionID: UUID? = nil
     /// Set once a terminal report-back card has been posted into the originating chat (idempotent across restarts).
     var reportBackPostedAt: Date? = nil
+    /// Ordered batch metadata when Home dispatched multiple handoffs in one reply.
+    var batchIndex: Int? = nil
+    var batchTotal: Int? = nil
+    var dependsOnHandoffID: UUID? = nil
+    /// Lightweight automatic follow-up hooks (`notify`, `triggerAgent`, `handoffToTab`).
+    var onComplete: [CantripHandoffOnCompleteHook]? = nil
+    var onCompleteFiredAt: Date? = nil
+    var chainDepth: Int? = nil
 
     var isActive: Bool { status == .queued || status == .running }
     var isInChildTab: Bool { parentTabID != nil }
@@ -94,6 +102,12 @@ struct CantripHomeDelegation: Codable, Equatable, Identifiable {
         item["queueItemID"] = queueItemID?.uuidString
         item["mergedFromIDs"] = mergedFromIDs?.map(\.uuidString)
         item["mergedIntoID"] = mergedIntoID?.uuidString
+        item["batchIndex"] = batchIndex
+        item["batchTotal"] = batchTotal
+        item["dependsOnHandoffID"] = dependsOnHandoffID?.uuidString
+        if let hooks = onComplete, !hooks.isEmpty {
+            item["onCompleteSummary"] = hooks.map(\.displaySummary).joined(separator: " · ")
+        }
         if isAgent == true {
             item["isAgent"] = true
             item["agentIcon"] = agentIcon
@@ -337,6 +351,8 @@ struct CantripHomeDelegationProposal: Decodable {
     var dependsOn: String?
     /// Start it now in a new child tab of a busy `tabID` instead of waiting in its queue.
     var childTab: Bool?
+    /// Optional automatic follow-up hooks (`notify`, `triggerAgent`, `handoffToTab`).
+    var onComplete: [CantripHandoffOnCompleteHook]?
 
     init(tabID: UUID, summary: String?, prompt: String?) {
         self.tabID = tabID
@@ -345,7 +361,7 @@ struct CantripHomeDelegationProposal: Decodable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case tabID, agentID, newTab, summary, prompt, goal, context, constraints, doneWhen, dependsOn, childTab
+        case tabID, agentID, newTab, summary, prompt, goal, context, constraints, doneWhen, dependsOn, childTab, onComplete
     }
 
     init(from decoder: Decoder) throws {
@@ -375,6 +391,11 @@ struct CantripHomeDelegationProposal: Decodable {
             childTab = flag
         } else if let text = try? container.decodeIfPresent(String.self, forKey: .childTab) {
             childTab = text.lowercased() == "true"
+        }
+        if let hooks = try? container.decodeIfPresent([CantripHandoffOnCompleteHook].self, forKey: .onComplete) {
+            onComplete = hooks
+        } else if let single = try? container.decodeIfPresent(CantripHandoffOnCompleteHook.self, forKey: .onComplete) {
+            onComplete = [single]
         }
     }
 
@@ -643,14 +664,19 @@ final class CantripHomeDelegations {
             for messageIndex in host.messages.indices
             where host.messages[messageIndex].delegations.contains(where: {
                 $0.isActive || $0.followsChild || ($0.isAgent == true && $0.reportBackPostedAt == nil)
+                    || (!$0.isActive && $0.onCompleteFiredAt == nil && !($0.onComplete ?? []).isEmpty)
             }) {
                 for index in host.messages[messageIndex].delegations.indices {
                     let current = host.messages[messageIndex].delegations[index]
                     let needsAgentDelivery = current.isAgent == true && !current.isActive && current.reportBackPostedAt == nil
-                    guard current.isActive || current.followsChild || needsAgentDelivery else { continue }
-                    let next = (current.isActive || current.followsChild)
+                    let needsChain = !current.isActive && current.onCompleteFiredAt == nil && !(current.onComplete ?? []).isEmpty
+                    guard current.isActive || current.followsChild || needsAgentDelivery || needsChain else { continue }
+                    var next = (current.isActive || current.followsChild)
                         ? advanced(current, claimed: &claimed, now: now, waitsForAnswer: true)
                         : current
+                    if !next.isActive, next.onCompleteFiredAt == nil, !(next.onComplete ?? []).isEmpty {
+                        _ = CantripHandoffChaining.executeIfNeeded(delegation: &next, manager: manager, now: now)
+                    }
                     if next != current {
                         host.messages[messageIndex].delegations[index] = next
                         changedFlag = changedFlag || next.status != current.status

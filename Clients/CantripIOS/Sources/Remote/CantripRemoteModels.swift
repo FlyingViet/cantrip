@@ -290,11 +290,16 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
     var agentIcon: String? = nil
     var agentAccent: String? = nil
     var consultedAgents: [String]? = nil
+    var batchIndex: Int? = nil
+    var batchTotal: Int? = nil
+    var dependsOnHandoffID: String? = nil
+    var onCompleteSummary: String? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, tabID, tabTitle, summary, prompt, status, startedAt, finishedAt
         case latestStatus, needsInput, result, error
         case isAgent, agentIcon, agentAccent, consultedAgents
+        case batchIndex, batchTotal, dependsOnHandoffID, onCompleteSummary
     }
 
     init(
@@ -313,7 +318,11 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
         isAgent: Bool? = nil,
         agentIcon: String? = nil,
         agentAccent: String? = nil,
-        consultedAgents: [String]? = nil
+        consultedAgents: [String]? = nil,
+        batchIndex: Int? = nil,
+        batchTotal: Int? = nil,
+        dependsOnHandoffID: String? = nil,
+        onCompleteSummary: String? = nil
     ) {
         self.id = id
         self.tabID = tabID
@@ -331,6 +340,10 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
         self.agentIcon = agentIcon
         self.agentAccent = agentAccent
         self.consultedAgents = consultedAgents
+        self.batchIndex = batchIndex
+        self.batchTotal = batchTotal
+        self.dependsOnHandoffID = dependsOnHandoffID
+        self.onCompleteSummary = onCompleteSummary
     }
 
     init(from decoder: Decoder) throws {
@@ -351,7 +364,11 @@ struct CantripRemoteDelegation: Decodable, Equatable, Identifiable {
             isAgent: container.decodeLenient(Bool.self, forKey: .isAgent),
             agentIcon: container.decodeLenient(String.self, forKey: .agentIcon),
             agentAccent: container.decodeLenient(String.self, forKey: .agentAccent),
-            consultedAgents: try? container.decodeIfPresent([String].self, forKey: .consultedAgents)
+            consultedAgents: try? container.decodeIfPresent([String].self, forKey: .consultedAgents),
+            batchIndex: container.decodeLenient(Int.self, forKey: .batchIndex),
+            batchTotal: container.decodeLenient(Int.self, forKey: .batchTotal),
+            dependsOnHandoffID: container.decodeLenient(String.self, forKey: .dependsOnHandoffID),
+            onCompleteSummary: container.decodeLenient(String.self, forKey: .onCompleteSummary)
         )
     }
 }

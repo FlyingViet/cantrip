@@ -17,6 +17,11 @@ extension ChatSession {
         var failures: [CantripHomeBlockFailure] = []
         var immediateTerminalIndices: [Int] = []
         var handed = 0
+        var lastByTab: [UUID: CantripHomeDelegation] = [:]
+        var lastOverall: CantripHomeDelegation?
+
+        // Expand any single-block batch arrays into an ordered flat list while preserving original payloads for errors.
+        var expanded: [(proposal: CantripHomeDelegationProposal, payload: String)] = []
         for block in blocks {
             do {
                 guard !automated else {
@@ -31,12 +36,31 @@ extension ChatSession {
                         403, "Specialist Agents can't emit `cantrip-delegate` blocks; use read-only collaborator consults (`tab ask`) instead."
                     )
                 }
-                guard handed < 3, block.payload.utf8.count <= CantripHomeProtocol.payloadLimit else {
-                    throw CantripHomeError(413, "Too many handoffs in one reply.")
+                guard block.payload.utf8.count <= CantripHomeProtocol.payloadLimit * 4 else {
+                    throw CantripHomeError(413, "Handoff block payload is too large.")
                 }
-                let proposal = try CantripHomeProtocol.decode(
-                    CantripHomeDelegationProposal.self, from: block.payload
-                )
+                let batch = try CantripHandoffBatchDecoder.decodeProposals(from: block.payload)
+                for p in batch {
+                    expanded.append((p, block.payload))
+                }
+            } catch {
+                let message = CantripHomeProtocol.describe(error)
+                let notice = "Could not hand this off: \(message)"
+                if CantripHomeProtocol.isCorrectable(error) {
+                    failures.append(.init(kind: .delegate, payload: block.payload, message: message, notice: notice))
+                } else {
+                    notices.append(notice)
+                }
+            }
+        }
+
+        let batchTotal = expanded.count
+        for (batchOffset, entry) in expanded.enumerated() {
+            let proposal = entry.proposal
+            do {
+                guard handed < CantripHandoffChaining.maxBatchItemsPerReply else {
+                    throw CantripHomeError(413, "Too many handoffs in one reply (max \(CantripHandoffChaining.maxBatchItemsPerReply)).")
+                }
                 // Only Cantrip Home opens coding project tabs; Familiar and agents never open project tabs.
                 let newTab = try proposal.newTab.map { request -> CantripHomeDelegations.NewTabPlan in
                     guard !isCantripHomeRun, !isFamiliar, !isSpecialistAgent else {
@@ -52,7 +76,20 @@ extension ChatSession {
                     handed += 1
                     continue
                 }
-                let brief = proposal.brief
+                let prevForTab = proposal.tabID.flatMap { lastByTab[$0] }
+                let resolvedDep = CantripHandoffChaining.resolveDependsOn(
+                    proposal.dependsOn,
+                    previousInTab: prevForTab,
+                    previousOverall: lastOverall
+                )
+                let brief = CantripHomeHandoffBrief(
+                    goal: proposal.goal,
+                    prompt: proposal.prompt,
+                    context: proposal.context ?? [],
+                    constraints: proposal.constraints ?? [],
+                    doneWhen: proposal.doneWhen,
+                    dependsOn: resolvedDep.text
+                )
                 if lintBlocking,
                    let problem = CantripHomeProtocol.promptProblems(brief.core, minimumLength: 40).first {
                     throw CantripHomeError(
@@ -107,6 +144,14 @@ extension ChatSession {
                     .init(tabID: tabID, summary: label, prompt: prompt),
                     fromFamiliar: isFamiliar || (isSpecialistAgent && specialistAgent?.canAccessCodingProjects != true)
                 )
+                if batchTotal > 1 {
+                    delegation.batchIndex = batchOffset + 1
+                    delegation.batchTotal = batchTotal
+                }
+                delegation.dependsOnHandoffID = resolvedDep.previousID
+                delegation.onComplete = proposal.onComplete
+                lastByTab[tabID] = delegation
+                lastOverall = delegation
                 if proposal.childTab == true, delegation.isAgent != true, delegation.status != .queued {
                     delegation.childTabRequest = "Not needed: “\(delegation.tabTitle)” was free, so it started there."
                 }
@@ -132,7 +177,7 @@ extension ChatSession {
                 let message = CantripHomeProtocol.describe(error)
                 let notice = "Could not hand this off: \(message)"
                 if CantripHomeProtocol.isCorrectable(error) {
-                    failures.append(.init(kind: .delegate, payload: block.payload, message: message, notice: notice))
+                    failures.append(.init(kind: .delegate, payload: entry.payload, message: message, notice: notice))
                 } else {
                     notices.append(notice)
                 }

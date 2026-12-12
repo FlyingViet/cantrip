@@ -305,6 +305,10 @@ export interface RemoteDelegation {
   startedAt: UnixSeconds;
   /** UnixSeconds. */
   finishedAt?: UnixSeconds;
+  batchIndex?: number;
+  batchTotal?: number;
+  dependsOnHandoffID?: UUIDString;
+  onCompleteSummary?: string;
   latestStatus?: string;
   /** Present (true) only while the tab waits on the user. */
   needsInput?: true;

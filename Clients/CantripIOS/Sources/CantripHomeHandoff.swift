@@ -162,6 +162,23 @@ struct CantripHandoffCard: View {
                         .padding(.vertical, 2)
                         .background(Color(.tertiarySystemFill), in: Capsule())
                         .lineLimit(stacksRows ? 2 : 1)
+                    if let idx = handoff.batchIndex, let total = handoff.batchTotal, total > 1 {
+                        Text("Step \(idx)/\(total)")
+                            .font(.caption2.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Color.accentColor)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Color.accentColor.opacity(0.14), in: Capsule())
+                    }
+                    if let chain = handoff.onCompleteSummary, !chain.isEmpty {
+                        Text(verbatim: chain)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(CantripChildTabStyle.lane)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(CantripChildTabStyle.lane.opacity(0.14), in: Capsule())
+                            .lineLimit(1)
+                    }
                 }
                 Text(summary)
                     .font(.callout.weight(.semibold))

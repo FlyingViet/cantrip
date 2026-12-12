@@ -457,7 +457,16 @@ function HandoffCard(props: { handoff: RemoteDelegation }): JSX.Element {
       <div class="handoff-head">
         <span class="handoff-icon"><HandoffIcon state={needs ? "needsInput" : handoff.status} /></span>
         <div class="handoff-main">
-          <div class="handoff-status"><span class={needs ? "strong" : ""}>{statusText}</span><span class="tab-chip"><Icon name="rectangle.stack" size={12} />{tab}</span></div>
+          <div class="handoff-status">
+            <span class={needs ? "strong" : ""}>{statusText}</span>
+            <span class="tab-chip"><Icon name="rectangle.stack" size={12} />{tab}</span>
+            {handoff.batchTotal && handoff.batchTotal > 1 ? (
+              <span class="pill accent">Step {handoff.batchIndex}/{handoff.batchTotal}</span>
+            ) : null}
+            {handoff.onCompleteSummary ? (
+              <span class="pill neutral">{handoff.onCompleteSummary}</span>
+            ) : null}
+          </div>
           <div class="handoff-summary">{summary}</div>
         </div>
       </div>
