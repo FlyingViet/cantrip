@@ -201,8 +201,8 @@ enum FamiliarConnectValidation {
         return name
     }
 
-    /// Strict HTTPS-only validation with SSRF protection against non-global IP literals and DNS resolutions
-    /// (loopback, RFC1918 private networks, CGNAT 100.64/10, link-local / cloud metadata, and IPv6 ULA).
+    /// Strict HTTPS-only validation with fail-closed SSRF protection reusing `LinkPreviewSecurity`
+    /// (blocks all loopback, RFC1918, CGNAT, documentation/reserved, link-local, ULA, and failed DNS).
     static func validateEndpointURL(_ raw: String, resolveDNS: Bool = true) throws -> URL {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed.count <= 512,
@@ -217,104 +217,26 @@ enum FamiliarConnectValidation {
         guard url.user == nil && url.password == nil else {
             throw CantripHomeError(400, "Do not put credentials inside the URL; store secrets in the secure Keychain field instead.")
         }
-        if isBlockedSSRFHost(host) || !LinkPreviewSecurity.isAllowed(url: url) {
+        let cleanHost = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        guard LinkPreviewSecurity.isAllowed(url: url),
+              (!LinkPreviewSecurity.isLiteralIPAddress(cleanHost) || !LinkPreviewSecurity.isPrivateOrReservedIP(cleanHost)) else {
             throw CantripHomeError(400, "That host is not allowed for remote connections.")
         }
         if resolveDNS {
-            try validateResolvedAddresses(host: host)
+            guard LinkPreviewSecurity.resolvesToPublicAddress(host: host) else {
+                throw CantripHomeError(400, "Connection host did not resolve to a public address and is blocked.")
+            }
         }
         return url
-    }
-
-    static func isBlockedSSRFHost(_ host: String) -> Bool {
-        let clean = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
-        if clean.isEmpty || clean == "localhost" || clean.hasSuffix(".local") || clean.hasSuffix(".internal") || clean.hasSuffix(".localhost") {
-            return true
-        }
-        if isNonGlobalIPString(clean) {
-            return true
-        }
-        return false
-    }
-
-    /// Returns true if `ip` parses as an IPv4 or IPv6 address in any non-public range
-    /// (loopback, RFC1918 10/8, 172.16/12, 192.168/16, CGNAT 100.64/10, link-local, multicast, ULA, unspecified).
-    static func isNonGlobalIPString(_ raw: String) -> Bool {
-        let ip = raw.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
-        var addr4 = in_addr()
-        if inet_pton(AF_INET, ip, &addr4) == 1 {
-            return isNonGlobalIPv4(UInt32(bigEndian: addr4.s_addr))
-        }
-        var addr6 = in6_addr()
-        if inet_pton(AF_INET6, ip, &addr6) == 1 {
-            return isNonGlobalIPv6(addr6)
-        }
-        return false
-    }
-
-    private static func isNonGlobalIPv4(_ hostOrder: UInt32) -> Bool {
-        let a = (hostOrder >> 24) & 0xFF
-        let b = (hostOrder >> 16) & 0xFF
-        if a == 0 || a == 10 || a == 127 { return true }                       // unspecified, RFC1918-A, loopback
-        if a == 100 && (b >= 64 && b <= 127) { return true }                   // RFC6598 CGNAT
-        if a == 169 && b == 254 { return true }                                // link-local / cloud metadata
-        if a == 172 && (b >= 16 && b <= 31) { return true }                    // RFC1918-B private range
-        if a == 192 && b == 168 { return true }                                // RFC1918-C private range
-        if a == 192 && b == 0 { return true }                                  // IETF protocol / TEST-NET-1
-        if a == 198 && (b == 18 || b == 19) { return true }                    // benchmark range
-        if a >= 224 { return true }                                            // multicast + reserved
-        return false
-    }
-
-    private static func isNonGlobalIPv6(_ addr: in6_addr) -> Bool {
-        let bytes = withUnsafeBytes(of: addr) { Array($0) }
-        guard bytes.count == 16 else { return true }
-        let isZero = bytes.allSatisfy { $0 == 0 }
-        let isLoopback = bytes[0..<15].allSatisfy { $0 == 0 } && bytes[15] == 1
-        if isZero || isLoopback { return true }
-        // IPv4-mapped IPv6 ::ffff:a.b.c.d
-        if bytes[0..<10].allSatisfy({ $0 == 0 }) && bytes[10] == 0xFF && bytes[11] == 0xFF {
-            let v4 = (UInt32(bytes[12]) << 24) | (UInt32(bytes[13]) << 16) | (UInt32(bytes[14]) << 8) | UInt32(bytes[15])
-            return isNonGlobalIPv4(v4)
-        }
-        if (bytes[0] & 0xFE) == 0xFC { return true }                           // fc00::/7 ULA
-        if bytes[0] == 0xFE && (bytes[1] & 0xC0) == 0x80 { return true }       // fe80::/10 link-local
-        if bytes[0] == 0xFF { return true }                                    // ff00::/8 multicast
-        return false
-    }
-
-    private static func validateResolvedAddresses(host: String) throws {
-        var hints = addrinfo()
-        hints.ai_socktype = SOCK_STREAM
-        var result: UnsafeMutablePointer<addrinfo>?
-        let status = getaddrinfo(host, nil, &hints, &result)
-        guard status == 0, let first = result else { return }
-        defer { freeaddrinfo(first) }
-        var ptr: UnsafeMutablePointer<addrinfo>? = first
-        while let current = ptr {
-            if let sa = current.pointee.ai_addr {
-                if sa.pointee.sa_family == sa_family_t(AF_INET) {
-                    let sin = sa.withMemoryRebound(to: sockaddr_in.self, capacity: 1) { $0.pointee }
-                    if isNonGlobalIPv4(UInt32(bigEndian: sin.sin_addr.s_addr)) {
-                        throw CantripHomeError(400, "Connection host resolves to a non-public address and is blocked.")
-                    }
-                } else if sa.pointee.sa_family == sa_family_t(AF_INET6) {
-                    let sin6 = sa.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
-                    if isNonGlobalIPv6(sin6.sin6_addr) {
-                        throw CantripHomeError(400, "Connection host resolves to a non-public IPv6 address and is blocked.")
-                    }
-                }
-            }
-            ptr = current.pointee.ai_next
-        }
     }
 }
 
 @MainActor
 enum FamiliarConnectService {
     /// Registers a new Plug-and-Play connection and stores any secret exclusively in the Keychain
-    /// (`MCPSecrets.Store`) transactionally. Secrets are rejected for `none`/`oauth`, cleaned up on
-    /// overwrite or failure, never written to JSON, never logged, and never echoed back.
+    /// (`MCPSecrets.Store`) transactionally. Secrets are rejected for `none`/`oauth`, stale header/env/OAuth
+    /// accounts are cleaned up atomically with full rollback on error, never written to JSON, never logged,
+    /// and never echoed back.
     static func addConnection(
         _ request: FamiliarConnectAddRequest,
         hub: MCPServerHub = .shared,
@@ -337,8 +259,14 @@ enum FamiliarConnectService {
         let previous = hub.snapshot.servers.first(where: { $0.name.lowercased() == name })
         let previousAccounts: Set<String> = {
             guard let previous else { return [] }
-            return Set(previous.secretHeaders.map { MCPSecrets.headerAccount(previous.name, $0) }
-                + previous.secretEnv.map { MCPSecrets.envAccount(previous.name, $0) })
+            var accounts = Set(
+                previous.secretHeaders.map { MCPSecrets.headerAccount(previous.name, $0) }
+                + previous.secretEnv.map { MCPSecrets.envAccount(previous.name, $0) }
+            )
+            if previous.oauth {
+                accounts.insert(MCPSecrets.oauthAccount(previous.name))
+            }
+            return accounts
         }()
 
         var secretHeaders: [String] = []
@@ -384,13 +312,26 @@ enum FamiliarConnectService {
             disabledBackends: []
         )
 
-        // Transactional write: stage new Keychain secret, persist registry, roll back on failure,
-        // and remove superseded secret accounts only after registry persistence succeeds.
-        let priorSecretBackup: Data? = try writtenAccount.flatMap { try secrets.read($0) }
-        if let account = writtenAccount, let value = writtenValue {
-            try secrets.set(value, for: account)
+        // Snapshot prior secret bytes so both registry and Keychain state can roll back cleanly on failure.
+        var keptAccounts = Set(writtenAccount.map { [$0] } ?? [])
+        if authMode == "oauth" { keptAccounts.insert(MCPSecrets.oauthAccount(name)) }
+        let staleAccounts = previousAccounts.subtracting(keptAccounts)
+
+        var backups: [String: Data?] = [:]
+        for account in previousAccounts.union(keptAccounts) {
+            backups[account] = try secrets.read(account)
         }
+
+        // 1. Delete superseded Keychain accounts first so any Keychain permission error aborts before registry mutation.
+        var deletedStale: [String] = []
         do {
+            for stale in staleAccounts {
+                try secrets.delete(stale)
+                deletedStale.append(stale)
+            }
+            if let account = writtenAccount, let value = writtenValue {
+                try secrets.set(value, for: account)
+            }
             try hub.update { snapshot in
                 if let existingIdx = snapshot.servers.firstIndex(where: { $0.name.lowercased() == name }) {
                     snapshot.servers[existingIdx] = server
@@ -398,20 +339,21 @@ enum FamiliarConnectService {
                     snapshot.servers.append(server)
                 }
             }
-        } catch {
+        } catch let primaryError {
+            // Roll back all Keychain mutations strictly; surface rollback errors in log if Keychain itself failed.
             if let account = writtenAccount {
-                if let prior = priorSecretBackup {
-                    try? secrets.write(account, prior)
+                if let prior = backups[account] ?? nil {
+                    do { try secrets.write(account, prior) } catch { Log.write("familiar-connect: rollback restore failed for \(account)") }
                 } else {
-                    try? secrets.delete(account)
+                    do { try secrets.delete(account) } catch { Log.write("familiar-connect: rollback delete failed for \(account)") }
                 }
             }
-            throw error
-        }
-
-        let newAccounts = Set(writtenAccount.map { [$0] } ?? [])
-        for stale in previousAccounts.subtracting(newAccounts) {
-            try secrets.delete(stale)
+            for stale in deletedStale {
+                if let prior = backups[stale] ?? nil {
+                    do { try secrets.write(stale, prior) } catch { Log.write("familiar-connect: rollback restore failed for \(stale)") }
+                }
+            }
+            throw primaryError
         }
 
         if let agentIDs = request.defaultAgentIDs, !agentIDs.isEmpty {

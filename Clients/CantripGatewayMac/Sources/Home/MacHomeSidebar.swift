@@ -188,7 +188,7 @@ struct MacHomeSidebar: View {
                 Spacer(minLength: 4)
                 Image(systemName: "sparkles")
                     .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                    .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
@@ -198,7 +198,7 @@ struct MacHomeSidebar: View {
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(navigation.showingFamiliar ? FamiliarAtmosphereTheme.accentViolet.opacity(0.45) : CantripHomeTheme.cardBorder, lineWidth: 1)
+                    .strokeBorder(navigation.showingFamiliar ? FamiliarAtmosphereTheme.violet(colorScheme).opacity(0.45) : CantripHomeTheme.cardBorder, lineWidth: 1)
             )
             .contentShape(Rectangle())
         }

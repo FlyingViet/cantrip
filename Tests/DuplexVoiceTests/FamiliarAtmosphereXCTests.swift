@@ -219,7 +219,10 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([172, 16, 0, 1]), resolveDNS: false))
         XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([192, 168, 1, 1]), resolveDNS: false))
         XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([100, 64, 0, 1]), resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL(ipURL([203, 0, 113, 10]), resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://[2001:db8::1]/mcp", resolveDNS: false))
         XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://[::ffff:127.0.0.1]/mcp", resolveDNS: false))
+        XCTAssertThrowsError(try FamiliarConnectValidation.validateEndpointURL("https://nonexistent.invalid/mcp", resolveDNS: true))
         var embeddedCreds = URLComponents(string: "https://api.example.com/mcp")!
         embeddedCreds.user = "demo"
         embeddedCreds.password = "secret"

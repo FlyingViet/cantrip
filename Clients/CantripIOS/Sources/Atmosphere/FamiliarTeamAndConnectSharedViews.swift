@@ -471,7 +471,7 @@ struct FamiliarTeamMessageBubble: View {
                     HStack(spacing: 6) {
                         Text(message.senderName)
                             .font(.caption.weight(.bold))
-                            .foregroundStyle(isConsensus ? FamiliarAtmosphereTheme.accentViolet : senderColor)
+                            .foregroundStyle(isConsensus ? FamiliarAtmosphereTheme.violet(colorScheme) : senderColor)
                         if !message.shortTimeLabel.isEmpty {
                             Text(message.shortTimeLabel)
                                 .font(.caption2)
@@ -510,7 +510,7 @@ struct FamiliarTeamMessageBubble: View {
                                 HStack(spacing: 6) {
                                     Image(systemName: "paperclip")
                                         .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                                        .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                                     Text(shared.chipLabel)
                                         .font(.caption.weight(.semibold))
                                         .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
@@ -521,8 +521,8 @@ struct FamiliarTeamMessageBubble: View {
                                 }
                                 .padding(.horizontal, 10)
                                 .padding(.vertical, 6)
-                                .background(FamiliarAtmosphereTheme.accentViolet.opacity(0.14), in: Capsule())
-                                .overlay(Capsule().strokeBorder(FamiliarAtmosphereTheme.accentViolet.opacity(0.32), lineWidth: 0.9))
+                                .background(FamiliarAtmosphereTheme.violet(colorScheme).opacity(0.14), in: Capsule())
+                                .overlay(Capsule().strokeBorder(FamiliarAtmosphereTheme.violet(colorScheme).opacity(0.32), lineWidth: 0.9))
                             }
                             .buttonStyle(.plain)
                             .accessibilityIdentifier("familiar.team.sharedContextChip")
@@ -558,7 +558,7 @@ struct FamiliarTeamMessageBubble: View {
                     .familiarGlassCard(cornerRadius: 16, elevated: isConsensus)
                     .overlay(alignment: .leading) {
                         RoundedRectangle(cornerRadius: 2)
-                            .fill(isConsensus ? FamiliarAtmosphereTheme.accentViolet : senderColor)
+                            .fill(isConsensus ? FamiliarAtmosphereTheme.violet(colorScheme) : senderColor)
                             .frame(width: 2.5)
                             .padding(.vertical, 8)
                     }
@@ -605,10 +605,10 @@ struct FamiliarSharedContextInspectorView: View {
                         ForEach(context.sources, id: \.self) { src in
                             Text(src)
                                 .font(.caption2.weight(.semibold))
-                                .foregroundStyle(FamiliarAtmosphereTheme.accentEmerald)
+                                .foregroundStyle(FamiliarAtmosphereTheme.emerald(colorScheme))
                                 .padding(.horizontal, 8)
                                 .padding(.vertical, 3)
-                                .background(FamiliarAtmosphereTheme.accentEmerald.opacity(0.14), in: Capsule())
+                                .background(FamiliarAtmosphereTheme.emerald(colorScheme).opacity(0.14), in: Capsule())
                         }
                     }
                 }
@@ -719,7 +719,7 @@ struct FamiliarLiveSpaceTile: View {
             .familiarGlassCard(cornerRadius: 18, elevated: isPinnedToPane)
             .overlay(
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(isPinnedToPane ? FamiliarAtmosphereTheme.accentViolet.opacity(0.75) : .clear, lineWidth: 1.5)
+                    .strokeBorder(isPinnedToPane ? FamiliarAtmosphereTheme.violet(colorScheme).opacity(0.75) : .clear, lineWidth: 1.5)
             )
         }
         .buttonStyle(.plain)
@@ -815,7 +815,7 @@ struct FamiliarConnectHubView: View {
                 Spacer()
                 Text("\(servers.filter(\.enabled).count) active")
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.accentEmerald)
+                    .foregroundStyle(FamiliarAtmosphereTheme.emerald(colorScheme))
             }
 
             if servers.isEmpty {
@@ -952,14 +952,14 @@ private struct FamiliarRoomSwitcherSheet: View {
                                 Text(room.name).foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
                                 Spacer()
                                 if selectedRoomID == room.id {
-                                    Image(systemName: "checkmark").foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                                    Image(systemName: "checkmark").foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                                 }
                             }
                         }
                     }
                     Button(action: onCreateRoom) {
                         Label("New Team Room", systemImage: "plus.circle.fill")
-                            .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                            .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                     }
                 }
 
@@ -1080,7 +1080,7 @@ private struct FamiliarMascotPresenceSheet: View {
                     .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
                 Text(isSpeaking ? "Active in this room" : "Quiet · 0 tokens consumed")
                     .font(.caption)
-                    .foregroundStyle(isSpeaking ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.secondaryText(colorScheme))
+                    .foregroundStyle(isSpeaking ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.secondaryText(colorScheme))
             }
 
             HStack(spacing: 10) {
@@ -1113,7 +1113,7 @@ private struct FamiliarMascotPresenceSheet: View {
                 Button(action: onCustomizeMascot) {
                     Label("Customize Mascot & Rules", systemImage: "sparkles")
                         .font(.caption.weight(.semibold))
-                        .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                        .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                 }
                 .buttonStyle(.plain)
             }

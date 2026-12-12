@@ -131,11 +131,11 @@ struct MacFamiliarAtmosphereView: View {
                 } label: {
                     HStack(spacing: 5) {
                         Circle()
-                            .fill(open ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.mutedText(colorScheme))
+                            .fill(open ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.mutedText(colorScheme))
                             .frame(width: 6, height: 6)
                         Text(open ? "Pinned: \(firstSpace.name)" : "60/40 Split")
                             .font(.caption.weight(.semibold))
-                            .foregroundStyle(open ? FamiliarAtmosphereTheme.accentEmerald : FamiliarAtmosphereTheme.secondaryText(colorScheme))
+                            .foregroundStyle(open ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.secondaryText(colorScheme))
                     }
                     .padding(.horizontal, 10)
                     .padding(.vertical, 6)

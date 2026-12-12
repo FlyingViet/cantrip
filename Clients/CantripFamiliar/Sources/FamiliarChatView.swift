@@ -665,6 +665,8 @@ struct FamiliarChatView: View {
                                 : AnyShapeStyle(FamiliarAtmosphereTheme.subtleDivider(colorScheme)),
                             in: Circle()
                         )
+                        .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .disabled(!canSend)
                 .accessibilityLabel(FamiliarChatPresentation.sendButtonAccessibilityLabel(

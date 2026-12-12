@@ -1916,4 +1916,51 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Growth Lead").species, "shiba")
         XCTAssertEqual(FamiliarMascotSpec.resolve(mascotID: nil, agentName: "Helper", isCoding: true).species, "bot")
     }
+
+    @MainActor
+    func testInlineCanvasWebViewRendersDOMInsideOfflineCSP() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 340)
+        defer { window.isHidden = true; window.rootViewController = nil }
+
+        let canvas = CantripInlineCanvas(
+            title: "Budget Calculator",
+            subtitle: "Live offline canvas",
+            html: "<div id='probe'>Canvas Live Ready</div>",
+            js: "document.getElementById('probe').dataset.booted = 'yes'; window.cantrip.resize(210);",
+            heightHint: 200
+        )
+        let host = UIHostingController(rootView: FamiliarInlineCanvasBubble(canvas: canvas, canPinToPane: true))
+        host.view.frame = window.bounds
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.layoutIfNeeded()
+
+        func findWebView(_ root: UIView) -> WKWebView? {
+            if let wv = root as? WKWebView { return wv }
+            for child in root.subviews { if let found = findWebView(child) { return found } }
+            return nil
+        }
+
+        var webView: WKWebView?
+        for _ in 0..<40 {
+            if let wv = findWebView(host.view) { webView = wv; break }
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        let wv = try XCTUnwrap(webView, "Inline canvas must mount a WKWebView")
+
+        var renderedText = ""
+        for _ in 0..<50 {
+            if let text = try? await wv.evaluateJavaScript("document.getElementById('probe')?.textContent || ''") as? String,
+               !text.isEmpty {
+                renderedText = text
+                break
+            }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        XCTAssertEqual(renderedText, "Canvas Live Ready", "Tier 3 Inline Canvas must render live DOM inside WKWebView")
+        let booted = try? await wv.evaluateJavaScript("document.getElementById('probe')?.dataset.booted || ''") as? String
+        XCTAssertEqual(booted, "yes")
+    }
 }

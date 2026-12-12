@@ -373,7 +373,7 @@ struct FamiliarMascotPickerSheet: View {
                                 .familiarGlassCard(cornerRadius: 14, elevated: selected)
                                 .overlay(
                                     RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                        .strokeBorder(selected ? FamiliarAtmosphereTheme.accentViolet : .clear, lineWidth: 1.5)
+                                        .strokeBorder(selected ? FamiliarAtmosphereTheme.violet(colorScheme) : .clear, lineWidth: 1.5)
                                 )
                             }
                             .buttonStyle(.plain)

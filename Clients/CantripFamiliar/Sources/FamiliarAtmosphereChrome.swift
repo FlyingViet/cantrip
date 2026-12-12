@@ -25,12 +25,12 @@ struct FamiliarFloatingPillDock: View {
                                 .font(.system(size: 15, weight: isSelected ? .bold : .medium))
                             if tab == .home && livePulseCount > 0 && !isSelected {
                                 Circle()
-                                    .fill(FamiliarAtmosphereTheme.accentAmber)
+                                    .fill(FamiliarAtmosphereTheme.amber(colorScheme))
                                     .frame(width: 6, height: 6)
                                     .offset(x: 4, y: -2)
                             } else if tab == .team && activeTeamCount > 0 && !isSelected {
                                 Circle()
-                                    .fill(FamiliarAtmosphereTheme.accentEmerald)
+                                    .fill(FamiliarAtmosphereTheme.emerald(colorScheme))
                                     .frame(width: 6, height: 6)
                                     .offset(x: 4, y: -2)
                             }
@@ -38,14 +38,17 @@ struct FamiliarFloatingPillDock: View {
                         Text(tab.title)
                             .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
                             .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
+                            .minimumScaleFactor(0.85)
                     }
                     .foregroundStyle(
                         isSelected
                             ? FamiliarAtmosphereTheme.pillActiveText(colorScheme)
                             : FamiliarAtmosphereTheme.secondaryText(colorScheme)
                     )
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
                             .fill(isSelected ? FamiliarAtmosphereTheme.pillActiveFill(colorScheme) : .clear)

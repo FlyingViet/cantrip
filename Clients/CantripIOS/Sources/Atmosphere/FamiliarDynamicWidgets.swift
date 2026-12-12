@@ -49,9 +49,9 @@ struct FamiliarDeliveryWidgetCard: View {
             HStack(spacing: 10) {
                 Image(systemName: headerBlock?.symbol ?? "bag.fill")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                    .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                     .frame(width: 36, height: 36)
-                    .background(FamiliarAtmosphereTheme.accentViolet.opacity(0.18), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(FamiliarAtmosphereTheme.violet(colorScheme).opacity(0.16), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headerBlock?.title ?? "Live Delivery")
@@ -106,7 +106,9 @@ struct FamiliarDeliveryWidgetCard: View {
                     Button(action: onRefresh) {
                         Label("Refresh", systemImage: "arrow.clockwise")
                             .font(.caption2.weight(.semibold))
-                            .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                            .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -174,9 +176,9 @@ struct FamiliarFlightWidgetCard: View {
             HStack(spacing: 10) {
                 Image(systemName: "airplane")
                     .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.accentSky)
+                    .foregroundStyle(FamiliarAtmosphereTheme.sky(colorScheme))
                     .frame(width: 36, height: 36)
-                    .background(FamiliarAtmosphereTheme.accentSky.opacity(0.18), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .background(FamiliarAtmosphereTheme.sky(colorScheme).opacity(0.16), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
                     Text(headerBlock?.title ?? "Live Flight")
                         .font(.system(size: 15, weight: .semibold))
@@ -404,9 +406,11 @@ struct FamiliarInlineCanvasBubble: View {
                         Label("Pin to Duo Pane", systemImage: "rectangle.righthalf.inset.filled")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
-                            .background(Color.white.opacity(colorScheme == .dark ? 0.08 : 0.06), in: Capsule())
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(FamiliarAtmosphereTheme.subtleDivider(colorScheme), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("familiar.canvas.pin")
@@ -426,9 +430,11 @@ struct FamiliarInlineCanvasBubble: View {
                               systemImage: saved ? "checkmark.circle.fill" : "square.grid.2x2.badge.plus")
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(saved ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.violet(colorScheme))
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 6)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
                             .background((saved ? FamiliarAtmosphereTheme.emerald(colorScheme) : FamiliarAtmosphereTheme.violet(colorScheme)).opacity(0.15), in: Capsule())
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(isSaving)
@@ -437,7 +443,7 @@ struct FamiliarInlineCanvasBubble: View {
                 Spacer()
             }
             .padding(.horizontal, 12)
-            .padding(.vertical, 8)
+            .padding(.vertical, 2)
         }
         .familiarGlassCard(cornerRadius: 18, elevated: true)
         .accessibilityElement(children: .contain)

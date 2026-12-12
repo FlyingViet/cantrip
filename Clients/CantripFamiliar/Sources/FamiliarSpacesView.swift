@@ -129,7 +129,7 @@ struct FamiliarSpacesView: View {
                         store.selectedTab = .connect
                     }
                     .font(.caption2.weight(.semibold))
-                    .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+                    .foregroundStyle(FamiliarAtmosphereTheme.violet(colorScheme))
                     .buttonStyle(.plain)
                 }
 
