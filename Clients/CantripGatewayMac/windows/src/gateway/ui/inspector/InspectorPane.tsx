@@ -29,7 +29,7 @@ import {
 } from "../../state/agentsAndSpaces";
 import * as nav from "../../state/nav";
 import * as remote from "../../state/remote";
-import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection } from "../home/AutonomyViews";
+import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection, TriggersSection } from "../home/AutonomyViews";
 import { Icon, symbolIcon } from "../icons";
 import { toast } from "../kit";
 import { isSafeSpaceLink, sanitizeAccentHex } from "../spaces/spaceKit";
@@ -187,6 +187,7 @@ function LiveSegment(): JSX.Element {
           <DecisionsSection />
           <GoalsSection />
           <LeasesSection />
+          <TriggersSection />
         </section>
       ) : null}
 

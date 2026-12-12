@@ -138,6 +138,10 @@ struct SessionTabTests {
             try await testActionBrokerAndBitwardenInjection()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "triggers" {
+            try await testEventAndThresholdTriggers()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "wait-queue-suite" {
             try await testUpcomingWaits()
             try await testWaitNoticesDuringTurn()

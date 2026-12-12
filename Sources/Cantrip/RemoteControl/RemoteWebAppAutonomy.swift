@@ -144,5 +144,29 @@ extension RemoteControlServer {
           head.append(homeNode("strong","goal-title",lease.resource),homeNode("span","upcoming-meta",`${lease.ownerLabel||"owner"} · ${mins}m left`));
           const btn=homeNode("button","control","Release");btn.type="button";btn.disabled=state.leasesBusy===lease.id;btn.onclick=()=>confirmLeaseRelease(lease,btn);head.append(btn);li.append(head);list.append(li)}body.append(list)}}
       return homeSection("leases","Resource Leases",items.length,"lease",body,true)}
+    async function loadTriggers(){const state=tasksState;if(!state||state.triggersLoading||state.triggersUnsupported)return;state.triggersLoading=true;
+      try{const data=await api("/api/v1/home/triggers");if(state!==tasksState)return;
+        if(Array.isArray(data.triggers)){state.triggers=data.triggers;if(!state.taskID&&!state.viewID)renderTasks()}}
+      catch(error){if(state===tasksState){if(error.status===404||error.status===405)state.triggersUnsupported=true}}
+      finally{state.triggersLoading=false}}
+    async function triggerActionWeb(trig,action,body){const state=tasksState;if(!state||state.triggersBusy)return;state.triggersBusy=trig.id;renderTasks();
+      try{if(action==="remove")await api(`/api/v1/home/triggers/${encodeURIComponent(trig.id)}`,{method:"DELETE"});
+        else await api(`/api/v1/home/triggers/${encodeURIComponent(trig.id)}/${action}`,{method:"POST",body:body?JSON.stringify(body):"{}"});
+        await loadTriggers()}
+      catch(error){if(state===tasksState)setText($("tasksError"),`Trigger action failed: ${error.message}`)}
+      finally{if(state===tasksState){state.triggersBusy=null;if(!state.taskID&&!state.viewID)renderTasks()}}}
+    function triggersSection(state){const items=state.triggers;if(!Array.isArray(items)||!items.length)return null;const body=homeNode("div");
+      if(!homeSectionCollapsed("triggers")){const list=homeNode("ul","lease-list");
+        for(const t of items){const li=homeNode("li","lease-row"),head=homeNode("div","lease-head");
+          const kindBadge=homeNode("span","goal-pill",t.kindLabel||t.kind);
+          const stateBadge=homeNode("span",`goal-pill ${t.enabled?"active":"paused"}`,t.enabled?"Armed":"Paused");
+          head.append(kindBadge,homeNode("strong","goal-title",t.name||"Trigger"),stateBadge);
+          const meta=homeNode("div","upcoming-meta",`${t.conditionSummary||""} · cooldown ${t.cooldownSeconds||60}s${t.fireCount?` · fired ${t.fireCount}×`:""}`);
+          const acts=homeNode("div","lease-actions");
+          const tog=homeNode("button","control",t.enabled?"Pause":"Resume");tog.type="button";tog.disabled=state.triggersBusy===t.id;tog.onclick=()=>triggerActionWeb(t,"toggle",{enabled:!t.enabled});
+          const tst=homeNode("button","control quiet","Test");tst.type="button";tst.disabled=state.triggersBusy===t.id;tst.onclick=()=>triggerActionWeb(t,"test",{});
+          const rm=homeNode("button","control quiet","Remove");rm.type="button";rm.disabled=state.triggersBusy===t.id;rm.onclick=()=>{if(confirm(`Remove trigger “${t.name}”?`))triggerActionWeb(t,"remove")};
+          acts.append(tog,tst,rm);li.append(head,meta,acts);list.append(li)}body.append(list)}
+      return homeSection("triggers","Event Triggers",items.length,"trigger",body,true)}
     """#
 }

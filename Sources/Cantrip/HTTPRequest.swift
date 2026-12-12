@@ -44,19 +44,34 @@ struct HTTPRequest {
         let requestParts = lines.first?.split(separator: " ", maxSplits: 2) ?? []
         guard requestParts.count == 3 else { return nil }
         var headers: [String: String] = [:]
+        var sawContentLength = false
         for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
             let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
             let value = line[line.index(after: colon)...]
                 .trimmingCharacters(in: .whitespaces)
+            // Reject request-smuggling framing headers (Transfer-Encoding or duplicate Content-Length).
+            if name == "transfer-encoding" { return nil }
+            if name == "content-length" {
+                if sawContentLength { return nil }
+                sawContentLength = true
+            }
             headers[name] = value
         }
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-        guard contentLength >= 0 else { return nil }
-        let bodyStart = headerRange.upperBound
-        guard data.count >= bodyStart + contentLength else { return nil }
+        let contentLength: Int
+        if let rawLength = headers["content-length"] {
+            guard let parsed = Int(rawLength), parsed >= 0 else { return nil }
+            contentLength = parsed
+        } else {
+            contentLength = 0
+        }
         let target = String(requestParts[1])
         guard let components = URLComponents(string: target) else { return nil }
+        if components.path.hasPrefix("/api/v1/webhooks/"), contentLength > 65_536 {
+            return nil
+        }
+        let bodyStart = headerRange.upperBound
+        guard data.count >= bodyStart + contentLength else { return nil }
         return HTTPRequest(
             method: String(requestParts[0]).uppercased(),
             path: components.path,
@@ -74,14 +89,21 @@ struct HTTPRequest {
             data: data[..<headerRange.lowerBound],
             encoding: .utf8
         ) else { return false }
+        let lines = headerText.components(separatedBy: "\r\n")
+        let isWebhook = (lines.first?.contains(" /api/v1/webhooks/") == true)
         var contentLength = 0
-        for line in headerText.components(separatedBy: "\r\n").dropFirst() {
+        var sawContentLength = false
+        for line in lines.dropFirst() {
             guard let colon = line.firstIndex(of: ":") else { continue }
             let name = line[..<colon].trimmingCharacters(in: .whitespaces).lowercased()
+            if name == "transfer-encoding" { return false }
             guard name == "content-length" else { continue }
+            if sawContentLength { return false }
+            sawContentLength = true
             let raw = line[line.index(after: colon)...]
                 .trimmingCharacters(in: .whitespaces)
             guard let parsed = Int(raw), parsed >= 0 else { return false }
+            if isWebhook, parsed > 65_536 { return false }
             contentLength = parsed
         }
         return data.count < headerRange.upperBound + contentLength

@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -20,6 +20,7 @@ enum CantripCLI {
             case "seed-worktree": return try seedWorktree(Array(arguments.dropFirst()))
             case "tab", "tabs": return try tab(Array(arguments.dropFirst()))
             case "action": return try action(Array(arguments.dropFirst()))
+            case "trigger": return try trigger(Array(arguments.dropFirst()))
             case "handoffs": return try handoffs(Array(arguments.dropFirst()))
             case "queue": return try queue(Array(arguments.dropFirst()))
             case "restart": return try restart(Array(arguments.dropFirst()))
@@ -505,6 +506,55 @@ enum CantripCLI {
             print("Cancelled action \(id).")
         case "approve":
             throw Failure(message: "Action Broker approvals are prohibited via CLI; approve explicitly in Cantrip UI or Apple Watch.", code: 2)
+        default:
+            throw Failure(message: usage, code: 2)
+        }
+        return 0
+    }
+
+    /// `cantrip trigger add|list|remove|test|enable|disable`
+    static func trigger(_ arguments: [String]) throws -> Int32 {
+        let jsonOut = arguments.contains("--json")
+        let usage = "Usage: cantrip trigger list [--json] | add --payload JSON [--json] | remove ID | test ID | enable ID | disable ID"
+        switch arguments.first {
+        case nil, "list":
+            let res = try request(["command": "trigger", "action": "list"])
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let list = res["triggers"] as? [[String: Any]] ?? []
+                if list.isEmpty { print("No triggers registered.") }
+                for t in list {
+                    let state = (t["enabled"] as? Bool == true) ? "armed" : "paused"
+                    print("\(t["id"] as? String ?? "")  [\(t["kindLabel"] as? String ?? "")] [\(state)]  \(t["name"] as? String ?? "") — \(t["conditionSummary"] as? String ?? "")")
+                }
+            }
+        case "add":
+            guard let idx = arguments.firstIndex(of: "--payload"), idx + 1 < arguments.count else {
+                throw Failure(message: "Provide --payload JSON for `cantrip trigger add`.", code: 2)
+            }
+            let res = try request(["command": "trigger", "action": "add", "payload": arguments[idx + 1]])
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else if let t = res["trigger"] as? [String: Any] {
+                print("Armed trigger \(t["id"] as? String ?? ""): \(t["name"] as? String ?? "") (\(t["conditionSummary"] as? String ?? ""))")
+                if let sec = t["webhookSecret"] as? String {
+                    print("Webhook HMAC secret (shown once): \(sec)")
+                }
+            }
+        case "remove", "test", "enable", "disable":
+            let verb = arguments[0]
+            let positional = arguments.dropFirst().filter { !$0.hasPrefix("-") }
+            guard let id = positional.first else { throw Failure(message: usage, code: 2) }
+            let res = try request(["command": "trigger", "action": verb, "id": id])
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                print("Trigger \(id): \(verb) ok.")
+            }
         default:
             throw Failure(message: usage, code: 2)
         }

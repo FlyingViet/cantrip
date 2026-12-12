@@ -18,6 +18,7 @@ struct CantripHomeBlock: Equatable {
         case restart = "cantrip-restart"
         case tabControl = "cantrip-tab-control"
         case action = "cantrip-action"
+        case trigger = "cantrip-trigger"
 
         var item: String {
             switch self {
@@ -36,6 +37,7 @@ struct CantripHomeBlock: Equatable {
             case .restart: return "graceful restart"
             case .tabControl: return "tab control"
             case .action: return "action request"
+            case .trigger: return "event trigger"
             }
         }
     }
@@ -258,6 +260,8 @@ enum CantripHomeProtocol {
             return .tabControl
         case "cantrip-action", "cantrip-actions":
             return .action
+        case "cantrip-trigger", "cantrip-triggers":
+            return .trigger
         default:
             return nil
         }
@@ -495,6 +499,8 @@ enum CantripHomeProtocol {
             return #"{"action":"steer|pause|resume","tabID":"tab UUID","message":"steering note (for steer)","reason":"optional pause reason"}"#
         case .action:
             return #"{"kind":"mail_draft|mail_send|message_send|calendar_create|reminder_create|service_restart|safe_script","title":"short title","payload":{"to":["..."],"subject":"...","body":"...","recipient":"...","title":"...","startISO":"...","endISO":"...","attendees":[],"serviceID":"...","scriptID":"...","args":{},"reason":"..."}}"#
+        case .trigger:
+            return #"{"name":"Low disk alert","kind":"webhook|file_watch|json_field|process_exit|metric_threshold","targetKind":"home|agent","targetAgentID":null,"cooldownSeconds":300,"watchPath":null,"jsonFieldPath":null,"matchOperator":"lt|gt|equals|changed|exists","expectedValue":null,"metricKind":"free_disk_gb","thresholdValue":20}"#
         }
     }
 

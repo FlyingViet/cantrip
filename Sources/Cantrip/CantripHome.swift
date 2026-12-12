@@ -2810,10 +2810,8 @@ extension ChatSession {
             return try CantripHomeQueueBlocks.apply(block.payload, allowed: isAttendedHomeOrFamiliar, from: id)
         case .restart:
             return try CantripHomeRestartBlocks.apply(block.payload, allowed: isCantripHome, from: id)
-        case .tabControl:
-            return try CantripHomeTabControlBlocks.apply(block.payload, allowed: isAttendedHomeOrFamiliar, from: id)
-        case .action:
-            return try CantripHomeActionBlocks.apply(block.payload, session: self)
+        case .tabControl, .action, .trigger:
+            return try CantripHomeCapabilities.applyBlock(block, session: self)
         case .records:
             let batch = try CantripHomeProtocol.decode(CantripHomeTaskRecordBatch.self, from: block.payload)
             let result = try store.apply(batch)

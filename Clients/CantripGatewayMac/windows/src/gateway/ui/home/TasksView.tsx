@@ -16,7 +16,7 @@ import { contextMenuAt, ErrorLine, HomeGate, RunSummary, ScrollArea, SectionHead
 import { NeedsInputGlyph, PausedGlyph, ScheduledGlyph, SymbolIcon, WarningGlyph } from "./symbols";
 import { RecordEditorSheet, TaskEditSheet } from "./TaskSheets";
 import { RecordDetailView, WorkspaceView } from "./TaskWorkspace";
-import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection } from "./AutonomyViews";
+import { DecisionsSection, GoalsSection, hasAutonomyContent, LeasesSection, TriggersSection } from "./AutonomyViews";
 import * as tasksNav from "./tasksNav";
 import { UpcomingSection } from "./UpcomingView";
 import { listedViews, ViewScreen, ViewsSection } from "./ViewsView";
@@ -104,6 +104,7 @@ function TaskList(): JSX.Element {
         <GoalsSection />
         <UpcomingSection />
         <LeasesSection />
+        <TriggersSection />
         <TasksHeading count={0} collapsed={collapsed} />
         <div id="hm-tasks-body" class="hm-section-body" hidden={collapsed}>{collapsed ? null : empty}</div>
       </ScrollArea>
@@ -153,6 +154,7 @@ function TaskList(): JSX.Element {
       <GoalsSection />
       <UpcomingSection />
       <LeasesSection />
+      <TriggersSection />
       {sectioned ? <TasksHeading count={tasks.length} collapsed={collapsed} /> : null}
       <ul ref={listRef} id="hm-tasks-body" class="hm-task-list hm-section-body" aria-label="Tasks" hidden={collapsed} onKeyDown={onKeyDown}>
         {collapsed ? null : tasks.map((task) => (

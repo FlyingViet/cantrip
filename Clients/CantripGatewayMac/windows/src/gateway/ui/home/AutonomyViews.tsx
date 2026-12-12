@@ -1,7 +1,8 @@
 // Goal-Driven Autonomy views matching CantripAutonomyViews.swift (Decisions Queue, Goals & KPIs, Resource Leases).
 import type { JSX } from "preact";
-import { useState } from "preact/hooks";
-import type { CantripGoal, GoalDecision, GoalDecisionOption, GoalMilestone, GoalTelemetrySnapshot, ResourceLease } from "../../api/types";
+import { useEffect, useState } from "preact/hooks";
+import { api, pathComponent } from "../../api/client";
+import type { CantripGoal, EventTriggerItem, GoalDecision, GoalDecisionOption, GoalMilestone, GoalTelemetrySnapshot, ResourceLease } from "../../api/types";
 import { now } from "../../state/clock";
 import {
   activeGoalsCount, canDecisionAutoDefault, canPauseGoal, canResumeGoal, decisionCountdownMinutes, formatAutonomyStatus,
@@ -364,6 +365,108 @@ export function LeasesSection(): JSX.Element | null {
           </>
         )}
       </div>
+    </section>
+  );
+}
+
+// MARK: - Event & Threshold Triggers
+
+export function TriggersSection(): JSX.Element | null {
+  const [items, setItems] = useState<EventTriggerItem[]>([]);
+  const [busyID, setBusyID] = useState<string | null>(null);
+  const connected = remote.isConnected.value;
+
+  const reload = async () => {
+    try {
+      const resp = await api<{ triggers: EventTriggerItem[] }>("/api/v1/home/triggers");
+      if (Array.isArray(resp.triggers)) setItems(resp.triggers);
+    } catch {
+      // Older hosts return 404; hide cleanly.
+    }
+  };
+
+  useEffect(() => {
+    if (connected) void reload();
+  }, [connected]);
+
+  if (!items.length) return null;
+
+  const toggle = async (trig: EventTriggerItem) => {
+    setBusyID(trig.id);
+    try {
+      await api(`/api/v1/home/triggers/${pathComponent(trig.id)}/toggle`, { method: "POST", body: { enabled: !trig.enabled } });
+      await reload();
+    } catch (err) {
+      toast(`Could not update trigger: ${(err as Error).message}`);
+    } finally {
+      setBusyID(null);
+    }
+  };
+
+  const testFire = async (trig: EventTriggerItem) => {
+    setBusyID(trig.id);
+    try {
+      await api(`/api/v1/home/triggers/${pathComponent(trig.id)}/test`, { method: "POST", body: {} });
+      toast(`Test-fired “${trig.name}”`);
+      await reload();
+    } catch (err) {
+      toast(`Could not test trigger: ${(err as Error).message}`);
+    } finally {
+      setBusyID(null);
+    }
+  };
+
+  const remove = async (trig: EventTriggerItem) => {
+    const ok = await confirmDialog({
+      title: `Remove trigger “${trig.name}”?`,
+      message: trig.conditionSummary,
+      confirm: "Remove",
+      destructive: true,
+    });
+    if (!ok) return;
+    setBusyID(trig.id);
+    try {
+      await api(`/api/v1/home/triggers/${pathComponent(trig.id)}`, { method: "DELETE" });
+      await reload();
+    } catch (err) {
+      toast(`Could not remove trigger: ${(err as Error).message}`);
+    } finally {
+      setBusyID(null);
+    }
+  };
+
+  return (
+    <section class="hm-autonomy-section" aria-label="Event Triggers">
+      <div class="hm-autonomy-head">
+        <span class="hm-autonomy-title">Event Triggers</span>
+        <span class="hm-autonomy-pill neutral">{items.length}</span>
+      </div>
+      <ul class="hm-lease-list">
+        {items.map((trig) => {
+          const busy = busyID === trig.id;
+          return (
+            <li key={trig.id} class="hm-lease-row">
+              <div class="hm-lease-info">
+                <div class="hm-lease-top">
+                  <span class="pill neutral">{trig.kindLabel}</span>
+                  <strong>{trig.name}</strong>
+                  <span class={`pill ${trig.enabled ? "accent" : "warning"}`}>{trig.enabled ? "Armed" : "Paused"}</span>
+                </div>
+                <div class="caption muted">
+                  {trig.conditionSummary} · cooldown {trig.cooldownSeconds}s{trig.fireCount ? ` · fired ${trig.fireCount}×` : ""}
+                </div>
+              </div>
+              <div class="row" style="gap:6px">
+                <button type="button" class="btn small" disabled={busy} onClick={() => void toggle(trig)}>
+                  {trig.enabled ? "Pause" : "Resume"}
+                </button>
+                <button type="button" class="btn small" disabled={busy} onClick={() => void testFire(trig)}>Test</button>
+                <button type="button" class="btn small destructive" disabled={busy} onClick={() => void remove(trig)}>Remove</button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
     </section>
   );
 }

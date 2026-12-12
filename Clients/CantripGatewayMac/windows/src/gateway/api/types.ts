@@ -3232,6 +3232,21 @@ export interface ResourceDefinition {
   minFreeMemoryGB: number;
 }
 
+export interface EventTriggerItem {
+  id: string;
+  name: string;
+  kind: string;
+  kindLabel: string;
+  symbol: string;
+  enabled: boolean;
+  targetKind: string;
+  conditionSummary: string;
+  cooldownSeconds: number;
+  fireCount: number;
+  lastFiredAt?: number;
+  lastStatus?: string;
+}
+
 export interface ResourceLease {
   id: string;
   resource: string;

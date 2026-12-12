@@ -33,6 +33,8 @@ final class HostControl {
             return TabInsight.handle(request, manager: manager)
         case "action":
             return ActionBroker.shared.handleCLI(request)
+        case "trigger":
+            return EventTriggerEngine.shared.handleCLI(request)
         case "schedule":
             return HomeUpcoming.shared.handle(request)
         case "lease":

@@ -50,6 +50,11 @@ extension RemoteControlServer {
             )
             return
         }
+        // Per-trigger HMAC-SHA256 webhook receiver (strictly 64 KiB cap, ±300s replay window, nonce cache).
+        if request.path.hasPrefix("/api/v1/webhooks/") {
+            handleWebhookTrigger(request, on: connection)
+            return
+        }
         if request.path.hasPrefix("/api/v1/voice/"), request.path != "/api/v1/voice/vocabulary" {
             // The pairing token, or the signature of a registered Apple Watch (voice only).
             if !authorized(request.headers["authorization"]) {

@@ -8,11 +8,26 @@ enum CantripHomeCapabilities {
         [
             CantripHomeTabControlBlocks.protocolGuidance,
             CantripHomeActionBlocks.protocolGuidance,
+            CantripHomeTriggerBlocks.protocolGuidance,
         ].joined(separator: "\n\n")
     }
 
     static func attach(manager: SessionManager) {
         ActionBroker.shared.attach(manager: manager)
+        EventTriggerEngine.shared.attach(manager: manager)
         BitwardenVaultGuard.recoverOnStartup()
+    }
+
+    static func applyBlock(_ block: CantripHomeBlock, session: ChatSession) throws -> String {
+        switch block.kind {
+        case .tabControl:
+            return try CantripHomeTabControlBlocks.apply(block.payload, allowed: session.isAttendedHomeOrFamiliar, from: session.id)
+        case .action:
+            return try CantripHomeActionBlocks.apply(block.payload, session: session)
+        case .trigger:
+            return try CantripHomeTriggerBlocks.apply(block.payload, allowed: session.isAttendedHomeOrFamiliar)
+        default:
+            throw CantripHomeError(400, "Unsupported capability block \(block.kind.rawValue).")
+        }
     }
 }

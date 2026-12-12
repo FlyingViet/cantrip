@@ -31,6 +31,7 @@ struct FamiliarTodayView: View {
                 )
                 CantripGoalsSectionView(remote: remote, style: .familiar, twoColumn: displayTraits.isUnfoldedDuo)
                 CantripLeasesSectionView(remote: remote, style: .familiar, twoColumn: displayTraits.isUnfoldedDuo)
+                CantripTriggersSectionView(remote: remote, compact: !displayTraits.isUnfoldedDuo)
                 pinnedSpacesSection
                 if !remote.homeViews.isEmpty {
                     nativeViewsSection
