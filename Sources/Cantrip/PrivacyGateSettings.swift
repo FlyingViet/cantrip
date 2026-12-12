@@ -226,8 +226,8 @@ struct PrivacyCloudRuns: Codable, Equatable {
     }
 }
 
-/// The `privacyGate` section of the agent policy file. A file without it gets these defaults:
-/// on, observing (recording only).
+/// The `privacyGate` section of the agent policy file. Fresh installs default to enabled and
+/// enforcing (`enforce`) so personal data isn't silently sent to cloud models unless configured otherwise.
 /// A kind of private data a tool call can read (content-aware routing, PrivacyContentRouting).
 enum PrivateSource: String, Codable, CaseIterable, Comparable {
     case mail, messages, calendar, contacts, finance, documents, home, passwords
@@ -276,7 +276,7 @@ struct PrivacyGateSettings: Codable, Equatable {
     }
 
     var enabled = true
-    var mode = PrivacyGateMode.observe
+    var mode = PrivacyGateMode.enforce
     var appliesTo: [Scope] = Scope.allCases
     /// The route when no rule decides and the classifier is off.
     var defaultRoute = PrivacyRoute.cloud

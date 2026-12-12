@@ -23,6 +23,16 @@ describe("parsePairingLink", () => {
     expect(() => parsePairingLink(link(`v=1&token=${TOKEN}`))).toThrow(/direct address/);
   });
 
+  it("parses single-use ephemeral pairing ticket links and rejects ambiguous or malformed tickets", () => {
+    const ticket = "ctpt_" + "A".repeat(43);
+    const parsed = parsePairingLink(link(`v=1&name=Studio&ticket=${ticket}&exp=1800000300&url=https%3A%2F%2Fmac.tail.ts.net&direct=192.168.0.20%3A8766&pairDirect=192.168.0.20%3A41234`));
+    expect(parsed.ticket).toBe(ticket);
+    expect(parsed.token).toBe("");
+    expect(parsed.pairDirectAddress).toBe("192.168.0.20:41234");
+    expect(() => parsePairingLink(link(`v=1&token=${TOKEN}&ticket=${ticket}&direct=a:1`))).toThrow(/damaged/);
+    expect(() => parsePairingLink(link(`v=1&ticket=bad_ticket&direct=a:1`))).toThrow(/ticket is invalid/);
+  });
+
   it("strips control and bidi characters from the host's label", () => {
     expect(parsePairingLink(link(`v=1&name=%E2%80%AEevil%0Aname&token=${TOKEN}&direct=a.local:8766`)).name).toBe("evil name");
   });

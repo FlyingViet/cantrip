@@ -63,6 +63,11 @@ final class HostControl {
             guard settings.remoteControlEnabled || (HostMode.isHeadless && !HostMode.isEngine) else {
                 return ["error": "Remote control is off. Turn it on with `cantrip config set remoteControlEnabled true`."]
             }
+            if request["revokeTickets"] as? Bool == true {
+                let revoked = PairingTicketStore.shared.revokeAll()
+                Log.write("cli: revoked \(revoked) pending pairing ticket(s)")
+                return ["revokedCount": revoked]
+            }
             if request["rotate"] as? Bool == true {
                 guard settings.regenerateRemoteControlToken() else {
                     return ["error": settings.remoteControlError ?? "Could not replace the pairing token."]
@@ -72,7 +77,8 @@ final class HostControl {
             guard let token = settings.ensureRemoteControlToken() else {
                 return ["error": settings.remoteControlError ?? "The pairing token is unavailable."]
             }
-            return pairing(token: token)
+            let legacyToken = request["legacyToken"] as? Bool == true
+            return pairing(token: token, includeLegacyToken: legacyToken)
         case "config":
             if let values = request["set"] as? [String: Any] {
                 guard !values.isEmpty else { return ["error": "Nothing to set."] }
@@ -209,16 +215,32 @@ final class HostControl {
         }
     }
 
-    private func pairing(token: String) -> [String: Any] {
+    private func pairing(token: String, includeLegacyToken: Bool = false) -> [String: Any] {
         let settings = AppSettings.shared
+        let addresses = RemoteLANAddresses.ipv4()
+        let lanStatusText = RemoteLANStatusText.describe(
+            settings.remoteLANStatus,
+            pinnedPort: settings.remoteLANPort,
+            addresses: addresses
+        )
         var result: [String: Any] = [
             "name": Self.hostName,
-            "token": token,
             "fingerprint": RemoteLANProtocol.tokenFingerprint(token),
             "port": settings.remoteControlPort,
-            "addresses": RemoteLANAddresses.ipv4(),
+            "addresses": addresses,
+            "lanStatus": lanStatusText,
             "tokenStore": RemoteTokenFile.inUse ? "file" : "keychain",
         ]
+        if includeLegacyToken {
+            result["token"] = token
+        } else if let issued = PairingTicketStore.shared.issue(forToken: token) {
+            result["ticket"] = issued.ticket
+            result["ticketExpiresAtUnix"] = issued.expiresAt.timeIntervalSince1970
+            if settings.remoteLANStatus != nil,
+               let pairPort = RemoteControlServer.activeServer?.startPairExchangeLANListener(for: issued) {
+                result["pairLanPort"] = pairPort
+            }
+        }
         if let lan = settings.remoteLANStatus { result["lanPort"] = lan.port }
         if let error = settings.remoteControlError { result["error"] = error }
         return result

@@ -27,8 +27,16 @@ final class RemoteControlServer {
     let requestLog: (String) -> Void
     let sendTimeout: TimeInterval
     static let healthBody = Data(#"{"status":"ok"}"#.utf8)
+    static weak var activeServer: RemoteControlServer?
     var listener: NWListener?
     var lanListener: NWListener?
+    /// Ephemeral TLS-PSK listener keyed by an active single-use pairing ticket (`cantrip-ticket-v1`),
+    /// accepting ONLY `POST /api/v1/pair/exchange` and auto-cancelled on exchange, revoke, or expiry.
+    var pairLANListener: NWListener?
+    var activePairLANPort: Int?
+    /// SHA-256 fingerprint of the exact single ticket that owns `pairLANListener`.
+    var activePairLANTicketFingerprint: String?
+    private var pairLANExpiryWork: DispatchWorkItem?
     /// Loopback listener for the watch's internet route: the voice API only, watch signatures only.
     var voiceListener: NWListener?
     /// The public address of that route (Tailscale Funnel), told to watches; nil while it's off.
@@ -154,6 +162,10 @@ final class RemoteControlServer {
             activePort = port
             activeLANPort = lanPort
             self.token = token
+            Self.activeServer = self
+            PairingTicketStore.shared.onActiveTicketsChanged = { [weak self] remaining in
+                if remaining == 0 { self?.stopPairExchangeLANListener() }
+            }
             updateNotificationActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
             updateLiveStatusActivation(fingerprint: RemoteLANProtocol.tokenFingerprint(token))
             Task { @MainActor [weak self] in
@@ -222,6 +234,8 @@ final class RemoteControlServer {
         listener?.cancel()
         listener = nil
         cancelLANListener()
+        stopPairExchangeLANListener()
+        if Self.activeServer === self { Self.activeServer = nil }
         activePort = nil
         activeLANPort = nil
         token = ""
@@ -569,11 +583,93 @@ final class RemoteControlServer {
         return [.EADDRINUSE, .EACCES, .EADDRNOTAVAIL].contains(code)
     }
 
-    func accept(_ connection: NWConnection, voiceOnly: Bool = false) {
+    func accept(_ connection: NWConnection, voiceOnly: Bool = false, pairExchangeOnly: Bool = false) {
         let request = RemoteRequestConnection(socket: connection, queue: queue,
                                               sendTimeout: sendTimeout, log: requestLog)
         request.start()
-        receiveRequest(on: request, buffer: Data(), voiceOnly: voiceOnly)
+        receiveRequest(on: request, buffer: Data(), voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
+    }
+
+    /// Starts (or replaces) a short-lived forward-secret TLS-PSK LAN listener keyed strictly by
+    /// `ticket` (`identity = "cantrip-ticket-v1"`, `key = SHA256(ticket)`), accepting ONLY
+    /// `POST /api/v1/pair/exchange` and shutting down on exchange, revoke, or TTL expiry.
+    func startPairExchangeLANListener(for ticket: PairingTicket) -> Int? {
+        stopPairExchangeLANListener()
+        let semaphore = DispatchSemaphore(value: 0)
+        var boundPort: Int?
+        var signaled = false
+        func signalOnce(_ port: Int?) {
+            guard !signaled else { return }
+            signaled = true
+            boundPort = port
+            semaphore.signal()
+        }
+        queue.async { [weak self] in
+            guard let self else { signalOnce(nil); return }
+            do {
+                let parameters = RemoteLANProtocol.ticketListenerParameters(ticket: ticket.ticket)
+                let listener = try NWListener(using: parameters)
+                listener.newConnectionHandler = { [weak self] connection in
+                    self?.accept(connection, voiceOnly: false, pairExchangeOnly: true)
+                }
+                listener.stateUpdateHandler = { [weak self, weak listener] state in
+                    guard let self, let listener, self.pairLANListener === listener else { return }
+                    switch state {
+                    case .ready:
+                        let port = listener.port.map { Int($0.rawValue) }
+                        self.activePairLANPort = port
+                        signalOnce(port)
+                    case .failed, .cancelled:
+                        self.activePairLANPort = nil
+                        signalOnce(nil)
+                    default:
+                        break
+                    }
+                }
+                self.pairLANListener = listener
+                self.activePairLANTicketFingerprint = PairingTicketStore.tokenFingerprint(ticket.ticket)
+                listener.start(queue: self.queue)
+                let ttl = max(1, ticket.expiresAt.timeIntervalSinceNow)
+                let expiry = DispatchWorkItem { [weak self, weak listener] in
+                    guard let self, let listener, self.pairLANListener === listener else { return }
+                    self.stopPairExchangeLANListener()
+                }
+                self.pairLANExpiryWork = expiry
+                self.queue.asyncAfter(deadline: .now() + ttl, execute: expiry) // check:allow-timer: bounded TTL auto-teardown for ephemeral pairing ticket LAN listener
+            } catch {
+                Log.write("remote-control: ephemeral pairing LAN listener failed: \(error.localizedDescription)")
+                signalOnce(nil)
+            }
+        }
+        _ = semaphore.wait(timeout: .now() + 2.0)
+        return boundPort
+    }
+
+    func stopPairExchangeLANListener() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.pairLANExpiryWork?.cancel()
+            self.pairLANExpiryWork = nil
+            self.pairLANListener?.stateUpdateHandler = nil
+            self.pairLANListener?.cancel()
+            self.pairLANListener = nil
+            self.activePairLANPort = nil
+            self.activePairLANTicketFingerprint = nil
+        }
+    }
+
+    func stopPairExchangeLANListenerIfOwned(byTicket rawTicket: String) {
+        let fp = PairingTicketStore.tokenFingerprint(rawTicket.trimmingCharacters(in: .whitespacesAndNewlines))
+        queue.async { [weak self] in
+            guard let self, self.activePairLANTicketFingerprint == fp else { return }
+            self.pairLANExpiryWork?.cancel()
+            self.pairLANExpiryWork = nil
+            self.pairLANListener?.stateUpdateHandler = nil
+            self.pairLANListener?.cancel()
+            self.pairLANListener = nil
+            self.activePairLANPort = nil
+            self.activePairLANTicketFingerprint = nil
+        }
     }
 
     /// Serves the voice API to signed watch requests on `127.0.0.1:<port>`, for Tailscale Funnel to
@@ -609,7 +705,7 @@ final class RemoteControlServer {
         voiceListener = nil
     }
 
-    func receiveRequest(on connection: RemoteRequestConnection, buffer: Data, voiceOnly: Bool = false) {
+    func receiveRequest(on connection: RemoteRequestConnection, buffer: Data, voiceOnly: Bool = false, pairExchangeOnly: Bool = false) {
         connection.socket.receive(
             minimumIncompleteLength: 1,
             maximumLength: 64 * 1024
@@ -630,7 +726,7 @@ final class RemoteControlServer {
             if let request = HTTPRequest.parse(next) {
                 connection.trace.identify(request)
                 connection.trace.enter(.parse)
-                if !voiceOnly, request.method == "GET", request.path == "/health" {
+                if !voiceOnly, !pairExchangeOnly, request.method == "GET", request.path == "/health" {
                     self.send(status: 200, contentType: "application/json; charset=utf-8",
                               body: Self.healthBody, on: connection)
                     return
@@ -639,14 +735,14 @@ final class RemoteControlServer {
                 connection.trace.enter(.mainWait)
                 Task { @MainActor [weak self] in
                     connection.trace.enter(.handler)
-                    self?.route(request, json: json, on: connection, voiceOnly: voiceOnly)
+                    self?.route(request, json: json, on: connection, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
                 }
             } else if !HTTPRequest.needsMoreData(next) {
                 self.sendError(400, "malformed request", on: connection)
             } else if isComplete || error != nil {
                 self.sendError(400, "incomplete request", on: connection)
             } else {
-                self.receiveRequest(on: connection, buffer: next, voiceOnly: voiceOnly)
+                self.receiveRequest(on: connection, buffer: next, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
             }
         }
     }

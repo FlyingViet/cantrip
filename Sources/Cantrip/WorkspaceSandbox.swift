@@ -413,6 +413,27 @@ enum WorkspaceSandbox {
 
     // MARK: - Deterministic Default-Deny SBPL Profile Generation
 
+    /// Canonical Unix socket paths for Cantrip's host CLI (`cantrip.sock`) and relayed MCP servers
+    /// (`mcp-relay.sock`), including the `/private/tmp/cantrip-<uid>/...` short-path fallback.
+    /// Allowed ONLY in `workspace-write` mode — NEVER in `workspace-write-offline`.
+    static func cantripServiceUnixSocketPaths(
+        home: String = FileManager.default.homeDirectoryForCurrentUser.path,
+        uid: uid_t = getuid()
+    ) -> [String] {
+        let canonicalHome = (try? canonicalRealPath(home, requireExisting: true)) ?? home
+        let cacheRoot = "\(canonicalHome)/.cache/Cantrip"
+        let canonicalCacheRoot = (try? canonicalRealPath(cacheRoot, requireExisting: true)) ?? cacheRoot
+        let tmpRoot = "/private/tmp/cantrip-\(uid)"
+        let canonicalTmpRoot = (try? canonicalRealPath(tmpRoot, requireExisting: true)) ?? tmpRoot
+        let names = ["cantrip.sock", "mcp-relay.sock"]
+        var paths: [String] = []
+        for name in names {
+            paths.append("\(canonicalCacheRoot)/\(name)")
+            paths.append("\(canonicalTmpRoot)/\(name)")
+        }
+        return orderedUnique(paths)
+    }
+
     static func generateProfile(
         mode: WorkspaceSandboxMode,
         workspace: String,
@@ -423,7 +444,8 @@ enum WorkspaceSandbox {
         privateTempRootOverride: URL? = nil,
         extraReadOnlyLiterals: [String] = [],
         restrictExecToTrustedRoots: Bool = false,
-        extraExecLiterals: [String] = []
+        extraExecLiterals: [String] = [],
+        extraUnixSocketLiterals: [String] = []
     ) throws -> WorkspaceSandboxProfile {
         guard mode.isActive else {
             throw WorkspaceSandboxError(400, "Cannot generate a Seatbelt profile for sandbox mode 'off'.")
@@ -466,6 +488,25 @@ enum WorkspaceSandbox {
         if FileManager.default.fileExists(atPath: gitconfigPath),
            let resolvedGitConfig = try? canonicalRealPath(gitconfigPath, requireExisting: true) {
             extraReadLiterals.append(resolvedGitConfig)
+        }
+
+        var workspaceWriteSocketLiterals: [String] = []
+        if mode == .workspaceWrite {
+            var sockets = cantripServiceUnixSocketPaths(home: homeReal)
+            for extra in extraUnixSocketLiterals {
+                if let resolved = try? canonicalRealPath(extra, requireExisting: false), resolved.hasPrefix("/") {
+                    sockets.append(resolved)
+                }
+            }
+            workspaceWriteSocketLiterals = orderedUnique(sockets)
+            let localCLI = "\(homeReal)/.local/bin/cantrip"
+            if let resolvedCLI = try? canonicalRealPath(localCLI, requireExisting: true) {
+                extraReadLiterals.append(resolvedCLI)
+            }
+            if let bundleExec = Bundle.main.executablePath,
+               let resolvedExec = try? canonicalRealPath(bundleExec, requireExisting: true) {
+                extraReadLiterals.append(resolvedExec)
+            }
         }
 
         if mode == .workspaceWrite, let backend {
@@ -549,7 +590,7 @@ enum WorkspaceSandbox {
         ]
 
         if mode == .workspaceWrite {
-            lines.append(";; Online workspace-write network & DNS access (no Keychain unless cloud backend)")
+            lines.append(";; Online workspace-write network, DNS, and Cantrip/MCP Unix socket access (no Keychain unless cloud backend)")
             lines.append("(allow mach-lookup")
             lines.append("  (global-name \"com.apple.SystemConfiguration.configd\")")
             lines.append("  (global-name \"com.apple.networkd\")")
@@ -558,8 +599,17 @@ enum WorkspaceSandbox {
                 lines.append("  (global-name \"com.apple.SecurityServer\")")
             }
             lines.append(")")
-            lines.append("(allow network-outbound)")
+            lines.append("(allow network-outbound (remote ip))")
+            lines.append("(allow network-outbound (remote unix-socket (literal \"/private/var/run/mDNSResponder\")))")
+            lines.append("(allow network-outbound (remote unix-socket (subpath \"\(escapeSBPLString(privateTmp))\")))")
+            lines.append("(allow network-outbound (remote unix-socket (subpath \"\(escapeSBPLString(wsReal))\")))")
             lines.append("(allow network-inbound (local ip \"localhost:*\"))")
+            lines.append("(allow network-inbound (local unix-socket (subpath \"\(escapeSBPLString(privateTmp))\")))")
+            lines.append("(allow network-inbound (local unix-socket (subpath \"\(escapeSBPLString(wsReal))\")))")
+            for sock in workspaceWriteSocketLiterals {
+                lines.append("(allow network-outbound (remote unix-socket (literal \"\(escapeSBPLString(sock))\")))")
+                lines.append("(allow file-read-data file-write-data (literal \"\(escapeSBPLString(sock))\"))")
+            }
             lines.append("")
         } else if let port = localEndpointPort, (1...65535).contains(port) {
             lines.append(";; Offline mode: explicit local LLM endpoint ONLY (no external network, no Unix sockets)")
@@ -1828,6 +1878,7 @@ final class WorkspaceSandboxRuntimeRegistry: @unchecked Sendable {
     struct TabState: Equatable, Sendable {
         var tabOverride: WorkspaceSandboxMode?
         var workdir: String = ""
+        var backend: BackendKind? = nil
         var verifiedActive: Bool = false
         var verifiedMode: WorkspaceSandboxMode = .off
         var activeProfileDigest: String?
@@ -1838,12 +1889,13 @@ final class WorkspaceSandboxRuntimeRegistry: @unchecked Sendable {
     private var states: [UUID: TabState] = [:]
     private let maxViolationsPerTab = 25
 
-    func syncTab(id: UUID, override: WorkspaceSandboxMode?, workdir: String) {
+    func syncTab(id: UUID, override: WorkspaceSandboxMode?, workdir: String, backend: BackendKind? = nil) {
         lock.withLock {
             var state = states[id] ?? TabState()
             let changed = state.tabOverride != override || state.workdir != workdir
             state.tabOverride = override
             state.workdir = workdir
+            if let backend { state.backend = backend }
             if changed {
                 state.verifiedActive = false
                 state.verifiedMode = .off

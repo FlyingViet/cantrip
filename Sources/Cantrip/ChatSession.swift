@@ -548,7 +548,8 @@ final class ChatSession: ObservableObject {
         WorkspaceSandboxRuntimeRegistry.shared.syncTab(
             id: id,
             override: tabMetadata.sandboxMode,
-            workdir: workdir
+            workdir: workdir,
+            backend: effectiveBackendKind
         )
     }
 

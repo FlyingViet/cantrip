@@ -22,13 +22,19 @@ export interface AccessServiceToken {
   clientSecret: string;
 }
 
+import { sendOverPSK, TICKET_PSK_IDENTITY } from "./transport";
+
 export interface PairingLink extends ServerConfig {
   token: string;
+  /** Single-use ephemeral ticket (`ctpt_...`) redeemed via `POST /api/v1/pair/exchange`. */
+  ticket?: string;
+  /** Ephemeral Direct-LAN TLS-PSK bootstrap `host:port` keyed by `ticket`. */
+  pairDirectAddress?: string;
 }
 
 export class PairingError extends Error {}
 
-const LINK_FIELDS = new Set(["v", "name", "token", "url", "direct", "tailscaleOnly", "fallback"]);
+const LINK_FIELDS = new Set(["v", "name", "token", "ticket", "exp", "url", "direct", "pairDirect", "tailscaleOnly", "fallback"]);
 const RETRY = "Run cantrip pair on the Mac again.";
 export const DIRECT_EXAMPLE = "192.168.0.20:8766";
 const MAX_ACCESS_FIELD_LENGTH = 512;
@@ -39,6 +45,14 @@ export function validateToken(raw: string): string {
     throw new PairingError("The pairing token must be 32 to 128 letters, numbers, dashes or underscores. Copy it from Cantrip's Remote control settings on the Mac.");
   }
   return token;
+}
+
+export function validatePairingTicket(raw: string): string {
+  const ticket = raw.trim();
+  if (!ticket.startsWith("ctpt_") || ticket.length < 32 || ticket.length > 128 || !/^[A-Za-z0-9_-]+$/.test(ticket)) {
+    throw new PairingError(`This pairing link's ticket is invalid. ${RETRY}`);
+  }
+  return ticket;
 }
 
 /** Validates an optional Cloudflare Access Service Token pair (both blank -> null, only one -> error). */
@@ -192,12 +206,24 @@ export function parsePairingLink(raw: string): PairingLink {
   if (tailscale !== undefined && tailscale !== "0" && tailscale !== "1") {
     throw new PairingError(`This pairing link is incomplete or damaged. ${RETRY}`);
   }
-  let token: string;
-  try {
-    token = validateToken(query.get("token") ?? "");
-  } catch {
-    throw new PairingError(`This pairing link's token is invalid. ${RETRY}`);
+  const rawToken = query.get("token");
+  const rawTicket = query.get("ticket");
+  if (rawToken !== undefined && rawTicket !== undefined) {
+    throw new PairingError(`This pairing link is incomplete or damaged. ${RETRY}`);
   }
+  let token = "";
+  let ticket: string | undefined;
+  if (rawTicket !== undefined) {
+    ticket = validatePairingTicket(rawTicket);
+  } else {
+    try {
+      token = validateToken(rawToken ?? "");
+    } catch {
+      throw new PairingError(`This pairing link's token is invalid. ${RETRY}`);
+    }
+  }
+  const rawPairDirect = query.get("pairDirect");
+  const pairDirectAddress = rawPairDirect ? normalizeDirectAddress(rawPairDirect) : undefined;
   const server = validateServer({
     name: query.get("name") ?? "",
     url: query.get("url") ?? "",
@@ -205,7 +231,56 @@ export function parsePairingLink(raw: string): PairingLink {
     fallbackURL: query.get("fallback") ?? "",
     tailscaleOnly: tailscale === "1",
   });
-  return { ...server, token };
+  return {
+    ...server,
+    token,
+    ...(ticket ? { ticket } : {}),
+    ...(pairDirectAddress ? { pairDirectAddress } : {}),
+  };
+}
+
+/**
+ * Exchanges a single-use pairing ticket (`ctpt_...`) for the host's bearer token via
+ * `POST /api/v1/pair/exchange` over HTTPS (`url`) or forward-secret Direct-LAN TLS-PSK
+ * (`pairDirectAddress`, `identity = "cantrip-ticket-v1"`, `key = SHA256(ticket)`).
+ */
+export async function redeemPairingTicket(link: PairingLink): Promise<string> {
+  if (!link.ticket) return link.token;
+  let lastError: Error | undefined;
+  if (link.url) {
+    try {
+      const endpoint = new URL("api/v1/pair/exchange", link.url).toString();
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ticket: link.ticket }),
+      });
+      const data = (await response.json().catch(() => ({}))) as { token?: string; error?: string };
+      if (response.status === 200 && typeof data.token === "string" && data.token.length >= 32) {
+        return data.token;
+      }
+      lastError = new PairingError(`Pairing ticket exchange failed: ${data.error ?? `HTTP ${response.status}`}`);
+    } catch (error) {
+      lastError = error instanceof Error ? error : new PairingError(String(error));
+    }
+  }
+  if (!link.tailscaleOnly && link.pairDirectAddress) {
+    const parsed = splitDirectAddress(link.pairDirectAddress);
+    if (!parsed) throw new PairingError("Invalid direct pairing bootstrap address.");
+    const body = Buffer.from(JSON.stringify({ ticket: link.ticket }), "utf8");
+    const response = await sendOverPSK(
+      parsed,
+      link.ticket,
+      { method: "POST", path: "/api/v1/pair/exchange", headers: { "content-type": "application/json" }, body },
+      { connectTimeoutMs: 5000, idleTimeoutMs: 5000, pskIdentity: TICKET_PSK_IDENTITY },
+    );
+    const data = JSON.parse(response.body.toString("utf8")) as { token?: string; error?: string };
+    if (response.status === 200 && typeof data.token === "string" && data.token.length >= 32) {
+      return data.token;
+    }
+    throw new PairingError(`Pairing ticket exchange failed: ${data.error ?? `HTTP ${response.status}`}`);
+  }
+  throw lastError ?? new PairingError("This single-use pairing ticket requires an HTTPS URL or local-network bootstrap address.");
 }
 
 export function displayName(server: ServerConfig): string {

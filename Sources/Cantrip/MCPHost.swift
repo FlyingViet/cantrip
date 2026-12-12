@@ -39,6 +39,16 @@ final class MCPHost {
             refusal: { hello, server in
                 DispatchQueue.main.sync { MainActor.assumeIsolated { MCPHost.refusal(hello, server) } }
             },
+            sandboxToolPolicyRefusal: { hello, server, toolName, arguments, workdir in
+                MCPHost.sandboxToolPolicyRefusal(
+                    hello: hello,
+                    server: server,
+                    toolName: toolName,
+                    arguments: arguments,
+                    workdir: workdir
+                )
+            },
+            verifyPeerIdentity: true,
             bitwardenCoordinator: bitwardenCoordinator,
             onSignInProblem: { name, message in
                 DispatchQueue.main.async { MainActor.assumeIsolated { MCPServerHub.shared.reportProblem(name, message) } }
@@ -109,6 +119,47 @@ final class MCPHost {
             }
         }
         return nil
+    }
+
+    /// Fail-closed policy enforcement for direct `tools/call` requests arriving over `mcp-relay.sock`
+    /// from an actively sandboxed tab. Sandboxed code may NEVER invoke an MCP tool unless
+    /// `AgentPolicyGate` explicitly evaluates it to `.allow` (`.deny`, `.ask`, and `.prompt` are
+    /// all refused fail-closed, preventing policy bypass via direct Unix socket calls).
+    nonisolated static func sandboxToolPolicyRefusal(
+        hello: MCPRelay.Hello,
+        server: MCPServer,
+        toolName: String,
+        arguments: [String: Any],
+        workdir: String,
+        policy: AgentPolicyDocument? = nil
+    ) -> String? {
+        let request = CantripHomeActionRequest(
+            kind: .mcp,
+            server: server.name,
+            tool: toolName
+        )
+        let tabID = hello.tab.flatMap(UUID.init(uuidString:))
+        let context = WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: workdir)
+        let outcome = AgentPolicyGate.decide(
+            request,
+            guardrail: nil,
+            approval: .ask,
+            label: "MCP \(server.name)/\(toolName)",
+            workdir: workdir,
+            policy: policy,
+            context: context,
+            evaluateHooks: false
+        )
+        switch outcome {
+        case .allow:
+            return nil
+        case .deny(let reason, _):
+            return reason.isEmpty ? "MCP tool \(server.name)/\(toolName) is denied by Cantrip Agent Policy." : reason
+        case .ask(let title, _, _, _, _):
+            return "MCP tool \(server.name)/\(toolName) requires interactive approval and cannot be called directly from sandboxed code (\(title))."
+        case .prompt:
+            return "MCP tool \(server.name)/\(toolName) is not explicitly allowed by Cantrip Agent Policy for direct sandboxed relay calls."
+        }
     }
 
     private func alert(_ name: String, _ phase: MCPServerHub.Phase) {

@@ -210,6 +210,18 @@ final class ChildTabCoordinator {
             try? child.saveTabMetadata(metadata)
             child.applyModelSelection()
         }
+        do {
+            try Self.applyInheritedSandboxMode(from: parent, to: child)
+        } catch {
+            store.remove(record.id)
+            if let created {
+                Task.detached(priority: .utility) {
+                    ChildTabGit.cleanup(repo: created.root, worktree: path, branch: branch, force: true)
+                }
+            }
+            Log.write("child-tabs: aborted fork of \"\(title)\" fail-closed because sandbox metadata could not be persisted: \(error.localizedDescription)")
+            throw error
+        }
         manager.placeChild(child, after: parent)
         parent.removeQueued(id: item.id)
         observeParent(parent)
@@ -228,6 +240,34 @@ final class ChildTabCoordinator {
             Log.write("child-tabs: \(following.count) dependent queued request(s) follow \"\(title)\" into its tab")
         }
         return child
+    }
+
+    /// Child worktrees live under `~/.cache/Cantrip/worktrees/<UUID>` (outside the parent repo path),
+    /// so inherit either the parent's explicit tab override or its resolved project-folder default
+    /// while keeping the global fallback `Off` when neither is configured.
+    @MainActor
+    static func inheritedSandboxMode(from parent: ChatSession) -> WorkspaceSandboxMode? {
+        if let explicit = parent.tabMetadata.sandboxMode { return explicit }
+        return parent.effectiveSandboxResolution.projectDefault
+    }
+
+    /// Fail-closed persistence of inherited sandbox settings onto a newly forked child tab.
+    /// Never swallows persistence failures so an active sandbox can never silently drop back to Off.
+    @MainActor
+    static func applyInheritedSandboxMode(
+        from parent: ChatSession,
+        to child: ChatSession,
+        persist: ((ChatSession, SessionTabMetadata) throws -> Void)? = nil
+    ) throws {
+        guard let inheritedSandbox = inheritedSandboxMode(from: parent) else { return }
+        var metadata = child.tabMetadata
+        metadata.sandboxMode = inheritedSandbox
+        if let persist {
+            try persist(child, metadata)
+        } else {
+            try child.saveTabMetadata(metadata)
+        }
+        child.syncSandboxRegistry()
     }
 
     /// Cantrip Home asks to run queued item `itemID` of `parentID` in a new child tab now, as Run in

@@ -308,12 +308,23 @@ enum CantripDirectAddress {
 
 enum CantripLANProtocol {
     static let serviceType = "_cantrip-remote._tcp"
+    static let remoteIdentity = "cantrip-remote-v1"
+    static let ticketIdentity = "cantrip-ticket-v1"
 
     static func parameters(token: String) -> NWParameters {
+        parameters(secret: token, identity: remoteIdentity)
+    }
+
+    /// Ephemeral TLS-PSK parameters keyed strictly by a single-use pairing ticket (`cantrip-ticket-v1`).
+    static func ticketParameters(ticket: String) -> NWParameters {
+        parameters(secret: ticket, identity: ticketIdentity)
+    }
+
+    private static func parameters(secret: String, identity identityString: String) -> NWParameters {
         let tls = NWProtocolTLS.Options()
-        let derivedKey = Data(SHA256.hash(data: Data(token.utf8)))
+        let derivedKey = Data(SHA256.hash(data: Data(secret.utf8)))
         let key = derivedKey.withUnsafeBytes { DispatchData(bytes: $0) }
-        let identity = Data("cantrip-remote-v1".utf8).withUnsafeBytes {
+        let identity = Data(identityString.utf8).withUnsafeBytes {
             DispatchData(bytes: $0)
         }
         sec_protocol_options_add_pre_shared_key(
@@ -344,6 +355,88 @@ enum CantripLANProtocol {
             )!
         )
         return NWParameters(tls: tls, tcp: NWProtocolTCP.Options())
+    }
+
+    /// Exchanges a single-use pairing ticket over forward-secret Direct-LAN TLS-PSK (`cantrip-ticket-v1`).
+    static func exchangePairingTicket(_ ticket: String, at address: String) async throws -> String {
+        guard let (host, port) = CantripDirectAddress.split(address),
+              let nwPort = NWEndpoint.Port(rawValue: port) else {
+            throw ServerConfigurationError(message: "Invalid direct pairing bootstrap address.")
+        }
+        let bodyData = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
+        let head = "POST /api/v1/pair/exchange HTTP/1.1\r\n"
+            + "Host: \(host):\(port)\r\n"
+            + "Content-Type: application/json\r\n"
+            + "Content-Length: \(bodyData.count)\r\n"
+            + "Connection: close\r\n\r\n"
+        var requestData = Data(head.utf8)
+        requestData.append(bodyData)
+
+        let connection = NWConnection(
+            host: NWEndpoint.Host(host),
+            port: nwPort,
+            using: ticketParameters(ticket: ticket)
+        )
+        let queue = DispatchQueue(label: "com.cantrip.pair-ticket-exchange")
+        let responseData: Data = try await withCheckedThrowingContinuation { continuation in
+            let lock = NSLock()
+            var finished = false
+            var received = Data()
+            func finish(_ result: Result<Data, Error>) {
+                let first = lock.withLock { () -> Bool in
+                    if finished { return false }
+                    finished = true
+                    return true
+                }
+                guard first else { return }
+                connection.cancel()
+                continuation.resume(with: result)
+            }
+            queue.asyncAfter(deadline: .now() + 8) { // check:allow-timer: bounded 8s timeout for single-use LAN pairing ticket exchange
+                finish(.failure(ServerConfigurationError(message: "Timed out exchanging pairing ticket over local network.")))
+            }
+            func receiveNext() {
+                connection.receive(minimumIncompleteLength: 1, maximumLength: 65_536) { data, _, isComplete, error in
+                    if let data { received.append(data) }
+                    if isComplete || error != nil {
+                        if !received.isEmpty {
+                            finish(.success(received))
+                        } else {
+                            finish(.failure(error ?? ServerConfigurationError(message: "Empty response from pairing bootstrap listener.")))
+                        }
+                    } else {
+                        receiveNext()
+                    }
+                }
+            }
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    connection.send(content: requestData, completion: .contentProcessed { error in
+                        if let error { finish(.failure(error)); return }
+                        receiveNext()
+                    })
+                case .failed(let error):
+                    finish(.failure(error))
+                default:
+                    break
+                }
+            }
+            connection.start(queue: queue)
+        }
+        let delimiter = Data([13, 10, 13, 10])
+        guard let split = responseData.range(of: delimiter),
+              let headerText = String(data: responseData[..<split.lowerBound], encoding: .utf8),
+              let statusLine = headerText.split(separator: "\r\n").first,
+              let statusCode = statusLine.split(separator: " ").dropFirst().first.flatMap({ Int($0) }) else {
+            throw ServerConfigurationError(message: "Malformed pairing exchange response from host.")
+        }
+        let jsonBody = (try? JSONSerialization.jsonObject(with: responseData[split.upperBound...])) as? [String: Any]
+        guard statusCode == 200, let bearer = jsonBody?["token"] as? String, !bearer.isEmpty else {
+            let reason = (jsonBody?["error"] as? String) ?? "HTTP \(statusCode)"
+            throw ServerConfigurationError(message: "Pairing ticket exchange failed: \(reason)")
+        }
+        return bearer
     }
 
     static func tokenFingerprint(_ token: String) -> String {

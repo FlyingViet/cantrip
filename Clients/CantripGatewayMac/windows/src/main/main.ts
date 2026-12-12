@@ -14,7 +14,7 @@ import { runCantripCli } from "./host/cantripCli";
 import { LOCAL_CLIENT_KEY_HEADER, WindowsHostServer } from "./host/server";
 import { migrateLegacyGatewayUserData } from "./migration";
 import {
-  AccessServiceToken, PairingError, ServerConfig, displayName, parsePairingLink, scopedAccessHeaders,
+  AccessServiceToken, PairingError, ServerConfig, displayName, parsePairingLink, redeemPairingTicket, scopedAccessHeaders,
   validateAccessToken, validateServer, validateToken,
 } from "./pairing";
 import { HostRouter, Route, describeRoute, routesFor } from "./router";
@@ -654,10 +654,11 @@ function registerIPC(): void {
     pendingNotice = null;
     return { ...settingsState(), link, notice };
   });
-  ipcMain.handle("gateway:parse-link", (event, link: unknown) => {
+  ipcMain.handle("gateway:parse-link", async (event, link: unknown) => {
     fromSettings(event);
     try {
       const parsed = parsePairingLink(String(link ?? ""));
+      const token = parsed.ticket ? await redeemPairingTicket(parsed) : parsed.token;
       return {
         server: {
           name: parsed.name,
@@ -666,7 +667,7 @@ function registerIPC(): void {
           fallbackURL: parsed.fallbackURL ?? "",
           tailscaleOnly: parsed.tailscaleOnly,
         },
-        token: parsed.token,
+        token,
       };
     } catch (error) {
       return userError(error);

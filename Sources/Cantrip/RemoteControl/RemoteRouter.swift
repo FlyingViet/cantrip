@@ -4,7 +4,15 @@ import CryptoKit
 extension RemoteControlServer {
     @MainActor
     func route(_ request: HTTPRequest, json: [String: Any]?, on connection: RemoteRequestConnection,
-                       voiceOnly: Bool = false) {
+                       voiceOnly: Bool = false, pairExchangeOnly: Bool = false) {
+        if pairExchangeOnly {
+            guard request.path == "/api/v1/pair/exchange" else {
+                sendError(404, "not found", on: connection)
+                return
+            }
+            handlePairExchange(request, json: json, on: connection, pairExchangeOnly: true)
+            return
+        }
         if voiceOnly {
             guard Self.isAllowedVoiceOnlyPath(request.path) else {
                 sendError(404, "not found", on: connection)
@@ -53,6 +61,11 @@ extension RemoteControlServer {
         // Per-trigger HMAC-SHA256 webhook receiver (strictly 64 KiB cap, ±300s replay window, nonce cache).
         if request.path.hasPrefix("/api/v1/webhooks/") {
             handleWebhookTrigger(request, on: connection)
+            return
+        }
+        // Single-use ephemeral QR pairing ticket exchange (strictly 4 KiB cap, rate-limited, never on voiceOnly Funnel).
+        if request.path == "/api/v1/pair/exchange" {
+            handlePairExchange(request, json: json, on: connection)
             return
         }
         if request.path.hasPrefix("/api/v1/voice/"), request.path != "/api/v1/voice/vocabulary" {

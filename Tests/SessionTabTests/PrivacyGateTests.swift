@@ -477,13 +477,16 @@ extension SessionTabTests {
 
     static func testPrivacyPolicySection() throws {
         let decoder = AgentPolicyStore.decoder
-        // A file from before the gate: on and observing.
+        // A file from before the gate: on and enforcing by default.
         let old = try decoder.decode(AgentPolicyDocument.self, from: Data(#"{"version":1,"rules":[]}"#.utf8))
         precondition(old.privacyGate.classifier.cloudMinProbability == 0.75, "the default cloud threshold")
         let strict = try decoder.decode(AgentPolicyDocument.self, from: Data(#"{"privacyGate":{"classifier":{"cloudMinProbability":0.9}}}"#.utf8))
         precondition(strict.privacyGate.classifier.cloudMinProbability == 0.9, "a saved threshold is kept")
-        precondition(old.privacyGate == PrivacyGateSettings() && old.privacyGate.enabled && old.privacyGate.mode == .observe
+        precondition(old.privacyGate == PrivacyGateSettings() && old.privacyGate.enabled && old.privacyGate.mode == .enforce
                      && old.privacyGate.rules.map(\.id) == ["secrets", "private-sources", "personal-details", "personal-hints", "code"])
+        // An existing policy file that explicitly opted into observe preserves observe on upgrade.
+        let preservedObserve = try decoder.decode(AgentPolicyDocument.self, from: Data(#"{"privacyGate":{"mode":"observe"}}"#.utf8))
+        precondition(preservedObserve.privacyGate.mode == .observe, "explicit saved observe mode is preserved")
         // A partial section keeps every default it leaves out.
         let partial = try decoder.decode(AgentPolicyDocument.self, from: Data(
             #"{"privacyGate":{"mode":"enforce","classifier":{"timeoutMs":1500},"tasks":{"\#(UUID().uuidString)":"local"}}}"#.utf8))
@@ -615,6 +618,7 @@ extension SessionTabTests {
 
         // Observe: the run goes out at once, unchanged, while a slow classifier still decides.
         section = PrivacyGateSettings()
+        section.mode = .observe
         answer = (0.3, 0.4, 800_000_000, false)
         let started = Date()
         let observed = try await turn("Explain the difference between a struct and a class.")

@@ -234,6 +234,7 @@ final class AppSettings: ObservableObject {
     /// replacement is undone) and restarts the server with it.
     @discardableResult
     func replaceRemoteControlToken(with token: String) -> Bool {
+        PairingTicketStore.shared.revokeAll()
         let status = RemoteControlCredentials.store(token)
         if status == errSecSuccess {
             remoteControlError = nil
@@ -1263,6 +1264,45 @@ final class AppSettings: ObservableObject {
         }
     }
 
+    /// Fresh installs default all four personal-context toggles (`shareLocation`, `fileRAGEnabled`,
+    /// `shareCalendar`, `memoryEnabled`) to OFF (opt-in). Existing upgraded installs whose
+    /// `UserDefaults` already hold earlier Cantrip preferences preserve their pre-upgrade `true`
+    /// default for any unset keys among those four, and explicit saved values always win.
+    static let privacyDefaultsMigratedKey = "cantripPrivacyDefaultsMigratedV1"
+    private static let legacyInstallIndicatorKeys = [
+        "backend", "claudeWorkdir", "remoteControlEnabled", "cantripHomeEnabled",
+        "memoryPath", "copilotModel", "claudeModel", "panelOpacity",
+        "allowActions", "remoteControlPort",
+    ]
+    private static let personalContextKeys = [
+        "shareLocation", "fileRAGEnabled", "shareCalendar", "memoryEnabled",
+    ]
+
+    struct PersonalContextDefaults: Equatable {
+        let shareLocation: Bool
+        let fileRAGEnabled: Bool
+        let shareCalendar: Bool
+        let memoryEnabled: Bool
+    }
+
+    static func resolvePersonalContextDefaults(in defaults: UserDefaults) -> PersonalContextDefaults {
+        if !defaults.bool(forKey: privacyDefaultsMigratedKey) {
+            let isExistingInstall = legacyInstallIndicatorKeys.contains { defaults.object(forKey: $0) != nil }
+            if isExistingInstall {
+                for key in personalContextKeys where defaults.object(forKey: key) == nil {
+                    defaults.set(true, forKey: key)
+                }
+            }
+            defaults.set(true, forKey: privacyDefaultsMigratedKey)
+        }
+        return PersonalContextDefaults(
+            shareLocation: defaults.object(forKey: "shareLocation") == nil ? false : defaults.bool(forKey: "shareLocation"),
+            fileRAGEnabled: defaults.object(forKey: "fileRAGEnabled") == nil ? false : defaults.bool(forKey: "fileRAGEnabled"),
+            shareCalendar: defaults.object(forKey: "shareCalendar") == nil ? false : defaults.bool(forKey: "shareCalendar"),
+            memoryEnabled: defaults.object(forKey: "memoryEnabled") == nil ? false : defaults.bool(forKey: "memoryEnabled")
+        )
+    }
+
     private init() {
         if !Self.isXCTestHost,
            let problem = Self.borrowedIdentityProblem(bundleIdentifier: Bundle.main.bundleIdentifier,
@@ -1387,16 +1427,15 @@ final class AppSettings: ObservableObject {
         localAPIKey = d.string(forKey: "localAPIKey") ?? ""
         localSystemPrompt = d.string(forKey: "localSystemPrompt") ?? "You are a helpful assistant. Be concise."
         allowActions = d.bool(forKey: "allowActions")
-        // Default ON so the app proactively requests Location Services.
-        shareLocation = d.object(forKey: "shareLocation") == nil ? true : d.bool(forKey: "shareLocation")
+        let personalDefaults = Self.resolvePersonalContextDefaults(in: d)
+        shareLocation = personalDefaults.shareLocation
         attachScreen = d.bool(forKey: "attachScreen")
         voiceMode = d.bool(forKey: "voiceMode")
-        fileRAGEnabled = d.object(forKey: "fileRAGEnabled") == nil ? true : d.bool(forKey: "fileRAGEnabled")
-        // Default ON — first use triggers the Calendar Automation prompt.
-        shareCalendar = d.object(forKey: "shareCalendar") == nil ? true : d.bool(forKey: "shareCalendar")
+        fileRAGEnabled = personalDefaults.fileRAGEnabled
+        shareCalendar = personalDefaults.shareCalendar
         let storedOpacity = d.double(forKey: "panelOpacity")
         panelOpacity = storedOpacity == 0 ? 1.0 : min(max(storedOpacity, 0.5), 1.0)
-        memoryEnabled = d.object(forKey: "memoryEnabled") == nil ? true : d.bool(forKey: "memoryEnabled")
+        memoryEnabled = personalDefaults.memoryEnabled
         memoryPath = d.string(forKey: "memoryPath") ?? "\(NSHomeDirectory())/Cantrip Memory"
         memorySearchIndex = d.bool(forKey: "memorySearchIndex")
         skillsAutoLink = d.bool(forKey: "skillsAutoLink")

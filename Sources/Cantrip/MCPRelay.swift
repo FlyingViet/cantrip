@@ -1,11 +1,15 @@
 import Foundation
-import Network
+import Darwin
 
 /// The host's side of `Scripts/cantrip-mcp`: every backend reaches servers that need a sign-in,
 /// a credential or a tool limit through this relay, so backend configs hold a command and never
 /// a secret. One Unix socket; each connection is one backend session talking to one server,
 /// opened with a line `{"server": …, "tab": …, "backend": …}` and then newline-delimited
 /// JSON-RPC both ways.
+///
+/// Peer identity is verified from the kernel Unix-socket peer UID (`getpeereid`) and peer PID
+/// (`LOCAL_PEERPID` -> `CLIServer.resolveVerifiedCaller`) so sandboxed child processes cannot
+/// spoof another tab or backend or bypass `AgentPolicyGate` tool policy.
 final class MCPRelay: @unchecked Sendable {
     static var socketPath: String {
         if let override = ProcessInfo.processInfo.environment["CANTRIP_MCP_SOCKET"], !override.isEmpty { return override }
@@ -21,11 +25,25 @@ final class MCPRelay: @unchecked Sendable {
         var hostCapability: String? = nil
     }
 
+    struct PeerAuthError: Error, Equatable {
+        let message: String
+    }
+
+    struct VerifiedPeer: Equatable {
+        var hello: Hello
+        var sandboxed: Bool
+        var workdir: String
+    }
+
     /// What the relay needs from the host; tests supply their own.
     struct Environment {
         var server: (String) -> MCPServer?
         /// nil to allow, or why this tab or backend may not use the server.
         var refusal: (Hello, MCPServer) -> String? = { _, _ in nil }
+        /// Fail-closed per-tool policy gate evaluated on every `tools/call` from a sandboxed tab.
+        var sandboxToolPolicyRefusal: (Hello, MCPServer, String, [String: Any], String) -> String? = { _, _, _, _, _ in nil }
+        /// When true (production `MCPHost`), peer UID + kernel `LOCAL_PEERPID` identity is enforced.
+        var verifyPeerIdentity: Bool = false
         var secrets: MCPSecrets.Store = .keychain
         var signIns: MCPSignIns = .shared
         var transport: MCPOAuth.Transport = MCPOAuth.defaultTransport
@@ -38,7 +56,8 @@ final class MCPRelay: @unchecked Sendable {
 
     let environment: Environment
     let path: String
-    private var listener: NWListener?
+    private var listenFD: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "cantrip.mcp-relay")
     private var sessions: [ObjectIdentifier: Session] = [:]
 
@@ -49,44 +68,168 @@ final class MCPRelay: @unchecked Sendable {
 
     func start() {
         queue.sync {
-            listener?.cancel()
+            stopLocked()
             try? FileManager.default.createDirectory(atPath: (path as NSString).deletingLastPathComponent,
                                                      withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-            try? FileManager.default.removeItem(atPath: path)
-            do {
-                let parameters = NWParameters.tcp
-                parameters.requiredLocalEndpoint = NWEndpoint.unix(path: path)
-                let listener = try NWListener(using: parameters)
-                let path = path
-                listener.stateUpdateHandler = { state in
-                    if case .ready = state { chmod(path, 0o600) }
-                }
-                listener.newConnectionHandler = { [weak self] connection in self?.accept(connection) }
-                listener.start(queue: .global(qos: .userInitiated))
-                self.listener = listener
-            } catch {
-                Log.write("mcp-relay: couldn't listen at \(path): \(error.localizedDescription)")
+            unlink(path)
+            let fd = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+            guard fd >= 0 else {
+                Log.write("mcp-relay: couldn't create socket at \(path) (errno=\(errno))")
+                return
             }
+            var addr = sockaddr_un()
+            addr.sun_family = sa_family_t(AF_UNIX)
+            let maxLen = MemoryLayout.size(ofValue: addr.sun_path)
+            let pathBytes = Array(path.utf8)
+            guard pathBytes.count < maxLen else {
+                Darwin.close(fd)
+                Log.write("mcp-relay: socket path too long (\(pathBytes.count) bytes)")
+                return
+            }
+            withUnsafeMutableBytes(of: &addr.sun_path) { buf in
+                buf.copyBytes(from: pathBytes)
+                buf[pathBytes.count] = 0
+            }
+            let bindResult = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.bind(fd, sa, socklen_t(MemoryLayout<sockaddr_un>.size))
+                }
+            }
+            guard bindResult == 0 else {
+                let err = errno
+                Darwin.close(fd)
+                Log.write("mcp-relay: couldn't bind \(path) (errno=\(err))")
+                return
+            }
+            chmod(path, 0o600)
+            guard Darwin.listen(fd, 64) == 0 else {
+                let err = errno
+                Darwin.close(fd)
+                Log.write("mcp-relay: couldn't listen on \(path) (errno=\(err))")
+                return
+            }
+            let flags = fcntl(fd, F_GETFL, 0)
+            if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+            listenFD = fd
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+            source.setEventHandler { [weak self] in self?.acceptPending() }
+            source.setCancelHandler {
+                Darwin.close(fd)
+            }
+            acceptSource = source
+            source.resume()
         }
     }
 
     func stop() {
         queue.sync {
-            listener?.cancel()
-            listener = nil
-            sessions.values.forEach { $0.close() }
-            sessions = [:]
+            stopLocked()
         }
     }
 
-    private func accept(_ connection: NWConnection) {
-        let session = Session(connection: connection, relay: self)
-        queue.sync { sessions[ObjectIdentifier(session)] = session }
-        session.start()
+    private func stopLocked() {
+        acceptSource?.cancel()
+        acceptSource = nil
+        listenFD = -1
+        let active = Array(sessions.values)
+        sessions = [:]
+        for session in active { session.close() }
+    }
+
+    private func acceptPending() {
+        guard listenFD >= 0 else { return }
+        while true {
+            var addr = sockaddr_un()
+            var len = socklen_t(MemoryLayout<sockaddr_un>.size)
+            let clientFD = withUnsafeMutablePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sa in
+                    Darwin.accept(listenFD, sa, &len)
+                }
+            }
+            if clientFD < 0 {
+                if errno == EAGAIN || errno == EWOULDBLOCK { break }
+                if errno == EINTR { continue }
+                break
+            }
+            var nosig: Int32 = 1
+            setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
+            let cflags = fcntl(clientFD, F_GETFL, 0)
+            if cflags >= 0, (cflags & O_NONBLOCK) != 0 {
+                _ = fcntl(clientFD, F_SETFL, cflags & ~O_NONBLOCK)
+            }
+
+            var euid: uid_t = 0
+            var egid: gid_t = 0
+            guard getpeereid(clientFD, &euid, &egid) == 0, euid == getuid() else {
+                Darwin.close(clientFD)
+                continue
+            }
+            var peerPID: pid_t = 0
+            var pidLen = socklen_t(MemoryLayout<pid_t>.size)
+            let gotPID = getsockopt(clientFD, SOL_LOCAL, LOCAL_PEERPID, &peerPID, &pidLen) == 0 && peerPID > 0
+            if environment.verifyPeerIdentity && !gotPID {
+                Darwin.close(clientFD)
+                continue
+            }
+            let session = Session(fd: clientFD, peerPID: gotPID ? peerPID : 0, relay: self)
+            sessions[ObjectIdentifier(session)] = session
+            session.start()
+        }
     }
 
     fileprivate func ended(_ session: Session) {
         queue.async { self.sessions[ObjectIdentifier(session)] = nil }
+    }
+
+    /// Authenticates `hello` against the kernel-verified peer PID so sandboxed processes cannot
+    /// spoof another tab (such as Cantrip Home), another backend, or host-only `Cantrip views`.
+    static func authenticatePeer(
+        _ hello: Hello,
+        peerPID: pid_t,
+        hostPID: pid_t = getpid(),
+        resolveCaller: (pid_t) -> CLIServer.VerifiedCaller = { CLIServer.resolveVerifiedCaller(peerPID: $0) },
+        tabState: (UUID) -> WorkspaceSandboxRuntimeRegistry.TabState = { WorkspaceSandboxRuntimeRegistry.shared.state(for: $0) },
+        resolutionForTab: (UUID, String) -> WorkspaceSandboxResolution = {
+            WorkspaceSandboxRuntimeRegistry.shared.resolution(for: $0, workdir: $1)
+        }
+    ) -> Result<VerifiedPeer, PeerAuthError> {
+        // In-process host callers (HomeViews or in-process tests): `MCPHost.refusal` validates hostCapability.
+        if peerPID == hostPID {
+            return .success(VerifiedPeer(hello: hello, sandboxed: false, workdir: ""))
+        }
+        guard peerPID > 0 else {
+            return .failure(PeerAuthError(message: "MCP relay refused connection without a verified kernel peer PID."))
+        }
+        switch resolveCaller(peerPID) {
+        case .tab(let verifiedTabUUID):
+            if hello.backend == "Cantrip views" {
+                return .failure(PeerAuthError(message: "External processes cannot claim Cantrip views MCP context."))
+            }
+            if let claimedTab = hello.tab, !claimedTab.isEmpty {
+                guard let claimedUUID = UUID(uuidString: claimedTab), claimedUUID == verifiedTabUUID else {
+                    return .failure(PeerAuthError(message: "MCP relay rejected spoofed tab identity (claimed \(claimedTab))."))
+                }
+            }
+            var verified = hello
+            verified.tab = verifiedTabUUID.uuidString
+            verified.hostCapability = nil
+            let state = tabState(verifiedTabUUID)
+            if let authBackend = state.backend {
+                if let claimedBackend = hello.backend, !claimedBackend.isEmpty, claimedBackend != authBackend.rawValue {
+                    return .failure(PeerAuthError(message: "MCP relay rejected spoofed backend identity (claimed \(claimedBackend))."))
+                }
+                verified.backend = authBackend.rawValue
+            }
+            let effectiveSandbox = (state.verifiedActive && state.verifiedMode.isActive)
+                || resolutionForTab(verifiedTabUUID, state.workdir).effectiveMode.isActive
+            return .success(VerifiedPeer(hello: verified, sandboxed: effectiveSandbox, workdir: state.workdir))
+        case .unverified:
+            return .failure(PeerAuthError(message: "MCP relay requires a verified Cantrip tab identity."))
+        case .terminal:
+            // Refuse unidentified external or double-forked/reparented callers fail-closed so a
+            // sandboxed process cannot unset CANTRIP_TAB_ID, reparent to PID 1, and bypass tab policy.
+            return .failure(PeerAuthError(message: "MCP relay refuses unidentified external or reparented callers without a verified Cantrip tab identity."))
+        }
     }
 
     static func parseHello(_ line: Data) -> Hello? {
@@ -117,48 +260,61 @@ final class MCPRelay: @unchecked Sendable {
     // MARK: - One backend session
 
     fileprivate final class Session: @unchecked Sendable {
-        let connection: NWConnection
+        let fd: Int32
+        let peerPID: pid_t
         weak var relay: MCPRelay?
         private var buffer = Data()
         private var hello: Hello?
+        private var resolvedServer: MCPServer?
+        private var sandboxedPeer = false
+        private var sandboxWorkdir = ""
         private var upstream: Upstream?
         private var refusal: String?
         private var allowedTools: Set<String>?
         /// IDs of the client's `tools/list` requests, whose replies get filtered.
         private var toolListIDs = Set<String>()
         private let lock = NSLock()
+        private let writeQueue = DispatchQueue(label: "cantrip.mcp-relay.write", qos: .userInitiated)
         private var closed = false
 
-        init(connection: NWConnection, relay: MCPRelay) {
-            self.connection = connection
+        init(fd: Int32, peerPID: pid_t, relay: MCPRelay) {
+            self.fd = fd
+            self.peerPID = peerPID
             self.relay = relay
         }
 
         func start() {
-            connection.stateUpdateHandler = { [weak self] state in
-                switch state {
-                case .failed, .cancelled: self?.close()
-                default: break
-                }
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                self?.readLoop()
             }
-            connection.start(queue: .global(qos: .userInitiated))
-            receive()
         }
 
-        private func receive() {
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { [weak self] data, _, done, error in
-                guard let self else { return }
-                if let data { self.buffer.append(data) }
-                while let newline = self.buffer.firstIndex(of: 0x0A) {
-                    let line = self.buffer.subdata(in: self.buffer.startIndex..<newline)
-                    self.buffer.removeSubrange(self.buffer.startIndex...newline)
-                    if !line.isEmpty { self.handle(line) }
-                }
-                if done || error != nil {
-                    self.upstream?.finishInput()
+        private func readLoop() {
+            var chunk = [UInt8](repeating: 0, count: 65_536)
+            while true {
+                let n = Darwin.read(fd, &chunk, chunk.count)
+                if n > 0 {
+                    buffer.append(contentsOf: chunk[0..<n])
+                    while let newline = buffer.firstIndex(of: 0x0A) {
+                        let line = buffer.subdata(in: buffer.startIndex..<newline)
+                        buffer.removeSubrange(buffer.startIndex...newline)
+                        if !line.isEmpty { handle(line) }
+                    }
+                    if buffer.count > (16 << 20) {
+                        close()
+                        return
+                    }
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else {
+                    if !buffer.isEmpty {
+                        let tail = buffer
+                        buffer.removeAll(keepingCapacity: false)
+                        handle(tail)
+                    }
+                    upstream?.finishInput()
                     return
                 }
-                self.receive()
             }
         }
 
@@ -171,10 +327,20 @@ final class MCPRelay: @unchecked Sendable {
                 if let id { send(MCPRelay.errorReply(id: id, message: refusal)) }
                 return
             }
-            if let allowedTools, object?["method"] as? String == "tools/call",
-               let name = (object?["params"] as? [String: Any])?["name"] as? String, !allowedTools.contains(name) {
-                if let id { send(MCPRelay.errorReply(id: id, message: "Cantrip doesn't allow the tool \(name) on this server.")) }
-                return
+            if object?["method"] as? String == "tools/call",
+               let params = object?["params"] as? [String: Any],
+               let name = params["name"] as? String {
+                if let allowedTools, !allowedTools.contains(name) {
+                    if let id { send(MCPRelay.errorReply(id: id, message: "Cantrip doesn't allow the tool \(name) on this server.")) }
+                    return
+                }
+                if sandboxedPeer, let relay, let server = resolvedServer {
+                    let arguments = params["arguments"] as? [String: Any] ?? [:]
+                    if let reason = relay.environment.sandboxToolPolicyRefusal(hello, server, name, arguments, sandboxWorkdir) {
+                        if let id { send(MCPRelay.errorReply(id: id, message: reason, code: -32003)) }
+                        return
+                    }
+                }
             }
             if allowedTools != nil, object?["method"] as? String == "tools/list", let id {
                 lock.withLock { _ = toolListIDs.insert("\(id)") }
@@ -183,22 +349,38 @@ final class MCPRelay: @unchecked Sendable {
         }
 
         private func begin(_ line: Data) {
-            guard let relay, let hello = MCPRelay.parseHello(line) else {
+            guard let relay, let parsedHello = MCPRelay.parseHello(line) else {
                 return close()
             }
-            self.hello = hello
-            guard let server = relay.environment.server(hello.server) else {
-                refusal = "Cantrip has no MCP server called \(hello.server). See Settings > MCP Servers."
+            let effectiveHello: Hello
+            if relay.environment.verifyPeerIdentity {
+                switch MCPRelay.authenticatePeer(parsedHello, peerPID: peerPID) {
+                case .success(let verified):
+                    effectiveHello = verified.hello
+                    sandboxedPeer = verified.sandboxed
+                    sandboxWorkdir = verified.workdir
+                case .failure(let error):
+                    self.hello = parsedHello
+                    refusal = error.message
+                    return
+                }
+            } else {
+                effectiveHello = parsedHello
+            }
+            self.hello = effectiveHello
+            guard let server = relay.environment.server(effectiveHello.server) else {
+                refusal = "Cantrip has no MCP server called \(effectiveHello.server). See Settings > MCP Servers."
                 return
             }
-            if let reason = relay.environment.refusal(hello, server) {
+            self.resolvedServer = server
+            if let reason = relay.environment.refusal(effectiveHello, server) {
                 refusal = reason
                 return
             }
             if server.hasToolLimit, let tools = server.tools { allowedTools = Set(tools) }
             let deliver: (Data) -> Void = { [weak self] message in self?.fromUpstream(message) }
             let failed: (String) -> Void = { [weak self] reason in self?.upstreamEnded(reason) }
-            if let builtIn = relay.environment.builtIn(hello, deliver) {
+            if let builtIn = relay.environment.builtIn(effectiveHello, deliver) {
                 upstream = builtIn
                 return
             }
@@ -239,7 +421,25 @@ final class MCPRelay: @unchecked Sendable {
         func send(_ message: Data) {
             var line = message
             line.append(0x0A)
-            connection.send(content: line, completion: .contentProcessed { _ in })
+            let fd = self.fd
+            writeQueue.async { [weak self] in
+                guard let self, !self.lock.withLock({ self.closed }) else { return }
+                line.withUnsafeBytes { raw in
+                    guard let base = raw.baseAddress else { return }
+                    var offset = 0
+                    while offset < raw.count {
+                        let written = Darwin.write(fd, base.advanced(by: offset), raw.count - offset)
+                        if written > 0 {
+                            offset += written
+                        } else if written < 0 && errno == EINTR {
+                            continue
+                        } else {
+                            self.close()
+                            return
+                        }
+                    }
+                }
+            }
         }
 
         func close() {
@@ -249,7 +449,8 @@ final class MCPRelay: @unchecked Sendable {
             }
             guard wasOpen else { return }
             upstream?.stop()
-            connection.cancel()
+            Darwin.shutdown(fd, SHUT_RDWR)
+            Darwin.close(fd)
             relay?.ended(self)
         }
     }

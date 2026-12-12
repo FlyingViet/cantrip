@@ -3,21 +3,45 @@ import SwiftUI
 import UIKit
 #endif
 
-/// The link `cantrip pair` prints (as a QR code) on a Cantrip host:
-/// `cantripagent://pair?v=1&name=<label>&token=<token>[&url=<https>][&direct=<host:port>][&tailscaleOnly=1]`.
+/// The link `cantrip pair` or Settings prints (as a QR code) on a Cantrip host:
+/// - Ephemeral single-use ticket (preferred): `cantripagent://pair?v=1&name=<label>&ticket=ctpt_...[&exp=<unix>][&url=<https>][&direct=<host:port>][&pairDirect=<host:port>][&tailscaleOnly=1]`
+/// - Legacy token (backward-compatible): `cantripagent://pair?v=1&name=<label>&token=<token>[&url=<https>][&direct=<host:port>][&tailscaleOnly=1]`
 /// Opening it only asks for confirmation; nothing is saved until the user taps Pair.
 struct CantripPairingLink: Equatable, CustomStringConvertible, CustomDebugStringConvertible {
     static let host = "pair"
     static let version = 1
-    private static let fields: Set<String> = ["v", "name", "token", "url", "direct", "tailscaleOnly"]
+    private static let fields: Set<String> = ["v", "name", "token", "ticket", "exp", "url", "direct", "pairDirect", "tailscaleOnly"]
 
     /// The host's own label, e.g. its hostname. Display only: anyone can print a link.
     let name: String?
+    /// Long-lived bearer token (legacy links) or empty when `ticket` must be redeemed on Pair.
     let token: String
+    /// Short-lived single-use pairing ticket (`ctpt_...`) redeemed via `POST /api/v1/pair/exchange`.
+    let ticket: String?
     /// Normalized HTTPS origin, as Settings saves it.
     let url: String?
     let directAddress: String?
+    /// Ephemeral Direct-LAN TLS-PSK bootstrap address (`host:port`) keyed by `ticket`.
+    let pairDirectAddress: String?
     let tailscaleOnly: Bool
+
+    init(
+        name: String?,
+        token: String,
+        url: String?,
+        directAddress: String?,
+        tailscaleOnly: Bool,
+        ticket: String? = nil,
+        pairDirectAddress: String? = nil
+    ) {
+        self.name = name
+        self.token = token
+        self.ticket = ticket
+        self.url = url
+        self.directAddress = directAddress
+        self.pairDirectAddress = pairDirectAddress
+        self.tailscaleOnly = tailscaleOnly
+    }
 
     /// The saved server's name, defaulted the way Settings' Add Server does.
     var displayName: String {
@@ -29,13 +53,60 @@ struct CantripPairingLink: Equatable, CustomStringConvertible, CustomDebugString
         return components.port.map { "\(host):\($0)" } ?? host
     }
 
-    var tokenSuffix: String { String(token.suffix(4)) }
-    var description: String { "CantripPairingLink(\(displayName), token ending \(tokenSuffix))" }
+    var tokenSuffix: String { String((ticket ?? token).suffix(4)) }
+    var description: String {
+        ticket != nil
+            ? "CantripPairingLink(\(displayName), single-use ticket ending \(tokenSuffix))"
+            : "CantripPairingLink(\(displayName), token ending \(tokenSuffix))"
+    }
     var debugDescription: String { description }
 
     var draft: ServerDraft {
         ServerDraft(name: name ?? "", url: url ?? "", credential: token, tailscaleOnly: tailscaleOnly,
                     directAddress: directAddress ?? "")
+    }
+
+    func draft(redeemedToken: String) -> ServerDraft {
+        ServerDraft(name: name ?? "", url: url ?? "", credential: redeemedToken, tailscaleOnly: tailscaleOnly,
+                    directAddress: directAddress ?? "")
+    }
+
+    /// Redeems a single-use pairing ticket for the host's bearer token via `POST /api/v1/pair/exchange`
+    /// (HTTPS `url` first; falls back to forward-secret Direct-LAN TLS-PSK at `pairDirectAddress`).
+    static func redeemTicket(
+        _ ticket: String,
+        url: String?,
+        pairDirectAddress: String?,
+        tailscaleOnly: Bool,
+        session: URLSession = .shared
+    ) async throws -> String {
+        var lastError: Error?
+        if let url, let base = URL(string: url) {
+            let endpoint = base.appendingPathComponent("api/v1/pair/exchange")
+            var request = URLRequest(url: endpoint)
+            request.httpMethod = "POST"
+            request.timeoutInterval = 10
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try JSONSerialization.data(withJSONObject: ["ticket": ticket])
+            do {
+                let (data, response) = try await session.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+                if status == 200, let bearer = json?["token"] as? String, !bearer.isEmpty {
+                    return bearer
+                }
+                let reason = (json?["error"] as? String) ?? "HTTP \(status)"
+                lastError = ServerConfigurationError(message: "Pairing ticket exchange failed: \(reason)")
+            } catch {
+                lastError = error
+            }
+        }
+        if !tailscaleOnly, let pairDirectAddress {
+            return try await CantripLANProtocol.exchangePairingTicket(ticket, at: pairDirectAddress)
+        }
+        throw lastError ?? ServerConfigurationError(
+            message: "This single-use pairing ticket needs an HTTPS URL or local-network bootstrap address to redeem."
+        )
     }
 
     /// Nil when `link` isn't a pairing link, so other deep links keep their own handling.
@@ -68,10 +139,28 @@ struct CantripPairingLink: Equatable, CustomStringConvertible, CustomDebugString
             throw CantripPairingLinkError.malformed
         }
         guard version == Self.version else { throw CantripPairingLinkError.unsupportedVersion }
-        let token = query["token"] ?? ""
-        guard (32...128).contains(token.count),
-              token.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
-            throw CantripPairingLinkError.invalidToken
+        let rawToken = query["token"]
+        let rawTicket = query["ticket"]
+        if rawToken != nil && rawTicket != nil {
+            throw CantripPairingLinkError.malformed
+        }
+        let token: String
+        let ticket: String?
+        if let candidateTicket = rawTicket {
+            guard candidateTicket.hasPrefix("ctpt_"), (32...128).contains(candidateTicket.count),
+                  candidateTicket.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+                throw CantripPairingLinkError.invalidToken
+            }
+            token = ""
+            ticket = candidateTicket
+        } else {
+            let candidateToken = rawToken ?? ""
+            guard (32...128).contains(candidateToken.count),
+                  candidateToken.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-" || $0 == "_") }) else {
+                throw CantripPairingLinkError.invalidToken
+            }
+            token = candidateToken
+            ticket = nil
         }
         let url: String?
         do {
@@ -85,6 +174,12 @@ struct CantripPairingLink: Equatable, CustomStringConvertible, CustomDebugString
         } catch {
             throw CantripPairingLinkError.invalidDirectAddress
         }
+        let pairDirect: String?
+        do {
+            pairDirect = try CantripDirectAddress.normalized(query["pairDirect"])
+        } catch {
+            throw CantripPairingLinkError.invalidDirectAddress
+        }
         let tailscaleOnly: Bool
         switch query["tailscaleOnly"] {
         case nil, "0": tailscaleOnly = false
@@ -93,7 +188,8 @@ struct CantripPairingLink: Equatable, CustomStringConvertible, CustomDebugString
         }
         guard !tailscaleOnly || url != nil else { throw CantripPairingLinkError.tailscaleOnlyWithoutURL }
         return CantripPairingLink(name: label(query["name"]), token: token, url: url,
-                                  directAddress: direct, tailscaleOnly: tailscaleOnly)
+                                  directAddress: direct, tailscaleOnly: tailscaleOnly,
+                                  ticket: ticket, pairDirectAddress: pairDirect)
     }
 
     /// One line of at most 80 characters, without control or bidi-format characters that could
@@ -172,9 +268,27 @@ extension CantripRemoteModel {
         guard !isMutating, !isUploadingVideo, !isUpdatingNotifications else {
             throw ServerConfigurationError(message: "Wait for the current request to finish before pairing.")
         }
-        let existing = savedServer(for: link)
+        let effectiveLink: CantripPairingLink
+        if let ticket = link.ticket, link.token.isEmpty {
+            let redeemedToken = try await CantripPairingLink.redeemTicket(
+                ticket,
+                url: link.url,
+                pairDirectAddress: link.pairDirectAddress,
+                tailscaleOnly: link.tailscaleOnly
+            )
+            effectiveLink = CantripPairingLink(
+                name: link.name,
+                token: redeemedToken,
+                url: link.url,
+                directAddress: link.directAddress,
+                tailscaleOnly: link.tailscaleOnly
+            )
+        } else {
+            effectiveLink = link
+        }
+        let existing = savedServer(for: effectiveLink)
         let savedIDs = Set(servers.servers.map(\.id))
-        let server = try existing ?? servers.add(link.draft)
+        let server = try existing ?? servers.add(effectiveLink.draft)
         do {
             try await selectServer(server)
         } catch {

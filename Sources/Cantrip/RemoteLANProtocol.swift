@@ -5,9 +5,11 @@ import Security
 
 enum RemoteLANProtocol {
     static let serviceType = "_cantrip-remote._tcp"
+    static let remoteIdentity = "cantrip-remote-v1"
+    static let ticketIdentity = "cantrip-ticket-v1"
 
     static func parameters(token: String) -> NWParameters {
-        parameters(token: token, cipherSuites: [
+        parameters(secret: token, identity: remoteIdentity, cipherSuites: [
             tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!,
             tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!,
         ])
@@ -18,17 +20,32 @@ enum RemoteLANProtocol {
     /// the PSK-AES-GCM one Apple negotiates for it. Apple clients keep offering only the
     /// original suite, so their connections are unchanged.
     static func listenerParameters(token: String) -> NWParameters {
-        parameters(token: token, cipherSuites: [
+        parameters(secret: token, identity: remoteIdentity, cipherSuites: [
             tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!,
             tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!,
         ])
     }
 
-    private static func parameters(token: String, cipherSuites: [tls_ciphersuite_t]) -> NWParameters {
+    /// Ephemeral Direct-LAN TLS-PSK bootstrap parameters keyed strictly by a short-lived single-use
+    /// pairing ticket (`identity = "cantrip-ticket-v1"`, `key = SHA256(ticket)`), allowing LAN-only
+    /// clients to redeem `POST /api/v1/pair/exchange` over forward-secret TLS without prior knowledge
+    /// of the long-lived bearer token.
+    static func ticketParameters(ticket: String) -> NWParameters {
+        parameters(secret: ticket, identity: ticketIdentity, cipherSuites: [
+            tls_ciphersuite_t(rawValue: UInt16(TLS_DHE_PSK_WITH_AES_128_GCM_SHA256))!,
+            tls_ciphersuite_t(rawValue: UInt16(TLS_ECDHE_PSK_WITH_CHACHA20_POLY1305_SHA256))!,
+        ])
+    }
+
+    static func ticketListenerParameters(ticket: String) -> NWParameters {
+        ticketParameters(ticket: ticket)
+    }
+
+    private static func parameters(secret: String, identity identityString: String, cipherSuites: [tls_ciphersuite_t]) -> NWParameters {
         let tls = NWProtocolTLS.Options()
-        let derivedKey = Data(SHA256.hash(data: Data(token.utf8)))
+        let derivedKey = Data(SHA256.hash(data: Data(secret.utf8)))
         let key = derivedKey.withUnsafeBytes { DispatchData(bytes: $0) }
-        let identity = Data("cantrip-remote-v1".utf8).withUnsafeBytes {
+        let identity = Data(identityString.utf8).withUnsafeBytes {
             DispatchData(bytes: $0)
         }
         sec_protocol_options_add_pre_shared_key(

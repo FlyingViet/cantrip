@@ -316,7 +316,7 @@ final class CLIServer {
             guard let ppid = parentPID(current), ppid > 1, ppid != current else { break }
             current = ppid
         }
-        if let outermostTabID { return .tab(outermostTabID) }
+        if descendsFromHost, let outermostTabID { return .tab(outermostTabID) }
         return descendsFromHost ? .unverified : .terminal
     }
 

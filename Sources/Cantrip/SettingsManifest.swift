@@ -358,7 +358,7 @@ enum SettingsManifest {
             remoteFields.append(SettingsField(key: "remoteControlError", kind: .info, label: "Problem", value: .string(error), tone: "error"))
         }
         var rotate = SettingsField(key: "rotatePairingToken", kind: .action, label: "Replace Pairing Token",
-                                   help: "Every device paired with this Mac has to pair again\(local ? "" : "; this one stays paired").")
+                                   help: "Immediately revokes all pending pairing codes and disconnects every device paired with this Mac\(local ? "" : "; this one stays paired").")
         rotate.destructive = true
         rotate.guarded = true
         rotate.confirmation = local
@@ -366,8 +366,12 @@ enum SettingsManifest {
             : "Every other device paired with \(mac) has to pair again. This one stays paired."
         rotate.visibleWhen = on("remoteControlEnabled")
         remoteFields.append(rotate)
+        var revokeTickets = SettingsField(key: "revokePairingTickets", kind: .action, label: "Revoke Pending Pairing Codes",
+                                          help: "Cancels every unredeemed QR pairing ticket immediately without disconnecting already-paired devices.")
+        revokeTickets.visibleWhen = on("remoteControlEnabled")
+        remoteFields.append(revokeTickets)
         var pairing = SettingsField(key: "showPairingCode", kind: .action, label: "Show Pairing Code",
-                                    help: "A code to scan with Cantrip Agent on iPhone, or a link to open in Cantrip Gateway or another Mac's Cantrip.")
+                                    help: "Generates a 5-minute single-use pairing ticket QR code (never embeds your long-lived bearer token). Redeemable once via /api/v1/pair/exchange.")
         pairing.access = .macApp
         pairing.visibleWhen = on("remoteControlEnabled")
         var watch = field("watchInternetRouteEnabled", .toggle, "Reach Home from Apple Watch over the internet",
@@ -1175,6 +1179,46 @@ enum SettingsManifest {
         }
     }
 
+    static func makePairingCodePayload(
+        token: String,
+        displayName: String,
+        hostName: String,
+        url: String?,
+        direct: String?,
+        lanStatus: String,
+        store: PairingTicketStore = .shared,
+        startLANBootstrap: ((PairingTicket) -> String?)? = nil
+    ) throws -> [String: Any] {
+        guard !token.isEmpty else {
+            throw SettingsManifestError(status: 500, message: "The pairing token isn't available.")
+        }
+        guard let issued = store.issue(forToken: token) else {
+            throw SettingsManifestError(status: 500, message: "Couldn't generate a single-use pairing ticket.")
+        }
+        let pairDirect = startLANBootstrap?(issued)
+        let link = CantripCLI.pairingTicketLink(
+            name: hostName,
+            ticket: issued.ticket,
+            expiresAt: issued.expiresAt,
+            url: url,
+            direct: direct,
+            pairDirect: pairDirect
+        )
+        var payload: [String: Any] = [
+            "title": "Pair with \(displayName)",
+            "message": "Scan with Cantrip Agent or open the link within 5 minutes. Single-use ticket — never embeds your long-lived bearer token. Local network: \(lanStatus)",
+            "link": link,
+            "qr": true,
+            "singleUse": true,
+            "expiresInSeconds": Int(PairingTicketStore.defaultTTLSeconds),
+            "expiresAt": ISO8601DateFormatter().string(from: issued.expiresAt),
+            "lanStatus": lanStatus,
+            "activeTickets": store.activeCount(),
+        ]
+        if let pairDirect { payload["pairDirect"] = pairDirect }
+        return payload
+    }
+
     private static func perform(_ key: String, settings s: AppSettings, local: Bool) async throws -> [String: Any] {
         let fields = pages(s, local: local).flatMap { $0.sections.flatMap(\.fields) }
         guard let field = fields.first(where: { $0.key == key && $0.kind == .action }) else {
@@ -1210,6 +1254,15 @@ enum SettingsManifest {
                          previousToken: previous.isEmpty ? nil : previous,
                          deadline: Date().addingTimeInterval(revertSeconds)), settings: s)
             return ["message": "Replaced. Other devices have to pair again.", "pairingToken": token]
+        case "revokePairingTickets":
+            let count = PairingTicketStore.shared.revokeAll()
+            Log.write("settings: revoked \(count) pending pairing ticket(s)")
+            return [
+                "message": count == 0
+                    ? "No pending pairing codes were active."
+                    : "Revoked \(count) pending pairing code(s).",
+                "revokedCount": count,
+            ]
         case "showPairingCode":
             let port = s.remoteControlPort
             let url = await Task.detached { Tailscale.serveURL(forPort: port) }.value
@@ -1218,10 +1271,27 @@ enum SettingsManifest {
             guard !token.isEmpty else {
                 throw SettingsManifestError(status: 500, message: s.remoteControlError ?? "The pairing token isn't available.")
             }
-            let link = CantripCLI.pairingLink(name: HostControl.hostName, token: token, url: url, direct: direct)
-            return ["title": "Pair with \(displayName)",
-                    "message": "Scan with the iPhone camera, or open the link on the device. Anyone with it can use this Mac's agents.",
-                    "link": link, "qr": true]
+            let lanStatus = RemoteLANStatusText.describe(
+                s.remoteLANStatus,
+                pinnedPort: s.remoteLANPort,
+                addresses: RemoteLANAddresses.ipv4()
+            )
+            return try makePairingCodePayload(
+                token: token,
+                displayName: displayName,
+                hostName: HostControl.hostName,
+                url: url,
+                direct: direct,
+                lanStatus: lanStatus,
+                startLANBootstrap: { issued in
+                    guard s.remoteLANStatus != nil,
+                          let ip = RemoteLANAddresses.ipv4().first,
+                          let port = RemoteControlServer.activeServer?.startPairExchangeLANListener(for: issued) else {
+                        return nil
+                    }
+                    return "\(ip):\(port)"
+                }
+            )
         case "makeOpenAIEndpointKey":
             guard let key = s.generateOpenAIEndpointKey() else {
                 throw SettingsManifestError(status: 500, message: "The Keychain didn't save the key.")

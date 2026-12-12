@@ -5,6 +5,8 @@ import { gunzipSync } from "node:zlib";
 
 /** Shared with the Mac host's LAN listener (RemoteLANProtocol.swift). */
 export const PSK_IDENTITY = "cantrip-remote-v1";
+/** Ephemeral single-use ticket bootstrap identity (RemoteLANProtocol.swift). */
+export const TICKET_PSK_IDENTITY = "cantrip-ticket-v1";
 /**
  * Electron's BoringSSL has no DHE-PSK or PSK-AES-GCM suites (what Apple clients negotiate), so
  * this client uses ECDHE-PSK with ChaCha20-Poly1305, which the host accepts since v1.0-161.
@@ -80,6 +82,8 @@ export interface PSKOptions {
   connectTimeoutMs?: number;
   /** Fails the request when the connection is silent this long after the handshake. */
   idleTimeoutMs?: number;
+  /** Override TLS-PSK identity (defaults to `cantrip-remote-v1`; ticket exchange uses `cantrip-ticket-v1`). */
+  pskIdentity?: string;
 }
 
 /** One request per TLS-PSK connection (the host closes after each response). */
@@ -132,7 +136,7 @@ export function requestOverPSK<T>(
       ciphers: PSK_CIPHERS,
       minVersion: "TLSv1.2",
       maxVersion: "TLSv1.2",
-      pskCallback: () => ({ identity: PSK_IDENTITY, psk: key }),
+      pskCallback: () => ({ identity: options.pskIdentity ?? PSK_IDENTITY, psk: key }),
       // PSK authenticates both sides; there is no certificate to check.
       checkServerIdentity: () => undefined,
     });

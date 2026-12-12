@@ -36,6 +36,24 @@ final class CantripPairingLinkTests: XCTestCase {
         return error
     }
 
+    func testSingleUseTicketLinkParsesAndRejectsAmbiguousTokenAndTicket() throws {
+        let ticket = "ctpt_" + String(repeating: "A", count: 43)
+        let pairing = try XCTUnwrap(try parse([
+            ("v", "1"),
+            ("name", "Studio"),
+            ("ticket", ticket),
+            ("exp", "1800000300"),
+            ("url", "https://mac.example-tailnet.ts.net"),
+            ("direct", "192.168.0.20:8766"),
+            ("pairDirect", "192.168.0.20:41234"),
+        ])).get()
+        XCTAssertEqual(pairing.ticket, ticket)
+        XCTAssertEqual(pairing.token, "")
+        XCTAssertEqual(pairing.pairDirectAddress, "192.168.0.20:41234")
+        XCTAssertEqual(try error([("v", "1"), ("token", token), ("ticket", ticket), ("direct", "192.168.0.10:8766")]), .malformed)
+        XCTAssertEqual(try error([("v", "1"), ("ticket", "bad"), ("direct", "192.168.0.10:8766")]), .invalidToken)
+    }
+
     func testFullLinkParsesEveryRouteAndNormalizesThem() throws {
         let result = try XCTUnwrap(try parse([
             ("v", "1"), ("name", "mac-mini"), ("token", token),
