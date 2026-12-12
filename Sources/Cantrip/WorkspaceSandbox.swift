@@ -1,3 +1,4 @@
+import AppKit
 import CryptoKit
 import Darwin
 import Foundation
@@ -330,26 +331,82 @@ enum WorkspaceSandbox {
         }
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
         let resolved = try canonicalRealPath(target.path, requireExisting: true)
-        try verifyNoMultiLinkFiles(in: resolved)
+        try verifyNoMultiLinkFiles(in: resolved, label: "Cantrip private temp root")
         return resolved
     }
 
-    /// Scans a Cantrip-owned writable directory for pre-existing multi-link files (`st_nlink > 1`),
+    /// Creates an isolated per-tab Cantrip-owned directory (`0700`) for build caches or backend state
+    /// so sandboxed tabs never share hardlink-heavy global package stores or read other tabs' sessions.
+    static func ensurePrivateSubdir(category: String, tabID: UUID?, name: String? = nil, rootOverride: URL? = nil) throws -> String {
+        let baseRoot = rootOverride ?? CantripPaths.cache(category)
+        try FileManager.default.createDirectory(at: baseRoot, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseRoot.path)
+        let tabFolder = tabID?.uuidString ?? "ephemeral-\(UUID().uuidString)"
+        var target = baseRoot.appendingPathComponent(tabFolder, isDirectory: true)
+        if let name, !name.isEmpty {
+            target = target.appendingPathComponent(name, isDirectory: true)
+        }
+        try FileManager.default.createDirectory(at: target, withIntermediateDirectories: true)
+        var st = stat()
+        guard lstat(target.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
+            throw WorkspaceSandboxError(500, "Sandbox private directory is not a safe directory.")
+        }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+        let resolved = try canonicalRealPath(target.path, requireExisting: true)
+        try verifyNoMultiLinkFiles(in: resolved, label: "Cantrip private \(category)")
+        return resolved
+    }
+
+    /// Audits EVERY entry in a writable root for pre-existing multi-link hardlinks (`st_nlink > 1`),
     /// which could alias a file outside the sandbox even after `realpath` canonicalization.
-    static func verifyNoMultiLinkFiles(in directory: String) throws {
-        guard let enumerator = FileManager.default.enumerator(atPath: directory) else { return }
+    /// Walks ALL subdirectories including `.git/objects`, fails closed on enumeration or `lstat` errors,
+    /// and fails closed if the entry ceiling is exceeded.
+    static func verifyNoMultiLinkFiles(
+        in directory: String,
+        label: String = "writable root",
+        maxEntries: Int = 50_000
+    ) throws {
+        var stack: [String] = [directory]
         var checked = 0
-        while let relative = enumerator.nextObject() as? String {
-            checked += 1
-            if checked > 2_000 { break }
-            let full = (directory as NSString).appendingPathComponent(relative)
-            var st = stat()
-            guard lstat(full, &st) == 0 else { continue }
-            if (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink > 1 {
+        while let current = stack.popLast() {
+            guard let dir = opendir(current) else {
                 throw WorkspaceSandboxError(
                     409,
-                    "Refusing sandbox launch: hardlinked file detected inside Cantrip temp root (\(relative))."
+                    "Refusing sandbox launch fail-closed: could not audit \(label) directory (errno=\(errno))."
                 )
+            }
+            defer { closedir(dir) }
+            while let entryPtr = readdir(dir) {
+                let name = withUnsafePointer(to: &entryPtr.pointee.d_name) { ptr in
+                    ptr.withMemoryRebound(to: CChar.self, capacity: Int(MAXNAMLEN) + 1) {
+                        String(cString: $0)
+                    }
+                }
+                if name == "." || name == ".." { continue }
+                checked += 1
+                if checked > maxEntries {
+                    throw WorkspaceSandboxError(
+                        409,
+                        "Refusing sandbox launch fail-closed: \(label) exceeded the hardlink audit limit (\(maxEntries) entries)."
+                    )
+                }
+                let full = (current as NSString).appendingPathComponent(name)
+                var st = stat()
+                guard lstat(full, &st) == 0 else {
+                    throw WorkspaceSandboxError(
+                        409,
+                        "Refusing sandbox launch fail-closed: lstat failed during hardlink audit of \(label) (errno=\(errno))."
+                    )
+                }
+                let kind = st.st_mode & S_IFMT
+                if kind == S_IFREG, st.st_nlink > 1 {
+                    throw WorkspaceSandboxError(
+                        409,
+                        "Refusing sandbox launch fail-closed: pre-existing hardlinked file detected inside \(label) (\(name))."
+                    )
+                } else if kind == S_IFDIR {
+                    stack.append(full)
+                }
             }
         }
     }
@@ -370,6 +427,8 @@ enum WorkspaceSandbox {
         }
         try validateLaunch(mode: mode, backend: backend, workdir: workspace)
         let wsReal = try validatedWorkspaceRoot(workspace)
+        // Audit entire workspace (including .git/objects) fail-closed for pre-existing hardlinks.
+        try verifyNoMultiLinkFiles(in: wsReal, label: "workspace")
         let homeReal = try canonicalRealPath(FileManager.default.homeDirectoryForCurrentUser.path, requireExisting: true)
         let privateTmp = try ensurePrivateTempDir(tabID: tabID, rootOverride: privateTempRootOverride)
         let darwinTmp = (try? canonicalRealPath(NSTemporaryDirectory(), requireExisting: true)) ?? "/private/tmp"
@@ -386,24 +445,17 @@ enum WorkspaceSandbox {
         }
 
         if includeBuildCaches {
-            let cacheCandidates = [
-                "\(homeReal)/Library/Developer/Xcode/DerivedData",
-                "\(homeReal)/Library/Caches/org.swift.swiftpm",
-                "\(homeReal)/Library/Caches/clang",
-                "\(homeReal)/Library/Caches/com.apple.dt.XCBuild",
-                "\(homeReal)/.npm",
-                "\(homeReal)/Library/pnpm/store",
-                "\(homeReal)/.cache/uv"
-            ]
-            for candidate in cacheCandidates {
-                if let resolved = try? canonicalRealPath(candidate, requireExisting: true),
-                   resolved != homeReal, !forbiddenWorkspaceRoots.contains(resolved) {
-                    writableSubpaths.append(resolved)
-                }
-            }
+            // Use isolated per-tab Cantrip-owned build caches — NEVER shared hardlink-heavy global
+            // stores like ~/Library/pnpm/store, ~/.npm, or shared DerivedData across unrelated repos.
+            let isolatedCacheRoot = try ensurePrivateSubdir(
+                category: "sandbox-caches",
+                tabID: tabID,
+                rootOverride: privateTempRootOverride?.appendingPathComponent("caches", isDirectory: true)
+            )
+            writableSubpaths.append(isolatedCacheRoot)
         }
 
-        // Narrow backend runtime state directories ONLY for the active backend in workspace-write mode.
+        // Narrow read-only config files + isolated per-tab backend runtime state (never global multi-tab session trees).
         var extraReadLiterals: [String] = []
         let gitconfigPath = "\(homeReal)/.gitconfig"
         if FileManager.default.fileExists(atPath: gitconfigPath),
@@ -412,33 +464,29 @@ enum WorkspaceSandbox {
         }
 
         if mode == .workspaceWrite, let backend {
-            let backendDirs: [String]
+            let isolatedBackendState = try ensurePrivateSubdir(
+                category: "sandbox-state",
+                tabID: tabID,
+                name: backend.rawValue.lowercased().replacingOccurrences(of: " ", with: "-"),
+                rootOverride: privateTempRootOverride?.appendingPathComponent("state", isDirectory: true)
+            )
+            writableSubpaths.append(isolatedBackendState)
             switch backend {
             case .copilot, .copilotRemote:
-                backendDirs = ["\(homeReal)/.copilot/session-state", "\(homeReal)/.copilot/pkg"]
                 let copilotCfg = "\(homeReal)/.copilot/config.json"
                 if let r = try? canonicalRealPath(copilotCfg, requireExisting: true) { extraReadLiterals.append(r) }
             case .claudeCode:
-                backendDirs = ["\(homeReal)/.claude/projects", "\(homeReal)/.claude/todos", "\(homeReal)/.claude/debug"]
                 let claudeCfg = "\(homeReal)/.claude.json"
                 if let r = try? canonicalRealPath(claudeCfg, requireExisting: true) { extraReadLiterals.append(r) }
             case .codex:
-                backendDirs = ["\(homeReal)/.codex/sessions", "\(homeReal)/.codex/log"]
                 let codexCfg = "\(homeReal)/.codex/config.toml"
                 if let r = try? canonicalRealPath(codexCfg, requireExisting: true) { extraReadLiterals.append(r) }
             case .antigravity:
-                backendDirs = ["\(homeReal)/.gemini/antigravity"]
                 // Antigravity requires reading its hook configuration so preventive hooks stay enforced.
                 let agyHookCfg = AntigravityHook.configFile.path
                 if let r = try? canonicalRealPath(agyHookCfg, requireExisting: true) { extraReadLiterals.append(r) }
             case .localModel:
-                backendDirs = []
-            }
-            for dir in backendDirs {
-                if let resolved = try? canonicalRealPath(dir, requireExisting: true),
-                   resolved != homeReal, !forbiddenWorkspaceRoots.contains(resolved) {
-                    writableSubpaths.append(resolved)
-                }
+                break
             }
         }
 
@@ -916,16 +964,36 @@ enum WorkspaceSandbox {
 
     // MARK: - Conservative Local-Only AgentPolicy Friction Classifier
 
-    private static let safeReadOnlyShellBinaries: Set<String> = [
-        "ls", "pwd", "wc", "head", "tail", "cat", "stat", "file", "rg", "grep"
+    /// Strict per-binary allowlist of read-only flags — any unrecognized or code-executing flag
+    /// (such as `rg --pre`, `rg -z`, `git --ext-diff`, `git -c`) returns false and stays approval-gated.
+    private static let allowedFlagsByBinary: [String: Set<String>] = [
+        "ls": ["-a", "-A", "-l", "-1", "-h", "-t", "-r", "-R", "-la", "-al", "-lah", "-lh", "--"],
+        "pwd": ["-L", "-P"],
+        "wc": ["-l", "-w", "-c", "-m", "--"],
+        "head": ["-n", "-c", "--"],
+        "tail": ["-n", "-c", "--"],
+        "cat": ["-n", "-b", "--"],
+        "stat": ["-x", "--"],
+        "file": ["-b", "-I", "--mime-type", "--"],
+        "grep": ["-n", "-i", "-l", "-c", "-r", "-R", "-E", "-F", "-w", "-v", "-H", "-h", "-q", "-o", "--color=never", "--"],
+        "rg": ["-n", "-i", "-l", "-c", "-F", "-S", "-w", "-v", "--line-number", "--ignore-case",
+               "--files-with-matches", "--count", "--fixed-strings", "--smart-case", "--word-regexp",
+               "--files", "--no-heading", "--color=never", "--"]
     ]
 
-    private static let safeReadOnlyGitSubcommands: Set<String> = [
-        "status", "diff", "log", "rev-parse", "show", "ls-files"
+    private static let allowedGitFlagsBySubcommand: [String: Set<String>] = [
+        "status": ["-s", "--short", "-b", "--branch", "-u", "--porcelain", "--ignored", "--"],
+        "diff": ["--stat", "--name-only", "--name-status", "--cached", "--staged", "--shortstat", "--numstat", "--no-ext-diff", "--no-textconv", "--"],
+        "log": ["--oneline", "--stat", "--name-only", "--name-status", "--graph", "--decorate", "-n", "--max-count", "--"],
+        "rev-parse": ["--short", "--abbrev-ref", "--show-toplevel", "--git-dir", "--is-inside-work-tree", "HEAD"],
+        "show": ["--stat", "--name-only", "--name-status", "--no-patch", "--"],
+        "ls-files": ["-m", "-o", "--others", "--cached", "--exclude-standard", "--"],
+        "branch": ["--show-current", "--list", "-a", "--all"]
     ]
 
     private static let forbiddenShellOperators: [String] = [
-        "|", ";", "&", "$", "`", ">", "<", "\n", "\r", "(", ")", "\0"
+        "|", ";", "&", "$", "`", ">", "<", "\n", "\r", "(", ")", "\0",
+        "'", "\"", "\\", "*", "?", "[", "]", "{", "}", "!"
     ]
 
     private static let protectedWorkspaceSubpaths: [String] = [
@@ -933,9 +1001,9 @@ enum WorkspaceSandbox {
     ]
 
     /// Returns `true` ONLY for provably safe, strictly local workspace reads/writes or deterministic
-    /// read-only argv inspection commands inside a verified active Seatbelt sandbox.
+    /// read-only argv inspection commands whose flags are ALL in an explicit safe allowlist.
     /// NEVER returns `true` for build/test runners (`swift`, `xcodebuild`, `npm`, `python`, `sh`),
-    /// git mutations, pushes, deletes, network tools, or shell strings with operators.
+    /// `rg --pre` / `rg -z`, `git --ext-diff` / `-c`, pushes, deletes, network tools, or shell operators.
     static func isProvablySafeLocalWorkspaceOperation(
         _ request: CantripHomeActionRequest,
         context: AgentPolicyContext
@@ -971,7 +1039,15 @@ enum WorkspaceSandbox {
             if forbiddenShellOperators.contains(where: { cmd.contains($0) }) { return false }
             let words = cmd.split(whereSeparator: \.isWhitespace).map(String.init)
             guard let first = words.first else { return false }
-            let binary = (first as NSString).lastPathComponent
+            // Reject inline environment assignments (e.g., `PATH=/tmp git status`) and untrusted paths (`./rg`, `./git`).
+            if first.contains("=") { return false }
+            guard let binary = trustedReadOnlyBinaryName(
+                for: first,
+                environmentPath: ProcessInfo.processInfo.environment["PATH"],
+                workspaceRealPath: wsReal
+            ) else {
+                return false
+            }
 
             if binary == "git" {
                 var idx = 1
@@ -983,40 +1059,141 @@ enum WorkspaceSandbox {
                         continue
                     }
                     if token.hasPrefix("-") {
-                        if token == "-c" || token == "--git-dir" || token == "--work-tree" { return false }
-                        idx += 1
-                        continue
+                        return false
                     }
                     break
                 }
                 guard idx < words.count else { return false }
                 let sub = words[idx]
-                if sub == "branch" {
-                    return words.dropFirst(idx + 1).allSatisfy { $0 == "--show-current" || $0 == "--list" }
-                }
-                guard safeReadOnlyGitSubcommands.contains(sub) else { return false }
-                for arg in words.dropFirst(idx + 1) where !arg.hasPrefix("-") {
+                guard let allowedFlags = allowedGitFlagsBySubcommand[sub] else { return false }
+                var argIdx = idx + 1
+                while argIdx < words.count {
+                    let arg = words[argIdx]
+                    if arg.hasPrefix("-") {
+                        // Allow `-n 10` or `-n10` only for `git log`.
+                        if sub == "log", (arg == "-n" || arg == "--max-count"), argIdx + 1 < words.count,
+                           Int(words[argIdx + 1]) != nil {
+                            argIdx += 2
+                            continue
+                        }
+                        if sub == "log", arg.hasPrefix("-n"), Int(arg.dropFirst(2)) != nil {
+                            argIdx += 1
+                            continue
+                        }
+                        guard allowedFlags.contains(arg) else { return false }
+                        argIdx += 1
+                        continue
+                    }
                     if arg.contains("..") && arg.contains("/") { return false }
                     if arg.hasPrefix("/") || arg.hasPrefix("~") {
                         guard isInsideWorkspace(arg, allowProtectedConfig: true) else { return false }
                     }
+                    argIdx += 1
                 }
                 return true
             }
 
-            guard safeReadOnlyShellBinaries.contains(binary) else { return false }
-            for arg in words.dropFirst() {
-                if arg == "-exec" || arg == "--output" || arg.hasPrefix("--output=") { return false }
-                if arg.hasPrefix("-") { continue }
+            guard let allowedFlags = allowedFlagsByBinary[binary] else { return false }
+            var idx = 1
+            var endOfOptions = false
+            while idx < words.count {
+                let arg = words[idx]
+                if arg == "--" {
+                    endOfOptions = true
+                    idx += 1
+                    continue
+                }
+                if !endOfOptions && arg.hasPrefix("-") {
+                    // Allow `-n <digits>` or `-c <digits>` for head/tail.
+                    if (binary == "head" || binary == "tail"), (arg == "-n" || arg == "-c"),
+                       idx + 1 < words.count, Int(words[idx + 1]) != nil {
+                        idx += 2
+                        continue
+                    }
+                    guard allowedFlags.contains(arg) else { return false }
+                    idx += 1
+                    continue
+                }
                 if arg.hasPrefix("~") || arg.hasPrefix("/") || arg.contains("..") {
                     guard isInsideWorkspace(arg, allowProtectedConfig: true) else { return false }
                 }
+                idx += 1
             }
             return true
 
         case .url, .mcp, .other:
             return false
         }
+    }
+
+    private static let trustedReadOnlySystemDirs: [String] = [
+        "/bin", "/usr/bin", "/opt/homebrew/bin", "/opt/homebrew/Cellar"
+    ]
+
+    /// Resolves `rawExecutable` strictly to a canonical trusted system/Homebrew binary.
+    /// Rejects relative paths (`./rg`, `./git`), workspace/temp paths, symlinks resolving outside
+    /// trusted roots, and any `PATH` containing relative, world-writable, tmp, or workspace-writable
+    /// directories or any shadowing executable outside trusted roots ahead of the resolved binary.
+    static func trustedReadOnlyBinaryName(
+        for rawExecutable: String,
+        environmentPath: String?,
+        workspaceRealPath: String? = nil,
+        trustedDirsOverride: [String]? = nil
+    ) -> String? {
+        guard !rawExecutable.isEmpty, !rawExecutable.contains("\0") else { return nil }
+        let trustedRoots = (trustedDirsOverride ?? trustedReadOnlySystemDirs)
+            .compactMap { try? canonicalRealPath($0, requireExisting: true) }
+        let wsPrefix = workspaceRealPath.flatMap { try? canonicalRealPath($0, requireExisting: false) }
+            .map { $0.hasSuffix("/") ? $0 : $0 + "/" }
+        let resolvedWorkspace = workspaceRealPath.flatMap { try? canonicalRealPath($0, requireExisting: false) } ?? workspaceRealPath
+
+        func isTrustedFile(_ path: String) -> Bool {
+            guard let resolved = try? canonicalRealPath(path, requireExisting: true) else { return false }
+            var st = stat()
+            guard stat(resolved, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG,
+                  (st.st_mode & 0o002) == 0 else { return false } // never world-writable
+            // Strictly check ONLY the canonical resolved destination (never original symlink path).
+            return trustedRoots.contains { root in
+                let prefix = root.hasSuffix("/") ? root : root + "/"
+                return resolved.hasPrefix(prefix)
+            }
+        }
+
+        if rawExecutable.contains("/") {
+            guard rawExecutable.hasPrefix("/"), isTrustedFile(rawExecutable) else { return nil }
+            return (rawExecutable as NSString).lastPathComponent
+        }
+
+        // Bare command name: walk the active PATH in order and fail closed if any relative,
+        // world-writable, tmp, or workspace directory precedes the binary, or if any non-trusted
+        // shadowing binary exists earlier on PATH.
+        let pathEntries = (environmentPath ?? "/usr/bin:/bin")
+            .split(separator: ":", omittingEmptySubsequences: false)
+            .map(String.init)
+        for entry in pathEntries {
+            guard !entry.isEmpty, entry != ".", entry.hasPrefix("/") else { return nil }
+            let resolvedEntry = (try? canonicalRealPath(entry, requireExisting: true)) ?? entry
+            if resolvedEntry == "/tmp" || resolvedEntry == "/private/tmp"
+                || resolvedEntry.hasPrefix("/tmp/") || resolvedEntry.hasPrefix("/private/tmp/")
+                || resolvedEntry.hasPrefix("/var/tmp") || resolvedEntry.hasPrefix("/private/var/tmp") {
+                return nil
+            }
+            if let resolvedWorkspace, let wsPrefix,
+               resolvedEntry == resolvedWorkspace || resolvedEntry.hasPrefix(wsPrefix) {
+                return nil
+            }
+            var dirStat = stat()
+            if stat(resolvedEntry, &dirStat) == 0, (dirStat.st_mode & 0o002) != 0 {
+                return nil
+            }
+            let candidate = (entry as NSString).appendingPathComponent(rawExecutable)
+            if FileManager.default.isExecutableFile(atPath: candidate) {
+                guard isTrustedFile(candidate) else { return nil }
+                return rawExecutable
+            }
+        }
+        return nil
     }
 
     /// Detects network-egress intent in shell/URL requests for defense-in-depth in `workspace-write-offline`.
@@ -1143,6 +1320,8 @@ enum WorkspaceSandbox {
 /// Manages explicit one-shot "Run once outside sandbox..." escape requests.
 /// Every request is bound to a SHA-256 digest of `(tabID, exact argv, canonical cwd, mode)`,
 /// checks `AgentPolicyGate` first (if Agent Policy denies it, NO escape hatch is offered),
+/// requires a server-recorded human approval grant (mints an opaque `approvalNonce` ONLY after
+/// verified interactive confirmation — never caller-asserted JSON `"confirmed": true`),
 /// never creates a reusable approval scope, and executes ONLY that single argv in a separate helper
 /// (never relaunching the backend unsandboxed).
 final class SandboxEscapeBroker: @unchecked Sendable {
@@ -1152,12 +1331,25 @@ final class SandboxEscapeBroker: @unchecked Sendable {
         let id: UUID
         let tabID: UUID
         let argv: [String]
+        let canonicalExecutable: String
+        let executableSHA256: String
+        let executableDevice: UInt64
+        let executableInode: UInt64
         let canonicalCwd: String
         let mode: WorkspaceSandboxMode
         let reason: String
         let digest: String
+        let policyRequiresApproval: Bool
+        let policyNote: String?
         let createdAt: Date
         let expiresAt: Date
+    }
+
+    struct ApprovalGrant: Equatable, Sendable {
+        let escapeID: UUID
+        let approvalNonce: String
+        let approvedBy: String
+        let approvedAt: Date
     }
 
     struct ExecutionResult: Codable, Equatable, Sendable {
@@ -1168,8 +1360,13 @@ final class SandboxEscapeBroker: @unchecked Sendable {
         let durationMS: Int
     }
 
+    private struct StoredEntry {
+        let escape: PendingEscape
+        var grant: ApprovalGrant?
+    }
+
     private let lock = NSLock()
-    private var pending: [UUID: PendingEscape] = [:]
+    private var entries: [UUID: StoredEntry] = [:]
 
     func propose(
         tabID: UUID,
@@ -1183,6 +1380,8 @@ final class SandboxEscapeBroker: @unchecked Sendable {
               FileManager.default.isExecutableFile(atPath: executable) else {
             throw WorkspaceSandboxError(400, "Escape hatch requires an absolute executable path in argv[0].")
         }
+        let canonicalExe = try WorkspaceSandbox.canonicalRealPath(executable, requireExisting: true)
+        let exeIdentity = try Self.inspectExecutable(at: canonicalExe)
         let canonicalCwd = try WorkspaceSandbox.canonicalRealPath(cwd, requireExisting: true)
         let commandString = argv.joined(separator: " ")
         let actionReq = CantripHomeActionRequest(kind: .shell, command: commandString, cwd: canonicalCwd)
@@ -1196,51 +1395,138 @@ final class SandboxEscapeBroker: @unchecked Sendable {
             policy: policy,
             context: context
         )
-        if case .deny(let denyReason, let by) = outcome {
+        var policyRequiresApproval = false
+        var policyNote: String?
+        switch outcome {
+        case .deny(let denyReason, let by):
             throw WorkspaceSandboxError(
                 403,
                 "Blocked by \(by) — no sandbox escape hatch is permitted: \(denyReason)"
             )
+        case .ask(let title, _, _, let source, _):
+            policyRequiresApproval = true
+            policyNote = "\(source): \(title)"
+        case .prompt:
+            policyRequiresApproval = true
+            policyNote = "Explicit human approval required before running outside Seatbelt sandbox."
+        case .allow:
+            break
         }
-        let digest = Self.computeDigest(tabID: tabID, argv: argv, canonicalCwd: canonicalCwd, mode: mode)
+        let digest = Self.computeDigest(
+            tabID: tabID,
+            argv: argv,
+            executableSHA256: exeIdentity.sha256,
+            canonicalCwd: canonicalCwd,
+            mode: mode
+        )
         let now = Date()
         let record = PendingEscape(
             id: UUID(),
             tabID: tabID,
             argv: argv,
+            canonicalExecutable: canonicalExe,
+            executableSHA256: exeIdentity.sha256,
+            executableDevice: exeIdentity.device,
+            executableInode: exeIdentity.inode,
             canonicalCwd: canonicalCwd,
             mode: mode,
             reason: String(reason.prefix(240)),
             digest: digest,
+            policyRequiresApproval: policyRequiresApproval,
+            policyNote: policyNote,
             createdAt: now,
             expiresAt: now.addingTimeInterval(300)
         )
         lock.withLock {
-            pending[record.id] = record
+            entries[record.id] = StoredEntry(escape: record, grant: nil)
         }
         return record
+    }
+
+    func pendingEscape(id: UUID, tabID: UUID) -> PendingEscape? {
+        lock.withLock {
+            guard let entry = entries[id], entry.escape.tabID == tabID else { return nil }
+            return entry.escape
+        }
+    }
+
+    /// Records server-side human approval ONLY from a verified interactive confirmation callback
+    /// (local Mac alert / interactive session approval card / P-256 signed Watch approval).
+    /// Mints an unguessable single-use `approvalNonce` bound to this exact pending escape ID & digest.
+    func recordVerifiedHumanApproval(
+        id: UUID,
+        expectedDigest: String,
+        tabID: UUID,
+        approvedBy: String
+    ) throws -> ApprovalGrant {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        let rngStatus = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        guard rngStatus == errSecSuccess else {
+            throw WorkspaceSandboxError(500, "Failed to generate cryptographically secure approval nonce (status=\(rngStatus)).")
+        }
+        let nonce = bytes.map { String(format: "%02x", $0) }.joined()
+        return try lock.withLock {
+            guard var entry = entries[id] else {
+                throw WorkspaceSandboxError(404, "Sandbox escape request not found or already consumed.")
+            }
+            guard entry.escape.tabID == tabID else {
+                throw WorkspaceSandboxError(403, "Sandbox escape request belongs to a different tab.")
+            }
+            guard entry.escape.digest == expectedDigest else {
+                throw WorkspaceSandboxError(409, "Sandbox escape digest mismatch — command parameters changed.")
+            }
+            guard Date() <= entry.escape.expiresAt else {
+                entries.removeValue(forKey: id)
+                throw WorkspaceSandboxError(410, "Sandbox escape request expired.")
+            }
+            guard entry.grant == nil else {
+                throw WorkspaceSandboxError(409, "Sandbox escape request was already approved.")
+            }
+            let grant = ApprovalGrant(
+                escapeID: id,
+                approvalNonce: nonce,
+                approvedBy: approvedBy,
+                approvedAt: Date()
+            )
+            entry.grant = grant
+            entries[id] = entry
+            return grant
+        }
     }
 
     func executeApproved(
         id: UUID,
         expectedDigest: String,
+        approvalNonce: String,
         tabID: UUID,
         policy: AgentPolicyDocument? = nil
     ) throws -> ExecutionResult {
+        guard !approvalNonce.isEmpty else {
+            throw WorkspaceSandboxError(403, "Server-verified human approval nonce is required.")
+        }
         let record: PendingEscape = try lock.withLock {
-            guard let item = pending.removeValue(forKey: id) else {
+            guard let entry = entries[id] else {
                 throw WorkspaceSandboxError(404, "Sandbox escape request not found or already consumed.")
             }
-            guard item.tabID == tabID else {
+            guard entry.escape.tabID == tabID else {
                 throw WorkspaceSandboxError(403, "Sandbox escape request belongs to a different tab.")
             }
-            guard item.digest == expectedDigest else {
+            guard let grant = entry.grant else {
+                throw WorkspaceSandboxError(403, "Sandbox escape has not been approved by a human confirmation prompt.")
+            }
+            guard Self.constantTimeEqual(grant.approvalNonce, approvalNonce) else {
+                throw WorkspaceSandboxError(403, "Invalid sandbox escape approval nonce.")
+            }
+            guard entry.escape.digest == expectedDigest else {
+                entries.removeValue(forKey: id)
                 throw WorkspaceSandboxError(409, "Sandbox escape digest mismatch — command parameters changed; request denied.")
             }
-            guard Date() <= item.expiresAt else {
+            guard Date() <= entry.escape.expiresAt else {
+                entries.removeValue(forKey: id)
                 throw WorkspaceSandboxError(410, "Sandbox escape approval expired. Request a fresh approval.")
             }
-            return item
+            entries.removeValue(forKey: id)
+            return entry.escape
         }
 
         // Re-check Agent Policy at execution time so policy changes cannot be bypassed.
@@ -1258,9 +1544,16 @@ final class SandboxEscapeBroker: @unchecked Sendable {
             throw WorkspaceSandboxError(403, "Blocked by \(by) at execution time: \(denyReason)")
         }
 
+        // TOCTOU defense: verify executable bytes & identity right before exec, and stage any
+        // non-root-owned executable into a 0500 private immutable copy so it cannot be swapped mid-exec.
+        let (execPath, stagedTemp) = try Self.prepareVerifiedExecutable(for: record)
+        defer {
+            if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) }
+        }
+
         let started = Date()
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: record.argv[0])
+        process.executableURL = URL(fileURLWithPath: execPath)
         process.arguments = Array(record.argv.dropFirst())
         process.currentDirectoryURL = URL(fileURLWithPath: record.canonicalCwd)
         let env = WorkspaceSandbox.sanitizedEnvironment(
@@ -1288,9 +1581,120 @@ final class SandboxEscapeBroker: @unchecked Sendable {
         )
     }
 
+    private struct ExecutableIdentity {
+        let sha256: String
+        let device: UInt64
+        let inode: UInt64
+        let uid: uid_t
+        let mode: mode_t
+        let data: Data
+    }
+
+    private static func inspectExecutable(at canonicalPath: String) throws -> ExecutableIdentity {
+        let fd = open(canonicalPath, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else {
+            throw WorkspaceSandboxError(400, "Could not open escape executable without following symlinks (errno=\(errno)).")
+        }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              (st.st_mode & 0o111) != 0 else {
+            throw WorkspaceSandboxError(400, "Escape target must be a regular executable file.")
+        }
+        guard st.st_size <= 64 * 1024 * 1024 else {
+            throw WorkspaceSandboxError(400, "Escape executable exceeds maximum verifiable size.")
+        }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        let bytes = (try? handle.readToEnd()) ?? Data()
+        let hash = SHA256.hash(data: bytes).map { String(format: "%02x", $0) }.joined()
+        return ExecutableIdentity(
+            sha256: hash,
+            device: UInt64(bitPattern: Int64(st.st_dev)),
+            inode: st.st_ino,
+            uid: st.st_uid,
+            mode: st.st_mode,
+            data: bytes
+        )
+    }
+
+    private static func prepareVerifiedExecutable(for record: PendingEscape) throws -> (String, URL?) {
+        let live = try inspectExecutable(at: record.canonicalExecutable)
+        guard live.sha256 == record.executableSHA256,
+              live.device == record.executableDevice,
+              live.inode == record.executableInode else {
+            throw WorkspaceSandboxError(
+                409,
+                "Escape executable changed after approval (TOCTOU hash/inode mismatch); execution refused."
+            )
+        }
+        // Root-owned immutable system binaries under /bin or /usr/bin cannot be modified by user processes
+        // and may depend on SIP/dyld trust; execute directly after identity+hash check.
+        let isImmutableSystem = live.uid == 0 && (live.mode & 0o022) == 0
+            && (record.canonicalExecutable.hasPrefix("/bin/") || record.canonicalExecutable.hasPrefix("/usr/bin/"))
+        if isImmutableSystem {
+            return (record.canonicalExecutable, nil)
+        }
+        // Mutable user/workspace executables are copied from the verified bytes into a 0700 dir with 0500 mode.
+        let stageDir = CantripPaths.cache("sandbox-escape-stage")
+        try FileManager.default.createDirectory(at: stageDir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: stageDir.path)
+        let stageURL = stageDir.appendingPathComponent("escape-\(record.id.uuidString)")
+        let fd = open(stageURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o500)
+        guard fd >= 0 else {
+            throw WorkspaceSandboxError(500, "Could not stage verified escape executable (errno=\(errno)).")
+        }
+        let written = live.data.withUnsafeBytes { ptr -> Int in
+            guard let base = ptr.baseAddress else { return 0 }
+            return write(fd, base, live.data.count)
+        }
+        let chmodOK = fchmod(fd, 0o500) == 0
+        close(fd)
+        guard written == live.data.count, chmodOK else {
+            try? FileManager.default.removeItem(at: stageURL)
+            throw WorkspaceSandboxError(500, "Failed to finalize staged escape executable.")
+        }
+        return (stageURL.path, stageURL)
+    }
+
+    /// Interactive local Mac confirmation dialog for plain bearer escape requests; fails closed headless.
+    /// Shows the exact command, canonical working directory, reason, policy note, and executable SHA-256.
+    @MainActor
+    func confirmLocalPresence(tabTitle: String, pending: PendingEscape) -> Bool {
+        guard !HostMode.isHeadless, NSApp != nil else { return false }
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = "Run once outside Seatbelt sandbox?"
+        let commandLine = pending.argv.joined(separator: " ")
+        var infoLines = [
+            "Tab: \(tabTitle)",
+            "Command: \(commandLine)",
+            "Working dir: \(pending.canonicalCwd)",
+            "Executable SHA-256: \(pending.executableSHA256.prefix(16))…",
+            "Reason: \(pending.reason)"
+        ]
+        if let policyNote = pending.policyNote {
+            infoLines.append("Policy: \(policyNote)")
+        }
+        infoLines.append("Runs ONLY this single retry outside Seatbelt without changing tab/project sandbox settings, and is recorded in activity.")
+        alert.informativeText = infoLines.joined(separator: "\n")
+        alert.addButton(withTitle: "Keep Blocked")
+        alert.addButton(withTitle: "Run Once Outside Sandbox")
+        return alert.runModal() == .alertSecondButtonReturn
+    }
+
+    private static func constantTimeEqual(_ a: String, _ b: String) -> Bool {
+        let ab = Array(a.utf8), bb = Array(b.utf8)
+        guard ab.count == bb.count else { return false }
+        var diff: UInt8 = 0
+        for i in 0..<ab.count { diff |= ab[i] ^ bb[i] }
+        return diff == 0
+    }
+
     static func computeDigest(
         tabID: UUID,
         argv: [String],
+        executableSHA256: String,
         canonicalCwd: String,
         mode: WorkspaceSandboxMode
     ) -> String {
@@ -1304,6 +1708,7 @@ final class SandboxEscapeBroker: @unchecked Sendable {
         feed(tabID.uuidString)
         feed(mode.rawValue)
         feed(canonicalCwd)
+        feed(executableSHA256)
         for arg in argv { feed(arg) }
         return hasher.finalize().map { String(format: "%02x", $0) }.joined()
     }
@@ -1398,4 +1803,3 @@ final class WorkspaceSandboxRuntimeRegistry: @unchecked Sendable {
         return ctx
     }
 }
-

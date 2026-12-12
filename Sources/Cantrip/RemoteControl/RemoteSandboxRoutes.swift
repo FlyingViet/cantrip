@@ -96,14 +96,53 @@ extension RemoteControlServer {
                     return
                 }
                 if action == "execute" {
+                    // Reject caller-asserted confirmation: requires a server-minted approvalNonce
+                    // produced ONLY after verified human confirmation (LocalClientKey, P-256 signed Watch,
+                    // or local interactive NSAlert user-presence confirmation on this Mac).
                     guard let rawID = json["escapeID"] as? String, let escapeID = UUID(uuidString: rawID),
-                          let digest = json["digest"] as? String, !digest.isEmpty,
-                          json["confirmed"] as? Bool == true else {
-                        throw WorkspaceSandboxError(400, "Provide escapeID, digest, and confirmed: true.")
+                          let digest = json["digest"] as? String, !digest.isEmpty else {
+                        throw WorkspaceSandboxError(400, "Provide escapeID and digest.")
+                    }
+                    let isLocalPanel = LocalClientKey.matches(request.headers[LocalClientKey.header])
+                    let isWatchSigned: Bool = {
+                        guard WatchDeviceRegistry.isSigned(request.headers) else { return false }
+                        if case .success = self.watchDevices.verify(
+                            method: request.method,
+                            target: request.rawTarget ?? request.target,
+                            headers: request.headers,
+                            body: request.body
+                        ) { return true }
+                        return false
+                    }()
+                    let providedNonce = (json["approvalNonce"] as? String) ?? request.headers["x-cantrip-approval-nonce"]
+                    let effectiveNonce: String
+                    if (isLocalPanel || isWatchSigned), let providedNonce, !providedNonce.isEmpty {
+                        effectiveNonce = providedNonce
+                    } else {
+                        // Plain bearer callers CANNOT self-approve: require explicit interactive Mac
+                        // user-presence confirmation showing the exact command, cwd, reason, and hash.
+                        guard let pendingRecord = SandboxEscapeBroker.shared.pendingEscape(id: escapeID, tabID: session.id),
+                              pendingRecord.digest == digest else {
+                            throw WorkspaceSandboxError(404, "Sandbox escape request not found or digest mismatch.")
+                        }
+                        guard SandboxEscapeBroker.shared.confirmLocalPresence(
+                            tabTitle: session.title,
+                            pending: pendingRecord
+                        ) else {
+                            throw WorkspaceSandboxError(403, "Human confirmation on the Mac host is required to run outside the sandbox.")
+                        }
+                        let grant = try SandboxEscapeBroker.shared.recordVerifiedHumanApproval(
+                            id: escapeID,
+                            expectedDigest: digest,
+                            tabID: session.id,
+                            approvedBy: "mac-local-presence"
+                        )
+                        effectiveNonce = grant.approvalNonce
                     }
                     let result = try SandboxEscapeBroker.shared.executeApproved(
                         id: escapeID,
                         expectedDigest: digest,
+                        approvalNonce: effectiveNonce,
                         tabID: session.id
                     )
                     let encoder = JSONEncoder()

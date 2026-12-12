@@ -113,8 +113,7 @@ final class HarnessEvalRunner: @unchecked Sendable {
         guard let data = try? encoder.encode(report) else { return }
         lock.withLock {
             try? FileManager.default.createDirectory(at: reportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try? data.write(to: reportURL, options: .atomic)
-            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: reportURL.path)
+            _ = HarnessTelemetryStore.safeAtomicWrite(data: data, to: reportURL)
         }
     }
 

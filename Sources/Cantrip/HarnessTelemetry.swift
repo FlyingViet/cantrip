@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 // MARK: - Privacy-Safe Telemetry Schema
@@ -177,17 +178,23 @@ final class HarnessTelemetryStore: @unchecked Sendable {
 
     private func hmacKeyLocked() -> SymmetricKey {
         if let cachedKey { return cachedKey }
-        if let existing = try? Data(contentsOf: keyURL), existing.count >= 32 {
+        if let existing = Self.safeReadRegularFile(at: keyURL), existing.count >= 32 {
             let key = SymmetricKey(data: existing)
             cachedKey = key
             return key
         }
         var raw = [UInt8](repeating: 0, count: 32)
-        _ = SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw)
-        let data = Data(raw)
+        let rngStatus = SecRandomCopyBytes(kSecRandomDefault, raw.count, &raw)
+        let data: Data
+        if rngStatus == errSecSuccess {
+            data = Data(raw)
+        } else {
+            // Fallback to Swift's SystemRandomNumberGenerator rather than an all-zero key.
+            var gen = SystemRandomNumberGenerator()
+            data = Data((0..<32).map { _ in UInt8.random(in: 0...255, using: &gen) })
+        }
         try? FileManager.default.createDirectory(at: keyURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try? data.write(to: keyURL, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: keyURL.path)
+        _ = Self.safeAtomicWrite(data: data, to: keyURL)
         let key = SymmetricKey(data: data)
         cachedKey = key
         return key
@@ -202,15 +209,25 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         }
     }
 
+    private static let canonicalModelRegexes: [NSRegularExpression] = [
+        #"^(default|auto|fast|standard|deep)$"#,
+        #"^claude-(opus|sonnet|haiku)-[0-9]+(\.[0-9]+)?(-[0-9]{8})?(\[1m\])?$"#,
+        #"^gpt-[0-9]+(\.[0-9]+)?(-(codex|mini|nano|turbo|pro|sol|luna|astra|terra|fast))*$"#,
+        #"^o[134](-mini|-pro)?$"#,
+        #"^gemini-[0-9]+(\.[0-9]+)?-(pro|flash|ultra|argon|carbon|hydrogen|neon)(-lite|-low|-high)?$"#,
+        #"^grok-[0-9]+(\.[0-9]+)?$"#,
+        #"^mai-code-[0-9]+(\.[0-9]+)?(-flash)?$"#,
+        #"^(qwen|llama|deepseek|mistral|gemma|phi)[0-9.-]*(:[0-9]+(\.[0-9]+)?b)?$"#
+    ].map { try! NSRegularExpression(pattern: $0, options: [.caseInsensitive]) }
+
     func sanitizeModel(_ raw: String?) -> String {
         let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "default" }
         let range = NSRange(trimmed.startIndex..., in: trimmed)
-        let lower = trimmed.lowercased()
-        let allowedFamilies = ["claude", "gpt", "gemini", "o1", "o3", "o4", "grok", "mai", "qwen", "llama", "deepseek", "mistral", "gemma", "phi", "codex", "fast", "standard", "deep", "auto", "default"]
-        if Self.knownModelPattern.firstMatch(in: trimmed, range: range) != nil,
-           allowedFamilies.contains(where: { lower.contains($0) }) {
-            return trimmed
+        // Only exact canonical public provider model slugs pass through; ANY custom/fine-tuned
+        // model name (even if it contains "claude", "fast", or "auto") is HMAC-anonymized.
+        if Self.canonicalModelRegexes.contains(where: { $0.firstMatch(in: trimmed, range: range) != nil }) {
+            return trimmed.lowercased()
         }
         return anonymizedID(trimmed, prefix: "custom-model")
     }
@@ -349,39 +366,90 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         append(rec)
     }
 
-    // MARK: Persistence
+    // MARK: Persistence (O_NOFOLLOW + fstat owner/mode verified, fail-closed on symlinks)
 
-    func append(_ record: HarnessTelemetryRecord) {
+    @discardableResult
+    func append(_ record: HarnessTelemetryRecord) -> Bool {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        guard var data = try? encoder.encode(record) else { return }
+        guard var data = try? encoder.encode(record) else { return false }
         data.append(0x0A)
-        lock.withLock {
+        return lock.withLock {
             let fm = FileManager.default
             try? fm.createDirectory(at: fileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if let size = (try? fm.attributesOfItem(atPath: fileURL.path))?[.size] as? Int,
-               size > Self.maxFileBytes,
-               let existing = try? Data(contentsOf: fileURL) {
-                let half = existing.suffix(existing.count / 2)
-                if let nl = half.firstIndex(of: 0x0A) {
-                    let trimmed = Data(half[half.index(after: nl)...])
-                    try? trimmed.write(to: fileURL, options: .atomic)
+
+            // Fail closed if existing target is a symlink or owned by another user.
+            var pre = stat()
+            if lstat(fileURL.path, &pre) == 0 {
+                guard (pre.st_mode & S_IFMT) == S_IFREG, pre.st_uid == getuid() else { return false }
+                if Int(pre.st_size) > Self.maxFileBytes,
+                   let existing = Self.safeReadRegularFile(at: fileURL) {
+                    let half = existing.suffix(existing.count / 2)
+                    if let nl = half.firstIndex(of: 0x0A) {
+                        let trimmed = Data(half[half.index(after: nl)...])
+                        guard Self.safeAtomicWrite(data: trimmed, to: fileURL) else { return false }
+                    }
                 }
             }
-            if fm.fileExists(atPath: fileURL.path),
-               let handle = try? FileHandle(forWritingTo: fileURL) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                try? handle.close()
-            } else {
-                try? data.write(to: fileURL, options: .atomic)
-                try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: fileURL.path)
+
+            let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_APPEND | O_NOFOLLOW, 0o600)
+            guard fd >= 0 else { return false }
+            defer { close(fd) }
+            var st = stat()
+            guard fstat(fd, &st) == 0,
+                  (st.st_mode & S_IFMT) == S_IFREG,
+                  st.st_uid == getuid() else { return false }
+            if (st.st_mode & 0o777) != 0o600 {
+                guard fchmod(fd, 0o600) == 0 else { return false }
             }
+            let written = data.withUnsafeBytes { ptr -> Int in
+                guard let base = ptr.baseAddress else { return 0 }
+                return write(fd, base, data.count)
+            }
+            return written == data.count
         }
     }
 
+    static func safeReadRegularFile(at url: URL) -> Data? {
+        let fd = open(url.path, O_RDONLY | O_NOFOLLOW)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid() else { return nil }
+        let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: false)
+        return try? handle.readToEnd()
+    }
+
+    static func safeAtomicWrite(data: Data, to url: URL) -> Bool {
+        var pre = stat()
+        if lstat(url.path, &pre) == 0 {
+            guard (pre.st_mode & S_IFMT) == S_IFREG, pre.st_uid == getuid() else { return false }
+        }
+        let tmp = url.deletingLastPathComponent()
+            .appendingPathComponent(".\(url.lastPathComponent).tmp-\(UUID().uuidString.prefix(8))")
+        let fd = open(tmp.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else { return false }
+        var st = stat()
+        guard fstat(fd, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG, st.st_uid == getuid(),
+              fchmod(fd, 0o600) == 0 else {
+            close(fd)
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+        let written = data.withUnsafeBytes { ptr -> Int in
+            guard let base = ptr.baseAddress else { return 0 }
+            return write(fd, base, data.count)
+        }
+        close(fd)
+        guard written == data.count, rename(tmp.path, url.path) == 0 else {
+            try? FileManager.default.removeItem(at: tmp)
+            return false
+        }
+        return true
+    }
+
     func loadRecords(since cutoff: Date) -> [HarnessTelemetryRecord] {
-        let rawData: Data? = lock.withLock { try? Data(contentsOf: fileURL) }
+        let rawData: Data? = lock.withLock { Self.safeReadRegularFile(at: fileURL) }
         guard let rawData, !rawData.isEmpty else { return [] }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
