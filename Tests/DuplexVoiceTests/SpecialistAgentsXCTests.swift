@@ -32,10 +32,56 @@ final class SpecialistAgentsXCTests: XCTestCase {
         func reset() {}
     }
 
+    private var savedPrivacyGate: (
+        classifier: PrivacyClassifier,
+        directory: URL,
+        privateLocal: () -> PrivateLocalConfiguration?,
+        policy: () -> AgentPolicyDocument
+    )?
+    private var savedAgentPolicyStore: AgentPolicyStore?
+    private var privacyGateTempDir: URL?
+
+    override func setUp() async throws {
+        try await super.setUp()
+        let gate = PrivacyGate.shared
+        savedPrivacyGate = (gate.classifier, gate.directory, gate.privateLocal, gate.policy)
+        savedAgentPolicyStore = AgentPolicyGate.store
+
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("cantrip-specialist-privacy-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        privacyGateTempDir = dir
+
+        // Isolate from live host policy.json and Private Local UserDefaults so tests run
+        // deterministically under Phase 0's fresh-install PrivacyGateSettings.mode == .enforce default.
+        let tempPolicyStore = AgentPolicyStore(url: dir.appendingPathComponent("policy.json"))
+        AgentPolicyGate.store = tempPolicyStore
+        gate.directory = dir
+        gate.privateLocal = { nil }
+        gate.policy = { tempPolicyStore.current() }
+        gate.resetConversation(ChatSession.privacyHomeConversationKey)
+        gate.resetConversation(ChatSession.privacyFamiliarConversationKey)
+    }
+
     override func tearDown() async throws {
         AgentDraftEngine.runnerOverride = nil
         TabAskChild.makeBackend = nil
         SpecialistAgentRuntimeRegistry.resetForTests()
+        let gate = PrivacyGate.shared
+        gate.resetConversation(ChatSession.privacyHomeConversationKey)
+        gate.resetConversation(ChatSession.privacyFamiliarConversationKey)
+        if let saved = savedPrivacyGate {
+            (gate.classifier, gate.directory, gate.privateLocal, gate.policy) = saved
+            savedPrivacyGate = nil
+        }
+        if let savedStore = savedAgentPolicyStore {
+            AgentPolicyGate.store = savedStore
+            savedAgentPolicyStore = nil
+        }
+        if let dir = privacyGateTempDir {
+            try? FileManager.default.removeItem(at: dir)
+            privacyGateTempDir = nil
+        }
         try await super.tearDown()
     }
 

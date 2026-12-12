@@ -165,13 +165,13 @@ final class Phase0HardeningXCTests: XCTestCase {
     @MainActor
     func testChildTabInheritsExplicitTabOverrideAndProjectDefaultAcrossWorktrees() throws {
         let projectDir = try makeTempDir("p0-child-repo")
-        let policyStore = AgentPolicyStore.shared
-        let savedPolicy = policyStore.current()
-        defer {
-            try? policyStore.save(savedPolicy, basedOn: policyStore.exists ? policyStore.current().revision : nil)
-        }
+        let policyDir = try makeTempDir("p0-policy")
+        let prevStore = AgentPolicyGate.store
+        let policyStore = AgentPolicyStore(url: policyDir.appendingPathComponent("policy.json"))
+        AgentPolicyGate.store = policyStore
+        defer { AgentPolicyGate.store = prevStore }
 
-        var doc = savedPolicy
+        var doc = policyStore.current()
         doc.projects.removeAll { $0.path == projectDir.path }
         doc.projects.append(AgentPolicyProject(path: projectDir.path, sandboxMode: .workspaceWrite))
         try policyStore.save(doc, basedOn: policyStore.exists ? policyStore.current().revision : nil)

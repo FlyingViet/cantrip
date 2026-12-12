@@ -76,6 +76,10 @@ extension SpecialistAgentsXCTests {
     ) -> SessionManager {
         AppSettings.shared.memoryEnabled = false
         AppSettings.shared.voiceMode = false
+        AppSettings.shared.attachScreen = false
+        AppSettings.shared.shareCalendar = false
+        AppSettings.shared.shareLocation = false
+        AppSettings.shared.fileRAGEnabled = false
         let homeOverrides = Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, homeBackend as Backend) })
         let familiarOverrides = Dictionary(uniqueKeysWithValues: BackendKind.allCases.map { ($0, familiarBackend as Backend) })
         let home = ChatSession(id: ChatSession.cantripHomeID, copilotBackend: homeBackend, backendOverrides: homeOverrides)
@@ -1068,10 +1072,13 @@ extension SpecialistAgentsXCTests {
         ], messageIndex: 1, lintBlocking: false)
         try await waitUntil { tBackend.sink != nil && fBackend.sink != nil }
 
-        // User starts an unrelated turn in Familiar while both agents are still running.
-        familiar.submitRemote("What's on my calendar tomorrow?", mode: .queue, fromUser: true)
+        // User starts an unrelated non-private turn in Familiar while both agents are still running.
+        // Runs under fresh-install PrivacyGateSettings.mode == .enforce (isolated from host policy.json).
+        XCTAssertEqual(PrivacyGate.shared.settings.mode, .enforce)
+        familiar.submitRemote("What's a quick pasta recipe for dinner?", mode: .queue, fromUser: true)
         try await waitUntil { familiarBackend.sink != nil && familiar.isStreaming }
         let busyTurnSendCount = familiarBackend.sendCount
+        XCTAssertEqual(busyTurnSendCount, 1)
 
         // Both agents finish while Familiar is mid-stream.
         tBackend.complete(with: "Summary:\n- Southwest SFO → LAX $148 RT + hotel $420 = $568 total.")
@@ -1083,7 +1090,7 @@ extension SpecialistAgentsXCTests {
         XCTAssertEqual(familiar.pendingAgentConsolidations.count, 1)
 
         // Finish the active turn → queued consolidation kicks off automatically.
-        familiarBackend.complete(with: "You have a 10 AM dentist appointment tomorrow.")
+        familiarBackend.complete(with: "Try garlic olive-oil pasta with chili flakes and parmesan.")
         try await waitUntil { familiarBackend.sendCount == busyTurnSendCount + 1 && familiarBackend.sink != nil }
         XCTAssertTrue(familiar.isConsolidatingAgentReports)
         familiarBackend.complete(with: "Book the $148 Southwest flight + $420 hotel ($568 total) — it leaves $32 headroom under your $600 remaining budget.")

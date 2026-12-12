@@ -1289,14 +1289,16 @@ final class DuplexVoiceHostXCTests: XCTestCase {
 
         let gateAllow = AgentPolicyGate.decide(
             CantripHomeActionRequest(kind: .mcp, server: "personal", tool: "calendar_events"),
-            guardrail: .voiceFrontEnd, approval: .ask, label: "Cantrip Voice", workdir: "/tmp"
+            guardrail: .voiceFrontEnd, approval: .ask, label: "Cantrip Voice", workdir: "/tmp",
+            policy: .starter
         )
         XCTAssertEqual(gateAllow, .allow(by: "Cantrip Voice"))
         XCTAssertTrue(gateAllow.explicitlyAllowed)
 
         let gateDeny = AgentPolicyGate.decide(
             .shell("echo hi"),
-            guardrail: .voiceFrontEnd, approval: .automatic, label: "Cantrip Voice", workdir: "/tmp"
+            guardrail: .voiceFrontEnd, approval: .automatic, label: "Cantrip Voice", workdir: "/tmp",
+            policy: .starter
         )
         if case .deny(let reason, _) = gateDeny {
             XCTAssertTrue(reason.contains("Cantrip"))
@@ -1688,7 +1690,8 @@ final class DuplexVoiceHostXCTests: XCTestCase {
         // Private guardrail denies all file reads even inside vaultDir.
         let privateRead = AgentPolicyGate.decide(
             CantripHomeActionRequest(kind: .read, paths: [noteFile.path]),
-            guardrail: .voiceFrontEndPrivate, approval: .automatic, label: "Cantrip Voice", workdir: vaultDir.path
+            guardrail: .voiceFrontEndPrivate, approval: .automatic, label: "Cantrip Voice", workdir: vaultDir.path,
+            policy: .starter
         )
         if case .deny = privateRead {} else {
             XCTFail("Expected .voiceFrontEndPrivate to deny all local file reads")
