@@ -372,6 +372,7 @@ function commonEntries(): MenuEntry[] {
   const configured = remote.listed.value;
   return [
     { label: "Usage Limits", icon: "gauge.with.dots.needle.33percent", disabled: !configured, onSelect: () => { nav.sheet.value = { kind: "usage" }; } },
+    { label: "Efficiency & Evals", icon: "gauge.with.dots.needle.33percent", disabled: !configured, onSelect: () => { nav.sheet.value = { kind: "efficiency" }; } },
     // Pause Agent is in Settings (Ctrl+Shift+P still toggles it); Voice Mode is on the microphone.
   ];
 }

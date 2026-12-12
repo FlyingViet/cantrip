@@ -74,7 +74,10 @@ class CLIRoutingTests(unittest.TestCase):
                      ["restart", "status", "--json"], ["restart", "cancel"],
                      ["sandbox"], ["sandbox", "status"], ["sandbox", "profile", "ABCDEF12"],
                      ["sandbox", "test"], ["sandbox", "test", "--mode", "workspace-write-offline"],
-                     ["sandbox", "set", "ABCDEF12", "workspace-write"]]:
+                     ["sandbox", "set", "ABCDEF12", "workspace-write"],
+                     ["telemetry"], ["telemetry", "summary", "--days", "7", "--by", "model"],
+                     ["telemetry", "summary", "--by", "hook", "--json"],
+                     ["eval"], ["eval", "run"], ["eval", "run", "--suite", "policy", "--json"]]:
             self.assertTrue(self.routed(*args), args)
 
     def test_questions_stay_questions(self):
@@ -85,6 +88,8 @@ class CLIRoutingTests(unittest.TestCase):
                      ["artifact", "in", "my", "shader?"], ["mascot", "ideas", "for", "an", "app?"],
                      ["queue", "theory", "explained?"], ["restart", "my", "router?"],
                      ["sandbox", "games", "for", "switch?"],
+                     ["telemetry", "basics", "for", "games?"],
+                     ["eval", "expression", "in", "python?"],
                      ["why", "is", "the", "sky", "blue"], ["summarize", "privacy", "test"]]:
             self.assertFalse(self.routed(*args), args)
         self.assertFalse(self.routed())

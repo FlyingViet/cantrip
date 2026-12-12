@@ -442,6 +442,7 @@ struct CantripHomeTasksView: View {
                         CantripGoalsSectionView(remote: remote, style: .inspector, inList: true)
                         CantripLeasesSectionView(remote: remote, style: .inspector, inList: true)
                         CantripTriggersSectionView(remote: remote, compact: true)
+                        CantripEfficiencySummaryCard(remote: remote)
                     }
                     #if os(iOS)
                     .listRowBackground(Color.clear)

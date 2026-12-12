@@ -787,6 +787,35 @@ extension ChatSession {
         }
         event.summaryDigest = RunJournal.digest(summary)
         appendRunEvent(event, durable: true)
+        if !isPrivate {
+            let usage = promptUsageMessageID.flatMap { uid in
+                messages.first(where: { $0.id == uid })?.promptUsage
+            }
+            let hasTokens = (usage?.modelCalls ?? 0) > 0 || (usage?.inputTokens ?? 0) > 0 || (usage?.outputTokens ?? 0) > 0
+            let toolCalls = messages.last(where: { $0.role == .assistant })?.activities.count ?? 0
+            let tabKind: HarnessTabKind = isSpecialistAgent ? .specialist
+                : (isAttendedHomeOrFamiliar || isCantripHomeRun) ? .home
+                : ChildTabStore.shared.isActiveChild(id) ? .child
+                : .project
+            let backendKind = runningBackendKind ?? effectiveBackendKind
+            let modelName = currentRunFallback?.model ?? modelSelection.model
+            HarnessTelemetryStore.shared.recordTurn(
+                tabID: id,
+                tabKind: tabKind,
+                backend: backendKind.rawValue,
+                model: modelName.isEmpty ? nil : modelName,
+                inputTokens: hasTokens ? usage?.inputTokens : nil,
+                cachedTokens: hasTokens && (usage?.cachedInputTokens ?? 0) > 0 ? usage?.cachedInputTokens : nil,
+                outputTokens: hasTokens ? usage?.outputTokens : nil,
+                costUSD: nil,
+                wallClockMS: event.durationMS ?? 0,
+                toolCallCount: toolCalls,
+                fallbackCount: max(0, currentRunAttempts.count - 1),
+                sandboxMode: effectiveSandboxMode,
+                sandboxViolationCount: sandboxViolations.count,
+                succeeded: status == "succeeded"
+            )
+        }
         pendingTurnCompletion = (runID, status, summary)
         clearCurrentRun()
     }

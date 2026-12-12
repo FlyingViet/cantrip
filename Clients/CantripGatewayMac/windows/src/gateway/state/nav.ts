@@ -28,6 +28,7 @@ export type SheetState =
   | { kind: "mcpServers"; tabID?: string }
   | { kind: "skills" }
   | { kind: "usage" }
+  | { kind: "efficiency" }
   | { kind: "memory" }
   | { kind: "builds" }
   | { kind: "mascot" }

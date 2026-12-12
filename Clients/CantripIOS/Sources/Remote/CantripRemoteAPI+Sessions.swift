@@ -428,6 +428,19 @@ extension CantripRemoteAPI {
         return try await request(path: "/api/v1/sandbox/test", method: "POST", body: data)
     }
 
+    func telemetrySummary(days: Int = 7, by: String = "model") async throws -> CantripTelemetrySummary {
+        try await request(path: "/api/v1/telemetry/summary?days=\(days)&by=\(try Self.pathComponent(by))")
+    }
+
+    func latestEvalReport() async throws -> CantripEvalLatestPayload {
+        try await request(path: "/api/v1/eval/latest")
+    }
+
+    func runDeterministicEval(suite: String = "all") async throws -> CantripEvalReport {
+        let data = try JSONSerialization.data(withJSONObject: ["suite": suite])
+        return try await request(path: "/api/v1/eval/run", method: "POST", body: data)
+    }
+
     /// The tab's backend slash commands, custom commands and skills. Call only for sessions with
     /// `supportsBackendCommands`; `refresh` makes the Mac rediscover them (explicit refresh only).
     func backendCommands(sessionID: String, refresh: Bool = false) async throws -> BackendCommandsResponse {

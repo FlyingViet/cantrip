@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "protocol", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "protocol", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -44,6 +44,8 @@ enum CantripCLI {
             case "mascot": return try mascot(Array(arguments.dropFirst()))
             case "protocol": return try protocolSchema(Array(arguments.dropFirst()))
             case "sandbox": return try sandbox(Array(arguments.dropFirst()))
+            case "telemetry": return try telemetry(Array(arguments.dropFirst()))
+            case "eval": return try MainActor.assumeIsolated { try eval(Array(arguments.dropFirst())) }
             default: print(usage)
             }
             return 0
@@ -155,6 +157,10 @@ enum CantripCLI {
                                   Print Cantrip Home's fenced-block JSON schema and rules on demand (offline)
       cantrip sandbox [status | profile TAB_ID | test | set TAB_ID MODE] [--json]
                                   Inspect, test, or configure macOS Seatbelt workspace sandboxing
+      cantrip telemetry summary [--days N] [--by model|tab|hook] [--json]
+                                  Local harness efficiency scoreboard (tokens, wall time, fallbacks, hooks)
+      cantrip eval run [--suite all|policy|sandbox|hooks|protocol] [--json]
+                                  Run deterministic local regression evals for policy, sandbox, hooks & protocol
       cantrip skills [list | add PATH | edit NAME | enable NAME | disable NAME | sync | check]
                                   Cantrip's skills library, linked for every backend (`cantrip skills help`)
       cantrip instructions [list [DIR] | edit FOLDER | check]

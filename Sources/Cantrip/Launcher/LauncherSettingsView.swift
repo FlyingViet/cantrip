@@ -43,6 +43,7 @@ struct SettingsView: View {
     @ObservedObject var settings = AppSettings.shared
     var busySessions = 0
     var onUpdate: (() -> Void)?
+    @State private var showEfficiencyScoreboard = false
 
     /// Panel (this window) or Cantrip Gateway's Home window, both on this Mac's sessions.
     var interfacePicker: some View {
@@ -434,6 +435,20 @@ struct SettingsView: View {
             AgentPolicyView()
             Divider().opacity(0.3)
             CantripHooksView()
+            Divider().opacity(0.3)
+            HStack {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Efficiency & Evals").font(.caption).foregroundStyle(.secondary)
+                    Text("Local harness telemetry scoreboard and deterministic regression evals.")
+                        .font(.caption2).foregroundStyle(.tertiary)
+                }
+                Spacer()
+                Button("Efficiency & Evals…") { showEfficiencyScoreboard = true }
+                    .controlSize(.small)
+            }
+            .sheet(isPresented: $showEfficiencyScoreboard) {
+                HarnessTelemetryView()
+            }
             Divider().opacity(0.3)
             SkillsSettingsView()
             Divider().opacity(0.3)

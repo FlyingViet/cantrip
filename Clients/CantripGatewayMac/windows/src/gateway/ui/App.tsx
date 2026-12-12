@@ -25,6 +25,7 @@ import { SkillsSheet } from "./sheets/SkillsSheet";
 import { MaintenanceSheet } from "./sheets/MaintenanceSheet";
 import { MemorySheet } from "./sheets/MemorySheet";
 import { ModelSettingsSheet } from "./sheets/ModelSettingsSheet";
+import { EfficiencySheet } from "./sheets/EfficiencySheet";
 import { RenameSheet } from "./sheets/RenameSheet";
 import { SectionNameSheet } from "./sheets/SectionNameSheet";
 import { UsageSheet } from "./sheets/UsageSheet";
@@ -171,6 +172,7 @@ function SheetHost(): JSX.Element | null {
     case "mcpServers": return <MCPServersSheet tabID={sheet.tabID} onClose={close} />;
     case "skills": return <SkillsSheet onClose={close} />;
     case "usage": return <UsageSheet onClose={close} />;
+    case "efficiency": return <EfficiencySheet onClose={close} />;
     case "memory": return <MemorySheet onClose={close} />;
     case "builds": return <BuildsSheet onClose={close} />;
     case "maintenance": return <MaintenanceSheet onClose={close} />;

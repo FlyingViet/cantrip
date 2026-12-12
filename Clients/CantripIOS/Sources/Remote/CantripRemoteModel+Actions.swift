@@ -272,6 +272,18 @@ extension CantripRemoteModel {
         try await performHistoryRead { try await $0.runSandboxSelfTest(mode: mode) }
     }
 
+    func telemetrySummary(days: Int = 7, by: String = "model") async throws -> CantripTelemetrySummary {
+        try await performHistoryRead { try await $0.telemetrySummary(days: days, by: by) }
+    }
+
+    func latestEvalReport() async throws -> CantripEvalLatestPayload {
+        try await performHistoryRead { try await $0.latestEvalReport() }
+    }
+
+    func runDeterministicEval(suite: String = "all") async throws -> CantripEvalReport {
+        try await performHistoryRead { try await $0.runDeterministicEval(suite: suite) }
+    }
+
     /// Reads a tab's terminal; never holds the polling/mutation gate.
     func terminal(sessionID: String, from: Int?, epoch: String?) async throws -> CantripTerminalSnapshot {
         try await performHistoryRead { try await $0.terminal(sessionID: sessionID, from: from, epoch: epoch) }

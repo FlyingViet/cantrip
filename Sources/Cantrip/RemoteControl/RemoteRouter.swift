@@ -145,6 +145,9 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/policy/privacy-test"
                 || request.path == "/api/v1/sandbox/status"
                 || request.path == "/api/v1/sandbox/test"
+                || request.path == "/api/v1/telemetry/summary"
+                || request.path == "/api/v1/eval/latest"
+                || request.path == "/api/v1/eval/run"
                 || request.path == "/api/v1/hooks"
                 || request.path == "/api/v1/muse"
                 || request.path.hasPrefix("/api/v1/muse/")
@@ -202,6 +205,12 @@ extension RemoteControlServer {
         }
         if request.path == "/api/v1/sandbox/status" || request.path == "/api/v1/sandbox/test" {
             handleGlobalSandbox(request, json: json, on: connection)
+            return
+        }
+        if request.path == "/api/v1/telemetry/summary"
+            || request.path == "/api/v1/eval/latest"
+            || request.path == "/api/v1/eval/run" {
+            handleTelemetryAndEval(request, json: json, on: connection)
             return
         }
         if request.path == "/api/v1/mcp" {

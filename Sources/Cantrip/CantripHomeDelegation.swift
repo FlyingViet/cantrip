@@ -778,6 +778,21 @@ final class CantripHomeDelegations {
             return true
         }
         guard let result = CantripHomeHandoffResult(delegation, now: now) else { return false }
+        let sendBacks = delegation.doneWhenSendBacks ?? 0
+        let doneWhenChecked = delegation.doneWhenState != nil && delegation.doneWhenState != .checking
+        let doneWhenFirstPass: Bool? = doneWhenChecked
+            ? (delegation.doneWhenState == .met && sendBacks == 0)
+            : nil
+        HarnessTelemetryStore.shared.recordHandoff(
+            tabID: delegation.tabID,
+            handoffID: delegation.id,
+            turnsToDone: max(1, sendBacks + 1),
+            wallClockMS: max(0, Int(now.timeIntervalSince(delegation.createdAt) * 1000)),
+            doneWhenChecked: doneWhenChecked,
+            doneWhenFirstPass: doneWhenFirstPass,
+            doneWhenAttempts: max(delegation.doneWhenHistory?.count ?? 0, doneWhenChecked ? 1 : 0),
+            timestamp: now
+        )
         var message = ChatMessage(role: .handoff, text: result.fallbackText)
         message.handoffResult = result
         if let sourceIndex = home.messages.firstIndex(where: { $0.delegations.contains { $0.id == delegation.id } }) {

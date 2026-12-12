@@ -2922,6 +2922,96 @@ export interface SandboxSelfTestReport {
   }>;
 }
 
+export interface HarnessModelBreakdown {
+  model: string;
+  backend: string;
+  turns: number;
+  inputTokens?: number | null;
+  cachedTokens?: number | null;
+  outputTokens?: number | null;
+  cacheHitRate?: number | null;
+  medianWallClockMS?: number | null;
+  fallbackCount: number;
+}
+
+export interface HarnessTabBreakdown {
+  tabKey: string;
+  tabKind: string;
+  turns: number;
+  handoffs: number;
+  totalTokens?: number | null;
+  medianWallClockMS?: number | null;
+  fallbackCount: number;
+  doneWhenFirstPassRate?: number | null;
+}
+
+export interface HarnessHookBreakdown {
+  hookKey: string;
+  hookEvent: string;
+  evaluations: number;
+  passes: number;
+  catches: number;
+  catchRate: number;
+  avgDurationMS?: number | null;
+  lowROI: boolean;
+}
+
+export interface HarnessTelemetrySummary {
+  days: number;
+  groupBy: "model" | "tab" | "hook";
+  generatedAt: string;
+  turnCount: number;
+  handoffCount: number;
+  totalInputTokens?: number | null;
+  totalCachedTokens?: number | null;
+  totalOutputTokens?: number | null;
+  cacheHitRate?: number | null;
+  turnsWithTokenData: number;
+  avgTurnsToDone?: number | null;
+  medianWallClockMS?: number | null;
+  p95WallClockMS?: number | null;
+  fallbackTurnCount: number;
+  fallbackRate?: number | null;
+  hookEvaluations: number;
+  hookPasses: number;
+  hookCatches: number;
+  hookCatchRate?: number | null;
+  specialistConsultCount: number;
+  avgSpecialistConsultMS?: number | null;
+  doneWhenCheckedCount: number;
+  doneWhenFirstPassCount: number;
+  doneWhenFirstPassRate?: number | null;
+  sandboxedTurnCount: number;
+  sandboxViolationTotal: number;
+  byModel: HarnessModelBreakdown[];
+  byTab: HarnessTabBreakdown[];
+  byHook: HarnessHookBreakdown[];
+}
+
+export interface HarnessEvalCaseResult {
+  id: string;
+  suite: string;
+  label: string;
+  passed: boolean;
+  durationMS: number;
+  detail: string;
+}
+
+export interface HarnessEvalReport {
+  ranAt: string;
+  suite: string;
+  passed: boolean;
+  passedCount: number;
+  failedCount: number;
+  durationMS: number;
+  cases: HarnessEvalCaseResult[];
+}
+
+export interface HarnessEvalLatestPayload {
+  running: boolean;
+  report?: HarnessEvalReport | null;
+}
+
 export interface MCPServer {
   name: string;
   remote: boolean;

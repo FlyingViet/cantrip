@@ -692,6 +692,19 @@ final class CantripHooksStore: @unchecked Sendable {
             }
             persistLogLocked()
         }
+        if self === CantripHooksStore.shared {
+            let caught = (record.outcome == .block || record.outcome == .ask || record.outcome == .modify)
+            let passed = (record.outcome == .pass || record.outcome == .inject || record.outcome == .notify)
+            HarnessTelemetryStore.shared.recordHook(
+                hookID: record.hookID,
+                scope: record.scope,
+                event: record.event,
+                passed: passed,
+                caught: caught,
+                durationMS: record.durationMs,
+                timestamp: record.timestamp
+            )
+        }
     }
 
     func recentLogs(limit: Int = 50, hookID: String? = nil) -> [CantripHookFireRecord] {

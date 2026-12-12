@@ -820,6 +820,13 @@ final class TabAskCoordinator {
         postCard(ask, now: now)
         save()
         let seconds = now.timeIntervalSince(runner.startedAt)
+        HarnessTelemetryStore.shared.recordConsult(
+            tabID: ask.askerID ?? ask.targetID,
+            specialistKind: SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(ask.targetID) ? "specialist" : "tab-ask",
+            durationMS: max(0, Int((seconds * 1000).rounded())),
+            succeeded: ask.status == "answered",
+            timestamp: now
+        )
         Log.write("tab-ask: \(ask.targetID.uuidString.prefix(8)) \(ask.status) in \(Int(seconds.rounded())) s by a temporary child"
                   + " (\(runner.spec.kind.rawValue), \(runner.spec.model), \(ask.reply?.count ?? 0) characters)")
         var line: [String: Any] = [

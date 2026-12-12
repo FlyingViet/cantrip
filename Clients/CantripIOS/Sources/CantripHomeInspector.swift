@@ -395,6 +395,7 @@ struct CantripHomeInspectorView: View {
                 CantripGoalsSectionView(remote: remote, style: .inspector)
                 CantripLeasesSectionView(remote: remote, style: .inspector)
                 CantripTriggersSectionView(remote: remote, compact: false)
+                CantripEfficiencySummaryCard(remote: remote)
                 pinnedSpacesSection
                 upcomingSection
             }

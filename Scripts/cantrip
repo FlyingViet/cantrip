@@ -285,6 +285,8 @@ COMMAND_ACTIONS = {
     "queue": {"list", "edit", "merge", "reorder", "remove", "help"},
     "restart": {"status", "cancel", "help"},
     "sandbox": {"status", "profile", "test", "set", "help"},
+    "telemetry": {"summary", "help"},
+    "eval": {"run", "help"},
     "build-queue": {"run", "status", "list", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
 }
