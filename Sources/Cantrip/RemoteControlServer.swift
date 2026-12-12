@@ -181,9 +181,24 @@ final class RemoteControlServer {
         }
     }
 
+    /// The bound loopback HTTP port ONLY after `NWListener` reaches `.ready` (nil while binding,
+    /// retrying an occupied port, or stopped). Thread-safe for onboarding readiness checks.
+    private let httpReadyLock = NSLock()
+    private var _readyHTTPPort: Int?
+    var readyHTTPPort: Int? {
+        httpReadyLock.withLock { _readyHTTPPort }
+    }
+    var isHTTPListenerReady: Bool {
+        readyHTTPPort != nil
+    }
+    private func setReadyHTTPPort(_ port: Int?) {
+        httpReadyLock.withLock { _readyHTTPPort = port }
+    }
+
     /// The loopback HTTP listener. Restarting on the same port (e.g. a new pairing token) can find
     /// the old socket still closing, so a port conflict is retried briefly before giving up.
     func startHTTPListener(port: Int, attempt: Int = 0) throws {
+        setReadyHTTPPort(nil)
         let tcpOptions = NWProtocolTCP.Options()
         tcpOptions.noDelay = true
         let parameters = NWParameters(tls: nil, tcp: tcpOptions)
@@ -199,9 +214,11 @@ final class RemoteControlServer {
             guard let self, let listener, self.listener === listener else { return }
             switch state {
             case .ready:
+                self.setReadyHTTPPort(port)
                 self.onError?(nil)
                 Log.write("remote-control: listening at http://127.0.0.1:\(port)")
             case .failed(let error) where Self.isPortConflict(error) && attempt + 1 < self.lanPinnedRetries:
+                self.setReadyHTTPPort(nil)
                 listener.stateUpdateHandler = nil
                 listener.cancel()
                 DispatchQueue.main.asyncAfter(deadline: .now() + self.lanPinnedRetryDelay) { [weak self] in
@@ -209,11 +226,13 @@ final class RemoteControlServer {
                     do {
                         try self.startHTTPListener(port: port, attempt: attempt + 1)
                     } catch {
+                        self.setReadyHTTPPort(nil)
                         self.onError?("Remote control daemon failed: \(error.localizedDescription)")
                         self.stop()
                     }
                 }
             case .failed(let error):
+                self.setReadyHTTPPort(nil)
                 self.onError?("Remote control daemon failed: \(error.localizedDescription)")
                 Log.write("remote-control: listener failed: \(error.localizedDescription)")
                 self.stop()
@@ -226,6 +245,7 @@ final class RemoteControlServer {
     }
 
     func stop() {
+        setReadyHTTPPort(nil)
         let desktop = desktopOverride
         Task { @MainActor in (desktop ?? RemoteDesktop.shared).stop() }
         updateNotificationActivation(fingerprint: nil)

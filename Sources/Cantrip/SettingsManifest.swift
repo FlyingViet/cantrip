@@ -630,6 +630,14 @@ enum SettingsManifest {
         case .installed, .blocked:
             break
         }
+        var wizard = SettingsField(
+            key: "openOnboardingWizard",
+            kind: .action,
+            label: "Run Setup Wizard…",
+            help: "Re-run Cantrip's 3-step Mac onboarding wizard (backend detection, conservative starter presets, and optional two-stage QR pairing)."
+        )
+        wizard.access = .macApp
+        cliFields.append(wizard)
         var desktop = field("remoteDesktopEnabled", .toggle, "Allow paired devices to view and control this Mac",
                             help: "Off by default. Screen Recording and Accessibility must be granted on the Mac. Frames and typed text aren't saved or sent to models.")
         desktop.access = .atMac
@@ -1309,6 +1317,9 @@ enum SettingsManifest {
         case "refreshAntigravityModels":
             s.refreshAntigravityModels()
             return ["message": "Refreshing Antigravity's models."]
+        case "openOnboardingWizard":
+            MacOnboardingWindowController.shared.show(isFirstRun: false)
+            return ["message": "Opened Setup Wizard on this Mac."]
         case "installCommandLineTool":
             do {
                 return ["message": try CantripInstall.installCommandLineTool()]

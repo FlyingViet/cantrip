@@ -53,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let settingsMenuItem = NSMenuItem(title: "Settings…", action: #selector(openSettingsWindow), keyEquivalent: "")
         settingsMenuItem.target = self
         menu.addItem(settingsMenuItem)
+        let setupMenuItem = NSMenuItem(title: "Run Setup Wizard…", action: #selector(openOnboardingWizard), keyEquivalent: "")
+        setupMenuItem.target = self
+        menu.addItem(setupMenuItem)
         menu.addItem(withTitle: "Stop Current Request", action: #selector(stopRequest), keyEquivalent: "")
         menu.addItem(withTitle: "End Remote View", action: #selector(endRemoteView), keyEquivalent: "")
         menu.addItem(withTitle: "Hide Panel & Overlays", action: #selector(forceHide), keyEquivalent: "")
@@ -219,8 +222,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             DispatchQueue.main.async { [weak self] in self?.openSettingsWindow() }
         } else if CommandLine.arguments.contains(BackgroundEngine.openHomeArgument) {
             DispatchQueue.main.async { [weak self] in self?.togglePanel() }
+        } else if !CantripPaths.isXCTestHost, MacOnboardingState.shouldShowOnLaunch() {
+            // Genuine fresh installs get the 3-step Setup Wizard (never interrupts upgrades or tests).
+            DispatchQueue.main.async {
+                MacOnboardingWindowController.shared.show(isFirstRun: true)
+            }
         }
         services.continueRestoredWork()
+    }
+
+    @objc func openOnboardingWizard() {
+        MacOnboardingWindowController.shared.show(isFirstRun: false)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -289,6 +301,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let settingsItem = NSMenuItem(title: "Settings…", action: #selector(AppDelegate.openSettingsWindow), keyEquivalent: ",")
         settingsItem.target = settingsTarget
         appMenu.addItem(settingsItem)
+        let wizardItem = NSMenuItem(title: "Run Setup Wizard…", action: #selector(AppDelegate.openOnboardingWizard), keyEquivalent: "")
+        wizardItem.target = settingsTarget
+        appMenu.addItem(wizardItem)
         appMenu.addItem(withTitle: "Export Settings to ~/.cantriprc",
                         action: #selector(AppDelegate.exportSettings), keyEquivalent: "")
         appMenu.addItem(withTitle: "Import Settings from ~/.cantriprc",

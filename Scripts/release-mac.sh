@@ -94,6 +94,12 @@ fi
 (cd "$OUT" && shasum -a 256 "$(basename "$DMG")" > "$(basename "$DMG").sha256")
 cat "$DMG.sha256"
 
+DMG_SHA256=$(awk '{print $1}' "$DMG.sha256")
+if [ "$NOTARIZE" = 1 ]; then
+    say "Updating Homebrew Cask with notarized DMG checksum"
+    bash Scripts/update-homebrew-cask.sh "$VERSION" "$DMG_SHA256"
+fi
+
 if [ "$PUBLISH" = 1 ]; then
     say "Attaching the disk image to $TAG"
     gh release upload "$TAG" "$DMG" "$DMG.sha256"

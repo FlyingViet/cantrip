@@ -107,9 +107,11 @@ do {
     expect((try? CantripInstall.installCommandLineTool(app: releaseApp, home: home)) != nil, "installs")
     expect((try? fileManager.destinationOfSymbolicLink(atPath: link.path)) == cli, "the link points at the app's CLI")
     expect(CantripInstall.commandLineTool(app: releaseApp, home: home) == .installed, "reads as installed")
+    expect(!fileManager.fileExists(atPath: zshrc.path), "symlink-only default does not edit ~/.zshrc")
+    expect((try? CantripInstall.installCommandLineTool(app: releaseApp, home: home, updateShellRC: true)) != nil, "opt-in shell rc update succeeds")
     let profile = (try? String(contentsOf: zshrc, encoding: .utf8)) ?? ""
     expect(profile.contains("export PATH=\"$HOME/.local/bin:$PATH\""), "PATH gets ~/.local/bin: \(profile)")
-    _ = try? CantripInstall.installCommandLineTool(app: releaseApp, home: home)
+    _ = try? CantripInstall.installCommandLineTool(app: releaseApp, home: home, updateShellRC: true)
     expect((try? String(contentsOf: zshrc, encoding: .utf8)) == profile, "PATH is added once")
 
     try? fileManager.removeItem(at: link)

@@ -87,7 +87,8 @@ enum CantripInstall {
         let target = URL(fileURLWithPath: destination, relativeTo: link.deletingLastPathComponent()).standardizedFileURL.path
         if target == URL(fileURLWithPath: script("cantrip", app: app, home: home)).standardizedFileURL.path { return .installed }
         let ours = target.hasSuffix("/Scripts/cantrip") || target.hasSuffix("/Contents/Resources/bin/cantrip")
-        return ours || !fileManager.fileExists(atPath: target) ? .otherCantrip(tilde(target, home: home)) : .blocked
+        // Never treat arbitrary dangling symlinks as ours; only Cantrip-owned CLI targets may be replaced.
+        return ours ? .otherCantrip(tilde(target, home: home)) : .blocked
     }
 
     static func commandLineToolStatus(app: URL = Bundle.main.bundleURL,
@@ -104,33 +105,79 @@ enum CantripInstall {
         let errorDescription: String?
     }
 
-    /// Links `~/.local/bin/cantrip` to this app's CLI and, when no shell startup file mentions
-    /// `.local/bin`, adds it to PATH in `~/.zshrc`, as `./install.sh` does. Returns what changed.
+    /// Validates that `dir` is a real (non-symlink) directory owned by the current user and not group/world-writable.
+    private static func ensureSafeOwnedDirectory(_ dir: URL) throws {
+        let fm = FileManager.default
+        var st = stat()
+        if lstat(dir.path, &st) == 0 {
+            guard (st.st_mode & S_IFMT) == S_IFDIR else {
+                throw InstallError(errorDescription: "\(dir.path) must be a real directory, not a symlink or file.")
+            }
+            guard st.st_uid == getuid() else {
+                throw InstallError(errorDescription: "\(dir.path) is not owned by the current user.")
+            }
+            guard (st.st_mode & 0o022) == 0 else {
+                throw InstallError(errorDescription: "\(dir.path) is group- or world-writable.")
+            }
+            return
+        }
+        try fm.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o755])
+    }
+
+    /// Atomically links `~/.local/bin/cantrip` to this app's CLI after validating parent directory
+    /// ownership, permissions, and non-symlink status. Only edits `~/.zshrc` when `updateShellRC` is
+    /// explicitly true (and validates `~/.zshrc` is not a symlink and is user-owned).
     @discardableResult
     static func installCommandLineTool(app: URL = Bundle.main.bundleURL,
-                                       home: URL = FileManager.default.homeDirectoryForCurrentUser) throws -> String {
+                                       home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                       updateShellRC: Bool = false) throws -> String {
         let fileManager = FileManager.default
         let target = script("cantrip", app: app, home: home)
         guard fileManager.isExecutableFile(atPath: target) else {
             throw InstallError(errorDescription: "This Cantrip doesn't include the cantrip command.")
         }
+        let localDir = home.appendingPathComponent(".local", isDirectory: true)
+        let binDir = localDir.appendingPathComponent("bin", isDirectory: true)
+        try ensureSafeOwnedDirectory(home)
+        try ensureSafeOwnedDirectory(localDir)
+        try ensureSafeOwnedDirectory(binDir)
+
         let link = commandLineLink(home: home)
         switch commandLineTool(app: app, home: home) {
         case .blocked:
-            throw InstallError(errorDescription: "~/.local/bin/cantrip is another program. Move it away, then install again.")
-        case .installed, .otherCantrip:
-            try fileManager.removeItem(at: link)
-        case .missing:
+            throw InstallError(errorDescription: "~/.local/bin/cantrip is another program or symlink. Move it away, then install again.")
+        case .installed, .otherCantrip, .missing:
             break
         }
-        try fileManager.createDirectory(at: link.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try fileManager.createSymbolicLink(atPath: link.path, withDestinationPath: target)
+
+        // Safe symlink replacement: create a temporary symlink inside ~/.local/bin then rename(2) into place.
+        let tmpLink = binDir.appendingPathComponent(".cantrip.tmp.\(UUID().uuidString)")
+        try fileManager.createSymbolicLink(atPath: tmpLink.path, withDestinationPath: target)
+        if rename(tmpLink.path, link.path) != 0 {
+            let err = errno
+            try? fileManager.removeItem(at: tmpLink)
+            throw InstallError(errorDescription: "Could not place ~/.local/bin/cantrip (\(String(cString: strerror(err)))).")
+        }
+
+        guard updateShellRC else {
+            return "Installed ~/.local/bin/cantrip. Ensure ~/.local/bin is on your PATH."
+        }
 
         let startupFiles = [".zshrc", ".zprofile", ".zshenv", ".bash_profile", ".bashrc", ".profile"]
             .map { home.appendingPathComponent($0) }
         let onPath = startupFiles.contains { (try? String(contentsOf: $0, encoding: .utf8))?.contains(".local/bin") == true }
-        guard !onPath else { return "Installed. Open a new Terminal window to use cantrip." }
+        guard !onPath else { return "Installed ~/.local/bin/cantrip. ~/.local/bin is already configured in your shell profile." }
+
         let zshrc = home.appendingPathComponent(".zshrc")
+        var rcStat = stat()
+        if lstat(zshrc.path, &rcStat) == 0 {
+            guard (rcStat.st_mode & S_IFMT) == S_IFREG else {
+                throw InstallError(errorDescription: "Installed ~/.local/bin/cantrip, but refused to edit ~/.zshrc because it is a symlink or special file.")
+            }
+            guard rcStat.st_uid == getuid(), (rcStat.st_mode & 0o022) == 0 else {
+                throw InstallError(errorDescription: "Installed ~/.local/bin/cantrip, but refused to edit ~/.zshrc because of unsafe ownership or permissions.")
+            }
+        }
         let line = "\n# Added by Cantrip for the cantrip command\nexport PATH=\"$HOME/.local/bin:$PATH\"\n"
         if let handle = try? FileHandle(forWritingTo: zshrc) {
             defer { try? handle.close() }
@@ -139,6 +186,6 @@ enum CantripInstall {
         } else {
             try Data(line.dropFirst().utf8).write(to: zshrc)
         }
-        return "Installed, and ~/.local/bin was added to PATH in ~/.zshrc. Open a new Terminal window to use cantrip."
+        return "Installed ~/.local/bin/cantrip and added ~/.local/bin to PATH in ~/.zshrc. Open a new Terminal window to use cantrip."
     }
 }

@@ -173,9 +173,16 @@ enum WorkspaceSandbox {
     // MARK: - Strict Path Validation & Canonicalization
 
     private static let forbiddenWorkspaceRoots: Set<String> = [
-        "/", "/Users", "/System", "/Library", "/Applications",
+        "/", "/Users", "/Users/Shared", "/System", "/Library", "/Applications",
         "/private", "/private/var", "/var", "/private/tmp", "/tmp",
-        "/Volumes", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/dev"
+        "/Volumes", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/dev",
+        "/opt", "/opt/homebrew", "/cores"
+    ]
+
+    private static let forbiddenHomeSubdirectories: Set<String> = [
+        "Desktop", "Documents", "Downloads", "Library", "Movies", "Music",
+        "Pictures", "Public", "Applications", "Sites",
+        ".ssh", ".aws", ".gnupg", ".config", ".local"
     ]
 
     /// Resolves `rawPath` using POSIX `realpath(3)` across existing ancestors; rejects NUL/CR/LF and relative paths.
@@ -245,10 +252,18 @@ enum WorkspaceSandbox {
         }
         let home = (try? canonicalRealPath(FileManager.default.homeDirectoryForCurrentUser.path, requireExisting: true))
             ?? FileManager.default.homeDirectoryForCurrentUser.path
-        if resolved == home || forbiddenWorkspaceRoots.contains(resolved) {
+        let components = URL(fileURLWithPath: resolved).pathComponents
+        let isVolumeMountRoot = components.count == 3 && components[0] == "/" && components[1] == "Volumes"
+        let isSystemVolumesPath = resolved == "/System/Volumes" || resolved.hasPrefix("/System/Volumes/")
+        let isBroadHomeFolder: Bool = {
+            guard resolved.hasPrefix(home + "/") else { return false }
+            let relative = String(resolved.dropFirst(home.count + 1))
+            return !relative.contains("/") && forbiddenHomeSubdirectories.contains(relative)
+        }()
+        if resolved == home || forbiddenWorkspaceRoots.contains(resolved) || isVolumeMountRoot || isSystemVolumesPath || isBroadHomeFolder {
             throw WorkspaceSandboxError(
                 400,
-                "Refusing to grant workspace-write access to broad system/home directory \(resolved). Open a dedicated project subfolder."
+                "Refusing to grant workspace-write access to broad system, volume, or home directory \(resolved). Open a dedicated project subfolder."
             )
         }
         return resolved

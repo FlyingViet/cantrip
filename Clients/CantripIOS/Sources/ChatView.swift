@@ -78,6 +78,7 @@ struct ChatView: View {
     /// The window's top safe area (the status bar) without the header's inset.
     @State var windowTopInset: CGFloat = 0
     @State var showSettings = false
+    @AppStorage("cantrip.ios.pairingOnboardingDeferred.v1") private var pairingOnboardingDeferred = false
     @State var settingsInitialPage: SettingsPage? = nil
     /// Collapsible right Inspector (Concept 2): side-by-side/overlay on iPad & unfolded Duo, sheet on iPhone/folded Duo.
     @State var showInspector = false
@@ -1503,16 +1504,28 @@ struct ChatView: View {
     }
 
     @ViewBuilder var emptyState: some View {
+        if vm.activeLane.usesCantripRemote, !remote.isConfigured, !pairingOnboardingDeferred {
+            CantripPairingOnboardingView(
+                remote: remote,
+                onDefer: { pairingOnboardingDeferred = true },
+                onOpenSettings: { showSettings = true }
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
         VStack(spacing: 10) {
             Image(systemName: emptyStateIcon)
                 .font(.system(size: 56)).foregroundStyle(.tint)
             if vm.activeLane.usesCantripRemote, !remote.isConfigured {
-                Text("Connect to Cantrip").font(.title3.weight(.semibold))
-                Text("Open Settings and enter Cantrip's Remote URL and pairing token.")
+                Text("Not paired with a Mac yet").font(.title3.weight(.semibold))
+                Text("Pair when you're ready, or open Settings to configure devices.")
                     .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
-                Button("Open Settings") { showSettings = true }
-                    .buttonStyle(.borderedProminent)
-                    .padding(.top, 4)
+                HStack(spacing: 10) {
+                    Button("Pair with Mac") { pairingOnboardingDeferred = false }
+                        .buttonStyle(.borderedProminent)
+                    Button("Open Settings") { showSettings = true }
+                        .buttonStyle(.bordered)
+                }
+                .padding(.top, 4)
             } else if vm.activeLane == .home {
                 switch homeChatAvailability {
                 case .ready:
@@ -1561,6 +1574,7 @@ struct ChatView: View {
             }
         }
         .frame(maxWidth: .infinity).padding(.top, 80).padding(.horizontal, 30)
+        }
     }
 
     var emptyStateIcon: String {

@@ -597,6 +597,8 @@ enum SettingsSearchIndex {
 ///   rather than vertically between panes, so the split uses a clean divider (`hingeGap = 0`) with
 ///   a bounded sidebar width (`260–340pt`) instead of placing a fake vertical gap off-center.
 enum SettingsDuoSplitLayout {
+    static let defaultHingeWidth: CGFloat = 12
+
     struct Metrics: Equatable {
         let leadingWidth: CGFloat
         let hingeGap: CGFloat
@@ -605,7 +607,7 @@ enum SettingsDuoSplitLayout {
         let hingeOriginX: CGFloat?
     }
 
-    static func metrics(totalWidth: CGFloat, isLandscape: Bool, hingeWidth: CGFloat = 12) -> Metrics {
+    static func metrics(totalWidth: CGFloat, isLandscape: Bool, hingeWidth: CGFloat = defaultHingeWidth) -> Metrics {
         if isLandscape {
             let leading = min(340, max(260, floor(totalWidth * 0.36)))
             let trailing = max(0, totalWidth - leading)
