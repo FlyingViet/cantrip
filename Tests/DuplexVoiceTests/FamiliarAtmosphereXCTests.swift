@@ -236,6 +236,7 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         let ruleLib = SharedRuleLibrary(fileURL: tmpDir.appendingPathComponent("rules.json"))
         let agentStore = SpecialistAgentStore(fileURL: tmpDir.appendingPathComponent("agents.json"), ruleLibrary: ruleLib)
         let agent = try agentStore.create(SpecialistAgentCreateInput(name: "Finance Coach", subtitle: "Ledger"))
+        let untouchedAgent = try agentStore.create(SpecialistAgentCreateInput(name: "Travel Planner", subtitle: "Trips"))
 
         let memSecrets = MCPSecrets.Store.memory()
         let hub = MCPServerHub(snapshot: MCPRegistry.Snapshot())
@@ -257,6 +258,25 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         XCTAssertEqual(added.name, "finance-ledger")
         XCTAssertEqual(added.secretHeaders, ["Authorization"])
         XCTAssertEqual(try memSecrets.string(MCPSecrets.headerAccount("finance-ledger", "Authorization")), "Bearer \(secretToken)")
+
+        // Untouched personal agents must receive an explicit deny guardrail so they cannot inherit the new server.
+        let untouchedUpdated = try XCTUnwrap(agentStore.agent(id: untouchedAgent.id))
+        XCTAssertEqual(untouchedUpdated.connectPermissions?["finance-ledger"], "off")
+        XCTAssertTrue(untouchedUpdated.customRules.contains(where: { $0.origin == "connect:finance-ledger" && $0.guardrailSpec?.effect == .deny }))
+
+        // Fault-injection rollback test: if Keychain delete fails on overwrite, registry & secrets stay intact.
+        let failingDeleteStore = MCPSecrets.Store(
+            read: memSecrets.read,
+            write: memSecrets.write,
+            delete: { _ in throw MCPSecrets.Failure.locked }
+        )
+        let overwriteToNone = FamiliarConnectAddRequest(
+            name: "finance-ledger", kind: "api_key", url: "https://ledger.example.com/api",
+            authMode: "none", headerName: nil, secretValue: nil, envKey: nil, defaultAgentIDs: nil, permissionMode: nil
+        )
+        XCTAssertThrowsError(try FamiliarConnectService.addConnection(overwriteToNone, hub: hub, secrets: failingDeleteStore, agentStore: agentStore, resolveDNS: false))
+        XCTAssertEqual(try memSecrets.string(MCPSecrets.headerAccount("finance-ledger", "Authorization")), "Bearer \(secretToken)")
+        XCTAssertEqual(hub.server("finance-ledger")?.secretHeaders, ["Authorization"])
 
         // Reject inline secret when authMode is none or oauth.
         let badNone = FamiliarConnectAddRequest(

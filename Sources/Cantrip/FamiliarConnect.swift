@@ -322,8 +322,19 @@ enum FamiliarConnectService {
             backups[account] = try secrets.read(account)
         }
 
-        // 1. Delete superseded Keychain accounts first so any Keychain permission error aborts before registry mutation.
+        let previousHubServers = hub.snapshot.servers
+        let personalAgents = agentStore.agents.filter { !$0.canAccessCodingProjects }
+        let selectedAgentIDSet = Set(request.defaultAgentIDs ?? [])
+        let agentBackups: [UUID: (allowed: [String], perms: [String: String]?, rules: [AgentCustomRule])] = Dictionary(
+            uniqueKeysWithValues: personalAgents.map { ($0.id, ($0.allowedMCPServers, $0.connectPermissions, $0.customRules)) }
+        )
+
+        // 1. Delete superseded Keychain accounts, write new secret, update registry, and sync ALL personal
+        //    agents' explicit permissions (selected -> requested mode, unselected -> explicit .off deny guardrail)
+        //    within one atomic rollback scope.
         var deletedStale: [String] = []
+        var updatedHub = false
+        var updatedAgentIDs: [UUID] = []
         do {
             for stale in staleAccounts {
                 try secrets.delete(stale)
@@ -339,8 +350,31 @@ enum FamiliarConnectService {
                     snapshot.servers.append(server)
                 }
             }
+            updatedHub = true
+
+            let selectedMode = request.permissionMode ?? .askBeforeActing
+            for agent in personalAgents {
+                let targetMode: FamiliarConnectPermissionMode = selectedAgentIDSet.contains(agent.id) ? selectedMode : .off
+                _ = try setAgentPermission(agentID: agent.id, serverName: name, mode: targetMode, agentStore: agentStore)
+                updatedAgentIDs.append(agent.id)
+            }
         } catch let primaryError {
-            // Roll back all Keychain mutations strictly; surface rollback errors in log if Keychain itself failed.
+            // Roll back agent permissions, registry, and Keychain mutations atomically.
+            for agentID in updatedAgentIDs {
+                if let prior = agentBackups[agentID] {
+                    _ = try? agentStore.update(
+                        id: agentID,
+                        patch: SpecialistAgentPatch(
+                            customRules: prior.rules,
+                            allowedMCPServers: prior.allowed,
+                            connectPermissions: prior.perms
+                        )
+                    )
+                }
+            }
+            if updatedHub {
+                try? hub.update { snapshot in snapshot.servers = previousHubServers }
+            }
             if let account = writtenAccount {
                 if let prior = backups[account] ?? nil {
                     do { try secrets.write(account, prior) } catch { Log.write("familiar-connect: rollback restore failed for \(account)") }
@@ -354,13 +388,6 @@ enum FamiliarConnectService {
                 }
             }
             throw primaryError
-        }
-
-        if let agentIDs = request.defaultAgentIDs, !agentIDs.isEmpty {
-            let mode = request.permissionMode ?? .askBeforeActing
-            for agentID in agentIDs where agentStore.agent(id: agentID) != nil {
-                try setAgentPermission(agentID: agentID, serverName: name, mode: mode, agentStore: agentStore)
-            }
         }
 
         Log.write("familiar-connect: registered connection '\(name)' (kind=\(request.kind), credentials=\(!secretHeaders.isEmpty || !secretEnv.isEmpty))")

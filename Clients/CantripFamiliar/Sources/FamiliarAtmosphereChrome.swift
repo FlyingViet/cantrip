@@ -10,7 +10,7 @@ struct FamiliarFloatingPillDock: View {
     @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 2) {
             ForEach(FamiliarTab.allCases) { tab in
                 let isSelected = selectedTab == tab
                 Button {
@@ -38,8 +38,7 @@ struct FamiliarFloatingPillDock: View {
                         Text(tab.title)
                             .font(.system(size: 10.5, weight: isSelected ? .bold : .medium))
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .minimumScaleFactor(0.85)
+                            .minimumScaleFactor(0.82)
                     }
                     .foregroundStyle(
                         isSelected
@@ -47,7 +46,7 @@ struct FamiliarFloatingPillDock: View {
                             : FamiliarAtmosphereTheme.secondaryText(colorScheme)
                     )
                     .frame(maxWidth: .infinity, minHeight: 44)
-                    .padding(.horizontal, 4)
+                    .padding(.horizontal, 2)
                     .padding(.vertical, 6)
                     .background(
                         RoundedRectangle(cornerRadius: 20, style: .continuous)
@@ -56,12 +55,13 @@ struct FamiliarFloatingPillDock: View {
                     .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
                 }
                 .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
                 .accessibilityLabel(tab.title)
                 .accessibilityIdentifier("familiar.dock.\(tab.rawValue)")
             }
         }
-        .padding(.horizontal, 8)
-        .padding(.vertical, 6)
+        .padding(.horizontal, 6)
+        .padding(.vertical, 5)
         .background(
             Capsule()
                 .fill(FamiliarAtmosphereTheme.glassDock(colorScheme))
@@ -71,7 +71,7 @@ struct FamiliarFloatingPillDock: View {
                 .strokeBorder(FamiliarAtmosphereTheme.glassBorder(colorScheme), lineWidth: 1)
         )
         .shadow(color: Color.black.opacity(colorScheme == .dark ? 0.35 : 0.10), radius: 16, y: 6)
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 12)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("familiar.floatingDock")
     }
