@@ -544,17 +544,22 @@ enum WorkspaceSandbox {
             lines.append("")
         }
 
-        // Read allowlist: system/toolchain binaries + workspace + private temp + allowed writable roots.
-        let systemReadSubpaths = [
+        // Read allowlist: system/toolchain binaries + active Xcode bundle + workspace + private temp + allowed writable roots.
+        var systemReadSubpaths = [
             "/System", "/usr", "/bin", "/sbin",
             "/Library/Preferences", "/Library/Apple", "/Library/Developer", "/Library/Frameworks",
             "/Applications/Xcode.app", "/opt/homebrew", "/usr/local",
             "/private/etc", "/private/var/db/timezone", "/private/var/select", "/dev"
         ]
+        for xcodeRoot in activeXcodeReadRoots() {
+            systemReadSubpaths.append(xcodeRoot)
+        }
+        systemReadSubpaths = orderedUnique(systemReadSubpaths)
         lines.append(";; Read-only system, toolchain, and explicit workspace/cache roots")
         lines.append("(allow file-read-metadata)")
         lines.append("(allow file-read*")
         lines.append("  (literal \"/\")")
+        lines.append("  (literal \"/private/var/db/xcode_select_link\")")
         for path in systemReadSubpaths {
             lines.append("  (subpath \"\(escapeSBPLString(path))\")")
         }
@@ -1276,6 +1281,30 @@ enum WorkspaceSandbox {
             result.append(value)
         }
         return result
+    }
+
+    /// Resolves versioned active Xcode bundles (e.g. `/Applications/Xcode_26.6.app`, `/Applications/Xcode-beta.app`)
+    /// from `DEVELOPER_DIR` and `/var/db/xcode_select_link` so `xcrun` toolchains work read-only under Seatbelt.
+    private static func activeXcodeReadRoots() -> [String] {
+        var candidates: [String] = []
+        if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
+            candidates.append(devDir)
+        }
+        candidates.append("/var/db/xcode_select_link")
+        var roots: [String] = []
+        for raw in candidates {
+            guard let resolved = try? canonicalRealPath(raw, requireExisting: true) else { continue }
+            let bundleRoot: String
+            if let range = resolved.range(of: ".app/") {
+                bundleRoot = String(resolved[..<range.upperBound].dropLast())
+            } else {
+                bundleRoot = resolved
+            }
+            if bundleRoot.hasPrefix("/Applications/Xcode"), bundleRoot.hasSuffix(".app") {
+                roots.append(bundleRoot)
+            }
+        }
+        return orderedUnique(roots)
     }
 
     private struct SyncProcessResult {
