@@ -45,6 +45,12 @@ final class ChatSession: ObservableObject {
     /// A queued message's plan changed, or Auto routing left one in the queue (auto-fork checks).
     var onQueuePlansChanged: ((ChatSession) -> Void)?
     @Published var deliveryStatus: String?
+    /// Live mid-turn steering note recently sent to this tab (cleared once acknowledged or when turn ends).
+    @Published var tabSteeredNote: String?
+    var tabSteeredAt: Date?
+    /// Checkpoint run ID and optional reason set by `cleanPauseTab(reason:)`.
+    @Published var tabPausedCheckpointID: UUID?
+    @Published var tabPausedReason: String?
     /// Suggested plans for queued messages while this tab works (`QueuePlanning.swift`).
     @Published var queuePlans: [UUID: QueuePlan] = [:] {
         didSet {

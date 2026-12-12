@@ -381,6 +381,10 @@ struct MacHomeWindow: View {
     @ToolbarContentBuilder private var tabToolbar: some ToolbarContent {
         ToolbarItemGroup(placement: .primaryAction) {
             HStack(spacing: 6) {
+                if let session = remote.selectedSession {
+                    CantripTabStatePill(session: session)
+                    CantripTabRunControls(remote: remote, session: session, compact: false)
+                }
                 CantripStopButton(
                     session: remote.selectedSession,
                     isConnected: remote.isConnected,

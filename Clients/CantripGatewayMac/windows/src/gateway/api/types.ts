@@ -1066,6 +1066,12 @@ export interface RemoteSessionSummary {
   supportsQueueEdit?: boolean;
   supportsQueueMerge?: boolean;
   supportsQueueReorder?: boolean;
+  supportsTabSteering?: boolean;
+  supportsCleanPause?: boolean;
+  tabPaused?: boolean;
+  tabPausedReason?: string;
+  steeredNote?: string;
+  steeredAt?: number;
   supportsPagedHistory: true;
   /** False for Home-reserved sessions. */
   supportsStartFresh: boolean;

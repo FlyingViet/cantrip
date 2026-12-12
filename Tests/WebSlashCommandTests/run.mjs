@@ -570,6 +570,22 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "Web fork eligibility allows plain prompts when supported");
     same(context.queueForkEligible({ supportsChildTabs: true }, { id: "q1", text: "Do thing" }, { isWaitNotice: true, deps: [] }), false,
         "Web fork eligibility hides wait notices");
+
+    const pausedBar = context.tabControlBar({
+        id: "tab-p", title: "Worker", isStreaming: false,
+        tabPaused: true, tabPausedReason: "Hotfix first", supportsCleanPause: true, supportsTabSteering: true,
+    });
+    const pausedText = collectText(pausedBar);
+    expect(pausedText.includes("Paused · Hotfix first"), "Web tab control bar shows paused state + reason");
+    expect(pausedText.includes("Resume"), "Web tab control bar shows Resume button when paused");
+
+    const steeredBar = context.tabControlBar({
+        id: "tab-s", title: "Worker", isStreaming: true,
+        tabPaused: false, steeredNote: "Focus on API compatibility", supportsCleanPause: true, supportsTabSteering: true,
+    });
+    const steeredText = collectText(steeredBar);
+    expect(steeredText.includes("Steered · Focus on API compatibility"), "Web tab control bar shows transient Steered pill");
+    expect(steeredText.includes("Steer…") && steeredText.includes("Clean Pause"), "Web tab control bar offers Steer and Clean Pause while streaming");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

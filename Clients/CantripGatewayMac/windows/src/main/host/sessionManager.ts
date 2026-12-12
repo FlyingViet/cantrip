@@ -929,6 +929,11 @@ export class HostSession {
     }
   }
 
+  private tabPausedReason?: string;
+  private tabPausedCheckpoint = false;
+  private steeredNote?: string;
+  private steeredAt?: number;
+
   pauseQueue(): void {
     if (!this.queued.length) return;
     this.queuePaused = true;
@@ -940,9 +945,65 @@ export class HostSession {
 
   resumeQueue(): void {
     this.queuePaused = false;
+    this.tabPausedReason = undefined;
+    this.tabPausedCheckpoint = false;
     this.deliveryStatus = undefined;
     this.touch();
     this.drainQueueIfReady();
+  }
+
+  steerActiveTurn(message: string): { ok: true; delivery: string; summary: string } | { ok: false; status: number; error: string } {
+    if (!this.isStreaming) {
+      return { ok: false, status: 409, error: `“${this.title}” is idle right now.` };
+    }
+    const shortNote = message.slice(0, 160);
+    this.steeredNote = shortNote;
+    this.steeredAt = Date.now() / 1000;
+    this.queued.unshift({
+      id: randomUUID(),
+      text: `(Live steering note from Cantrip — apply at your next step without discarding progress so far): ${message}`,
+      images: [],
+    });
+    this.deliveryStatus = `Steer note queued next: ${shortNote}`;
+    this.touch();
+    return { ok: true, delivery: "queued_at_front", summary: `Steered “${this.title}”.` };
+  }
+
+  cleanPauseTab(reason?: string): { ok: true; wasStreaming: boolean; queuedCount: number; paused: true; reason?: string } {
+    const wasStreaming = this.isStreaming;
+    this.steeredNote = undefined;
+    this.steeredAt = undefined;
+    this.tabPausedReason = reason || "Paused";
+    if (wasStreaming) {
+      this.tabPausedCheckpoint = true;
+      this.queuePaused = true;
+      this.cancelRun(true);
+      this.deliveryStatus = reason
+        ? `Paused cleanly (${reason}). Click Resume to continue from checkpoint.`
+        : "Paused cleanly. Work is checkpointed; click Resume to continue.";
+    } else {
+      if (this.queued.length) this.queuePaused = true;
+      this.deliveryStatus = reason ? `Paused (${reason}). Click Resume to continue.` : "Paused cleanly.";
+    }
+    this.touch();
+    return { ok: true, wasStreaming, queuedCount: this.queued.length, paused: true, ...(reason ? { reason } : {}) };
+  }
+
+  resumePausedTab(): { ok: true; resumedTurn: boolean; resumedQueue: boolean; queuedCount: number } {
+    const hadCheckpoint = this.tabPausedCheckpoint && !this.isStreaming;
+    const hadPausedQueue = this.queuePaused;
+    this.tabPausedCheckpoint = false;
+    this.tabPausedReason = undefined;
+    this.steeredNote = undefined;
+    this.steeredAt = undefined;
+    if (hadCheckpoint && this.canResume) {
+      this.queuePaused = false;
+      this.resumeInterrupted();
+      this.touch();
+      return { ok: true, resumedTurn: true, resumedQueue: hadPausedQueue, queuedCount: this.queued.length };
+    }
+    this.resumeQueue();
+    return { ok: true, resumedTurn: false, resumedQueue: hadPausedQueue, queuedCount: this.queued.length };
   }
 
   resumeInterrupted(messageID?: string): { error?: string; status?: number } {
@@ -1399,6 +1460,11 @@ export class HostSession {
       supportsQueueEdit: true,
       supportsQueueMerge: true,
       supportsQueueReorder: true,
+      supportsTabSteering: true,
+      supportsCleanPause: true,
+      tabPaused: Boolean(this.tabPausedCheckpoint || this.tabPausedReason || (this.queuePaused && this.queued.length > 0)),
+      ...(this.tabPausedReason ? { tabPausedReason: this.tabPausedReason } : {}),
+      ...(this.steeredNote ? { steeredNote: this.steeredNote, steeredAt: this.steeredAt } : {}),
       supportsPagedHistory: true,
       supportsStartFresh: !this.isCantripHome && !this.isCantripHomeBackground,
       supportsContinueFromMessage: true,

@@ -782,6 +782,7 @@ extension ChatSession {
         case .textDelta(var delta):
             Log.write("ui: textDelta(\(delta.count) chars)")
             pauseDeliveryAwaitingResume = false
+            acknowledgeSteeringIfNeeded()
             if let idx = messages.lastIndex(where: { $0.role == .assistant }) {
                 // Text after a tool call starts its own paragraph, so notes and the answer
                 // never share one (`workSplit` splits at paragraphs).

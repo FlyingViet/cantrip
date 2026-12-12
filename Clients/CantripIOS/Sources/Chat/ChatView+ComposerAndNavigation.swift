@@ -1253,6 +1253,14 @@ extension ChatView {
 
     @ViewBuilder var remoteStopButton: some View {
         if vm.activeLane.usesCantripRemote {
+            if let session = remote.selectedSession {
+                CantripTabStatePill(session: session)
+                CantripTabRunControls(
+                    remote: remote,
+                    session: session,
+                    compact: !effectiveTraits.isUnfoldedDuo
+                )
+            }
             CantripStopButton(
                 session: remote.selectedSession,
                 isConnected: remote.isConnected,

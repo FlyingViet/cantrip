@@ -636,6 +636,14 @@ struct FamiliarChatView: View {
             .onSubmit { submitDraft() }
             .accessibilityIdentifier("familiar.chat.composer")
 
+            if let session = remote.selectedSession {
+                CantripTabStatePill(session: session)
+                CantripTabRunControls(
+                    remote: remote,
+                    session: session,
+                    compact: displayTraits.isFolded || !displayTraits.isUnfoldedDuo
+                )
+            }
             CantripStopButton(
                 session: remote.selectedSession,
                 isConnected: remote.isConnected,

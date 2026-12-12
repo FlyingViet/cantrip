@@ -822,6 +822,14 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var supportsQueueEdit: Bool? = nil
     var supportsQueueMerge: Bool? = nil
     var supportsQueueReorder: Bool? = nil
+    var supportsTabSteering: Bool? = nil
+    var supportsCleanPause: Bool? = nil
+    /// Clean pause checkpoint or paused queue state on the host.
+    var tabPaused: Bool? = nil
+    var tabPausedReason: String? = nil
+    /// Recently injected live steering note (clears automatically once acknowledged).
+    var steeredNote: String? = nil
+    var steeredAt: TimeInterval? = nil
     /// Stop paused the queue: it waits for Resume. Absent from Macs whose Stop clears the queue.
     var queuePaused: Bool? = nil
     var customTitle: String? = nil

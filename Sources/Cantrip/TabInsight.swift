@@ -322,6 +322,35 @@ enum TabInsight {
                     throw Failure("No question has that ID.")
                 }
                 return ask.snapshot
+            case "steer":
+                guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
+                let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
+                let result = try TabControlService.steer(
+                    tabReference: id,
+                    message: request["message"] as? String ?? "",
+                    from: from,
+                    manager: manager
+                )
+                return result.json
+            case "pause":
+                guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
+                let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
+                let result = try TabControlService.pause(
+                    tabReference: id,
+                    reason: request["reason"] as? String,
+                    from: from,
+                    manager: manager
+                )
+                return result.json
+            case "resume":
+                guard let id = request["id"] as? String else { throw Failure("Which tab? Give its ID.") }
+                let from = (request["from"] as? String).flatMap { UUID(uuidString: $0) }
+                let result = try TabControlService.resume(
+                    tabReference: id,
+                    from: from,
+                    manager: manager
+                )
+                return result.json
             default:
                 return ["error": "Unknown tab command. Run `cantrip help`."]
             }

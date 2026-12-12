@@ -771,6 +771,45 @@ extension CantripRemoteModel {
         return await sessionAction("resumeQueue", sessionID: sessionID)
     }
 
+    /// Injects a non-destructive live steering note into an active turn at its next tool boundary.
+    @discardableResult
+    func steerSession(sessionID: String, message: String) async -> Bool {
+        let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            errorMessage = "Enter a steering note first."
+            return false
+        }
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try steering again."
+            return false
+        }
+        return await sessionAction("steer", sessionID: sessionID, body: ["message": trimmed])
+    }
+
+    /// Cleanly checkpoints an active turn to RunJournal and pauses queue advance without discarding WIP.
+    @discardableResult
+    func cleanPauseSession(sessionID: String, reason: String? = nil) async -> Bool {
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try pausing again."
+            return false
+        }
+        var body: [String: String] = [:]
+        if let reason, !reason.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            body["reason"] = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        return await sessionAction("pause", sessionID: sessionID, body: body.isEmpty ? nil : body)
+    }
+
+    /// Resumes a cleanly paused tab from its checkpoint and unlocks queued work.
+    @discardableResult
+    func resumePausedSession(sessionID: String) async -> Bool {
+        guard !isMutating else {
+            errorMessage = "Wait for the current request to finish, then try resuming again."
+            return false
+        }
+        return await sessionAction("resumeTab", sessionID: sessionID)
+    }
+
     @discardableResult
     func removeQueuedPrompt(_ id: String, sessionID: String) async -> Bool {
         guard !isMutating else {
@@ -1073,14 +1112,14 @@ extension CantripRemoteModel {
         return true
     }
 
-    func sessionAction(_ action: String, sessionID: String? = nil) async -> Bool {
+    func sessionAction(_ action: String, sessionID: String? = nil, body: [String: String]? = nil) async -> Bool {
         guard let sessionID = sessionID ?? selectedSessionID else { return false }
         guard action != "new-conversation" || selectedSession?.isLocked != true else {
             errorMessage = ChatTabError.locked.localizedDescription
             return false
         }
         guard let session = await mutate(sessionID: sessionID, { api in
-            try await api.action(action, sessionID: sessionID)
+            try await api.action(action, sessionID: sessionID, body: body)
         }) else { return false }
         if selectedSessionID == sessionID {
             apply(session)

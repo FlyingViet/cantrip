@@ -260,6 +260,9 @@ extension RemoteControlServer {
             "supportsQueueEdit": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
             "supportsQueueMerge": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
             "supportsQueueReorder": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
+            "supportsTabSteering": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
+            "supportsCleanPause": !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab,
+            "tabPaused": session.isTabCleanPaused,
             "supportsPagedHistory": true,
             "supportsIdempotentSend": true,
             "supportsStartFresh": session.supportsStartFresh,
@@ -287,6 +290,15 @@ extension RemoteControlServer {
         }
         if session.supportsChildTabs, let reason = manager?.childTabs.forkUnavailableReason(session) {
             result["childTabsUnavailableReason"] = reason
+        }
+        if session.isTabCleanPaused, let reason = session.tabPausedReason {
+            result["tabPausedReason"] = reason
+        }
+        if let steeredNote = session.tabSteeredNote {
+            result["steeredNote"] = steeredNote
+            if let steeredAt = session.tabSteeredAt {
+                result["steeredAt"] = steeredAt.timeIntervalSince1970
+            }
         }
         if let status = session.deliveryStatus { result["deliveryStatus"] = status }
         if let holdReason = session.queueHoldReason { result["queueHoldReason"] = holdReason }

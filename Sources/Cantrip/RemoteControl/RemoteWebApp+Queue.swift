@@ -53,6 +53,11 @@ extension RemoteControlServer {
     .queue-edit-body{padding:14px 16px;display:grid;gap:12px}
     .queue-edit-body textarea{width:100%;min-height:220px;box-sizing:border-box;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--surface);color:var(--text);font:inherit;resize:vertical}
     .queue-edit-foot{display:flex;justify-content:flex-end;gap:8px}
+    .tab-ctrl-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 11px;margin:0 0 10px;border:1px solid var(--line);border-radius:11px;background:var(--surface)}
+    .tab-ctrl-pill{display:inline-flex;align-items:center;gap:5px;padding:3px 9px;border-radius:999px;font-size:12px;font-weight:600}
+    .tab-ctrl-pill.paused{background:color-mix(in srgb,#d97706 18%,transparent);color:#f59e0b}
+    .tab-ctrl-pill.steered{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
+    .tab-ctrl-bar .grow{flex:1}
     """
 
     static let webAppQueueScript = """
@@ -187,5 +192,24 @@ extension RemoteControlServer {
         mg.type="button";mg.className="control primary";mg.textContent=n>=2?`Merge ${n}`:"Merge";mg.disabled=n<2;mg.onclick=()=>queueMergeSelected(session.id,items);
         bar.append(st,sp,clr,mg);list.append(bar)}
       return list}
+    function openSteerModal(session){let dlg=$("steerModal");if(!dlg){dlg=document.createElement("dialog");dlg.id="steerModal";document.body.append(dlg)}
+      dlg.replaceChildren();const head=document.createElement("div");head.className="queue-edit-head";const h=document.createElement("strong");h.textContent=`Steer “${session.title||"Tab"}”`;const x=document.createElement("button");x.type="button";x.className="control quiet";x.textContent="Cancel";x.onclick=()=>dlg.close();head.append(h,x);
+      const body=document.createElement("div");body.className="queue-edit-body";const hint=document.createElement("p");hint.className="queue-note";hint.textContent="Injects a non-destructive steering note at the next tool boundary without losing work in progress.";
+      const ta=document.createElement("textarea");ta.placeholder="Give the running turn a steering note…";const foot=document.createElement("div");foot.className="queue-edit-foot";
+      const cancel=document.createElement("button");cancel.type="button";cancel.className="control";cancel.textContent="Cancel";cancel.onclick=()=>dlg.close();
+      const send=document.createElement("button");send.type="button";send.className="control primary";send.textContent="Inject";
+      send.onclick=async()=>{const msg=ta.value.trim();if(!msg)return;send.disabled=true;const ok=await queueMutate(`/api/v1/sessions/${session.id}/steer`,{method:"POST",body:JSON.stringify({message:msg})},"Couldn't steer tab");send.disabled=false;if(ok)dlg.close()};
+      foot.append(cancel,send);body.append(hint,ta,foot);dlg.append(head,body);if(!dlg.open)dlg.showModal();ta.focus()}
+    function tabControlBar(session){if(!session)return null;const isPaused=session.tabPaused===true,isSteered=Boolean(session.isStreaming&&session.steeredNote);
+      const canSteer=Boolean(session.isStreaming&&session.supportsTabSteering),canPause=Boolean(session.isStreaming&&session.supportsCleanPause),canResume=Boolean(isPaused&&session.supportsCleanPause);
+      if(!isPaused&&!isSteered&&!canSteer&&!canPause)return null;
+      const bar=document.createElement("div");bar.className="tab-ctrl-bar";bar.setAttribute("role","region");bar.setAttribute("aria-label","Live tab controls");
+      if(isPaused){const p=document.createElement("span");p.className="tab-ctrl-pill paused";p.textContent=session.tabPausedReason?`⏸ Paused · ${session.tabPausedReason}`:"⏸ Paused";bar.append(p)}
+      else if(isSteered){const p=document.createElement("span");p.className="tab-ctrl-pill steered";p.textContent=`↪ Steered · ${queueShort(session.steeredNote,56)}`;bar.append(p)}
+      const sp=document.createElement("span");sp.className="grow";bar.append(sp);
+      if(canResume){const r=document.createElement("button");r.type="button";r.className="control primary";r.textContent="Resume";r.onclick=()=>queueMutate(`/api/v1/sessions/${session.id}/resumeTab`,{method:"POST"},"Couldn't resume tab");bar.append(r)}
+      if(canSteer){const s=document.createElement("button");s.type="button";s.className="control";s.textContent="Steer…";s.onclick=()=>openSteerModal(session);bar.append(s)}
+      if(canPause){const p=document.createElement("button");p.type="button";p.className="control";p.textContent="Clean Pause";p.onclick=()=>{if(confirm("Checkpoint current work and pause queued work?"))queueMutate(`/api/v1/sessions/${session.id}/pause`,{method:"POST"},"Couldn't pause tab")};bar.append(p)}
+      return bar}
     """
 }

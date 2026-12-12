@@ -473,6 +473,7 @@ extension LauncherView {
                     if let parentID = manager.parentID(ofChild: session.id), let record = childTabStore.record(session.id) {
                         ChildTabBanner(record: record) { manager.select(parentID) }
                     }
+                    LauncherTabControlBar(session: session)
                     let liveReplyID = session.isStreaming ? transcriptMessages.last { $0.role == .assistant }?.id : nil
                     ForEach(transcriptMessages) { message in
                         let canReply = message.role == .assistant && !session.isMuseTab

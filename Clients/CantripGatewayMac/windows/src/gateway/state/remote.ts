@@ -864,6 +864,33 @@ export async function resumeQueue(id: string): Promise<void> {
   }
 }
 
+/** Injects a live steering note into an active turn at its next tool boundary. */
+export async function steerSession(id: string, message: string): Promise<void> {
+  try {
+    await mutate(() => sessionAction(id, "steer", { message }));
+  } finally {
+    schedule();
+  }
+}
+
+/** Checkpoints the active turn cleanly and pauses queue advance without discarding WIP. */
+export async function cleanPauseSession(id: string, reason?: string): Promise<void> {
+  try {
+    await mutate(() => sessionAction(id, "pause", reason ? { reason } : undefined));
+  } finally {
+    schedule();
+  }
+}
+
+/** Resumes a cleanly paused tab from its checkpoint and unlocks queued work. */
+export async function resumePausedSession(id: string): Promise<void> {
+  try {
+    await mutate(() => sessionAction(id, "resumeTab"));
+  } finally {
+    schedule();
+  }
+}
+
 export async function resume(id: string): Promise<void> {
   await mutate(() => sessionAction(id, "resume"));
 }

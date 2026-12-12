@@ -2460,6 +2460,7 @@ extension ChatSession {
                 + "\n\n" + HomeSuggestions.protocolGuidance
                 + "\n\n" + SpecialistAgentHomeBlocks.protocolGuidance
                 + "\n\n" + CantripHomeQueueBlocks.protocolGuidance
+                + "\n\n" + CantripHomeTabControlBlocks.protocolGuidance
                 + (compact ? "" : [
                     CantripHomeDelegations.shared.specialistAgentsIndex(forFamiliar: false),
                     SharedRuleLibrary.shared.protocolIndex(agents: SpecialistAgentStore.shared.agents),
@@ -2809,6 +2810,8 @@ extension ChatSession {
             return try CantripHomeQueueBlocks.apply(block.payload, allowed: isAttendedHomeOrFamiliar, from: id)
         case .restart:
             return try CantripHomeRestartBlocks.apply(block.payload, allowed: isCantripHome, from: id)
+        case .tabControl:
+            return try CantripHomeTabControlBlocks.apply(block.payload, allowed: isAttendedHomeOrFamiliar, from: id)
         case .records:
             let batch = try CantripHomeProtocol.decode(CantripHomeTaskRecordBatch.self, from: block.payload)
             let result = try store.apply(batch)

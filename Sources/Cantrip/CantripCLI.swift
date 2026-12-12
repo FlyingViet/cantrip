@@ -195,13 +195,17 @@ enum CantripCLI {
         case read(id: String, turns: Int?, all: Bool, full: Bool)
         case ask(id: String, question: String, steer: Bool, wait: Int)
         case reply(askID: String, wait: Int)
+        case steer(id: String, message: String, json: Bool)
+        case pause(id: String, reason: String?, json: Bool)
+        case resume(id: String, json: Bool)
 
         static let defaultWait = 900
 
         static func parse(_ arguments: [String]) throws -> TabCommand {
             var words: [String] = []
             var turns: Int?, wait = defaultWait
-            var all = false, full = false, steer = false
+            var all = false, full = false, steer = false, json = false
+            var reason: String?
             var index = 0
             func number(_ option: String) throws -> Int {
                 index += 1
@@ -210,21 +214,26 @@ enum CantripCLI {
                 }
                 return value
             }
-            // Known options anywhere; `--` makes the rest part of the question.
+            // Known options anywhere; `--` makes the rest part of the question/message.
             while index < arguments.count {
                 let argument = arguments[index]
                 switch argument {
                 case "--turns": turns = try number(argument)
                 case "--wait": wait = try number(argument)
+                case "--reason":
+                    index += 1
+                    guard index < arguments.count else { throw Failure(message: "--reason needs text.", code: 2) }
+                    reason = arguments[index]
                 case "--all": all = true
                 case "--full": full = true
                 case "--steer": steer = true
+                case "--json": json = true
                 case "--": words += arguments[(index + 1)...]; index = arguments.count
                 default: words.append(argument)
                 }
                 index += 1
             }
-            let usage = "Usage: cantrip tab list | read ID | ask ID \"question\" | reply ASK_ID (see `cantrip help`)."
+            let usage = "Usage: cantrip tab list | read ID | ask ID \"question\" | reply ASK_ID | steer ID \"message\" | pause ID [--reason TEXT] | resume ID (see `cantrip help`)."
             switch words.first {
             case nil, "list":
                 guard words.count <= 1 else { throw Failure(message: usage, code: 2) }
@@ -238,6 +247,15 @@ enum CantripCLI {
             case "reply":
                 guard words.count == 2 else { throw Failure(message: usage, code: 2) }
                 return .reply(askID: words[1], wait: wait)
+            case "steer":
+                guard words.count >= 3 else { throw Failure(message: "Give the tab's ID, then the steering message.", code: 2) }
+                return .steer(id: words[1], message: words[2...].joined(separator: " "), json: json)
+            case "pause":
+                guard words.count == 2 else { throw Failure(message: "Give the tab's ID to pause.", code: 2) }
+                return .pause(id: words[1], reason: reason, json: json)
+            case "resume":
+                guard words.count == 2 else { throw Failure(message: "Give the tab's ID to resume.", code: 2) }
+                return .resume(id: words[1], json: json)
             default:
                 throw Failure(message: usage, code: 2)
             }
@@ -403,6 +421,41 @@ enum CantripCLI {
             return try awaitReply(try request(payload), wait: wait)
         case .reply(let askID, let wait):
             return try awaitReply(try request(["command": "tab", "action": "reply", "askID": askID]), wait: wait)
+        case .steer(let id, let message, let json):
+            var payload: [String: Any] = ["command": "tab", "action": "steer", "id": id, "message": message]
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+            let response = try request(payload)
+            if json {
+                let data = try JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                print(response["summary"] as? String ?? "Steered tab \(id).")
+            }
+        case .pause(let id, let reason, let json):
+            var payload: [String: Any] = ["command": "tab", "action": "pause", "id": id]
+            payload["reason"] = reason
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+            let response = try request(payload)
+            if json {
+                let data = try JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let title = response["tabTitle"] as? String ?? id
+                let streaming = response["wasStreaming"] as? Bool == true
+                print(streaming ? "Cleanly paused “\(title)” (checkpointed active turn; queue held)." : "Paused “\(title)”.")
+            }
+        case .resume(let id, let json):
+            var payload: [String: Any] = ["command": "tab", "action": "resume", "id": id]
+            payload["from"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+            let response = try request(payload)
+            if json {
+                let data = try JSONSerialization.data(withJSONObject: response, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let title = response["tabTitle"] as? String ?? id
+                let resumedTurn = response["resumedTurn"] as? Bool == true
+                print(resumedTurn ? "Resumed “\(title)” from its clean-pause checkpoint." : "Resumed “\(title)”.")
+            }
         }
         return 0
     }

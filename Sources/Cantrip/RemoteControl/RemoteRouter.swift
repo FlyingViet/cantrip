@@ -1779,6 +1779,49 @@ extension RemoteControlServer {
         case "resumeQueue":
             session.resumeQueue()
             sendSession(session, recentExchanges: recentExchanges, on: connection)
+        case "steer":
+            guard request.body.count <= 16_384,
+                  let message = (json?["message"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
+                  !message.isEmpty else {
+                sendError(400, "Send {\"message\": \"...\"}.", on: connection)
+                return
+            }
+            let source = (json?["source"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            session.steerActiveTurn(message, source: (source?.isEmpty == false) ? source! : "Cantrip Remote") { [weak self] outcome in
+                guard let self else { return }
+                switch outcome {
+                case .success(let result):
+                    var payload = result.json
+                    payload["session"] = self.snapshot(session, on: connection)
+                    self.sendJSON(payload, on: connection)
+                case .failure(let error):
+                    let status = (error as? TabControlError)?.status ?? 409
+                    self.sendError(status, error.localizedDescription, on: connection)
+                }
+            }
+        case "pause":
+            let reason = (json?["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            do {
+                let result = try session.cleanPauseTab(reason: reason)
+                var payload = result.json
+                payload["session"] = snapshot(session, on: connection)
+                sendJSON(payload, on: connection)
+            } catch let error as TabControlError {
+                sendError(error.status, error.localizedDescription, on: connection)
+            } catch {
+                sendError(400, error.localizedDescription, on: connection)
+            }
+        case "resumeTab":
+            do {
+                let result = try session.resumePausedTab()
+                var payload = result.json
+                payload["session"] = snapshot(session, on: connection)
+                sendJSON(payload, on: connection)
+            } catch let error as TabControlError {
+                sendError(error.status, error.localizedDescription, on: connection)
+            } catch {
+                sendError(400, error.localizedDescription, on: connection)
+            }
         case "delete-message":
             // Deletes a prompt and its replies everywhere the Mac keeps them (ChatSession.deleteExchange).
             guard request.body.count <= 1024, let body = json, Set(body.keys) == ["messageID"],

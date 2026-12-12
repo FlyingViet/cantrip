@@ -273,3 +273,110 @@ struct LauncherQueueSection: View {
         return TabInsight.oneLine(body, 88)
     }
 }
+
+/// Compact live-steering and clean-pause strip for macOS Spotlight Launcher tabs.
+struct LauncherTabControlBar: View {
+    @ObservedObject var session: ChatSession
+    @State private var showingSteer = false
+    @State private var steerDraft = ""
+    @State private var confirmingPause = false
+
+    private var supported: Bool {
+        !session.isPrivate && !session.isLocalPrivate && !session.isMuseTab
+    }
+
+    var body: some View {
+        if supported && (session.isTabCleanPaused || session.isStreaming) {
+            HStack(spacing: 8) {
+                if session.isTabCleanPaused {
+                    HStack(spacing: 4) {
+                        Image(systemName: "pause.circle.fill")
+                        Text(session.tabPausedReason.map { "Paused · \($0)" } ?? "Paused")
+                            .lineLimit(1)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.orange.opacity(0.14), in: Capsule())
+                } else if let note = session.tabSteeredNote, !note.isEmpty {
+                    HStack(spacing: 4) {
+                        Image(systemName: "arrow.triangle.turn.up.right.circle.fill")
+                        Text("Steered · \(note)")
+                            .lineLimit(1)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color.accentColor.opacity(0.14), in: Capsule())
+                }
+                Spacer(minLength: 0)
+                if session.isTabCleanPaused {
+                    Button {
+                        _ = try? session.resumePausedTab()
+                    } label: {
+                        Label("Resume", systemImage: "play.fill")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                }
+                if session.isStreaming {
+                    Button {
+                        showingSteer = true
+                    } label: {
+                        Label("Steer…", systemImage: "arrow.triangle.turn.up.right.circle")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+
+                    Button {
+                        confirmingPause = true
+                    } label: {
+                        Label("Pause", systemImage: "pause.circle")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 8))
+            .popover(isPresented: $showingSteer) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Steer “\(session.title)”").font(.headline)
+                    Text("Injects a non-destructive note at the next tool boundary without discarding progress.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    TextEditor(text: $steerDraft)
+                        .font(.body)
+                        .frame(width: 320, height: 90)
+                        .padding(4)
+                        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { showingSteer = false }
+                        Button("Inject") {
+                            let note = steerDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+                            guard !note.isEmpty else { return }
+                            _ = try? session.steerActiveTurnSync(note, source: "Launcher")
+                            steerDraft = ""
+                            showingSteer = false
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(steerDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
+                .padding(12)
+            }
+            .confirmationDialog("Clean Pause “\(session.title)”?", isPresented: $confirmingPause) {
+                Button("Clean Pause") { _ = try? session.cleanPauseTab() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Checkpoint current work and pause queued work.")
+            }
+        }
+    }
+}

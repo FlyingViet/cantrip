@@ -749,6 +749,33 @@ export class WindowsHostServer {
       this.sendJSON(req, res, 200, { session: session.detail({ recentExchanges }) });
       return;
     }
+    if (sub === "steer" && method === "POST") {
+      const body = await this.readJSON(req);
+      const message = typeof body?.message === "string" ? body.message.trim() : "";
+      if (!message) {
+        this.sendError(req, res, 400, "Send {\"message\": \"...\"}.");
+        return;
+      }
+      const result = session.steerActiveTurn(message);
+      if (!result.ok) {
+        this.sendError(req, res, result.status, result.error);
+        return;
+      }
+      this.sendJSON(req, res, 200, { ...result, session: session.detail({ recentExchanges }) });
+      return;
+    }
+    if (sub === "pause" && method === "POST") {
+      const body = await this.readJSON(req);
+      const reason = typeof body?.reason === "string" ? body.reason.trim() : undefined;
+      const result = session.cleanPauseTab(reason);
+      this.sendJSON(req, res, 200, { ...result, session: session.detail({ recentExchanges }) });
+      return;
+    }
+    if (sub === "resumeTab" && method === "POST") {
+      const result = session.resumePausedTab();
+      this.sendJSON(req, res, 200, { ...result, session: session.detail({ recentExchanges }) });
+      return;
+    }
     if (sub === "resume" && method === "POST") {
       const body = await this.readJSON(req);
       const err = session.resumeInterrupted(typeof body?.messageID === "string" ? body.messageID : undefined);

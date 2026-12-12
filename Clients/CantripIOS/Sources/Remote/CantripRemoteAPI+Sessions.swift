@@ -381,10 +381,11 @@ extension CantripRemoteAPI {
         throw CantripRemoteError.decoding
     }
 
-    func action(_ action: String, sessionID: String) async throws -> CantripRemoteSession {
+    func action(_ action: String, sessionID: String, body: [String: String]? = nil) async throws -> CantripRemoteSession {
+        let encoded = try body.map { try JSONEncoder().encode($0) }
         let response: CantripSessionResponse = try await request(
             path: "/api/v1/sessions/\(sessionID)/\(action)",
-            method: "POST", includeRecentExchanges: true
+            method: "POST", body: encoded, includeRecentExchanges: true
         )
         return response.session
     }

@@ -16,6 +16,7 @@ struct CantripHomeBlock: Equatable {
         case goal = "cantrip-goal"
         case queue = "cantrip-queue"
         case restart = "cantrip-restart"
+        case tabControl = "cantrip-tab-control"
 
         var item: String {
             switch self {
@@ -32,6 +33,7 @@ struct CantripHomeBlock: Equatable {
             case .goal: return "goal"
             case .queue: return "queue update"
             case .restart: return "graceful restart"
+            case .tabControl: return "tab control"
             }
         }
     }
@@ -250,6 +252,8 @@ enum CantripHomeProtocol {
             return .queue
         case "cantrip-restart", "cantrip-graceful-restart":
             return .restart
+        case "cantrip-tab-control", "cantrip-tab-steer", "cantrip-tab-pause":
+            return .tabControl
         default:
             return nil
         }
@@ -483,6 +487,8 @@ enum CantripHomeProtocol {
             return #"{"action":"edit|merge|reorder|remove","tabID":"tab UUID","itemID":"queued item or handoff UUID (for edit/remove/move)","itemIDs":["id1","id2"] (for merge),"text":"new or consolidated prompt text","summary":"optional handoff summary","order":["id1","id2"] (for full reorder),"position":1 (1-based target for move),"beforeID":null,"afterID":null,"front":false,"clearDependsOn":false}"#
         case .restart:
             return #"{"mode":"when-idle|now","reason":"short reason for restarting Cantrip gracefully"}"#
+        case .tabControl:
+            return #"{"action":"steer|pause|resume","tabID":"tab UUID","message":"steering note (for steer)","reason":"optional pause reason"}"#
         }
     }
 

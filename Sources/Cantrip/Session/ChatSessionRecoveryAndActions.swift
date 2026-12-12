@@ -902,6 +902,8 @@ extension ChatSession {
         councilAnswers = []
         councilFinished = []
         councilSynthesizing = false
+        tabSteeredNote = nil
+        tabSteeredAt = nil
         let isLocalOnlyConsolidation = activeConsolidationRequiresLocalOnly
         if !isLocalPrivate, !isLocalOnlyConsolidation { processOverlayBlock() }
         // A shadow run's reply stays here: no card lookups (places, weather, links) leave the Mac.

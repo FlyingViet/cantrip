@@ -1,5 +1,6 @@
 // The unified toolbar (MacHomeWindow.swift): title + subtitle, then Home's or the open tab's controls.
 import type { JSX } from "preact";
+import { useState } from "preact/hooks";
 import { DELIVERY_MODES, type DeliveryMode } from "../api/types";
 import { bridge, shortcut } from "../bridge";
 import { abbreviatePath, homeBackgroundActive, isBusy, tabState } from "../state/format";
@@ -8,7 +9,7 @@ import * as nav from "../state/nav";
 import * as remote from "../state/remote";
 import { Icon } from "./icons";
 import { inspectorAttentionCount } from "./inspector/InspectorPane";
-import { MenuButton, toast, type MenuEntry } from "./kit";
+import { confirmDialog, MenuButton, Sheet, toast, type MenuEntry } from "./kit";
 import { startFreshEntry, tabActions } from "./tabActions";
 import { TerminalButton } from "./transcript/TerminalPane";
 
@@ -225,11 +226,121 @@ function StopButton(): JSX.Element | null {
   );
 }
 
+function TabRunControls(): JSX.Element | null {
+  const session = remote.selectedSession.value;
+  const [steerOpen, setSteerOpen] = useState(false);
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!session) return null;
+  const disabled = !remote.isConnected.value || remote.isMutating.value || busy;
+  const isPaused = session.tabPaused === true;
+
+  const submitSteer = async () => {
+    const trimmed = note.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    try {
+      await remote.steerSession(session.id, trimmed);
+      setNote("");
+      setSteerOpen(false);
+      toast("Steering note injected");
+    } catch (error) {
+      toast(`Steer failed: ${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const pause = async () => {
+    const confirmed = await confirmDialog({
+      title: `Clean Pause “${remote.tabTitle(session)}”?`,
+      message: "Checkpoint current work and pause queued work.",
+      confirm: "Clean Pause",
+    });
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      await remote.cleanPauseSession(session.id);
+      toast("Tab cleanly paused");
+    } catch (error) {
+      toast(`Pause failed: ${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resume = async () => {
+    setBusy(true);
+    try {
+      await remote.resumePausedSession(session.id);
+      toast("Tab resumed");
+    } catch (error) {
+      toast(`Resume failed: ${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {isPaused ? (
+        <span class="pill warning" title={session.tabPausedReason || "Tab paused"} data-id="tab.state.paused">
+          <Icon name="pause.circle" size={12} />
+          <span>Paused</span>
+        </span>
+      ) : session.isStreaming && session.steeredNote ? (
+        <span class="pill accent" title={`Steered: ${session.steeredNote}`} data-id="tab.state.steered">
+          <Icon name="arrow.up.circle" size={12} />
+          <span>Steered</span>
+        </span>
+      ) : null}
+      {isPaused && session.supportsCleanPause ? (
+        <button type="button" class="glass-btn primary" disabled={disabled} data-id="tab.control.resume"
+          title="Resume from clean pause checkpoint and unlock queued work" onClick={() => void resume()}>
+          <Icon name="play" size={14} />
+          <span>Resume</span>
+        </button>
+      ) : null}
+      {session.isStreaming && session.supportsTabSteering ? (
+        <button type="button" class="glass-btn" disabled={disabled} data-id="tab.control.steer"
+          title="Inject a live steering note at the next tool boundary" onClick={() => setSteerOpen(true)}>
+          <Icon name="arrow.up.circle" size={14} />
+          <span>Steer</span>
+        </button>
+      ) : null}
+      {session.isStreaming && session.supportsCleanPause ? (
+        <button type="button" class="glass-btn" disabled={disabled} data-id="tab.control.pause"
+          title="Checkpoint current work and pause queued work" onClick={() => void pause()}>
+          <Icon name="pause" size={14} />
+          <span>Pause</span>
+        </button>
+      ) : null}
+      {steerOpen ? (
+        <Sheet title={`Steer “${remote.tabTitle(session)}”`} onClose={() => setSteerOpen(false)} width={520} height={320}
+          footer={<>
+            <button type="button" class="btn" disabled={busy} onClick={() => setSteerOpen(false)}>Cancel</button>
+            <button type="button" class="btn primary" disabled={busy || !note.trim()} onClick={() => void submitSteer()}>
+              {busy ? "Injecting…" : "Inject"}
+            </button>
+          </>}>
+          <div class="act-content">
+            <p class="act-queue-note">Injects a non-destructive steering note at the active turn's next tool boundary without losing WIP.</p>
+            <textarea class="act-edit-textarea" value={note} autofocus
+              placeholder="Give the running turn a course correction or constraint…"
+              onInput={(event) => setNote((event.target as HTMLTextAreaElement).value)} />
+          </div>
+        </Sheet>
+      ) : null}
+    </>
+  );
+}
+
 function TabToolbar(): JSX.Element {
   const session = remote.selectedSession.value;
   return (
     <>
       <div class="glass-group">
+        <TabRunControls />
         <StopButton />
         {session ? <DeliveryPicker disabled={remote.isMutating.value} /> : null}
         <TerminalButton session={session} />
