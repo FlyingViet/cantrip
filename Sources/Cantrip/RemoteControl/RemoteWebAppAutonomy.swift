@@ -126,7 +126,7 @@ extension RemoteControlServer {
       return homeSection("goals","Goals",items.length,"goal",body,true)}
     async function loadLeases(){const state=tasksState;if(!state||state.leasesLoading||state.leasesUnsupported)return;state.leasesLoading=true;
       try{const data=await api("/api/v1/home/leases"+(state.leasesRevision?`?revision=${encodeURIComponent(state.leasesRevision)}`:""));if(state!==tasksState||data.unchanged)return;
-        if(Array.isArray(data.leases)){state.leases=data.leases;state.leaseDefinitions=data.definitions||[];state.leaseMemory=data.memory||null;state.leasesRevision=data.revision||null;if(!state.taskID&&!state.viewID)renderTasks()}}
+        if(Array.isArray(data.leases)){state.leases=data.leases;state.leaseDefinitions=data.definitions||[];state.leaseMemory=data.memory||null;state.hardwareGates=data.hardwareGates||[];state.leasesRevision=data.revision||null;if(!state.taskID&&!state.viewID)renderTasks()}}
       catch(error){if(state===tasksState){if(error.status===404||error.status===405)state.leasesUnsupported=true;else setText($("tasksError"),`Couldn't load leases: ${error.message}`)}}
       finally{state.leasesLoading=false}}
     async function releaseLeaseWeb(lease){const state=tasksState;if(!state||state.leasesBusy)return;state.leasesBusy=lease.id;setText($("tasksError"),"");renderTasks();
@@ -139,6 +139,11 @@ extension RemoteControlServer {
       dialog.onclose=()=>{dialog.onclose=null;go.classList.remove("danger");keep.textContent="Cancel";if(control.isConnected)control.focus();if(dialog.returnValue==="go")releaseLeaseWeb(lease)};dialog.showModal();keep.focus()}
     function leasesSection(state){const items=state.leases;if(!Array.isArray(items)||(!items.length&&!state.leaseMemory))return null;const body=homeNode("div");
       if(!homeSectionCollapsed("leases")){if(state.leaseMemory){const m=state.leaseMemory;body.append(homeNode("p","lease-memory",`RAM pressure: ${m.pressureLevel} · ${Number(m.availableGB||0).toFixed(1)} GB available (${m.admitsBuildSlot?"admits build slots":"deferring build slots"})`))}
+        if(Array.isArray(state.hardwareGates)&&state.hardwareGates.length){const gl=homeNode("ul","lease-list");for(const g of state.hardwareGates){const li=homeNode("li","lease-row"),head=homeNode("div","lease-head");
+          const pillTone=g.admits?"completed":(g.dominantStatus==="Status unavailable"?"paused":"failed");
+          head.append(homeNode("strong","goal-title",g.resource),homeNode("span",`goal-pill ${pillTone}`,g.dominantStatus));li.append(head);
+          if(Array.isArray(g.checks)&&g.checks.length){const det=homeNode("details","upcoming-meta");det.append(homeNode("summary","",`${g.checks.length} hardware check${g.checks.length===1?"":"s"}`));
+            for(const c of g.checks){det.append(homeNode("div","",`${c.state==="pass"?"✓":c.state==="unavailable"?"?":"⚠"} ${c.label}: ${c.detail}`))}li.append(det)}gl.append(li)}body.append(gl)}
         if(!items.length){body.append(homeNode("p","muted upcoming-empty","No active resource leases."))}
         else{const list=homeNode("ul","lease-list");for(const lease of items){const li=homeNode("li","lease-row"),head=homeNode("div","lease-head"),mins=Math.max(0,Math.round(((lease.expiresAt||0)-Date.now()/1000)/60));
           head.append(homeNode("strong","goal-title",lease.resource),homeNode("span","upcoming-meta",`${lease.ownerLabel||"owner"} · ${mins}m left`));

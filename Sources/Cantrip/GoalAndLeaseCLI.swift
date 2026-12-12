@@ -414,6 +414,56 @@ extension CantripCLI {
             if let idx = rest.firstIndex(of: "--ttl"), idx + 1 < rest.count, let v = Int(rest[idx + 1]) {
                 payload["ttl"] = v
             }
+        case "gate":
+            let sub = (rest.first ?? "status").lowercased()
+            let subRest = Array(rest.dropFirst())
+            switch sub {
+            case "status":
+                payload["action"] = "gate-status"
+                if let res = subRest.first, !res.hasPrefix("--") { payload["resource"] = res }
+            case "clear":
+                guard let res = subRest.first, !res.hasPrefix("--") else {
+                    throw Failure(message: "Usage: cantrip lease gate clear <resource>")
+                }
+                payload["action"] = "gate-clear"
+                payload["resource"] = res
+            case "set":
+                guard let res = subRest.first, !res.hasPrefix("--") else {
+                    throw Failure(message: "Usage: cantrip lease gate set <resource> [--min-ram-gb N] [--min-disk-gb N] [--max-pool-pct N] [--disk-path PATH] [--gpu-lock-path PATH] [--probe-id ID] [--no-alert]")
+                }
+                payload["action"] = "gate-set"
+                payload["resource"] = res
+                var idx = 1
+                while idx < subRest.count {
+                    let flag = subRest[idx]
+                    switch flag {
+                    case "--min-ram-gb":
+                        guard idx + 1 < subRest.count, let v = Double(subRest[idx + 1]) else { throw Failure(message: "--min-ram-gb needs a number.") }
+                        payload["minFreeRAMGB"] = v; idx += 2
+                    case "--min-disk-gb":
+                        guard idx + 1 < subRest.count, let v = Double(subRest[idx + 1]) else { throw Failure(message: "--min-disk-gb needs a number.") }
+                        payload["minFreeDiskGB"] = v; idx += 2
+                    case "--max-pool-pct":
+                        guard idx + 1 < subRest.count, let v = Double(subRest[idx + 1]) else { throw Failure(message: "--max-pool-pct needs a number.") }
+                        payload["maxPoolUsagePct"] = v; idx += 2
+                    case "--disk-path":
+                        guard idx + 1 < subRest.count else { throw Failure(message: "--disk-path needs a path.") }
+                        payload["diskPath"] = subRest[idx + 1]; idx += 2
+                    case "--gpu-lock-path":
+                        guard idx + 1 < subRest.count else { throw Failure(message: "--gpu-lock-path needs a path.") }
+                        payload["gpuLockPath"] = subRest[idx + 1]; idx += 2
+                    case "--probe-id":
+                        guard idx + 1 < subRest.count else { throw Failure(message: "--probe-id needs a configured probe ID.") }
+                        payload["probeID"] = subRest[idx + 1]; idx += 2
+                    case "--no-alert":
+                        payload["alertOnHold"] = false; idx += 1
+                    default:
+                        throw Failure(message: "Unknown flag '\(flag)' for `cantrip lease gate set`.")
+                    }
+                }
+            default:
+                throw Failure(message: "Usage: cantrip lease gate set|status|clear ...")
+            }
         default:
             throw Failure(message: "Unknown lease subcommand '\(action)'. Run `cantrip lease help`.")
         }
@@ -423,7 +473,7 @@ extension CantripCLI {
         while action == "acquire",
               reply["ok"] as? Bool == false,
               let reason = reply["reason"] as? String,
-              reason == "capacity" || reason == "memory_pressure",
+              reason == "capacity" || reason == "memory_pressure" || reason == "hardware_gate",
               Date() < deadline {
             Thread.sleep(forTimeInterval: 2.0)
             reply = try request(payload, timeout: 15)

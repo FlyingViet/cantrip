@@ -133,6 +133,7 @@ enum ResourceLeaseAdmissionResult: Equatable {
     case acquired(ResourceLease)
     case deniedCapacity(resource: String, capacity: Int, activeCount: Int, holders: [ResourceLease])
     case deniedMemoryPressure(resource: String, memory: ResourceMemoryStatus)
+    case deniedHardwareGate(resource: String, evaluation: HardwareLeaseEvaluation)
     case invalid(String)
 }
 
@@ -153,9 +154,10 @@ final class ResourceLeaseManager {
     static let maximumActiveLeases = 128
 
     private struct PersistedState: Codable {
-        var schemaVersion: Int = 1
+        var schemaVersion: Int = 2
         var definitions: [ResourceDefinition]
         var leases: [ResourceLease]
+        var hardwareGates: [HardwareLeaseGate]?
     }
 
     private let fileURL: URL?
@@ -163,9 +165,14 @@ final class ResourceLeaseManager {
     private let memoryProvider: () -> SimulatorPool.Memory
     private let pidAlive: (Int32) -> Bool
     var tabAlive: ((UUID) -> Bool)?
+    var diskStatsProvider: HardwareLeaseEvaluator.DiskStatsProvider = HardwareLeaseEvaluator.defaultDiskStats
+    var gpuLockChecker: HardwareLeaseEvaluator.GPULockChecker = HardwareLeaseEvaluator.defaultGPULockHolder
+    var probeConfigProvider: () -> HardwareProbeConfigFile = { HardwareProbeConfigFile.load() }
+    var onHardwareHoldAlert: ((String, HardwareLeaseEvaluation) -> Void)?
 
     private(set) var definitions: [String: ResourceDefinition] = [:]
     private(set) var leases: [ResourceLease] = []
+    private(set) var hardwareGates: [String: HardwareLeaseGate] = [:]
 
     init(
         fileURL: URL? = nil,
@@ -292,6 +299,16 @@ final class ResourceLeaseManager {
             let mem = memoryStatus(minFreeGB: def.minFreeMemoryGB)
             if !mem.admitsBuildSlot {
                 return .deniedMemoryPressure(resource: name, memory: mem)
+            }
+        }
+        if let gate = hardwareGates[name] {
+            let eval = evaluateHardwareGate(gate)
+            if !eval.admits {
+                if gate.alertOnHold {
+                    Log.write("lease: hardware gate held '\(name)': \(eval.dominantStatus)")
+                    onHardwareHoldAlert?(name, eval)
+                }
+                return .deniedHardwareGate(resource: name, evaluation: eval)
             }
         }
 
@@ -441,16 +458,52 @@ final class ResourceLeaseManager {
         definitions.values.sorted { $0.name < $1.name }
     }
 
+    func setHardwareGate(_ gate: HardwareLeaseGate) throws {
+        guard let name = ResourceDefinition.normalizedName(gate.resource) else {
+            throw CantripHomeError(400, "Invalid resource name '\(gate.resource)'.")
+        }
+        var copy = gate
+        copy.resource = name
+        hardwareGates[name] = copy
+        persist()
+    }
+
+    func clearHardwareGate(resource rawName: String) {
+        guard let name = ResourceDefinition.normalizedName(rawName) else { return }
+        if hardwareGates.removeValue(forKey: name) != nil {
+            persist()
+        }
+    }
+
+    func evaluateHardwareGate(_ gate: HardwareLeaseGate) -> HardwareLeaseEvaluation {
+        HardwareLeaseEvaluator.evaluate(
+            gate: gate,
+            memory: memoryProvider(),
+            diskProvider: diskStatsProvider,
+            gpuLockChecker: gpuLockChecker,
+            probeConfig: probeConfigProvider(),
+            now: now()
+        )
+    }
+
+    func hardwareGateEvaluations() -> [HardwareLeaseEvaluation] {
+        hardwareGates.keys.sorted().compactMap { hardwareGates[$0] }.map { evaluateHardwareGate($0) }
+    }
+
     func snapshotPayload() -> [String: Any] {
         reapExpiredAndDead()
         let leaseJSON = activeLeases().map(\.json)
         let defJSON = allDefinitions().map(\.json)
         let mem = memoryStatus()
-        let payload: [String: Any] = [
+        let gateEvals = hardwareGateEvaluations().map(\.json)
+        var payload: [String: Any] = [
             "leases": leaseJSON,
             "definitions": defJSON,
             "memory": mem.json,
         ]
+        if !gateEvals.isEmpty {
+            payload["hardwareGates"] = gateEvals
+        }
         let revisionData = (try? JSONSerialization.data(withJSONObject: payload, options: [.sortedKeys])) ?? Data()
         let rev = String(format: "%08x", revisionData.reduce(into: UInt32(2_166_136_261)) {
             $0 = ($0 ^ UInt32($1)) &* 16_777_619
@@ -484,11 +537,51 @@ final class ResourceLeaseManager {
                     "leases": holders.map(\.json),
                     "memory": mem.json,
                 ]
+                var hwAdmits = true
+                if let gate = hardwareGates[name] {
+                    let eval = evaluateHardwareGate(gate)
+                    result["hardwareGate"] = eval.json
+                    hwAdmits = eval.admits
+                }
                 result["admitsNow"] = holders.count < (def?.capacity ?? 1)
                     && (!(def?.requiresMemoryAdmission ?? false) || mem.admitsBuildSlot)
+                    && hwAdmits
                 return result
             }
             return snapshotPayload()
+        case "gate-set":
+            guard let raw = request["resource"] as? String,
+                  let name = ResourceDefinition.normalizedName(raw) else {
+                return ["ok": false, "error": "Provide a valid resource name for `cantrip lease gate set`."]
+            }
+            let gate = HardwareLeaseGate(
+                resource: name,
+                minFreeRAMGB: (request["minFreeRAMGB"] as? Double) ?? (request["minFreeRAMGB"] as? Int).map(Double.init),
+                minFreeDiskGB: (request["minFreeDiskGB"] as? Double) ?? (request["minFreeDiskGB"] as? Int).map(Double.init),
+                maxPoolUsagePct: (request["maxPoolUsagePct"] as? Double) ?? (request["maxPoolUsagePct"] as? Int).map(Double.init),
+                diskPath: request["diskPath"] as? String,
+                gpuLockPath: request["gpuLockPath"] as? String,
+                probeID: request["probeID"] as? String,
+                alertOnHold: (request["alertOnHold"] as? Bool) ?? true
+            )
+            do {
+                try setHardwareGate(gate)
+                return ["ok": true, "gate": gate.json, "evaluation": evaluateHardwareGate(gate).json]
+            } catch {
+                return ["ok": false, "error": error.localizedDescription]
+            }
+        case "gate-clear":
+            guard let raw = request["resource"] as? String else {
+                return ["ok": false, "error": "Provide a resource name."]
+            }
+            clearHardwareGate(resource: raw)
+            return ["ok": true, "cleared": raw]
+        case "gate-status":
+            if let raw = request["resource"] as? String, let name = ResourceDefinition.normalizedName(raw),
+               let gate = hardwareGates[name] {
+                return ["ok": true, "gate": gate.json, "evaluation": evaluateHardwareGate(gate).json]
+            }
+            return ["ok": true, "hardwareGates": hardwareGateEvaluations().map(\.json)]
         case "acquire":
             guard let resource = request["resource"] as? String else {
                 return ["error": "Provide a resource name to acquire."]
@@ -542,6 +635,13 @@ final class ResourceLeaseManager {
                     "error": "Memory pressure (\(mem.pressureLevel.rawValue), \(mem.availableGB) GB free < \(mem.minFreeGB) GB) blocked '\(name)'.",
                     "memory": mem.json,
                 ]
+            case .deniedHardwareGate(let name, let eval):
+                return [
+                    "ok": false,
+                    "reason": "hardware_gate",
+                    "error": "Hardware gate (\(eval.dominantStatus)) deferred '\(name)'.",
+                    "hardwareGate": eval.json,
+                ]
             case .invalid(let msg):
                 return ["ok": false, "reason": "invalid", "error": msg]
             }
@@ -586,6 +686,13 @@ final class ResourceLeaseManager {
                     definitions[name] = def
                 }
             }
+            for gate in saved.hardwareGates ?? [] {
+                if let name = ResourceDefinition.normalizedName(gate.resource) {
+                    var copy = gate
+                    copy.resource = name
+                    hardwareGates[name] = copy
+                }
+            }
             leases = saved.leases
             _ = reapExpiredAndDead()
         } catch {
@@ -597,7 +704,8 @@ final class ResourceLeaseManager {
         guard let fileURL else { return }
         let state = PersistedState(
             definitions: allDefinitions(),
-            leases: leases
+            leases: leases,
+            hardwareGates: hardwareGates.keys.sorted().compactMap { hardwareGates[$0] }
         )
         do {
             try PrivateFile.write(state, to: fileURL)

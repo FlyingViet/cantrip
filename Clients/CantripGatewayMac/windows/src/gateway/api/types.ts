@@ -3278,10 +3278,27 @@ export interface DecisionsResponse {
   unchanged?: boolean;
 }
 
+export interface HardwareCheckResult {
+  id: string;
+  kind: string;
+  label: string;
+  state: "pass" | "blocked" | "unavailable" | string;
+  detail: string;
+}
+
+export interface HardwareGateEvaluation {
+  resource: string;
+  dominantStatus: string;
+  admits: boolean;
+  checks: HardwareCheckResult[];
+  evaluatedAt?: number;
+}
+
 export interface LeasesResponse {
   leases?: ResourceLease[];
   definitions?: ResourceDefinition[];
   memory?: ResourceMemoryStatus | null;
+  hardwareGates?: HardwareGateEvaluation[];
   revision?: string;
   unchanged?: boolean;
   released?: boolean;

@@ -148,6 +148,7 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeLeases: [CantripResourceLease] = []
     @Published var homeLeaseDefinitions: [CantripResourceDefinition] = []
     @Published var homeLeaseMemory: CantripResourceMemoryStatus?
+    @Published var homeHardwareGates: [CantripHardwareGateEvaluation] = []
     @Published var homeLeasesSupported = false
     @Published var homeLeasesError: String?
     @Published var homeLeaseChangingID: String?

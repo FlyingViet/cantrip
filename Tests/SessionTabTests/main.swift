@@ -146,6 +146,10 @@ struct SessionTabTests {
             try await testMultiItemHandoffBatchingAndChaining()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "hardware-leases" {
+            try await testHardwareAwareLeases()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "wait-queue-suite" {
             try await testUpcomingWaits()
             try await testWaitNoticesDuringTurn()

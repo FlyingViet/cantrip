@@ -825,6 +825,48 @@ struct CantripLeasesSectionView: View {
                             memoryBadge(memory)
                         }
                     }
+                    if !remote.homeHardwareGates.isEmpty {
+                        ForEach(remote.homeHardwareGates) { gate in
+                            DisclosureGroup {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    ForEach(gate.checks) { check in
+                                        HStack(spacing: 6) {
+                                            Image(systemName: check.state == "pass" ? "checkmark.circle.fill"
+                                                  : check.state == "unavailable" ? "questionmark.circle.fill" : "exclamationmark.triangle.fill")
+                                                .font(.caption2)
+                                                .foregroundStyle(check.state == "pass" ? CantripChildTabStyle.ok
+                                                                 : check.state == "unavailable" ? CantripChildTabStyle.work : CantripChildTabStyle.bad)
+                                            Text("\(check.label): \(check.detail)")
+                                                .font(.caption2)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    }
+                                }
+                                .padding(.top, 4)
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: gate.admits ? "checkmark.shield.fill"
+                                          : gate.dominantStatus == "Status unavailable" ? "questionmark.diamond.fill" : "lock.fill")
+                                        .font(.caption)
+                                        .foregroundStyle(gate.admits ? CantripChildTabStyle.ok
+                                                         : gate.dominantStatus == "Status unavailable" ? CantripChildTabStyle.work : CantripChildTabStyle.bad)
+                                    Text(gate.resource)
+                                        .font(.caption.weight(.semibold))
+                                    Spacer(minLength: 4)
+                                    Text(gate.dominantStatus)
+                                        .font(.caption2.weight(.semibold))
+                                        .foregroundStyle(gate.admits ? CantripChildTabStyle.ok
+                                                         : gate.dominantStatus == "Status unavailable" ? CantripChildTabStyle.work : CantripChildTabStyle.bad)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background((gate.admits ? CantripChildTabStyle.ok
+                                                     : gate.dominantStatus == "Status unavailable" ? CantripChildTabStyle.work : CantripChildTabStyle.bad).opacity(0.14), in: Capsule())
+                                }
+                            }
+                            .padding(8)
+                            .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 10))
+                        }
+                    }
 
                     if let error = remote.homeLeasesError {
                         HStack(spacing: 6) {

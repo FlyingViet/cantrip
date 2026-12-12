@@ -1229,6 +1229,8 @@ final class GoalEngine {
             return "Waiting for lease '\(resource)' (\(active)/\(cap) in use)"
         case .deniedMemoryPressure(let resource, let mem):
             return "Deferred '\(resource)' due to RAM pressure (\(mem.pressureLevel.rawValue), \(mem.availableGB) GB free)"
+        case .deniedHardwareGate(let resource, let eval):
+            return "Deferred '\(resource)' by hardware gate (\(eval.dominantStatus))"
         case .invalid(let msg):
             return msg
         case .acquired:

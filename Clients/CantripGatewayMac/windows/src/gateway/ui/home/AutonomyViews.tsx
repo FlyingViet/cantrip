@@ -303,8 +303,9 @@ export function GoalsSection(): JSX.Element | null {
 export function LeasesSection(): JSX.Element | null {
   const leases = remote.homeLeases.value;
   const memory = remote.homeLeaseMemory.value;
+  const hardwareGates = remote.homeHardwareGates.value;
   const error = remote.homeLeasesError.value;
-  if (!remote.homeLeasesSupported.value || (!leases.length && !memory && !error)) return null;
+  if (!remote.homeLeasesSupported.value || (!leases.length && !memory && !hardwareGates.length && !error)) return null;
   const collapsed = tasksNav.sectionCollapsed("leases");
   const nowMs = now.value;
 
@@ -362,6 +363,30 @@ export function LeasesSection(): JSX.Element | null {
             ) : (
               <div class="caption muted hm-lease-empty">No active resource leases.</div>
             )}
+            {hardwareGates.length > 0 ? (
+              <ul class="hm-lease-list" style="margin-top:8px">
+                {hardwareGates.map((gate) => (
+                  <li key={gate.resource} class="hm-lease-row">
+                    <div class="hm-lease-info">
+                      <div class="hm-lease-top">
+                        <strong>{gate.resource}</strong>
+                        <span class={`pill ${gate.admits ? "accent" : gate.dominantStatus === "Status unavailable" ? "warning" : "danger"}`}>
+                          {gate.dominantStatus}
+                        </span>
+                      </div>
+                      {gate.checks.length > 0 ? (
+                        <details class="caption muted">
+                          <summary>{gate.checks.length} hardware check{gate.checks.length === 1 ? "" : "s"}</summary>
+                          {gate.checks.map((c) => (
+                            <div key={c.id}>{c.state === "pass" ? "✓" : c.state === "unavailable" ? "?" : "⚠"} {c.label}: {c.detail}</div>
+                          ))}
+                        </details>
+                      ) : null}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </>
         )}
       </div>

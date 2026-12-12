@@ -85,6 +85,7 @@ extension CantripRemoteAPI {
             leases: leases,
             definitions: response.definitions ?? [],
             memory: response.memory,
+            hardwareGates: response.hardwareGates ?? [],
             revision: response.revision
         )
     }
@@ -101,6 +102,7 @@ extension CantripRemoteAPI {
             leases: leases,
             definitions: response.definitions ?? [],
             memory: response.memory,
+            hardwareGates: response.hardwareGates ?? [],
             revision: response.revision
         )
     }

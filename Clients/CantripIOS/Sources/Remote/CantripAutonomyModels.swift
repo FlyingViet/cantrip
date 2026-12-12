@@ -212,14 +212,33 @@ struct CantripLeasesResponse: Decodable, Equatable, Sendable {
     var leases: [CantripResourceLease]? = nil
     var definitions: [CantripResourceDefinition]? = nil
     var memory: CantripResourceMemoryStatus? = nil
+    var hardwareGates: [CantripHardwareGateEvaluation]? = nil
     var revision: String? = nil
     var unchanged: Bool? = nil
     var released: Bool? = nil
+}
+
+struct CantripHardwareCheckResult: Decodable, Equatable, Identifiable, Sendable {
+    let id: String
+    let kind: String
+    let label: String
+    let state: String
+    let detail: String
+}
+
+struct CantripHardwareGateEvaluation: Decodable, Equatable, Identifiable, Sendable {
+    var id: String { resource }
+    let resource: String
+    let dominantStatus: String
+    let admits: Bool
+    let checks: [CantripHardwareCheckResult]
+    let evaluatedAt: TimeInterval?
 }
 
 struct CantripLeasesSnapshot: Equatable, Sendable {
     let leases: [CantripResourceLease]
     let definitions: [CantripResourceDefinition]
     let memory: CantripResourceMemoryStatus?
+    let hardwareGates: [CantripHardwareGateEvaluation]
     let revision: String?
 }

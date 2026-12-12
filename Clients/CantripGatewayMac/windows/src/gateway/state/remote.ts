@@ -94,6 +94,7 @@ export const pendingDecisionsCount = computed(() => pendingDecisionsOf(homeDecis
 export const homeLeases = signal<ResourceLease[]>([]);
 export const homeLeaseDefinitions = signal<ResourceDefinition[]>([]);
 export const homeLeaseMemory = signal<ResourceMemoryStatus | null>(null);
+export const homeHardwareGates = signal<import("../api/types").HardwareGateEvaluation[]>([]);
 export const homeLeasesSupported = signal(false);
 export const homeLeasesError = signal<string | null>(null);
 export const homeLeaseReleasingID = signal<string | null>(null);
@@ -697,6 +698,7 @@ export async function refreshLeases(): Promise<void> {
         homeLeases.value = parsed.leases;
         homeLeaseDefinitions.value = parsed.definitions;
         homeLeaseMemory.value = parsed.memory;
+        homeHardwareGates.value = parsed.hardwareGates;
       }
     });
   } catch (error) {

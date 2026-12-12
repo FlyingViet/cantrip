@@ -10,6 +10,7 @@ enum CantripHomeCapabilities {
             CantripHomeActionBlocks.protocolGuidance,
             CantripHomeTriggerBlocks.protocolGuidance,
             CantripHandoffChaining.protocolGuidance,
+            HardwareLeaseEvaluator.protocolGuidance,
         ].joined(separator: "\n\n")
     }
 

@@ -239,6 +239,9 @@ extension CantripRemoteModel {
         if homeLeaseMemory != snapshot.memory {
             homeLeaseMemory = snapshot.memory
         }
+        if homeHardwareGates != snapshot.hardwareGates {
+            homeHardwareGates = snapshot.hardwareGates
+        }
         if let rev = snapshot.revision {
             homeLeasesFetched = (rev, snapshot.leases)
         }

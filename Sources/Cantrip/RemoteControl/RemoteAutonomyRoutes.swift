@@ -386,6 +386,12 @@ extension RemoteControlServer {
                     "reason": "memory_pressure",
                     "memory": memory.json,
                 ], status: 503, on: connection)
+            case .deniedHardwareGate(let name, let eval):
+                sendJSON([
+                    "error": "Hardware gate (\(eval.dominantStatus)) deferred '\(name)'.",
+                    "reason": "hardware_gate",
+                    "hardwareGate": eval.json,
+                ], status: 503, on: connection)
             case .invalid(let msg):
                 sendError(400, msg, on: connection)
             }

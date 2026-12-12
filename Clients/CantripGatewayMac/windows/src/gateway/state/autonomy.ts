@@ -6,6 +6,7 @@ import type {
   GoalTelemetrySample,
   GoalTelemetrySnapshot,
   GoalsResponse,
+  HardwareGateEvaluation,
   LeasesResponse,
   ResourceDefinition,
   ResourceLease,
@@ -30,6 +31,7 @@ export interface ParsedLeases {
   leases: ResourceLease[];
   definitions: ResourceDefinition[];
   memory: ResourceMemoryStatus | null;
+  hardwareGates: HardwareGateEvaluation[];
 }
 
 export function parseGoalsResponse(raw: GoalsResponse, expectedRevision: string | null): ParsedGoals {
@@ -62,7 +64,7 @@ export function parseLeasesResponse(raw: LeasesResponse, expectedRevision: strin
     if (!expectedRevision || revision !== expectedRevision) {
       throw new Error("The host sent an invalid unchanged leases response.");
     }
-    return { unchanged: true, revision, leases: [], definitions: [], memory: null };
+    return { unchanged: true, revision, leases: [], definitions: [], memory: null, hardwareGates: [] };
   }
   if (!Array.isArray(raw?.leases)) throw new Error("The host sent an incomplete leases snapshot.");
   return {
@@ -71,6 +73,7 @@ export function parseLeasesResponse(raw: LeasesResponse, expectedRevision: strin
     leases: raw.leases,
     definitions: Array.isArray(raw.definitions) ? raw.definitions : [],
     memory: raw.memory ?? null,
+    hardwareGates: Array.isArray(raw.hardwareGates) ? raw.hardwareGates : [],
   };
 }
 
