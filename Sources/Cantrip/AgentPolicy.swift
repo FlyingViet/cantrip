@@ -1005,8 +1005,7 @@ final class AgentPolicyStore: @unchecked Sendable {
     static let shared = AgentPolicyStore(url: defaultURL)
 
     static var defaultURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Cantrip/policy.json")
+        CantripPaths.appSupport("policy.json")
     }
 
     struct SaveError: LocalizedError, Equatable {

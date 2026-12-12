@@ -37,6 +37,8 @@ import sys
 import time
 from typing import Iterable
 
+sys.dont_write_bytecode = True
+
 
 @dataclass
 class Finding:

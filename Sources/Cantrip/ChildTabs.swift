@@ -415,14 +415,160 @@ enum ChildTabGit {
         run(repo, ["show-ref", "--verify", "--quiet", "refs/heads/\(branch)"], timeout: 10)?.succeeded == true
     }
 
-    /// Uncommitted paths (staged, unstaged and untracked), repo-relative. Name-only commands:
-    /// `run` trims its output, which would cut `git status --porcelain`'s leading status column.
+    /// Ephemeral Python bytecode paths (`*.pyc`, `*.pyo`, or a bare `__pycache__/` directory entry)
+    /// ignored when untracked by child-tab dirty checks and auto-commits across any repository.
+    /// Non-bytecode files inside `__pycache__/` (e.g. `__pycache__/notes.txt`) are NEVER ignored.
+    static func isIgnoredBytecodePath(_ rawPath: String) -> Bool {
+        var path = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        while path.hasPrefix("./") { path.removeFirst(2) }
+        let hadTrailingSlash = path.hasSuffix("/")
+        while path.hasSuffix("/") { path.removeLast() }
+        guard !path.isEmpty else { return false }
+        let components = path.split(separator: "/")
+        guard let last = components.last else { return false }
+        if last == "__pycache__" { return hadTrailingSlash }
+        let lower = last.lowercased()
+        return lower.hasSuffix(".pyc") || lower.hasSuffix(".pyo")
+    }
+
+    /// True strictly for Python bytecode filenames (`*.pyc`, `*.pyo`).
+    static func isBytecodeFileName(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower.hasSuffix(".pyc") || lower.hasSuffix(".pyo")
+    }
+
+    struct PorcelainEntry: Equatable {
+        let x: Character
+        let y: Character
+        let path: String
+        let originalPath: String?
+
+        var isUntracked: Bool { x == "?" && y == "?" }
+        var isStaged: Bool { x != " " && x != "?" && x != "!" }
+        var isUntrackedBytecode: Bool { isUntracked && ChildTabGit.isIgnoredBytecodePath(path) }
+    }
+
+    /// Parses `git status --porcelain -z -uall` losslessly (unquoted paths, expanded untracked dirs).
+    /// Returns nil when git fails or times out so callers can fail closed.
+    static func porcelainEntries(in worktree: String, timeout: TimeInterval = 30) -> [PorcelainEntry]? {
+        guard FileManager.default.fileExists(atPath: worktree) else { return [] }
+        var environment = ProcessInfo.processInfo.environment
+        environment["GIT_OPTIONAL_LOCKS"] = "0"
+        environment["GIT_TERMINAL_PROMPT"] = "0"
+        environment["LC_ALL"] = "C"
+        guard let result = try? ProcessRunner.run(
+            git, ["-C", worktree, "status", "--porcelain", "-z", "-uall"],
+            environment: environment, timeout: timeout
+        ), !result.timedOut, result.succeeded else { return nil }
+        let records = result.output.split(separator: 0x00, omittingEmptySubsequences: true)
+        var entries: [PorcelainEntry] = []
+        var i = 0
+        while i < records.count {
+            let text = String(decoding: records[i], as: UTF8.self)
+            guard text.count >= 4 else { i += 1; continue }
+            let idx0 = text.startIndex
+            let idx1 = text.index(after: idx0)
+            let x = text[idx0]
+            let y = text[idx1]
+            let path = String(text.dropFirst(3))
+            let hasOrig = (x == "R" || x == "C" || y == "R" || y == "C")
+            var orig: String? = nil
+            if hasOrig, i + 1 < records.count {
+                orig = String(decoding: records[i + 1], as: UTF8.self)
+                i += 2
+            } else {
+                i += 1
+            }
+            entries.append(PorcelainEntry(x: x, y: y, path: path, originalPath: orig))
+        }
+        return entries
+    }
+
+    private static func chunked(_ items: [String], size: Int) -> [[String]] {
+        guard !items.isEmpty else { return [] }
+        var batches: [[String]] = []
+        var start = 0
+        while start < items.count {
+            let end = min(items.count, start + size)
+            batches.append(Array(items[start..<end]))
+            start = end
+        }
+        return batches
+    }
+
+    /// Removes only untracked regular `*.pyc`/`*.pyo` files inside `worktree` using descriptor-relative
+    /// `openat(O_NOFOLLOW)` + `fstatat(AT_SYMLINK_NOFOLLOW)` + `unlinkat` (eliminating symlink TOCTOU),
+    /// plus any resulting empty `__pycache__` directories via `unlinkat(..., AT_REMOVEDIR)`.
+    private static func removeUntrackedBytecode(in worktree: String) {
+        guard let entries = porcelainEntries(in: worktree) else { return }
+        let untrackedBytecode = entries.filter { $0.isUntrackedBytecode }.map(\.path)
+        guard !untrackedBytecode.isEmpty else { return }
+
+        let rootFD = open(worktree, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+        guard rootFD >= 0 else { return }
+        defer { close(rootFD) }
+
+        for rel in untrackedBytecode {
+            guard !rel.isEmpty, !rel.hasPrefix("/") else { continue }
+            let components = rel.split(separator: "/").map(String.init)
+            guard !components.isEmpty,
+                  !components.contains(".."),
+                  !components.contains("."),
+                  let leaf = components.last,
+                  isBytecodeFileName(leaf) else { continue }
+
+            // Walk intermediate directories strictly via O_NOFOLLOW so symlinks can never be traversed.
+            var openedDirs: [(fd: Int32, name: String)] = []
+            var currentFD = rootFD
+            var walkOK = true
+            for dirName in components.dropLast() {
+                let nextFD = openat(currentFD, dirName, O_RDONLY | O_DIRECTORY | O_NOFOLLOW)
+                if nextFD < 0 {
+                    walkOK = false
+                    break
+                }
+                openedDirs.append((nextFD, dirName))
+                currentFD = nextFD
+            }
+            defer {
+                for entry in openedDirs.reversed() {
+                    close(entry.fd)
+                }
+            }
+            guard walkOK else { continue }
+
+            var st = stat()
+            if fstatat(currentFD, leaf, &st, AT_SYMLINK_NOFOLLOW) == 0,
+               (st.st_mode & S_IFMT) == S_IFREG {
+                _ = unlinkat(currentFD, leaf, 0)
+            }
+
+            // Unwind opened non-symlink directories deepest-first and rmdir empty `__pycache__` dirs.
+            for idx in stride(from: openedDirs.count - 1, through: 0, by: -1) {
+                let dirName = openedDirs[idx].name
+                guard dirName == "__pycache__" else { continue }
+                let parentFD = idx == 0 ? rootFD : openedDirs[idx - 1].fd
+                _ = unlinkat(parentFD, dirName, AT_REMOVEDIR)
+            }
+        }
+    }
+
+    /// Uncommitted paths (staged, unstaged and untracked), repo-relative, excluding untracked
+    /// Python bytecode (`*.pyc`/`*.pyo`). Tracked diffs are never filtered.
     static func changedFiles(_ repo: String, limit: Int = 40) -> [String] {
         var paths: [String] = []
-        for arguments in [["diff", "--name-only", "HEAD"], ["ls-files", "--others", "--exclude-standard"]] {
-            guard let result = run(repo, arguments, timeout: 15), result.succeeded else { continue }
-            for line in result.output.split(separator: "\n") where !paths.contains(String(line)) {
-                paths.append(String(line))
+        if let result = run(repo, ["diff", "--name-only", "HEAD"], timeout: 15), result.succeeded {
+            for line in result.output.split(separator: "\n") {
+                let path = String(line)
+                if !paths.contains(path) { paths.append(path) }
+            }
+        }
+        if let result = run(repo, ["ls-files", "--others", "--exclude-standard"], timeout: 15), result.succeeded {
+            for line in result.output.split(separator: "\n") {
+                let path = String(line)
+                if !isIgnoredBytecodePath(path), !paths.contains(path) {
+                    paths.append(path)
+                }
             }
         }
         return Array(paths.prefix(limit))
@@ -529,19 +675,51 @@ enum ChildTabGit {
         case failed(String)
     }
 
-    /// Whether the worktree has uncommitted changes (ignored files don't count).
+    /// Whether the worktree has uncommitted changes (ignored files and untracked Python bytecode
+    /// `*.pyc`/`*.pyo` don't count; tracked changes are never suppressed).
     static func isDirty(_ worktree: String) -> Bool {
         guard FileManager.default.fileExists(atPath: worktree) else { return false }
-        guard let status = run(worktree, ["status", "--porcelain"], timeout: 30), status.succeeded else { return true }
-        return !status.output.isEmpty
+        guard let entries = porcelainEntries(in: worktree, timeout: 30) else { return true }
+        return entries.contains { !$0.isUntrackedBytecode }
     }
 
-    /// Commits whatever the child left uncommitted in its worktree.
+    /// Commits whatever the child left uncommitted in its worktree, excluding untracked Python
+    /// bytecode (`*.pyc`, `*.pyo`) and newly staged bytecode not tracked in `HEAD`.
     @discardableResult
     static func commitLeftovers(worktree: String, title: String) -> Leftovers {
-        guard isDirty(worktree) else { return .none }
-        guard let added = run(worktree, ["add", "-A"], timeout: 60), added.succeeded else {
-            return .failed("git add didn't finish")
+        guard FileManager.default.fileExists(atPath: worktree) else { return .none }
+        guard let entries = porcelainEntries(in: worktree, timeout: 30) else {
+            return .failed("git status didn't finish")
+        }
+        let hasHead = head(worktree) != nil
+        // Unstage only newly-added (untracked in HEAD) .pyc/.pyo files; never discard tracked edits.
+        let newlyStagedBytecode = entries.filter { entry in
+            entry.x == "A" && isBytecodeFileName((entry.path as NSString).lastPathComponent)
+                && (!hasHead || run(worktree, ["cat-file", "-e", "HEAD:\(entry.path)"], timeout: 10)?.succeeded != true)
+        }.map(\.path)
+        if !newlyStagedBytecode.isEmpty {
+            for batch in chunked(newlyStagedBytecode, size: 200) {
+                let args = hasHead
+                    ? ["--literal-pathspecs", "reset", "-q", "HEAD", "--"] + batch
+                    : ["--literal-pathspecs", "rm", "--cached", "-q", "--"] + batch
+                guard let reset = run(worktree, args, timeout: 60), reset.succeeded else {
+                    return .failed("git reset didn't finish")
+                }
+            }
+        }
+        let unstagedSet = Set(newlyStagedBytecode)
+        let relevant = entries.filter { !$0.isUntrackedBytecode && !unstagedSet.contains($0.path) }
+        guard !relevant.isEmpty else { return .none }
+
+        let toStage = relevant.filter { $0.y != " " }.map(\.path)
+        for batch in chunked(toStage, size: 200) {
+            guard let added = run(worktree, ["--literal-pathspecs", "add", "-A", "--"] + batch, timeout: 60),
+                  added.succeeded else {
+                return .failed("git add didn't finish")
+            }
+        }
+        guard let staged = stagedFiles(worktree), !staged.isEmpty else {
+            return isDirty(worktree) ? .failed("nothing was staged to commit") : .none
         }
         let message = ["commit", "--no-verify", "-q", "-m", title, "-m", "Child tab work, committed by Cantrip."]
         var result = run(worktree, message, timeout: 60)
@@ -596,7 +774,10 @@ enum ChildTabGit {
             guard fields.count == 3 else { return nil }
             return .init(path: String(fields[2]), added: Int(fields[0]) ?? 0, removed: Int(fields[1]) ?? 0)
         }
-        progress.untracked = (read(["ls-files", "--others", "--exclude-standard"]) ?? "").split(separator: "\n").map(String.init)
+        progress.untracked = (read(["ls-files", "--others", "--exclude-standard"]) ?? "")
+            .split(separator: "\n")
+            .map(String.init)
+            .filter { !isIgnoredBytecodePath($0) }
         progress.commitCount = Int(read(["rev-list", "--count", "\(base)..HEAD"]) ?? "") ?? 0
         if progress.commitCount > 0 {
             progress.commits = (read(["log", "--reverse", "--no-merges", "-n", "\(progressCommitLimit)", "--format=%h %s", "\(base)..HEAD"]) ?? "")
@@ -605,15 +786,23 @@ enum ChildTabGit {
         return progress
     }
 
-    /// Paths the parent's checkout changed since `base`: uncommitted and untracked, plus (with
-    /// `committed`) what it committed since then, its merged siblings included. Read-only.
+    /// Paths the parent's checkout changed since `base`: uncommitted and untracked (excluding
+    /// untracked Python bytecode), plus (with `committed`) what it committed since then, its
+    /// merged siblings included. Tracked diffs are never suppressed. Read-only.
     static func changedSince(repo: String, base: String, committed: Bool) -> Set<String> {
         var paths = Set<String>()
-        var commands = [["diff", "--name-only", "--no-renames", "HEAD"], ["ls-files", "--others", "--exclude-standard"]]
-        if committed { commands.append(["diff", "--name-only", "--no-renames", base, "HEAD"]) }
-        for arguments in commands {
+        var trackedCommands = [["diff", "--name-only", "--no-renames", "HEAD"]]
+        if committed { trackedCommands.append(["diff", "--name-only", "--no-renames", base, "HEAD"]) }
+        for arguments in trackedCommands {
             guard let result = run(repo, ["--no-optional-locks"] + arguments, timeout: 30), result.succeeded else { continue }
             for line in result.output.split(separator: "\n") { paths.insert(String(line)) }
+        }
+        if let result = run(repo, ["--no-optional-locks", "ls-files", "--others", "--exclude-standard"], timeout: 30),
+           result.succeeded {
+            for line in result.output.split(separator: "\n") {
+                let path = String(line)
+                if !isIgnoredBytecodePath(path) { paths.insert(path) }
+            }
         }
         return paths
     }
@@ -862,6 +1051,7 @@ enum ChildTabGit {
     static func cleanup(repo: String, worktree: String?, branch: String?, force: Bool, landed: Bool = false) -> Bool {
         if let worktree, FileManager.default.fileExists(atPath: worktree) {
             if !force, isDirty(worktree) { return false }
+            if !force { removeUntrackedBytecode(in: worktree) }
             run(repo, ["worktree", "unlock", worktree], timeout: 15)
             if run(repo, ["worktree", "remove", worktree], timeout: 120)?.succeeded != true {
                 // Git won't remove a worktree with initialized submodules without --force, however clean.

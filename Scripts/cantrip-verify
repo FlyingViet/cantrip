@@ -32,6 +32,8 @@ import urllib.error
 import urllib.request
 from typing import Any, Iterable
 
+sys.dont_write_bytecode = True
+
 
 VALID_PLATFORMS = {"macos", "ios", "duo", "familiar", "watch", "windows"}
 VALID_DRIVERS = {"host-smoke", "shell-test", "xcuitest", "sim-launch", "maestro"}

@@ -18,12 +18,14 @@ enum CantripPaths {
         return isRunner && NSClassFromString("XCTestCase") != nil
     }()
 
-    /// Isolated scratch home root for `xctest` processes without an explicit `CFFIXED_USER_HOME`.
+    /// Isolated scratch home root for `xctest` processes (nested under `CFFIXED_USER_HOME` when
+    /// provided so external temp homes clean it up and parallel `xctest` workers stay isolated).
     static let xctestHomeDirectory: URL? = {
-        guard isXCTestHost, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil else {
-            return nil
-        }
-        let root = FileManager.default.temporaryDirectory
+        guard isXCTestHost else { return nil }
+        let parent = ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"]
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+            ?? FileManager.default.temporaryDirectory
+        let root = parent
             .appendingPathComponent("cantrip-xctest-home-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         return root
@@ -31,7 +33,7 @@ enum CantripPaths {
 
     /// Isolated per-process UserDefaults suite under `xctest`; `UserDefaults.standard` everywhere else.
     static let defaults: UserDefaults = {
-        if isXCTestHost, ProcessInfo.processInfo.environment["CFFIXED_USER_HOME"] == nil {
+        if isXCTestHost {
             let name = "cantrip-xctest-\(ProcessInfo.processInfo.processIdentifier)"
             if let suite = UserDefaults(suiteName: name) {
                 suite.removePersistentDomain(forName: name)
@@ -49,5 +51,16 @@ enum CantripPaths {
     /// `relativePath` inside the cache folder, such as "runs" or "notifications/state.json".
     static func cache(_ relativePath: String, isDirectory: Bool = false) -> URL {
         cache.appendingPathComponent(relativePath, isDirectory: isDirectory)
+    }
+
+    /// `~/Library/Application Support/Cantrip` (isolated under `xctest`).
+    static var appSupport: URL {
+        let base = xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser
+        return base.appendingPathComponent("Library/Application Support/Cantrip", isDirectory: true)
+    }
+
+    /// `relativePath` inside `~/Library/Application Support/Cantrip` (isolated under `xctest`).
+    static func appSupport(_ relativePath: String, isDirectory: Bool = false) -> URL {
+        appSupport.appendingPathComponent(relativePath, isDirectory: isDirectory)
     }
 }

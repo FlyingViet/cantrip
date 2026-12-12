@@ -630,6 +630,7 @@ enum GoalPredicateEvaluator {
             "HOME": home,
             "LANG": parentEnv["LANG"] ?? "en_US.UTF-8",
             "TMPDIR": parentEnv["TMPDIR"] ?? NSTemporaryDirectory(),
+            "PYTHONDONTWRITEBYTECODE": "1",
         ]
         if let devDir = parentEnv["DEVELOPER_DIR"] { safeEnv["DEVELOPER_DIR"] = devDir }
         if let user = parentEnv["USER"] { safeEnv["USER"] = user }

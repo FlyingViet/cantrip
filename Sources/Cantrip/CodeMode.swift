@@ -11,7 +11,7 @@ enum CodeMode {
     static let settingKey = "codeModeEnabled"
 
     /// Off by default. Read from defaults so the relay's queue can check it.
-    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: settingKey) }
+    static var isEnabled: Bool { CantripPaths.defaults.bool(forKey: settingKey) }
 
     /// The server backends' configs get while code mode is on (relayed, limited to its two tools).
     static var virtualServer: MCPServer { MCPServer(name: serverName, tools: [runTool, apiTool]) }
@@ -246,8 +246,7 @@ final class CodeModeShapes: @unchecked Sendable {
     private let lock = NSLock()
     private var shapes: [String: CodeModeShape]?
 
-    init(file: URL = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent("Library/Application Support/Cantrip/code-mode/shapes.json")) {
+    init(file: URL = CantripPaths.appSupport("code-mode/shapes.json")) {
         self.file = file
     }
 
@@ -486,7 +485,7 @@ struct CodeModeRecipe {
 
 enum CodeModeRecipes {
     static var folder: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/Cantrip/code-mode/recipes")
+        CantripPaths.appSupport("code-mode/recipes", isDirectory: true)
     }
 
     /// Chains the Home trackers repeat on every run.

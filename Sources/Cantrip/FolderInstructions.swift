@@ -18,7 +18,7 @@ import Foundation
 struct FolderInstructions {
     let home: URL
 
-    init(home: URL = FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
+    init(home: URL = CantripPaths.xctestHomeDirectory ?? FileManager.default.homeDirectoryForCurrentUser) { self.home = home }
 
     var folder: URL { home.appendingPathComponent("Library/Application Support/Cantrip/instructions", isDirectory: true) }
     /// Words that must never appear in a public repository's rules (names, places, hosts); one per

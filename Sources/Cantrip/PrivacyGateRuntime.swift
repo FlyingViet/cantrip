@@ -148,7 +148,7 @@ final class PrivacyGate: @unchecked Sendable {
     var directory: URL
     /// Private Local's settings, for a classifier without its own address.
     var privateLocal: () -> PrivateLocalConfiguration? = {
-        guard let data = UserDefaults.standard.data(forKey: "privateLocalConfiguration") else { return nil }
+        guard let data = CantripPaths.defaults.data(forKey: "privateLocalConfiguration") else { return nil }
         return try? JSONDecoder().decode(PrivateLocalConfiguration.self, from: data)
     }
     var policy: () -> AgentPolicyDocument = { AgentPolicyStore.shared.current() }

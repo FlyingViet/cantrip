@@ -27,3 +27,4 @@ windows/*.log
 # Python bytecode caches (so Scripts/check.py / verification runs never dirty git or block child-tab merges)
 __pycache__/
 *.pyc
+*.pyo
