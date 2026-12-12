@@ -573,9 +573,10 @@ final class SpecialistAgentStore: ObservableObject {
     }
 
     private func persist() throws {
-        revision = UUID()
-        let doc = SpecialistAgentDocument(version: 1, revision: revision, agents: agents, comms: comms)
+        let nextRevision = UUID()
+        let doc = SpecialistAgentDocument(version: 1, revision: nextRevision, agents: agents, comms: comms)
         try PrivateFile.write(doc, to: fileURL, encoder: Self.makeEncoder())
+        revision = nextRevision
         refreshRuntimeRegistry()
         onAgentsChanged?(agents)
     }

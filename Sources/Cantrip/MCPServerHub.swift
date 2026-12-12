@@ -202,6 +202,8 @@ final class MCPServerHub: ObservableObject {
     var openInDefaultBrowser: (URL) -> Void = { NSWorkspace.shared.open($0) }
     /// Asks a server, without credentials, whether it needs a sign-in; tests replace it.
     var accessProbe: (URL, [String: String]) async -> MCPOAuth.Access = { await MCPOAuth.detectAccess(server: $0, headers: $1) }
+    /// Syncs backend configs after registry writes; tests may inject failures to verify atomic rollback.
+    var backendSync: (MCPRegistry.Snapshot) throws -> Void = { try MCPMigration.sync($0) }
 
     init(signIns: MCPSignIns = .shared, snapshot: MCPRegistry.Snapshot? = nil) {
         self.signIns = signIns
@@ -219,7 +221,24 @@ final class MCPServerHub: ObservableObject {
         change(&copy)
         try MCPRegistry.save(copy)
         apply(copy)
-        do { try MCPMigration.sync(copy) } catch { Log.write("mcp: couldn't update backend configs: \(error.localizedDescription)") }
+        do { try backendSync(copy) } catch { Log.write("mcp: couldn't update backend configs: \(error.localizedDescription)") }
+    }
+
+    /// Transactional registry + backend-config update: propagates `backendSync` errors and restores
+    /// the prior registry snapshot if backend synchronization fails.
+    func updateStrict(_ change: (inout MCPRegistry.Snapshot) -> Void) throws {
+        let prior = snapshot
+        var copy = snapshot
+        change(&copy)
+        try MCPRegistry.save(copy)
+        do {
+            try backendSync(copy)
+        } catch let syncError {
+            try? MCPRegistry.save(prior)
+            try? backendSync(prior)
+            throw syncError
+        }
+        apply(copy)
     }
 
     /// Takes a new list. A server whose sign-in setting or address changed drops the state shown

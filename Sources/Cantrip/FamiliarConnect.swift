@@ -344,7 +344,7 @@ enum FamiliarConnectService {
             if let account = writtenAccount, let value = writtenValue {
                 try secrets.set(value, for: account)
             }
-            try hub.update { snapshot in
+            try hub.updateStrict { snapshot in
                 if let existingIdx = snapshot.servers.firstIndex(where: { $0.name.lowercased() == name }) {
                     snapshot.servers[existingIdx] = server
                 } else {
@@ -358,9 +358,9 @@ enum FamiliarConnectService {
             var rollbackErrors: [String] = []
             if updatedHub {
                 do {
-                    try hub.update { snapshot in snapshot.servers = previousHubServers }
+                    try hub.updateStrict { snapshot in snapshot.servers = previousHubServers }
                 } catch {
-                    rollbackErrors.append("registry: \(error.localizedDescription)")
+                    rollbackErrors.append("registry/sync: \(error.localizedDescription)")
                 }
             }
             if let account = writtenAccount {

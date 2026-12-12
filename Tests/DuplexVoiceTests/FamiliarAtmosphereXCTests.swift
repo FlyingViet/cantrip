@@ -264,15 +264,19 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         XCTAssertEqual(untouchedUpdated.connectPermissions?["finance-ledger"], "off")
         XCTAssertTrue(untouchedUpdated.customRules.contains(where: { $0.origin == "connect:finance-ledger" && $0.guardrailSpec?.effect == .deny }))
 
-        // Post-registry fault-injection rollback test: block agentStore persistence AFTER Keychain write
-        // and MCPServerHub registry write both succeed, proving secrets, registry, and agents all roll back.
-        let blockedAgentsFile = tmpDir.appendingPathComponent("agents-blocked")
-        try FileManager.default.createDirectory(at: blockedAgentsFile, withIntermediateDirectories: true)
-        let rollbackHub = MCPServerHub(snapshot: MCPRegistry.Snapshot())
+        // Post-registry fault-injection rollback test (with importedAt != nil so backend sync runs):
+        // block agentStore persistence AFTER Keychain, registry, and backend sync succeed, proving
+        // secrets, registry, backend sync, and agents all roll back cleanly.
+        var seededSnap = MCPRegistry.Snapshot()
+        seededSnap.importedAt = Date()
+        let rollbackHub = MCPServerHub(snapshot: seededSnap)
+        var syncedServerSnapshots: [[String]] = []
+        rollbackHub.backendSync = { snap in
+            syncedServerSnapshots.append(snap.servers.map(\.name))
+        }
         let rollbackSecrets = MCPSecrets.Store.memory()
         let failingAgentStore = SpecialistAgentStore(fileURL: tmpDir.appendingPathComponent("agents-rb.json"), ruleLibrary: ruleLib)
         let rbAgent = try failingAgentStore.create(SpecialistAgentCreateInput(name: "Ops Lead", subtitle: "Ops"))
-        // Replace agents-rb.json with a directory so batchUpdate's disk write throws after hub.update & secrets.set succeed.
         try FileManager.default.removeItem(at: failingAgentStore.fileURL)
         try FileManager.default.createDirectory(at: failingAgentStore.fileURL, withIntermediateDirectories: true)
 
@@ -289,8 +293,19 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         )
         XCTAssertThrowsError(try FamiliarConnectService.addConnection(rbReq, hub: rollbackHub, secrets: rollbackSecrets, agentStore: failingAgentStore, resolveDNS: false))
         XCTAssertNil(rollbackHub.server("rollback-svc"), "MCP registry must roll back on agent permission persistence failure")
+        XCTAssertEqual(syncedServerSnapshots, [["rollback-svc"], []], "Backend sync must be rolled back to prior empty server list")
         XCTAssertNil(try rollbackSecrets.string(MCPSecrets.headerAccount("rollback-svc", "Authorization")), "Keychain secret must roll back on agent permission persistence failure")
         XCTAssertNil(failingAgentStore.agent(id: rbAgent.id)?.connectPermissions?["rollback-svc"], "In-memory agent permissions must remain unchanged on persistence failure")
+
+        // Also verify rollback sync failure is surfaced explicitly instead of silently swallowed.
+        var failRollbackSync = false
+        rollbackHub.backendSync = { snap in
+            if failRollbackSync { throw URLError(.cannotWriteToFile) }
+            if snap.servers.contains(where: { $0.name == "rollback-svc" }) { failRollbackSync = true }
+        }
+        XCTAssertThrowsError(try FamiliarConnectService.addConnection(rbReq, hub: rollbackHub, secrets: rollbackSecrets, agentStore: failingAgentStore, resolveDNS: false)) { err in
+            XCTAssertTrue(String(describing: err).contains("rollback encountered errors"))
+        }
 
         // Reject inline secret when authMode is none or oauth.
         let badNone = FamiliarConnectAddRequest(
