@@ -442,7 +442,7 @@ extension SessionTabTests {
         precondition(briefing.runsAfter == [bills.id, trip.id]
                      && homeChat.cantripHomeInstructions.contains(
                         "runsAfter \(bills.id.uuidString),\(trip.id.uuidString)")
-                     && homeChat.cantripHomeInstructions.contains(#""runsAfter":["other task UUID"] or null"#),
+                     && (CantripHomeProtocolRegistry.guidance(for: "task")?.contains(#""runsAfter":["other task UUID"] or null"#) == true),
                      "Home's protocol documents and lists task dependencies")
         do {
             _ = try store.create(.init(id: briefing.id, title: nil, prompt: nil, schedule: nil,
@@ -1021,8 +1021,9 @@ extension SessionTabTests {
                      && homeChat.messages.last?.text.contains("Task updated") == true,
                      "Editing by id may send only the schedule and keeps the saved prompt")
         let protocolText = homeChat.cantripHomeInstructions
-        precondition(protocolText.contains(#""times":[{"hour":0-23,"minute":0-59}]"#)
-                     && protocolText.contains("never create a second task for another time")
+        let taskSchema = CantripHomeProtocolRegistry.guidance(for: "task") ?? ""
+        precondition(taskSchema.contains(#""times":[{"hour":0-23,"minute":0-59}]"#)
+                     && taskSchema.contains("never create a second task for another time")
                      && protocolText.contains(
                         "Weekdays at 7:00 AM and 7:00 PM (times 07:00,19:00; weekdays 2,3,4,5,6; America/Los_Angeles)"
                      ),
@@ -1157,7 +1158,7 @@ extension SessionTabTests {
                      "tasks.json keeps a kind older builds read, plus monthDay")
         precondition(homeChat.cantripHomeInstructions.contains(
             "Last day of every month at 9:30 PM (times 21:30; monthDay last; America/Los_Angeles)"
-        ) && homeChat.cantripHomeInstructions.contains(#""monthDay":1-31 or "last" or null"#),
+        ) && (CantripHomeProtocolRegistry.guidance(for: "task")?.contains(#""monthDay":1-31 or "last" or null"#) == true),
                      "Home's protocol documents monthly schedules and lists the saved day and times")
 
         // The Mac slept through August 31 and September 30; on October 2 it runs once.

@@ -2,7 +2,11 @@ import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { MCP_BACKENDS } from "../mcpBridge";
+import { MCP_BACKENDS, MCP_ROLES } from "../mcpBridge";
+
+const DEFAULT_HOME_EXCLUDED_MCP_SERVERS = new Set([
+  "rea", "n8n", "mobbin", "sentry", "supabase", "xcode", "xcodebuild", "revenuecat",
+]);
 
 const MEMORY_PAGE_BYTES = 16 * 1024;
 const CATALOG_PAGE_SIZE = 50;
@@ -206,6 +210,7 @@ interface StoredMCPServer {
   relayed: boolean;
   enabled: boolean;
   disabledBackends: string[];
+  roleOverrides?: Record<string, boolean>;
   address?: string;
   command?: string;
   args?: string[];
@@ -249,6 +254,15 @@ export class HostMCPStore {
     writeAtomicJSON(this.filePath, this.doc);
   }
 
+  private disabledRoles(server: StoredMCPServer): string[] {
+    const overrides = server.roleOverrides ?? {};
+    const lower = server.name.trim().toLowerCase();
+    return MCP_ROLES.filter((role) => {
+      if (typeof overrides[role] === "boolean") return !overrides[role];
+      return role === "home" && DEFAULT_HOME_EXCLUDED_MCP_SERVERS.has(lower);
+    });
+  }
+
   /** Never returns raw env vars or auth headers — exposes state and boolean `credentials` only. */
   snapshot(): Record<string, unknown> {
     return {
@@ -260,6 +274,7 @@ export class HostMCPStore {
         relayed: s.relayed,
         enabled: s.enabled,
         disabledBackends: s.disabledBackends,
+        disabledRoles: this.disabledRoles(s),
         ...(s.address ? { address: s.address } : {}),
         ...(s.tools ? { tools: s.tools } : {}),
         credentials: Boolean(s.hasCredentials),
@@ -319,6 +334,16 @@ export class HostMCPStore {
       const set = new Set(server.disabledBackends);
       if (body.enabled) set.delete(backend); else set.add(backend);
       server.disabledBackends = [...set];
+      this.save();
+      return { status: 200, body: this.snapshot() };
+    }
+    if (action === "setRole") {
+      const role = String(body.role ?? "");
+      if (!MCP_ROLES.includes(role as (typeof MCP_ROLES)[number])) {
+        return { status: 400, body: { error: "Choose home, agents, or tabs." } };
+      }
+      if (typeof body.enabled !== "boolean") return { status: 400, body: { error: "Provide boolean enabled." } };
+      server.roleOverrides = { ...(server.roleOverrides ?? {}), [role]: body.enabled };
       this.save();
       return { status: 200, body: this.snapshot() };
     }

@@ -2875,6 +2875,8 @@ export interface MCPServer {
   relayed: boolean;
   enabled: boolean;
   disabledBackends: string[];
+  /** Session roles ("home", "agents", "tabs") where this server is disabled; absent from older Macs. */
+  disabledRoles?: string[];
   address?: string;
   tools?: string[];
   /** A header or environment credential is in the Mac's keychain (never its name or value); absent before Cantrip 1.1.13. */

@@ -289,6 +289,14 @@ final class MCPServerHub: ObservableObject {
         revision = UUID()
     }
 
+    /// Sets per-role enablement (`home`, `agents`, or `tabs`) for one server.
+    func setRole(server name: String, role: MCPRole, enabled: Bool) throws {
+        try update { snapshot in
+            guard let index = snapshot.servers.firstIndex(where: { $0.name == name }) else { return }
+            snapshot.servers[index].roleOverrides[role.rawValue] = enabled
+        }
+    }
+
     private func set(_ name: String, _ state: State) {
         states[name] = state
         revision = UUID()
@@ -487,7 +495,9 @@ final class MCPServerHub: ObservableObject {
         let servers: [[String: Any]] = snapshot.servers.map { server in
             var item: [String: Any] = [
                 "name": server.name, "remote": server.isRemote, "oauth": server.oauth, "relayed": server.isRelayed,
-                "enabled": server.enabled, "disabledBackends": server.disabledBackends, "source": server.source,
+                "enabled": server.enabled, "disabledBackends": server.disabledBackends,
+                "disabledRoles": server.disabledRoles, "roleOverrides": server.roleOverrides,
+                "source": server.source,
                 // Whether a header or environment credential is in the keychain; never its name or value.
                 "credentials": !server.secretHeaders.isEmpty || !server.secretEnv.isEmpty,
                 "address": server.url ?? ([server.command.map { ($0 as NSString).lastPathComponent }].compactMap { $0 }

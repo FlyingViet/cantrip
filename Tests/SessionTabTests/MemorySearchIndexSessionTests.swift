@@ -52,7 +52,8 @@ extension SessionTabTests {
         let archiveOff = await MemoryStore.contextBlock(query: archiveQuery, path: vault.path, isPrivate: true,
                                                         isLocal: false, searchIndex: false)
         precondition(!archiveOff.contains("polled every five minutes"), "off: archive/ isn't searched: \(archiveOff)")
-        precondition(firstSource(keyword) == "— from weekly-notes.md:", "off: keyword counting as before: \(keyword)")
+        precondition(firstSource(keyword) == "— from deploy-waiter.md:" && !keyword.contains("— from weekly-notes.md:"),
+                     "off: relevance-gated keyword retrieval picks the relevant note and omits weak single-term matches: \(keyword)")
         precondition(!FileManager.default.fileExists(atPath: MemorySearchIndex.defaultURL.path), "off: no index is made")
 
         let indexed = await retrieved(true)

@@ -16,11 +16,17 @@ struct CantripMCPServer: Decodable, Equatable, Identifiable {
     var relayed: Bool
     var enabled: Bool
     var disabledBackends: [String]
+    /// Session roles (`"home"`, `"agents"`, `"tabs"`) where this server is disabled; absent from older Macs.
+    var disabledRoles: [String]?
     var address: String?
     /// Its credentials (headers or environment values) are in the Mac's keychain; absent from Macs
     /// before 1.1.13. Never the values themselves.
     var credentials: Bool?
     var state: CantripMCPState?
+
+    func isEnabled(forRole role: String) -> Bool {
+        !(disabledRoles ?? []).contains(role)
+    }
 }
 
 struct CantripMCPState: Decodable, Equatable {
@@ -58,6 +64,11 @@ struct CantripMCPServersView: View {
     @State private var error: String?
     @State private var working: String?
     static let backends = ["Copilot", "Claude Code", "Codex", "Antigravity"]
+    static let roles: [(id: String, label: String)] = [
+        ("home", "Home"),
+        ("agents", "Agents"),
+        ("tabs", "Project Tabs"),
+    ]
 
     var body: some View {
         CantripSheetStack(embedded: embedded) {
@@ -199,6 +210,20 @@ struct CantripMCPServersView: View {
                 }
                 .font(.caption)
                 .padding(.leading, 20)
+                CantripChildFlowLayout(spacing: 12, lineSpacing: 4) {
+                    Text("Use in:").foregroundStyle(.secondary)
+                    ForEach(Self.roles, id: \.id) { role in
+                        Toggle(role.label, isOn: binding(server.isEnabled(forRole: role.id)) {
+                            act(["action": "setRole", "name": server.name, "role": role.id, "enabled": $0])
+                        })
+                        .accessibilityLabel("Use \(server.name) in \(role.label)")
+                        .accessibilityIdentifier("mcp.role.\(server.name).\(role.id)")
+                    }
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Use \(server.name) in")
+                .font(.caption)
+                .padding(.leading, 20)
             }
         }
         .toggleStyle(.checkbox)
@@ -277,6 +302,7 @@ struct CantripMCPServersView: View {
                 })
                 .accessibilityIdentifier("mcp.backend.\(server.name).\(backend)")
             }
+            roleSwitches(server)
             if let tabID {
                 Toggle("This tab", isOn: binding(!(snapshot?.tabDisabled ?? []).contains(server.name)) {
                     act(["action": "setTab", "name": server.name, "tab": tabID, "enabled": $0])
@@ -284,6 +310,21 @@ struct CantripMCPServersView: View {
                 .accessibilityIdentifier("mcp.tab.\(server.name)")
             }
         }
+    }
+
+    @ViewBuilder
+    private func roleSwitches(_ server: CantripMCPServer) -> some View {
+        Group {
+            ForEach(Self.roles, id: \.id) { role in
+                Toggle("Use in \(role.label)", isOn: binding(server.isEnabled(forRole: role.id)) {
+                    act(["action": "setRole", "name": server.name, "role": role.id, "enabled": $0])
+                })
+                .accessibilityLabel("Use \(server.name) in \(role.label)")
+                .accessibilityIdentifier("mcp.role.\(server.name).\(role.id)")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Use \(server.name) in")
     }
 
     private func binding(_ value: Bool, set: @escaping (Bool) -> Void) -> Binding<Bool> {
@@ -314,12 +355,14 @@ struct CantripMCPServersView: View {
         [server.remote ? "Remote" : "Local", server.relayed ? "via Cantrip" : nil].compactMap { $0 }.joined(separator: " · ")
     }
 
-    /// "Local · All backends", or the backends that use it.
+    /// "Local · All backends", or the backends and role exclusions that apply.
     static func kindAndBackends(_ server: CantripMCPServer) -> String {
         guard server.enabled else { return kind(server) }
         let on = backends.filter { !server.disabledBackends.contains($0) }
         let which = on.count == backends.count ? "All backends" : on.isEmpty ? "No backends" : on.joined(separator: ", ")
-        return "\(kind(server)) · \(which)"
+        let offRoles = roles.filter { !server.isEnabled(forRole: $0.id) }.map(\.label)
+        let scope = offRoles.isEmpty ? "" : " · Off in \(offRoles.joined(separator: ", "))"
+        return "\(kind(server)) · \(which)\(scope)"
     }
 
     private func statusColor(_ server: CantripMCPServer) -> Color {

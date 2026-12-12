@@ -45,8 +45,8 @@ extension SessionTabTests {
              "detailSections":[{"title":null,"fields":["name"]}]}
             """#.utf8))
 
-        precondition(homeChat.cantripHomeInstructions.contains(
-            "When that run succeeds Cantrip removes"),
+        precondition(CantripHomeProtocolRegistry.guidance(for: "task")?.contains(
+            "When that run succeeds Cantrip removes") == true,
                      "Home's protocol says one-time tasks remove themselves after a successful run")
 
         // 1 + 4: a scheduled one-time reminder is removed after it succeeds; its Background

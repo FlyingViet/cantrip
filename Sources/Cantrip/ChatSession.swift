@@ -1613,6 +1613,9 @@ final class ChatSession: ObservableObject {
         let isSlashCommand = !isLocalPrivate && SlashInvocation(prompt) != nil
         var backendPrompt = prompt
         var taskHead: String?
+        // Apply per-role MCP scoping (Home chat vs Specialist Agents vs Project Tabs) before
+        // specialist-specific overrides or privacy restrictions.
+        applyRoleMCPScope()
         // Attended Home/Familiar/Agent on a backend that keeps its protocol in system instructions sends
         // only this turn's data with each message.
         let activeAgentPolicy = prepareSpecialistAgentTurn()

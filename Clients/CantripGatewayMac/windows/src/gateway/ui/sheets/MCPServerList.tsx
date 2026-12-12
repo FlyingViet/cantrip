@@ -12,6 +12,11 @@ import { StatusRow } from "./StatusRow";
 import "./sheets.css";
 
 export const MCP_BACKENDS = ["Copilot", "Claude Code", "Codex", "Antigravity"];
+export const MCP_ROLES: ReadonlyArray<{ id: string; label: string }> = [
+  { id: "home", label: "Home" },
+  { id: "agents", label: "Agents" },
+  { id: "tabs", label: "Project Tabs" },
+];
 const ACTIVE = ["connecting", "awaitingApproval", "needsLogin"];
 
 /** How a window reaches GET/POST /api/v1/mcp. Errors carry the HTTP `status` when there is one. */
@@ -113,6 +118,16 @@ export function MCPServerList(props: { transport: MCPTransport; tabID?: string }
                   onChange={(event) => void act({ action: "setTab", name, tab: tabID, enabled: (event.target as HTMLInputElement).checked })} /> This tab</label>
               )}
             </div>
+            {server.enabled && (
+              <fieldset class="mcp-switches" aria-label={`Use ${name} in`} style={{ border: 0, padding: 0, margin: 0 }}>
+                <legend class="sh-secondary" style={{ float: "left", padding: 0, marginRight: "4px" }}>Use in:</legend>
+                {MCP_ROLES.map((role) => (
+                  <label key={role.id}><input type="checkbox" checked={!(server.disabledRoles ?? []).includes(role.id)} disabled={busy}
+                    aria-label={`Use ${name} in ${role.label}`}
+                    onChange={(event) => void act({ action: "setRole", name, role: role.id, enabled: (event.target as HTMLInputElement).checked })} /> {role.label}</label>
+                ))}
+              </fieldset>
+            )}
           </StatusRow>
         );
       })}

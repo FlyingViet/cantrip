@@ -93,12 +93,27 @@ enum CantripHomeTaskContext {
     // MARK: - Attended Home messages
 
     /// Record characters for the workspaces one attended Home message mentions.
-    static let mentionedBudget = 6_000
-    static let mentionedIndexBudget = 1_500
-    /// Words in task titles too common to say which task a message is about.
+    static let mentionedBudget = 2_500
+    static let mentionedIndexBudget = 800
+    static let mentionedRecordLimit = 5
+    static let mentionedIndexLimit = 8
+    static let mentionedTaskLimit = 2
+    /// Words too generic to identify which workspace a message is about.
     static let genericWords: Set<String> = [
-        "task", "tasks", "daily", "tracker", "trackers", "monitor", "record", "records", "home",
-        "cantrip", "workspace", "list", "run", "runs", "new", "add", "update", "check",
+        "task", "tasks", "daily", "weekly", "monthly", "tracker", "trackers", "monitor", "record",
+        "records", "home", "cantrip", "workspace", "list", "run", "runs", "new", "add", "update",
+        "check", "item", "items", "entry", "entries", "note", "notes", "plan", "plans", "service",
+        "services", "status", "open", "done", "cost", "total", "summary", "report", "reports",
+        "show", "help", "need", "want", "change", "changes", "build", "builds", "code", "file",
+        "files", "app", "apps", "work", "time", "today", "week", "month", "year", "last", "next",
+        "recent", "current", "active", "old", "same", "good", "best", "more", "other", "still",
+        "also", "only", "using", "used", "lets", "let", "give", "tell", "find", "look", "keep",
+        "turn", "send", "read", "write", "start", "stop", "move", "edit", "delete", "remove",
+        "create", "system", "prompt", "context", "message", "messages", "chat", "model", "models",
+        "server", "servers", "tool", "tools", "data", "test", "tests", "error", "errors", "issue",
+        "issues", "cloud", "local", "mac", "ios", "web", "tab", "tabs", "card", "cards", "view",
+        "views", "space", "spaces", "rule", "rules", "agent", "agents", "goal", "goals", "them",
+        "fix", "review", "info", "details", "log", "logs", "going", "news", "doing", "thing", "things",
     ]
 
     /// One compact line per task: schedule, workspace size, dependencies, model and last run.
@@ -117,29 +132,83 @@ enum CantripHomeTaskContext {
             + (after.isEmpty ? "" : "; runsAfter \(after)") + model + lastRun
     }
 
-    /// Workspaces a message is about: named by UUID, by words of their title or record label,
-    /// or by a record's title (a provider, company or trip it lists). At most three.
+    private static func stemMatches(_ a: String, _ b: String) -> Bool {
+        if a == b { return true }
+        guard a.count >= 4, b.count >= 4 else { return false }
+        return a + "s" == b || b + "s" == a || a + "es" == b || b + "es" == a
+    }
+
+    private static func containsWholePhrase(_ haystack: String, phrase: String) -> Bool {
+        let normalized = phrase.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        guard normalized.count >= 4 else { return false }
+        let escaped = NSRegularExpression.escapedPattern(for: normalized)
+        return haystack.range(of: #"\b\#(escaped)\b"#, options: .regularExpression) != nil
+    }
+
+    /// Workspaces a message is about: named by UUID, by distinctive words/phrases of their title
+    /// or record label, or by strong entity/multi-token match on a record's title field (never
+    /// accidental single-word hits inside long record text). At most `mentionedTaskLimit`.
     static func relevantTasks(for query: String, in tasks: [CantripHomeTask]) -> [CantripHomeTask] {
-        let words = Set(ConversationContextBuilder.terms(from: query)).subtracting(genericWords)
+        let queryWords = Set(ConversationContextBuilder.terms(from: query)).subtracting(genericWords)
         let lowered = query.lowercased()
         var scored: [(task: CantripHomeTask, score: Int)] = []
         for task in tasks {
             guard let workspace = task.workspace else { continue }
             var score = lowered.contains(task.id.uuidString.lowercased()) ? 100 : 0
-            let label = [task.title, workspace.recordLabel, workspace.recordLabelPlural ?? ""].joined(separator: " ")
-            score += 3 * words.intersection(ConversationContextBuilder.terms(from: label)).count
-            var matches = 0
-            for record in workspace.records where matches < 5 {
-                guard let title = record.values[workspace.list.titleField], !title.isEmpty else { continue }
-                if !words.isDisjoint(with: ConversationContextBuilder.terms(from: title)) { matches += 1 }
+
+            // 1. Task title and record label (distinctive domain words / exact phrase).
+            let labelSources = [task.title, workspace.recordLabel, workspace.recordLabelPlural ?? ""]
+            let labelWords = Set(ConversationContextBuilder.terms(from: labelSources.joined(separator: " ")))
+                .subtracting(genericWords)
+            let labelMatches = queryWords.filter { q in labelWords.contains { stemMatches(q, $0) } }
+            if !labelWords.isEmpty {
+                if labelSources.contains(where: { src in
+                    let srcDistinct = Set(ConversationContextBuilder.terms(from: src)).subtracting(genericWords)
+                    return !srcDistinct.isEmpty && containsWholePhrase(lowered, phrase: src)
+                }) {
+                    score += 12
+                }
+                if labelMatches.count >= 2 {
+                    score += 6 * labelMatches.count
+                } else if let only = labelMatches.first, only.count >= 4 || labelWords.count == 1 {
+                    score += 5
+                }
             }
-            score += matches
-            if score > 0 { scored.append((task, score)) }
+
+            // 2. Record title matching (strictly the titleField, never long body text).
+            // Short entity titles (e.g. a company/person/route name) may match on a single
+            // distinctive word; longer descriptive titles require strong multi-token overlap.
+            var recordScore = 0
+            for record in workspace.records where recordScore < 12 {
+                guard let rawTitle = record.values[workspace.list.titleField]?
+                    .trimmingCharacters(in: .whitespacesAndNewlines), !rawTitle.isEmpty else { continue }
+                let rawTitleTerms = ConversationContextBuilder.terms(from: rawTitle)
+                let distinctiveTitle = Set(rawTitleTerms).subtracting(genericWords)
+                guard !distinctiveTitle.isEmpty else { continue }
+                let overlap = queryWords.filter { q in distinctiveTitle.contains { stemMatches(q, $0) } }
+                guard !overlap.isEmpty else { continue }
+
+                let isShortEntity = rawTitle.count <= 40 && rawTitleTerms.count <= 3
+                if isShortEntity {
+                    if distinctiveTitle.count == 1, let matched = overlap.first, matched.count >= 4 {
+                        recordScore += 4
+                    } else if overlap.count >= 2 || containsWholePhrase(lowered, phrase: rawTitle) {
+                        recordScore += 4 * max(2, overlap.count)
+                    }
+                } else {
+                    let coverage = Double(overlap.count) / Double(distinctiveTitle.count)
+                    if overlap.count >= 2 && (coverage >= 0.4 || overlap.count >= 3) {
+                        recordScore += 3 * overlap.count
+                    }
+                }
+            }
+            score += min(recordScore, 12)
+            if score >= 4 { scored.append((task, score)) }
         }
-        return scored.sorted { $0.score > $1.score }.prefix(3).map(\.task)
+        return scored.sorted { $0.score > $1.score }.prefix(mentionedTaskLimit).map(\.task)
     }
 
-    /// The mentioned workspaces' schemas and records, within the per-message budget.
+    /// The mentioned workspaces' schemas and records, tightly capped within the per-message budget.
     static func mentionedWorkspaces(_ tasks: [CantripHomeTask]) -> String {
         guard !tasks.isEmpty else { return "" }
         var indexLeft = mentionedIndexBudget
@@ -147,7 +216,8 @@ enum CantripHomeTaskContext {
             let share = indexLeft / (tasks.count - offset)
             return section(
                 task: task, workspace: task.workspace, heading: "mentioned in this message", lastRun: false,
-                budget: mentionedBudget / tasks.count, indexBudget: share, indexLeft: &indexLeft
+                budget: mentionedBudget / tasks.count, indexBudget: share, indexLeft: &indexLeft,
+                recordLimit: mentionedRecordLimit, indexLimit: mentionedIndexLimit
             )
         }
         return "Workspaces this message mentions (others: read them with the command in your instructions):\n"
@@ -167,7 +237,8 @@ enum CantripHomeTaskContext {
 
     private static func section(
         task: CantripHomeTask, workspace: CantripHomeTaskWorkspace?, heading: String, lastRun: Bool,
-        budget: Int, indexBudget: Int, indexLeft: inout Int
+        budget: Int, indexBudget: Int, indexLeft: inout Int,
+        recordLimit: Int? = nil, indexLimit: Int? = nil
     ) -> String {
         var lines = ["Task \(task.id.uuidString) · \(task.title) (\(heading))"
                      + (MuseFeeds.shared.untrustedNote(for: task.id).map { " " + $0 } ?? "")]
@@ -185,6 +256,7 @@ enum CantripHomeTaskContext {
         let records = workspace.records
         var shown = 0, spent = 0
         for record in records {
+            if let recordLimit, shown >= recordLimit { break }
             let line = recordLine(record)
             guard spent + line.count + 1 <= budget || shown == 0 && line.count <= budget * 2 else { break }
             lines.append(line)
@@ -197,6 +269,7 @@ enum CantripHomeTaskContext {
         var indexed = 0, indexSpent = 0
         var index: [String] = []
         for record in records.dropFirst(shown) {
+            if let indexLimit, indexed >= indexLimit { break }
             let title = (record.values[titleKey] ?? "").prefix(60)
             let badge = badgeKey.flatMap { record.values[$0] }.map { " · " + $0.prefix(30) } ?? ""
             let line = "- \(record.id.uuidString): \(title)\(badge)"

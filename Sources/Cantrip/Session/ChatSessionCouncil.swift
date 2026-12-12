@@ -435,12 +435,13 @@ extension ChatSession {
             defer { previous = message }
             switch message.role {
             case .user:
+                let cleanText = ConversationContextBuilder.stripInjectedEnvelopes(message.text)
                 // Queued messages combined into one run are one turn.
                 if let pending = pendingUser, let runID = message.runID,
                    previous?.role == .user, previous?.runID == runID {
-                    pendingUser = pending + "\n\n" + message.text
+                    pendingUser = pending + "\n\n" + cleanText
                 } else {
-                    pendingUser = message.text
+                    pendingUser = cleanText
                     pendingThreadID = message.threadID ?? message.id
                 }
                 if let tid = pendingThreadID, let text = pendingUser {
@@ -864,7 +865,7 @@ extension ChatSession {
             updatePromptUsage { promptUsage, _ in promptUsage.apply(usage) }
         case .context(let context):
             updatePromptUsage { $0.apply(context, typedCharacters: $1) }
-            if isCantripHome, let tokens = context.tokens { homeRepeated.observe(contextTokens: tokens) }
+            if isAttendedHomeOrFamiliar, let tokens = context.tokens { homeRepeated.observe(contextTokens: tokens) }
         case .approval(let approval):
             recordApproval(approval)
             if !isLocalPrivate {

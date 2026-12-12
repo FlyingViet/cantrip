@@ -43,6 +43,8 @@ describe("Settings' MCP bridge", () => {
       .toEqual({ method: "POST", body: JSON.stringify({ action: "connect", name: "maps" }) });
     expect(mcpBridgeRequest({ method: "POST", body: { action: "setBackend", name: "maps", backend: "Codex", enabled: false } }))
       .toHaveProperty("method", "POST");
+    expect(mcpBridgeRequest({ method: "POST", body: { action: "setRole", name: "rea", role: "home", enabled: true } }))
+      .toHaveProperty("method", "POST");
     expect(mcpBridgeRequest({ method: "POST", body: { action: "setEnabled", name: "maps", enabled: true } })).toHaveProperty("method", "POST");
   });
 
@@ -52,6 +54,8 @@ describe("Settings' MCP bridge", () => {
     expect(mcpBridgeRequest({ method: "POST", body: { action: "setTab", name: "maps", tab: "x", enabled: true } })).toHaveProperty("error");
     expect(mcpBridgeRequest({ method: "POST", body: { action: "connect", name: "maps", path: "/api/v1/sessions" } })).toHaveProperty("error");
     expect(mcpBridgeRequest({ method: "POST", body: { action: "setBackend", name: "maps", backend: "Other", enabled: true } })).toHaveProperty("error");
+    expect(mcpBridgeRequest({ method: "POST", body: { action: "setRole", name: "rea", role: "other", enabled: true } })).toHaveProperty("error");
+    expect(mcpBridgeRequest({ method: "POST", body: { action: "setRole", name: "rea", role: "home", enabled: "yes" } })).toHaveProperty("error");
     expect(mcpBridgeRequest({ method: "POST", body: { action: "setEnabled", name: "maps", enabled: "yes" } })).toHaveProperty("error");
     expect(mcpBridgeRequest({ method: "POST", body: { action: "connect", name: "" } })).toHaveProperty("error");
   });

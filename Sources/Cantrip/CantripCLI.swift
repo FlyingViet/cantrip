@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "protocol", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -42,6 +42,7 @@ enum CantripCLI {
             case "privacy": return try privacy(Array(arguments.dropFirst()))
             case "muse": return try muse(Array(arguments.dropFirst()))
             case "mascot": return try mascot(Array(arguments.dropFirst()))
+            case "protocol": return try protocolSchema(Array(arguments.dropFirst()))
             default: print(usage)
             }
             return 0
@@ -142,13 +143,15 @@ enum CantripCLI {
       cantrip mcp connect NAME    Sign in to a remote server (opens in the agent Chrome; approve in Cantrip)
       cantrip mcp approve|decline NAME
                                   Answer a sign-in page waiting for your OK
-      cantrip mcp enable|disable NAME [--backend B | --tab ID]
+      cantrip mcp enable|disable NAME [--backend B | --role home|agents|tabs | --tab ID]
       cantrip mcp signout NAME | restore
       cantrip mcp bitwarden-auth [set [--dialog] | clear | status]
                                   Save, clear or check the Bitwarden master password in Cantrip's signed Keychain
                                   for Bitwarden MCP auto-unlock (prompts locally without echoing or logging)
       cantrip weather [PLACE] [--json]
                                   The forecast a reply's weather card shows (Open-Meteo; default: the Mac's location)
+      cantrip protocol [list | KIND...] [--json]
+                                  Print Cantrip Home's fenced-block JSON schema and rules on demand (offline)
       cantrip skills [list | add PATH | edit NAME | enable NAME | disable NAME | sync | check]
                                   Cantrip's skills library, linked for every backend (`cantrip skills help`)
       cantrip instructions [list [DIR] | edit FOLDER | check]
@@ -902,7 +905,7 @@ enum CantripCLI {
         if arguments.first == "bitwarden-auth" {
             return BitwardenAuthCLI.main(Array(arguments.dropFirst()))
         }
-        var words: [String] = [], backend: String?, tab: String?, apply = false
+        var words: [String] = [], backend: String?, role: String?, tab: String?, apply = false
         var index = 0
         while index < arguments.count {
             switch arguments[index] {
@@ -910,6 +913,10 @@ enum CantripCLI {
                 index += 1
                 guard index < arguments.count else { throw Failure(message: "--backend needs a name.", code: 2) }
                 backend = arguments[index]
+            case "--role":
+                index += 1
+                guard index < arguments.count else { throw Failure(message: "--role needs home, agents, or tabs.", code: 2) }
+                role = arguments[index]
             case "--tab":
                 index += 1
                 guard index < arguments.count else { throw Failure(message: "--tab needs a tab ID.", code: 2) }
@@ -930,11 +937,12 @@ enum CantripCLI {
             dispatchMain()
         }
         guard ["list", "migrate", "restore", "connect", "approve", "decline", "signout", "enable", "disable"].contains(action) else {
-            throw Failure(message: "Usage: cantrip mcp [list | migrate [--apply] | connect NAME | approve NAME | decline NAME | enable|disable NAME [--backend B | --tab ID] | signout NAME | restore | bitwarden-auth [set|clear|status]]", code: 2)
+            throw Failure(message: "Usage: cantrip mcp [list | migrate [--apply] | connect NAME | approve NAME | decline NAME | enable|disable NAME [--backend B | --role home|agents|tabs | --tab ID] | signout NAME | restore | bitwarden-auth [set|clear|status]]", code: 2)
         }
         var payload: [String: Any] = ["command": "mcp", "action": action, "dryRun": !apply]
         if words.count > 1 { payload["name"] = words[1] }
         payload["backend"] = backend
+        payload["role"] = role
         payload["tab"] = tab
         let reply = try request(payload, timeout: 120)
         if let error = reply["error"] as? String { throw Failure(message: error) }

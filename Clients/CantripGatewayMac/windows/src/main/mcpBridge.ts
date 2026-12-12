@@ -3,6 +3,7 @@
 // sends it with the token. Responses carry state only; credentials stay on the Mac.
 
 export const MCP_BACKENDS = ["Copilot", "Claude Code", "Codex", "Antigravity"] as const;
+export const MCP_ROLES = ["home", "agents", "tabs"] as const;
 const SIGN_IN_ACTIONS = new Set(["connect", "approve", "decline", "cancel", "signOut"]);
 
 export interface MCPBridgeRequest {
@@ -20,18 +21,22 @@ export function mcpBridgeRequest(input: unknown): MCPBridgeRequest | { error: st
     return { error: "Send GET, or POST with an action." };
   }
   const fields = body as Record<string, unknown>;
-  const { action, name, enabled, backend } = fields;
+  const { action, name, enabled, backend, role } = fields;
   if (typeof name !== "string" || !name || name.length > 200) return { error: "Name a server." };
   if (typeof action !== "string") return { error: "Choose an action." };
   let keys: string[];
   if (SIGN_IN_ACTIONS.has(action)) keys = ["action", "name"];
   else if (action === "setEnabled") keys = ["action", "name", "enabled"];
   else if (action === "setBackend") keys = ["action", "name", "backend", "enabled"];
+  else if (action === "setRole") keys = ["action", "name", "role", "enabled"];
   else return { error: `Settings can't send ${action}.` };
   if (Object.keys(fields).sort().join() !== [...keys].sort().join()) return { error: "That request has fields it shouldn't." };
   if (keys.includes("enabled") && typeof enabled !== "boolean") return { error: "Say on or off." };
   if (keys.includes("backend") && !MCP_BACKENDS.includes(backend as (typeof MCP_BACKENDS)[number])) {
     return { error: "Choose Copilot, Claude Code, Codex or Antigravity." };
+  }
+  if (keys.includes("role") && !MCP_ROLES.includes(role as (typeof MCP_ROLES)[number])) {
+    return { error: "Choose home, agents, or tabs." };
   }
   return { method: "POST", body: JSON.stringify(fields) };
 }

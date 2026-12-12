@@ -1838,7 +1838,12 @@ final class HomeViews {
         guard server.tools.contains(where: { $0.name == call.name }) else {
             throw Failure(message: "\(call.server) · \(call.name) isn't a read-only tool Cantrip can call.")
         }
-        let client = MCPRelayClient(server: call.server, tab: ChatSession.cantripHomeID, backend: "Cantrip views")
+        let client = MCPRelayClient(
+            server: call.server,
+            tab: ChatSession.cantripHomeID,
+            backend: "Cantrip views",
+            hostCapability: MCPHost.viewsCapabilityToken
+        )
         defer { client.close() }
         let timeouts = toolTimeouts
         try await client.open(timeout: timeouts.open)

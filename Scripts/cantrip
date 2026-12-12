@@ -259,7 +259,7 @@ def inspect_runs(identifier=None):
 
 
 HOST_COMMANDS = {"daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "secret", "secrets", "env",
-                 "weather", "help"}
+                 "weather", "protocol", "help"}
 TAB_ACTIONS = {"list", "read", "ask", "reply", "steer", "pause", "resume", "help"}
 SKILLS_ACTIONS = {"list", "add", "edit", "enable", "disable", "sync", "check", "help"}
 INSTRUCTIONS_ACTIONS = {"list", "edit", "check", "help"}

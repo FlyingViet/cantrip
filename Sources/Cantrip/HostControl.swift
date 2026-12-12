@@ -374,6 +374,17 @@ final class HostControl {
                 hub.setTab(tab, server: name, enabled: on)
                 return ["text": "\(name) is \(on ? "on" : "off") for that tab."]
             }
+            if let rawRole = request["role"] as? String, !rawRole.isEmpty {
+                guard let role = MCPRole.parse(rawRole) else {
+                    return ["error": "Unknown role '\(rawRole)'. Choose home, agents, or tabs."]
+                }
+                do {
+                    try hub.setRole(server: name, role: role, enabled: on)
+                    return ["text": "\(name) is \(on ? "on" : "off") for \(role.displayName)."]
+                } catch {
+                    return ["error": error.localizedDescription]
+                }
+            }
             let backend = (request["backend"] as? String).flatMap(Self.backend(named:))
             do {
                 try hub.update { snapshot in
@@ -434,7 +445,9 @@ final class HostControl {
             let kind = server.isRemote ? "remote" : "local"
             let relay = server.isRelayed ? ", via relay" : ""
             let off = server.disabledBackends.isEmpty ? "" : ", off for \(server.disabledBackends.joined(separator: ", "))"
-            lines.append("\(server.name): \(kind)\(relay), \(status)\(off)")
+            let roleOff = server.disabledRoles.isEmpty ? ""
+                : ", off in \(server.disabledRoles.compactMap { MCPRole(rawValue: $0)?.displayName }.joined(separator: ", "))"
+            lines.append("\(server.name): \(kind)\(relay), \(status)\(off)\(roleOff)")
             if let message = state?.message, state?.phase != .ready { lines.append("    \(message)") }
         }
         return lines.joined(separator: "\n")

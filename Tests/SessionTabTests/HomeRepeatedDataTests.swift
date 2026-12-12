@@ -93,10 +93,12 @@ extension SessionTabTests {
         defer { home.cancel() }
         let context = home.cantripHomeChatTurnContext(query: "example")
         let marker = try requireHome(context.range(of: HomeRepeatedData.dataMarker))
-        precondition(home.homeDataSections.map(\.name) == ["tasks", "tabs", "background"], "\(home.homeDataSections.map(\.name))")
+        let expectedNames = ["taskModels", "tasks", "tabs", "handoffs", "background",
+                             "agents", "sharedRules", "views", "spaces", "suggestions"]
+        precondition(home.homeDataSections.map(\.name) == expectedNames, "\(home.homeDataSections.map(\.name))")
         for section in home.homeDataSections where !section.text.isEmpty {
             precondition(context.range(of: section.text, range: marker.upperBound..<context.endIndex) != nil, section.name)
         }
-        print("Home repeated data: notes for unchanged sections, resets on compaction, new sessions and every \(HomeRepeatedData.refreshMessages) messages passed")
+        print("Home repeated data: notes for unchanged sections, line deltas, resets on compaction, new sessions and every \(HomeRepeatedData.refreshMessages) messages passed")
     }
 }

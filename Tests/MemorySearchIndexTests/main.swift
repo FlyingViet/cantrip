@@ -343,7 +343,40 @@ check(MemoryQuery(message: wrapped).words == ["kiln"], "only the message's own w
 let retrievedReply = ConversationTurn(user: "What's next?", assistant: "Sure.\n\nRETRIEVED — memory snippets auto-matched:\n— from laptop-boot.md:\nlaptop boot")
 check(!MemoryQuery(message: "and then?", previous: retrievedReply).words.contains("laptop"),
       "RETRIEVED snippets in an earlier turn are skipped")
+check(MemoryQuery(message: "lets do them all", previous: kilnTurn).terms.isEmpty,
+      "low-information acknowledgements do not pull noisy previous-turn retrieval terms")
+check(MemoryQuery(message: "Sounds good!", previous: kilnTurn).terms.isEmpty,
+      "short confirmations omit RETRIEVED terms")
+let withHomeEnvelope = "Check the kiln\n\n(CANTRIP HOME — data for this message; stale laptop boot data)"
+check(MemoryQuery(message: withHomeEnvelope).words == ["check", "kiln"],
+      "Home data envelopes are stripped before extracting query terms: \(MemoryQuery(message: withHomeEnvelope).words)")
 followIndex.close()
+
+// Relevance threshold omits low-IDF boilerplate hits while keeping genuinely relevant hits.
+let gatedVault = base.appendingPathComponent("gated-vault", isDirectory: true)
+try write("# Harbor Freight\n\n## Crane Maintenance\nLubricate the gantry bearing with synthetic grease before winter storms.\n",
+          "crane-guide.md", in: gatedVault)
+for day in 1...12 {
+    try write("## 09:00 · Copilot\n**User:** Check the daily status report and review item \(day).\n\n**Assistant:** Reviewed status item \(day).\n",
+              "sessions/2026-02-\(String(format: "%02d", day)).md", in: gatedVault)
+}
+let gatedIndex = try MemorySearchIndex(url: base.appendingPathComponent("gated/memory-index.sqlite"))
+try gatedIndex.refresh(vault: gatedVault)
+let weakHits = try gatedIndex.search(
+    terms: ["status", "review", "report"],
+    now: now,
+    minimumScore: MemorySearchIndex.defaultRetrievalMinimumScore,
+    enforceCoverage: true
+)
+check(weakHits.isEmpty, "weak boilerplate hits below relevance threshold are omitted: \(weakHits)")
+let strongHits = try gatedIndex.search(
+    terms: ["gantry", "bearing", "grease"],
+    now: now,
+    minimumScore: MemorySearchIndex.defaultRetrievalMinimumScore,
+    enforceCoverage: true
+)
+check(strongHits.first?.file == "crane-guide.md", "strong relevant hits pass the threshold: \(strongHits)")
+gatedIndex.close()
 
 // Removing it deletes the database files; an unusable path fails to open (callers fall back).
 MemorySearchIndex.remove(at: dbURL)

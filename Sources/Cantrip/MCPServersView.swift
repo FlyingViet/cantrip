@@ -114,6 +114,20 @@ struct MCPServerRow: View {
             }
             .disabled(!server.enabled)
             .padding(.leading, 20)
+            FlowLayout(spacing: 8, lineSpacing: 4) {
+                Text("Use in:").font(.caption2).foregroundStyle(.secondary)
+                ForEach(MCPRole.allCases) { role in
+                    Toggle(role.displayName, isOn: Binding(get: { server.isEnabled(for: role) }, set: { on in
+                        try? hub.setRole(server: server.name, role: role, enabled: on)
+                    }))
+                    .toggleStyle(.checkbox).font(.caption2)
+                    .accessibilityLabel("Use \(server.name) in \(role.displayName)")
+                }
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Use \(server.name) in")
+            .disabled(!server.enabled)
+            .padding(.leading, 20)
             if let state, [.awaitingApproval, .needsLogin, .connecting, .failed, .locked].contains(state.phase) {
                 MCPSignInPage(name: server.name, state: state, hub: hub)
                     .padding(.leading, 20)
