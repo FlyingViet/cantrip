@@ -145,6 +145,7 @@ struct CardPanelView: View {
         case "progress": block.label != nil || block.startedAt != nil
         case "section": block.title != nil
         case "table": !(block.columns ?? []).isEmpty && !(block.tableRows ?? []).isEmpty
+        case "imageCompare": block.beforeImageID != nil && block.afterImageID != nil
         default: false
         }
     }
@@ -253,6 +254,7 @@ struct CardBlockView: View {
         case "list": list
         case "section": CardSectionView(block: block, isFirst: isFirst)
         case "table": CardTableView(block: block)
+        case "imageCompare": LauncherCardImageCompareView(block: block)
         case "badges":
             FlowLayout(spacing: 6, lineSpacing: 6) {
                 ForEach(Array((block.badges ?? []).enumerated()), id: \.offset) { _, badge in CardBadgeView(badge: badge) }
@@ -845,10 +847,58 @@ private struct CardItemThumbnail: View {
         )
         .accessibilityHidden(true)
         .task(id: imageID) {
-            if let data = await LinkPreviewStore.shared.imageData(id: imageID) {
+            if let data = await LinkPreviewStore.shared.imageData(id: imageID) ?? RunMetricLedger.shared.imageData(id: imageID) {
                 image = NSImage(data: data)
             }
         }
+    }
+}
+
+private struct LauncherCardImageCompareView: View {
+    let block: CardDocument.Block
+    @State private var beforeImage: NSImage?
+    @State private var afterImage: NSImage?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if let title = block.title, !title.isEmpty {
+                Text(title).font(.caption.weight(.semibold)).foregroundStyle(.primary)
+            }
+            HStack(alignment: .top, spacing: 8) {
+                pane(beforeImage, label: block.beforeLabel ?? "Before")
+                pane(afterImage, label: block.afterLabel ?? "After")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .task(id: "\(block.beforeImageID ?? "")|\(block.afterImageID ?? "")") {
+            if let bid = block.beforeImageID,
+               let data = await LinkPreviewStore.shared.imageData(id: bid) ?? RunMetricLedger.shared.imageData(id: bid) {
+                beforeImage = NSImage(data: data)
+            }
+            if let aid = block.afterImageID,
+               let data = await LinkPreviewStore.shared.imageData(id: aid) ?? RunMetricLedger.shared.imageData(id: aid) {
+                afterImage = NSImage(data: data)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func pane(_ image: NSImage?, label: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
+            if let image {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFit()
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+            } else {
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(Color.white.opacity(0.06))
+                    .frame(height: 110)
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 }
 

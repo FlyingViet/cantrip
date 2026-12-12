@@ -146,6 +146,8 @@ extension RemoteControlServer {
                 || request.path.hasPrefix("/api/v1/muse/")
                 || request.path == "/api/v1/actions"
                 || request.path.hasPrefix("/api/v1/actions/")
+                || request.path == "/api/v1/runs"
+                || request.path.hasPrefix("/api/v1/runs/")
                 || request.path == "/api/v1/model-tiers"
                 || request.path == "/api/v1/mcp"
                 || request.path == "/api/v1/backends"
@@ -447,6 +449,10 @@ extension RemoteControlServer {
             handleActionBroker(request, on: connection)
             return
         }
+        if request.path == "/api/v1/runs" || request.path.hasPrefix("/api/v1/runs/") {
+            handleRunLedger(request, on: connection)
+            return
+        }
         if request.path == "/api/v1/policy/privacy-test" {
             guard request.method == "POST" else { sendError(405, "method not allowed", on: connection); return }
             Task { @MainActor in
@@ -589,7 +595,9 @@ extension RemoteControlServer {
             }
             let wantsRaw = request.query("raw") == "1" || request.query("format") == "raw"
             Task {
-                guard let data = await LinkPreviewStore.shared.imageData(id: rawID) else {
+                let data = await LinkPreviewStore.shared.imageData(id: rawID)
+                    ?? RunMetricLedger.shared.imageData(id: rawID)
+                guard let data else {
                     self.sendError(404, "Preview image not found.", on: connection)
                     return
                 }

@@ -178,6 +178,7 @@ function BlockView(props: { block: RemoteCardBlock; stateKey?: string; context?:
       ? <CollapsedList block={block} stateKey={props.stateKey} />
       : <ListBlock block={block} />;
     case "image": return <CardImage block={block} />;
+    case "imageCompare": return <ImageCompareBlock block={block} />;
     case "badges": return <Badges badges={block.badges} />;
     case "notice": return <NoticeBlock block={block} />;
     case "progress": return <ProgressBlock block={block} />;
@@ -493,6 +494,59 @@ function CardImage(props: { block: RemoteCardBlock; hero?: boolean }): JSX.Eleme
   return (
     <div class={hero ? "link-preview-hero" : "card-image"} style={!hero && ratio ? { aspectRatio: String(ratio) } : undefined}>
       <img src={src} alt={hero ? "" : label ?? ""} />
+    </div>
+  );
+}
+
+/** Side-by-side & interactive reveal-slider comparison for Run Metric & Visual Diff Ledger cards. */
+function ImageCompareBlock(props: { block: RemoteCardBlock }): JSX.Element | null {
+  const { block } = props;
+  const beforeSrc = useLinkPreviewImage(typeof block.beforeImageID === "string" ? block.beforeImageID : undefined);
+  const afterSrc = useLinkPreviewImage(typeof block.afterImageID === "string" ? block.afterImageID : undefined);
+  const [sliderMode, setSliderMode] = useState(false);
+  const [split, setSplit] = useState(50);
+  if (!beforeSrc && !afterSrc) return null;
+  const beforeLabel = cardText(block.beforeLabel) ?? "Before";
+  const afterLabel = cardText(block.afterLabel) ?? "After";
+  const title = cardText(block.title) ?? "Visual comparison";
+  return (
+    <div class="card-section" aria-label={cardText(block.accessibilityLabel) ?? title}>
+      <div class="row" style="align-items:center;margin-bottom:8px">
+        <strong class="caption">{title}</strong>
+        <span class="spacer" />
+        <button type="button" class="btn small" onClick={() => setSliderMode((v) => !v)}>
+          {sliderMode ? "Side-by-side" : "Slider"}
+        </button>
+      </div>
+      {!sliderMode ? (
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div>
+            <div class="caption muted" style="margin-bottom:4px">{beforeLabel}</div>
+            {beforeSrc ? <img src={beforeSrc} alt={beforeLabel} style="width:100%;height:auto;border-radius:8px;display:block" /> : null}
+          </div>
+          <div>
+            <div class="caption muted" style="margin-bottom:4px">{afterLabel}</div>
+            {afterSrc ? <img src={afterSrc} alt={afterLabel} style="width:100%;height:auto;border-radius:8px;display:block" /> : null}
+          </div>
+        </div>
+      ) : (
+        <div>
+          <div style="position:relative;overflow:hidden;border-radius:10px">
+            {afterSrc ? <img src={afterSrc} alt={afterLabel} style="width:100%;height:auto;display:block" /> : null}
+            {beforeSrc ? (
+              <div style={`position:absolute;inset:0;overflow:hidden;clip-path:inset(0 ${100 - split}% 0 0)`}>
+                <img src={beforeSrc} alt={beforeLabel} style="width:100%;height:auto;display:block" />
+              </div>
+            ) : null}
+          </div>
+          <div class="row" style="align-items:center;gap:8px;margin-top:6px">
+            <span class="caption muted">{beforeLabel}</span>
+            <input type="range" min={5} max={95} value={split} aria-label="Before and after reveal position"
+              style="flex:1" onInput={(e) => setSplit(Number((e.target as HTMLInputElement).value))} />
+            <span class="caption muted">{afterLabel}</span>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

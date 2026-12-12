@@ -35,6 +35,8 @@ final class HostControl {
             return ActionBroker.shared.handleCLI(request)
         case "trigger":
             return EventTriggerEngine.shared.handleCLI(request)
+        case "runs":
+            return RunMetricLedger.shared.handleCLI(request)
         case "schedule":
             return HomeUpcoming.shared.handle(request)
         case "lease":

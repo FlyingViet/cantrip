@@ -150,6 +150,10 @@ struct SessionTabTests {
             try await testHardwareAwareLeases()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "run-ledger" {
+            try await testRunMetricAndVisualDiffLedger()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "wait-queue-suite" {
             try await testUpcomingWaits()
             try await testWaitNoticesDuringTurn()

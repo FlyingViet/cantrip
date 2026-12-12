@@ -596,6 +596,37 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     const actText = collectText(actCard);
     expect(actText.includes("Send email to ops@example.com"), "Web action card renders explicit target headline");
     expect(actText.includes("Approve") && actText.includes("Edit") && actText.includes("Cancel"), "Web action card renders Approve, Edit, Cancel buttons");
+
+    const cmpContext = vm.createContext({
+        document: {
+            createElement: tag => ({
+                tagName: tag, children: [], className: "", textContent: "", attributes: {}, style: {},
+                append(...items) { this.children.push(...items); },
+                replaceChildren(...items) { this.children = [...items]; },
+                setAttribute(k, v) { this.attributes[k] = String(v); },
+                addEventListener() {},
+            }),
+            body: makeNode("body"),
+            addEventListener() {},
+        },
+        window: { confirm: () => true },
+        plainMentions: s => s,
+        loadLinkPreviewImage() {},
+        action() {},
+        queueAction() {},
+        render() {},
+    });
+    vm.runInContext(templateSlice("    const queueUIState=", "    function render("), cmpContext);
+    const cmpNode = cmpContext.imageCompareBlock({
+        title: "Main Screen",
+        beforeImageID: "aaaaaaaaaaaaaaaa",
+        afterImageID: "bbbbbbbbbbbbbbbb",
+        beforeLabel: "Baseline",
+        afterLabel: "Candidate",
+    });
+    const cmpText = collectText(cmpNode);
+    expect(cmpText.includes("Main Screen") && cmpText.includes("Baseline") && cmpText.includes("Candidate"),
+        "Web imageCompareBlock renders title and before/after labels");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

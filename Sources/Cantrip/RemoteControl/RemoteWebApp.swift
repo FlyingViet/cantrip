@@ -1925,6 +1925,7 @@ extension RemoteControlServer {
         const node=cdEl("div","cd-actions");for(const button of buttons){const control=cdEl("button",`cd-action${button.style==="prominent"?" prominent":""}`),icon=cardIcon(button.symbol,null,"");if(icon)control.append(icon);control.append(document.createTextNode(button.label));
           control.type="button";control.onclick=()=>confirmViewAction(ctx.viewID,button,control);node.append(control)}return node}
       case "image":{if(!b.imageID)return null;const hero=cdEl("div","link-card-hero"),img=cdEl("img");img.alt=b.accessibilityLabel||"";img.decoding="async";hero.append(img);loadLinkPreviewImage(b.imageID,img);return hero}
+      case "imageCompare":return imageCompareBlock(b)
       default:return null}}
     // A progress block (build cards): one shared timer ticks every running block's elapsed time.
     const liveProgress=new Set();let progressTimer=null;

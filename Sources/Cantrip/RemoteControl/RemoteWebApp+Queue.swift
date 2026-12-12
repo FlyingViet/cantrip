@@ -58,6 +58,17 @@ extension RemoteControlServer {
     .tab-ctrl-pill.paused{background:color-mix(in srgb,#d97706 18%,transparent);color:#f59e0b}
     .tab-ctrl-pill.steered{background:color-mix(in srgb,var(--accent) 18%,transparent);color:var(--accent)}
     .tab-ctrl-bar .grow{flex:1}
+    .cd-compare{display:grid;gap:8px;padding:10px 14px}
+    .cd-compare-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+    .cd-compare-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+    @media(max-width:560px){.cd-compare-grid{grid-template-columns:1fr}}
+    .cd-compare-pane{display:grid;gap:4px}
+    .cd-compare-pane img{width:100%;height:auto;border-radius:8px;display:block;background:var(--surface-2)}
+    .cd-compare-label{font-size:11px;font-weight:600;color:var(--secondary)}
+    .cd-compare-stage{position:relative;overflow:hidden;border-radius:10px;background:var(--surface-2)}
+    .cd-compare-stage img{width:100%;height:auto;display:block}
+    .cd-compare-overlay{position:absolute;inset:0;overflow:hidden}
+    .cd-compare-slider{width:100%;margin-top:4px}
     """
 
     static let webAppQueueScript = """
@@ -236,5 +247,32 @@ extension RemoteControlServer {
       save.onclick=async()=>{try{const payload=JSON.parse(ta.value);save.disabled=true;const ok=await queueMutate(`/api/v1/actions/${card.id}/edit`,{method:"POST",body:JSON.stringify({payload})},"Edit failed");save.disabled=false;if(ok)dlg.close()}catch(e){$("actionError").textContent=`Invalid JSON: ${e.message}`}};
       cancel.onclick=()=>dlg.close();dlg.addEventListener("close",()=>dlg.remove());
       row.append(save,cancel);dlg.append(h,ta,row);document.body.append(dlg);dlg.showModal();ta.focus()}
+    function imageCompareBlock(b){if(!b.beforeImageID||!b.afterImageID)return null;
+      const wrap=document.createElement("div");wrap.className="cd-compare";
+      const head=document.createElement("div");head.className="cd-compare-head";
+      const ttl=document.createElement("strong");ttl.textContent=b.title||"Visual comparison";
+      const toggle=document.createElement("button");toggle.type="button";toggle.className="control quiet";toggle.textContent="Slider";
+      head.append(ttl,toggle);wrap.append(head);
+      const body=document.createElement("div");wrap.append(body);
+      let mode="side";
+      const draw=()=>{body.replaceChildren();
+        const bLbl=b.beforeLabel||"Before",aLbl=b.afterLabel||"After";
+        if(mode==="side"){const grid=document.createElement("div");grid.className="cd-compare-grid";
+          for(const [id,lbl] of [[b.beforeImageID,bLbl],[b.afterImageID,aLbl]]){
+            const pane=document.createElement("div");pane.className="cd-compare-pane";
+            const cap=document.createElement("span");cap.className="cd-compare-label";cap.textContent=lbl;
+            const img=document.createElement("img");img.alt=lbl;img.decoding="async";loadLinkPreviewImage(id,img);
+            pane.append(cap,img);grid.append(pane)}body.append(grid)}
+        else{const stage=document.createElement("div");stage.className="cd-compare-stage";
+          const imgA=document.createElement("img");imgA.alt=aLbl;loadLinkPreviewImage(b.afterImageID,imgA);
+          const ov=document.createElement("div");ov.className="cd-compare-overlay";ov.style.clipPath="inset(0 50% 0 0)";
+          const imgB=document.createElement("img");imgB.alt=bLbl;loadLinkPreviewImage(b.beforeImageID,imgB);ov.append(imgB);
+          stage.append(imgA,ov);
+          const rng=document.createElement("input");rng.type="range";rng.min="5";rng.max="95";rng.value="50";rng.className="cd-compare-slider";
+          rng.setAttribute("aria-label","Before and after reveal position");
+          rng.oninput=()=>{ov.style.clipPath=`inset(0 ${100-Number(rng.value)}% 0 0)`};
+          body.append(stage,rng)}};
+      toggle.onclick=()=>{mode=mode==="side"?"slider":"side";toggle.textContent=mode==="side"?"Slider":"Side-by-side";draw()};
+      draw();return wrap}
     """
 }

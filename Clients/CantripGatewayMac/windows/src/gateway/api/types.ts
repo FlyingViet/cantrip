@@ -784,6 +784,10 @@ export interface RemoteCardBlock {
   attribution?: string;
   /** image: `GET /api/v1/link-previews/image?id=<imageID>` (only images the Mac cached). */
   imageID?: HexSHA256;
+  beforeImageID?: HexSHA256;
+  afterImageID?: HexSHA256;
+  beforeLabel?: string;
+  afterLabel?: string;
   aspectRatio?: number;
   accessibilityLabel?: string;
   /** progress (build cards): "running", "succeeded", "failed", "stopped" or "ended" (result unknown). */

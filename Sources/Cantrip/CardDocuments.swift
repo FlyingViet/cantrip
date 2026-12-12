@@ -192,6 +192,10 @@ struct CardDocument: Codable, Equatable, Sendable, Identifiable {
         var collapsed: Bool?
         var attribution: String?
         var imageID: String?
+        var beforeImageID: String?
+        var afterImageID: String?
+        var beforeLabel: String?
+        var afterLabel: String?
         var aspectRatio: Double?
         var accessibilityLabel: String?
         /// progress: "running", "succeeded", "failed", "stopped" or "ended" (result unknown).
@@ -219,7 +223,7 @@ struct CardDocument: Codable, Equatable, Sendable, Identifiable {
     /// Blocks a tool or model card may use. `progress` is only for cards Cantrip builds itself
     /// from a command it watched (build cards), so its times are always real; `actions` only for
     /// views, whose buttons post to the view they're on.
-    static let blockTypes: Set<String> = ["header", "stat", "keyValue", "strip", "chart", "list", "map", "image", "badges",
+    static let blockTypes: Set<String> = ["header", "stat", "keyValue", "strip", "chart", "list", "map", "image", "imageCompare", "badges",
                                           "notice", "table", "section", "tabs"]
 
     var version = CardDocument.version

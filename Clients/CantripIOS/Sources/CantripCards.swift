@@ -220,6 +220,10 @@ struct CantripCard: Codable, Equatable, Identifiable, Sendable {
         var collapsed: Bool?
         var attribution: String?
         var imageID: String?
+        var beforeImageID: String?
+        var afterImageID: String?
+        var beforeLabel: String?
+        var afterLabel: String?
         var accessibilityLabel: String?
         /// progress (build cards): "running", "succeeded", "failed", "stopped" or "ended".
         var status: String?
@@ -687,6 +691,7 @@ struct CantripCardPanel: View {
         case "badges": !(block.badges ?? []).filter { $0.text != nil }.isEmpty
         case "notice": block.title != nil || block.text != nil
         case "image": block.imageID.map(CantripLinkPreview.validImageID) ?? false
+        case "imageCompare": (block.beforeImageID.map(CantripLinkPreview.validImageID) ?? false) && (block.afterImageID.map(CantripLinkPreview.validImageID) ?? false)
         case "progress": block.label != nil || block.startedAt != nil
         case "section": block.title != nil || block.subtitle != nil
         case "table": (block.tableRows ?? []).contains { !$0.cells.isEmpty }
@@ -821,6 +826,7 @@ struct CantripCardBlockView: View {
             .padding(.bottom, 12)
         case "notice": notice
         case "image": CantripCardImage(imageID: block.imageID ?? "", label: block.accessibilityLabel, remote: remote)
+        case "imageCompare": CantripImageCompareBlock(block: block, remote: remote)
         case "progress": CantripCardProgressView(block: block, isFirst: isFirst)
         case "section": CantripCardSectionHeading(block: block, isFirst: isFirst)
         case "table": CantripCardTable(block: block, isFirst: isFirst)

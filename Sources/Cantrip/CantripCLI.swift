@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -21,6 +21,8 @@ enum CantripCLI {
             case "tab", "tabs": return try tab(Array(arguments.dropFirst()))
             case "action": return try action(Array(arguments.dropFirst()))
             case "trigger": return try trigger(Array(arguments.dropFirst()))
+            case "artifact": return try artifact(Array(arguments.dropFirst()))
+            case "runs": return try runs(Array(arguments.dropFirst()))
             case "handoffs": return try handoffs(Array(arguments.dropFirst()))
             case "queue": return try queue(Array(arguments.dropFirst()))
             case "restart": return try restart(Array(arguments.dropFirst()))
@@ -554,6 +556,113 @@ enum CantripCLI {
                 print(String(decoding: data, as: UTF8.self))
             } else {
                 print("Trigger \(id): \(verb) ok.")
+            }
+        default:
+            throw Failure(message: usage, code: 2)
+        }
+        return 0
+    }
+
+    /// `cantrip artifact attach --run RUN_ID [--label TEXT] [--metric k=v]... [--image PATH [--image-label NAME]]...`
+    static func artifact(_ arguments: [String]) throws -> Int32 {
+        let usage = "Usage: cantrip artifact attach --run RUN_ID [--label TEXT] [--metric k=v]... [--image PATH [--image-label NAME]]... [--json]"
+        guard arguments.first == "attach" else { throw Failure(message: usage, code: 2) }
+        var runID: String?
+        var label: String?
+        var metrics: [String] = []
+        var images: [[String: String]] = []
+        var jsonOut = false
+        var i = 1
+        while i < arguments.count {
+            let arg = arguments[i]
+            switch arg {
+            case "--run":
+                i += 1; guard i < arguments.count else { throw Failure(message: "--run needs a run ID.", code: 2) }
+                runID = arguments[i]
+            case "--label":
+                i += 1; guard i < arguments.count else { throw Failure(message: "--label needs text.", code: 2) }
+                label = arguments[i]
+            case "--metric":
+                i += 1; guard i < arguments.count else { throw Failure(message: "--metric needs key=value.", code: 2) }
+                metrics.append(arguments[i])
+            case "--image":
+                i += 1; guard i < arguments.count else { throw Failure(message: "--image needs a file path.", code: 2) }
+                let imgPath = (arguments[i] as NSString).expandingTildeInPath
+                var imgLabel = ""
+                if i + 2 < arguments.count, arguments[i + 1] == "--image-label" {
+                    imgLabel = arguments[i + 2]
+                    i += 2
+                }
+                images.append(["path": imgPath, "label": imgLabel])
+            case "--json":
+                jsonOut = true
+            default:
+                throw Failure(message: "Unknown option “\(arg)” for `cantrip artifact attach`.", code: 2)
+            }
+            i += 1
+        }
+        guard let runID, !runID.isEmpty else { throw Failure(message: usage, code: 2) }
+        var payload: [String: Any] = ["command": "runs", "action": "attach", "runID": runID, "metrics": metrics, "images": images]
+        payload["label"] = label
+        payload["tabID"] = ProcessInfo.processInfo.environment[TabInsight.tabIDVariable]
+        let res = try request(payload)
+        if jsonOut {
+            let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+            print(String(decoding: data, as: UTF8.self))
+        } else {
+            print("Attached \(metrics.count) metric(s) and \(images.count) image(s) to run \(runID).")
+        }
+        return 0
+    }
+
+    /// `cantrip runs compare RUN_A RUN_B [--post-card] [--tab TAB_ID] [--json]` | `cantrip runs list [--json]`
+    static func runs(_ arguments: [String]) throws -> Int32 {
+        let jsonOut = arguments.contains("--json")
+        let usage = "Usage: cantrip runs list [--json] | compare RUN_A RUN_B [--post-card] [--tab TAB_ID] [--json]"
+        switch arguments.first {
+        case nil, "list":
+            let res = try request(["command": "runs", "action": "list"])
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let list = res["runs"] as? [[String: Any]] ?? []
+                if list.isEmpty { print("No runs recorded in ledger yet.") }
+                for r in list {
+                    let mCount = (r["metrics"] as? [[String: Any]])?.count ?? 0
+                    let iCount = (r["images"] as? [[String: Any]])?.count ?? 0
+                    print("\(r["runID"] as? String ?? "")  (\(mCount) metrics, \(iCount) images)")
+                }
+            }
+        case "compare":
+            let postCard = arguments.contains("--post-card")
+            var tabID: String?
+            if let idx = arguments.firstIndex(of: "--tab"), idx + 1 < arguments.count {
+                tabID = arguments[idx + 1]
+            }
+            var positional: [String] = []
+            var skipNext = false
+            for arg in arguments.dropFirst() {
+                if skipNext { skipNext = false; continue }
+                if arg == "--tab" { skipNext = true; continue }
+                if arg.hasPrefix("-") { continue }
+                positional.append(arg)
+            }
+            guard positional.count == 2 else { throw Failure(message: usage, code: 2) }
+            var payload: [String: Any] = ["command": "runs", "action": "compare", "runA": positional[0], "runB": positional[1], "postCard": postCard]
+            payload["tabID"] = tabID
+            let res = try request(payload)
+            if jsonOut {
+                let data = try JSONSerialization.data(withJSONObject: res, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                let improved = res["improvedCount"] as? Int ?? 0
+                let regressed = res["regressedCount"] as? Int ?? 0
+                let pairs = (res["imagePairs"] as? [[String: Any]])?.count ?? 0
+                print("Run Diff: \(positional[0]) -> \(positional[1]) (\(improved) improved, \(regressed) regressed, \(pairs) visual pairs)")
+                for m in (res["metrics"] as? [[String: Any]] ?? []) {
+                    print("  \(m["key"] as? String ?? ""): \(m["formattedBefore"] as? String ?? "—") -> \(m["formattedAfter"] as? String ?? "—")  \(m["formattedDelta"] as? String ?? "") [\(m["verdictLabel"] as? String ?? "")]")
+                }
             }
         default:
             throw Failure(message: usage, code: 2)
