@@ -144,6 +144,24 @@ enum HardwareLeaseEvaluator {
         return (text?.isEmpty == false) ? String(text!.prefix(64)) : "active GPU job"
     }
 
+    /// Reads a persisted `HardwareLeaseGate` directly from `resource-leases.json` (safe from CLI and background threads).
+    static func persistedHardwareGate(
+        for resource: String,
+        url: URL = CantripPaths.cache("resource-leases.json")
+    ) -> HardwareLeaseGate? {
+        struct PersistedEnvelope: Decodable {
+            var hardwareGates: [HardwareLeaseGate]?
+        }
+        guard let data = try? Data(contentsOf: url),
+              let envelope = try? JSONDecoder().decode(PersistedEnvelope.self, from: data) else {
+            return nil
+        }
+        let target = resource.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return envelope.hardwareGates?.first {
+            $0.resource.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == target
+        }
+    }
+
     static func evaluate(
         gate: HardwareLeaseGate,
         memory: SimulatorPool.Memory,

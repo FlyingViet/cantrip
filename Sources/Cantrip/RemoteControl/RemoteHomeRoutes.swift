@@ -413,6 +413,7 @@ extension RemoteControlServer {
         func backgroundSnapshot() -> CantripHomeBackgroundSnapshot {
             var value = store.backgroundSnapshot()
             value.builds = Self.buildQueueSnapshot(manager: manager)
+            value.fleet = FleetCoordinator.shared.cachedBackgroundSnapshot()
             return value
         }
         // The Background list, with each tab's running background agents (`tabTasks`) beside Home's runs.

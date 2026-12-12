@@ -872,6 +872,8 @@ struct CantripHomeBackgroundSnapshot: Encodable {
     var supportsStop = true
     /// The build queue on this Mac ("Heavy builds take turns"); nil while it's off and empty.
     var builds: BuildQueue.Snapshot? = nil
+    /// Cached multi-device compute fleet telemetry (`~/.cache/Cantrip/fleet/workers.json`); nil when unconfigured.
+    var fleet: FleetSnapshot? = nil
 }
 
 struct CantripHomeError: LocalizedError {

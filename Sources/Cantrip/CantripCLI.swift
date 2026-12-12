@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "schedule", "privacy", "muse", "mascot", "protocol", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "privacy", "muse", "mascot", "protocol", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -38,6 +38,7 @@ enum CantripCLI {
             case "env": return EnvironmentCLI.main(Array(arguments.dropFirst()))
             case "weather": try weather(Array(arguments.dropFirst()))
             case "build-queue": return try buildQueue(Array(arguments.dropFirst()))
+            case "fleet": return try FleetCLI.main(Array(arguments.dropFirst()))
             case "schedule": return try schedule(Array(arguments.dropFirst()))
             case "privacy": return try privacy(Array(arguments.dropFirst()))
             case "muse": return try muse(Array(arguments.dropFirst()))
@@ -107,6 +108,7 @@ enum CantripCLI {
                                   for simulatorPoolIdleMinutes, delete members the pool no longer keeps once free,
                                   and old temporary copies; prints the space freed
       cantrip build-queue         Builds running and waiting for a slot (buildQueueEnabled, buildQueueSlots)
+      cantrip fleet status|pick|run|fanout   Capability-based multi-device fleet load balancer (workers.json)
       cantrip goal list|show|create|pause|resume|cancel|evaluate|advance
                                   Manage multi-milestone Goal DAGs, exit predicates, and circuit breakers (`cantrip goal help`)
       cantrip lease acquire|release|renew|list|status

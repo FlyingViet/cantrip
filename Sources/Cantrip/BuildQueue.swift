@@ -66,6 +66,37 @@ enum BuildQueue {
         }
     }
 
+    /// Maps a build tool (`xcodebuild`, `swift`, `swiftc`, `clang`, `metal`) to its fleet capability
+    /// and recommends an online higher-headroom remote worker when local resources hit pressure or
+    /// slot saturation (honoring local `HardwareLeaseGate` and returning `nil` to fall back locally).
+    static func fleetOffloadCandidate(
+        forTool tool: String,
+        resources: Resources = .current(),
+        localSlotsFull: Bool = false,
+        minRAMGB: Double = 4.0,
+        coordinator: FleetCoordinator = .shared,
+        leaseGate: HardwareLeaseGate? = HardwareLeaseEvaluator.persistedHardwareGate(for: "build-slot"),
+        memory: SimulatorPool.Memory = .current()
+    ) -> FleetWorkerSnapshot? {
+        let gateBlocked: Bool = {
+            guard let leaseGate else { return false }
+            return !HardwareLeaseEvaluator.evaluate(gate: leaseGate, memory: memory).admits
+        }()
+        guard resources.isBusy || localSlotsFull || gateBlocked else { return nil }
+        let capability: String = switch tool.lowercased() {
+        case "xcodebuild": "xcode"
+        case "swift", "swiftc": "swift-macos"
+        case "metal", "metallib": "metal-shaders"
+        default: "llvm-arm64"
+        }
+        return coordinator.offloadCandidate(
+            capability: capability,
+            localResources: resources,
+            localSlotsFull: localSlotsFull || gateBlocked,
+            minRAMGB: minRAMGB
+        )
+    }
+
     // MARK: Priority
 
     enum Priority: Int, Codable, Comparable {

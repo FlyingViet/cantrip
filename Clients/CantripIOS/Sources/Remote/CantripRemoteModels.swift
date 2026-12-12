@@ -1283,6 +1283,37 @@ struct CantripHomeBackgroundSnapshot: Decodable, Equatable {
     var builds: CantripBuildQueueSnapshot? = nil
     /// Tabs with background agents still running, in tab order; nil when none or from older Macs.
     var tabTasks: [CantripTabBackgroundTasks]? = nil
+    /// Multi-device compute fleet telemetry (`~/.cache/Cantrip/fleet/workers.json`); nil when unconfigured.
+    var fleet: CantripFleetSnapshot? = nil
+}
+
+struct CantripFleetWorkerSnapshot: Decodable, Equatable, Identifiable {
+    let id: String
+    let label: String
+    let transport: String
+    let os: String
+    let arch: String
+    let state: String
+    let capabilities: [String]
+    let maxSlots: Int
+    let activeSlots: Int
+    let cores: Int
+    let totalRAMGB: Double
+    let freeRAMGB: Double
+    let freeDiskGB: Double
+    let cpuIdlePct: Double
+    let headroomScore: Double
+    var protectedProcess: String? = nil
+    var backoffUntil: Double? = nil
+    var note: String? = nil
+    let probedAt: Double
+}
+
+struct CantripFleetSnapshot: Decodable, Equatable {
+    let workers: [CantripFleetWorkerSnapshot]
+    let generatedAt: Double
+    let onlineCount: Int
+    let totalCount: Int
 }
 
 /// A tab's running background agents, as its replies list them.

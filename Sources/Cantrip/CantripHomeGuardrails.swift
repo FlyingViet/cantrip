@@ -253,6 +253,9 @@ enum DuplexVoiceToolPolicy {
             return true
         case "status", "build-queue":
             return rest.allSatisfy { $0 == "--json" }
+        case "fleet":
+            let action = rest.first?.lowercased() ?? "status"
+            return action == "status" || action == "pick"
         case "tab", "tabs":
             let action = rest.first?.lowercased() ?? "list"
             if action == "list" {

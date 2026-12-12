@@ -2266,6 +2266,37 @@ export interface HomeBackgroundSnapshot {
   builds?: BuildQueueSnapshot;
   /** Tabs with background agents still running, in tab order; absent when none. */
   tabTasks?: TabBackgroundTasks[];
+  /** Multi-device compute fleet telemetry; absent when no fleet workers are configured. */
+  fleet?: FleetSnapshot;
+}
+
+export interface FleetWorkerSnapshot {
+  id: string;
+  label: string;
+  transport: "local" | "ssh";
+  os: "macos" | "windows" | "linux";
+  arch: string;
+  state: "online" | "offline" | "busy-protected" | "saturated" | "disabled";
+  capabilities: string[];
+  maxSlots: Int;
+  activeSlots: Int;
+  cores: Int;
+  totalRAMGB: number;
+  freeRAMGB: number;
+  freeDiskGB: number;
+  cpuIdlePct: number;
+  headroomScore: number;
+  protectedProcess?: string;
+  backoffUntil?: UnixSeconds;
+  note?: string;
+  probedAt: UnixSeconds;
+}
+
+export interface FleetSnapshot {
+  workers: FleetWorkerSnapshot[];
+  generatedAt: UnixSeconds;
+  onlineCount: Int;
+  totalCount: Int;
 }
 
 /** A tab's running background agents, each as its replies list them. */
