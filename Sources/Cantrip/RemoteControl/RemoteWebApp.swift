@@ -9,9 +9,9 @@ extension RemoteControlServer {
         return encoder
     }
 
-    static let webAppRevision = SHA256.hash(data: Data((webAppTemplate + autonomyWebStyles + autonomyWebScript).utf8))
+    static let webAppRevision = SHA256.hash(data: Data((webAppTemplate + autonomyWebStyles + autonomyWebScript + harnessWebStyles + harnessWebScript).utf8))
         .map { String(format: "%02x", $0) }.joined()
-    static let webApp = applyingAutonomyWebAssets(webAppTemplate)
+    static let webApp = applyingHarnessWebAssets(applyingAutonomyWebAssets(webAppTemplate))
         .replacingOccurrences(of: "__CANTRIP_UI_REVISION__", with: webAppRevision)
         .replacingOccurrences(of: "__PRIVATE_OPENAI_LABEL__", with: PrivateLocalAPI.openAI.pickerLabel)
     static let webAppTemplate = """
@@ -277,6 +277,7 @@ extension RemoteControlServer {
     #tasksPanel .upcoming-action{flex:none;min-height:34px;padding:4px 12px;font-size:13px}#tasksPanel .upcoming-action[aria-busy=true]{opacity:.55;cursor:progress}#tasksPanel .upcoming-more{min-height:34px;margin-top:6px;padding:4px 12px;font-size:13px}
     .upcoming-note{margin:0 0 10px;padding:7px 10px;border-radius:8px;background:var(--surface-2);font-size:13px;overflow-wrap:anywhere}.upcoming-empty{margin:0 0 6px;padding:4px 2px;font-size:14px}
     __AUTONOMY_WEB_STYLES__
+    __HARNESS_WEB_STYLES__
     .views-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0;padding:0;list-style:none}.view-thumb{position:relative;display:flex;flex-direction:column;box-sizing:border-box;height:196px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--surface);overflow:hidden}.views-grid.narrow .view-thumb{height:176px}.view-thumb:hover{background:var(--surface-2)}
     .view-thumb-open{position:absolute;inset:0;z-index:1;width:100%;height:100%;margin:0;padding:0;border:0;border-radius:inherit;background:transparent;cursor:pointer}.view-thumb-open:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
     .view-thumb-body{display:flex;flex:1;flex-direction:column;min-height:0;pointer-events:none}.view-thumb-top{display:flex;align-items:center;gap:6px;min-width:0;padding:0 2px}.view-thumb-icon{width:17px;height:17px;color:var(--accent)}.view-thumb-name{flex:0 1 auto;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:14px;font-weight:650}.view-thumb-badge{width:13px;height:13px;color:var(--secondary)}
@@ -332,7 +333,7 @@ extension RemoteControlServer {
     <div class="prompt-row"><input id="draft" type="text" placeholder="How can I help you?" autocomplete="off" role="combobox" aria-autocomplete="list" aria-haspopup="listbox" aria-expanded="false" aria-controls="slashList"><div id="slashPopover" class="slash-popover hidden"><div id="slashList" role="listbox" aria-label="Commands"></div><div id="slashLoading" class="slash-info hidden"><span class="spinner" aria-hidden="true"></span>Loading commands…</div><div id="slashInfo" class="slash-info hidden"></div></div><div id="slashStatus" class="sr-only" role="status" aria-live="polite"></div><div id="mentionPopover" class="slash-popover hidden"><div id="mentionList" role="listbox" aria-label="Tab suggestions"></div><div id="mentionInfo" class="slash-info hidden"></div></div><div id="mentionStatus" class="sr-only" role="status" aria-live="polite"></div><button id="locationButton" class="round" aria-haspopup="dialog" aria-label="Location sharing is off" title="Location: Off. Share this device's location with your messages"><svg class="location-icon" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 1.5 1.5 7l5.5 2 2 5.5z"/></svg></button><button id="resume" class="control quiet hidden">Resume</button><button id="stop" class="round danger hidden" title="Stop" aria-label="Stop">■</button><button id="send" class="round primary" title="Send" aria-label="Send">↑</button></div>
     <div id="mentionChips" class="mention-chips" role="list" aria-label="Mentioned tabs"></div>
     <div id="replyBanner" class="reply-banner hidden" role="status"><div class="reply-banner-body"><span id="replyBannerHead" class="reply-banner-head"></span><span id="replyBannerExcerpt" class="reply-banner-excerpt"></span></div><button id="replyCancel" type="button" class="control quiet" aria-label="Cancel reply" title="Cancel reply">×</button></div>
-    <div class="tools"><nav id="sessions" aria-label="Remote sessions"></nav><button id="newSection" class="round hidden" title="New section" aria-label="New section"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z"/><path d="M8 7.5v4M6 9.5h4"/></svg></button><button id="newSession" class="round" title="New remote session" aria-label="New remote session">+</button><a id="openFamiliarWeb" class="control quiet" href="/familiar" style="text-decoration:none" title="Open Familiar Atmosphere">✦ Familiar</a><button id="homeTasks" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home tasks">Tasks</button><button id="homeArtifacts" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home artifacts">Artifacts</button><button id="homeBackground" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home background runs">Background</button>    <button id="homeStartFresh" class="control quiet hidden" title="Keep Home's messages, but don't send them to the model">Start Fresh</button><button id="toggleInspector" class="control quiet" title="Toggle Activity Inspector" aria-expanded="false">Inspector</button><span class="tools-spacer"></span>
+    <div class="tools"><nav id="sessions" aria-label="Remote sessions"></nav><button id="newSection" class="round hidden" title="New section" aria-label="New section"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M1.5 4.5v8a1 1 0 0 0 1 1h11a1 1 0 0 0 1-1V6a1 1 0 0 0-1-1H8L6.5 3.5h-4a1 1 0 0 0-1 1z"/><path d="M8 7.5v4M6 9.5h4"/></svg></button><button id="newSession" class="round" title="New remote session" aria-label="New remote session">+</button><a id="openFamiliarWeb" class="control quiet" href="/familiar" style="text-decoration:none" title="Open Familiar Atmosphere">✦ Familiar</a><button id="homeTasks" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home tasks">Tasks</button><button id="homeArtifacts" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home artifacts">Artifacts</button><button id="homeBackground" class="control quiet hidden" aria-haspopup="dialog" title="Cantrip Home background runs">Background</button>    <button id="homeStartFresh" class="control quiet hidden" title="Keep Home's messages, but don't send them to the model">Start Fresh</button><button id="tabSandboxPill" class="control quiet sandbox-pill hidden" title="Seatbelt Sandbox">🛡 Off</button><button id="toggleInspector" class="control quiet" title="Toggle Activity Inspector" aria-expanded="false">Inspector</button><span class="tools-spacer"></span>
     <select id="mode" aria-label="Delivery override"><option value="auto">Auto</option><option value="queue">Queue</option><option value="interrupt">Redirect</option><option value="inject">Inject</option></select>
     <span class="connection"><span class="connection-dot"></span><span class="connection-label">Connected</span></span><button id="forget" class="control quiet">Unpair</button></div>
     <div id="sessionProgress" class="run-status hidden" role="status" aria-live="polite" aria-atomic="true"><span id="sessionProgressText"></span></div>
@@ -368,13 +369,13 @@ extension RemoteControlServer {
     <div class="tab-actions"><button id="sectionCancel" type="button" class="control">Cancel</button><button id="sectionSave" type="submit" class="control primary">Save</button></div>
     </form></dialog>
     <dialog id="modelEditor" aria-labelledby="modelTitle"><form id="modelForm">
-    <strong id="modelTitle">Model Settings</strong><span id="modelTabTitle"></span>
+    <strong id="modelTitle">Tab Settings</strong><span id="modelTabTitle"></span>
     <label id="modelBackendLabel" class="hidden">Backend<select id="modelBackend" aria-describedby="modelBackendNote"></select></label><span id="modelBackendNote" class="muted hidden" role="status"></span>
     <label><input id="modelDefaults" type="checkbox">Use Mac defaults</label>
     <label>Model<select id="modelChoice"></select></label><label>Effort<select id="modelEffort"></select></label>
     <label>Context window<select id="modelContext"></select></label><span id="modelBudget" class="muted"></span>
     <p class="muted">Only this tab changes. Save while idle; the next prompt uses the new settings and continues the same conversation. Long context may cost more.</p>
-    <div id="modelError" role="alert"></div>
+    <div id="modelError" role="alert"></div>__HARNESS_SANDBOX_HTML__
     <fieldset id="fallbackBox" class="hidden"><legend>Usage limit fallbacks (all tabs)</legend>
     <span class="muted">When a backend hits its usage limit, the task continues on the first backup here that isn't at its limit too.</span>
     <ol id="fallbackList" class="fallback-list"></ol><label>Add a backup<select id="fallbackAdd"></select></label>
@@ -395,7 +396,7 @@ extension RemoteControlServer {
     <p class="muted">Every backend shares these. Sign-ins open in the agent Chrome; approve them here.</p><div id="mcpError" role="alert"></div><div id="mcpList"></div></dialog>
     <dialog id="policyEditor" aria-labelledby="policyTitle"><div class="tasks-bar"><strong id="policyTitle" class="grow">Agent Policy</strong><button id="policyReload" type="button" class="control">Reload</button><button id="policyDone" type="button" class="control">Done</button></div>
     <p class="muted">Every tab, child tab and Home run checks each tool call against these rules on every backend. Deny beats ask, and ask beats allow. Anything no rule covers runs when Act on my behalf is on and asks when it's off.</p>
-    <label><input id="policyEnabled" type="checkbox"> Check every tab against the policy</label><span id="policyFile" class="muted"></span>
+    <label><input id="policyEnabled" type="checkbox"> Check every tab against the policy</label><span id="policyFile" class="muted"></span><div class="tab-actions" style="margin:6px 0"><button id="policySandboxTestBtn" type="button" class="control">Run Seatbelt Sandbox Test</button><span id="policySandboxOut" class="muted"></span></div>
     <div id="policyError" role="alert"></div><div id="policyRules"></div>
     <details id="policyAddBox"><summary>Add a rule</summary><form id="policyAdd">
     <label>ID<input id="policyAddID" maxlength="60" autocomplete="off" placeholder="no-release-on-fridays"></label>
@@ -672,7 +673,7 @@ extension RemoteControlServer {
           if(tabLink&&(sessions.some(s=>s.id===tabLink)||agentSessionMap.has(tabLink))){selectTab(tabLink);tabLink=null;history.replaceState(null,"",location.pathname+location.search)}
           if(!selected||(!sessions.some(s=>s.id===selected)&&!agentSessionMap.has(selected)))selectTab(listed.sessions[0]?.id||listed.home?.id||null);
           requestSelection=selected;
-          renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID)||agentSessionMap.get(detailID);
+          renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID)||agentSessionMap.get(detailID);if(typeof renderSandboxPill==="function")renderSandboxPill(summary);
             if(cached)render(cached);else if(renderedSession!==detailID)render(null);
             if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision){
               const suffix=cached?.historyRevision?`?revision=${encodeURIComponent(cached.historyRevision)}`:"";
@@ -889,7 +890,7 @@ extension RemoteControlServer {
       $("modelSave").disabled=disabled||!state.data||(Boolean(reason)&&!backendOnly)||Boolean(invalid)||state.needsReload;
       $("modelReload").disabled=disabled;$("modelRefresh").disabled=disabled;$("modelCancel").disabled=state.saving}
     function editModelSettings(item){if(!item)return;if(item.isLocalPrivate){editPrivateSettings(item);return}modelEditorState={id:item.id,token,data:null,draft:null,usesDefaults:true,backend:"mac",savedBackend:"mac",loading:false,saving:false,error:"",needsReload:false};
-      $("modelTabTitle").textContent=item.title;$("modelEditor").showModal();loadModelSettings(true);loadFallback();loadTiers()}
+      $("modelTabTitle").textContent=item.title;$("modelEditor").showModal();loadModelSettings(true);if(typeof loadTabSandbox==="function")loadTabSandbox(item.id);loadFallback();loadTiers()}
     // `backend` shows the tab as it would be there (nothing saved; Save keeps the loaded revision). A reload without one returns to the saved backend.
     async function loadModelSettings(replaceDraft=false,refreshModels=false,backend=null){const state=modelEditorState;if(!state||state.loading||state.saving)return;state.loading=true;if(backend)state.backend=backend;renderModelSettings();
       const current=()=>modelEditorState===state&&token===state.token;
@@ -2628,6 +2629,7 @@ extension RemoteControlServer {
     function showUpcomingNote(state,message){clearTimeout(state.upcomingNoteTimer);state.upcomingNote=message;setText($("tasksStatus"),message);
       state.upcomingNoteTimer=message?setTimeout(()=>{if(state!==tasksState)return;state.upcomingNote="";if(!state.taskID&&!state.viewID)renderTasks()},6000):null}
     __AUTONOMY_WEB_SCRIPT__
+    __HARNESS_WEB_SCRIPT__
     // Views (docs/views.md): Home's saved screens, pinned first, as a grid of thumbnails. Cantrip sends each as a card built from its sources.
     // Each Views/Goals/Leases/Upcoming/Tasks heading collapses its section; this browser remembers it ("1" collapsed).
     const homeSectionKeys={views:"cantrip.home.views.collapsed",decisions:"cantrip.home.decisions.collapsed",goals:"cantrip.home.goals.collapsed",leases:"cantrip.home.leases.collapsed",upcoming:"cantrip.home.upcoming.collapsed",tasks:"cantrip.home.tasks.collapsed"},viewThumbs=new Map(),viewThumbsLoading=new Set();

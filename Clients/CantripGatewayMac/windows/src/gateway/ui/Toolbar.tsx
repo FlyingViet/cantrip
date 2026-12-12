@@ -283,6 +283,19 @@ function TabRunControls(): JSX.Element | null {
 
   return (
     <>
+      {session.supportsSandbox === true && !session.isLocalPrivate ? (
+        <button
+          type="button"
+          class={`glass-btn sandbox-pill ${session.sandboxMode === "workspace-write-offline" ? "offline" : session.sandboxMode === "workspace-write" ? "write" : "off"}`}
+          disabled={disabled}
+          data-id="tab.sandbox.pill"
+          title={`Seatbelt Sandbox: ${session.sandboxMode === "workspace-write" ? "Workspace Write" : session.sandboxMode === "workspace-write-offline" ? "Workspace Offline" : "Off"} — click for Tab Settings`}
+          onClick={() => nav.openModelSettings(session)}
+        >
+          <Icon name={session.sandboxMode === "workspace-write" || session.sandboxMode === "workspace-write-offline" ? "lock.shield.fill" : "shield.slash"} size={14} />
+          <span>{session.sandboxMode === "workspace-write" ? "Write" : session.sandboxMode === "workspace-write-offline" ? "Offline" : "Off"}</span>
+        </button>
+      ) : null}
       {isPaused ? (
         <span class="pill warning" title={session.tabPausedReason || "Tab paused"} data-id="tab.state.paused">
           <Icon name="pause.circle" size={12} />

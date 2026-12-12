@@ -260,6 +260,18 @@ extension CantripRemoteModel {
         try await performHistoryRead { try await $0.privateLocalSettings(id: id) }
     }
 
+    func tabSandbox(id: String) async throws -> CantripTabSandboxSnapshot {
+        try await performHistoryRead { try await $0.tabSandbox(id: id) }
+    }
+
+    func updateTabSandbox(id: String, mode: String?) async throws -> CantripTabSandboxSnapshot {
+        try await performHistoryRead { try await $0.updateTabSandbox(id: id, mode: mode) }
+    }
+
+    func runSandboxSelfTest(mode: String = "workspace-write-offline") async throws -> CantripSandboxSelfTestReport {
+        try await performHistoryRead { try await $0.runSandboxSelfTest(mode: mode) }
+    }
+
     /// Reads a tab's terminal; never holds the polling/mutation gate.
     func terminal(sessionID: String, from: Int?, epoch: String?) async throws -> CantripTerminalSnapshot {
         try await performHistoryRead { try await $0.terminal(sessionID: sessionID, from: from, epoch: epoch) }

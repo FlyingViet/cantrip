@@ -589,6 +589,32 @@ struct LauncherView: View {
                     .hoverHint("Git quick actions for this repo", $toolbarHint)
             }
 
+            if !session.isLocalPrivate && !session.isMuseTab {
+                let sbMode = session.effectiveSandboxMode
+                Button(action: { modelSettingsSession = session }) {
+                    HStack(spacing: 3) {
+                        Image(systemName: sbMode.isActive ? "checkmark.shield.fill" : "shield.slash")
+                            .font(.system(size: 10.5))
+                        Text(sbMode.shortLabel)
+                            .font(.caption2.weight(.medium))
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .foregroundStyle(sbMode == .workspaceWriteOffline ? Color.indigo : (sbMode == .workspaceWrite ? Color.accentColor : Color.orange))
+                    .background(
+                        Capsule().fill((sbMode == .workspaceWriteOffline ? Color.indigo : (sbMode == .workspaceWrite ? Color.accentColor : Color.orange)).opacity(sbMode.isActive ? 0.12 : 0.06))
+                    )
+                    .overlay(
+                        Capsule().strokeBorder((sbMode == .workspaceWriteOffline ? Color.indigo : (sbMode == .workspaceWrite ? Color.accentColor : Color.orange)).opacity(sbMode.isActive ? 0.35 : 0.55), lineWidth: 0.75)
+                    )
+                }
+                .buttonStyle(.plain)
+                .help("Seatbelt Sandbox: \(sbMode.displayName) — click to configure Tab Settings")
+                .hoverHint("Seatbelt Sandbox (\(sbMode.displayName)) — click for Tab Settings", $toolbarHint)
+                .accessibilityLabel("Seatbelt sandbox \(sbMode.displayName)")
+            }
+
             if let hint = toolbarHint {
                 Text(hint)
                     .font(.caption)

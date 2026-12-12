@@ -713,6 +713,7 @@ struct CantripModelSettingsView: View {
                 modelSection
                 effortSection
                 advancedSection
+                CantripTabSandboxSection(model: model, session: session)
                 if let message {
                     Section { Text(message).foregroundStyle(.orange).accessibilityIdentifier("modelSettings.error") }
                 }
@@ -721,7 +722,7 @@ struct CantripModelSettingsView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Model Settings")
+            .navigationTitle("Tab Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

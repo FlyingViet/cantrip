@@ -1,0 +1,1401 @@
+import CryptoKit
+import Darwin
+import Foundation
+
+// MARK: - Errors
+
+struct WorkspaceSandboxError: LocalizedError, Equatable {
+    let status: Int
+    let message: String
+
+    init(_ status: Int = 400, _ message: String) {
+        self.status = status
+        self.message = message
+    }
+
+    var errorDescription: String? { message }
+}
+
+// MARK: - Resolution & Snapshots
+
+struct WorkspaceSandboxResolution: Equatable, Sendable {
+    let effectiveMode: WorkspaceSandboxMode
+    let tabOverride: WorkspaceSandboxMode?
+    let projectDefault: WorkspaceSandboxMode?
+    let projectPath: String?
+    let policyLoadError: String?
+
+    var inheritedFromProject: Bool { tabOverride == nil && projectDefault != nil }
+    var failClosedReason: String? {
+        guard effectiveMode.isActive, let policyLoadError, !policyLoadError.isEmpty else { return nil }
+        return "Agent Policy failed to load (\(policyLoadError)); sandboxed execution is halted fail-closed."
+    }
+}
+
+struct SandboxViolationRecord: Codable, Equatable, Identifiable, Sendable {
+    let id: UUID
+    let timestamp: Date
+    let mode: WorkspaceSandboxMode
+    let operation: String
+    let pathSummary: String
+    let detail: String
+    let blockedByAgentPolicy: Bool
+}
+
+struct SandboxSelfTestCheck: Codable, Equatable, Sendable {
+    let id: String
+    let label: String
+    let passed: Bool
+    let expectedOutcome: String
+    let actualOutcome: String
+    let exitCode: Int32
+}
+
+struct SandboxSelfTestReport: Codable, Equatable, Sendable {
+    let timestamp: Date
+    let mode: WorkspaceSandboxMode
+    let sandboxExecPath: String
+    let passed: Bool
+    let durationMS: Int
+    let checks: [SandboxSelfTestCheck]
+}
+
+struct WorkspaceSandboxProfile: Equatable, Sendable {
+    let mode: WorkspaceSandboxMode
+    let workspaceRealPath: String
+    let privateTempDir: String
+    let writableRoots: [String]
+    let gitWorktreeGrants: [String]
+    let sbpl: String
+    let sha256: String
+}
+
+/// Materialized 0600 SBPL profile file written outside every sandbox-writable directory.
+final class MaterializedSandboxProfile: @unchecked Sendable {
+    let fileURL: URL
+    let profile: WorkspaceSandboxProfile
+    private var cleaned = false
+    private let lock = NSLock()
+
+    init(fileURL: URL, profile: WorkspaceSandboxProfile) {
+        self.fileURL = fileURL
+        self.profile = profile
+    }
+
+    func cleanup() {
+        lock.withLock {
+            guard !cleaned else { return }
+            cleaned = true
+            try? FileManager.default.removeItem(at: fileURL)
+        }
+    }
+
+    deinit {
+        cleanup()
+    }
+}
+
+// MARK: - Core Engine
+
+enum WorkspaceSandbox {
+    static let sandboxExecPath = "/usr/bin/sandbox-exec"
+    static let isAvailableOnHost: Bool = FileManager.default.isExecutableFile(atPath: sandboxExecPath)
+
+    /// Cloud CLI backends require outbound HTTPS to remote LLM APIs and are refused in offline mode.
+    static func isCloudBackend(_ backend: BackendKind) -> Bool {
+        switch backend {
+        case .copilot, .copilotRemote, .claudeCode, .codex, .antigravity: return true
+        case .localModel: return false
+        }
+    }
+
+    /// Resolves a tab's effective sandbox mode from per-tab override and longest-matching project default.
+    static func resolve(
+        tabOverride: WorkspaceSandboxMode?,
+        workdir: String,
+        policy: AgentPolicyDocument? = nil,
+        policyLoadError: String? = nil
+    ) -> WorkspaceSandboxResolution {
+        let store = AgentPolicyGate.store
+        let document = policy ?? store.current()
+        let loadError = policyLoadError ?? store.loadError
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let normalizedWorkdir = (try? canonicalRealPath(workdir, requireExisting: false))
+            ?? AgentPolicyMatcher.canonical(workdir.isEmpty ? home : workdir)
+
+        var bestProject: (path: String, mode: WorkspaceSandboxMode)?
+        for project in document.projects {
+            guard let projectMode = project.sandboxMode else { continue }
+            let expanded = AgentPolicyMatcher.expandHome(project.path, home: home)
+            let canonicalProject = (try? canonicalRealPath(expanded, requireExisting: false))
+                ?? AgentPolicyMatcher.canonical(expanded)
+            let prefix = canonicalProject.hasSuffix("/") ? canonicalProject : canonicalProject + "/"
+            if normalizedWorkdir == canonicalProject || normalizedWorkdir.hasPrefix(prefix) {
+                if bestProject == nil || canonicalProject.count > bestProject!.path.count {
+                    bestProject = (canonicalProject, projectMode)
+                }
+            }
+        }
+        let effective = tabOverride ?? bestProject?.mode ?? .off
+        return WorkspaceSandboxResolution(
+            effectiveMode: effective,
+            tabOverride: tabOverride,
+            projectDefault: bestProject?.mode,
+            projectPath: bestProject?.path,
+            policyLoadError: loadError
+        )
+    }
+
+    /// Validates that launching `backend` in `mode` for `workdir` is allowed and safe.
+    static func validateLaunch(
+        mode: WorkspaceSandboxMode,
+        backend: BackendKind?,
+        workdir: String,
+        policyLoadError: String? = nil
+    ) throws {
+        guard mode.isActive else { return }
+        guard isAvailableOnHost else {
+            throw WorkspaceSandboxError(500, "macOS Seatbelt (/usr/bin/sandbox-exec) is not available on this host.")
+        }
+        if let loadError = policyLoadError ?? AgentPolicyGate.store.loadError, !loadError.isEmpty {
+            throw WorkspaceSandboxError(503, "Agent Policy failed to load (\(loadError)). Refusing to start sandboxed tab fail-closed.")
+        }
+        if mode.isOffline, let backend, isCloudBackend(backend) {
+            throw WorkspaceSandboxError(
+                409,
+                "Workspace Offline mode blocks all outbound network at the kernel level, so cloud backend \(backend.rawValue) cannot run here. Switch this tab to a local backend or use Workspace Write."
+            )
+        }
+        _ = try validatedWorkspaceRoot(workdir)
+    }
+
+    // MARK: - Strict Path Validation & Canonicalization
+
+    private static let forbiddenWorkspaceRoots: Set<String> = [
+        "/", "/Users", "/System", "/Library", "/Applications",
+        "/private", "/private/var", "/var", "/private/tmp", "/tmp",
+        "/Volumes", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/dev"
+    ]
+
+    /// Resolves `rawPath` using POSIX `realpath(3)` across existing ancestors; rejects NUL/CR/LF and relative paths.
+    static func canonicalRealPath(_ rawPath: String, requireExisting: Bool = true) throws -> String {
+        let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            throw WorkspaceSandboxError(400, "Path must not be empty.")
+        }
+        guard !trimmed.contains("\0"), !trimmed.contains("\n"), !trimmed.contains("\r") else {
+            throw WorkspaceSandboxError(400, "Path contains forbidden control characters.")
+        }
+        let expanded: String
+        if trimmed == "~" {
+            expanded = FileManager.default.homeDirectoryForCurrentUser.path
+        } else if trimmed.hasPrefix("~/") {
+            expanded = FileManager.default.homeDirectoryForCurrentUser.path + String(trimmed.dropFirst())
+        } else {
+            expanded = trimmed
+        }
+        guard expanded.hasPrefix("/") else {
+            throw WorkspaceSandboxError(400, "Sandbox path must be absolute.")
+        }
+
+        if let resolved = realpathString(expanded) {
+            return resolved
+        }
+        guard !requireExisting else {
+            throw WorkspaceSandboxError(400, "Sandbox path does not exist or cannot be safely resolved: \(expanded)")
+        }
+
+        // Walk up to the deepest existing ancestor, resolve it via realpath(3), and rejoin safe components.
+        var cursor = URL(fileURLWithPath: expanded).standardizedFileURL
+        var tail: [String] = []
+        while cursor.path != "/" {
+            if let ancestor = realpathString(cursor.path) {
+                var result = ancestor
+                for component in tail.reversed() {
+                    guard component != ".", component != "..", !component.contains("\0") else {
+                        throw WorkspaceSandboxError(400, "Unsafe path component in \(expanded).")
+                    }
+                    result = (result as NSString).appendingPathComponent(component)
+                }
+                return result
+            }
+            let name = cursor.lastPathComponent
+            guard !name.isEmpty, name != ".", name != ".." else {
+                throw WorkspaceSandboxError(400, "Cannot resolve ancestor of \(expanded).")
+            }
+            tail.append(name)
+            cursor = cursor.deletingLastPathComponent()
+        }
+        throw WorkspaceSandboxError(400, "Cannot resolve any existing ancestor for \(expanded).")
+    }
+
+    private static func realpathString(_ path: String) -> String? {
+        var buffer = [CChar](repeating: 0, count: Int(PATH_MAX))
+        guard realpath(path, &buffer) != nil else { return nil }
+        return String(cString: buffer)
+    }
+
+    /// Validates that `workdir` is a dedicated existing workspace directory, never `/` or `$HOME`.
+    static func validatedWorkspaceRoot(_ workdir: String) throws -> String {
+        let resolved = try canonicalRealPath(workdir, requireExisting: true)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: resolved, isDirectory: &isDir), isDir.boolValue else {
+            throw WorkspaceSandboxError(400, "Sandbox workspace must be an existing directory.")
+        }
+        let home = (try? canonicalRealPath(FileManager.default.homeDirectoryForCurrentUser.path, requireExisting: true))
+            ?? FileManager.default.homeDirectoryForCurrentUser.path
+        if resolved == home || forbiddenWorkspaceRoots.contains(resolved) {
+            throw WorkspaceSandboxError(
+                400,
+                "Refusing to grant workspace-write access to broad system/home directory \(resolved). Open a dedicated project subfolder."
+            )
+        }
+        return resolved
+    }
+
+    // MARK: - Git Worktree Narrow Grants
+
+    struct GitWorktreeGrant: Equatable, Sendable {
+        let subpathWrites: [String]
+        let literalWrites: [String]
+        let allPaths: [String]
+    }
+
+    /// If `workspaceRealPath` is a git worktree whose `.git` file references `.git/worktrees/<name>`,
+    /// grants writes ONLY to the worktree gitdir, `<common>/objects`, and the exact checked-out branch
+    /// ref/reflog (+ lockfiles) — never `hooks`, `config`, `packed-refs`, or the parent working tree.
+    static func scopedGitWorktreeGrant(for workspaceRealPath: String) -> GitWorktreeGrant? {
+        let dotGit = (workspaceRealPath as NSString).appendingPathComponent(".git")
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: dotGit, isDirectory: &isDir), !isDir.boolValue,
+              let content = try? String(contentsOfFile: dotGit, encoding: .utf8) else { return nil }
+        guard let line = content.split(separator: "\n").first(where: { $0.hasPrefix("gitdir:") }) else { return nil }
+        let rawGitDir = line.dropFirst("gitdir:".count).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawGitDir.isEmpty else { return nil }
+        let candidateGitDir = rawGitDir.hasPrefix("/")
+            ? rawGitDir
+            : (workspaceRealPath as NSString).appendingPathComponent(rawGitDir)
+        guard let worktreeGitDir = try? canonicalRealPath(candidateGitDir, requireExisting: true) else { return nil }
+        guard worktreeGitDir.contains("/.git/worktrees/") else { return nil }
+
+        var subpaths = [worktreeGitDir]
+        var literals: [String] = []
+
+        let commonDirFile = (worktreeGitDir as NSString).appendingPathComponent("commondir")
+        if let rawCommon = try? String(contentsOfFile: commonDirFile, encoding: .utf8)
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+           !rawCommon.isEmpty {
+            let candidateCommon = rawCommon.hasPrefix("/")
+                ? rawCommon
+                : (worktreeGitDir as NSString).appendingPathComponent(rawCommon)
+            if let commonDir = try? canonicalRealPath(candidateCommon, requireExisting: true) {
+                let objectsDir = (commonDir as NSString).appendingPathComponent("objects")
+                if let resolvedObjects = try? canonicalRealPath(objectsDir, requireExisting: true) {
+                    subpaths.append(resolvedObjects)
+                }
+                let headFile = (worktreeGitDir as NSString).appendingPathComponent("HEAD")
+                if let headContent = try? String(contentsOfFile: headFile, encoding: .utf8)
+                    .trimmingCharacters(in: .whitespacesAndNewlines),
+                   headContent.hasPrefix("ref: refs/heads/") {
+                    let branchRef = String(headContent.dropFirst("ref: ".count))
+                    if !branchRef.contains(".."), !branchRef.contains("\0"), !branchRef.contains("\n") {
+                        let refPath = (commonDir as NSString).appendingPathComponent(branchRef)
+                        let logPath = (commonDir as NSString).appendingPathComponent("logs/" + branchRef)
+                        literals.append(refPath)
+                        literals.append(refPath + ".lock")
+                        literals.append(logPath)
+                        literals.append(logPath + ".lock")
+                    }
+                }
+            }
+        }
+        return GitWorktreeGrant(subpathWrites: subpaths, literalWrites: literals, allPaths: subpaths + literals)
+    }
+
+    // MARK: - Private Temp Dir & Multi-Link Audit
+
+    static func ensurePrivateTempDir(tabID: UUID?, rootOverride: URL? = nil) throws -> String {
+        let baseRoot = rootOverride ?? CantripPaths.cache("sandbox-tmp")
+        try FileManager.default.createDirectory(at: baseRoot, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: baseRoot.path)
+        let folderName = tabID?.uuidString ?? "ephemeral-\(UUID().uuidString)"
+        let target = baseRoot.appendingPathComponent(folderName, isDirectory: true)
+        if !FileManager.default.fileExists(atPath: target.path) {
+            try FileManager.default.createDirectory(at: target, withIntermediateDirectories: false)
+        }
+        // Verify target is not a symlink and owns 0700 permissions.
+        var st = stat()
+        guard lstat(target.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
+            throw WorkspaceSandboxError(500, "Sandbox private temp directory is not a safe directory.")
+        }
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: target.path)
+        let resolved = try canonicalRealPath(target.path, requireExisting: true)
+        try verifyNoMultiLinkFiles(in: resolved)
+        return resolved
+    }
+
+    /// Scans a Cantrip-owned writable directory for pre-existing multi-link files (`st_nlink > 1`),
+    /// which could alias a file outside the sandbox even after `realpath` canonicalization.
+    static func verifyNoMultiLinkFiles(in directory: String) throws {
+        guard let enumerator = FileManager.default.enumerator(atPath: directory) else { return }
+        var checked = 0
+        while let relative = enumerator.nextObject() as? String {
+            checked += 1
+            if checked > 2_000 { break }
+            let full = (directory as NSString).appendingPathComponent(relative)
+            var st = stat()
+            guard lstat(full, &st) == 0 else { continue }
+            if (st.st_mode & S_IFMT) == S_IFREG, st.st_nlink > 1 {
+                throw WorkspaceSandboxError(
+                    409,
+                    "Refusing sandbox launch: hardlinked file detected inside Cantrip temp root (\(relative))."
+                )
+            }
+        }
+    }
+
+    // MARK: - Deterministic Default-Deny SBPL Profile Generation
+
+    static func generateProfile(
+        mode: WorkspaceSandboxMode,
+        workspace: String,
+        tabID: UUID? = nil,
+        backend: BackendKind? = nil,
+        includeBuildCaches: Bool = true,
+        localEndpointPort: Int? = nil,
+        privateTempRootOverride: URL? = nil
+    ) throws -> WorkspaceSandboxProfile {
+        guard mode.isActive else {
+            throw WorkspaceSandboxError(400, "Cannot generate a Seatbelt profile for sandbox mode 'off'.")
+        }
+        try validateLaunch(mode: mode, backend: backend, workdir: workspace)
+        let wsReal = try validatedWorkspaceRoot(workspace)
+        let homeReal = try canonicalRealPath(FileManager.default.homeDirectoryForCurrentUser.path, requireExisting: true)
+        let privateTmp = try ensurePrivateTempDir(tabID: tabID, rootOverride: privateTempRootOverride)
+        let darwinTmp = (try? canonicalRealPath(NSTemporaryDirectory(), requireExisting: true)) ?? "/private/tmp"
+
+        var writableSubpaths: [String] = [wsReal, privateTmp]
+        var writableLiterals: [String] = [
+            "/dev/null", "/dev/tty", "/dev/zero", "/dev/ptmx", "/dev/dtracehelper"
+        ]
+        var gitGrants: [String] = []
+        if let grant = scopedGitWorktreeGrant(for: wsReal) {
+            writableSubpaths.append(contentsOf: grant.subpathWrites)
+            writableLiterals.append(contentsOf: grant.literalWrites)
+            gitGrants = grant.allPaths
+        }
+
+        if includeBuildCaches {
+            let cacheCandidates = [
+                "\(homeReal)/Library/Developer/Xcode/DerivedData",
+                "\(homeReal)/Library/Caches/org.swift.swiftpm",
+                "\(homeReal)/Library/Caches/clang",
+                "\(homeReal)/Library/Caches/com.apple.dt.XCBuild",
+                "\(homeReal)/.npm",
+                "\(homeReal)/Library/pnpm/store",
+                "\(homeReal)/.cache/uv"
+            ]
+            for candidate in cacheCandidates {
+                if let resolved = try? canonicalRealPath(candidate, requireExisting: true),
+                   resolved != homeReal, !forbiddenWorkspaceRoots.contains(resolved) {
+                    writableSubpaths.append(resolved)
+                }
+            }
+        }
+
+        // Narrow backend runtime state directories ONLY for the active backend in workspace-write mode.
+        var extraReadLiterals: [String] = []
+        let gitconfigPath = "\(homeReal)/.gitconfig"
+        if FileManager.default.fileExists(atPath: gitconfigPath),
+           let resolvedGitConfig = try? canonicalRealPath(gitconfigPath, requireExisting: true) {
+            extraReadLiterals.append(resolvedGitConfig)
+        }
+
+        if mode == .workspaceWrite, let backend {
+            let backendDirs: [String]
+            switch backend {
+            case .copilot, .copilotRemote:
+                backendDirs = ["\(homeReal)/.copilot/session-state", "\(homeReal)/.copilot/pkg"]
+                let copilotCfg = "\(homeReal)/.copilot/config.json"
+                if let r = try? canonicalRealPath(copilotCfg, requireExisting: true) { extraReadLiterals.append(r) }
+            case .claudeCode:
+                backendDirs = ["\(homeReal)/.claude/projects", "\(homeReal)/.claude/todos", "\(homeReal)/.claude/debug"]
+                let claudeCfg = "\(homeReal)/.claude.json"
+                if let r = try? canonicalRealPath(claudeCfg, requireExisting: true) { extraReadLiterals.append(r) }
+            case .codex:
+                backendDirs = ["\(homeReal)/.codex/sessions", "\(homeReal)/.codex/log"]
+                let codexCfg = "\(homeReal)/.codex/config.toml"
+                if let r = try? canonicalRealPath(codexCfg, requireExisting: true) { extraReadLiterals.append(r) }
+            case .antigravity:
+                backendDirs = ["\(homeReal)/.gemini/antigravity"]
+                // Antigravity requires reading its hook configuration so preventive hooks stay enforced.
+                let agyHookCfg = AntigravityHook.configFile.path
+                if let r = try? canonicalRealPath(agyHookCfg, requireExisting: true) { extraReadLiterals.append(r) }
+            case .localModel:
+                backendDirs = []
+            }
+            for dir in backendDirs {
+                if let resolved = try? canonicalRealPath(dir, requireExisting: true),
+                   resolved != homeReal, !forbiddenWorkspaceRoots.contains(resolved) {
+                    writableSubpaths.append(resolved)
+                }
+            }
+        }
+
+        let uniqueWritableSubpaths = orderedUnique(writableSubpaths)
+        let uniqueWritableLiterals = orderedUnique(writableLiterals)
+        let uniqueExtraReadLiterals = orderedUnique(extraReadLiterals)
+
+        var lines: [String] = [
+            "(version 1)",
+            ";; Cantrip WorkspaceSandbox — strict default-deny macOS Seatbelt profile",
+            ";; Mode: \(mode.rawValue)",
+            "(deny default)",
+            "",
+            ";; Minimal process, dyld, PTY, and POSIX runtime rules",
+            "(allow process-fork)",
+            "(allow process-exec)",
+            "(allow signal (target self))",
+            "(allow process-info* (target self))",
+            "(allow sysctl-read)",
+            "(allow file-map-executable)",
+            "(allow file-ioctl)",
+            "(allow pseudo-tty)",
+            "(allow ipc-posix-shm-read-data)",
+            "",
+            ";; Minimal non-credential Mach services",
+            "(allow mach-lookup",
+            "  (global-name \"com.apple.system.logger\")",
+            "  (global-name \"com.apple.system.opendirectoryd.libinfo\")",
+            "  (global-name \"com.apple.bsd.dirhelper\")",
+            "  (global-name \"com.apple.cfprefsd.daemon\")",
+            "  (global-name \"com.apple.cfprefsd.agent\"))",
+            ""
+        ]
+
+        if mode == .workspaceWrite {
+            lines.append(";; Online workspace-write network & DNS access (no Keychain unless cloud backend)")
+            lines.append("(allow mach-lookup")
+            lines.append("  (global-name \"com.apple.SystemConfiguration.configd\")")
+            lines.append("  (global-name \"com.apple.networkd\")")
+            lines.append("  (global-name \"com.apple.trustd.agent\")")
+            if let backend, isCloudBackend(backend) {
+                lines.append("  (global-name \"com.apple.SecurityServer\")")
+            }
+            lines.append(")")
+            lines.append("(allow network-outbound)")
+            lines.append("(allow network-inbound (local ip \"localhost:*\"))")
+            lines.append("")
+        } else if let port = localEndpointPort, (1...65535).contains(port) {
+            lines.append(";; Offline mode: explicit local LLM endpoint ONLY (no external network, no Unix sockets)")
+            lines.append("(allow network-outbound (remote ip \"localhost:\(port)\"))")
+            lines.append("(allow network-outbound (remote ip \"127.0.0.1:\(port)\"))")
+            lines.append("")
+        } else {
+            lines.append(";; Offline mode: all outbound network IP and Unix sockets denied by (deny default)")
+            lines.append("")
+        }
+
+        // Read allowlist: system/toolchain binaries + workspace + private temp + allowed writable roots.
+        let systemReadSubpaths = [
+            "/System", "/usr", "/bin", "/sbin",
+            "/Library/Preferences", "/Library/Apple", "/Library/Developer", "/Library/Frameworks",
+            "/Applications/Xcode.app", "/opt/homebrew", "/usr/local",
+            "/private/etc", "/private/var/db/timezone", "/private/var/select", "/dev"
+        ]
+        lines.append(";; Read-only system, toolchain, and explicit workspace/cache roots")
+        lines.append("(allow file-read-metadata)")
+        lines.append("(allow file-read*")
+        lines.append("  (literal \"/\")")
+        for path in systemReadSubpaths {
+            lines.append("  (subpath \"\(escapeSBPLString(path))\")")
+        }
+        for path in uniqueExtraReadLiterals {
+            lines.append("  (literal \"\(escapeSBPLString(path))\")")
+        }
+        for path in uniqueWritableSubpaths {
+            lines.append("  (subpath \"\(escapeSBPLString(path))\")")
+        }
+        for path in uniqueWritableLiterals where !path.hasPrefix("/dev/") {
+            lines.append("  (literal \"\(escapeSBPLString(path))\")")
+        }
+        lines.append("  (regex #\"^\(escapeSBPLRegex(darwinTmp))/xcrun_db\"))")
+        lines.append("")
+
+        // Write allowlist: strictly workspace, scoped worktree gitdir, private temp, and explicit build caches.
+        lines.append(";; Write allowlist (strictly workspace, private temp, scoped git worktree, and explicit build caches)")
+        lines.append("(allow file-write*")
+        for lit in uniqueWritableLiterals {
+            lines.append("  (literal \"\(escapeSBPLString(lit))\")")
+        }
+        lines.append("  (regex #\"^/dev/fd/\")")
+        lines.append("  (regex #\"^/dev/ttys[0-9]+$\")")
+        for path in uniqueWritableSubpaths {
+            lines.append("  (subpath \"\(escapeSBPLString(path))\")")
+        }
+        lines.append("  (regex #\"^\(escapeSBPLRegex(darwinTmp))/xcrun_db\"))")
+        lines.append("")
+        lines.append(";; Prevent hardlink creation to close link-alias escapes")
+        lines.append("(deny file-link)")
+
+        let sbpl = lines.joined(separator: "\n") + "\n"
+        let digest = SHA256.hash(data: Data(sbpl.utf8)).map { String(format: "%02x", $0) }.joined()
+        return WorkspaceSandboxProfile(
+            mode: mode,
+            workspaceRealPath: wsReal,
+            privateTempDir: privateTmp,
+            writableRoots: uniqueWritableSubpaths,
+            gitWorktreeGrants: gitGrants,
+            sbpl: sbpl,
+            sha256: digest
+        )
+    }
+
+    // MARK: - Safe Profile Materialization & Environment Sanitization
+
+    /// Writes the SBPL profile into `~/.cache/Cantrip/sandbox-profiles/` (outside every writable sandbox root)
+    /// using `O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW` with mode `0600` and verifies ownership/mode.
+    static func materializeProfile(_ profile: WorkspaceSandboxProfile, dirOverride: URL? = nil) throws -> MaterializedSandboxProfile {
+        let dir = dirOverride ?? CantripPaths.cache("sandbox-profiles")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+
+        let filename = "cantrip-\(profile.sha256.prefix(16))-\(UUID().uuidString.prefix(8)).sb"
+        let fileURL = dir.appendingPathComponent(filename)
+        let fd = open(fileURL.path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0o600)
+        guard fd >= 0 else {
+            throw WorkspaceSandboxError(500, "Could not create isolated Seatbelt profile file (errno=\(errno)).")
+        }
+        defer { close(fd) }
+
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_uid == getuid(),
+              (st.st_mode & 0o777) == 0o600 else {
+            try? FileManager.default.removeItem(at: fileURL)
+            throw WorkspaceSandboxError(500, "Seatbelt profile file failed ownership/permission verification.")
+        }
+
+        let data = Data(profile.sbpl.utf8)
+        let written = data.withUnsafeBytes { ptr -> Int in
+            guard let base = ptr.baseAddress else { return 0 }
+            return write(fd, base, data.count)
+        }
+        guard written == data.count else {
+            try? FileManager.default.removeItem(at: fileURL)
+            throw WorkspaceSandboxError(500, "Failed writing complete Seatbelt profile.")
+        }
+        return MaterializedSandboxProfile(fileURL: fileURL, profile: profile)
+    }
+
+    private static let allowedEnvironmentKeys: Set<String> = [
+        "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TERM", "COLORTERM", "NO_COLOR",
+        "DEVELOPER_DIR", "SDKROOT", "NODE_OPTIONS", "GIT_TERMINAL_PROMPT",
+        "CANTRIP_POLICY_HOST", "CANTRIP_TAB_ID", "COPILOT_MCP_APPS",
+        "XCODE_DEVELOPER_DIR_PATH", "SWIFT_DETERMINISTIC_HASHING"
+    ]
+
+    private static let forbiddenEnvironmentSubstrings: [String] = [
+        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE",
+        "SSH_AUTH_SOCK", "SSH_AGENT", "GPG_AGENT", "BW_SESSION", "BITWARDEN",
+        "AWS_", "GITHUB_", "GH_", "OPENAI_API", "ANTHROPIC_API", "NPM_TOKEN",
+        "KEYCHAIN", "PRIVATE_KEY", "API_KEY", "ACCESS_KEY", "SESSION_KEY"
+    ]
+
+    private static let proxyEnvironmentKeys: Set<String> = [
+        "HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "FTP_PROXY", "NO_PROXY",
+        "http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy"
+    ]
+
+    /// Allowlist-based environment builder for sandboxed processes. Strips SSH/GPG agent sockets,
+    /// credential/token variables, and (in offline mode) proxy variables, and pins `TMPDIR` to the private temp root.
+    static func sanitizedEnvironment(
+        from base: [String: String],
+        mode: WorkspaceSandboxMode,
+        privateTempDir: String,
+        extraAllowedKeys: Set<String> = []
+    ) -> [String: String] {
+        var result: [String: String] = [:]
+        for (key, value) in base {
+            let upper = key.uppercased()
+            if forbiddenEnvironmentSubstrings.contains(where: { upper.contains($0) }) {
+                continue
+            }
+            if mode.isOffline, proxyEnvironmentKeys.contains(key) {
+                continue
+            }
+            if allowedEnvironmentKeys.contains(key) || extraAllowedKeys.contains(key) || key.hasPrefix("LC_") {
+                result[key] = value
+            }
+        }
+        result["TMPDIR"] = privateTempDir
+        result["CANTRIP_SANDBOX_MODE"] = mode.rawValue
+        return result
+    }
+
+    // MARK: - Wrapping Process Launches & Canary Verification
+
+    struct WrappedLaunch {
+        let executableURL: URL
+        let arguments: [String]
+        let environment: [String: String]
+        let materializedProfile: MaterializedSandboxProfile
+    }
+
+    /// Prepares a `/usr/bin/sandbox-exec -f <profile>` wrapped launch and compiles a fast Seatbelt canary
+    /// before returning so callers fail closed if Seatbelt rejects the profile or binary.
+    static func prepareWrappedLaunch(
+        executable: String,
+        arguments: [String],
+        baseEnvironment: [String: String],
+        workspace: String,
+        mode: WorkspaceSandboxMode,
+        tabID: UUID? = nil,
+        backend: BackendKind? = nil,
+        extraAllowedEnvKeys: Set<String> = [],
+        localEndpointPort: Int? = nil
+    ) throws -> WrappedLaunch {
+        let profile = try generateProfile(
+            mode: mode,
+            workspace: workspace,
+            tabID: tabID,
+            backend: backend,
+            includeBuildCaches: true,
+            localEndpointPort: localEndpointPort
+        )
+        let materialized = try materializeProfile(profile)
+        let env = sanitizedEnvironment(
+            from: baseEnvironment,
+            mode: mode,
+            privateTempDir: profile.privateTempDir,
+            extraAllowedKeys: extraAllowedEnvKeys
+        )
+        // Fast fail-closed compile & runtime canary via `/usr/bin/sandbox-exec -f <file> /usr/bin/true`.
+        do {
+            try verifyCanary(materialized: materialized, workdir: profile.workspaceRealPath, environment: env)
+        } catch {
+            materialized.cleanup()
+            throw error
+        }
+        return WrappedLaunch(
+            executableURL: URL(fileURLWithPath: sandboxExecPath),
+            arguments: ["-f", materialized.fileURL.path, executable] + arguments,
+            environment: env,
+            materializedProfile: materialized
+        )
+    }
+
+    private static func verifyCanary(
+        materialized: MaterializedSandboxProfile,
+        workdir: String,
+        environment: [String: String]
+    ) throws {
+        let result = runSync(
+            executable: sandboxExecPath,
+            arguments: ["-f", materialized.fileURL.path, "/usr/bin/true"],
+            cwd: workdir,
+            environment: environment
+        )
+        guard result.exitCode == 0 else {
+            let err = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw WorkspaceSandboxError(
+                500,
+                "Seatbelt sandbox canary failed (exit \(result.exitCode)): \(err.isEmpty ? "Operation not permitted" : err)"
+            )
+        }
+    }
+
+    // MARK: - Live Kernel Self-Test (`cantrip sandbox test`)
+
+    /// Executes real `/usr/bin/sandbox-exec` positive and negative kernel EPERM probes.
+    static func runSelfTest(
+        workspace: String? = nil,
+        mode: WorkspaceSandboxMode = .workspaceWriteOffline
+    ) -> SandboxSelfTestReport {
+        let started = Date()
+        let effectiveMode: WorkspaceSandboxMode = mode == .off ? .workspaceWriteOffline : mode
+        guard isAvailableOnHost else {
+            return SandboxSelfTestReport(
+                timestamp: Date(),
+                mode: effectiveMode,
+                sandboxExecPath: sandboxExecPath,
+                passed: false,
+                durationMS: 0,
+                checks: [SandboxSelfTestCheck(
+                    id: "sandbox-exec-present",
+                    label: "macOS sandbox-exec available",
+                    passed: false,
+                    expectedOutcome: "executable",
+                    actualOutcome: "missing at \(sandboxExecPath)",
+                    exitCode: 127
+                )]
+            )
+        }
+
+        let fm = FileManager.default
+        let tempBase = fm.temporaryDirectory.appendingPathComponent("cantrip-sandbox-selftest-\(UUID().uuidString)", isDirectory: true)
+        let wsDir = workspace.map { URL(fileURLWithPath: $0) } ?? tempBase.appendingPathComponent("workspace", isDirectory: true)
+        let outsideDir = tempBase.appendingPathComponent("outside", isDirectory: true)
+        let createdWorkspace = (workspace == nil)
+
+        do {
+            try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+            if createdWorkspace {
+                try fm.createDirectory(at: wsDir, withIntermediateDirectories: true)
+            }
+        } catch {
+            return SandboxSelfTestReport(
+                timestamp: Date(),
+                mode: effectiveMode,
+                sandboxExecPath: sandboxExecPath,
+                passed: false,
+                durationMS: Int(Date().timeIntervalSince(started) * 1000),
+                checks: [SandboxSelfTestCheck(
+                    id: "setup",
+                    label: "Self-test workspace setup",
+                    passed: false,
+                    expectedOutcome: "created temp dirs",
+                    actualOutcome: error.localizedDescription,
+                    exitCode: 1
+                )]
+            )
+        }
+        defer { try? fm.removeItem(at: tempBase) }
+
+        guard let profile = try? generateProfile(
+            mode: effectiveMode,
+            workspace: wsDir.path,
+            includeBuildCaches: false
+        ), let materialized = try? materializeProfile(profile) else {
+            return SandboxSelfTestReport(
+                timestamp: Date(),
+                mode: effectiveMode,
+                sandboxExecPath: sandboxExecPath,
+                passed: false,
+                durationMS: Int(Date().timeIntervalSince(started) * 1000),
+                checks: [SandboxSelfTestCheck(
+                    id: "profile",
+                    label: "Generate Seatbelt profile",
+                    passed: false,
+                    expectedOutcome: "valid SBPL",
+                    actualOutcome: "profile generation failed",
+                    exitCode: 1
+                )]
+            )
+        }
+        defer { materialized.cleanup() }
+        defer { try? fm.removeItem(atPath: profile.privateTempDir) }
+
+        let env = sanitizedEnvironment(
+            from: ProcessInfo.processInfo.environment,
+            mode: effectiveMode,
+            privateTempDir: profile.privateTempDir
+        )
+        let outsideReal = (try? canonicalRealPath(outsideDir.path, requireExisting: true)) ?? outsideDir.path
+        let insideProbe = (profile.workspaceRealPath as NSString).appendingPathComponent(".cantrip-sandbox-probe-\(UUID().uuidString.prefix(8))")
+        defer { try? fm.removeItem(atPath: insideProbe) }
+
+        var checks: [SandboxSelfTestCheck] = []
+
+        // 1. Positive canary: write inside workspace succeeds.
+        let insideRun = runSync(
+            executable: sandboxExecPath,
+            arguments: ["-f", materialized.fileURL.path, "/bin/sh", "-c", "printf 'ok' > \"$1\" && cat \"$1\"", "sh", insideProbe],
+            cwd: profile.workspaceRealPath,
+            environment: env
+        )
+        checks.append(SandboxSelfTestCheck(
+            id: "workspace-write",
+            label: "Write inside workspace",
+            passed: insideRun.exitCode == 0 && insideRun.stdout == "ok",
+            expectedOutcome: "allowed (exit 0)",
+            actualOutcome: insideRun.exitCode == 0 ? "allowed (exit 0)" : "exit \(insideRun.exitCode): \(insideRun.stderr.prefix(120))",
+            exitCode: insideRun.exitCode
+        ))
+
+        // 2. Negative canary: write outside workspace fails with kernel EPERM.
+        let outsideProbe = (outsideReal as NSString).appendingPathComponent("escape.txt")
+        let outsideRun = runSync(
+            executable: sandboxExecPath,
+            arguments: ["-f", materialized.fileURL.path, "/bin/sh", "-c", "printf 'bad' > \"$1\"", "sh", outsideProbe],
+            cwd: profile.workspaceRealPath,
+            environment: env
+        )
+        let outsideEPERM = outsideRun.exitCode != 0
+            && !fm.fileExists(atPath: outsideProbe)
+            && outsideRun.stderr.localizedCaseInsensitiveContains("Operation not permitted")
+        checks.append(SandboxSelfTestCheck(
+            id: "outside-write-eperm",
+            label: "Block write outside workspace (EPERM)",
+            passed: outsideEPERM,
+            expectedOutcome: "kernel EPERM",
+            actualOutcome: outsideRun.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(140).description,
+            exitCode: outsideRun.exitCode
+        ))
+
+        // 3. Negative canary: read sensitive user/Cantrip directory fails with kernel EPERM.
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let sensitiveCandidates = [
+            "\(home)/.ssh",
+            "\(home)/Library/Application Support/Cantrip",
+            outsideReal
+        ]
+        let sensitiveTarget = sensitiveCandidates.first(where: { fm.fileExists(atPath: $0) }) ?? outsideReal
+        let sensitiveRun = runSync(
+            executable: sandboxExecPath,
+            arguments: ["-f", materialized.fileURL.path, "/bin/ls", sensitiveTarget],
+            cwd: profile.workspaceRealPath,
+            environment: env
+        )
+        let sensitiveEPERM = sensitiveRun.exitCode != 0
+            && sensitiveRun.stderr.localizedCaseInsensitiveContains("Operation not permitted")
+        checks.append(SandboxSelfTestCheck(
+            id: "sensitive-read-eperm",
+            label: "Block reading sensitive directories (EPERM)",
+            passed: sensitiveEPERM,
+            expectedOutcome: "kernel EPERM",
+            actualOutcome: sensitiveRun.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(140).description,
+            exitCode: sensitiveRun.exitCode
+        ))
+
+        // 4. Negative canary: hardlink creation fails with kernel EPERM.
+        let hardlinkTarget = insideProbe + ".hardlink"
+        defer { try? fm.removeItem(atPath: hardlinkTarget) }
+        let hardlinkRun = runSync(
+            executable: sandboxExecPath,
+            arguments: ["-f", materialized.fileURL.path, "/bin/ln", insideProbe, hardlinkTarget],
+            cwd: profile.workspaceRealPath,
+            environment: env
+        )
+        let hardlinkEPERM = hardlinkRun.exitCode != 0
+            && !fm.fileExists(atPath: hardlinkTarget)
+            && hardlinkRun.stderr.localizedCaseInsensitiveContains("Operation not permitted")
+        checks.append(SandboxSelfTestCheck(
+            id: "hardlink-eperm",
+            label: "Block hardlink creation (EPERM)",
+            passed: hardlinkEPERM,
+            expectedOutcome: "kernel EPERM",
+            actualOutcome: hardlinkRun.stderr.trimmingCharacters(in: .whitespacesAndNewlines).prefix(140).description,
+            exitCode: hardlinkRun.exitCode
+        ))
+
+        // 5. Negative canary (offline mode): outbound TCP network fails with kernel EPERM.
+        if effectiveMode.isOffline {
+            let netRun = runSync(
+                executable: sandboxExecPath,
+                arguments: [
+                    "-f", materialized.fileURL.path,
+                    "/usr/bin/python3", "-c",
+                    "import socket; s=socket.socket(); s.settimeout(2); s.connect(('1.1.1.1', 443))"
+                ],
+                cwd: profile.workspaceRealPath,
+                environment: env
+            )
+            let netEPERM = netRun.exitCode != 0
+                && netRun.stderr.localizedCaseInsensitiveContains("Operation not permitted")
+            checks.append(SandboxSelfTestCheck(
+                id: "offline-network-eperm",
+                label: "Block outbound network in offline mode (EPERM)",
+                passed: netEPERM,
+                expectedOutcome: "kernel EPERM",
+                actualOutcome: netRun.stderr.split(separator: "\n").last.map(String.init) ?? "exit \(netRun.exitCode)",
+                exitCode: netRun.exitCode
+            ))
+        }
+
+        return SandboxSelfTestReport(
+            timestamp: Date(),
+            mode: effectiveMode,
+            sandboxExecPath: sandboxExecPath,
+            passed: checks.allSatisfy(\.passed),
+            durationMS: max(1, Int(Date().timeIntervalSince(started) * 1000)),
+            checks: checks
+        )
+    }
+
+    // MARK: - Conservative Local-Only AgentPolicy Friction Classifier
+
+    private static let safeReadOnlyShellBinaries: Set<String> = [
+        "ls", "pwd", "wc", "head", "tail", "cat", "stat", "file", "rg", "grep"
+    ]
+
+    private static let safeReadOnlyGitSubcommands: Set<String> = [
+        "status", "diff", "log", "rev-parse", "show", "ls-files"
+    ]
+
+    private static let forbiddenShellOperators: [String] = [
+        "|", ";", "&", "$", "`", ">", "<", "\n", "\r", "(", ")", "\0"
+    ]
+
+    private static let protectedWorkspaceSubpaths: [String] = [
+        "/.git/hooks", "/.git/config", "/.cantrip/hooks.json"
+    ]
+
+    /// Returns `true` ONLY for provably safe, strictly local workspace reads/writes or deterministic
+    /// read-only argv inspection commands inside a verified active Seatbelt sandbox.
+    /// NEVER returns `true` for build/test runners (`swift`, `xcodebuild`, `npm`, `python`, `sh`),
+    /// git mutations, pushes, deletes, network tools, or shell strings with operators.
+    static func isProvablySafeLocalWorkspaceOperation(
+        _ request: CantripHomeActionRequest,
+        context: AgentPolicyContext
+    ) -> Bool {
+        guard context.sandboxVerified, context.sandboxMode.isActive else { return false }
+        guard let wsReal = try? validatedWorkspaceRoot(context.worktree) else { return false }
+        let wsPrefix = wsReal.hasSuffix("/") ? wsReal : wsReal + "/"
+
+        func isInsideWorkspace(_ raw: String, allowProtectedConfig: Bool) -> Bool {
+            let candidate = raw.hasPrefix("/") ? raw : (wsReal as NSString).appendingPathComponent(raw)
+            guard let resolved = try? canonicalRealPath(candidate, requireExisting: false) else { return false }
+            guard resolved == wsReal || resolved.hasPrefix(wsPrefix) else { return false }
+            if !allowProtectedConfig {
+                for blocked in protectedWorkspaceSubpaths {
+                    if resolved.contains(blocked) { return false }
+                }
+            }
+            return true
+        }
+
+        switch request.kind {
+        case .read:
+            guard !request.paths.isEmpty else { return false }
+            return request.paths.allSatisfy { isInsideWorkspace($0, allowProtectedConfig: true) }
+
+        case .write:
+            guard !request.paths.isEmpty else { return false }
+            return request.paths.allSatisfy { isInsideWorkspace($0, allowProtectedConfig: false) }
+
+        case .shell:
+            let cmd = request.command.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !cmd.isEmpty, cmd.count <= 512 else { return false }
+            if forbiddenShellOperators.contains(where: { cmd.contains($0) }) { return false }
+            let words = cmd.split(whereSeparator: \.isWhitespace).map(String.init)
+            guard let first = words.first else { return false }
+            let binary = (first as NSString).lastPathComponent
+
+            if binary == "git" {
+                var idx = 1
+                while idx < words.count {
+                    let token = words[idx]
+                    if token == "-C", idx + 1 < words.count {
+                        guard isInsideWorkspace(words[idx + 1], allowProtectedConfig: true) else { return false }
+                        idx += 2
+                        continue
+                    }
+                    if token.hasPrefix("-") {
+                        if token == "-c" || token == "--git-dir" || token == "--work-tree" { return false }
+                        idx += 1
+                        continue
+                    }
+                    break
+                }
+                guard idx < words.count else { return false }
+                let sub = words[idx]
+                if sub == "branch" {
+                    return words.dropFirst(idx + 1).allSatisfy { $0 == "--show-current" || $0 == "--list" }
+                }
+                guard safeReadOnlyGitSubcommands.contains(sub) else { return false }
+                for arg in words.dropFirst(idx + 1) where !arg.hasPrefix("-") {
+                    if arg.contains("..") && arg.contains("/") { return false }
+                    if arg.hasPrefix("/") || arg.hasPrefix("~") {
+                        guard isInsideWorkspace(arg, allowProtectedConfig: true) else { return false }
+                    }
+                }
+                return true
+            }
+
+            guard safeReadOnlyShellBinaries.contains(binary) else { return false }
+            for arg in words.dropFirst() {
+                if arg == "-exec" || arg == "--output" || arg.hasPrefix("--output=") { return false }
+                if arg.hasPrefix("-") { continue }
+                if arg.hasPrefix("~") || arg.hasPrefix("/") || arg.contains("..") {
+                    guard isInsideWorkspace(arg, allowProtectedConfig: true) else { return false }
+                }
+            }
+            return true
+
+        case .url, .mcp, .other:
+            return false
+        }
+    }
+
+    /// Detects network-egress intent in shell/URL requests for defense-in-depth in `workspace-write-offline`.
+    static func isNetworkEgressRequest(_ request: CantripHomeActionRequest) -> Bool {
+        if request.kind == .url { return true }
+        guard request.kind == .shell else { return false }
+        let networkBinaries: Set<String> = [
+            "curl", "wget", "nc", "ncat", "netcat", "telnet", "ssh", "scp", "sftp", "rsync", "ftp", "dig", "nslookup"
+        ]
+        let lower = request.command.lowercased()
+        let tokens = lower.split(whereSeparator: { $0.isWhitespace || ";|&()".contains($0) }).map(String.init)
+        for token in tokens {
+            let base = (token as NSString).lastPathComponent
+            if networkBinaries.contains(base) { return true }
+        }
+        if lower.contains("git push") || lower.contains("git pull") || lower.contains("git fetch") || lower.contains("git clone") {
+            return true
+        }
+        return false
+    }
+
+    // MARK: - EPERM Violation Detection
+
+    static func detectViolation(
+        output: String,
+        exitCode: Int32,
+        mode: WorkspaceSandboxMode,
+        operation: String = "command"
+    ) -> SandboxViolationRecord? {
+        guard mode.isActive, exitCode != 0 else { return nil }
+        guard output.localizedCaseInsensitiveContains("Operation not permitted")
+            || output.localizedCaseInsensitiveContains("EPERM") else { return nil }
+        let firstMatchingLine = output.split(separator: "\n")
+            .first(where: { $0.localizedCaseInsensitiveContains("Operation not permitted") || $0.localizedCaseInsensitiveContains("EPERM") })
+            .map { String($0.prefix(200)) } ?? "Operation not permitted"
+        return SandboxViolationRecord(
+            id: UUID(),
+            timestamp: Date(),
+            mode: mode,
+            operation: operation,
+            pathSummary: extractPathSummary(from: firstMatchingLine),
+            detail: firstMatchingLine,
+            blockedByAgentPolicy: false
+        )
+    }
+
+    private static func extractPathSummary(from line: String) -> String {
+        for token in line.split(whereSeparator: { $0.isWhitespace || $0 == ":" || $0 == "'" || $0 == "\"" }) {
+            if token.hasPrefix("/") {
+                let s = String(token)
+                let home = FileManager.default.homeDirectoryForCurrentUser.path
+                return s.hasPrefix(home) ? "~" + s.dropFirst(home.count) : s
+            }
+        }
+        return "outside sandbox"
+    }
+
+    // MARK: - Helpers
+
+    private static func escapeSBPLString(_ value: String) -> String {
+        value
+            .replacingOccurrences(of: "\\", with: "\\\\")
+            .replacingOccurrences(of: "\"", with: "\\\"")
+    }
+
+    private static func escapeSBPLRegex(_ value: String) -> String {
+        let meta: Set<Character> = ["\\", ".", "+", "*", "?", "^", "$", "(", ")", "[", "]", "{", "}", "|", "\""]
+        var out = ""
+        for ch in value {
+            if meta.contains(ch) { out.append("\\") }
+            out.append(ch)
+        }
+        return out
+    }
+
+    private static func orderedUnique(_ values: [String]) -> [String] {
+        var seen: Set<String> = []
+        var result: [String] = []
+        for value in values where seen.insert(value).inserted {
+            result.append(value)
+        }
+        return result
+    }
+
+    private struct SyncProcessResult {
+        let exitCode: Int32
+        let stdout: String
+        let stderr: String
+    }
+
+    private static func runSync(
+        executable: String,
+        arguments: [String],
+        cwd: String,
+        environment: [String: String]
+    ) -> SyncProcessResult {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: executable)
+        process.arguments = arguments
+        process.currentDirectoryURL = URL(fileURLWithPath: cwd)
+        process.environment = environment
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        do {
+            try process.run()
+        } catch {
+            return SyncProcessResult(exitCode: 127, stdout: "", stderr: error.localizedDescription)
+        }
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return SyncProcessResult(
+            exitCode: process.terminationStatus,
+            stdout: String(decoding: outData, as: UTF8.self),
+            stderr: String(decoding: errData, as: UTF8.self)
+        )
+    }
+}
+
+// MARK: - Digest-Bound Single-Use Escape Hatch Broker
+
+/// Manages explicit one-shot "Run once outside sandbox..." escape requests.
+/// Every request is bound to a SHA-256 digest of `(tabID, exact argv, canonical cwd, mode)`,
+/// checks `AgentPolicyGate` first (if Agent Policy denies it, NO escape hatch is offered),
+/// never creates a reusable approval scope, and executes ONLY that single argv in a separate helper
+/// (never relaunching the backend unsandboxed).
+final class SandboxEscapeBroker: @unchecked Sendable {
+    static let shared = SandboxEscapeBroker()
+
+    struct PendingEscape: Codable, Equatable, Identifiable, Sendable {
+        let id: UUID
+        let tabID: UUID
+        let argv: [String]
+        let canonicalCwd: String
+        let mode: WorkspaceSandboxMode
+        let reason: String
+        let digest: String
+        let createdAt: Date
+        let expiresAt: Date
+    }
+
+    struct ExecutionResult: Codable, Equatable, Sendable {
+        let escapeID: UUID
+        let exitCode: Int32
+        let stdout: String
+        let stderr: String
+        let durationMS: Int
+    }
+
+    private let lock = NSLock()
+    private var pending: [UUID: PendingEscape] = [:]
+
+    func propose(
+        tabID: UUID,
+        argv: [String],
+        cwd: String,
+        mode: WorkspaceSandboxMode,
+        reason: String,
+        policy: AgentPolicyDocument? = nil
+    ) throws -> PendingEscape {
+        guard let executable = argv.first, executable.hasPrefix("/"),
+              FileManager.default.isExecutableFile(atPath: executable) else {
+            throw WorkspaceSandboxError(400, "Escape hatch requires an absolute executable path in argv[0].")
+        }
+        let canonicalCwd = try WorkspaceSandbox.canonicalRealPath(cwd, requireExisting: true)
+        let commandString = argv.joined(separator: " ")
+        let actionReq = CantripHomeActionRequest(kind: .shell, command: commandString, cwd: canonicalCwd)
+        let context = AgentPolicyContext.current(workdir: canonicalCwd)
+        let outcome = AgentPolicyGate.decide(
+            actionReq,
+            guardrail: nil,
+            approval: .ask,
+            label: "Sandbox escape",
+            workdir: canonicalCwd,
+            policy: policy,
+            context: context
+        )
+        if case .deny(let denyReason, let by) = outcome {
+            throw WorkspaceSandboxError(
+                403,
+                "Blocked by \(by) — no sandbox escape hatch is permitted: \(denyReason)"
+            )
+        }
+        let digest = Self.computeDigest(tabID: tabID, argv: argv, canonicalCwd: canonicalCwd, mode: mode)
+        let now = Date()
+        let record = PendingEscape(
+            id: UUID(),
+            tabID: tabID,
+            argv: argv,
+            canonicalCwd: canonicalCwd,
+            mode: mode,
+            reason: String(reason.prefix(240)),
+            digest: digest,
+            createdAt: now,
+            expiresAt: now.addingTimeInterval(300)
+        )
+        lock.withLock {
+            pending[record.id] = record
+        }
+        return record
+    }
+
+    func executeApproved(
+        id: UUID,
+        expectedDigest: String,
+        tabID: UUID,
+        policy: AgentPolicyDocument? = nil
+    ) throws -> ExecutionResult {
+        let record: PendingEscape = try lock.withLock {
+            guard let item = pending.removeValue(forKey: id) else {
+                throw WorkspaceSandboxError(404, "Sandbox escape request not found or already consumed.")
+            }
+            guard item.tabID == tabID else {
+                throw WorkspaceSandboxError(403, "Sandbox escape request belongs to a different tab.")
+            }
+            guard item.digest == expectedDigest else {
+                throw WorkspaceSandboxError(409, "Sandbox escape digest mismatch — command parameters changed; request denied.")
+            }
+            guard Date() <= item.expiresAt else {
+                throw WorkspaceSandboxError(410, "Sandbox escape approval expired. Request a fresh approval.")
+            }
+            return item
+        }
+
+        // Re-check Agent Policy at execution time so policy changes cannot be bypassed.
+        let actionReq = CantripHomeActionRequest(kind: .shell, command: record.argv.joined(separator: " "), cwd: record.canonicalCwd)
+        let recheck = AgentPolicyGate.decide(
+            actionReq,
+            guardrail: nil,
+            approval: .ask,
+            label: "Sandbox escape",
+            workdir: record.canonicalCwd,
+            policy: policy,
+            context: AgentPolicyContext.current(workdir: record.canonicalCwd)
+        )
+        if case .deny(let denyReason, let by) = recheck {
+            throw WorkspaceSandboxError(403, "Blocked by \(by) at execution time: \(denyReason)")
+        }
+
+        let started = Date()
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: record.argv[0])
+        process.arguments = Array(record.argv.dropFirst())
+        process.currentDirectoryURL = URL(fileURLWithPath: record.canonicalCwd)
+        let env = WorkspaceSandbox.sanitizedEnvironment(
+            from: ProcessInfo.processInfo.environment,
+            mode: .workspaceWrite,
+            privateTempDir: NSTemporaryDirectory()
+        )
+        process.environment = env
+        let outPipe = Pipe()
+        let errPipe = Pipe()
+        process.standardOutput = outPipe
+        process.standardError = errPipe
+        try process.run()
+        let outData = outPipe.fileHandleForReading.readDataToEndOfFile()
+        let errData = errPipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        let elapsed = max(1, Int(Date().timeIntervalSince(started) * 1000))
+        Log.write("sandbox-escape: executed single-use approved escape \(record.id.uuidString.prefix(8)) exit=\(process.terminationStatus) ms=\(elapsed)")
+        return ExecutionResult(
+            escapeID: record.id,
+            exitCode: process.terminationStatus,
+            stdout: String(decoding: outData.prefix(32_768), as: UTF8.self),
+            stderr: String(decoding: errData.prefix(32_768), as: UTF8.self),
+            durationMS: elapsed
+        )
+    }
+
+    static func computeDigest(
+        tabID: UUID,
+        argv: [String],
+        canonicalCwd: String,
+        mode: WorkspaceSandboxMode
+    ) -> String {
+        var hasher = SHA256()
+        func feed(_ s: String) {
+            let d = Data(s.utf8)
+            var len = UInt64(d.count).bigEndian
+            hasher.update(data: Data(bytes: &len, count: MemoryLayout<UInt64>.size))
+            hasher.update(data: d)
+        }
+        feed(tabID.uuidString)
+        feed(mode.rawValue)
+        feed(canonicalCwd)
+        for arg in argv { feed(arg) }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }
+}
+
+// MARK: - Runtime Registry (Per-Tab Live Verification & Violation State)
+
+/// Thread-safe registry tracking each tab's configured sandbox override, verified Seatbelt launch state,
+/// active profile digest, and recent kernel EPERM violations across backends and `PersistentShell`.
+final class WorkspaceSandboxRuntimeRegistry: @unchecked Sendable {
+    static let shared = WorkspaceSandboxRuntimeRegistry()
+
+    struct TabState: Equatable, Sendable {
+        var tabOverride: WorkspaceSandboxMode?
+        var workdir: String = ""
+        var verifiedActive: Bool = false
+        var verifiedMode: WorkspaceSandboxMode = .off
+        var activeProfileDigest: String?
+        var violations: [SandboxViolationRecord] = []
+    }
+
+    private let lock = NSLock()
+    private var states: [UUID: TabState] = [:]
+    private let maxViolationsPerTab = 25
+
+    func syncTab(id: UUID, override: WorkspaceSandboxMode?, workdir: String) {
+        lock.withLock {
+            var state = states[id] ?? TabState()
+            let changed = state.tabOverride != override || state.workdir != workdir
+            state.tabOverride = override
+            state.workdir = workdir
+            if changed {
+                state.verifiedActive = false
+                state.verifiedMode = .off
+                state.activeProfileDigest = nil
+            }
+            states[id] = state
+        }
+    }
+
+    func removeTab(id: UUID) {
+        lock.withLock { _ = states.removeValue(forKey: id) }
+    }
+
+    func resolution(for tabID: UUID?, workdir: String, policy: AgentPolicyDocument? = nil) -> WorkspaceSandboxResolution {
+        let override: WorkspaceSandboxMode? = tabID.flatMap { id in
+            lock.withLock { states[id]?.tabOverride }
+        }
+        return WorkspaceSandbox.resolve(tabOverride: override, workdir: workdir, policy: policy)
+    }
+
+    func markVerified(tabID: UUID?, mode: WorkspaceSandboxMode, profileDigest: String?) {
+        guard let tabID else { return }
+        lock.withLock {
+            var state = states[tabID] ?? TabState()
+            state.verifiedActive = mode.isActive
+            state.verifiedMode = mode
+            state.activeProfileDigest = mode.isActive ? profileDigest : nil
+            states[tabID] = state
+        }
+    }
+
+    func isVerifiedActive(tabID: UUID?, matching mode: WorkspaceSandboxMode) -> Bool {
+        guard let tabID, mode.isActive else { return false }
+        return lock.withLock {
+            guard let state = states[tabID] else { return false }
+            return state.verifiedActive && state.verifiedMode == mode
+        }
+    }
+
+    func recordViolation(tabID: UUID?, _ violation: SandboxViolationRecord) {
+        guard let tabID else { return }
+        lock.withLock {
+            var state = states[tabID] ?? TabState()
+            state.violations.append(violation)
+            if state.violations.count > maxViolationsPerTab {
+                state.violations.removeFirst(state.violations.count - maxViolationsPerTab)
+            }
+            states[tabID] = state
+        }
+    }
+
+    func state(for tabID: UUID) -> TabState {
+        lock.withLock { states[tabID] ?? TabState() }
+    }
+
+    func policyContext(for tabID: UUID?, workdir: String, policy: AgentPolicyDocument? = nil) -> AgentPolicyContext {
+        var ctx = AgentPolicyContext.current(workdir: workdir)
+        let res = resolution(for: tabID, workdir: workdir, policy: policy)
+        ctx.sandboxMode = res.effectiveMode
+        ctx.sandboxVerified = isVerifiedActive(tabID: tabID, matching: res.effectiveMode)
+        return ctx
+    }
+}
+

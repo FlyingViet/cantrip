@@ -71,7 +71,10 @@ class CLIRoutingTests(unittest.TestCase):
                      ["queue", "reorder", "ABCDEF12", "--front", "87654321"],
                      ["queue", "remove", "ABCDEF12", "12345678"],
                      ["restart"], ["restart", "--when-idle"], ["restart", "--now"],
-                     ["restart", "status", "--json"], ["restart", "cancel"]]:
+                     ["restart", "status", "--json"], ["restart", "cancel"],
+                     ["sandbox"], ["sandbox", "status"], ["sandbox", "profile", "ABCDEF12"],
+                     ["sandbox", "test"], ["sandbox", "test", "--mode", "workspace-write-offline"],
+                     ["sandbox", "set", "ABCDEF12", "workspace-write"]]:
             self.assertTrue(self.routed(*args), args)
 
     def test_questions_stay_questions(self):
@@ -81,6 +84,7 @@ class CLIRoutingTests(unittest.TestCase):
                      ["action", "movies", "tonight?"], ["trigger", "warning", "rules?"],
                      ["artifact", "in", "my", "shader?"], ["mascot", "ideas", "for", "an", "app?"],
                      ["queue", "theory", "explained?"], ["restart", "my", "router?"],
+                     ["sandbox", "games", "for", "switch?"],
                      ["why", "is", "the", "sky", "blue"], ["summarize", "privacy", "test"]]:
             self.assertFalse(self.routed(*args), args)
         self.assertFalse(self.routed())

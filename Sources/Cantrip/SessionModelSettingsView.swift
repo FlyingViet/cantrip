@@ -10,6 +10,11 @@ struct SessionModelSettingsView: View {
     @State private var error: String?
     /// The tab's own backend; nil follows the Mac's.
     @State private var tabBackend: BackendKind?
+    /// Per-tab Seatbelt sandbox override; nil inherits project default.
+    @State private var sandboxOverride: WorkspaceSandboxMode?
+    @State private var showSandboxProfile = false
+    @State private var sandboxTestReport: SandboxSelfTestReport?
+    @State private var runningSandboxTest = false
 
     init(session: ChatSession) {
         self.session = session
@@ -17,6 +22,7 @@ struct SessionModelSettingsView: View {
         _usesDefaults = State(initialValue: session.ownModelSelection == nil)
         _revision = State(initialValue: session.modelSettingsRevision)
         _tabBackend = State(initialValue: session.tabMetadata.backend)
+        _sandboxOverride = State(initialValue: session.tabMetadata.sandboxMode)
     }
 
     /// The backend the tab runs on with the choices here, and the one whose models it lists.
@@ -55,9 +61,17 @@ struct SessionModelSettingsView: View {
         } catch { return error.localizedDescription }
     }
 
+    private var resolvedSandbox: WorkspaceSandboxResolution {
+        WorkspaceSandbox.resolve(tabOverride: sandboxOverride, workdir: session.workdir)
+    }
+
+    private var sandboxChanged: Bool {
+        sandboxOverride != session.tabMetadata.sandboxMode
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Model Settings").font(.headline)
+            Text("Tab Settings").font(.headline)
             Text(session.title).foregroundStyle(.secondary).lineLimit(2)
             if session.supportsTabBackend {
                 Picker("Backend", selection: Binding(get: { tabBackend }, set: chooseBackend)) {
@@ -127,6 +141,8 @@ struct SessionModelSettingsView: View {
                 Text("The next prompt runs on \(runsOn.rawValue) and continues this conversation: it gets the recent history. At a usage limit the tab moves to the Mac's backend, then its backups.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Divider().opacity(0.35)
+            sandboxSection
             if let message = error ?? session.tabSettingsBusyReason ?? (backendChange == .unchanged ? unavailableReason : nil)
                 ?? validationError ?? catalog.refreshError {
                 Text(message).font(.callout).foregroundStyle(.orange)
@@ -137,6 +153,7 @@ struct SessionModelSettingsView: View {
                 }.disabled(catalog.isRefreshing)
                 Button("Reload settings") {
                     tabBackend = session.tabMetadata.backend
+                    sandboxOverride = session.tabMetadata.sandboxMode
                     selection = session.modelSelection
                     usesDefaults = session.ownModelSelection == nil
                     revision = session.modelSettingsRevision
@@ -146,20 +163,101 @@ struct SessionModelSettingsView: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") {
                     do {
-                        // On a backend without per-tab models only the backend is saved.
-                        try session.updateModelSettings(usesDefaults ? nil : selection, revision: revision,
-                                                        backend: backendChange, keepsSelection: unavailableReason != nil)
+                        if sandboxChanged {
+                            try session.setSandboxMode(sandboxOverride)
+                        }
+                        if unavailableReason == nil || backendChange != .unchanged {
+                            // On a backend without per-tab models only the backend is saved.
+                            try session.updateModelSettings(usesDefaults ? nil : selection, revision: revision,
+                                                            backend: backendChange, keepsSelection: unavailableReason != nil)
+                        }
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }
                 .disabled(session.tabSettingsBusyReason != nil || validationError != nil
-                          || (unavailableReason != nil && backendChange == .unchanged))
+                          || (unavailableReason != nil && backendChange == .unchanged && !sandboxChanged))
                 .keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
         .frame(width: 540)
         .onAppear { settings.refreshTabModelsIfNeeded(for: modelBackend) }
+    }
+
+    @ViewBuilder
+    private var sandboxSection: some View {
+        let projectDefaultLabel = resolvedSandbox.projectDefault?.displayName ?? "Off"
+        let effective = resolvedSandbox.effectiveMode
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: effective.isActive ? "checkmark.shield.fill" : "shield.slash")
+                    .foregroundStyle(effective == .workspaceWriteOffline ? Color.indigo : (effective == .workspaceWrite ? Color.accentColor : Color.orange))
+                Text("Seatbelt Sandbox").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(resolvedSandbox.inheritedFromProject ? "Inherited from project" : effective.displayName)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Picker("Sandbox mode", selection: $sandboxOverride) {
+                Text("Use project default — \(projectDefaultLabel)").tag(WorkspaceSandboxMode?.none)
+                ForEach(WorkspaceSandboxMode.allCases, id: \.self) { mode in
+                    Text(mode.displayName).tag(WorkspaceSandboxMode?.some(mode))
+                }
+            }
+            Text(effective.summary)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            if effective.isOffline, WorkspaceSandbox.isCloudBackend(runsOn) {
+                Text("Workspace Offline blocks all outbound network; switch Backend to Local Model or pick Workspace Write.")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            HStack(spacing: 10) {
+                Button(showSandboxProfile ? "Hide Profile" : "View Profile") {
+                    showSandboxProfile.toggle()
+                }
+                .controlSize(.small)
+                Button(runningSandboxTest ? "Testing…" : "Sandbox Test") {
+                    runningSandboxTest = true
+                    let targetMode: WorkspaceSandboxMode = effective.isActive ? effective : .workspaceWriteOffline
+                    let dir = session.workdir
+                    Task.detached(priority: .userInitiated) {
+                        let report = WorkspaceSandbox.runSelfTest(workspace: dir, mode: targetMode)
+                        await MainActor.run {
+                            sandboxTestReport = report
+                            runningSandboxTest = false
+                        }
+                    }
+                }
+                .disabled(runningSandboxTest)
+                .controlSize(.small)
+                if let report = sandboxTestReport {
+                    Text("\(report.passed ? "PASS" : "FAIL") · \(report.checks.filter(\.passed).count)/\(report.checks.count) (\(report.durationMS)ms)")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(report.passed ? Color.green : Color.orange)
+                }
+            }
+            if showSandboxProfile {
+                let previewMode: WorkspaceSandboxMode = effective.isActive ? effective : .workspaceWrite
+                let profileText = (try? WorkspaceSandbox.generateProfile(
+                    mode: previewMode,
+                    workspace: session.workdir,
+                    tabID: session.id,
+                    backend: previewMode.isOffline ? nil : runsOn
+                ).sbpl) ?? "Unable to generate profile for \(session.workdir) (broad roots like ~ or / are refused)."
+                ScrollView {
+                    Text(profileText)
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(maxHeight: 130)
+                .padding(8)
+                .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+            }
+        }
     }
 
     /// Shows `backend`'s models with the tab's own pick there (or the Mac's); saved with Save.

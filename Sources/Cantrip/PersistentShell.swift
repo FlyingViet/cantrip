@@ -23,6 +23,10 @@ final class PersistentShell: ObservableObject {
     private var suppressNextInterruptEcho = false
     private var mirroredCommands: [String: MirroredCommand] = [:]
     private let maxOutput = 60_000
+    var tabID: UUID?
+    private var activeSandboxProfile: MaterializedSandboxProfile?
+    private var activeCommandOutput = ""
+    private var activeCommandLabel = ""
 
     private struct MirroredCommand {
         var output = ""
@@ -31,8 +35,11 @@ final class PersistentShell: ObservableObject {
 
     func run(_ command: String, workdir: String) {
         ensureStarted(workdir: workdir)
+        guard process?.isRunning == true else { return }
         append((output.isEmpty ? "" : "\n") + "$ \(command)\n")
         remember(command)
+        activeCommandOutput = ""
+        activeCommandLabel = String(command.prefix(120))
         isRunning = true
         // Sentinel line reports the exit status and marks completion.
         let line = command + "\nprintf '__CANTRIP_EXIT_%d__\\n' $?\n"
@@ -90,28 +97,70 @@ final class PersistentShell: ObservableObject {
     // MARK: - Internals
 
     private var shellProfile: String?
+    private var shellWorkdir: String?
+    private var shellSandboxMode: WorkspaceSandboxMode = .off
 
     private func ensureStarted(workdir: String) {
-        // A changed profile starts a fresh shell, but never under a running command.
+        // A changed environment profile, workdir, or sandbox mode starts a fresh shell, never mid-command.
         let profile = EnvironmentProfiles.resolved(for: workdir)?.fingerprint
-        if process?.isRunning == true, !isRunning, profile != shellProfile {
+        let sandboxResolution = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir)
+        let sandboxMode = sandboxResolution.effectiveMode
+        if process?.isRunning == true, !isRunning,
+           profile != shellProfile || workdir != shellWorkdir || sandboxMode != shellSandboxMode {
             process?.terminate()
             process = nil
             stdinHandle = nil
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = nil
             isReady = false
         }
         guard process?.isRunning != true else { return }
         shellProfile = profile
+        shellWorkdir = workdir
+        shellSandboxMode = sandboxMode
+
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/usr/bin/script")
-        p.arguments = ["-q", "/dev/null", "/bin/zsh", "-f"]
-        p.currentDirectoryURL = URL(fileURLWithPath: workdir)
         var env = ProcessInfo.processInfo.environment
         env["NO_COLOR"] = "1"
         env["TERM"] = "dumb"
         env["PATH"] = ToolPath.value(inherited: env["PATH"])
         EnvironmentProfiles.apply(to: &env, workdir: workdir)
-        p.environment = env
+
+        if sandboxMode.isActive {
+            do {
+                let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                    executable: "/usr/bin/script",
+                    arguments: ["-q", "/dev/null", "/bin/zsh", "-f"],
+                    baseEnvironment: env,
+                    workspace: workdir,
+                    mode: sandboxMode,
+                    tabID: tabID
+                )
+                p.executableURL = wrapped.executableURL
+                p.arguments = wrapped.arguments
+                p.currentDirectoryURL = URL(fileURLWithPath: wrapped.materializedProfile.profile.workspaceRealPath)
+                p.environment = wrapped.environment
+                activeSandboxProfile?.cleanup()
+                activeSandboxProfile = wrapped.materializedProfile
+                WorkspaceSandboxRuntimeRegistry.shared.markVerified(
+                    tabID: tabID,
+                    mode: sandboxMode,
+                    profileDigest: wrapped.materializedProfile.profile.sha256
+                )
+            } catch {
+                // Fail closed: never silently launch an unsandboxed shell when sandbox mode is enabled.
+                WorkspaceSandboxRuntimeRegistry.shared.markVerified(tabID: tabID, mode: .off, profileDigest: nil)
+                append("[sandbox blocked shell startup (fail-closed): \(error.localizedDescription)]\n")
+                return
+            }
+        } else {
+            p.executableURL = URL(fileURLWithPath: "/usr/bin/script")
+            p.arguments = ["-q", "/dev/null", "/bin/zsh", "-f"]
+            p.currentDirectoryURL = URL(fileURLWithPath: workdir)
+            p.environment = env
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = nil
+        }
 
         let stdinPipe = Pipe()
         let outPipe = Pipe()
@@ -130,6 +179,8 @@ final class PersistentShell: ObservableObject {
             DispatchQueue.main.async {
                 self?.process = nil
                 self?.stdinHandle = nil
+                self?.activeSandboxProfile?.cleanup()
+                self?.activeSandboxProfile = nil
                 self?.isRunning = false
                 self?.isReady = false
                 self?.pendingInterrupt = false
@@ -190,7 +241,18 @@ final class PersistentShell: ObservableObject {
                 let digits = line[range].filter(\.isNumber)
                 if let code = Int(digits), code != 0 {
                     append("exit \(code)\n")
+                    if let violation = WorkspaceSandbox.detectViolation(
+                        output: activeCommandOutput,
+                        exitCode: Int32(code),
+                        mode: shellSandboxMode,
+                        operation: activeCommandLabel.isEmpty ? "shell command" : activeCommandLabel
+                    ) {
+                        WorkspaceSandboxRuntimeRegistry.shared.recordViolation(tabID: tabID, violation)
+                        append("[sandbox blocked this action (\(shellSandboxMode.displayName)): \(violation.pathSummary). Use Tab Settings or an explicit one-shot approval escape if needed.]\n")
+                    }
                 }
+                activeCommandOutput = ""
+                activeCommandLabel = ""
                 isRunning = false
                 pendingInterrupt = false
                 suppressNextInterruptEcho = false
@@ -198,6 +260,7 @@ final class PersistentShell: ObservableObject {
                 let rest = line.replacingCharacters(in: range, with: "")
                 if !rest.isEmpty { append(rest + "\n") }
             } else {
+                if activeCommandOutput.count < 8_192 { activeCommandOutput.append(line + "\n") }
                 append(line + "\n")
             }
         }

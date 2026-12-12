@@ -344,7 +344,10 @@ final class ChatSession: ObservableObject {
     /// Per-session working directory: backends, ! commands, and git
     /// actions all run here. A session becomes "the agent in this repo".
     @Published var workdir: String {
-        didSet { UserDefaults.standard.set(workdir, forKey: TabDefaults.workdir(id)) }
+        didSet {
+            UserDefaults.standard.set(workdir, forKey: TabDefaults.workdir(id))
+            syncSandboxRegistry()
+        }
     }
     /// Private mode: nothing this session touches disk on our side — no
     /// transcript, no session log, no continuity digest, and the memory
@@ -487,7 +490,9 @@ final class ChatSession: ObservableObject {
                 }
             }
         loadTranscript()
+        shell.tabID = id
         tabMetadata = SessionTabMetadata.load(id: id)
+        syncSandboxRegistry()
         applyModelSelection()
         restoreDurableState()
         // A queue paused by Stop stays paused after a restart (it was restored just above).
@@ -537,6 +542,46 @@ final class ChatSession: ObservableObject {
     lazy var deletedMessageIDs: [UUID] = (UserDefaults.standard.stringArray(
         forKey: TabDefaults.deletedMessages(id)
     ) ?? []).compactMap(UUID.init(uuidString:))
+
+    /// Synchronizes this tab's Seatbelt sandbox configuration into the shared runtime registry.
+    func syncSandboxRegistry() {
+        WorkspaceSandboxRuntimeRegistry.shared.syncTab(
+            id: id,
+            override: tabMetadata.sandboxMode,
+            workdir: workdir
+        )
+    }
+
+    var effectiveSandboxResolution: WorkspaceSandboxResolution {
+        WorkspaceSandboxRuntimeRegistry.shared.resolution(for: id, workdir: workdir)
+    }
+
+    var effectiveSandboxMode: WorkspaceSandboxMode {
+        effectiveSandboxResolution.effectiveMode
+    }
+
+    var sandboxVerifiedActive: Bool {
+        WorkspaceSandboxRuntimeRegistry.shared.isVerifiedActive(tabID: id, matching: effectiveSandboxMode)
+    }
+
+    var sandboxViolations: [SandboxViolationRecord] {
+        WorkspaceSandboxRuntimeRegistry.shared.state(for: id).violations
+    }
+
+    /// Sets or clears this tab's Seatbelt sandbox override (`nil` inherits project default).
+    func setSandboxMode(_ mode: WorkspaceSandboxMode?) throws {
+        let candidate = WorkspaceSandbox.resolve(tabOverride: mode, workdir: workdir).effectiveMode
+        if candidate.isActive {
+            try WorkspaceSandbox.validateLaunch(mode: candidate, backend: effectiveBackendKind, workdir: workdir)
+        }
+        tabMetadata.sandboxMode = mode
+        tabMetadata.save(id: id)
+        syncSandboxRegistry()
+        if !shell.isRunning {
+            shell.restart()
+        }
+        objectWillChange.send()
+    }
 
     func submit(_ text: String, mode: MessageDeliveryMode = .auto, replyTo: MessageReplyReference? = nil) {
         if mode == .auto, let request = chatInputRequest {

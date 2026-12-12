@@ -9,7 +9,7 @@ import { api, pathComponent } from "../../api/client";
 import type {
   ModelSelection, ModelSettingsSnapshot, PrivateLocalConfiguration, PrivateLocalModelsResponse, PrivateLocalSettingsSnapshot,
   PrivateLocalToolServer, PrivateLocalToolsResponse,
-  RemoteSessionSummary, UsageFallbackRequest, UsageFallbackSnapshot,
+  RemoteSessionSummary, SandboxSelfTestReport, TabSandboxSnapshot, UsageFallbackRequest, UsageFallbackSnapshot,
 } from "../../api/types";
 import * as remote from "../../state/remote";
 import { FormRow, FormSection, Sheet, Spinner } from "../kit";
@@ -253,7 +253,7 @@ function ModelSettings(props: { session: RemoteSessionSummary; onClose: () => vo
   };
 
   return (
-    <Sheet title="Model Settings" onClose={onClose} locked={state.saving.value}
+    <Sheet title="Tab Settings" onClose={onClose} locked={state.saving.value}
       footer={<>
         <button type="button" class="btn" disabled={state.saving.value} onClick={onClose}>Cancel</button>
         <button type="button" class="btn primary" disabled={!state.canSave.value} onClick={() => void save()}>Save</button>
@@ -312,6 +312,7 @@ function ModelSettings(props: { session: RemoteSessionSummary; onClose: () => vo
         <div role="alert">
           {message ? <FormSection><FormRow><span class="sh-warning selectable">{message}</span></FormRow></FormSection> : null}
         </div>
+        <TabSandboxSection session={session} />
         <UsageFallbackSection />
         <FormSection>
           <FormRow><button type="button" class="btn" onClick={() => void state.load(true)}>Reload settings</button></FormRow>
@@ -320,6 +321,130 @@ function ModelSettings(props: { session: RemoteSessionSummary; onClose: () => vo
         </FormSection>
       </fieldset>
     </Sheet>
+  );
+}
+
+// MARK: Seatbelt Sandbox (per-tab)
+
+function sandboxModeLabel(mode?: string): string {
+  if (mode === "workspace-write") return "Workspace Write";
+  if (mode === "workspace-write-offline") return "Workspace Offline";
+  return "Off";
+}
+
+function TabSandboxSection(props: { session: RemoteSessionSummary }): JSX.Element | null {
+  const { session } = props;
+  if (session.supportsSandbox !== true) return null;
+  const alive = useAlive();
+  const [snap, setSnap] = useState<TabSandboxSnapshot | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [showProfile, setShowProfile] = useState(false);
+  const [report, setReport] = useState<SandboxSelfTestReport | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api<TabSandboxSnapshot>(`/api/v1/sessions/${pathComponent(session.id)}/sandbox`)
+      .then((data) => { if (!cancelled && alive.current) { setSnap(data); setErr(null); } })
+      .catch((e) => { if (!cancelled && alive.current) setErr(errorText(e)); })
+      .finally(() => { if (!cancelled && alive.current) setLoading(false); });
+    return () => { cancelled = true; };
+  }, [session.id]);
+
+  const changeMode = async (value: string) => {
+    setSaving(true);
+    setErr(null);
+    try {
+      const updated = await api<TabSandboxSnapshot>(`/api/v1/sessions/${pathComponent(session.id)}/sandbox`, {
+        method: "POST",
+        body: { mode: value === "inherit" ? null : value },
+      });
+      if (alive.current) { setSnap(updated); void remote.refreshNow(); }
+    } catch (e) {
+      if (alive.current) setErr(errorText(e));
+    } finally {
+      if (alive.current) setSaving(false);
+    }
+  };
+
+  const runTest = async () => {
+    setTesting(true);
+    setErr(null);
+    try {
+      const mode = snap?.effectiveMode === "workspace-write" ? "workspace-write" : "workspace-write-offline";
+      const result = await api<SandboxSelfTestReport>("/api/v1/sandbox/test", { method: "POST", body: { mode } });
+      if (alive.current) setReport(result);
+    } catch (e) {
+      if (alive.current) setErr(errorText(e));
+    } finally {
+      if (alive.current) setTesting(false);
+    }
+  };
+
+  const projectDefault = sandboxModeLabel(snap?.projectDefault);
+  return (
+    <FormSection header="Seatbelt Sandbox" footer="Default-deny macOS Seatbelt confines writes to this workspace and blocks sensitive credential directories.">
+      {loading && !snap ? <FormRow><Loading text="Loading sandbox settings..." /></FormRow> : null}
+      {snap ? (
+        <>
+          <Picker
+            label="Mode"
+            value={snap.tabOverride ?? "inherit"}
+            disabled={saving || remote.isMutating.value}
+            choices={[
+              { value: "inherit", label: `Use project default — ${projectDefault}` },
+              { value: "off", label: "Off" },
+              { value: "workspace-write", label: "Workspace Write" },
+              { value: "workspace-write-offline", label: "Workspace Offline" },
+            ]}
+            onChange={(value) => void changeMode(value)}
+          />
+          <FormRow label="Status">
+            <span class="sh-value">
+              {sandboxModeLabel(snap.effectiveMode)}
+              {snap.inheritedFromProject ? " (Inherited from project)" : snap.verified ? " (Verified)" : ""}
+            </span>
+          </FormRow>
+          {snap.failClosedReason ? <FormRow><span class="sh-warning">{snap.failClosedReason}</span></FormRow> : null}
+          {snap.effectiveMode === "workspace-write-offline" && snap.cloudBackendIncompatibleWithOffline ? (
+            <FormRow><span class="sh-warning">Workspace Offline blocks all outbound network; switch Backend to Local Model or use Workspace Write.</span></FormRow>
+          ) : null}
+          {snap.violations.length > 0 ? (
+            <FormRow label={`Blocked (${snap.violations.length})`}>
+              <span class="sh-warning">{snap.violations[snap.violations.length - 1].operation} · {snap.violations[snap.violations.length - 1].pathSummary}</span>
+            </FormRow>
+          ) : null}
+          <FormRow>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button type="button" class="btn" disabled={testing} onClick={() => void runTest()}>
+                {testing ? "Testing..." : "Sandbox Test"}
+              </button>
+              {snap.profile ? (
+                <button type="button" class="btn" onClick={() => setShowProfile((v) => !v)}>
+                  {showProfile ? "Hide Profile" : "View Profile"}
+                </button>
+              ) : null}
+            </div>
+          </FormRow>
+          {report ? (
+            <FormRow label="Self-Test">
+              <span class={report.passed ? "sh-value" : "sh-warning"}>
+                {report.passed ? "PASS" : "FAIL"} · {report.checks.filter((c) => c.passed).length}/{report.checks.length} ({report.durationMS}ms)
+              </span>
+            </FormRow>
+          ) : null}
+          {showProfile && snap.profile ? (
+            <FormRow>
+              <pre style="max-height:140px;overflow:auto;font-size:11px;margin:0;white-space:pre-wrap">{snap.profile.sbpl}</pre>
+            </FormRow>
+          ) : null}
+        </>
+      ) : null}
+      {err ? <FormRow><span class="sh-warning">{err}</span></FormRow> : null}
+    </FormSection>
   );
 }
 

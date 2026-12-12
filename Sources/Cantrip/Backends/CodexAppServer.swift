@@ -42,6 +42,18 @@ final class CodexAppServer: @unchecked Sendable {
         process.standardError = errors
     }
 
+    /// Launches `codex app-server` wrapped inside a verified Seatbelt profile.
+    init(wrappedExecutableURL: URL, wrappedArguments: [String], environment: [String: String], directory: URL) {
+        process.executableURL = wrappedExecutableURL
+        process.arguments = wrappedArguments
+        process.environment = environment
+        process.currentDirectoryURL = directory
+        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
+        process.standardInput = input
+        process.standardOutput = output
+        process.standardError = errors
+    }
+
     func start() throws {
         output.fileHandleForReading.readabilityHandler = { [weak self] handle in
             let data = handle.availableData

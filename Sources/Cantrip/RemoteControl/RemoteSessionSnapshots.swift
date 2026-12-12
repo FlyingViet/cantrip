@@ -273,7 +273,17 @@ extension RemoteControlServer {
             "supportsTabMentions": TabMentions.supportsMentions(session),
             // Other tabs' and Home's composers may suggest this tab.
             "mentionable": TabInsight.isReadable(session),
+            // Seatbelt per-tab workspace sandbox state.
+            "supportsSandbox": true,
+            "sandboxMode": session.effectiveSandboxMode.rawValue,
+            "sandboxInherited": session.effectiveSandboxResolution.inheritedFromProject,
+            "sandboxVerified": session.sandboxVerifiedActive,
+            "sandboxViolationCount": session.sandboxViolations.count,
         ]
+        if let tabOverride = session.tabMetadata.sandboxMode { result["sandboxOverride"] = tabOverride.rawValue }
+        if let projectDefault = session.effectiveSandboxResolution.projectDefault {
+            result["sandboxProjectDefault"] = projectDefault.rawValue
+        }
         if let status = session.statusText { result["status"] = status }
         if let agentID = session.specialistAgentID { result["specialistAgentID"] = agentID.uuidString }
         // The project's environment profile (Xcode, Node, PATH): names and versions, never values.

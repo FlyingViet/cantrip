@@ -87,8 +87,29 @@ enum AgentPolicyRemote {
             } else {
                 document.privacyGate.chat = route
             }
+        } else if let change = json["setProjectSandbox"] as? [String: Any], let rawPath = change["path"] as? String {
+            let trimmed = rawPath.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard trimmed.hasPrefix("/") || trimmed.hasPrefix("~") else {
+                throw AgentPolicyStore.SaveError(status: 400, message: "Project path must start with / or ~.")
+            }
+            let mode: WorkspaceSandboxMode?
+            if change["mode"] == nil || change["mode"] is NSNull {
+                mode = nil
+            } else if let rawMode = change["mode"] as? String, let parsed = WorkspaceSandboxMode(rawValue: rawMode) {
+                mode = parsed
+            } else {
+                throw AgentPolicyStore.SaveError(status: 400, message: "Sandbox mode must be off, workspace-write, workspace-write-offline, or null.")
+            }
+            if let index = document.projects.firstIndex(where: { $0.path == trimmed }) {
+                document.projects[index].sandboxMode = mode
+                if document.projects[index].rules.isEmpty && document.projects[index].disabled.isEmpty && document.projects[index].sandboxMode == nil {
+                    document.projects.remove(at: index)
+                }
+            } else if let mode {
+                document.projects.append(AgentPolicyProject(path: trimmed, sandboxMode: mode))
+            }
         } else {
-            throw AgentPolicyStore.SaveError(status: 400, message: "Send one change: enabled, rule, removeRule, setRuleEnabled, policy, privacyGate or privacyRoute.")
+            throw AgentPolicyStore.SaveError(status: 400, message: "Send one change: enabled, rule, removeRule, setRuleEnabled, policy, privacyGate, privacyRoute or setProjectSandbox.")
         }
         try AgentPolicySetup.save(document, basedOn: store.exists ? revision : nil)
         return snapshot()

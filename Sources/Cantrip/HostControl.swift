@@ -53,6 +53,8 @@ final class HostControl {
             return QueueManagementService.handleCLI(request, manager: manager)
         case "restart":
             return GracefulRestartCoordinator.shared.handleCLI(request)
+        case "sandbox":
+            return handleSandbox(request, manager: manager)
         case "mcp":
             return mcp(request)
         case "api":

@@ -1,5 +1,42 @@
 import Foundation
 
+/// OS-level workspace confinement mode enforced via macOS Seatbelt (`/usr/bin/sandbox-exec`).
+enum WorkspaceSandboxMode: String, Codable, CaseIterable, Equatable, Sendable {
+    case off = "off"
+    case workspaceWrite = "workspace-write"
+    case workspaceWriteOffline = "workspace-write-offline"
+
+    var displayName: String {
+        switch self {
+        case .off: return "Off"
+        case .workspaceWrite: return "Workspace Write"
+        case .workspaceWriteOffline: return "Workspace Offline"
+        }
+    }
+
+    var shortLabel: String {
+        switch self {
+        case .off: return "Off"
+        case .workspaceWrite: return "Write"
+        case .workspaceWriteOffline: return "Offline"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .off:
+            return "No OS sandbox; commands rely on Agent Policy only."
+        case .workspaceWrite:
+            return "Default-deny Seatbelt: writes limited to workspace, private temp, and build caches; credential dirs denied."
+        case .workspaceWriteOffline:
+            return "Default-deny Seatbelt + all outbound network kernel-denied (requires a local backend)."
+        }
+    }
+
+    var isActive: Bool { self != .off }
+    var isOffline: Bool { self == .workspaceWriteOffline }
+}
+
 // MARK: - Policy file
 
 /// Cantrip's one policy for what agents may do, the same for every tab, child tab and Home run on
@@ -85,11 +122,14 @@ struct AgentPolicyProject: Codable, Equatable {
     var rules: [AgentPolicyRule] = []
     /// IDs of Mac-wide rules that don't apply in this folder.
     var disabled: [String] = []
+    /// Default OS-level Seatbelt sandbox mode for tabs working inside this project folder.
+    var sandboxMode: WorkspaceSandboxMode?
 
-    init(path: String, rules: [AgentPolicyRule] = [], disabled: [String] = []) {
+    init(path: String, rules: [AgentPolicyRule] = [], disabled: [String] = [], sandboxMode: WorkspaceSandboxMode? = nil) {
         self.path = path
         self.rules = rules
         self.disabled = disabled
+        self.sandboxMode = sandboxMode
     }
 
     init(from decoder: Decoder) throws {
@@ -97,6 +137,7 @@ struct AgentPolicyProject: Codable, Equatable {
         path = try c.decode(String.self, forKey: .path)
         rules = try c.decodeIfPresent([AgentPolicyRule].self, forKey: .rules) ?? []
         disabled = try c.decodeIfPresent([String].self, forKey: .disabled) ?? []
+        sandboxMode = try c.decodeIfPresent(WorkspaceSandboxMode.self, forKey: .sandboxMode)
     }
 }
 
@@ -318,6 +359,10 @@ struct AgentPolicyContext {
     var calendar = Calendar.current
     var repository: (String) -> AgentPolicyRepository? = AgentPolicyGit.repository(at:)
     var gitAuthor: (String) -> String? = AgentPolicyGit.author(at:)
+    /// Active OS-level Seatbelt sandbox mode for this tab (forces policy interception when active).
+    var sandboxMode: WorkspaceSandboxMode = .off
+    /// True only after `/usr/bin/sandbox-exec` passed its compile/runtime canary for this tab.
+    var sandboxVerified: Bool = false
 
     static func current(workdir: String) -> Self {
         let home = AgentPolicyMatcher.canonical(FileManager.default.homeDirectoryForCurrentUser.path)

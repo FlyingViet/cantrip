@@ -143,6 +143,8 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/usage-fallback"
                 || request.path == "/api/v1/policy"
                 || request.path == "/api/v1/policy/privacy-test"
+                || request.path == "/api/v1/sandbox/status"
+                || request.path == "/api/v1/sandbox/test"
                 || request.path == "/api/v1/hooks"
                 || request.path == "/api/v1/muse"
                 || request.path.hasPrefix("/api/v1/muse/")
@@ -196,6 +198,10 @@ extension RemoteControlServer {
         }
         if request.path == "/api/v1/mac-access" || request.path.hasPrefix("/api/v1/desktop/") {
             handleMacAccess(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/sandbox/status" || request.path == "/api/v1/sandbox/test" {
+            handleGlobalSandbox(request, json: json, on: connection)
             return
         }
         if request.path == "/api/v1/mcp" {
@@ -1177,6 +1183,10 @@ extension RemoteControlServer {
             } catch {
                 sendError(400, "Could not read or save Private Local settings. Reload before retrying.", on: connection)
             }
+            return
+        }
+        if parts.count >= 2, parts[1] == "sandbox" {
+            handleSessionSandbox(request, session: session, subpath: parts, json: json, on: connection)
             return
         }
         if parts.count == 2, parts[1] == "model-settings" {

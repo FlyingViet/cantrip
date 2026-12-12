@@ -413,6 +413,21 @@ extension CantripRemoteAPI {
         }
     }
 
+    func tabSandbox(id: String) async throws -> CantripTabSandboxSnapshot {
+        try await request(path: "/api/v1/sessions/\(try Self.pathComponent(id))/sandbox")
+    }
+
+    func updateTabSandbox(id: String, mode: String?) async throws -> CantripTabSandboxSnapshot {
+        let body: [String: Any] = ["mode": mode ?? NSNull()]
+        let data = try JSONSerialization.data(withJSONObject: body)
+        return try await request(path: "/api/v1/sessions/\(try Self.pathComponent(id))/sandbox", method: "POST", body: data)
+    }
+
+    func runSandboxSelfTest(mode: String = "workspace-write-offline") async throws -> CantripSandboxSelfTestReport {
+        let data = try JSONSerialization.data(withJSONObject: ["mode": mode])
+        return try await request(path: "/api/v1/sandbox/test", method: "POST", body: data)
+    }
+
     /// The tab's backend slash commands, custom commands and skills. Call only for sessions with
     /// `supportsBackendCommands`; `refresh` makes the Mac rediscover them (explicit refresh only).
     func backendCommands(sessionID: String, refresh: Bool = false) async throws -> BackendCommandsResponse {

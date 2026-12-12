@@ -33,6 +33,8 @@ struct SessionTabMetadata: Equatable {
     /// 2026-11-30), for projects whose merges must wait for a safe point. Off: a clean merge that
     /// touches none of its uncommitted files lands right away, even mid-turn.
     var mergeChildTabsWhenIdle = false
+    /// Per-tab OS-level Seatbelt sandbox override; nil inherits the matching project default (or off).
+    var sandboxMode: WorkspaceSandboxMode?
 
     mutating func rename(_ name: String) throws {
         let normalized = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -62,6 +64,7 @@ struct SessionTabMetadata: Equatable {
         result.backend = (value["backend"] as? String).flatMap(BackendKind.init(rawValue:))
             .flatMap { AppSettings.tabBackends.contains($0) ? $0 : nil }
         result.mergeChildTabsWhenIdle = value["mergeChildTabsWhenIdle"] as? Bool ?? false
+        result.sandboxMode = (value["sandboxMode"] as? String).flatMap(WorkspaceSandboxMode.init(rawValue:))
         return result
     }
 
@@ -89,6 +92,7 @@ struct SessionTabMetadata: Equatable {
         if let sectionID { value["sectionID"] = sectionID.uuidString }
         if let backend { value["backend"] = backend.rawValue }
         if mergeChildTabsWhenIdle { value["mergeChildTabsWhenIdle"] = true }
+        if let sandboxMode { value["sandboxMode"] = sandboxMode.rawValue }
         for (key, selection) in [("modelSettings", modelSettings), ("claudeModelSettings", claudeModelSettings),
                                  ("antigravityModelSettings", antigravityModelSettings),
                                  ("codexModelSettings", codexModelSettings)] {

@@ -99,20 +99,30 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
         case full
     }
 
+    private var activeSandboxProfile: MaterializedSandboxProfile?
+
+    private var activeSandboxMode: WorkspaceSandboxMode {
+        let dir = lock.withLock { workdir }
+        return WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: dir).effectiveMode
+    }
+
     var access: Access {
         if readOnly { return .readOnly }
         if let guardrail { return .guardrail(guardrail) }
+        if activeSandboxMode.isActive {
+            return (settings.allowActions || settings.codexPermissionMode == "bypassPermissions") ? .policy : .ask
+        }
         guard settings.allowActions || settings.codexPermissionMode == "bypassPermissions" else { return .ask }
         return AgentPolicyGate.enforcesEverywhere ? .policy : .full
     }
 
     /// The sandbox and approval policy Codex runs under for `access`.
-    static func threadPolicy(_ access: Access) -> (sandbox: String, approval: String) {
+    static func threadPolicy(_ access: Access, sandboxActive: Bool = false) -> (sandbox: String, approval: String) {
         switch access {
         case .readOnly, .guardrail(.answerOnly), .guardrail(.voiceFrontEnd), .guardrail(.voiceFrontEndPrivate): return ("read-only", "untrusted")
-        case .full: return ("danger-full-access", "never")
+        case .full: return sandboxActive ? ("workspace-write", "untrusted") : ("danger-full-access", "never")
         // Codex runs reads it knows are safe on its own and asks about everything else.
-        case .policy: return ("danger-full-access", "untrusted")
+        case .policy: return (sandboxActive ? "workspace-write" : "danger-full-access", "untrusted")
         case .ask, .guardrail: return ("workspace-write", "untrusted")
         }
     }
@@ -251,7 +261,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
     /// A tab's thread: the saved one when it belongs to this folder (resumed in the server),
     /// else a new one. Changing folders starts a new conversation (Codex ties threads to a folder).
     private func ensureThread(_ server: CodexAppServer, workdir: String) async throws -> String {
-        let policy = Self.threadPolicy(access)
+        let policy = Self.threadPolicy(access, sandboxActive: activeSandboxMode.isActive)
         var params: [String: Any] = ["cwd": workdir, "sandbox": policy.sandbox, "approvalPolicy": policy.approval,
                                      "developerInstructions": developerInstructions(workdir: workdir)]
         if !model.isEmpty { params["model"] = model }
@@ -300,9 +310,13 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
 
     private func ensureServer(workdir: String) async throws -> CodexAppServer {
         let arguments = launchArguments()
+        let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
+        if sandboxMode.isActive {
+            try WorkspaceSandbox.validateLaunch(mode: sandboxMode, backend: .codex, workdir: workdir)
+        }
         // New developer instructions (Home's protocol) need a restart: a loaded thread keeps its own.
         let profile = EnvironmentProfiles.resolved(for: workdir)
-        let signature = "\(workdir)|\(access)|\(arguments.joined(separator: " "))|\(tabID?.uuidString ?? "")|\(developerInstructions(workdir: workdir).hashValue)|\(profile?.fingerprint ?? "")"
+        let signature = "\(workdir)|\(access)|\(sandboxMode.rawValue)|\(arguments.joined(separator: " "))|\(tabID?.uuidString ?? "")|\(developerInstructions(workdir: workdir).hashValue)|\(profile?.fingerprint ?? "")"
         if let server = lock.withLock({ self.server }), server.isRunning, launchSignature == signature { return server }
         stopServer()
         var environment = ProcessInfo.processInfo.environment
@@ -317,8 +331,35 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             guard let executable = ToolLocator.shared.codex(configured: settings.codexPath) else {
                 throw CodexAppServer.Failure(message: "codex not found")
             }
-            server = CodexAppServer(executable: executable, arguments: arguments, environment: environment,
-                                    directory: URL(fileURLWithPath: workdir))
+            if sandboxMode.isActive {
+                let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                    executable: executable,
+                    arguments: ["app-server", "--listen", "stdio://"] + arguments,
+                    baseEnvironment: environment,
+                    workspace: workdir,
+                    mode: sandboxMode,
+                    tabID: tabID,
+                    backend: .codex
+                )
+                server = CodexAppServer(
+                    wrappedExecutableURL: wrapped.executableURL,
+                    wrappedArguments: wrapped.arguments,
+                    environment: wrapped.environment,
+                    directory: URL(fileURLWithPath: wrapped.materializedProfile.profile.workspaceRealPath)
+                )
+                activeSandboxProfile?.cleanup()
+                activeSandboxProfile = wrapped.materializedProfile
+                WorkspaceSandboxRuntimeRegistry.shared.markVerified(
+                    tabID: tabID,
+                    mode: sandboxMode,
+                    profileDigest: wrapped.materializedProfile.profile.sha256
+                )
+            } else {
+                activeSandboxProfile?.cleanup()
+                activeSandboxProfile = nil
+                server = CodexAppServer(executable: executable, arguments: arguments, environment: environment,
+                                        directory: URL(fileURLWithPath: workdir))
+            }
             if !readOnly {
                 // `sudo`/`ssh` password prompts from Codex's commands come to Cantrip's secure prompt.
                 let broker = try RemoteAskpass(process: server.process) { [weak self] request in
@@ -702,6 +743,7 @@ final class CodexBackend: Backend, CantripHomeGuardedBackend {
             let evaluation = AgentPolicyGate.decideWithHooks(
                 action, guardrail: guardrail, approval: approval,
                 label: guardrailLabel, workdir: codexWorkdir,
+                context: WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: codexWorkdir),
                 privacy: PrivacyRunRestrictions.restriction(for: self),
                 agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
                 consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),

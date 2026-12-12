@@ -193,7 +193,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         // Folder rules are part of it, so an edit reaches the tab at its next message (resumed).
         let skipFolderRules = SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID)
         let rules = FolderInstructions()
+        let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
         return [workdir, String(settings.allowActions), settings.claudePermissionMode, model, effort, guardrail?.rawValue ?? "",
+                sandboxMode.rawValue,
                 String(checksToolCalls),
                 String(readOnly), homeProtocol ?? "", systemPromptOverride ?? "", disallowedTools.joined(separator: ","),
                 String(strictMCPConfig), excludedMcpServers.sorted().joined(separator: ","),
@@ -608,9 +610,10 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     private var homeApproval: CantripHomeApproval { .chosen(for: .claudeCode, settings: settings) }
 
     /// Whether Cantrip's PreToolUse hook checks each tool call: Home and child tabs always, other
-    /// tabs while the agent policy or any host Cantrip PreToolUse hooks are on.
+    /// tabs while the agent policy, Seatbelt sandbox, or any host Cantrip PreToolUse hooks are on.
     private var checksToolCalls: Bool {
-        !readOnly && (guardrail != nil || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks)
+        let sandboxActive = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: processWorkdir).effectiveMode.isActive
+        return !readOnly && (guardrail != nil || sandboxActive || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks)
     }
 
     /// Cantrip's PreToolUse hook. Hooks run before Claude Code's own permission rules and in
@@ -675,6 +678,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         let evaluation = AgentPolicyGate.decideWithHooks(
             action, guardrail: guardrail, approval: homeApproval,
             label: guardrailLabel, workdir: processWorkdir,
+            context: WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: processWorkdir),
             privacy: PrivacyRunRestrictions.restriction(for: self),
             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),
@@ -816,13 +820,24 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         ToolLocator.shared.claude(configured: settings.claudePath)
     }
 
+    private var activeSandboxProfile: MaterializedSandboxProfile?
+
     private func startProcess(workdir: String) {
         guard let claudePath = resolveClaudePath() else {
             Log.write("claude CLI not found")
             currentOnEvent?(.failure("Couldn't find the `claude` CLI. Set its path in Settings."))
             return
         }
-        Log.write("launching \(claudePath) (streaming input), workdir=\(workdir)")
+        let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
+        if sandboxMode.isActive {
+            do {
+                try WorkspaceSandbox.validateLaunch(mode: sandboxMode, backend: .claudeCode, workdir: workdir)
+            } catch {
+                currentOnEvent?(.failure(error.localizedDescription))
+                return
+            }
+        }
+        Log.write("launching \(claudePath) (streaming input), workdir=\(workdir), sandbox=\(sandboxMode.rawValue)")
 
         var args = ["-p", "--input-format", "stream-json",
                     "--output-format", "stream-json", "--verbose",
@@ -832,9 +847,9 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         if !effort.isEmpty { args += ["--effort", effort] }
         if readOnly {
             args += ["--permission-mode", "plan"] // read-only tool set
-        } else if guardrail != nil {
-            // Cantrip's PreToolUse hook (registered at launch) runs before Claude's own allow
-            // rules; default mode sends anything else undecided over stdio.
+        } else if guardrail != nil || sandboxMode.isActive {
+            // Cantrip's PreToolUse hook runs before Claude's allow rules; default mode sends anything
+            // else undecided over stdio and never enters bypassPermissions while sandboxed.
             args += ["--permission-mode", "default"]
         } else if settings.allowActions {
             args += ["--permission-mode", "bypassPermissions"]
@@ -880,13 +895,11 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         }
 
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: claudePath)
-        p.arguments = args
-        p.currentDirectoryURL = URL(fileURLWithPath: workdir)
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = ToolPath.value(inherited: env["PATH"])
         EnvironmentProfiles.apply(to: &env, workdir: workdir)
         if let tabID { env[TabInsight.tabIDVariable] = tabID.uuidString }
+        var extraAllowedEnvKeys: Set<String> = []
         if !readOnly {
             do {
                 let broker = try RemoteAskpass(process: p) { [weak self] request in
@@ -896,13 +909,48 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
                     }
                 }
                 env.merge(broker.environment) { _, new in new }
+                extraAllowedEnvKeys.formUnion(broker.environment.keys)
                 askpass = broker
             } catch {
                 currentOnEvent?(.failure("Could not prepare secure Claude input. The process was not started."))
                 return
             }
         }
-        p.environment = env
+        if sandboxMode.isActive {
+            do {
+                let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                    executable: claudePath,
+                    arguments: args,
+                    baseEnvironment: env,
+                    workspace: workdir,
+                    mode: sandboxMode,
+                    tabID: tabID,
+                    backend: .claudeCode,
+                    extraAllowedEnvKeys: extraAllowedEnvKeys
+                )
+                p.executableURL = wrapped.executableURL
+                p.arguments = wrapped.arguments
+                p.currentDirectoryURL = URL(fileURLWithPath: wrapped.materializedProfile.profile.workspaceRealPath)
+                p.environment = wrapped.environment
+                activeSandboxProfile?.cleanup()
+                activeSandboxProfile = wrapped.materializedProfile
+                WorkspaceSandboxRuntimeRegistry.shared.markVerified(
+                    tabID: tabID,
+                    mode: sandboxMode,
+                    profileDigest: wrapped.materializedProfile.profile.sha256
+                )
+            } catch {
+                currentOnEvent?(.failure("Seatbelt sandbox failed closed for Claude Code: \(error.localizedDescription)"))
+                return
+            }
+        } else {
+            p.executableURL = URL(fileURLWithPath: claudePath)
+            p.arguments = args
+            p.currentDirectoryURL = URL(fileURLWithPath: workdir)
+            p.environment = env
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = nil
+        }
 
         let stdout = Pipe()
         let stderr = Pipe()

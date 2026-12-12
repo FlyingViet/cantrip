@@ -296,6 +296,22 @@ enum AgentPolicyGate {
             return .deny(reason: home.reason, by: "Cantrip Home policy")
         }
         let context = context ?? .current(workdir: workdir)
+        // When Seatbelt sandbox mode is active, policy enforcement fails closed if policy.json failed to parse,
+        // and runs even if document.enabled was toggled off.
+        if context.sandboxMode.isActive, policy == nil, let loadError = store.loadError {
+            return .deny(
+                reason: "Agent Policy failed to load while sandbox mode is active (\(loadError)). Fix policy.json before continuing.",
+                by: "Cantrip policy (fail-closed)"
+            )
+        }
+        // Defense-in-depth for Workspace Offline: block network/URL egress at policy gate in addition to kernel deny.
+        if context.sandboxMode.isOffline, WorkspaceSandbox.isNetworkEgressRequest(request) {
+            Log.write("sandbox policy: denied network egress in offline mode: \((request.url ?? request.command).prefix(120))")
+            return .deny(
+                reason: "Blocked by Workspace Offline sandbox: outbound network access is disabled for this tab.",
+                by: "Workspace Offline sandbox"
+            )
+        }
         // Per-agent compiled hard guardrails, tool scopes, and coding-projects firewall.
         let agentOutcome = agentPolicy?.evaluate(request, context: context, label: label, privateTerms: document.privateTerms)
         if case .deny = agentOutcome {
@@ -303,7 +319,7 @@ enum AgentPolicyGate {
             return agentOutcome!
         }
         var user = AgentPolicyDecision()
-        if document.enabled {
+        if document.enabled || context.sandboxMode.isActive {
             user = document.evaluate(request, context: context)
         }
         // An ask rule with a privacy scan (pushes to public repositories) settles the push itself:
@@ -340,7 +356,15 @@ enum AgentPolicyGate {
         }
         if user.verdict == .allow { return .allow(by: "Cantrip policy (\(user.ruleID))") }
         if let rule = cleared.last { return .allow(by: "Cantrip policy (\(rule), privacy scan clean)") }
-        guard approval.runsWithoutAsking(request) else { return .prompt }
+        if !approval.runsWithoutAsking(request) {
+            // Inside a verified Seatbelt sandbox, reduce approval friction ONLY for provably safe
+            // local workspace reads/writes and deterministic read-only inspection argv commands.
+            // All policy denies/asks, builds/tests, pushes, network, and out-of-workspace actions stay gated.
+            if WorkspaceSandbox.isProvablySafeLocalWorkspaceOperation(request, context: context) {
+                return .allow(by: "Verified Seatbelt sandbox (\(context.sandboxMode.rawValue))")
+            }
+            return .prompt
+        }
         if home?.automatic == true {
             Log.write("home policy: approved \(home?.action ?? "") automatically (Act on my behalf)")
         }

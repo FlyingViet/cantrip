@@ -1096,6 +1096,16 @@ extension ChatView {
                 )
             }
             if canOpenModel, let session, !(isCompactWidth && session.isStreaming) {
+                if session.supportsSandbox == true, !isPrivateLocal {
+                    CantripComposerSandboxChip(
+                        mode: session.sandboxMode ?? "off",
+                        isCompact: isCompactWidth,
+                        isDisabled: remote.isMutating
+                    ) {
+                        composerFocused = false
+                        remote.modelSettingsSession = session
+                    }
+                }
                 CantripComposerModelChip(
                     label: session.effectiveBackendLabel ?? "Model",
                     isPrivateLocal: isPrivateLocal,

@@ -10,6 +10,11 @@ struct AgentPolicyView: View {
     @State private var showRules = false
     @State private var showAdd = false
     @State private var showPrivacy = false
+    @State private var showSandbox = false
+    @State private var newSandboxProjectPath = ""
+    @State private var newSandboxProjectMode: WorkspaceSandboxMode = .workspaceWrite
+    @State private var sandboxReport: SandboxSelfTestReport?
+    @State private var runningSandboxTest = false
     @State private var draft = Draft()
 
     struct Draft {
@@ -84,6 +89,12 @@ struct AgentPolicyView: View {
             } label: {
                 Text("Privacy Gate · \(policy.privacyGate.enabled ? policy.privacyGate.mode.rawValue.capitalized : "Off")").font(.caption)
             }
+            DisclosureGroup(isExpanded: $showSandbox) {
+                sandboxProfilesSection.padding(.top, 4)
+            } label: {
+                let configuredCount = policy.projects.filter { $0.sandboxMode != nil }.count
+                Text("Sandbox Profiles · \(configuredCount) project default\(configuredCount == 1 ? "" : "s")").font(.caption)
+            }
             if !policy.conflicts.isEmpty {
                 DisclosureGroup {
                     VStack(alignment: .leading, spacing: 4) {
@@ -110,6 +121,103 @@ struct AgentPolicyView: View {
             }
         }
         .onAppear { reload() }
+    }
+
+    private var sandboxProfilesSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Default macOS Seatbelt confinement per project folder (stored in policy.json, never inside repos).")
+                .font(.caption2).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            ForEach(policy.projects.filter { $0.sandboxMode != nil }, id: \.path) { project in
+                HStack(spacing: 6) {
+                    Text(project.path).font(.caption2.monospaced()).lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Picker("", selection: Binding(
+                        get: { project.sandboxMode ?? .off },
+                        set: { mode in
+                            save { doc in
+                                if let idx = doc.projects.firstIndex(where: { $0.path == project.path }) {
+                                    doc.projects[idx].sandboxMode = mode
+                                }
+                            }
+                        }
+                    )) {
+                        ForEach(WorkspaceSandboxMode.allCases, id: \.self) { m in
+                            Text(m.displayName).tag(m)
+                        }
+                    }
+                    .labelsHidden().controlSize(.small).frame(width: 145)
+                    Button {
+                        save { doc in
+                            if let idx = doc.projects.firstIndex(where: { $0.path == project.path }) {
+                                doc.projects[idx].sandboxMode = nil
+                                if doc.projects[idx].rules.isEmpty && doc.projects[idx].disabled.isEmpty {
+                                    doc.projects.remove(at: idx)
+                                }
+                            }
+                        }
+                    } label: { Image(systemName: "trash") }
+                    .buttonStyle(.borderless)
+                    .help("Remove project sandbox default")
+                }
+            }
+            HStack(spacing: 6) {
+                TextField("~/Projects/my-repo", text: $newSandboxProjectPath)
+                    .textFieldStyle(.roundedBorder)
+                    .font(.caption2)
+                Picker("", selection: $newSandboxProjectMode) {
+                    ForEach(WorkspaceSandboxMode.allCases, id: \.self) { m in
+                        Text(m.shortLabel).tag(m)
+                    }
+                }
+                .labelsHidden().controlSize(.small).frame(width: 82)
+                Button("Add") {
+                    let trimmed = newSandboxProjectPath.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard trimmed.hasPrefix("/") || trimmed.hasPrefix("~") else {
+                        error = "Project folder path must start with / or ~."
+                        return
+                    }
+                    save { doc in
+                        if let idx = doc.projects.firstIndex(where: { $0.path == trimmed }) {
+                            doc.projects[idx].sandboxMode = newSandboxProjectMode
+                        } else {
+                            doc.projects.append(AgentPolicyProject(path: trimmed, sandboxMode: newSandboxProjectMode))
+                        }
+                    }
+                    newSandboxProjectPath = ""
+                }
+                .controlSize(.small)
+            }
+            HStack(spacing: 8) {
+                Button(runningSandboxTest ? "Running Sandbox Test…" : "Sandbox Test") {
+                    runningSandboxTest = true
+                    Task.detached(priority: .userInitiated) {
+                        let report = WorkspaceSandbox.runSelfTest(mode: .workspaceWriteOffline)
+                        await MainActor.run {
+                            sandboxReport = report
+                            runningSandboxTest = false
+                        }
+                    }
+                }
+                .disabled(runningSandboxTest)
+                .controlSize(.small)
+                if let report = sandboxReport {
+                    Text("\(report.passed ? "PASS" : "FAIL") · \(report.checks.filter(\.passed).count)/\(report.checks.count) checks (\(report.durationMS)ms)")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(report.passed ? Color.green : Color.orange)
+                }
+            }
+            if let report = sandboxReport {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(report.checks, id: \.id) { check in
+                        Text("\(check.passed ? "✓" : "✗") \(check.label) — \(check.actualOutcome)")
+                            .font(.caption2)
+                            .foregroundStyle(check.passed ? Color.secondary : Color.orange)
+                            .lineLimit(2)
+                    }
+                }
+            }
+        }
     }
 
     private func heading(_ effect: AgentPolicyRule.Effect) -> String {

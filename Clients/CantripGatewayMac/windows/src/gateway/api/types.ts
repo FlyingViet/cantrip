@@ -1165,6 +1165,14 @@ export interface RemoteSessionSummary {
   tabPausedReason?: string;
   steeredNote?: string;
   steeredAt?: number;
+  /** Seatbelt workspace sandbox state (absent on older hosts). */
+  supportsSandbox?: boolean;
+  sandboxMode?: string;
+  sandboxOverride?: string;
+  sandboxInherited?: boolean;
+  sandboxProjectDefault?: string;
+  sandboxVerified?: boolean;
+  sandboxViolationCount?: number;
   supportsPagedHistory: true;
   /** False for Home-reserved sessions. */
   supportsStartFresh: boolean;
@@ -2866,6 +2874,52 @@ export interface MCPServerState {
   screenshot?: string;
   expiresAt?: string;
   page?: { title: string; host: string };
+}
+
+export interface TabSandboxSnapshot {
+  available: boolean;
+  effectiveMode: string;
+  tabOverride?: string;
+  projectDefault?: string;
+  projectPath?: string;
+  inheritedFromProject: boolean;
+  verified: boolean;
+  failClosedReason?: string;
+  cloudBackendIncompatibleWithOffline?: boolean;
+  backend?: string;
+  violations: Array<{
+    id: string;
+    timestamp: string;
+    mode: string;
+    operation: string;
+    pathSummary: string;
+    detail: string;
+    blockedByAgentPolicy: boolean;
+  }>;
+  profile?: {
+    mode: string;
+    workspace: string;
+    writableRoots: string[];
+    gitWorktreeGrants: string[];
+    sha256: string;
+    sbpl: string;
+  };
+}
+
+export interface SandboxSelfTestReport {
+  timestamp: string;
+  mode: string;
+  sandboxExecPath: string;
+  passed: boolean;
+  durationMS: number;
+  checks: Array<{
+    id: string;
+    label: string;
+    passed: boolean;
+    expectedOutcome: string;
+    actualOutcome: string;
+    exitCode: number;
+  }>;
 }
 
 export interface MCPServer {

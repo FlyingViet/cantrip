@@ -284,6 +284,7 @@ COMMAND_ACTIONS = {
     "handoffs": {"fork", "help"},
     "queue": {"list", "edit", "merge", "reorder", "remove", "help"},
     "restart": {"status", "cancel", "help"},
+    "sandbox": {"status", "profile", "test", "set", "help"},
     "build-queue": {"run", "status", "list", "help"},
     "schedule": {"add", "wait", "describe", "list", "cancel", "resume", "help"},
 }

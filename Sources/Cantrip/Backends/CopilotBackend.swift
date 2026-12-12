@@ -145,6 +145,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         var guardrail: String?
         /// Other tabs route every tool request through Cantrip's agent policy too.
         var policy = false
+        /// Effective Seatbelt sandbox mode for this tab ("off", "workspace-write", "workspace-write-offline").
+        var sandboxMode: String = WorkspaceSandboxMode.off.rawValue
         var disabledMcpServers: [String]?
         var excludedTools: [String]?
         var toolDeferThreshold: Int?
@@ -259,7 +261,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
 
     /// The runtime configuration the next turn uses in `workdir`.
     func configuration(workdir: String) -> Configuration {
-        Configuration(
+        let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
+        return Configuration(
             command: ToolLocator.shared.copilotCommand(configured: settings.copilotPath),
             workdir: workdir,
             model: modelOverride ?? settings.copilotModel,
@@ -271,7 +274,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             allowSubagents: settings.copilotAllowSubagents && excludedTools?.contains("task") != true,
             mcpApps: settings.copilotMCPApps,
             guardrail: guardrail?.rawValue,
-            policy: !readOnly && guardrail == nil && AgentPolicyGate.enforcesEverywhere,
+            policy: !readOnly && guardrail == nil && (AgentPolicyGate.enforcesEverywhere || sandboxMode.isActive),
+            sandboxMode: sandboxMode.rawValue,
             disabledMcpServers: MCPBackendConfig.disabledForRun(disabledMcpServers, tab: tabID),
             excludedTools: excludedTools,
             toolDeferThreshold: toolDeferThreshold,
@@ -643,13 +647,18 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
     }
 
     static let launchCommand = EnvironmentProfiles.afterLogin("exec \"${__cantrip_node:-node}\" --input-type=module -e \"$1\"")
+    private var activeSandboxProfile: MaterializedSandboxProfile?
 
     private func launch(_ config: Configuration) throws {
+        let sandboxMode = WorkspaceSandboxMode(rawValue: config.sandboxMode) ?? .off
+        if sandboxMode.isActive {
+            try WorkspaceSandbox.validateLaunch(mode: sandboxMode, backend: .copilot, workdir: config.workdir)
+        }
         let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        let baseExecutable = "/bin/zsh"
         // The runtime runs on the login shell's Node; the project's profile (maybe an older Node)
         // applies only to what it starts, after the login files reorder PATH.
-        p.arguments = ["-l", "-c", Self.launchCommand, "cantrip-copilot", bridgeScript]
+        let baseArguments = ["-l", "-c", Self.launchCommand, "cantrip-copilot", bridgeScript]
         p.currentDirectoryURL = URL(fileURLWithPath: config.workdir)
         var environment = ProcessInfo.processInfo.environment
         EnvironmentProfiles.applyAfterLogin(to: &environment, workdir: config.workdir)
@@ -660,6 +669,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         if let tabID { environment[TabInsight.tabIDVariable] = tabID.uuidString }
         // The runtime only honours `enableMcpApps` while its MCP_APPS gate is on.
         if config.mcpApps { environment["COPILOT_MCP_APPS"] = "true" }
+        var extraAllowedEnvKeys: Set<String> = []
         if !config.readOnly {
             let broker = try RemoteAskpass(process: p) { [weak self] request in
                 self?.queue.async {
@@ -669,9 +679,38 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 }
             }
             environment.merge(broker.environment) { _, new in new }
+            extraAllowedEnvKeys.formUnion(broker.environment.keys)
             askpass = broker
         }
-        p.environment = environment
+        if sandboxMode.isActive {
+            let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: baseExecutable,
+                arguments: baseArguments,
+                baseEnvironment: environment,
+                workspace: config.workdir,
+                mode: sandboxMode,
+                tabID: tabID,
+                backend: .copilot,
+                extraAllowedEnvKeys: extraAllowedEnvKeys
+            )
+            p.executableURL = wrapped.executableURL
+            p.arguments = wrapped.arguments
+            p.currentDirectoryURL = URL(fileURLWithPath: wrapped.materializedProfile.profile.workspaceRealPath)
+            p.environment = wrapped.environment
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = wrapped.materializedProfile
+            WorkspaceSandboxRuntimeRegistry.shared.markVerified(
+                tabID: tabID,
+                mode: sandboxMode,
+                profileDigest: wrapped.materializedProfile.profile.sha256
+            )
+        } else {
+            p.executableURL = URL(fileURLWithPath: baseExecutable)
+            p.arguments = baseArguments
+            p.environment = environment
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = nil
+        }
         let stdin = Pipe(), stdout = Pipe(), stderr = Pipe()
         _ = fcntl(stdin.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         let outputLock = NSLock()
@@ -766,6 +805,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         let evaluation = AgentPolicyGate.decideWithHooks(
             request, guardrail: guardrail, approval: approval,
             label: guardrailLabel, workdir: configuration?.workdir ?? "",
+            context: WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: configuration?.workdir ?? ""),
             privacy: PrivacyRunRestrictions.restriction(for: self),
             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),

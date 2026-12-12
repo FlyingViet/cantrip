@@ -225,11 +225,14 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         return normalized
     }
 
+    private var activeSandboxProfile: MaterializedSandboxProfile?
+
     var hookPolicy: HookPolicy? {
         if readOnly { return .readOnly }
         if let guardrail { return .guardrail(guardrail) }
+        let sandboxActive = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: activeWorkdir).effectiveMode.isActive
         if settings.allowActions || settings.agyPermissionMode == "bypassPermissions" {
-            return AgentPolicyGate.enforcesEverywhere ? .automatic : nil
+            return (AgentPolicyGate.enforcesEverywhere || sandboxActive) ? .automatic : nil
         }
         return .ask
     }
@@ -269,8 +272,9 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
     private func launchSignature(for workdir: String) -> String {
         let model = (turnModelOverride ?? modelOverride ?? settings.agyModel).trimmingCharacters(in: .whitespacesAndNewlines)
         let effort = Self.effectiveEffortFlag(model: model, effort: effortOverride ?? settings.agyEffort) ?? ""
+        let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
         let guardrailKey = guardrail?.rawValue ?? (hookPolicy == .automatic ? "policy" : "none")
-        return "\(workdir)|\(model)|\(effort)|\(readOnly)|\(settings.allowActions)|\(settings.agyPermissionMode)|\(guardrailKey)"
+        return "\(workdir)|\(model)|\(effort)|\(readOnly)|\(settings.allowActions)|\(settings.agyPermissionMode)|\(guardrailKey)|\(sandboxMode.rawValue)"
     }
 
     /// Resolves the per-turn Antigravity model when the configured model is auto/default, a fallback
@@ -526,11 +530,43 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
             stateLock.withLock { hookServer = server }
         }
 
+        let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: workdir).effectiveMode
+        if sandboxMode.isActive {
+            try WorkspaceSandbox.validateLaunch(mode: sandboxMode, backend: .antigravity, workdir: workdir)
+        }
+
         let process = Process()
-        process.executableURL = URL(fileURLWithPath: executable)
-        process.arguments = buildArguments(resumingSessionID: resumeID)
-        process.currentDirectoryURL = URL(fileURLWithPath: workdir)
-        process.environment = env
+        let baseArgs = buildArguments(resumingSessionID: resumeID)
+        if sandboxMode.isActive {
+            let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: executable,
+                arguments: baseArgs,
+                baseEnvironment: env,
+                workspace: workdir,
+                mode: sandboxMode,
+                tabID: tabID,
+                backend: .antigravity,
+                extraAllowedEnvKeys: [AntigravityHook.socketVariable, AntigravityHook.hostPIDVariable]
+            )
+            process.executableURL = wrapped.executableURL
+            process.arguments = wrapped.arguments
+            process.currentDirectoryURL = URL(fileURLWithPath: wrapped.materializedProfile.profile.workspaceRealPath)
+            process.environment = wrapped.environment
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = wrapped.materializedProfile
+            WorkspaceSandboxRuntimeRegistry.shared.markVerified(
+                tabID: tabID,
+                mode: sandboxMode,
+                profileDigest: wrapped.materializedProfile.profile.sha256
+            )
+        } else {
+            activeSandboxProfile?.cleanup()
+            activeSandboxProfile = nil
+            process.executableURL = URL(fileURLWithPath: executable)
+            process.arguments = baseArgs
+            process.currentDirectoryURL = URL(fileURLWithPath: workdir)
+            process.environment = env
+        }
 
         let stdinPipe = Pipe()
         let stdoutPipe = Pipe()
@@ -1527,6 +1563,7 @@ final class AntigravityBackend: Backend, CantripHomeGuardedBackend {
         let evaluation = AgentPolicyGate.decideWithHooks(
             action, guardrail: guardrail, approval: approval,
             label: guardrailLabel, workdir: workdir,
+            context: WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: workdir),
             privacy: PrivacyRunRestrictions.restriction(for: self),
             agentPolicy: SpecialistAgentRuntimeRegistry.policy(forSessionID: tabID),
             consultScope: SpecialistAgentRuntimeRegistry.consultScope(forChildID: tabID),

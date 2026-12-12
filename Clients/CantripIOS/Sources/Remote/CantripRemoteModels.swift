@@ -943,6 +943,14 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var modelSettingsRevision: String? = nil
     /// The backend this tab runs on ("Copilot", "Claude Code", "Codex", "Antigravity"); nil from older Macs.
     var backend: String? = nil
+    /// Seatbelt workspace sandbox fields (absent from older Macs).
+    var supportsSandbox: Bool? = nil
+    var sandboxMode: String? = nil
+    var sandboxOverride: String? = nil
+    var sandboxInherited: Bool? = nil
+    var sandboxProjectDefault: String? = nil
+    var sandboxVerified: Bool? = nil
+    var sandboxViolationCount: Int? = nil
     /// Whether this tab explicitly chose its own backend rather than following the Mac's default.
     var hasOwnBackend: Bool? = nil
     var isLocalPrivate: Bool? = nil
