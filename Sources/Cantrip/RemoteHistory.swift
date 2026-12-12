@@ -99,6 +99,9 @@ enum RemoteHistory {
         // Every card as generic blocks (`cards`); the keys above stay for clients from before them.
         let cards = message.cardDocuments(linkPreviews: AppSettings.shared.linkPreviewsEnabled)
         if !cards.isEmpty { result["cards"] = cards.map(\.snapshot) }
+        if !message.inlineCanvases.isEmpty {
+            result["inlineCanvases"] = message.inlineCanvases.map(\.snapshot)
+        }
         return result
     }
 

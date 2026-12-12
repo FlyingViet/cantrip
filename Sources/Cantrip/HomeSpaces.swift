@@ -81,6 +81,10 @@ struct HomeSpaceSummary: Codable, Equatable, Sendable {
     var bundleRevision: String
     var stateRevision: String
     var ownerAgentID: String? = nil
+    var liveMetricValue: String? = nil
+    var liveMetricLabel: String? = nil
+    var liveBadge: String? = nil
+    var liveDelta: String? = nil
     var createdAt: Date
     var updatedAt: Date
     var refreshedAt: Date?
@@ -669,6 +673,7 @@ final class HomeSpaces {
             source.kind == .tool || source.kind == .run ? space.fetched[name]?.fetchedAt : nil
         }
         let issues = problems ?? space.fetched.values.compactMap(\.error).sorted()
+        let headline = SpaceLiveMetrics.extract(from: space)
         return HomeSpaceSummary(
             id: space.id.uuidString,
             name: space.name,
@@ -682,12 +687,33 @@ final class HomeSpaces {
             bundleRevision: space.bundle.revision.uuidString,
             stateRevision: space.stateRevision.uuidString,
             ownerAgentID: space.ownerAgentID?.uuidString,
+            liveMetricValue: headline.value,
+            liveMetricLabel: headline.label,
+            liveBadge: headline.badge,
+            liveDelta: headline.delta,
             createdAt: space.createdAt,
             updatedAt: space.updatedAt,
             refreshedAt: fetchedTimes.min(),
             refreshing: refreshing.contains(space.id),
             problems: issues
         )
+    }
+
+    /// Saves a validated Tier 3 inline canvas permanently as a live interactive Space.
+    func createFromCanvas(_ proposal: InlineCanvasProposal, pinned: Bool = true, now: Date = Date()) throws -> HomeSpace {
+        guard let validated = InlineCanvasValidation.validate(proposal, now: now) else {
+            throw CantripHomeError(400, "Invalid inline canvas bundle.")
+        }
+        let saved = try apply(
+            validated.toHomeSpaceProposal(pinned: pinned),
+            activities: [],
+            allowCodeEdit: true,
+            now: now
+        )
+        guard let space = saved.space else {
+            throw CantripHomeError(500, "Could not save Space from canvas.")
+        }
+        return space
     }
 
     func listPayload() -> [String: Any] {

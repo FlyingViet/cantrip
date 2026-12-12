@@ -551,10 +551,16 @@ enum ToolCards {
             guard let output = activity.output else { continue }
             if let card = toolAuthoredCard(output: output, toolName: activity.toolName, now: now) { return card }
             if isFlightSearch(activity.toolName), let card = KiwiFlightCards.card(from: output, now: now) { return card }
+            if LiveFlightStatusCards.isFlightStatusTool(activity.toolName),
+               let card = LiveFlightStatusCards.card(from: output, now: now) { return card }
+            if LiveDeliveryCards.isDeliveryOrRideTool(activity.toolName),
+               let card = LiveDeliveryCards.card(from: output, toolName: activity.toolName, now: now) { return card }
             if isUberEatsMenu(activity.toolName),
                let card = UberEatsCards.menuCard(from: output, replyText: replyText, now: now) { return card }
             if isUberEatsSearch(activity.toolName),
                let card = UberEatsCards.searchCard(from: output, replyText: replyText, now: now) { return card }
+            if SmartHomeCards.isSmartHomeTool(activity.toolName),
+               let card = SmartHomeCards.card(from: output, now: now) { return card }
         }
         return nil
     }

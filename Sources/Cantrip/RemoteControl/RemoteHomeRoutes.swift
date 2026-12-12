@@ -129,6 +129,16 @@ extension RemoteControlServer {
                 sendJSON(spaces.listPayload(), on: connection)
                 return
             }
+            if parts.count == 5, parts[4] == "from-canvas" {
+                guard request.method == "POST",
+                      request.body.count <= InlineCanvasValidation.maximumBundleBytes + 8_192,
+                      let proposal = try? JSONDecoder().decode(InlineCanvasProposal.self, from: request.body) else {
+                    throw CantripHomeError(400, "Provide a valid inline canvas payload to save as a Space.")
+                }
+                let created = try spaces.createFromCanvas(proposal)
+                sendJSON(spaces.payload(created), status: 201, on: connection)
+                return
+            }
             guard let id = UUID(uuidString: String(parts[4])), spaces.find(id) != nil else {
                 throw CantripHomeError(404, "space not found")
             }

@@ -217,10 +217,12 @@ extension RemoteControlServer {
         var subtitle: String?
         var icon: String?
         var accent: String?
+        var mascotID: String?
         var expertise: String?
         var sharedRuleLinks: [AgentRuleLink]?
         var customRules: [AgentCustomRule]?
         var allowedMCPServers: [String]?
+        var connectPermissions: [String: String]?
         var ownedSpaceIDs: [UUID]?
         var ownedTaskIDs: [UUID]?
         var collaborateWithAgents: Bool?
@@ -237,10 +239,12 @@ extension RemoteControlServer {
         var subtitle: String?
         var icon: String?
         var accent: String?
+        var mascotID: String?
         var expertise: String?
         var sharedRuleLinks: [AgentRuleLink]?
         var customRules: [AgentCustomRule]?
         var allowedMCPServers: [String]?
+        var connectPermissions: [String: String]?
         var ownedSpaceIDs: [UUID]?
         var ownedTaskIDs: [UUID]?
         var collaborateWithAgents: Bool?
@@ -270,10 +274,12 @@ extension RemoteControlServer {
                 subtitle: decoded.subtitle ?? "",
                 icon: decoded.icon ?? "sparkles",
                 accent: decoded.accent ?? "#4C9DFF",
+                mascotID: decoded.mascotID,
                 expertise: decoded.expertise ?? "",
                 sharedRuleLinks: decoded.sharedRuleLinks,
                 customRules: decoded.customRules ?? [],
                 allowedMCPServers: decoded.allowedMCPServers ?? [],
+                connectPermissions: decoded.connectPermissions,
                 ownedSpaceIDs: decoded.ownedSpaceIDs ?? [],
                 ownedTaskIDs: decoded.ownedTaskIDs ?? [],
                 collaborateWithAgents: decoded.collaborateWithAgents ?? true,
@@ -320,10 +326,12 @@ extension RemoteControlServer {
                 subtitle: decoded.subtitle,
                 icon: decoded.icon,
                 accent: decoded.accent,
+                mascotID: decoded.mascotID,
                 expertise: decoded.expertise,
                 sharedRuleLinks: decoded.sharedRuleLinks,
                 customRules: decoded.customRules,
                 allowedMCPServers: decoded.allowedMCPServers,
+                connectPermissions: decoded.connectPermissions,
                 ownedSpaceIDs: decoded.ownedSpaceIDs,
                 ownedTaskIDs: decoded.ownedTaskIDs,
                 collaborateWithAgents: decoded.collaborateWithAgents,

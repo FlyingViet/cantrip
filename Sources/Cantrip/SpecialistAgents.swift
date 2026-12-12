@@ -29,11 +29,15 @@ struct SpecialistAgent: Codable, Equatable, Identifiable, Sendable {
     var subtitle: String
     var icon: String
     var accent: String
+    /// Optional illustrated companion mascot preset or custom mascot ID (Familiar Atmosphere).
+    var mascotID: String? = nil
     var expertise: String
     var sharedRuleLinks: [AgentRuleLink]
     var customRules: [AgentCustomRule]
     /// Scoped MCP server names (empty = personal default scope).
     var allowedMCPServers: [String]
+    /// Per-connection Familiar Connect permission mode ("readOnly" | "askBeforeActing").
+    var connectPermissions: [String: String]? = nil
     var ownedSpaceIDs: [UUID]
     var ownedTaskIDs: [UUID]
     /// Enables read-only consults and handoffs with collaborators.
@@ -60,10 +64,12 @@ struct SpecialistAgent: Codable, Equatable, Identifiable, Sendable {
         subtitle: String = "",
         icon: String = "sparkles",
         accent: String = "#4C9DFF",
+        mascotID: String? = nil,
         expertise: String = "",
         sharedRuleLinks: [AgentRuleLink] = [],
         customRules: [AgentCustomRule] = [],
         allowedMCPServers: [String] = [],
+        connectPermissions: [String: String]? = nil,
         ownedSpaceIDs: [UUID] = [],
         ownedTaskIDs: [UUID] = [],
         collaborateWithAgents: Bool = true,
@@ -82,10 +88,13 @@ struct SpecialistAgent: Codable, Equatable, Identifiable, Sendable {
         self.subtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
         self.icon = icon.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "sparkles" : icon
         self.accent = Self.validatedAccent(accent) ?? "#4C9DFF"
+        self.mascotID = mascotID?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? mascotID?.trimmingCharacters(in: .whitespacesAndNewlines) : nil
         self.expertise = expertise.trimmingCharacters(in: .whitespacesAndNewlines)
         self.sharedRuleLinks = sharedRuleLinks
         self.customRules = customRules
         self.allowedMCPServers = allowedMCPServers
+        self.connectPermissions = connectPermissions
         self.ownedSpaceIDs = ownedSpaceIDs
         self.ownedTaskIDs = ownedTaskIDs
         self.collaborateWithAgents = collaborateWithAgents
@@ -453,10 +462,12 @@ struct SpecialistAgentCreateInput: Sendable {
     var subtitle: String = ""
     var icon: String = "sparkles"
     var accent: String = "#4C9DFF"
+    var mascotID: String? = nil
     var expertise: String = ""
     var sharedRuleLinks: [AgentRuleLink]? = nil
     var customRules: [AgentCustomRule] = []
     var allowedMCPServers: [String] = []
+    var connectPermissions: [String: String]? = nil
     var ownedSpaceIDs: [UUID] = []
     var ownedTaskIDs: [UUID] = []
     var collaborateWithAgents: Bool = true
@@ -473,10 +484,12 @@ struct SpecialistAgentPatch: Sendable {
     var subtitle: String? = nil
     var icon: String? = nil
     var accent: String? = nil
+    var mascotID: String? = nil
     var expertise: String? = nil
     var sharedRuleLinks: [AgentRuleLink]? = nil
     var customRules: [AgentCustomRule]? = nil
     var allowedMCPServers: [String]? = nil
+    var connectPermissions: [String: String]? = nil
     var ownedSpaceIDs: [UUID]? = nil
     var ownedTaskIDs: [UUID]? = nil
     var collaborateWithAgents: Bool? = nil
@@ -631,10 +644,12 @@ final class SpecialistAgentStore: ObservableObject {
             subtitle: String(input.subtitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120)),
             icon: input.icon,
             accent: input.accent,
+            mascotID: input.mascotID,
             expertise: String(input.expertise.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2_000)),
             sharedRuleLinks: links,
             customRules: input.customRules,
             allowedMCPServers: normalizedServers(input.allowedMCPServers),
+            connectPermissions: input.connectPermissions,
             ownedSpaceIDs: uniqueUUIDs(input.ownedSpaceIDs),
             ownedTaskIDs: uniqueUUIDs(input.ownedTaskIDs),
             collaborateWithAgents: input.collaborateWithAgents,
@@ -675,6 +690,10 @@ final class SpecialistAgentStore: ObservableObject {
         if let accent = patch.accent, let valid = SpecialistAgent.validatedAccent(accent) {
             current.accent = valid
         }
+        if let mascotID = patch.mascotID {
+            let trimmed = mascotID.trimmingCharacters(in: .whitespacesAndNewlines)
+            current.mascotID = trimmed.isEmpty ? nil : String(trimmed.prefix(48))
+        }
         if let expertise = patch.expertise {
             current.expertise = String(expertise.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2_000))
         }
@@ -688,6 +707,9 @@ final class SpecialistAgentStore: ObservableObject {
         }
         if let servers = patch.allowedMCPServers {
             current.allowedMCPServers = normalizedServers(servers)
+        }
+        if let connectPermissions = patch.connectPermissions {
+            current.connectPermissions = connectPermissions
         }
         if let spaceIDs = patch.ownedSpaceIDs {
             current.ownedSpaceIDs = uniqueUUIDs(spaceIDs)

@@ -60,6 +60,8 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     var weatherCard: WeatherCard?
     /// A card from a tool result (built by Cantrip, or a model's `card` block verified against it).
     var cards: [CardDocument] = []
+    /// Tier 3 unconstrained inline live canvases (`cantrip-canvas`) embedded inside this reply.
+    var inlineCanvases: [InlineCanvasDocument] = []
     /// Declarative Apple Watch interactive surface (`cantrip-watch`) verified for this reply.
     var watchSurface: WatchSurface?
     /// The Privacy Gate's route for this request (on the user's message of a Home turn).
@@ -81,7 +83,7 @@ struct ChatMessage: Identifiable, Equatable, Codable {
     private enum CodingKeys: String, CodingKey {
         case id, role, text, author, runID, apps, promptUsage, delegations, handoffResult, freshStart, childResult
         case agentConsolidationCompletedAt, consolidatedFromMessageID, consolidatedLocalOnly
-        case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, watchSurface, builds, privacy, muse, museRequest
+        case threadID, replyTo, continuesRunID, linkPreviews, placeCard, weatherCard, cards, inlineCanvases, watchSurface, builds, privacy, muse, museRequest
         case toolMarks, toolCalls
     }
 }
@@ -224,6 +226,7 @@ extension ChatMessage {
         placeCard = try? container.decodeIfPresent(PlaceCard.self, forKey: .placeCard)
         weatherCard = try? container.decodeIfPresent(WeatherCard.self, forKey: .weatherCard)
         cards = (try? container.decodeIfPresent([CardDocument].self, forKey: .cards)) ?? []
+        inlineCanvases = (try? container.decodeIfPresent([InlineCanvasDocument].self, forKey: .inlineCanvases)) ?? []
         watchSurface = try? container.decodeIfPresent(WatchSurface.self, forKey: .watchSurface)
         muse = try? container.decodeIfPresent(MuseExchange.self, forKey: .muse)
         museRequest = try? container.decodeIfPresent(MuseRequestCard.self, forKey: .museRequest)
@@ -276,6 +279,7 @@ extension ChatMessage {
         try container.encodeIfPresent(placeCard, forKey: .placeCard)
         try container.encodeIfPresent(weatherCard, forKey: .weatherCard)
         if !cards.isEmpty { try container.encode(cards, forKey: .cards) }
+        if !inlineCanvases.isEmpty { try container.encode(inlineCanvases, forKey: .inlineCanvases) }
         try container.encodeIfPresent(watchSurface, forKey: .watchSurface)
         if !builds.isEmpty { try container.encode(builds, forKey: .builds) }
         try container.encodeIfPresent(muse, forKey: .muse)

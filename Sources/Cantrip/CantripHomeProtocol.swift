@@ -140,13 +140,20 @@ enum CantripHomeProtocol {
         if visible.range(of: "watch", options: .caseInsensitive) != nil {
             _ = WatchSurfaceBlock.extract(from: &visible)
         }
+        if visible.range(of: "widget", options: .caseInsensitive) != nil {
+            _ = InlineCanvasBlock.extractNamedBlocks(from: &visible, tags: ["cantrip-widget", "cantrip_widget"])
+            visible = visible.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if visible.range(of: "canvas", options: .caseInsensitive) != nil {
+            _ = InlineCanvasBlock.extract(from: &visible)
+        }
         return streaming ? trimmingPendingFence(trimmingOpenCardBlock(visible)) : visible
     }
 
-    /// While streaming, a `places`, `weather`, `card` or `cantrip-watch` block whose closing fence hasn't arrived yet.
+    /// While streaming, a `places`, `weather`, `card`, `cantrip-watch`, `cantrip-widget`, or `cantrip-canvas` block whose closing fence hasn't arrived yet.
     private static func trimmingOpenCardBlock(_ text: String) -> String {
         guard let regex = try? NSRegularExpression(
-            pattern: #"(?:^|\n)[ \t]*```[ \t]*(?:json[ \t]+)?(?:cantrip[-_])?(?:places|weather|card|watch(?:[-_]surface)?)[ \t]*\r?\n"#,
+            pattern: #"(?:^|\n)[ \t]*```[ \t]*(?:json[ \t]+)?(?:cantrip[-_])?(?:places|weather|card|watch(?:[-_]surface)?|widget|canvas)[ \t]*\r?\n"#,
             options: [.caseInsensitive]
         ), let open = regex.matches(in: text, range: NSRange(text.startIndex..<text.endIndex, in: text)).last,
               let range = Range(open.range, in: text),
@@ -174,7 +181,9 @@ enum CantripHomeProtocol {
                 || "places".hasPrefix(tag) || tag.hasPrefix("places")
                 || "weather".hasPrefix(tag) || tag.hasPrefix("weather")
                 || "card".hasPrefix(tag) || tag.hasPrefix("card")
-                || "watch".hasPrefix(tag) || tag.hasPrefix("watch") else {
+                || "watch".hasPrefix(tag) || tag.hasPrefix("watch")
+                || "widget".hasPrefix(tag) || tag.hasPrefix("widget")
+                || "canvas".hasPrefix(tag) || tag.hasPrefix("canvas") else {
             return text
         }
         return String(text[..<start]).replacingOccurrences(

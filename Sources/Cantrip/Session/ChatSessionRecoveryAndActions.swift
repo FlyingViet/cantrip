@@ -727,11 +727,13 @@ extension ChatSession {
         let proposal = PlaceCardResolver.extractProposal(from: &text)
         let weather = WeatherBlock.extract(from: &text)
         let watchProposals = WatchSurfaceBlock.extract(from: &text)
-        // One main card: a places or weather block, else a model's card verified against the tool
-        // it cites, else a card Cantrip builds from a tool result. Anything else stays as text.
+        let inlineCanvases = InlineCanvasBlock.extract(from: &text)
+        let widgetResult = FamiliarWidgetBlock.extractAndVerify(from: &text, activities: messages[idx].activities)
+        // One main card: a places or weather block, else a verified widget or model card,
+        // else a card Cantrip builds from a tool result. Anything else stays as text.
         var proposals = ModelCards.extract(from: &text)
-        var toolCard: CardDocument?
-        if proposal == nil, weather == nil {
+        var toolCard: CardDocument? = (proposal == nil && weather == nil) ? widgetResult.card : nil
+        if proposal == nil, weather == nil, toolCard == nil {
             if let last = proposals.popLast() {
                 toolCard = ModelCards.verified(last, activities: messages[idx].activities)
                 if toolCard == nil { proposals.append(last) }
@@ -747,10 +749,13 @@ extension ChatSession {
                 userPrompt: userPrompt
             )
         }
-        let unshown = proposals.map(\.card.plainText).filter { !$0.isEmpty }
+        let unshown = (widgetResult.unshown + proposals.map(\.card.plainText)).filter { !$0.isEmpty }
         if !unshown.isEmpty { text = ([text] + unshown).filter { !$0.isEmpty }.joined(separator: "\n\n") }
         if text != messages[idx].text {
             messages[idx].text = text
+        }
+        if !inlineCanvases.isEmpty {
+            messages[idx].inlineCanvases = inlineCanvases
         }
         // A view Home saved in this reply keeps its preview first.
         if let toolCard {

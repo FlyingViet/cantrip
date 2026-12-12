@@ -61,6 +61,8 @@ extension ChatSession {
 
         \(CardComposer.richCardGuidance(command: TabInsight.command))
 
+        \(FamiliarProtocolGuidance.threeTierUIGuidance)
+
         \(WatchSurfaceGuidance.protocolGuidance)
 
         If the user asks to create or edit a personal tracker or recurring check, end the reply with
