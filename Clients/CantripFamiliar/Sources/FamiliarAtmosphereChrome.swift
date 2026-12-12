@@ -176,13 +176,15 @@ struct FamiliarUnfoldedAtmosphereBar: View {
                             .font(.system(size: 11.5, weight: selected ? .bold : .medium))
                         Text(tab.title)
                             .font(.system(size: 12.5, weight: selected ? .bold : .medium))
+                            .lineLimit(1)
                     }
+                    .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(
                         selected
                             ? FamiliarAtmosphereTheme.pillActiveText(colorScheme)
                             : FamiliarAtmosphereTheme.secondaryText(colorScheme)
                     )
-                    .padding(.horizontal, barWidth >= 740 ? 12 : 9)
+                    .padding(.horizontal, barWidth >= 820 ? 12 : 9)
                     .padding(.vertical, 6)
                     .background(
                         Capsule().fill(selected ? FamiliarAtmosphereTheme.pillActiveFill(colorScheme) : .clear)
@@ -193,6 +195,8 @@ struct FamiliarUnfoldedAtmosphereBar: View {
                 .accessibilityIdentifier("familiar.topPill.\(tab.rawValue)")
             }
         }
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
         .padding(3)
         .background(Capsule().fill(FamiliarAtmosphereTheme.glassDock(colorScheme)))
         .overlay(Capsule().strokeBorder(FamiliarAtmosphereTheme.glassBorder(colorScheme), lineWidth: 1))
@@ -239,7 +243,7 @@ struct FamiliarUnfoldedAtmosphereBar: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .frame(maxWidth: 185)
+                .frame(maxWidth: 156)
                 .accessibilityIdentifier("familiar.duo.splitToggle")
             }
 

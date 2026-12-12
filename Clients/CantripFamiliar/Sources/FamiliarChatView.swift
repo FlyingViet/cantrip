@@ -276,8 +276,9 @@ struct FamiliarChatView: View {
 
             VStack(alignment: .leading, spacing: 1.5) {
                 Text(activeAgent?.name ?? timeGreeting)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.system(size: 17.5, weight: .bold, design: .rounded))
                     .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
+                    .lineLimit(1)
                 Text(activeAgent.map { $0.subtitle.isEmpty ? "Specialist Companion" : $0.subtitle }
                      ?? (toolCount > 0 ? "Familiar · Ready across \(toolCount) tools" : FamiliarChatPresentation.headerStatusSubtitle(
                         session: remote.selectedSession,
@@ -289,7 +290,9 @@ struct FamiliarChatView: View {
                 .font(.caption)
                 .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
                 .lineLimit(1)
+                .minimumScaleFactor(0.85)
             }
+            .layoutPriority(1)
 
             Spacer(minLength: 4)
 
@@ -515,15 +518,13 @@ struct FamiliarChatView: View {
 
     private var chatEmptyState: some View {
         VStack(spacing: 12) {
-            Image(systemName: "sparkles")
-                .font(.system(size: 32))
-                .foregroundStyle(Color(red: 0.96, green: 0.76, blue: 0.42))
+            FamiliarMascotAvatar(mascotID: "fox", accentHex: "#F59E6C", size: 52, presence: .speaking)
             Text("Talk to Familiar")
                 .font(.headline)
-                .foregroundStyle(.white)
-            Text("Ask for help with your schedule, messages, bills, or ask Familiar to build a live interactive Space.")
+                .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
+            Text("Ask for help with your schedule, deliveries, trips, bills, or ask Familiar to build a live interactive Space.")
                 .font(.subheadline)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(FamiliarAtmosphereTheme.secondaryText(colorScheme))
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 300)
         }
@@ -656,12 +657,12 @@ struct FamiliarChatView: View {
                 } label: {
                     Image(systemName: "arrow.up")
                         .font(.system(size: 16, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(canSend ? .white : FamiliarAtmosphereTheme.mutedText(colorScheme))
                         .frame(width: 40, height: 40)
                         .background(
                             canSend
                                 ? AnyShapeStyle(FamiliarAtmosphereTheme.userBubbleGradient)
-                                : AnyShapeStyle(Color.white.opacity(0.16)),
+                                : AnyShapeStyle(FamiliarAtmosphereTheme.subtleDivider(colorScheme)),
                             in: Circle()
                         )
                 }

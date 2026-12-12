@@ -44,7 +44,9 @@ struct FamiliarSpacesView: View {
                                 .font(.caption2.weight(.bold))
                                 .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
                             LazyVGrid(
-                                columns: [GridItem(.adaptive(minimum: 152, maximum: 260), spacing: 10)],
+                                columns: isUnfoldedWide
+                                    ? [GridItem(.adaptive(minimum: 165, maximum: 240), spacing: 10)]
+                                    : [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)],
                                 spacing: 10
                             ) {
                                 ForEach(filteredSpaces) { space in
@@ -171,9 +173,11 @@ struct FamiliarSpacesView: View {
     private var header: some View {
         HStack {
             Text("Spaces & Connect")
-                .font(.system(size: 26, weight: .bold, design: .rounded))
+                .font(.system(size: 22, weight: .bold, design: .rounded))
                 .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
-            Spacer()
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+            Spacer(minLength: 8)
             if !usesTopBar {
                 Button {
                     store.showingNewSpaceSheet = true
@@ -181,8 +185,10 @@ struct FamiliarSpacesView: View {
                     Label("Add New", systemImage: "plus")
                         .font(.caption.weight(.bold))
                         .foregroundStyle(.white)
-                        .padding(.horizontal, 13)
-                        .padding(.vertical, 8)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
                         .background(FamiliarAtmosphereTheme.userBubbleGradient, in: Capsule())
                 }
                 .accessibilityIdentifier("spaces.new")

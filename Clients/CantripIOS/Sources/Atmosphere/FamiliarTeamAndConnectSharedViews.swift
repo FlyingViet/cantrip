@@ -81,9 +81,10 @@ struct FamiliarMascotPresenceStrip: View {
                 }
 
                 Spacer(minLength: 8)
-                Text("Tap mascot to invite · 0 tokens while quiet")
+                Text("Tap to invite")
                     .font(.caption2)
                     .foregroundStyle(FamiliarAtmosphereTheme.mutedText(colorScheme))
+                    .lineLimit(1)
                     .padding(.trailing, 4)
             }
             .padding(.horizontal, 14)
@@ -216,9 +217,10 @@ struct FamiliarTeamChatView: View {
         return HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(room.name)
-                    .font(.system(size: 18, weight: .bold, design: .rounded))
+                    .font(.system(size: 16.5, weight: .bold, design: .rounded))
                     .foregroundStyle(FamiliarAtmosphereTheme.primaryText(colorScheme))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.84)
                 HStack(spacing: 6) {
                     Circle()
                         .fill(FamiliarAtmosphereTheme.accentEmerald)

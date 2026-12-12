@@ -133,17 +133,28 @@ struct FamiliarDeliveryWidgetCard: View {
             }
             .frame(height: 6)
 
-            HStack {
+            HStack(spacing: 2) {
                 ForEach(Array(stripItems.enumerated()), id: \.offset) { _, stage in
-                    Text(stage.label ?? "")
+                    Text(shortStageLabel(stage.label ?? ""))
                         .font(.system(size: 10, weight: stage.tone == "accent" ? .bold : .medium))
                         .foregroundStyle(stage.tone == "accent"
                                          ? FamiliarAtmosphereTheme.primaryText(colorScheme)
                                          : FamiliarAtmosphereTheme.mutedText(colorScheme))
                         .lineLimit(1)
+                        .minimumScaleFactor(0.78)
                         .frame(maxWidth: .infinity)
                 }
             }
+        }
+    }
+
+    private func shortStageLabel(_ raw: String) -> String {
+        switch raw.lowercased() {
+        case "preparing": return "Prep"
+        case "picked up": return "Picked"
+        case "on the way": return "En route"
+        case "delivered": return "Done"
+        default: return raw
         }
     }
 }
