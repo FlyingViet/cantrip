@@ -740,9 +740,97 @@ final class SpecialistAgentStore: ObservableObject {
             current.notificationTarget = target
         }
         current.updatedAt = now
+        let previous = agents[index]
         agents[index] = current
-        try persist()
+        do {
+            try persist()
+        } catch {
+            agents[index] = previous
+            throw error
+        }
         return current
+    }
+
+    /// Atomically applies patches to multiple agents in a single disk write; if validation or
+    /// persistence fails, in-memory `agents` and runtime policy registry remain completely unchanged.
+    func batchUpdate(_ updates: [(UUID, SpecialistAgentPatch)], now: Date = Date()) throws {
+        guard !updates.isEmpty else { return }
+        let snapshotAgents = agents
+        var staged = agents
+        let validRuleIDs = Set(ruleLibrary.rules.map(\.id))
+        let allIDs = Set(staged.map(\.id))
+
+        for (id, patch) in updates {
+            guard let index = staged.firstIndex(where: { $0.id == id }) else {
+                throw SpecialistAgentError.notFound("Specialist agent not found.")
+            }
+            var current = staged[index]
+            if let name = patch.name {
+                let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmed.isEmpty, trimmed.count <= 60 else {
+                    throw SpecialistAgentError.invalid("Agent name must be 1 to 60 characters.")
+                }
+                current.name = trimmed
+            }
+            if let subtitle = patch.subtitle {
+                current.subtitle = String(subtitle.trimmingCharacters(in: .whitespacesAndNewlines).prefix(120))
+            }
+            if let icon = patch.icon, !icon.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                current.icon = icon.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            if let accent = patch.accent, let valid = SpecialistAgent.validatedAccent(accent) {
+                current.accent = valid
+            }
+            if let mascotID = patch.mascotID {
+                let trimmed = mascotID.trimmingCharacters(in: .whitespacesAndNewlines)
+                current.mascotID = trimmed.isEmpty ? nil : String(trimmed.prefix(48))
+            }
+            if let expertise = patch.expertise {
+                current.expertise = String(expertise.trimmingCharacters(in: .whitespacesAndNewlines).prefix(2_000))
+            }
+            if let links = patch.sharedRuleLinks {
+                var seen = Set<UUID>()
+                current.sharedRuleLinks = links.filter { validRuleIDs.contains($0.ruleID) && seen.insert($0.ruleID).inserted }
+            }
+            if let customRules = patch.customRules {
+                current.customRules = customRules.filter { !$0.instruction.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            }
+            if let servers = patch.allowedMCPServers {
+                current.allowedMCPServers = normalizedServers(servers)
+            }
+            if let connectPermissions = patch.connectPermissions {
+                current.connectPermissions = connectPermissions
+            }
+            if let spaceIDs = patch.ownedSpaceIDs { current.ownedSpaceIDs = uniqueUUIDs(spaceIDs) }
+            if let taskIDs = patch.ownedTaskIDs { current.ownedTaskIDs = uniqueUUIDs(taskIDs) }
+            if let collaborate = patch.collaborateWithAgents { current.collaborateWithAgents = collaborate }
+            if let collaborators = patch.allowedCollaborators {
+                let valid = allIDs.subtracting([id])
+                current.allowedCollaborators = uniqueUUIDs(collaborators).filter { valid.contains($0) }
+            }
+            if let show = patch.showInCantrip { current.showInCantrip = show }
+            if let coding = patch.canAccessCodingProjects { current.canAccessCodingProjects = coding }
+            if let tier = patch.modelTier, !tier.isEmpty { current.modelTier = tier }
+            if let privacy = patch.privacyMode {
+                current.privacyMode = privacy == "localOnly" ? "localOnly" : "cloudAllowed"
+            }
+            if let target = patch.notificationTarget { current.notificationTarget = target }
+            current.updatedAt = now
+            staged[index] = current
+        }
+
+        let nextRevision = UUID()
+        let doc = SpecialistAgentDocument(version: 1, revision: nextRevision, agents: staged, comms: comms)
+        do {
+            try PrivateFile.write(doc, to: fileURL, encoder: Self.makeEncoder())
+        } catch {
+            agents = snapshotAgents
+            throw error
+        }
+        agents = staged
+        revision = nextRevision
+        refreshRuntimeRegistry()
+        onAgentsChanged?(agents)
     }
 
     func delete(id: UUID) throws {

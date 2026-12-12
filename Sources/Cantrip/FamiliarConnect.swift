@@ -325,16 +325,17 @@ enum FamiliarConnectService {
         let previousHubServers = hub.snapshot.servers
         let personalAgents = agentStore.agents.filter { !$0.canAccessCodingProjects }
         let selectedAgentIDSet = Set(request.defaultAgentIDs ?? [])
-        let agentBackups: [UUID: (allowed: [String], perms: [String: String]?, rules: [AgentCustomRule])] = Dictionary(
-            uniqueKeysWithValues: personalAgents.map { ($0.id, ($0.allowedMCPServers, $0.connectPermissions, $0.customRules)) }
-        )
+        let selectedMode = request.permissionMode ?? .askBeforeActing
+        let agentPatches: [(UUID, SpecialistAgentPatch)] = try personalAgents.map { agent in
+            let targetMode: FamiliarConnectPermissionMode = selectedAgentIDSet.contains(agent.id) ? selectedMode : .off
+            return (agent.id, try permissionPatch(for: agent, serverName: name, mode: targetMode))
+        }
 
-        // 1. Delete superseded Keychain accounts, write new secret, update registry, and sync ALL personal
-        //    agents' explicit permissions (selected -> requested mode, unselected -> explicit .off deny guardrail)
-        //    within one atomic rollback scope.
+        // 1. Delete superseded Keychain accounts, write new secret, update registry, and atomically
+        //    batch-update ALL personal agents' permissions (selected -> requested mode, unselected ->
+        //    explicit .off deny guardrail) within one rollback scope.
         var deletedStale: [String] = []
         var updatedHub = false
-        var updatedAgentIDs: [UUID] = []
         do {
             for stale in staleAccounts {
                 try secrets.delete(stale)
@@ -352,40 +353,31 @@ enum FamiliarConnectService {
             }
             updatedHub = true
 
-            let selectedMode = request.permissionMode ?? .askBeforeActing
-            for agent in personalAgents {
-                let targetMode: FamiliarConnectPermissionMode = selectedAgentIDSet.contains(agent.id) ? selectedMode : .off
-                _ = try setAgentPermission(agentID: agent.id, serverName: name, mode: targetMode, agentStore: agentStore)
-                updatedAgentIDs.append(agent.id)
-            }
+            try agentStore.batchUpdate(agentPatches)
         } catch let primaryError {
-            // Roll back agent permissions, registry, and Keychain mutations atomically.
-            for agentID in updatedAgentIDs {
-                if let prior = agentBackups[agentID] {
-                    _ = try? agentStore.update(
-                        id: agentID,
-                        patch: SpecialistAgentPatch(
-                            customRules: prior.rules,
-                            allowedMCPServers: prior.allowed,
-                            connectPermissions: prior.perms
-                        )
-                    )
-                }
-            }
+            var rollbackErrors: [String] = []
             if updatedHub {
-                try? hub.update { snapshot in snapshot.servers = previousHubServers }
+                do {
+                    try hub.update { snapshot in snapshot.servers = previousHubServers }
+                } catch {
+                    rollbackErrors.append("registry: \(error.localizedDescription)")
+                }
             }
             if let account = writtenAccount {
                 if let prior = backups[account] ?? nil {
-                    do { try secrets.write(account, prior) } catch { Log.write("familiar-connect: rollback restore failed for \(account)") }
+                    do { try secrets.write(account, prior) } catch { rollbackErrors.append("secret-restore: \(error.localizedDescription)") }
                 } else {
-                    do { try secrets.delete(account) } catch { Log.write("familiar-connect: rollback delete failed for \(account)") }
+                    do { try secrets.delete(account) } catch { rollbackErrors.append("secret-delete: \(error.localizedDescription)") }
                 }
             }
             for stale in deletedStale {
                 if let prior = backups[stale] ?? nil {
-                    do { try secrets.write(stale, prior) } catch { Log.write("familiar-connect: rollback restore failed for \(stale)") }
+                    do { try secrets.write(stale, prior) } catch { rollbackErrors.append("stale-restore: \(error.localizedDescription)") }
                 }
+            }
+            if !rollbackErrors.isEmpty {
+                Log.write("familiar-connect: rollback incomplete for '\(name)': \(rollbackErrors.joined(separator: "; "))")
+                throw CantripHomeError(500, "Connection save failed and rollback encountered errors: \(rollbackErrors.joined(separator: "; "))")
             }
             throw primaryError
         }
@@ -419,20 +411,12 @@ enum FamiliarConnectService {
         Log.write("familiar-connect: removed connection '\(name)'")
     }
 
-    /// Synchronizes per-mascot capability permissions (`off`, `readOnly`, `askBeforeActing`) directly
-    /// into `SpecialistAgent` AND real `AgentCustomRule` guardrails enforced by `AgentPolicyGate`.
-    /// Setting a capability to `.off` attaches an explicit deny guardrail so emptying `allowedMCPServers`
-    /// can never fall back to unrestricted default MCP access.
-    @discardableResult
-    static func setAgentPermission(
-        agentID: UUID,
+    /// Builds a pure `SpecialistAgentPatch` for a given capability permission mode without mutating state.
+    static func permissionPatch(
+        for agent: SpecialistAgent,
         serverName rawServer: String,
-        mode: FamiliarConnectPermissionMode,
-        agentStore: SpecialistAgentStore = .shared
-    ) throws -> SpecialistAgent {
-        guard let agent = agentStore.agent(id: agentID) else {
-            throw CantripHomeError(404, "Specialist agent not found.")
-        }
+        mode: FamiliarConnectPermissionMode
+    ) throws -> SpecialistAgentPatch {
         let server = DuplexVoiceToolPolicy.normalizeServerName(rawServer)
         guard !server.isEmpty else {
             throw CantripHomeError(400, "Provide a connection server name.")
@@ -489,14 +473,29 @@ enum FamiliarConnectService {
             ))
         }
 
-        return try agentStore.update(
-            id: agentID,
-            patch: SpecialistAgentPatch(
-                customRules: rules,
-                allowedMCPServers: allowed,
-                connectPermissions: permissions
-            )
+        return SpecialistAgentPatch(
+            customRules: rules,
+            allowedMCPServers: allowed,
+            connectPermissions: permissions
         )
+    }
+
+    /// Synchronizes per-mascot capability permissions (`off`, `readOnly`, `askBeforeActing`) directly
+    /// into `SpecialistAgent` AND real `AgentCustomRule` guardrails enforced by `AgentPolicyGate`.
+    /// Setting a capability to `.off` attaches an explicit deny guardrail so emptying `allowedMCPServers`
+    /// can never fall back to unrestricted default MCP access.
+    @discardableResult
+    static func setAgentPermission(
+        agentID: UUID,
+        serverName rawServer: String,
+        mode: FamiliarConnectPermissionMode,
+        agentStore: SpecialistAgentStore = .shared
+    ) throws -> SpecialistAgent {
+        guard let agent = agentStore.agent(id: agentID) else {
+            throw CantripHomeError(404, "Specialist agent not found.")
+        }
+        let patch = try permissionPatch(for: agent, serverName: rawServer, mode: mode)
+        return try agentStore.update(id: agentID, patch: patch)
     }
 
     /// Builds the zero-secret Connect Hub payload with live sync health pills and quiet Coding Hub status.

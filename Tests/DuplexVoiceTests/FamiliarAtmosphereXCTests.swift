@@ -264,19 +264,33 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         XCTAssertEqual(untouchedUpdated.connectPermissions?["finance-ledger"], "off")
         XCTAssertTrue(untouchedUpdated.customRules.contains(where: { $0.origin == "connect:finance-ledger" && $0.guardrailSpec?.effect == .deny }))
 
-        // Fault-injection rollback test: if Keychain delete fails on overwrite, registry & secrets stay intact.
-        let failingDeleteStore = MCPSecrets.Store(
-            read: memSecrets.read,
-            write: memSecrets.write,
-            delete: { _ in throw MCPSecrets.Failure.locked }
+        // Post-registry fault-injection rollback test: block agentStore persistence AFTER Keychain write
+        // and MCPServerHub registry write both succeed, proving secrets, registry, and agents all roll back.
+        let blockedAgentsFile = tmpDir.appendingPathComponent("agents-blocked")
+        try FileManager.default.createDirectory(at: blockedAgentsFile, withIntermediateDirectories: true)
+        let rollbackHub = MCPServerHub(snapshot: MCPRegistry.Snapshot())
+        let rollbackSecrets = MCPSecrets.Store.memory()
+        let failingAgentStore = SpecialistAgentStore(fileURL: tmpDir.appendingPathComponent("agents-rb.json"), ruleLibrary: ruleLib)
+        let rbAgent = try failingAgentStore.create(SpecialistAgentCreateInput(name: "Ops Lead", subtitle: "Ops"))
+        // Replace agents-rb.json with a directory so batchUpdate's disk write throws after hub.update & secrets.set succeed.
+        try FileManager.default.removeItem(at: failingAgentStore.fileURL)
+        try FileManager.default.createDirectory(at: failingAgentStore.fileURL, withIntermediateDirectories: true)
+
+        let rbReq = FamiliarConnectAddRequest(
+            name: "rollback-svc",
+            kind: "api_key",
+            url: "https://svc.example.com/api",
+            authMode: "bearer",
+            headerName: "Authorization",
+            secretValue: "tok-must-rollback",
+            envKey: nil,
+            defaultAgentIDs: [rbAgent.id],
+            permissionMode: .readOnly
         )
-        let overwriteToNone = FamiliarConnectAddRequest(
-            name: "finance-ledger", kind: "api_key", url: "https://ledger.example.com/api",
-            authMode: "none", headerName: nil, secretValue: nil, envKey: nil, defaultAgentIDs: nil, permissionMode: nil
-        )
-        XCTAssertThrowsError(try FamiliarConnectService.addConnection(overwriteToNone, hub: hub, secrets: failingDeleteStore, agentStore: agentStore, resolveDNS: false))
-        XCTAssertEqual(try memSecrets.string(MCPSecrets.headerAccount("finance-ledger", "Authorization")), "Bearer \(secretToken)")
-        XCTAssertEqual(hub.server("finance-ledger")?.secretHeaders, ["Authorization"])
+        XCTAssertThrowsError(try FamiliarConnectService.addConnection(rbReq, hub: rollbackHub, secrets: rollbackSecrets, agentStore: failingAgentStore, resolveDNS: false))
+        XCTAssertNil(rollbackHub.server("rollback-svc"), "MCP registry must roll back on agent permission persistence failure")
+        XCTAssertNil(try rollbackSecrets.string(MCPSecrets.headerAccount("rollback-svc", "Authorization")), "Keychain secret must roll back on agent permission persistence failure")
+        XCTAssertNil(failingAgentStore.agent(id: rbAgent.id)?.connectPermissions?["rollback-svc"], "In-memory agent permissions must remain unchanged on persistence failure")
 
         // Reject inline secret when authMode is none or oauth.
         let badNone = FamiliarConnectAddRequest(
