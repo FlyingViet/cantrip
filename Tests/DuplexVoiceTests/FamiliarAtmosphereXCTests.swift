@@ -297,15 +297,14 @@ final class FamiliarAtmosphereXCTests: XCTestCase {
         XCTAssertNil(try rollbackSecrets.string(MCPSecrets.headerAccount("rollback-svc", "Authorization")), "Keychain secret must roll back on agent permission persistence failure")
         XCTAssertNil(failingAgentStore.agent(id: rbAgent.id)?.connectPermissions?["rollback-svc"], "In-memory agent permissions must remain unchanged on persistence failure")
 
-        // Also verify rollback sync failure is surfaced explicitly instead of silently swallowed.
-        var failRollbackSync = false
-        rollbackHub.backendSync = { snap in
-            if failRollbackSync { throw URLError(.cannotWriteToFile) }
-            if snap.servers.contains(where: { $0.name == "rollback-svc" }) { failRollbackSync = true }
+        // Also verify forward-sync failure + failed restoration surfaces restoration errors AND rolls back Keychain secrets.
+        let forwardFailHub = MCPServerHub(snapshot: seededSnap)
+        forwardFailHub.backendSync = { _ in throw URLError(.cannotWriteToFile) }
+        XCTAssertThrowsError(try FamiliarConnectService.addConnection(rbReq, hub: forwardFailHub, secrets: rollbackSecrets, agentStore: failingAgentStore, resolveDNS: false)) { err in
+            XCTAssertTrue(String(describing: err).contains("restoration encountered errors"))
         }
-        XCTAssertThrowsError(try FamiliarConnectService.addConnection(rbReq, hub: rollbackHub, secrets: rollbackSecrets, agentStore: failingAgentStore, resolveDNS: false)) { err in
-            XCTAssertTrue(String(describing: err).contains("rollback encountered errors"))
-        }
+        XCTAssertNil(forwardFailHub.server("rollback-svc"))
+        XCTAssertNil(try rollbackSecrets.string(MCPSecrets.headerAccount("rollback-svc", "Authorization")))
 
         // Reject inline secret when authMode is none or oauth.
         let badNone = FamiliarConnectAddRequest(

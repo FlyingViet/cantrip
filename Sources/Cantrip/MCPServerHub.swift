@@ -225,7 +225,8 @@ final class MCPServerHub: ObservableObject {
     }
 
     /// Transactional registry + backend-config update: propagates `backendSync` errors and restores
-    /// the prior registry snapshot if backend synchronization fails.
+    /// the prior registry snapshot and backend configs if synchronization fails, surfacing any
+    /// restoration failure explicitly.
     func updateStrict(_ change: (inout MCPRegistry.Snapshot) -> Void) throws {
         let prior = snapshot
         var copy = snapshot
@@ -234,8 +235,22 @@ final class MCPServerHub: ObservableObject {
         do {
             try backendSync(copy)
         } catch let syncError {
-            try? MCPRegistry.save(prior)
-            try? backendSync(prior)
+            var restoreErrors: [String] = []
+            do {
+                try MCPRegistry.save(prior)
+            } catch {
+                restoreErrors.append("registry-restore: \(error.localizedDescription)")
+            }
+            do {
+                try backendSync(prior)
+            } catch {
+                restoreErrors.append("backend-sync-restore: \(error.localizedDescription)")
+            }
+            if !restoreErrors.isEmpty {
+                let detail = restoreErrors.joined(separator: "; ")
+                Log.write("mcp: strict sync failed and restoration incomplete: \(detail)")
+                throw CantripHomeError(500, "Backend sync failed (\(syncError.localizedDescription)) and restoration encountered errors: \(detail)")
+            }
             throw syncError
         }
         apply(copy)
