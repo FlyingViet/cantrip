@@ -163,6 +163,11 @@ extension RemoteControlServer {
                         if enabled { off.remove(backend.rawValue) } else { off.insert(backend.rawValue) }
                         snapshot.servers[index].disabledBackends = off.sorted()
                     }
+                case "setRole":
+                    guard let enabled, let role = (body["role"] as? String).flatMap(MCPRole.parse) else {
+                        throw URLError(.badURL)
+                    }
+                    try hub.setRole(server: name, role: role, enabled: enabled)
                 case "setTab":
                     guard let enabled, let tab = (body["tab"] as? String).flatMap(UUID.init(uuidString:)) else { throw URLError(.badURL) }
                     hub.setTab(tab, server: name, enabled: enabled)

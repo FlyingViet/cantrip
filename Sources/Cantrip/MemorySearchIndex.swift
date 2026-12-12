@@ -64,6 +64,14 @@ final class MemorySearchIndex {
     /// A chunk matching words of more than one weight (the message and the exchange before it)
     /// gains this share of its score per extra group: it fits the conversation, not one word.
     static let agreementBonus = 0.5
+    /// Minimum relevance score required for auto-injected `RETRIEVED` vault snippets when the index
+    /// holds at least `minimumCorpusForThreshold` chunks, omitting weak/boilerplate hits cleanly.
+    static let defaultRetrievalMinimumScore = 2.0
+    /// Stricter floor when a multi-term query (`>= 4` terms) only matches 1 term in a chunk.
+    static let singleTermMinimumScore = 3.2
+    /// Minimum indexed chunks before raw BM25 IDF thresholds apply (tiny 1–5 chunk test vaults
+    /// have near-zero SQLite IDF because `N ≈ n(t)`).
+    static let minimumCorpusForThreshold = 6
 
     /// Where Cantrip keeps the index: `~/Library/Application Support/Cantrip/memory-index.sqlite`.
     static var defaultURL: URL {
@@ -191,13 +199,16 @@ final class MemorySearchIndex {
 
     /// The best chunks for `terms` (already lowercased words), at most one per file, highest
     /// score first. `now` sets how recent a session entry is.
-    func search(terms: [String], limit: Int = 3, now: Date = Date()) throws -> [Hit] {
-        try search(weighted: terms.map { ($0, 1.0) }, limit: limit, now: now)
+    func search(terms: [String], limit: Int = 3, now: Date = Date(),
+                minimumScore: Double = 0, enforceCoverage: Bool = false) throws -> [Hit] {
+        try search(weighted: terms.map { ($0, 1.0) }, limit: limit, now: now,
+                   minimumScore: minimumScore, enforceCoverage: enforceCoverage)
     }
 
     /// Like `search(terms:)`, with each word's share of the score: words of equal weight run as one
     /// full-text query, and a chunk scores the weighted sum of its queries' BM25 relevance.
-    func search(weighted: [(word: String, weight: Double)], limit: Int = 3, now: Date = Date()) throws -> [Hit] {
+    func search(weighted: [(word: String, weight: Double)], limit: Int = 3, now: Date = Date(),
+                minimumScore: Double = 0, enforceCoverage: Bool = false) throws -> [Hit] {
         lock.lock(); defer { lock.unlock() }
         var best: [String: Double] = [:]
         for (word, weight) in weighted where weight > 0 && !word.isEmpty
@@ -206,6 +217,12 @@ final class MemorySearchIndex {
         }
         let groups = Dictionary(grouping: best.keys.sorted(), by: { best[$0]! })
         guard !groups.isEmpty, limit > 0 else { return [] }
+        var totalChunks: Int64 = 0
+        if minimumScore > 0 || enforceCoverage {
+            try query("SELECT COUNT(*) FROM chunks") { row in
+                totalChunks = sqlite3_column_int64(row, 0)
+            }
+        }
         struct Row { let path, heading, body: String; let stamp: Double; let kind: Kind; var relevance: Double; var groups = 1 }
         var rows: [Int64: Row] = [:]
         for (weight, words) in groups {
@@ -226,7 +243,10 @@ final class MemorySearchIndex {
                 }
             }
         }
-        var ranked = rows.values.map { row -> Hit in
+        let queryWords = Array(best.keys)
+        let hasCorpus = totalChunks >= Int64(Self.minimumCorpusForThreshold)
+        let effectiveFloor = hasCorpus ? minimumScore : 0.0
+        var ranked = rows.values.compactMap { row -> Hit? in
             let age = max(0, now.timeIntervalSince1970 - row.stamp) / 86_400
             let weight: Double
             switch row.kind {
@@ -235,8 +255,20 @@ final class MemorySearchIndex {
             case .archive: weight = Self.archiveWeight
             }
             let agreement = 1 + Self.agreementBonus * Double(row.groups - 1)
+            let finalScore = row.relevance * weight * agreement
+            guard finalScore >= effectiveFloor else { return nil }
+            if enforceCoverage && hasCorpus && queryWords.count >= 4 {
+                let haystack = (row.heading + " " + row.body).lowercased()
+                let matchedDistinct = queryWords.reduce(0) { count, term in
+                    let prefix = term.count >= 5 ? String(term.prefix(term.count - 1)) : term
+                    return count + (haystack.contains(prefix) ? 1 : 0)
+                }
+                if matchedDistinct <= 1 && finalScore < Self.singleTermMinimumScore {
+                    return nil
+                }
+            }
             return Hit(file: row.path, heading: row.heading, text: row.body, kind: row.kind,
-                       score: row.relevance * weight * agreement)
+                       score: finalScore)
         }
         ranked.sort { $0.score != $1.score ? $0.score > $1.score : $0.file > $1.file }
         var hits: [Hit] = []

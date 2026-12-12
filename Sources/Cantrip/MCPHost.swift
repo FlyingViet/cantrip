@@ -1,10 +1,21 @@
 import Foundation
+import Security
 
 /// Runs shared MCP in the host: the relay, keeping sign-ins fresh, alerts when a sign-in needs
 /// you, and writing each backend's config from the list.
 @MainActor
 final class MCPHost {
     static let shared = MCPHost()
+
+    /// In-memory per-process random capability token authenticating direct host Home Views/Spaces
+    /// relay calls so external processes cannot spoof `backend == "Cantrip views"`.
+    nonisolated static let viewsCapabilityToken: String = {
+        var bytes = [UInt8](repeating: 0, count: 32)
+        if SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes) == errSecSuccess {
+            return Data(bytes).base64EncodedString()
+        }
+        return UUID().uuidString + "-" + UUID().uuidString
+    }()
 
     private var relay: MCPRelay?
     private var timer: Timer?
@@ -69,14 +80,33 @@ final class MCPHost {
         if let backend = hello.backend, server.disabledBackends.contains(backend) {
             return "\(server.name) is switched off for \(backend) in Cantrip's MCP Servers settings."
         }
-        guard let tab = hello.tab else { return nil }
-        if MCPBackendConfig.tabDisabled(UUID(uuidString: tab)).contains(server.name) {
+        // Only authenticated in-process host Home Spaces/Views calls bypass attended Home chat
+        // role scoping; external processes spoofing `backend == "Cantrip views"` are refused.
+        if hello.backend == "Cantrip views" {
+            guard hello.hostCapability == viewsCapabilityToken else {
+                return "\(server.name) requires an authenticated Cantrip host view context."
+            }
+            return nil
+        }
+        guard let tab = hello.tab, let tabUUID = UUID(uuidString: tab) else {
+            if server.name != CodeMode.serverName && !server.disabledRoles.isEmpty {
+                return "\(server.name) requires a valid session tab for role-scoped MCP access."
+            }
+            return nil
+        }
+        if MCPBackendConfig.tabDisabled(tabUUID).contains(server.name) {
             return "\(server.name) is switched off for this tab."
         }
         // Code mode is open to scheduled tasks: each call a program makes is checked here as the task.
         if taskRunTabs.contains(tab.uppercased()), server.name != CodeMode.serverName,
            !CantripHomeTaskTools.allowedServers.contains(server.name) {
             return "Scheduled tasks don't get \(server.name) (\(CantripHomeTaskTools.serversKey))."
+        }
+        if !taskRunTabs.contains(tab.uppercased()), server.name != CodeMode.serverName {
+            let role = HomeMCPScope.role(forTabID: tabUUID)
+            if !server.isEnabled(for: role) {
+                return "\(server.name) is switched off for \(role.displayName) in Cantrip's MCP Servers settings."
+            }
         }
         return nil
     }

@@ -20,8 +20,30 @@ struct MemoryQuery: Equatable {
     /// The message's words, then up to `previousTermLimit` from the previous exchange.
     let terms: [Term]
 
+    /// Short conversational acknowledgements / confirmations that don't ask for past-memory lookups.
+    private static let acknowledgements: Set<String> = [
+        "ok", "okay", "yes", "yep", "yeah", "yup", "sure", "thanks", "thank you", "thx", "ty",
+        "sounds good", "looks good", "go ahead", "do it", "lets do it", "let s do it",
+        "lets do them all", "let s do them all", "do them all", "ship it", "got it",
+        "perfect", "great", "nice", "cool", "awesome", "continue", "proceed", "agreed",
+        "approved", "lgtm", "sgtm", "no", "nope", "never mind", "nevermind", "skip",
+    ]
+
+    static func isLowInformationFollowUp(_ text: String) -> Bool {
+        let normalized = text.lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted)
+            .filter { !$0.isEmpty }
+            .joined(separator: " ")
+        return normalized.isEmpty || acknowledgements.contains(normalized)
+    }
+
     init(message: String, previous: ConversationTurn? = nil) {
-        let current = ConversationContextBuilder.terms(from: Self.withoutInjectedContext(message))
+        let cleaned = Self.withoutInjectedContext(message)
+        if Self.isLowInformationFollowUp(cleaned) {
+            terms = []
+            return
+        }
+        let current = ConversationContextBuilder.terms(from: cleaned)
         let seen = Set(current)
         let earlier = previous.map {
             Self.topicWords(user: $0.user, reply: $0.assistant).map(\.word).filter { !seen.contains($0) }
@@ -90,10 +112,10 @@ struct MemoryQuery: Equatable {
         pattern: #"\]\([^)\s]*\)|https?://\S+|(?<![\w.])[~/][\w.~@+-]*/\S*"#
     )
 
-    /// Text without the blocks Cantrip adds around a message: the memory protocol and its
-    /// RETRIEVED snippets, the earlier-turns digest, and a paired device's location note.
+    /// Text without the blocks Cantrip adds around a message: Home data envelopes, the memory
+    /// protocol and its RETRIEVED snippets, the earlier-turns digest, and a paired device's location note.
     static func withoutInjectedContext(_ text: String) -> String {
-        var text = text
+        var text = ConversationContextBuilder.stripInjectedEnvelopes(text)
         for marker in ["(Persistent memory — ", "(Memory from previous sessions:", "RETRIEVED — memory snippets",
                        "(RETRIEVED — memory snippets"] {
             if let range = text.range(of: marker) { text = String(text[..<range.lowerBound]) }

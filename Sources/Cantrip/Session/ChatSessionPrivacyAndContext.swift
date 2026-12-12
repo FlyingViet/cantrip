@@ -22,6 +22,22 @@ extension ChatSession {
         return isFamiliar ? Self.privacyFamiliarConversationKey : Self.privacyHomeConversationKey
     }
 
+    /// Applies per-role MCP scoping (Home chat vs Specialist Agents vs Project Tabs) for non-task
+    /// turns so heavy dev/RE/workflow servers stay off attended Home chat by default while remaining
+    /// available on Specialist Agents and Project Tabs.
+    func applyRoleMCPScope() {
+        guard cantripHomeTask == nil, !isCantripHomeBackground, !isLocalPrivate else { return }
+        let role = HomeMCPScope.role(forTabID: id, isSpecialistAgent: isSpecialistAgent)
+        let excluded = HomeMCPScope.excludedServers(for: role, snapshot: MCPServerHub.shared.snapshot)
+        // Clear any prior turn's temporary privacy exclusions before setting the base role scope.
+        applyPrivacyCloudRestriction(nil)
+        if let copilotBackend = copilot as? CopilotBackend {
+            copilotBackend.disabledMcpServers = excluded.isEmpty ? nil : Array(excluded).sorted()
+        }
+        claudeCode.excludedMcpServers = excluded
+        codex.excludedMcpServers = excluded
+    }
+
     /// Compiles and registers the latest soft/hard policy and MCP server scope for a Specialist Agent
     /// session (or a scheduled task run owned by a Specialist Agent).
     func prepareSpecialistAgentTurn() -> AgentCompiledPolicy? {
@@ -37,18 +53,23 @@ extension ChatSession {
             } else {
                 SpecialistAgentRuntimeRegistry.registerTaskRunSession(id, policy: compiled)
             }
-            // Enforce per-agent allowedMCPServers at backend configuration level too.
+            // Enforce per-agent allowedMCPServers + Specialist Agents role scope at backend level.
+            let roleExcluded = HomeMCPScope.excludedServers(
+                for: .specialistAgents,
+                snapshot: MCPServerHub.shared.snapshot
+            )
+            var excluded = roleExcluded
             if !compiled.allowedMCPServers.isEmpty {
                 let configured = CantripHomeTaskTools.configuredServers()
-                let excluded = Set(configured.filter {
+                excluded.formUnion(configured.filter {
                     !compiled.allowedMCPServers.contains(DuplexVoiceToolPolicy.normalizeServerName($0))
                 })
-                if let copilotBackend = copilot as? CopilotBackend {
-                    copilotBackend.disabledMcpServers = Array(excluded).sorted()
-                }
-                claudeCode.excludedMcpServers = excluded
-                codex.excludedMcpServers = excluded
             }
+            if let copilotBackend = copilot as? CopilotBackend {
+                copilotBackend.disabledMcpServers = excluded.isEmpty ? nil : Array(excluded).sorted()
+            }
+            claudeCode.excludedMcpServers = excluded
+            codex.excludedMcpServers = excluded
         }
         return compiled
     }
@@ -128,8 +149,14 @@ extension ChatSession {
         let turns = previousTurns.suffix(3)
         let earlier = turns.map { $0.user + "\n" + $0.assistant }.joined(separator: "\n\n")
         let configured = CantripHomeTaskTools.configuredServers()
-        let servers = kind == .homeTask ? configured.filter { !CantripHomeTaskTools.disabledServers(configured: configured).contains($0) }
-            : configured
+        let servers: [String]
+        if kind == .homeTask {
+            servers = configured.filter { !CantripHomeTaskTools.disabledServers(configured: configured).contains($0) }
+        } else {
+            let role = HomeMCPScope.role(forTabID: id, isSpecialistAgent: isSpecialistAgent)
+            let roleExcluded = HomeMCPScope.excludedServers(for: role, configured: configured, snapshot: MCPServerHub.shared.snapshot)
+            servers = configured.filter { !roleExcluded.contains($0) }
+        }
         return PrivacyGateRequest(
             kind: kind, taskID: taskID,
             taskTitle: taskID.flatMap { id in CantripHomeStore.shared.tasks.first { $0.id == id }?.title },
@@ -490,7 +517,7 @@ extension ChatSession {
                 ? cantripHomeTaskStaticInstructions
                 : compactHome
                     ? (isFamiliar ? familiarChatTurnContext(query: query) : cantripHomeChatTurnContext(query: query))
-                    : cantripHomeInstructions
+                    : cantripHomeInstructions(for: query)
         } else if includesHomeInstructions, isCodingProjectTab {
             let specialists = CantripHomeDelegations.shared.codingProjectSpecialistsContext()
             if !specialists.isEmpty {

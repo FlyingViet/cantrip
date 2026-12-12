@@ -696,11 +696,12 @@ extension SessionTabTests {
                      "Groups persist in tasks.json")
 
         let instructions = manager.homeSession.cantripHomeInstructions
+        let taskSchema = CantripHomeProtocolRegistry.guidance(for: "task") ?? ""
         precondition(instructions.contains("status:choice[Applied|Interview|Offer|Closed]")
                      && instructions.contains(#""groupField":"status""#)
                      && instructions.contains(#""title":"Active","values":["Interview","Offer"]"#)
-                     && instructions.contains("To change only an existing workspace's list")
-                     && instructions.contains(#""groupField":"choice key or null""#),
+                     && taskSchema.contains("To change only an existing workspace's list")
+                     && taskSchema.contains(#""groupField":"choice key or null""#),
                      "Home sees each choice field's options and the saved list, and the rules")
 
         let id = tracker.id

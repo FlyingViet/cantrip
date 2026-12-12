@@ -307,7 +307,7 @@ extension SessionTabTests {
             try RunJournal(sessionID: UUID(), directory: CantripHomeStore.runsDirectory)
         })
         precondition(probe.cantripHomeInstructions.contains("Run result cards:")
-                     && home.cantripHomeInstructions.contains("Workspace cards (up to 4)"))
+                     && (CantripHomeProtocolRegistry.guidance(for: "task")?.contains("Workspace cards (up to 4)") == true))
 
         let zone = "America/Los_Angeles"
         let today = Date()

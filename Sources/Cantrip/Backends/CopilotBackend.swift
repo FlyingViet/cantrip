@@ -375,6 +375,11 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             }
             if newRuntime {
                 if let target = resumeTarget, target.config == config {
+                    if tabID == ChatSession.cantripHomeID || tabID == ChatSession.familiarID,
+                       let stripped = try? CopilotSessionHistory.stripSupersededHomeEnvelopes(sessionID: target.sessionID, keepLatest: true),
+                       stripped.messagesStripped > 0 {
+                        Log.write("copilot: stripped \(stripped.messagesStripped) superseded Home data envelope(s) (\(stripped.bytesSaved) bytes) before resuming \(target.sessionID.prefix(8))")
+                    }
                     command["resumeSessionID"] = target.sessionID
                 }
                 resumeTarget = nil

@@ -1323,7 +1323,7 @@ extension ChatSession {
         // Continuity: stash a digest of this conversation for the next one.
         if messages.count >= 2, !isPrivate, !isLocalPrivate {
             let topics = messages.filter { $0.role == .user }.suffix(3)
-                .map { String($0.text.prefix(100)) }
+                .map { String(ConversationContextBuilder.stripInjectedEnvelopes($0.text).prefix(100)) }
                 .joined(separator: " | ")
             let lastAnswer = messages.last(where: { $0.role == .assistant && !$0.text.isEmpty })
                 .map { String($0.text.suffix(300)) } ?? ""

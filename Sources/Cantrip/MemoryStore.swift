@@ -182,7 +182,8 @@ final class MemoryStore {
                                                  withIntermediateDirectories: true)
         let now = Date()
         let file = sessionsURL.appendingPathComponent("\(ISODate.localDay(now)).md")
-        let entry = "\n## \(Self.clock.string(from: now)) · \(backend)\n**User:** \(user)\n\n**Assistant:** \(assistant.prefix(3000))\n"
+        let cleanUser = ConversationContextBuilder.stripInjectedEnvelopes(user)
+        let entry = "\n## \(Self.clock.string(from: now)) · \(backend)\n**User:** \(cleanUser)\n\n**Assistant:** \(assistant.prefix(3000))\n"
         guard let data = entry.data(using: .utf8) else { return }
         if let handle = try? FileHandle(forWritingTo: file) {
             handle.seekToEndOfFile()
@@ -266,14 +267,36 @@ final class MemoryStore {
         }
     }
 
+    /// Minimum weighted keyword-retrieval score required for a paragraph chunk to be injected.
+    static let minimumKeywordChunkScore = 2.0
+    /// Minimum score when a short query only has 1–2 terms (requires at least one full-weight current term).
+    static let minimumKeywordShortQueryScore = 1.0
+
     /// Weighted occurrences of `terms` in `text` (lowercased).
     static func score(_ text: String, terms: [MemoryQuery.Term]) -> Double {
         terms.reduce(0) { $0 + $1.weight * Double(score(text, terms: [$1.word])) }
     }
 
+    /// Bounded per-term relevance score and distinct matched term counts for a single chunk.
+    static func chunkRelevance(_ lowercasedChunk: String, terms: [MemoryQuery.Term])
+        -> (score: Double, distinctTerms: Int, currentTerms: Int) {
+        var total = 0.0
+        var distinct = 0
+        var current = 0
+        for term in terms where !term.word.isEmpty {
+            let hits = min(2, score(lowercasedChunk, terms: [term.word]))
+            if hits > 0 {
+                distinct += 1
+                if term.weight >= 1.0 { current += 1 }
+                total += term.weight * Double(hits)
+            }
+        }
+        return (total, distinct, current)
+    }
+
     /// Find the most relevant note/session snippets for a query and
-    /// return them ready for injection. Nil when nothing matches. With `searchIndex`, the
-    /// local full-text index picks them; if it can't, the keyword counting below does.
+    /// return them ready for injection. Nil when nothing passes the relevance threshold. With
+    /// `searchIndex`, the local full-text index picks them; if it can't, the keyword scoring below does.
     /// `previous`, the exchange before the message, adds its topic at a lower weight (`MemoryQuery`).
     func retrieve(for query: String, maxChars: Int = 2400, recordsUsage: Bool = true,
                   searchIndex: Bool = false, previous: ConversationTurn? = nil) -> String? {
@@ -298,16 +321,27 @@ final class MemoryStore {
             .prefix(14)
         candidates += sessionFiles
 
+        let minChunkScore = terms.count <= 2 ? Self.minimumKeywordShortQueryScore : Self.minimumKeywordChunkScore
         var scored: [(name: String, score: Double, chunk: String, isNote: Bool)] = []
         for url in candidates {
             guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
-            let fileScore = Self.score(text.lowercased(), terms: terms)
-            guard fileScore > 0 else { continue }
             let paragraphs = text.components(separatedBy: "\n\n")
-            let best = paragraphs.map { ($0, Self.score($0.lowercased(), terms: terms)) }
-                .max { $0.1 < $1.1 }?.0 ?? text
+            var bestChunk = ""
+            var bestRel: (score: Double, distinctTerms: Int, currentTerms: Int) = (0, 0, 0)
+            for paragraph in paragraphs {
+                let rel = Self.chunkRelevance(paragraph.lowercased(), terms: terms)
+                if rel.score > bestRel.score {
+                    bestRel = rel
+                    bestChunk = paragraph
+                }
+            }
+            guard bestRel.score >= minChunkScore else { continue }
+            if terms.count >= 4 && bestRel.distinctTerms < 2 {
+                continue
+            }
+            let fileScore = bestRel.score + min(4.0, Self.score(text.lowercased(), terms: terms) * 0.15)
             scored.append((url.lastPathComponent, fileScore,
-                           String(best.prefix(800)),
+                           String(bestChunk.prefix(800)),
                            !url.path.contains("/sessions/")))
         }
         guard !scored.isEmpty else { return nil }
@@ -340,7 +374,13 @@ final class MemoryStore {
             let index = try openIndex ?? MemorySearchIndex()
             openIndex = index
             let refreshed = try index.refresh(vault: vault)
-            let hits = try index.search(weighted: terms.map { ($0.word, $0.weight) }, limit: 3, now: now)
+            let hits = try index.search(
+                weighted: terms.map { ($0.word, $0.weight) },
+                limit: 3,
+                now: now,
+                minimumScore: MemorySearchIndex.defaultRetrievalMinimumScore,
+                enforceCoverage: true
+            )
             if refreshed.indexed > 0 || refreshed.removed > 0 {
                 Log.write("memory: search index refreshed \(refreshed.indexed) file(s), \(refreshed.chunks) chunk(s), "
                           + "removed \(refreshed.removed), with search in \(Int(Date().timeIntervalSince(started) * 1000)) ms")

@@ -131,12 +131,13 @@ extension SessionTabTests {
 
             // Home learns the field, the offered IDs and each task's saved model.
             let instructions = homeChat.cantripHomeInstructions
+            let taskSchema = CantripHomeProtocolRegistry.guidance(for: "task") ?? ""
             let lines = instructions.split(separator: "\n").map(String.init)
             let trackerLine = lines.first { $0.contains("Model tracker 2 — ") } ?? ""
             let briefingLine = lines.first { $0.contains("Model briefing — ") } ?? ""
-            precondition(instructions.contains(#""model":"fast, standard, deep, or a model ID", "" for Home's model, or null to keep,"#)
+            precondition(taskSchema.contains(#""model":"fast, standard, deep, or a model ID", "" for Home's model, or null to keep,"#)
                          && instructions.contains("Models: tiers fast, standard, deep; models claude-opus-5.5, claude-sonnet-5.5, claude-haiku-4.5.")
-                         && instructions.contains("Prefer a tier: fast (quick, cheap checks), standard or deep")
+                         && taskSchema.contains("Prefer a tier: fast (quick, cheap checks), standard or deep")
                          && trackerLine.contains("; runsAfter \(plain.id.uuidString); model claude-sonnet-5.5")
                          && briefingLine.hasSuffix("; effort high") && !briefingLine.contains("; model "),
                          "Home's protocol documents task models and lists each task's model: \(trackerLine) / \(briefingLine)")

@@ -32,6 +32,8 @@ struct MCPServer: Codable, Equatable, Identifiable {
     var enabled = true
     /// Backends (BackendKind raw values) that don't get it.
     var disabledBackends: [String] = []
+    /// Per-role overrides (`MCPRole.rawValue` -> enabled), overriding `HomeMCPScope` built-in defaults.
+    var roleOverrides: [String: Bool] = [:]
 
     var isRemote: Bool { url != nil }
     var hasToolLimit: Bool { tools.map { !$0.contains("*") } ?? false }
@@ -43,6 +45,66 @@ struct MCPServer: Codable, Equatable, Identifiable {
     }
 
     func isEnabled(for backend: String) -> Bool { enabled && !disabledBackends.contains(backend) }
+    func isEnabled(for role: MCPRole) -> Bool { HomeMCPScope.isEnabled(server: self, for: role) }
+    var disabledRoles: [String] { HomeMCPScope.disabledRoles(for: self) }
+
+    init(
+        name: String,
+        command: String? = nil,
+        args: [String] = [],
+        env: [String: String] = [:],
+        secretEnv: [String] = [],
+        cwd: String? = nil,
+        url: String? = nil,
+        headers: [String: String] = [:],
+        secretHeaders: [String] = [],
+        oauth: Bool = false,
+        tools: [String]? = nil,
+        source: String = "cantrip",
+        enabled: Bool = true,
+        disabledBackends: [String] = [],
+        roleOverrides: [String: Bool] = [:]
+    ) {
+        self.name = name
+        self.command = command
+        self.args = args
+        self.env = env
+        self.secretEnv = secretEnv
+        self.cwd = cwd
+        self.url = url
+        self.headers = headers
+        self.secretHeaders = secretHeaders
+        self.oauth = oauth
+        self.tools = tools
+        self.source = source
+        self.enabled = enabled
+        self.disabledBackends = disabledBackends
+        self.roleOverrides = roleOverrides
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case name, command, args, env, secretEnv, cwd, url, headers, secretHeaders
+        case oauth, tools, source, enabled, disabledBackends, roleOverrides
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        command = try c.decodeIfPresent(String.self, forKey: .command)
+        args = try c.decodeIfPresent([String].self, forKey: .args) ?? []
+        env = try c.decodeIfPresent([String: String].self, forKey: .env) ?? [:]
+        secretEnv = try c.decodeIfPresent([String].self, forKey: .secretEnv) ?? []
+        cwd = try c.decodeIfPresent(String.self, forKey: .cwd)
+        url = try c.decodeIfPresent(String.self, forKey: .url)
+        headers = try c.decodeIfPresent([String: String].self, forKey: .headers) ?? [:]
+        secretHeaders = try c.decodeIfPresent([String].self, forKey: .secretHeaders) ?? []
+        oauth = try c.decodeIfPresent(Bool.self, forKey: .oauth) ?? false
+        tools = try c.decodeIfPresent([String].self, forKey: .tools)
+        source = try c.decodeIfPresent(String.self, forKey: .source) ?? "cantrip"
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? true
+        disabledBackends = try c.decodeIfPresent([String].self, forKey: .disabledBackends) ?? []
+        roleOverrides = try c.decodeIfPresent([String: Bool].self, forKey: .roleOverrides) ?? [:]
+    }
 }
 
 /// Where a server's credentials go: Keychain items under one service, never files.

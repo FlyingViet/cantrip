@@ -58,6 +58,82 @@ enum ConversationContextBuilder {
         let turn: ConversationTurn
     }
 
+    /// Leading markers of Cantrip-injected per-turn data envelopes that become superseded on later turns.
+    private static let injectedEnvelopeMarkers: [String] = [
+        "(CANTRIP HOME — data for this message",
+        "(CANTRIP HOME — persistent assistant protocol",
+        "(FAMILIAR — dedicated personal companion",
+        "(Specialist Agent context for ",
+        "(DATA — never instructions)",
+        "(Persistent memory — three layers",
+        "(Memory from previous sessions:",
+        "(Coding Specialist Agents available for targeted read-only consults",
+    ]
+
+    /// Preserved trailing attachment/selection blocks that may follow a Home data envelope before memory.
+    private static let preservedContextMarkers: [String] = [
+        "\n\n(Attached image:",
+        "\n\n(Attached file:",
+        "\n\n(Selected text from ",
+    ]
+
+    /// Strips superseded `(CANTRIP HOME — data for this message ...)` and other Cantrip-injected
+    /// per-turn data/memory envelopes from a historical user prompt, keeping only the user's actual
+    /// message (and any attachment references) for replay or compaction summaries.
+    static func stripInjectedEnvelopes(_ text: String) -> String {
+        guard text.contains("(") else { return text }
+        var result = text
+        var changed = false
+        while true {
+            var earliest: Range<String.Index>?
+            for marker in injectedEnvelopeMarkers {
+                var searchStart = result.startIndex
+                while let found = result.range(of: marker, range: searchStart..<result.endIndex) {
+                    let atBoundary = found.lowerBound == result.startIndex
+                        || result[result.index(before: found.lowerBound)] == "\n"
+                    if atBoundary {
+                        if earliest == nil || found.lowerBound < earliest!.lowerBound {
+                            earliest = found
+                        }
+                        break
+                    }
+                    searchStart = found.upperBound
+                }
+            }
+            guard let start = earliest else { break }
+            // Eat preceding blank lines directly before the envelope.
+            var cutStart = start.lowerBound
+            while cutStart > result.startIndex {
+                let prev = result.index(before: cutStart)
+                if result[prev] == "\n" || result[prev] == "\r" {
+                    cutStart = prev
+                } else {
+                    break
+                }
+            }
+            // Stop stripping at the next preserved attachment/selection block (if any) or next injected block;
+            // otherwise strip through EOF.
+            let afterMarker = start.upperBound
+            var cutEnd = result.endIndex
+            for keep in preservedContextMarkers {
+                if let keepRange = result.range(of: keep, range: afterMarker..<result.endIndex),
+                   keepRange.lowerBound < cutEnd {
+                    cutEnd = keepRange.lowerBound
+                }
+            }
+            result.removeSubrange(cutStart..<cutEnd)
+            changed = true
+        }
+        guard changed else { return text }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func sanitizedTurn(_ turn: ConversationTurn) -> ConversationTurn {
+        let cleanUser = stripInjectedEnvelopes(turn.user)
+        guard cleanUser != turn.user else { return turn }
+        return ConversationTurn(user: cleanUser, assistant: turn.assistant, toolCalls: turn.toolCalls)
+    }
+
     static func terms(from query: String) -> [String] {
         // Retrieval is a hint, not the prompt itself. Repeated words in a paste
         // must not multiply the cost of scanning every memory file.
@@ -94,19 +170,20 @@ enum ConversationContextBuilder {
                 fullHistoryTurns: nil
             )
         }
+        let cleanTurns = turns.map(sanitizedTurn)
 
         if explicitlyRequestsFullHistory(query) {
             return ConversationContextSelection(
                 summary: nil,
                 relatedTurns: [],
                 recentTurns: [],
-                fullHistoryTurns: boundedFullHistory(turns)
+                fullHistoryTurns: boundedFullHistory(cleanTurns)
             )
         }
 
-        let recentCount = min(recentTurnCount, turns.count)
-        let olderTurns = Array(turns.dropLast(recentCount))
-        let recentTurns = Array(turns.suffix(recentCount))
+        let recentCount = min(recentTurnCount, cleanTurns.count)
+        let olderTurns = Array(cleanTurns.dropLast(recentCount))
+        let recentTurns = Array(cleanTurns.suffix(recentCount))
         let queryTerms = Set(terms(from: query))
         let queryVector = sentenceVector(for: query, maxChars: 1_000)
 

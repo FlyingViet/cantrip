@@ -17,6 +17,8 @@ final class MCPRelay: @unchecked Sendable {
         var server: String
         var tab: String?
         var backend: String?
+        /// In-process host-only capability token (never written to disk or passed to child processes).
+        var hostCapability: String? = nil
     }
 
     /// What the relay needs from the host; tests supply their own.
@@ -91,7 +93,7 @@ final class MCPRelay: @unchecked Sendable {
         guard let object = (try? JSONSerialization.jsonObject(with: line)) as? [String: Any],
               let server = object["server"] as? String, !server.isEmpty else { return nil }
         func text(_ key: String) -> String? { (object[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
-        return Hello(server: server, tab: text("tab"), backend: text("backend"))
+        return Hello(server: server, tab: text("tab"), backend: text("backend"), hostCapability: text("hostCapability"))
     }
 
     // MARK: - JSON-RPC helpers

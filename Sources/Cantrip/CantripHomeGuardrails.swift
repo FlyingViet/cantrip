@@ -249,6 +249,8 @@ enum DuplexVoiceToolPolicy {
         switch subcommand {
         case "weather":
             return true
+        case "protocol":
+            return true
         case "status", "build-queue":
             return rest.allSatisfy { $0 == "--json" }
         case "tab", "tabs":
