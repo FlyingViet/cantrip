@@ -184,24 +184,6 @@ struct ParakeetStateRow: View {
     }
 }
 
-/// Alerts when a tab finishes or needs you, the widget and the Live Activity. iPhone only.
-struct SettingsNotificationsPage: View {
-    @ObservedObject var remote: CantripRemoteModel
-
-    var body: some View {
-        Form {
-            Section { SettingsScopeLabel.thisDevice() }
-            CantripNotificationSettingsSection(remote: remote)
-            #if os(iOS)
-            CantripLiveStatusSettingsSection()
-            #endif
-        }
-        .formStyle(.grouped)
-        .navigationTitle("Notifications")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
 /// Settings › General: Mascot & reply steps (`This device`), separate App Version and Mac Host
 /// Version rows, Update Cantrip on `<Mac>`, plus projected Mac app interface, startup/background
 /// engine, and CLI installation (`This Mac`).

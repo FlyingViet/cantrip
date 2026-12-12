@@ -234,10 +234,6 @@ export function loadMapTile(z: number, x: number, y: number): Promise<string> {
   return load;
 }
 
-export function clearImageCache(): void {
-  imageCache.clear();
-}
-
 export function base64ToBytes(value: string): Uint8Array {
   const binary = atob(value);
   const bytes = new Uint8Array(binary.length);

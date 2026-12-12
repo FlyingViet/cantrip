@@ -188,10 +188,6 @@ export function runningTasks(tasks: HomeTask[] | undefined): number {
   return (tasks ?? []).filter((task) => task.state === "running").length;
 }
 
-export function homeNoun(count: number, singular: string, plural?: string): string {
-  return count === 1 ? singular : plural ?? `${singular}s`;
-}
-
 /** "~/Coding/Plexa" for the Mac's home folder paths. */
 export function abbreviatePath(path: string): string {
   return path.replace(/^\/Users\/[^/]+(?=\/|$)/, "~");

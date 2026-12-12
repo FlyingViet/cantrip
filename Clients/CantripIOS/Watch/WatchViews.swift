@@ -25,60 +25,6 @@ struct WatchTalkView: View {
     }
 }
 
-struct WatchConversation: View {
-    static let scrollID = "conversation"
-    let transcript: String?
-    let reply: String?
-
-    var body: some View {
-        VStack(spacing: 8) {
-            if let transcript {
-                WatchMessageBlock(title: "You", text: transcript)
-            }
-            if let reply {
-                WatchMessageBlock(title: "Pip", text: reply)
-            }
-        }
-    }
-}
-
-struct WatchStatusText: View {
-    let phase: WatchVoiceModel.Phase
-    var mood: WatchMascotMood = .idle
-
-    var body: some View {
-        VStack(spacing: 2) {
-            Text(phase == .ready ? mood.badgeText : phase.title)
-                .font(phase.isFailure ? .footnote : .headline)
-                .foregroundStyle(phase.isFailure ? Color.orange : Color.primary)
-                .multilineTextAlignment(.center)
-                .fixedSize(horizontal: false, vertical: true)
-                .accessibilityLabel(phase.isFailure ? "Error: \(phase.title)" : phase.title)
-                .accessibilityAddTraits(.updatesFrequently)
-        }
-    }
-}
-
-struct WatchMessageBlock: View {
-    let title: String
-    let text: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(title)
-                .font(.caption2.weight(.semibold))
-                .foregroundStyle(.secondary)
-            Text(text)
-                .font(.body)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(8)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-        .accessibilityElement(children: .combine)
-    }
-}
-
 struct WatchSetupView: View {
     @ObservedObject var model: WatchVoiceModel
 

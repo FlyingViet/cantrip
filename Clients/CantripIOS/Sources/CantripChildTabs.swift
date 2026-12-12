@@ -610,24 +610,6 @@ struct CantripChildTabBanner: View {
     }
 }
 
-/// A queued message's suggested plan ("Independent: can run in a child tab").
-struct CantripQueuePlanChip: View {
-    let plan: CantripRemoteQueuePlan
-
-    var body: some View {
-        let fork = plan.kind == .fork
-        Text(verbatim: plan.reason)
-            .font(.caption.weight(.semibold))
-            .lineLimit(2)
-            .foregroundStyle(fork ? AnyShapeStyle(CantripChildTabStyle.lane) : AnyShapeStyle(.secondary))
-            .padding(.horizontal, 8)
-            .padding(.vertical, 3)
-            .background(fork ? AnyShapeStyle(CantripChildTabStyle.lane.opacity(0.13))
-                        : AnyShapeStyle(CantripChildTabStyle.neutralFill), in: Capsule())
-            .accessibilityLabel("Plan: \(plan.reason)")
-    }
-}
-
 /// A child tab's mark in tab lists, before its title.
 struct CantripChildTabGlyph: View {
     var body: some View {

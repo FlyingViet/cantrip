@@ -571,27 +571,6 @@ struct MacHomeSidebar: View {
     }
 }
 
-/// Direct local mode's sidebar row: clearly on this Mac and not synced.
-struct MacDirectLocalRow: View {
-    var body: some View {
-        Label {
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Local Model")
-                Text("Not synced")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-        } icon: {
-            Image(systemName: "laptopcomputer")
-        }
-        .help("Chat with a model running on this Mac. Not sent through Cantrip and not synced. (⌘4)")
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Local Model on this Mac")
-        .accessibilityValue("Not synced")
-        .accessibilityIdentifier("sidebar.directLocal")
-    }
-}
-
 /// One project tab: spinner or dot, name, and how long ago it last ran.
 /// Hides repeated lock icons by default (keeping Private Local's shield and lock metadata in tooltip/VoiceOver).
 struct MacHomeTabRow: View {

@@ -102,8 +102,6 @@ export const homeLeaseReleasingID = signal<string | null>(null);
 export const historyState = signal<ReadonlyMap<string, { loading: boolean; error: string | null }>>(new Map());
 /** Sessions whose older history the user loaded; polls then keep it instead of trimming. */
 const expanded = new Set<string>();
-/** Answered background-run requests, hidden until the next poll stops listing them. */
-const answeredHomeInputs = new Map<string, number>();
 
 onWritesChanged((count) => { pendingWrites.value = count; });
 bridge.onStatus((status) => { hostStatus.value = status; });
@@ -129,10 +127,6 @@ export const selectedSession = computed<Detail | RemoteSessionSummary | null>(()
     ?? null;
 });
 export const selectedDetail = computed<Detail | null>(() => (selectedID.value ? details.value.get(selectedID.value) ?? null : null));
-export const visibleHomeInputs = computed(() =>
-  homeInputs.value
-    .map((group) => ({ ...group, requests: group.requests.filter((request) => !answeredHomeInputs.has(request.id)) }))
-    .filter((group) => group.requests.length));
 
 export function tabTitle(session: Pick<RemoteSessionSummary, "title" | "customTitle"> | null | undefined): string {
   if (!session) return "Tab";
@@ -233,8 +227,6 @@ async function refreshOnce(): Promise<void> {
   privateMascotLoader.observe(list.privateMascotRevision, list.privateMascotError);
   observeHostMascot(list.mascotProfile, list.mascotCatalogRevision);
   lastSuccess = Date.now();
-  const now = Date.now();
-  for (const [id, at] of answeredHomeInputs) if (now - at > 60000) answeredHomeInputs.delete(id);
   batch(() => {
     connection.value = { state: "connected", route: hostStatus.value.route, message: "" };
     errorMessage.value = null;
@@ -1031,10 +1023,6 @@ export async function createTabInSection(sectionID: string): Promise<Detail> {
 export async function answerInput(sessionID: string, requestID: string, body: InputAnswerRequest): Promise<void> {
   try {
     await mutate(() => api(sessionPath(sessionID, `input/${pathComponent(requestID)}`), { method: "POST", body }));
-    if (homeInputs.value.some((group) => group.requests.some((request) => request.id === requestID))) {
-      answeredHomeInputs.set(requestID, Date.now());
-      homeInputs.value = [...homeInputs.value];
-    }
   } finally {
     void refresh();
   }

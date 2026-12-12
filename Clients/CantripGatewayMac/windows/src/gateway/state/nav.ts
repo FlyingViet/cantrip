@@ -136,8 +136,6 @@ effect(() => {
   }
 });
 
-export const isTabOpen = (): boolean => openTabID.value !== null;
-
 export function closeAll(): void {
   sheet.value = null;
 }

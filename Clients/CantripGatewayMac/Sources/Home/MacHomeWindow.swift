@@ -833,46 +833,6 @@ struct MacHomeSheets: ViewModifier {
     }
 }
 
-/// The toolbar's Background button: same counts and badges as iOS Home's header button.
-struct MacHomeBackgroundButton: View {
-    let activeCount: Int
-    var inputCount = 0
-    let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "gearshape.2")
-                    .symbolEffect(.pulse, isActive: activeCount > 0 && !reduceMotion)
-                    .foregroundStyle(activeCount > 0 ? CantripHomeBackgroundStyle.activeTint : Color.primary)
-                if inputCount > 0 {
-                    badge(Image(systemName: "questionmark"))
-                } else if activeCount > 0 {
-                    badge(Text(activeCount > 9 ? "9+" : "\(activeCount)").monospacedDigit())
-                }
-            }
-        }
-        .help("Background tasks and scheduled runs (⌘B)")
-        .accessibilityLabel("Background")
-        .accessibilityValue(inputCount > 0
-            ? "\(inputCount) \(inputCount == 1 ? "needs" : "need") your input"
-                + (activeCount > 0 ? ", \(activeCount) running" : "")
-            : activeCount == 0 ? "Nothing running" : "\(activeCount) running")
-        .accessibilityIdentifier("home.background")
-    }
-
-    private func badge(_ content: some View) -> some View {
-        content
-            .font(.caption2.weight(.bold))
-            .foregroundStyle(CantripHomeBackgroundStyle.badgeText)
-            .padding(.horizontal, 5)
-            .frame(minWidth: 16, minHeight: 16)
-            .background(CantripHomeBackgroundStyle.activeTint, in: Capsule())
-            .accessibilityHidden(true)
-    }
-}
-
 extension View {
     /// iOS sheets size to the screen; macOS sheets size to their content, so give the
     /// shared sheets a comfortable window-sized frame.

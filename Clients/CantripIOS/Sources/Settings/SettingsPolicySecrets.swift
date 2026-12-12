@@ -134,42 +134,6 @@ struct CantripSecretsSnapshot: Decodable, Equatable {
     }
 }
 
-/// Settings › Tools & sign-ins: the agent policy and secrets, each on its own screen.
-struct SettingsRulesAndSecretsSection: View {
-    @ObservedObject var remote: CantripRemoteModel
-
-    var body: some View {
-        Section {
-            NavigationLink {
-                SettingsAgentPolicyPage(remote: remote)
-                    .settingsBack(to: SettingsPage.tools.title)
-            } label: {
-                Label("Agent policy", systemImage: "checkmark.shield")
-            }
-            .accessibilityIdentifier("settings.policy")
-            NavigationLink {
-                SettingsHooksPage(remote: remote)
-                    .settingsBack(to: SettingsPage.tools.title)
-            } label: {
-                Label("Cantrip Hooks", systemImage: "bolt.shield")
-            }
-            .accessibilityIdentifier("settings.hooks")
-            NavigationLink {
-                SettingsSecretsPage(remote: remote)
-                    .settingsBack(to: SettingsPage.tools.title)
-            } label: {
-                Label("Secrets", systemImage: "key")
-            }
-            .accessibilityIdentifier("settings.secrets")
-        } header: {
-            Text("Rules and secrets")
-        } footer: {
-            Text("What agents may do on the Mac without asking, and the secrets its commands can use (by name; values never leave the Mac).")
-        }
-        .disabled(!remote.isConfigured)
-    }
-}
-
 struct SettingsAgentPolicyPage: View {
     @ObservedObject var remote: CantripRemoteModel
     @State private var snapshot: CantripPolicySnapshot?

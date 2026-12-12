@@ -126,53 +126,6 @@ enum CantripHomeBackgroundStyle {
     })
 }
 
-/// Home's top-left action. Pulses and shows a count while anything is running.
-struct CantripHomeBackgroundButton: View {
-    let activeCount: Int
-    /// Background-run requests waiting on the user.
-    var inputCount = 0
-    let action: () -> Void
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    var body: some View {
-        Button(action: action) {
-            ChatHeaderIcon(systemName: "gearshape.2")
-                .foregroundStyle(activeCount > 0 ? CantripHomeBackgroundStyle.activeTint : Color.primary)
-                .symbolEffect(.pulse, isActive: activeCount > 0 && !reduceMotion)
-                .frame(width: 44, height: 44)
-                .overlay(alignment: .topTrailing) {
-                    if inputCount > 0 {
-                        Image(systemName: "questionmark")
-                            .font(.caption2.weight(.heavy))
-                            .foregroundStyle(CantripHomeBackgroundStyle.badgeText)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(CantripHomeBackgroundStyle.activeTint, in: Capsule())
-                            .offset(x: -1, y: 3)
-                            .accessibilityHidden(true)
-                    } else if activeCount > 0 {
-                        Text(activeCount > 9 ? "9+" : "\(activeCount)")
-                            .font(.caption2.weight(.bold))
-                            .monospacedDigit()
-                            .foregroundStyle(CantripHomeBackgroundStyle.badgeText)
-                            .padding(.horizontal, 4)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(CantripHomeBackgroundStyle.activeTint, in: Capsule())
-                            .offset(x: -1, y: 3)
-                            .accessibilityHidden(true)
-                    }
-                }
-                .contentShape(Rectangle())
-        }
-        .accessibilityLabel("Background")
-        .accessibilityValue(inputCount > 0
-            ? "\(inputCount) \(inputCount == 1 ? "needs" : "need") your input"
-                + (activeCount > 0 ? ", \(activeCount) running" : "")
-            : activeCount == 0 ? "Nothing running" : "\(activeCount) running")
-        .accessibilityHint("Shows background tasks and scheduled runs")
-        .accessibilityIdentifier("home.background")
-    }
-}
-
 struct CantripHomeBackgroundView: View {
     /// A Mac sheet draws no navigation-bar items; Full Log sits beside Done there.
     #if os(macOS)

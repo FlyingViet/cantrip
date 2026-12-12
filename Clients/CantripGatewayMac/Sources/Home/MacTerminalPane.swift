@@ -208,23 +208,3 @@ struct MacTerminalPane: View {
         }
     }
 }
-
-/// The toolbar's Terminal toggle; orange while a command runs with the pane hidden.
-struct MacTerminalButton: View {
-    @ObservedObject var navigation: MacHomeNavigation
-    let session: CantripRemoteSession?
-
-    var body: some View {
-        let busy = session?.terminalBusy == true && !navigation.showingTerminal
-        Button {
-            withAnimation(.easeOut(duration: 0.15)) { navigation.showingTerminal.toggle() }
-        } label: {
-            Label(navigation.showingTerminal ? "Hide Terminal" : "Show Terminal", systemImage: "apple.terminal")
-                .foregroundStyle(navigation.showingTerminal ? Color.accentColor : busy ? Color.orange : Color.primary)
-        }
-        .help(busy ? "Terminal: a command is running; click to watch (⌃`)"
-              : "Terminal: this tab's shell on the Mac (⌃`)")
-        .disabled(session == nil)
-        .accessibilityIdentifier("terminal.toggle")
-    }
-}

@@ -29,18 +29,6 @@ export function FilledGlyph(props: { kind: GlyphKind; tint: keyof typeof TINTS; 
   );
 }
 
-/** SF Symbols' arrow.up.circle (Send now). */
-export function ArrowUpCircle(props: { size?: number }): JSX.Element {
-  const size = props.size ?? 18;
-  return (
-    <svg class="icon" style={{ width: `${size}px`, height: `${size}px` }} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <circle cx="12" cy="12" r="10" />
-      <path d="m16 12-4-4-4 4" />
-      <path d="M12 16V8" />
-    </svg>
-  );
-}
-
 /** SF Symbols' questionmark.bubble.fill. */
 export function QuestionBubble(props: { size?: number; label?: string }): JSX.Element {
   const size = props.size ?? 18;
