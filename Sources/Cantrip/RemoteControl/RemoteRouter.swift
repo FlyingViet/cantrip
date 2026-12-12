@@ -41,6 +41,15 @@ extension RemoteControlServer {
             )
             return
         }
+        if request.method == "GET", request.path == "/familiar" {
+            send(
+                status: 200,
+                contentType: "text/html; charset=utf-8",
+                body: Data(Self.familiarWebApp.utf8),
+                on: connection
+            )
+            return
+        }
         if request.path.hasPrefix("/api/v1/voice/"), request.path != "/api/v1/voice/vocabulary" {
             // The pairing token, or the signature of a registered Apple Watch (voice only).
             if !authorized(request.headers["authorization"]) {

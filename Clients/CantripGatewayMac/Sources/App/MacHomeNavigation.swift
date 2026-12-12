@@ -25,6 +25,11 @@ final class MacHomeNavigation: ObservableObject {
     /// Direct local mode (a model served on this Mac, not through Cantrip) fills the detail pane.
     @Published var showingDirectLocal = false
     @Published var showingDirectLocalSettings = false
+    /// Familiar Atmosphere OS workspace on macOS (kept cleanly separate from Cantrip's dev tabs).
+    @Published var showingFamiliar = false
+    @Published var familiarTab: FamiliarAtmosphereTab = .home
+    @Published var familiarTeamRoomID: String? = nil
+    @Published var familiarRightPane: FamiliarRightPaneContent? = nil
     /// The open tab's terminal pane (`MacTerminalPane`), kept across tabs and launches.
     @Published var showingTerminal = UserDefaults.standard.bool(forKey: "cantrip.terminal.open") {
         didSet {
@@ -66,6 +71,7 @@ final class MacHomeNavigation: ObservableObject {
         guard let env, let remote else { return }
         switchedWithListKeys = Self.isListNavigation(NSApp.currentEvent)
         closeAll()
+        showingFamiliar = false
         showingDirectLocal = false
         if isTabOpen {
             let load = remote.showAgent(id)
@@ -99,6 +105,7 @@ final class MacHomeNavigation: ObservableObject {
         }
         switchedWithListKeys = Self.isListNavigation(NSApp.currentEvent)
         closeAll()
+        showingFamiliar = false
         showingDirectLocal = false
         // The highlight, the tab and its last copy change in this update (the fresh copy loads
         // after); switching a beat later made the sidebar bounce back to the previous row.
@@ -136,6 +143,7 @@ final class MacHomeNavigation: ObservableObject {
     /// Leaves an open tab for Home, optionally on one section.
     func showHome(_ section: CantripHomeSection? = nil) {
         switchedWithListKeys = Self.isListNavigation(NSApp.currentEvent)
+        showingFamiliar = false
         showingDirectLocal = false
         if let section { self.section = section }
         guard let env, env.executionLane != .home else { return }
@@ -168,7 +176,16 @@ final class MacHomeNavigation: ObservableObject {
     /// Direct local mode: chats with a model on this Mac without the paired host.
     func showDirectLocal() {
         closeAll()
+        showingFamiliar = false
         showingDirectLocal = true
+    }
+
+    /// Opens the dedicated Familiar Atmosphere workspace on macOS.
+    func showFamiliar(_ tab: FamiliarAtmosphereTab = .home) {
+        closeAll()
+        showingDirectLocal = false
+        familiarTab = tab
+        showingFamiliar = true
     }
 
     func toggleInspector() {

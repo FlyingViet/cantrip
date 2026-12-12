@@ -44,6 +44,7 @@ struct MacHomeSidebar: View {
                 searchField
             }
             quickNavGrid
+            familiarLaunchRow
             if remote.supportsSpecialistAgents || !remote.agents.isEmpty {
                 CantripAgentsSectionView(
                     agents: remote.agents.filter(\.showInCantrip),
@@ -167,6 +168,42 @@ struct MacHomeSidebar: View {
         .padding(.vertical, 6)
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1))
+    }
+
+    private var familiarLaunchRow: some View {
+        Button {
+            navigation.showFamiliar()
+        } label: {
+            HStack(spacing: 9) {
+                FamiliarMascotAvatar(mascotID: "fox", accentHex: "#F59E6C", size: 24, presence: navigation.showingFamiliar ? .speaking : .neutral)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Familiar")
+                        .font(.system(size: 12.5, weight: .semibold))
+                        .foregroundStyle(.primary)
+                    Text("Atmosphere · Team · Spaces")
+                        .font(.system(size: 10.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "sparkles")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(FamiliarAtmosphereTheme.accentViolet)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .fill(navigation.showingFamiliar ? FamiliarAtmosphereTheme.pillActiveFill(colorScheme) : Color.white.opacity(0.04))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .strokeBorder(navigation.showingFamiliar ? FamiliarAtmosphereTheme.accentViolet.opacity(0.45) : CantripHomeTheme.cardBorder, lineWidth: 1)
+            )
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("sidebar.familiar")
     }
 
     private var quickNavGrid: some View {

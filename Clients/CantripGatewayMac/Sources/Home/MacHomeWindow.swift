@@ -52,10 +52,10 @@ struct MacHomeWindow: View {
                 .overlay {
                     HStack(spacing: 0) {
                         NavigationStack { detail }
-                            .id(navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
+                            .id(navigation.showingFamiliar ? "familiar" : navigation.showingDirectLocal ? "directLocal" : isTabOpen ? "tab" : navigation.section.rawValue)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .scrollEdgeEffectHidden(true, for: .top)
-                        if navigation.showingInspector, !navigation.showingDirectLocal {
+                        if navigation.showingInspector, !navigation.showingDirectLocal, !navigation.showingFamiliar {
                             Rectangle()
                                 .fill(hairlineColor)
                                 .frame(width: 1)
@@ -216,6 +216,7 @@ struct MacHomeWindow: View {
     private var isTabOpen: Bool { vm.activeLane == .cantrip }
 
     private var detailNavigationTitle: String {
+        if navigation.showingFamiliar { return "Familiar" }
         if navigation.showingDirectLocal { return "Local Model" }
         if isTabOpen {
             return remote.selectedSession?.title
@@ -262,7 +263,9 @@ struct MacHomeWindow: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if navigation.showingDirectLocal {
+        if navigation.showingFamiliar {
+            MacFamiliarAtmosphereView(remote: remote, navigation: navigation)
+        } else if navigation.showingDirectLocal {
             MacDirectLocalView(chat: directLocal, remote: remote) {
                 navigation.showingDirectLocalSettings = true
             }
