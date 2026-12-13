@@ -22,13 +22,18 @@ final class RemoteSSEBroker: @unchecked Sendable {
     }
 
     private final class Subscriber: @unchecked Sendable {
+        struct PendingItem {
+            let data: Data
+            let broadcastKey: String?
+        }
+
         let id = UUID()
         let sessionID: UUID
         let socket: NWConnection
         let queue: DispatchQueue
         let maxBufferedFrames: Int
         let maxBufferedBytes: Int
-        var pending: [Data] = []
+        var pending: [PendingItem] = []
         var pendingBytes = 0
         var sending = false
         var closed = false
@@ -48,7 +53,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
             self.maxBufferedBytes = maxBufferedBytes
         }
 
-        func start(headers: Data, initialChunks: [Data]) {
+        func start(headers: Data, initialChunks: [PendingItem]) {
             socket.stateUpdateHandler = { [weak self] state in
                 guard let self else { return }
                 switch state {
@@ -59,24 +64,39 @@ final class RemoteSSEBroker: @unchecked Sendable {
                 }
             }
             watchForPeerClose()
-            enqueueRaw(headers)
-            for chunk in initialChunks {
-                enqueueRaw(chunk)
+            enqueueRaw(headers, broadcastKey: nil)
+            for item in initialChunks {
+                enqueueRaw(item.data, broadcastKey: item.broadcastKey)
             }
         }
 
-        func enqueueChunk(_ chunk: Data) {
-            enqueueRaw(chunk)
+        func enqueueChunk(_ chunk: Data, broadcastKey: String? = nil) {
+            enqueueRaw(chunk, broadcastKey: broadcastKey)
         }
 
-        private func enqueueRaw(_ data: Data) {
+        /// Strips any unsent queued broadcasts matching `broadcastKey` (e.g. `sessionsStatus` on
+        /// private-mode activation or tab closure) so revoked metadata never drains to other streams.
+        func dropPendingBroadcasts(matching broadcastKey: String) {
+            guard !closed, !pending.isEmpty else { return }
+            var removedBytes = 0
+            pending.removeAll { item in
+                guard item.broadcastKey == broadcastKey else { return false }
+                removedBytes += item.data.count
+                return true
+            }
+            if removedBytes > 0 {
+                pendingBytes = max(0, pendingBytes - removedBytes)
+            }
+        }
+
+        private func enqueueRaw(_ data: Data, broadcastKey: String?) {
             guard !closed else { return }
             if pending.count >= maxBufferedFrames || pendingBytes + data.count > maxBufferedBytes {
                 // Slow or wedged consumer: drop subscriber cleanly rather than backpressuring host.
                 close(sendTerminator: false)
                 return
             }
-            pending.append(data)
+            pending.append(PendingItem(data: data, broadcastKey: broadcastKey))
             pendingBytes += data.count
             drain()
         }
@@ -84,10 +104,10 @@ final class RemoteSSEBroker: @unchecked Sendable {
         private func drain() {
             guard !closed, !sending, !pending.isEmpty else { return }
             let next = pending.removeFirst()
-            pendingBytes = max(0, pendingBytes - next.count)
+            pendingBytes = max(0, pendingBytes - next.data.count)
             sending = true
             socket.send(
-                content: next,
+                content: next.data,
                 contentContext: .defaultMessage,
                 isComplete: false,
                 completion: .contentProcessed { [weak self] error in
@@ -156,6 +176,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
     private var keepaliveTimer: DispatchSourceTimer?
     private var lastThinkingSummaryAt: [UUID: Date] = [:]
     private var lastThinkingStepKey: [UUID: String] = [:]
+    private var lastBroadcastPayload: [String: Data] = [:]
 
     var keepaliveInterval: TimeInterval = 15
     var maxSubscribers: Int = 64
@@ -198,6 +219,16 @@ final class RemoteSSEBroker: @unchecked Sendable {
         return Frame(id: id, event: event, payload: body, chunk: httpChunk(body))
     }
 
+    /// Encodes an ephemeral multiplexed SSE frame WITHOUT an `id:` field so clients never
+    /// overwrite their active session's durable monotonic `Last-Event-ID` `seq` cursor.
+    static func broadcastChunk(event: String, payloadJSON: Data) -> Data? {
+        guard let jsonText = String(data: payloadJSON, encoding: .utf8), !jsonText.isEmpty else {
+            return nil
+        }
+        let body = Data("event: \(event)\ndata: \(jsonText)\n\n".utf8)
+        return httpChunk(body)
+    }
+
     static let pingChunk: Data = httpChunk(Data(": ping\n\n".utf8))
     static let connectedChunk: Data = httpChunk(Data(": connected\n\n".utf8))
 
@@ -220,7 +251,8 @@ final class RemoteSSEBroker: @unchecked Sendable {
         connection: NWConnection,
         requestID: String,
         lastEventID: UInt64? = nil,
-        initialStatus: [String: Any]
+        initialStatus: [String: Any],
+        initialBroadcasts: [(event: String, payloadJSON: Data)] = []
     ) -> Bool {
         guard !isBlocked(sessionID) else { return false }
         let headerLines = [
@@ -236,7 +268,14 @@ final class RemoteSSEBroker: @unchecked Sendable {
         ]
         let headers = Data((headerLines.joined(separator: "\r\n") + "\r\n\r\n").utf8)
 
+        let preSubscribeGen = currentRevocationGeneration(for: sessionID)
         return queue.sync {
+            // Re-verify blocked/revoked status and revocation generation inside the serialized
+            // broker queue to close any TOCTOU race with concurrent `disconnectAndClear`.
+            guard !isBlocked(sessionID),
+                  currentRevocationGeneration(for: sessionID) == preSubscribeGen else {
+                return false
+            }
             if totalSubscribers >= maxSubscribers {
                 return false
             }
@@ -254,23 +293,54 @@ final class RemoteSSEBroker: @unchecked Sendable {
             totalSubscribers += 1
             ensureKeepaliveTimerLocked()
 
-            var initialChunks: [Data] = [Self.connectedChunk]
+            var initialChunks: [Subscriber.PendingItem] = [
+                Subscriber.PendingItem(data: Self.connectedChunk, broadcastKey: nil),
+            ]
             var statusPayload = initialStatus
             if statusPayload["latestSeq"] == nil, let store = stateStore, !StateStore.isExcludedSession(sessionID) {
                 statusPayload["latestSeq"] = store.latestSeq(for: sessionID)
             }
             let statusID: UInt64 = lastEventID ?? allocateEventID(for: sessionID)
             if let statusFrame = Self.sseFrame(id: statusID, event: "status", jsonObject: statusPayload) {
-                initialChunks.append(statusFrame.chunk)
+                initialChunks.append(Subscriber.PendingItem(data: statusFrame.chunk, broadcastKey: nil))
+            }
+            for broadcast in initialBroadcasts {
+                if let chunk = Self.broadcastChunk(event: broadcast.event, payloadJSON: broadcast.payloadJSON) {
+                    initialChunks.append(Subscriber.PendingItem(data: chunk, broadcastKey: broadcast.event))
+                }
             }
             if let lastEventID {
                 let missed = replayFramesLocked(sessionID: sessionID, afterSeq: lastEventID)
                 for frame in missed {
-                    initialChunks.append(frame.chunk)
+                    initialChunks.append(Subscriber.PendingItem(data: frame.chunk, broadcastKey: nil))
                 }
             }
             subscriber.start(headers: headers, initialChunks: initialChunks)
             return true
+        }
+    }
+
+    /// Multiplexes a lightweight host-wide state tick (such as `sessionsStatus` or `homeRevisions`)
+    /// onto every currently connected SSE stream without blocking callers or advancing any session's
+    /// durable `Last-Event-ID` `seq` cursor. Deduplicates unchanged payloads by `deduplicateKey`.
+    func publishBroadcast(event: String, payloadJSON: Data, deduplicateKey: String? = nil) {
+        guard !payloadJSON.isEmpty else { return }
+        queue.async { [self] in
+            let dedupKey = deduplicateKey ?? event
+            if self.lastBroadcastPayload[dedupKey] == payloadJSON {
+                return
+            }
+            self.lastBroadcastPayload[dedupKey] = payloadJSON
+            guard self.totalSubscribers > 0,
+                  let chunk = Self.broadcastChunk(event: event, payloadJSON: payloadJSON) else {
+                return
+            }
+            for subs in self.subscribersBySession.values {
+                for sub in subs.values {
+                    sub.dropPendingBroadcasts(matching: dedupKey)
+                    sub.enqueueChunk(chunk, broadcastKey: dedupKey)
+                }
+            }
         }
     }
 
@@ -483,6 +553,14 @@ final class RemoteSSEBroker: @unchecked Sendable {
         fallbackSeqLock.unlock()
         queue.sync {
             replayBySession.removeValue(forKey: sessionID)
+            lastBroadcastPayload.removeValue(forKey: "sessionsStatus")
+            // Strip any unsent queued `sessionsStatus` broadcast frames on other subscribers so
+            // metadata for a revoked/private/closed tab can never drain afterward.
+            for subs in subscribersBySession.values {
+                for sub in subs.values {
+                    sub.dropPendingBroadcasts(matching: "sessionsStatus")
+                }
+            }
             guard let subs = subscribersBySession.removeValue(forKey: sessionID) else { return }
             totalSubscribers = max(0, totalSubscribers - subs.count)
             if totalSubscribers == 0 {
@@ -505,6 +583,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
             replayBySession.removeAll()
             lastThinkingSummaryAt.removeAll()
             lastThinkingStepKey.removeAll()
+            lastBroadcastPayload.removeAll()
             totalSubscribers = 0
             for sub in all {
                 sub.onClose = nil

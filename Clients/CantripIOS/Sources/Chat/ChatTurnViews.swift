@@ -245,7 +245,9 @@ struct TurnView: View, Equatable {
                         } else if turn.streaming {
                             let latest = fold.latestNote
                             if !latest.isEmpty {
-                                ChatAssistantText(text: latest, images: [], remote: remote, size: .small, secondary: true, loadsImages: false)
+                                ChatAssistantText(text: latest, images: [], remote: remote,
+                                                  messageID: remoteMessage?.id ?? turn.id.uuidString,
+                                                  size: .small, secondary: true, loadsImages: false)
                             }
                         }
                     } else {
@@ -414,6 +416,7 @@ struct TurnView: View, Equatable {
                     // Private Local renders Markdown like other tabs but never loads an image.
                     let local = turn.isLocalPrivate == true
                     ChatAssistantText(text: part, images: local ? [] : turn.images ?? [], remote: remote,
+                                      messageID: local ? nil : (remoteMessage?.id ?? turn.id.uuidString),
                                       size: size, secondary: size == .small, loadsImages: !local)
                 }
             }

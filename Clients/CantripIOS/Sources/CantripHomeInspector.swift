@@ -448,7 +448,7 @@ struct CantripHomeInspectorView: View {
             .padding(14)
         }
         .refreshable {
-            await remote.refreshInspectorData()
+            await remote.refreshInspectorData(force: true)
         }
         .accessibilityIdentifier("inspector.live")
     }

@@ -270,6 +270,10 @@ struct GoalProposal: Decodable {
     var metadata: [String: String]?
 }
 
+extension Notification.Name {
+    static let cantripHomeSectionsDidChange = Notification.Name("cantrip.home.sectionsDidChange")
+}
+
 /// Durable Goal Engine coordinating milestone DAGs, deterministic predicate evaluation,
 /// stuck-loop circuit breakers, resource lease integration, and escalation notifications.
 @MainActor
@@ -1272,7 +1276,16 @@ final class GoalEngine {
         releaseMilestoneLeases(goalIndex: gIdx, milestoneIndex: mIdx)
     }
 
+    var goalsRevisionToken: String {
+        snapshotPayload()["revision"] as? String ?? ""
+    }
+
+    var decisionsRevisionToken: String {
+        decisionsSnapshotPayload()["revision"] as? String ?? ""
+    }
+
     func persist() {
+        NotificationCenter.default.post(name: .cantripHomeSectionsDidChange, object: nil)
         guard let fileURL else { return }
         do {
             try PrivateFile.write(goals, to: fileURL)

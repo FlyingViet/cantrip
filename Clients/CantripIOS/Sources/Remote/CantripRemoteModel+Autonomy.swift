@@ -29,6 +29,8 @@ extension CantripRemoteModel {
 
     func refreshHomeGoals(force: Bool = false) async {
         guard isConfigured, !homeGoalsRefreshInFlight, homeGoalChangingID == nil else { return }
+        let targetRev = hostHomeRevisions?.goals
+        if !force, let targetRev, syncedHomeRevisions.goals == targetRev { return }
         homeGoalsRefreshInFlight = true
         defer { homeGoalsRefreshInFlight = false }
         let revision = force ? nil : homeGoalsFetched.flatMap { $0.goals == homeGoals ? $0.revision : nil }
@@ -37,6 +39,7 @@ extension CantripRemoteModel {
             if let snapshot {
                 applyGoalsSnapshot(snapshot)
             }
+            if let targetRev { syncedHomeRevisions.goals = targetRev }
             if !homeGoalsSupported { homeGoalsSupported = true }
             if homeGoalsError != nil { homeGoalsError = nil }
         } catch is CancellationError {
@@ -55,6 +58,8 @@ extension CantripRemoteModel {
 
     func refreshHomeLeases(force: Bool = false) async {
         guard isConfigured, !homeLeasesRefreshInFlight, homeLeaseChangingID == nil else { return }
+        let targetRev = hostHomeRevisions?.leases
+        if !force, let targetRev, syncedHomeRevisions.leases == targetRev { return }
         homeLeasesRefreshInFlight = true
         defer { homeLeasesRefreshInFlight = false }
         let revision = force ? nil : homeLeasesFetched.flatMap { $0.leases == homeLeases ? $0.revision : nil }
@@ -63,6 +68,7 @@ extension CantripRemoteModel {
             if let snapshot {
                 applyLeasesSnapshot(snapshot)
             }
+            if let targetRev { syncedHomeRevisions.leases = targetRev }
             if !homeLeasesSupported { homeLeasesSupported = true }
             if homeLeasesError != nil { homeLeasesError = nil }
         } catch is CancellationError {
@@ -124,6 +130,8 @@ extension CantripRemoteModel {
 
     func refreshHomeDecisions(force: Bool = false) async {
         guard isConfigured, !homeDecisionsRefreshInFlight, homeDecisionResolvingID == nil else { return }
+        let targetRev = hostHomeRevisions?.decisions
+        if !force, let targetRev, syncedHomeRevisions.decisions == targetRev { return }
         homeDecisionsRefreshInFlight = true
         defer { homeDecisionsRefreshInFlight = false }
         let revision = force ? nil : homeDecisionsFetched.flatMap { $0.decisions == homeDecisions ? $0.revision : nil }
@@ -132,6 +140,7 @@ extension CantripRemoteModel {
             if let snapshot {
                 applyDecisionsSnapshot(snapshot)
             }
+            if let targetRev { syncedHomeRevisions.decisions = targetRev }
             if !homeDecisionsSupported { homeDecisionsSupported = true }
             if homeDecisionsError != nil { homeDecisionsError = nil }
         } catch is CancellationError {

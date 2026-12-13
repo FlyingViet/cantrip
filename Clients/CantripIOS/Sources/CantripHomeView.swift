@@ -530,10 +530,15 @@ struct CantripHomeTasksView: View {
                 .accessibilityLabel("Create task in Chat")
             }
         }
-        .refreshable { await remote.refreshHomeData() }
-        .task { await remote.refreshHomeData() }
-        .onAppear { remote.setHomeUpcomingShown(true) }
-        .onDisappear { remote.setHomeUpcomingShown(false) }
+        .refreshable { await remote.refreshHomeData(force: true) }
+        .onAppear {
+            remote.setHomeTasksShown(true)
+            remote.setHomeUpcomingShown(true)
+        }
+        .onDisappear {
+            remote.setHomeTasksShown(false)
+            remote.setHomeUpcomingShown(false)
+        }
         .modifier(CantripHomeTasksViewsUpcomingSyncModifier(
             remote: remote,
             tasks: $tasks,
@@ -1652,9 +1657,10 @@ struct CantripHomeArtifactsView: View {
         }
         .refreshable {
             remote.artifactThumbnails.resetFailures()
-            await remote.refreshHomeData()
+            await remote.refreshHomeData(force: true)
         }
-        .task { await remote.refreshHomeData() }
+        .onAppear { remote.setHomeArtifactsShown(true) }
+        .onDisappear { remote.setHomeArtifactsShown(false) }
         .onReceive(remote.$homeArtifacts.removeDuplicates()) { artifacts = $0 }
         .onReceive(remote.$homeArtifactsSupportDownloads.removeDuplicates()) { supportsDownloads = $0 }
         .onReceive(remote.$homeDataError.removeDuplicates()) { homeDataError = $0 }

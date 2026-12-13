@@ -32,6 +32,7 @@ extension CantripRemoteModel {
             confirmSaved(CantripSavedCopy.Part.sessions)
             if homeSummary != listing.home { homeSummary = listing.home }
             if familiarSummary != listing.familiar { familiarSummary = listing.familiar }
+            observeHostHomeRevisions(listing.homeRevisions)
             if let listedAgentSessions = listing.agentSessions {
                 if agentSessions != listedAgentSessions { agentSessions = listedAgentSessions }
             }
@@ -436,6 +437,20 @@ extension CantripRemoteModel {
         clearPostAckSyncFailures(forSession: session.id)
         reconcileOutbox(with: session)
         if session.id == selectedSessionID {
+            if session.isLocalPrivate != true, !CantripPrivateLocalIdentity.isPrivateLocal(session.id) {
+                let items = session.transcript.compactMap { msg -> (id: String, text: String)? in
+                    guard msg.role == "assistant", !msg.text.isEmpty else { return nil }
+                    return (id: msg.id, text: msg.text)
+                }
+                if !items.isEmpty {
+                    CantripRichText.prewarmTranscript(
+                        items,
+                        style: CantripRichText.Style(size: CantripRichText.currentBodyPointSize),
+                        tableStyle: CantripRichText.Style(size: CantripRichText.currentTablePointSize),
+                        isDark: CantripRichText.currentAppearanceIsDark
+                    )
+                }
+            }
             syncSSEForActiveSession()
         }
     }
@@ -582,6 +597,9 @@ extension CantripRemoteModel {
         selectionRevision += 1
         selectingSessionID = nil
         historyPrependAnchor = nil
+        hostHomeRevisions = nil
+        syncedHomeRevisions = CantripHomeSectionRevisions()
+        savedCopyHomeRevisions = CantripHomeSectionRevisions()
     }
 
     func handleReadFailure(_ error: Error, detailOnly: Bool) {

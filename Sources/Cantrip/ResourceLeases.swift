@@ -161,6 +161,7 @@ final class ResourceLeaseManager {
     }
 
     private let fileURL: URL?
+    private(set) var stateRevision = UUID()
     private let now: () -> Date
     private let memoryProvider: () -> SimulatorPool.Memory
     private let pidAlive: (Int32) -> Bool
@@ -701,6 +702,8 @@ final class ResourceLeaseManager {
     }
 
     private func persist() {
+        stateRevision = UUID()
+        NotificationCenter.default.post(name: .cantripHomeSectionsDidChange, object: nil)
         guard let fileURL else { return }
         let state = PersistedState(
             definitions: allDefinitions(),

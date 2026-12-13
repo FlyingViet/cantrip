@@ -446,4 +446,162 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         XCTAssertEqual(broker.subscriberCount(for: chat2.id), 0)
         XCTAssertEqual(broker.replayCount(for: chat2.id), 0)
     }
+
+    /// Verifies:
+    /// 1) `GET /api/v1/sessions` advertises all 8 optional Home section revision tokens when Home is enabled;
+    /// 2) Active SSE streams multiplex `sessionsStatus` and `homeRevisions` frames WITHOUT `id:` lines
+    ///    (never corrupting per-session `Last-Event-ID` `seq` cursors);
+    /// 3) Private tabs (`isPrivate = true`) and Private Local status strings are strictly excluded
+    ///    from multiplexed `sessionsStatus` broadcasts.
+    @MainActor
+    func testSessionsHomeRevisionTokensAndMultiplexedSSEBroadcastsRespectPrivacy() async throws {
+        actor FrameCollector {
+            var items: [(event: String, id: String?, data: String)] = []
+            func append(_ item: (event: String, id: String?, data: String)) { items.append(item) }
+            func all() -> [(event: String, id: String?, data: String)] { items }
+        }
+
+        let port = Int.random(in: 22_000...44_000)
+        let token = UUID().uuidString
+        let savedHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        AppSettings.shared.cantripHomeEnabled = true
+        defer { AppSettings.shared.cantripHomeEnabled = savedHomeEnabled }
+
+        let manager = SessionManager()
+        let publicChat = ChatSession()
+        try publicChat.tabMetadata.rename("Public Work Tab")
+        publicChat.statusText = "Running unit tests"
+        let privateChat = ChatSession()
+        try privateChat.tabMetadata.rename("Secret Private Tab")
+        privateChat.statusText = "Private secret status"
+        privateChat.isPrivate = true
+        let privateLocalChat = ChatSession(id: ChatSession.privateLocalID)
+        XCTAssertTrue(privateLocalChat.isLocalPrivate)
+        privateLocalChat.statusText = "Private Local activity"
+        manager.sessions = [publicChat, privateChat, privateLocalChat]
+
+        let broker = RemoteSSEBroker()
+        broker.keepaliveInterval = 30
+        let server = RemoteControlServer(manager: manager, sseBroker: broker)
+        server.advertisesLANService = false
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        let readyDeadline = Date().addingTimeInterval(5)
+        while !server.isHTTPListenerReady && Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(server.isHTTPListenerReady)
+        server.publishMVCCSnapshot()
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 10
+        let client = URLSession(configuration: cfg)
+        defer { client.invalidateAndCancel() }
+
+        // 1. GET /api/v1/sessions includes all 8 Home section revision keys and excludes privateChat.
+        var listReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/sessions")!)
+        listReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (listData, listResp) = try await client.data(for: listReq)
+        XCTAssertEqual((listResp as? HTTPURLResponse)?.statusCode, 200)
+        let listJSON = try XCTUnwrap(JSONSerialization.jsonObject(with: listData) as? [String: Any])
+        for key in [
+            "tasksRevision", "artifactsRevision", "viewsRevision", "spacesRevision",
+            "goalsRevision", "decisionsRevision", "leasesRevision", "liveCardsRevision",
+        ] {
+            let val = listJSON[key] as? String
+            XCTAssertNotNil(val, "GET /api/v1/sessions must include \(key)")
+            XCTAssertFalse(val?.isEmpty ?? true, "\(key) must be non-empty")
+        }
+
+        // 2. Connect SSE on publicChat: initial stream includes `status`, `sessionsStatus`, `homeRevisions`.
+        var sseReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(publicChat.id.uuidString)/events")!)
+        sseReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (bytes, sseResp) = try await client.bytes(for: sseReq)
+        XCTAssertEqual((sseResp as? HTTPURLResponse)?.statusCode, 200)
+
+        let collector = FrameCollector()
+        let readerTask = Task<Void, Never> {
+            do {
+                var currentEvent = "message"
+                var currentID: String? = nil
+                var dataLines: [String] = []
+                var lineBytes: [UInt8] = []
+                for try await byte in bytes {
+                    if byte == 0x0A {
+                        let raw = String(decoding: lineBytes, as: UTF8.self)
+                        lineBytes.removeAll(keepingCapacity: true)
+                        let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+                        if line.isEmpty {
+                            if !dataLines.isEmpty {
+                                let body = dataLines.joined(separator: "\n")
+                                await collector.append((event: currentEvent, id: currentID, data: body))
+                                currentEvent = "message"
+                                currentID = nil
+                                dataLines.removeAll(keepingCapacity: true)
+                            }
+                            continue
+                        }
+                        if line.hasPrefix(":") { continue }
+                        if line.hasPrefix("event:") {
+                            currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                        } else if line.hasPrefix("id:") {
+                            currentID = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                        } else if line.hasPrefix("data:") {
+                            dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
+                        }
+                    } else {
+                        lineBytes.append(byte)
+                    }
+                }
+            } catch {}
+        }
+        defer { readerTask.cancel() }
+
+        let initialDeadline = Date().addingTimeInterval(3)
+        while Date() < initialDeadline {
+            let events = await collector.all()
+            if events.contains(where: { $0.event == "sessionsStatus" })
+                && events.contains(where: { $0.event == "homeRevisions" }) {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        let initialEvents = await collector.all()
+        let statusFrame = try XCTUnwrap(initialEvents.first(where: { $0.event == "sessionsStatus" }))
+        let homeRevFrame = try XCTUnwrap(initialEvents.first(where: { $0.event == "homeRevisions" }))
+
+        // Broadcast events MUST omit `id:` so per-session `Last-Event-ID` `seq` is untouched.
+        XCTAssertNil(statusFrame.id, "Multiplexed sessionsStatus must omit SSE id:")
+        XCTAssertNil(homeRevFrame.id, "Multiplexed homeRevisions must omit SSE id:")
+
+        // Privacy isolation: privateChat AND Private Local UUID, title, and status must NEVER appear on shared SSE stream.
+        XCTAssertFalse(statusFrame.data.contains(privateChat.id.uuidString),
+                       "Private tab UUID must never appear in SSE sessionsStatus")
+        XCTAssertFalse(statusFrame.data.contains(ChatSession.privateLocalID.uuidString),
+                       "Private Local UUID/activity must never appear in shared SSE sessionsStatus")
+        XCTAssertFalse(statusFrame.data.contains("Private Local activity"),
+                       "Private Local status must never appear in shared SSE sessionsStatus")
+        XCTAssertFalse(statusFrame.data.contains("Secret Private Tab"),
+                       "Tab titles must never appear in compact SSE sessionsStatus")
+        XCTAssertFalse(statusFrame.data.contains("Private secret status"),
+                       "Private tab status must never appear in SSE sessionsStatus")
+        XCTAssertTrue(statusFrame.data.contains(publicChat.id.uuidString))
+
+        // 3. Mutating a tab's status and publishing MVCC pushes a live `sessionsStatus` update.
+        publicChat.isStreaming = true
+        publicChat.statusText = "Compiling delta sync"
+        server.publishMVCCSnapshot()
+
+        let liveDeadline = Date().addingTimeInterval(3)
+        var sawUpdatedStatus = false
+        while Date() < liveDeadline {
+            let events = await collector.all()
+            if events.contains(where: { $0.event == "sessionsStatus" && $0.data.contains("Compiling delta sync") }) {
+                sawUpdatedStatus = true
+                break
+            }
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(sawUpdatedStatus, "Active SSE stream should receive live multiplexed sessionsStatus updates")
+    }
 }

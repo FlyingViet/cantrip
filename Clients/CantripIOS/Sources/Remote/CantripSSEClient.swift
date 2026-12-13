@@ -45,11 +45,31 @@ enum CantripSSEEvent: Equatable, Sendable {
         let historyRevision: String?
     }
 
+    struct SessionStatusEntry: Equatable, Sendable {
+        let id: String
+        let isStreaming: Bool
+        let queuedCount: Int
+        let pendingInputCount: Int
+        let isWaiting: Bool
+        let activeWaitCount: Int
+        let status: String?
+        let historyRevision: String?
+        let latestSeq: UInt64?
+    }
+
+    struct SessionsStatusUpdate: Equatable, Sendable {
+        let sessions: [SessionStatusEntry]
+        let home: SessionStatusEntry?
+        let familiar: SessionStatusEntry?
+    }
+
     case textDelta(id: String?, TextDelta)
     case thinkingSummary(id: String?, ThinkingSummary)
     case stepDelta(id: String?, StepDelta)
     case status(id: String?, StatusUpdate)
     case turnComplete(id: String?, TurnComplete)
+    case sessionsStatus(SessionsStatusUpdate)
+    case homeRevisions(CantripHomeSectionRevisions)
 
     var eventID: String? {
         switch self {
@@ -59,13 +79,52 @@ enum CantripSSEEvent: Equatable, Sendable {
              .status(let id, _),
              .turnComplete(let id, _):
             return id
+        case .sessionsStatus, .homeRevisions:
+            // Ephemeral multiplexed broadcasts never advance a session's durable `Last-Event-ID`.
+            return nil
         }
+    }
+
+    private static func decodeSessionStatusEntry(_ obj: [String: Any]) -> SessionStatusEntry? {
+        guard let id = obj["id"] as? String else { return nil }
+        return SessionStatusEntry(
+            id: id,
+            isStreaming: obj["isStreaming"] as? Bool ?? false,
+            queuedCount: max(0, (obj["queuedCount"] as? NSNumber)?.intValue ?? 0),
+            pendingInputCount: max(0, (obj["pendingInputCount"] as? NSNumber)?.intValue ?? 0),
+            isWaiting: obj["isWaiting"] as? Bool ?? false,
+            activeWaitCount: max(0, (obj["activeWaitCount"] as? NSNumber)?.intValue ?? 0),
+            status: obj["status"] as? String,
+            historyRevision: obj["historyRevision"] as? String,
+            latestSeq: (obj["latestSeq"] as? NSNumber)?.uint64Value
+        )
     }
 
     static func decode(event: String, data: String, eventID: String?) -> CantripSSEEvent? {
         guard let raw = data.data(using: .utf8),
-              let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
-              let sessionID = obj["sessionID"] as? String else {
+              let obj = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any] else {
+            return nil
+        }
+        if event == "sessionsStatus" {
+            let entries = (obj["sessions"] as? [[String: Any]] ?? []).compactMap(decodeSessionStatusEntry)
+            let home = (obj["home"] as? [String: Any]).flatMap(decodeSessionStatusEntry)
+            let familiar = (obj["familiar"] as? [String: Any]).flatMap(decodeSessionStatusEntry)
+            return .sessionsStatus(SessionsStatusUpdate(sessions: entries, home: home, familiar: familiar))
+        }
+        if event == "homeRevisions" {
+            let revs = CantripHomeSectionRevisions(
+                tasks: obj["tasksRevision"] as? String,
+                artifacts: obj["artifactsRevision"] as? String,
+                views: obj["viewsRevision"] as? String,
+                spaces: obj["spacesRevision"] as? String,
+                goals: obj["goalsRevision"] as? String,
+                decisions: obj["decisionsRevision"] as? String,
+                leases: obj["leasesRevision"] as? String,
+                liveCards: obj["liveCardsRevision"] as? String
+            )
+            return revs.isEmpty ? nil : .homeRevisions(revs)
+        }
+        guard let sessionID = obj["sessionID"] as? String else {
             return nil
         }
         switch event {
@@ -167,6 +226,7 @@ struct CantripSSEParser: Sendable {
     private mutating func flushEvent() -> CantripSSEEvent? {
         defer {
             currentEvent = "message"
+            currentID = nil
             dataLines.removeAll(keepingCapacity: true)
         }
         guard !dataLines.isEmpty else { return nil }

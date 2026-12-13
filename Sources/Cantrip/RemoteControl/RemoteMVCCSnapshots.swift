@@ -52,6 +52,10 @@ struct RemoteMVCCHostSnapshot: Sendable {
     let homeTasksRevisionWithLiveCards: String
     let homeTasksStorageError: String?
     let homeTasksWarning: String?
+    /// Compact privacy-safe sidebar status payload for SSE `sessionsStatus` multiplexing.
+    let sessionsStatusJSON: Data?
+    /// Compact Home section revision stamps for SSE `homeRevisions` multiplexing.
+    let homeRevisionsJSON: Data?
 }
 
 /// Lock-free (unfair-lock atomic pointer swap) MVCC snapshot store.
@@ -145,7 +149,9 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
                 homeTasksRevision: snap.homeTasksRevision,
                 homeTasksRevisionWithLiveCards: snap.homeTasksRevisionWithLiveCards,
                 homeTasksStorageError: snap.homeTasksStorageError,
-                homeTasksWarning: snap.homeTasksWarning
+                homeTasksWarning: snap.homeTasksWarning,
+                sessionsStatusJSON: snap.sessionsStatusJSON,
+                homeRevisionsJSON: snap.homeRevisionsJSON
             )
         }
     }
@@ -170,7 +176,9 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
                 homeTasksRevision: snap.homeTasksRevision,
                 homeTasksRevisionWithLiveCards: snap.homeTasksRevisionWithLiveCards,
                 homeTasksStorageError: snap.homeTasksStorageError,
-                homeTasksWarning: snap.homeTasksWarning
+                homeTasksWarning: snap.homeTasksWarning,
+                sessionsStatusJSON: snap.sessionsStatusJSON,
+                homeRevisionsJSON: snap.homeRevisionsJSON
             )
         }
     }
@@ -195,7 +203,9 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
                 homeTasksRevision: snap.homeTasksRevision,
                 homeTasksRevisionWithLiveCards: snap.homeTasksRevisionWithLiveCards,
                 homeTasksStorageError: snap.homeTasksStorageError,
-                homeTasksWarning: snap.homeTasksWarning
+                homeTasksWarning: snap.homeTasksWarning,
+                sessionsStatusJSON: snap.sessionsStatusJSON,
+                homeRevisionsJSON: snap.homeRevisionsJSON
             )
         }
     }
@@ -225,7 +235,9 @@ final class RemoteMVCCSnapshotHub: @unchecked Sendable {
                 homeTasksRevision: snap.homeTasksRevision,
                 homeTasksRevisionWithLiveCards: snap.homeTasksRevisionWithLiveCards,
                 homeTasksStorageError: snap.homeTasksStorageError,
-                homeTasksWarning: snap.homeTasksWarning
+                homeTasksWarning: snap.homeTasksWarning,
+                sessionsStatusJSON: nil,
+                homeRevisionsJSON: snap.homeRevisionsJSON
             )
         }
     }
@@ -248,6 +260,7 @@ extension RemoteControlServer {
         guard let server = activeServer else { return }
         if session.isPrivate {
             RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(session.id)
+            server.scheduleMVCCPublish()
             return
         }
         guard !session.isLocalPrivate, session.id != ChatSession.privateLocalID else { return }
@@ -350,6 +363,12 @@ extension RemoteControlServer {
                 }
                 .store(in: &self.mvccCancellables)
             AppSettings.shared.objectWillChange
+                .sink { [weak self] _ in
+                    self?.mvccHub.invalidateListing()
+                    self?.scheduleMVCCPublish()
+                }
+                .store(in: &self.mvccCancellables)
+            NotificationCenter.default.publisher(for: .cantripHomeSectionsDidChange)
                 .sink { [weak self] _ in
                     self?.mvccHub.invalidateListing()
                     self?.scheduleMVCCPublish()
@@ -477,6 +496,10 @@ extension RemoteControlServer {
             "agentsRevision": SpecialistAgentStore.shared.revision.uuidString,
             "rulesRevision": SharedRuleLibrary.shared.revision.uuidString,
         ]
+        let homeRevs = homeEnabled ? homeSectionRevisions() : [:]
+        for (key, value) in homeRevs {
+            listingMeta[key] = value
+        }
         do {
             listingMeta["privateMascotRevision"] = try privateMascot.snapshot()?.revision ?? NSNull()
             privateMascotError = nil
@@ -490,6 +513,16 @@ extension RemoteControlServer {
         let homeInputs = Self.homeInputs()
         if !homeInputs.isEmpty { listingMeta["homeInputs"] = homeInputs }
         let listingMetadataJSON = (try? JSONSerialization.data(withJSONObject: listingMeta, options: [.sortedKeys])) ?? Data()
+
+        let sessionsStatusObj = buildSessionsStatusPayload(
+            manager: manager,
+            homeEnabled: homeEnabled,
+            sessionsByID: sessionsByID
+        )
+        let sessionsStatusJSON = try? JSONSerialization.data(withJSONObject: sessionsStatusObj, options: [.sortedKeys])
+        let homeRevisionsJSON: Data? = homeEnabled && !homeRevs.isEmpty
+            ? (try? JSONSerialization.data(withJSONObject: homeRevs, options: [.sortedKeys]))
+            : nil
 
         // Snapshot Home tasks for lock-free GET /api/v1/home/tasks reads.
         let store = CantripHomeStore.shared
@@ -523,9 +556,106 @@ extension RemoteControlServer {
                 homeTasksRevision: sepRev,
                 homeTasksRevisionWithLiveCards: fullRev,
                 homeTasksStorageError: storageError,
-                homeTasksWarning: warning
+                homeTasksWarning: warning,
+                sessionsStatusJSON: sessionsStatusJSON,
+                homeRevisionsJSON: homeRevisionsJSON
             )
         }
+        if let sessionsStatusJSON {
+            sseBroker.publishBroadcast(
+                event: "sessionsStatus",
+                payloadJSON: sessionsStatusJSON,
+                deduplicateKey: "sessionsStatus"
+            )
+        }
+        if let homeRevisionsJSON {
+            sseBroker.publishBroadcast(
+                event: "homeRevisions",
+                payloadJSON: homeRevisionsJSON,
+                deduplicateKey: "homeRevisions"
+            )
+        }
+    }
+
+    /// Compact revision tokens for each Cantrip Home section included in `GET /api/v1/sessions`
+    /// and multiplexed SSE `homeRevisions` events so clients skip unchanged/off-screen Home polls.
+    @MainActor
+    func homeSectionRevisions() -> [String: String] {
+        guard AppSettings.shared.cantripHomeEnabled else { return [:] }
+        let store = CantripHomeStore.shared
+        let warning = store.storageError ?? Consolidator.healthWarning
+        let tasksRev = warning == nil ? store.revision.uuidString : "\(store.revision.uuidString).warn"
+        let artifactsRev = store.storageError == nil ? store.revision.uuidString : "\(store.revision.uuidString).err"
+        let views = HomeViews.shared
+        let viewsRev = views.storageError == nil ? views.revision.uuidString : "\(views.revision.uuidString).err"
+        let spaces = HomeSpaces.shared
+        let spacesRev = spaces.storageError == nil ? spaces.revision.uuidString : "\(spaces.revision.uuidString).err"
+        return [
+            "tasksRevision": tasksRev,
+            "artifactsRevision": artifactsRev,
+            "viewsRevision": viewsRev,
+            "spacesRevision": spacesRev,
+            "goalsRevision": goalEngine.goalsRevisionToken,
+            "decisionsRevision": goalEngine.decisionsRevisionToken,
+            "leasesRevision": resourceLeases.stateRevision.uuidString,
+            "liveCardsRevision": store.revisionWithLiveCards,
+        ]
+    }
+
+    /// Builds a compact, privacy-safe status summary for all non-private tabs + Home/Familiar.
+    /// Strictly excludes `isPrivate == true` tabs and omits titles, workdirs, prompts, previews,
+    /// and any Private Local status text so private session data never crosses shared SSE streams.
+    @MainActor
+    func buildSessionsStatusPayload(
+        manager: SessionManager,
+        homeEnabled: Bool,
+        sessionsByID: [UUID: RemoteMVCCSessionState] = [:]
+    ) -> [String: Any] {
+        func entry(for session: ChatSession) -> [String: Any] {
+            let isPrivateLocal = session.isLocalPrivate || session.id == ChatSession.privateLocalID
+            let holdingWaits = session.queueHoldingActiveWaits
+            let pendingCount = session.pendingInputs.count
+            let isWaiting = !session.isStreaming && pendingCount == 0 && !holdingWaits.isEmpty
+            let historyRev: String
+            if let mvcc = sessionsByID[session.id], !mvcc.historyRevision.isEmpty {
+                historyRev = mvcc.historyRevision
+            } else {
+                historyRev = snapshotFields(
+                    session, includeMessages: false,
+                    stepSummaries: true, reasoningSummaries: true
+                )["historyRevision"] as? String ?? ""
+            }
+            var item: [String: Any] = [
+                "id": session.id.uuidString,
+                "isStreaming": session.isStreaming,
+                "queuedCount": session.queued.count,
+                "pendingInputCount": pendingCount,
+                "isWaiting": isWaiting,
+                "activeWaitCount": holdingWaits.count,
+                "latestSeq": isPrivateLocal ? UInt64(0) : session.latestSeq,
+            ]
+            if !historyRev.isEmpty {
+                item["historyRevision"] = historyRev
+            }
+            if !isPrivateLocal, let status = session.statusText, !status.isEmpty {
+                item["status"] = String(status.prefix(160))
+            }
+            return item
+        }
+
+        let publicTabs = manager.sessions
+            .filter { !$0.isPrivate && !$0.isLocalPrivate && $0.id != ChatSession.privateLocalID }
+            .map(entry(for:))
+        var payload: [String: Any] = ["sessions": publicTabs]
+        if homeEnabled {
+            if !manager.homeSession.isPrivate {
+                payload["home"] = entry(for: manager.homeSession)
+            }
+            if !manager.familiarSession.isPrivate {
+                payload["familiar"] = entry(for: manager.familiarSession)
+            }
+        }
+        return payload
     }
 
     /// Snapshot builder without requiring an active `RemoteRequestConnection` (used by MVCC publisher).
@@ -810,12 +940,22 @@ extension RemoteControlServer {
             initialStatus["latestTextLength"] = lastMsg.text.count
         }
         guard let socket = connection.detachForSSE() else { return }
+        var initialBroadcasts: [(event: String, payloadJSON: Data)] = []
+        if let snap = mvccHub.currentSnapshot() {
+            if let statusJSON = snap.sessionsStatusJSON {
+                initialBroadcasts.append((event: "sessionsStatus", payloadJSON: statusJSON))
+            }
+            if snap.cantripHomeEnabled, let homeRevJSON = snap.homeRevisionsJSON {
+                initialBroadcasts.append((event: "homeRevisions", payloadJSON: homeRevJSON))
+            }
+        }
         let admitted = sseBroker.subscribe(
             sessionID: session.id,
             connection: socket,
             requestID: connection.trace.id,
             lastEventID: lastEventID,
-            initialStatus: initialStatus
+            initialStatus: initialStatus,
+            initialBroadcasts: initialBroadcasts
         )
         if !admitted {
             let errBody = Data(#"{"error":"Too many active event streams; fall back to polling."}"#.utf8)

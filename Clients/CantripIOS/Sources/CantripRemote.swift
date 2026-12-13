@@ -291,9 +291,13 @@ final class CantripRemoteModel: ObservableObject {
         }
         let viewedBusy = selectedSession?.isStreaming == true || (selectedSession?.queuedCount ?? 0) > 0
             || sessions.contains { $0.id == selectedSessionID && ($0.isStreaming || $0.queuedCount > 0) }
-        // When SSE is actively streaming tokens for the viewed tab, keep background reconcile polling calm (5s);
-        // when SSE is disconnected or unsupported, poll at 1.5s while busy.
-        let needsFastPoll = (viewedBusy && !isSSEActiveForSelectedSession) || detailError != nil || !isConnected
+        // When SSE is healthy for the active session, tab status & Home revisions are multiplexed
+        // over the same stream, so HTTP polling relaxes to a 45s/60s safety heartbeat. Whenever SSE
+        // disconnects or hits an older host, immediately fall back to 1.5s busy / 5s idle polling.
+        if isSSEActiveForSelectedSession, isConnected, detailError == nil {
+            return isFrontmost ? Self.sseHeartbeatPollInterval : Self.sseBackgroundHeartbeatPollInterval
+        }
+        let needsFastPoll = viewedBusy || detailError != nil || !isConnected
         let delay = needsFastPoll ? Self.pollInterval : .seconds(5)
         return isFrontmost ? delay : max(delay, Self.backgroundPollInterval)
     }
@@ -365,6 +369,8 @@ final class CantripRemoteModel: ObservableObject {
     static let staleInterval: Duration = .seconds(10)
     static let pollInterval: Duration = .milliseconds(1500)
     static let backgroundPollInterval: Duration = .seconds(15)
+    static let sseHeartbeatPollInterval: Duration = .seconds(45)
+    static let sseBackgroundHeartbeatPollInterval: Duration = .seconds(60)
 
     var baseURL: URL?
     var fallbackBaseURL: URL?
@@ -392,8 +398,20 @@ final class CantripRemoteModel: ObservableObject {
     var homeUpcomingChanges = 0
     /// Tasks screens showing now: the poll reads Upcoming only while one is.
     var homeUpcomingViewers = 0
+    /// Home sub-tab screens currently visible (for lazy revision-gated loading off Home Chat).
+    var homeTasksViewers = 0
+    var homeArtifactsViewers = 0
+    var homeSpacesViewers = 0
     /// Inspector panes showing now: the poll keeps Spaces, Upcoming and Background current even while a project tab is open.
     var homeInspectorViewers = 0
+    /// Latest Home section revision tokens advertised by the host via `/api/v1/sessions` or SSE
+    /// `homeRevisions` (nil on older hosts -> legacy behavior).
+    var hostHomeRevisions: CantripHomeSectionRevisions?
+    /// Last host revision token synced for each Home section.
+    var syncedHomeRevisions = CantripHomeSectionRevisions()
+    /// Revision tokens embedded inside the cold-launch SavedCopy lists so unchanged saved lists
+    /// confirm in zero HTTP requests once `/api/v1/sessions` advertises matching stamps.
+    var savedCopyHomeRevisions = CantripHomeSectionRevisions()
     var pollingTask: Task<Void, Never>?
     var detailRefreshTask: Task<Void, Never>?
     var detailRefreshKey: String?
@@ -1557,11 +1575,13 @@ final class CantripRemoteModel: ObservableObject {
             homeTasks = snapshot.tasks
             homeTasksSupportReordering = snapshot.supportsReordering
             homeViewsSupported = snapshot.supportsViews
+            savedCopyHomeRevisions.tasks = snapshot.revision
             savedCopyParts.insert(Part.tasks)
         }
         if let artifacts = lists.artifacts, homeArtifactsFetched == nil, homeArtifacts.isEmpty {
             homeArtifacts = artifacts.artifacts
             homeArtifactsSupportDownloads = artifacts.supportsDownloads
+            savedCopyHomeRevisions.artifacts = nil
             savedCopyParts.insert(Part.artifacts)
         }
         if let views = lists.views, homeViewsSupported, homeViewsFetched == nil, homeViews.isEmpty {

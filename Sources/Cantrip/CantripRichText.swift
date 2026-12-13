@@ -155,7 +155,36 @@ enum CantripRichText {
     /// progress logs) into stable chunks at top-level blank-line boundaries outside lists, quotes,
     /// and code fences. Normal replies (`<= maxProseBytes`) stay one selectable view, while huge
     /// streaming replies keep prefix chunks byte-identical so only the tail re-parses and re-lays out.
-    static func displaySegments(_ markdown: String, maxProseBytes: Int = 8_192) -> [Segment] {
+    static func displaySegments(_ markdown: String, maxProseBytes: Int = 8_192, messageID: String? = nil) -> [Segment] {
+        let key = SegmentCacheKey(markdown: markdown, maxProseBytes: maxProseBytes, messageID: messageID)
+        if let hit = segmentLRU.get(key), hit.source == markdown {
+            return hit.value
+        }
+        let result = computeDisplaySegments(markdown, maxProseBytes: maxProseBytes)
+        segmentLRU.set(
+            CachedEntry(source: markdown, value: result),
+            forKey: key,
+            cost: max(64, markdown.utf8.count * 2)
+        )
+        return result
+    }
+
+    static func cachedDisplaySegments(_ markdown: String, maxProseBytes: Int = 8_192, messageID: String? = nil) -> [Segment]? {
+        let key = SegmentCacheKey(markdown: markdown, maxProseBytes: maxProseBytes, messageID: messageID)
+        guard let hit = segmentLRU.get(key), hit.source == markdown else { return nil }
+        return hit.value
+    }
+
+    static func prepareDisplaySegments(_ markdown: String, maxProseBytes: Int = 8_192, messageID: String? = nil) async -> [Segment] {
+        if let hit = cachedDisplaySegments(markdown, maxProseBytes: maxProseBytes, messageID: messageID) {
+            return hit
+        }
+        return await Task.detached(priority: .userInitiated) {
+            displaySegments(markdown, maxProseBytes: maxProseBytes, messageID: messageID)
+        }.value
+    }
+
+    private static func computeDisplaySegments(_ markdown: String, maxProseBytes: Int) -> [Segment] {
         let raw = segments(markdown)
         guard maxProseBytes > 0 else { return raw }
         var out: [Segment] = []
@@ -277,30 +306,406 @@ enum CantripRichText {
         return chunks
     }
 
-    // MARK: - Attributed text
+    // MARK: - Attributed text & Bounded Off-Main-Thread Markdown Cache
 
-    struct Style: Hashable {
+    struct Style: Hashable, Sendable {
         var size: CGFloat
         var secondary = false
 
         var key: String { "\(size)|\(secondary)" }
     }
 
-    private static let cache: NSCache<NSString, NSAttributedString> = {
-        let cache = NSCache<NSString, NSAttributedString>()
-        cache.countLimit = 600
-        return cache
-    }()
+    /// Key for cached pre-parsed Markdown artifacts (`NSAttributedString`, `Table`), incorporating
+    /// message ID, UTF-8 byte length, 64-bit content hash, font scale, secondary tone, and color scheme.
+    struct CacheKey: Hashable, Sendable {
+        let messageID: String
+        let byteLength: Int
+        let contentHash: UInt64
+        let fontSizeTenths: Int
+        let secondary: Bool
+        let isDark: Bool
+
+        init(markdown: String, style: Style, isDark: Bool = false, messageID: String? = nil) {
+            self.messageID = messageID ?? ""
+            self.byteLength = markdown.utf8.count
+            self.contentHash = CantripRichText.contentHash(markdown)
+            self.fontSizeTenths = Int((style.size * 10).rounded())
+            self.secondary = style.secondary
+            self.isDark = isDark
+        }
+    }
+
+    struct SegmentCacheKey: Hashable, Sendable {
+        let messageID: String
+        let byteLength: Int
+        let contentHash: UInt64
+        let maxProseBytes: Int
+
+        init(markdown: String, maxProseBytes: Int, messageID: String? = nil) {
+            self.messageID = messageID ?? ""
+            self.byteLength = markdown.utf8.count
+            self.contentHash = CantripRichText.contentHash(markdown)
+            self.maxProseBytes = maxProseBytes
+        }
+    }
+
+    struct CacheStats: Equatable, Sendable {
+        let attributedEntries: Int
+        let attributedBytes: Int
+        let segmentEntries: Int
+        let tableEntries: Int
+    }
+
+    /// Prose chunks at or above this byte threshold parse off the main thread on cache miss so
+    /// scrolling long conversations never hitches SwiftUI `body` evaluation.
+    static let asyncParseThresholdBytes = 512
+
+    /// Fast deterministic 64-bit FNV-1a hash of UTF-8 bytes so multi-KB strings are never copied
+    /// as cache dictionary keys.
+    static func contentHash(_ text: String) -> UInt64 {
+        var hash: UInt64 = 14_695_981_039_346_656_037
+        for byte in text.utf8 {
+            hash ^= UInt64(byte)
+            hash &*= 1_099_511_628_211
+        }
+        return hash
+    }
+
+    private struct CachedEntry<Value>: @unchecked Sendable {
+        let source: String
+        let value: Value
+    }
+
+    /// Thread-safe O(1) doubly-linked bounded LRU cache enforcing both entry-count and byte budgets.
+    final class BoundedLRU<Key: Hashable, Value>: @unchecked Sendable {
+        private final class Node {
+            let key: Key
+            var value: Value
+            var cost: Int
+            var prev: Node?
+            var next: Node?
+
+            init(key: Key, value: Value, cost: Int) {
+                self.key = key
+                self.value = value
+                self.cost = cost
+            }
+        }
+
+        private let lock = NSLock()
+        private let maxEntries: Int
+        private let maxBytes: Int
+        private var map: [Key: Node] = [:]
+        private var head: Node?
+        private var tail: Node?
+        private var totalBytes = 0
+
+        init(maxEntries: Int, maxBytes: Int) {
+            self.maxEntries = max(1, maxEntries)
+            self.maxBytes = max(1, maxBytes)
+        }
+
+        var count: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return map.count
+        }
+
+        var bytes: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return totalBytes
+        }
+
+        func get(_ key: Key) -> Value? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let node = map[key] else { return nil }
+            moveToHead(node)
+            return node.value
+        }
+
+        func set(_ value: Value, forKey key: Key, cost: Int) {
+            let clampedCost = max(1, cost)
+            lock.lock()
+            defer { lock.unlock() }
+            if let existing = map[key] {
+                totalBytes -= existing.cost
+                existing.value = value
+                existing.cost = clampedCost
+                totalBytes += clampedCost
+                moveToHead(existing)
+            } else {
+                let node = Node(key: key, value: value, cost: clampedCost)
+                map[key] = node
+                totalBytes += clampedCost
+                insertAtHead(node)
+            }
+            evictIfNeeded()
+        }
+
+        func removeAll() {
+            lock.lock()
+            defer { lock.unlock() }
+            map.removeAll(keepingCapacity: false)
+            head = nil
+            tail = nil
+            totalBytes = 0
+        }
+
+        private func insertAtHead(_ node: Node) {
+            node.prev = nil
+            node.next = head
+            head?.prev = node
+            head = node
+            if tail == nil { tail = node }
+        }
+
+        private func moveToHead(_ node: Node) {
+            guard head !== node else { return }
+            node.prev?.next = node.next
+            node.next?.prev = node.prev
+            if tail === node { tail = node.prev }
+            node.prev = nil
+            node.next = head
+            head?.prev = node
+            head = node
+        }
+
+        private func evictIfNeeded() {
+            while map.count > maxEntries || (map.count > 1 && totalBytes > maxBytes) {
+                guard let victim = tail else { break }
+                map.removeValue(forKey: victim.key)
+                totalBytes = max(0, totalBytes - victim.cost)
+                tail = victim.prev
+                tail?.next = nil
+                if head === victim { head = nil }
+                victim.prev = nil
+                victim.next = nil
+            }
+        }
+    }
+
+    private struct SendableAttributed: @unchecked Sendable {
+        let value: NSAttributedString
+    }
+
+    private struct SendableTable: @unchecked Sendable {
+        let value: Table?
+    }
+
+    private static let attributedLRU = BoundedLRU<CacheKey, CachedEntry<NSAttributedString>>(
+        maxEntries: 400,
+        maxBytes: 12 * 1024 * 1024
+    )
+    private static let segmentLRU = BoundedLRU<SegmentCacheKey, CachedEntry<[Segment]>>(
+        maxEntries: 320,
+        maxBytes: 8 * 1024 * 1024
+    )
+    private static let tableLRU = BoundedLRU<CacheKey, CachedEntry<Table>>(
+        maxEntries: 120,
+        maxBytes: 4 * 1024 * 1024
+    )
+    private static let inFlightLock = NSLock()
+    private static var inFlightAttributed: [CacheKey: Task<SendableAttributed, Never>] = [:]
+    private static var inFlightTables: [CacheKey: Task<SendableTable, Never>] = [:]
+    private static var prewarmTask: Task<Void, Never>?
+
+    static func clearCaches() {
+        attributedLRU.removeAll()
+        segmentLRU.removeAll()
+        tableLRU.removeAll()
+        inFlightLock.lock()
+        let tasks = Array(inFlightAttributed.values)
+        let tableTasks = Array(inFlightTables.values)
+        inFlightAttributed.removeAll()
+        inFlightTables.removeAll()
+        let currentPrewarm = prewarmTask
+        prewarmTask = nil
+        inFlightLock.unlock()
+        tasks.forEach { $0.cancel() }
+        tableTasks.forEach { $0.cancel() }
+        currentPrewarm?.cancel()
+    }
+
+    static func cacheStats() -> CacheStats {
+        CacheStats(
+            attributedEntries: attributedLRU.count,
+            attributedBytes: attributedLRU.bytes,
+            segmentEntries: segmentLRU.count,
+            tableEntries: tableLRU.count
+        )
+    }
+
+    /// O(1) non-blocking cache lookup without performing synchronous Markdown parsing on the main thread.
+    static func cachedAttributed(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String? = nil
+    ) -> NSAttributedString? {
+        let key = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+        if let hit = attributedLRU.get(key), hit.source == markdown {
+            return hit.value
+        }
+        if messageID != nil {
+            let sharedKey = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: nil)
+            if let hit = attributedLRU.get(sharedKey), hit.source == markdown {
+                return hit.value
+            }
+        }
+        return nil
+    }
+
+    /// Lightweight plain-styled fallback drawn for frame 0 while a large uncached Markdown chunk
+    /// parses asynchronously off the main thread.
+    static func plainFallback(_ markdown: String, style: Style) -> NSAttributedString {
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = style.size * 0.15
+        return NSAttributedString(string: markdown, attributes: [
+            .font: PlatformFont.systemFont(ofSize: style.size),
+            .foregroundColor: style.secondary ? secondaryColor : labelColor,
+            .paragraphStyle: paragraph,
+        ])
+    }
 
     /// `markdown` (prose only; see `segments`) as attributed text: headings, emphasis, inline
     /// code, links, lists with hanging indents, quotes, and tables nested in a list or quote as
     /// tab-aligned columns.
-    static func attributed(_ markdown: String, style: Style) -> NSAttributedString {
-        let key = "\(style.key)\u{0}\(markdown)" as NSString
-        if let hit = cache.object(forKey: key) { return hit }
+    static func attributed(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String? = nil
+    ) -> NSAttributedString {
+        let key = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+        if let hit = attributedLRU.get(key), hit.source == markdown { return hit.value }
         let result = render(markdown, style: style)
-        cache.setObject(result, forKey: key)
+        let cost = max(128, markdown.utf8.count * 4 + result.length * 4)
+        attributedLRU.set(CachedEntry(source: markdown, value: result), forKey: key, cost: cost)
         return result
+    }
+
+    /// Parses `markdown` off the main thread (deduplicated per `CacheKey`) and populates the
+    /// bounded LRU cache so SwiftUI `body` evaluation renders pre-parsed `NSAttributedString`s
+    /// without main-thread hitches.
+    static func prepareAttributed(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String? = nil
+    ) async -> NSAttributedString {
+        if let hit = cachedAttributed(markdown, style: style, isDark: isDark, messageID: messageID) {
+            return hit
+        }
+        let key = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+        let task: Task<SendableAttributed, Never> = inFlightLock.withLock {
+            if let existing = inFlightAttributed[key] { return existing }
+            let created = Task.detached(priority: .userInitiated) {
+                let rendered = attributed(markdown, style: style, isDark: isDark, messageID: messageID)
+                inFlightLock.withLock {
+                    inFlightAttributed.removeValue(forKey: key)
+                }
+                return SendableAttributed(value: rendered)
+            }
+            inFlightAttributed[key] = created
+            return created
+        }
+        return await task.value.value
+    }
+
+    /// Pre-parses a full message's segments, prose chunks, and tables off the main thread.
+    @discardableResult
+    static func prepareMessage(
+        _ markdown: String,
+        messageID: String?,
+        style: Style,
+        tableStyle: Style? = nil,
+        isDark: Bool = false
+    ) async -> [Segment] {
+        await Task.detached(priority: .utility) {
+            let segs = displaySegments(markdown, messageID: messageID)
+            let resolvedTableStyle = tableStyle ?? style
+            for segment in segs {
+                if Task.isCancelled { break }
+                switch segment {
+                case .prose(let prose):
+                    _ = attributed(prose, style: style, isDark: isDark, messageID: messageID)
+                case .table(let tbl):
+                    _ = table(tbl, style: resolvedTableStyle, isDark: isDark, messageID: messageID)
+                case .code, .image:
+                    break
+                }
+            }
+            return segs
+        }.value
+    }
+
+    /// Pre-warms recent assistant messages in a transcript off the main thread (coalesced; latest
+    /// call cancels any stale prewarm pass) so scrolling long conversations stays hitch-free.
+    static func prewarmTranscript(
+        _ messages: [(id: String, text: String)],
+        style: Style,
+        tableStyle: Style? = nil,
+        isDark: Bool = false,
+        limit: Int = 24
+    ) {
+        let targets = Array(messages.suffix(max(1, limit)).filter { !$0.text.isEmpty })
+        guard !targets.isEmpty else { return }
+        let resolvedTableStyle = tableStyle ?? style
+        let next = Task.detached(priority: .utility) {
+            // Warm newest-first so visible tail messages hit cache immediately.
+            for item in targets.reversed() {
+                if Task.isCancelled { return }
+                let segs = displaySegments(item.text, messageID: item.id)
+                for segment in segs {
+                    if Task.isCancelled { return }
+                    switch segment {
+                    case .prose(let prose):
+                        if cachedAttributed(prose, style: style, isDark: isDark, messageID: item.id) == nil {
+                            _ = attributed(prose, style: style, isDark: isDark, messageID: item.id)
+                        }
+                    case .table(let tbl):
+                        if cachedTable(tbl, style: resolvedTableStyle, isDark: isDark, messageID: item.id) == nil {
+                            _ = table(tbl, style: resolvedTableStyle, isDark: isDark, messageID: item.id)
+                        }
+                    case .code, .image:
+                        break
+                    }
+                }
+            }
+        }
+        inFlightLock.withLock {
+            prewarmTask?.cancel()
+            prewarmTask = next
+        }
+    }
+
+    @MainActor
+    static var currentAppearanceIsDark: Bool {
+        #if canImport(UIKit)
+        return UITraitCollection.current.userInterfaceStyle == .dark
+        #else
+        return NSApp?.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        #endif
+    }
+
+    @MainActor
+    static var currentBodyPointSize: CGFloat {
+        #if canImport(UIKit)
+        return UIFont.preferredFont(forTextStyle: .body).pointSize
+        #else
+        return NSFont.preferredFont(forTextStyle: .body).pointSize
+        #endif
+    }
+
+    @MainActor
+    static var currentTablePointSize: CGFloat {
+        #if canImport(UIKit)
+        return UIFont.preferredFont(forTextStyle: .subheadline).pointSize
+        #else
+        return NSFont.preferredFont(forTextStyle: .body).pointSize
+        #endif
     }
 
     /// A code fence's text: monospaced, wrapping, no markdown.
@@ -694,17 +1099,57 @@ enum CantripRichText {
         var scrolling: [CGFloat] { zip(natural, minimum).map { max($1, min($0, widest)) } }
     }
 
-    private static let tables: NSCache<NSString, Table> = {
-        let cache = NSCache<NSString, Table>()
-        cache.countLimit = 100
-        return cache
-    }()
     private static let word = try! NSRegularExpression(pattern: #"\S+"#)
 
+    static func cachedTable(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String? = nil
+    ) -> Table? {
+        let key = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+        if let hit = tableLRU.get(key), hit.source == markdown { return hit.value }
+        if messageID != nil {
+            let sharedKey = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: nil)
+            if let hit = tableLRU.get(sharedKey), hit.source == markdown { return hit.value }
+        }
+        return nil
+    }
+
+    static func prepareTable(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String? = nil
+    ) async -> Table? {
+        if let hit = cachedTable(markdown, style: style, isDark: isDark, messageID: messageID) {
+            return hit
+        }
+        let key = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+        let task: Task<SendableTable, Never> = inFlightLock.withLock {
+            if let existing = inFlightTables[key] { return existing }
+            let created = Task.detached(priority: .userInitiated) {
+                let parsed = table(markdown, style: style, isDark: isDark, messageID: messageID)
+                inFlightLock.withLock {
+                    inFlightTables.removeValue(forKey: key)
+                }
+                return SendableTable(value: parsed)
+            }
+            inFlightTables[key] = created
+            return created
+        }
+        return await task.value.value
+    }
+
     /// One `Segment.table` as cells, or nil when it doesn't parse as a table.
-    static func table(_ markdown: String, style: Style) -> Table? {
-        let key = "\(style.key)\u{0}\(markdown)" as NSString
-        if let hit = tables.object(forKey: key) { return hit }
+    static func table(
+        _ markdown: String,
+        style: Style,
+        isDark: Bool = false,
+        messageID: String? = nil
+    ) -> Table? {
+        let key = CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+        if let hit = tableLRU.get(key), hit.source == markdown { return hit.value }
         guard let cells = blocks(markdown, style: style)?.filter({ $0.table != nil }),
               let kind = cells.first?.table?.kind, cells.first?.row?.kind == .tableHeaderRow else { return nil }
         var rows: [[Block]] = []
@@ -756,7 +1201,7 @@ enum CantripRichText {
         natural = zip(natural, minimum).map { max($0, $1) }
         let table = Table(header: grid[0], rows: Array(grid.dropFirst()), metrics: TableMetrics(
             natural: natural, minimum: minimum, gap: style.size * 0.75, widest: style.size * 14))
-        tables.setObject(table, forKey: key)
+        tableLRU.set(CachedEntry(source: markdown, value: table), forKey: key, cost: max(256, markdown.utf8.count * 4))
         return table
     }
 
@@ -838,18 +1283,52 @@ extension CantripRichText {
 // MARK: - Views
 
 /// Prose markdown (no code fences or image lines; see `CantripRichText.segments`) as one
-/// selectable text view at the body or small text size.
+/// selectable text view at the body or small text size. Uses the bounded off-main-thread Markdown
+/// LRU cache so scrolling long transcripts never hitches SwiftUI `body` evaluation.
 struct CantripMarkdownText: View {
     let markdown: String
     var size: CantripRichText.Size = .body
     var secondary = false
+    var messageID: String? = nil
     var onOpenURL: (URL) -> Void = { _ in }
     #if canImport(UIKit)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     #endif
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var asyncRendered: (key: CantripRichText.CacheKey, value: NSAttributedString)?
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    private var cacheKey: CantripRichText.CacheKey {
+        CantripRichText.CacheKey(markdown: markdown, style: style, isDark: isDark, messageID: messageID)
+    }
+
+    private var displayedText: NSAttributedString {
+        if let hit = CantripRichText.cachedAttributed(markdown, style: style, isDark: isDark, messageID: messageID) {
+            return hit
+        }
+        if let asyncRendered, asyncRendered.key == cacheKey {
+            return asyncRendered.value
+        }
+        if markdown.utf8.count < CantripRichText.asyncParseThresholdBytes {
+            return CantripRichText.attributed(markdown, style: style, isDark: isDark, messageID: messageID)
+        }
+        return CantripRichText.plainFallback(markdown, style: style)
+    }
 
     var body: some View {
-        CantripSelectableText(text: CantripRichText.attributed(markdown, style: style), onOpenURL: onOpenURL)
+        let key = cacheKey
+        CantripSelectableText(text: displayedText, onOpenURL: onOpenURL)
+            .task(id: key) {
+                guard CantripRichText.cachedAttributed(
+                    markdown, style: style, isDark: isDark, messageID: messageID
+                ) == nil else { return }
+                let parsed = await CantripRichText.prepareAttributed(
+                    markdown, style: style, isDark: isDark, messageID: messageID
+                )
+                guard !Task.isCancelled else { return }
+                asyncRendered = (key: key, value: parsed)
+            }
     }
 
     var style: CantripRichText.Style {
@@ -902,6 +1381,7 @@ struct CantripMarkdownTable: View {
     let markdown: String
     var size: CantripRichText.Size = .body
     var secondary = false
+    var messageID: String? = nil
     var onOpenURL: (URL) -> Void = { _ in }
     #if canImport(UIKit)
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -914,20 +1394,61 @@ struct CantripMarkdownTable: View {
     private var points: CGFloat { CantripMarkdownText.pointSize(size, dynamicTypeSize: .large) }
     #endif
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.colorScheme) private var colorScheme
+    @State private var asyncTable: (key: CantripRichText.CacheKey, value: CantripRichText.Table?)?
 
     static let inset: CGFloat = 10
 
+    private var tableStyle: CantripRichText.Style {
+        CantripRichText.Style(size: points, secondary: secondary)
+    }
+
+    private var isDark: Bool { colorScheme == .dark }
+
+    private var cacheKey: CantripRichText.CacheKey {
+        CantripRichText.CacheKey(markdown: markdown, style: tableStyle, isDark: isDark, messageID: messageID)
+    }
+
+    private var resolvedTable: CantripRichText.Table? {
+        if let hit = CantripRichText.cachedTable(markdown, style: tableStyle, isDark: isDark, messageID: messageID) {
+            return hit
+        }
+        if let asyncTable, asyncTable.key == cacheKey {
+            return asyncTable.value
+        }
+        if markdown.utf8.count < CantripRichText.asyncParseThresholdBytes {
+            return CantripRichText.table(markdown, style: tableStyle, isDark: isDark, messageID: messageID)
+        }
+        return nil
+    }
+
     var body: some View {
-        if let table = CantripRichText.table(markdown, style: CantripRichText.Style(size: points, secondary: secondary)) {
-            ViewThatFits(in: .horizontal) {
-                grid(table, scrolls: false)
-                ScrollView(.horizontal) { grid(table, scrolls: true) }
-                    .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+        let key = cacheKey
+        Group {
+            if let table = resolvedTable {
+                ViewThatFits(in: .horizontal) {
+                    grid(table, scrolls: false)
+                    ScrollView(.horizontal) { grid(table, scrolls: true) }
+                        .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+                }
+                .accessibilityElement(children: .contain)
+                .accessibilityLabel("Table")
+            } else {
+                CantripMarkdownText(
+                    markdown: markdown, size: size, secondary: secondary,
+                    messageID: messageID, onOpenURL: onOpenURL
+                )
             }
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Table")
-        } else {
-            CantripMarkdownText(markdown: markdown, size: size, secondary: secondary, onOpenURL: onOpenURL)
+        }
+        .task(id: key) {
+            guard CantripRichText.cachedTable(
+                markdown, style: tableStyle, isDark: isDark, messageID: messageID
+            ) == nil else { return }
+            let parsed = await CantripRichText.prepareTable(
+                markdown, style: tableStyle, isDark: isDark, messageID: messageID
+            )
+            guard !Task.isCancelled else { return }
+            asyncTable = (key: key, value: parsed)
         }
     }
 

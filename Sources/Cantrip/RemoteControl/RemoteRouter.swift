@@ -757,6 +757,9 @@ extension RemoteControlServer {
                     // Web clients pin it as their first tab; tab-list clients ignore it.
                     listing["home"] = snapshot(manager.homeSession, includeMessages: false, on: connection)
                     listing["familiar"] = snapshot(manager.familiarSession, includeMessages: false, on: connection)
+                    for (key, value) in homeSectionRevisions() {
+                        listing[key] = value
+                    }
                 }
                 let homeInputs = Self.homeInputs()
                 if !homeInputs.isEmpty { listing["homeInputs"] = homeInputs }

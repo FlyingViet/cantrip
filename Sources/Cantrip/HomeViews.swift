@@ -1408,7 +1408,9 @@ final class HomeViews {
     static let retryAfter: TimeInterval = 60
 
     private(set) var views: [HomeView] = []
-    private(set) var revision = UUID()
+    private(set) var revision = UUID() {
+        didSet { NotificationCenter.default.post(name: .cantripHomeSectionsDidChange, object: nil) }
+    }
     private(set) var storageError: String?
     private var loaded = false
     private var refreshing: Set<UUID> = []

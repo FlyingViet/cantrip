@@ -257,4 +257,21 @@ final class CantripRichTextTests: XCTestCase {
             XCTAssertLessThanOrEqual(view.convert(view.bounds, to: window).maxX, width - 16 + 0.5, view.text)
         }
     }
+
+    func testOffMainThreadPrewarmPopulatesMainChatBubbleCache() async throws {
+        CantripRichText.clearCaches()
+        defer { CantripRichText.clearCaches() }
+        let style = CantripRichText.Style(size: 17, secondary: false)
+        let longBody = (0..<25).map { "**Pass \($0):** Cached markdown prose line `\($0)`." }.joined(separator: "\n\n")
+        XCTAssertNil(CantripRichText.cachedAttributed(longBody, style: style, isDark: false, messageID: "m-prewarm"))
+
+        let prepared = await CantripRichText.prepareMessage(longBody, messageID: "m-prewarm", style: style, isDark: false)
+        XCTAssertFalse(prepared.isEmpty)
+        XCTAssertNotNil(CantripRichText.cachedDisplaySegments(longBody, messageID: "m-prewarm"))
+        if case .prose(let firstChunk) = prepared.first {
+            XCTAssertNotNil(CantripRichText.cachedAttributed(firstChunk, style: style, isDark: false, messageID: "m-prewarm"))
+        } else {
+            XCTFail("Expected prose segment")
+        }
+    }
 }

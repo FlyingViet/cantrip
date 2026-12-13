@@ -1044,6 +1044,7 @@ private struct FamiliarMessageRow: View {
                         text: part,
                         images: local ? [] : sessionImages,
                         remote: remote,
+                        messageID: local ? nil : message.id,
                         size: size,
                         secondary: size == .small,
                         loadsImages: !local

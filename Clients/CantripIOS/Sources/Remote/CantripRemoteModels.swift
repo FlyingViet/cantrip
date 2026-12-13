@@ -1688,6 +1688,24 @@ struct CantripHomeArtifactDataResponse: Decodable {
     let data: Data
 }
 
+/// Optional per-section revision tokens advertised by `GET /api/v1/sessions` and multiplexed SSE
+/// `homeRevisions` events so clients skip unchanged or off-screen Home sub-tab HTTP fetches.
+struct CantripHomeSectionRevisions: Equatable, Sendable {
+    var tasks: String? = nil
+    var artifacts: String? = nil
+    var views: String? = nil
+    var spaces: String? = nil
+    var goals: String? = nil
+    var decisions: String? = nil
+    var leases: String? = nil
+    var liveCards: String? = nil
+
+    var isEmpty: Bool {
+        tasks == nil && artifacts == nil && views == nil && spaces == nil
+            && goals == nil && decisions == nil && leases == nil && liveCards == nil
+    }
+}
+
 struct CantripSessionsResponse: Decodable {
     let sessions: [CantripRemoteSession]
     /// Cantrip Home's summary, listed alongside the tabs by hosts with Home enabled.
@@ -1707,6 +1725,29 @@ struct CantripSessionsResponse: Decodable {
     var agentsRevision: String?
     var rulesRevision: String?
     var agentSessions: [String: CantripRemoteSession]?
+    /// Optional Home section revision tokens (nil on older Macs -> legacy polling fallback).
+    var tasksRevision: String?
+    var artifactsRevision: String?
+    var viewsRevision: String?
+    var spacesRevision: String?
+    var goalsRevision: String?
+    var decisionsRevision: String?
+    var leasesRevision: String?
+    var liveCardsRevision: String?
+
+    var homeRevisions: CantripHomeSectionRevisions? {
+        let rev = CantripHomeSectionRevisions(
+            tasks: tasksRevision,
+            artifacts: artifactsRevision,
+            views: viewsRevision,
+            spaces: spacesRevision,
+            goals: goalsRevision,
+            decisions: decisionsRevision,
+            leases: leasesRevision,
+            liveCards: liveCardsRevision
+        )
+        return rev.isEmpty ? nil : rev
+    }
 }
 
 struct CantripTabSectionsResponse: Decodable {

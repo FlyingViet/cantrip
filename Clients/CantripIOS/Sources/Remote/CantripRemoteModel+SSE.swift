@@ -264,6 +264,137 @@ extension CantripRemoteModel {
             }
             // Run one lightweight `?afterMessageID=` reconciliation poll to pick up final cards/diffs/outbox.
             Task { [weak self] in await self?.refresh() }
+
+        case .sessionsStatus(let payload):
+            applySSESessionsStatus(payload)
+
+        case .homeRevisions(let revisions):
+            applySSEHomeRevisions(revisions)
+        }
+    }
+
+    private func applySSESessionsStatus(_ payload: CantripSSEEvent.SessionsStatusUpdate) {
+        let incomingByID = Dictionary(uniqueKeysWithValues: payload.sessions.map { ($0.id, $0) })
+        // Private Local is intentionally excluded from shared SSE `sessionsStatus` broadcasts.
+        let existingPublicIDs = Set(
+            sessions
+                .filter { $0.isLocalPrivate != true && !CantripPrivateLocalIdentity.isPrivateLocal($0.id) }
+                .map(\.id)
+        )
+        let incomingIDs = Set(incomingByID.keys)
+
+        // Update matching sidebar tabs in-place without firing an HTTP poll.
+        if !sessions.isEmpty {
+            var updated = sessions
+            var changed = false
+            for idx in updated.indices {
+                guard let status = incomingByID[updated[idx].id] else { continue }
+                if applySessionStatusEntry(status, to: &updated[idx]) {
+                    changed = true
+                }
+            }
+            if changed {
+                sessions = updated
+            }
+        }
+        if let homeEntry = payload.home, var home = homeSummary, home.id == homeEntry.id {
+            if applySessionStatusEntry(homeEntry, to: &home) {
+                homeSummary = home
+            }
+        }
+        if let famEntry = payload.familiar, var fam = familiarSummary, fam.id == famEntry.id {
+            if applySessionStatusEntry(famEntry, to: &fam) {
+                familiarSummary = fam
+            }
+        }
+        liveStatus?.refreshIfDue(
+            anyStreaming: sessions.contains { $0.isStreaming }
+                || homeSummary?.isStreaming == true
+                || selectedSession?.isStreaming == true
+        )
+        // If a non-private tab was added or closed on the Mac, run a single `/api/v1/sessions` fetch for full titles/sections.
+        if !existingPublicIDs.isEmpty, existingPublicIDs != incomingIDs {
+            Task { [weak self] in await self?.refresh() }
+        }
+    }
+
+    private func applySessionStatusEntry(
+        _ entry: CantripSSEEvent.SessionStatusEntry,
+        to session: inout CantripRemoteSession
+    ) -> Bool {
+        var changed = false
+        if session.isStreaming != entry.isStreaming {
+            session.isStreaming = entry.isStreaming
+            changed = true
+        }
+        if session.queuedCount != entry.queuedCount {
+            session.queuedCount = entry.queuedCount
+            changed = true
+        }
+        let nextPending = entry.pendingInputCount > 0 ? entry.pendingInputCount : nil
+        if (session.pendingInputCount ?? 0) != entry.pendingInputCount {
+            session.pendingInputCount = nextPending
+            changed = true
+        }
+        let nextWaiting: Bool? = entry.isWaiting ? true : nil
+        if (session.isWaiting ?? false) != entry.isWaiting {
+            session.isWaiting = nextWaiting
+            changed = true
+        }
+        let nextWaitCount: Int? = entry.activeWaitCount > 0 ? entry.activeWaitCount : nil
+        if (session.activeWaitCount ?? 0) != entry.activeWaitCount {
+            session.activeWaitCount = nextWaitCount
+            changed = true
+        }
+        if let rev = entry.historyRevision, !rev.isEmpty, session.historyRevision != rev {
+            session.historyRevision = rev
+            changed = true
+        }
+        if let seq = entry.latestSeq, seq > 0, (session.latestSeq ?? 0) < seq {
+            session.latestSeq = seq
+            changed = true
+        }
+        if let status = entry.status, session.status != status {
+            session.status = status
+            changed = true
+        } else if !entry.isStreaming, entry.status == nil, session.status != nil {
+            session.status = nil
+            changed = true
+        }
+        return changed
+    }
+
+    private func applySSEHomeRevisions(_ revisions: CantripHomeSectionRevisions) {
+        let previous = hostHomeRevisions
+        observeHostHomeRevisions(revisions)
+        guard previous != revisions else { return }
+
+        // Only trigger targeted HTTP fetches when a currently visible Home section actually changed;
+        // off-screen sections stay dirty in `hostHomeRevisions` and lazy-load on open.
+        let visibleTasksChanged = homeTasksViewers > 0 && (
+            (revisions.tasks != nil && syncedHomeRevisions.tasks != revisions.tasks)
+                || (revisions.views != nil && syncedHomeRevisions.views != revisions.views)
+                || (revisions.goals != nil && syncedHomeRevisions.goals != revisions.goals)
+                || (revisions.decisions != nil && syncedHomeRevisions.decisions != revisions.decisions)
+                || (revisions.leases != nil && syncedHomeRevisions.leases != revisions.leases)
+                || (revisions.liveCards != nil && syncedHomeRevisions.liveCards != revisions.liveCards)
+        )
+        let visibleArtifactsChanged = homeArtifactsViewers > 0
+            && revisions.artifacts != nil && syncedHomeRevisions.artifacts != revisions.artifacts
+        let visibleSpacesChanged = (homeSpacesViewers > 0 || homeInspectorViewers > 0 || isFamiliarSelected)
+            && revisions.spaces != nil && syncedHomeRevisions.spaces != revisions.spaces
+        let visibleInspectorAutonomyChanged = homeInspectorViewers > 0 && (
+            (revisions.goals != nil && syncedHomeRevisions.goals != revisions.goals)
+                || (revisions.decisions != nil && syncedHomeRevisions.decisions != revisions.decisions)
+                || (revisions.leases != nil && syncedHomeRevisions.leases != revisions.leases)
+        )
+
+        if isHomeSelected, visibleTasksChanged || visibleArtifactsChanged || visibleSpacesChanged {
+            Task { [weak self] in await self?.refreshHomeData() }
+        } else if homeInspectorViewers > 0, visibleSpacesChanged || visibleInspectorAutonomyChanged {
+            Task { [weak self] in await self?.refreshInspectorData() }
+        } else if visibleSpacesChanged {
+            Task { [weak self] in await self?.refreshHomeSpaces() }
         }
     }
 

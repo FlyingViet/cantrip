@@ -123,6 +123,9 @@ struct CantripHomeSpacesView: View {
                     consumeLaunchedSpace()
                 }
             }
+            .onAppear {
+                remote.setHomeSpacesShown(true)
+            }
             .onChange(of: launchedSpaceID, initial: true) { _, _ in
                 if homeAvailable { consumeLaunchedSpace() }
             }
@@ -130,6 +133,7 @@ struct CantripHomeSpacesView: View {
                 isSpaceOpen = (newValue != nil)
             }
             .onDisappear {
+                remote.setHomeSpacesShown(false)
                 if openedSpaceID == nil { isSpaceOpen = false }
             }
             .onReceive(remote.$homeSpaces.removeDuplicates()) { spaces = $0 }
@@ -189,7 +193,7 @@ struct CantripHomeSpacesView: View {
                 )
                 .id(id)
             }
-            .refreshable { await remote.refreshHomeSpaces() }
+            .refreshable { await remote.refreshHomeSpaces(force: true) }
         #endif
     }
 

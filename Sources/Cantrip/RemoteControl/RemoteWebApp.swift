@@ -667,13 +667,28 @@ extension RemoteControlServer {
         if(session.messages.some(m=>m.subagents?.some(stale)))session={...session,messages:session.messages.map(m=>m.subagents?.some(stale)?{...m,subagents:m.subagents.map(a=>stale(a)?{...a,status:"completed",canCancel:false}:a)}:m)}}
       historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id)}return session}
     function scheduleRefresh(){if(timer)clearTimeout(timer);timer=null;if(!token||document.hidden||uiNavigating)return;
-      // Fast polling follows the open tab when SSE isn't active; other tabs' status still refreshes every 5 s.
+      // Relax polling to a 45s safety heartbeat while SSE is healthy (multiplexing sidebar + Home revisions);
+      // immediately fall back to 1.5s busy / 5s idle polling whenever SSE disconnects.
       const selectedAgent=agentSessionMap.get(selected),busy=sessionItems.some(s=>s.id===selected&&(s.isStreaming||s.queuedCount))||(selectedAgent&&(selectedAgent.isStreaming||selectedAgent.queuedCount))||$("historyError").textContent||document.documentElement.dataset.cantripConnected!=="true";
-      const sseLive=sseConnectedID&&sseConnectedID===selected;
-      timer=setTimeout(refresh,(busy&&!sseLive)?1500:5000)}
-    let sseAbort=null,sseTargetKey=null,sseConnectedID=null,sseUnsupported=false,sseRetryTimer=null;const sseLastIDs=new Map();
-    function stopWebSSE(resetUnsupported=false){if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear()}}
-    function applyWebSSEEvent(sessionID,eventName,payload){if(!payload||payload.sessionID!==sessionID)return;const cached=historyCache.get(sessionID);if(!cached)return;
+      const sseLive=sseConnectedID&&sseConnectedID===selected&&!$("historyError").textContent&&document.documentElement.dataset.cantripConnected==="true";
+      timer=setTimeout(refresh,sseLive?45000:(busy?1500:5000))}
+    let sseAbort=null,sseTargetKey=null,sseConnectedID=null,sseUnsupported=false,sseRetryTimer=null,webHomeRevisions=null;const sseLastIDs=new Map();
+    function stopWebSSE(resetUnsupported=false){if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear();webHomeRevisions=null}}
+    function applyWebSSEEvent(sessionID,eventName,payload){if(!payload)return;
+      if(eventName==="sessionsStatus"){const incoming=Array.isArray(payload.sessions)?payload.sessions:[];
+        const byID=new Map();if(payload.home?.id)byID.set(payload.home.id,payload.home);for(const item of incoming)if(item?.id)byID.set(item.id,item);
+        const existingIDs=new Set(sessionItems.filter(s=>!s.isLocalPrivate).map(s=>s.id));const incomingIDs=new Set(byID.keys());
+        let membershipChanged=existingIDs.size!==incomingIDs.size;if(!membershipChanged)for(const id of incomingIDs)if(!existingIDs.has(id)){membershipChanged=true;break}
+        if(membershipChanged){refresh();return}
+        let changed=false;const nextSessions=sessionItems.map(s=>{const u=byID.get(s.id);if(!u)return s;
+          const nextStreaming=Boolean(u.isStreaming),nextQueued=Number(u.queuedCount)||0,nextPending=Number(u.pendingInputCount)||0,nextWaiting=Boolean(u.isWaiting),nextWaits=Number(u.activeWaitCount)||0,nextRev=u.historyRevision??s.historyRevision,nextStatus=u.status!==undefined?u.status:s.status;
+          if(s.isStreaming===nextStreaming&&s.queuedCount===nextQueued&&(s.pendingInputCount||0)===nextPending&&Boolean(s.isWaiting)===nextWaiting&&(s.activeWaitCount||0)===nextWaits&&s.historyRevision===nextRev&&s.status===nextStatus)return s;
+          changed=true;return {...s,isStreaming:nextStreaming,queuedCount:nextQueued,pendingInputCount:nextPending,isWaiting:nextWaiting,activeWaitCount:nextWaits,historyRevision:nextRev,status:nextStatus}});
+        if(changed)renderSessions(nextSessions);return}
+      if(eventName==="homeRevisions"){webHomeRevisions=payload;
+        if(tasksState&&((payload.tasksRevision&&payload.tasksRevision!==tasksState.revision)||(payload.viewsRevision&&payload.viewsRevision!==tasksState.viewsRevision)||(payload.goalsRevision&&payload.goalsRevision!==tasksState.goalsRevision)||(payload.decisionsRevision&&payload.decisionsRevision!==tasksState.decisionsRevision)||(payload.leasesRevision&&payload.leasesRevision!==tasksState.leasesRevision)||(payload.liveCardsRevision&&payload.liveCardsRevision!==tasksState.liveCards?.revision))){loadTasks()}
+        return}
+      if(payload.sessionID!==sessionID)return;const cached=historyCache.get(sessionID);if(!cached)return;
       if(eventName==="textDelta"){const msgs=[...(cached.messages||[])];let idx=msgs.findLastIndex(m=>m.id===payload.messageID);const delta=String(payload.delta||""),offset=Number(payload.offset)||0;
         if(idx>=0){const cur=String(msgs[idx].text||"");if(offset===cur.length)msgs[idx]={...msgs[idx],text:cur+delta};else if(offset<cur.length){const ov=cur.length-offset;if(ov>=delta.length)return;msgs[idx]={...msgs[idx],text:cur+delta.slice(ov)}}else{refresh();return}}
         else if(offset===0){msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{refresh();return}
@@ -700,13 +715,13 @@ extension RemoteControlServer {
       (async()=>{try{const res=await fetch(`/api/v1/sessions/${encodeURIComponent(sessionID)}/events`,{headers,signal:ctrl.signal,cache:"no-store"});
         if(res.status===404||res.status===405){sseUnsupported=true;stopWebSSE();return}
         if(!res.ok||!res.body)throw new Error(`HTTP ${res.status}`);
-        sseConnectedID=sessionID;const reader=res.body.getReader(),dec=new TextDecoder();let buf="",ev="message",evID=null,data=[];
+        sseConnectedID=sessionID;scheduleRefresh();const reader=res.body.getReader(),dec=new TextDecoder();let buf="",ev="message",evID=null,data=[];
         while(!ctrl.signal.aborted){const {done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
           let nl;while((nl=buf.indexOf("\\n"))>=0){const line=buf.slice(0,nl).replace(/\\r$/,"");buf=buf.slice(nl+1);
-            if(!line){if(data.length){try{if(evID)sseLastIDs.set(sessionID,evID);applyWebSSEEvent(sessionID,ev,JSON.parse(data.join("\\n")))}catch{}}ev="message";data=[];continue}
+            if(!line){if(data.length){try{if(evID&&ev!=="sessionsStatus"&&ev!=="homeRevisions")sseLastIDs.set(sessionID,evID);applyWebSSEEvent(sessionID,ev,JSON.parse(data.join("\\n")))}catch{}}ev="message";evID=null;data=[];continue}
             if(line.startsWith(":"))continue;const c=line.indexOf(":");const f=c>=0?line.slice(0,c):line;let v=c>=0?line.slice(c+1):"";if(v.startsWith(" "))v=v.slice(1);
             if(f==="event")ev=v;else if(f==="id")evID=v;else if(f==="data")data.push(v)}}}catch{}
-        if(sseAbort===ctrl){sseAbort=null;sseConnectedID=null;if(token&&!document.hidden&&!sseUnsupported&&selected===sessionID){sseRetryTimer=setTimeout(()=>{sseTargetKey=null;syncWebSSE(sessionID,summary)},3000)}}})()}
+        if(sseAbort===ctrl){sseAbort=null;sseConnectedID=null;scheduleRefresh();if(token&&!document.hidden&&!sseUnsupported&&selected===sessionID){sseRetryTimer=setTimeout(()=>{sseTargetKey=null;syncWebSSE(sessionID,summary)},3000)}}})()}
     function refresh(){refreshRequested=true;if(refreshTask)return refreshTask;
       refreshTask=(async()=>{while(refreshRequested&&token){refreshRequested=false;const requestedID=selected,requestToken=token,orderRevision=tabOrderRevision,mascotEpoch=personalConnectionEpoch;
         let listedSuccessfully=false,requestSelection=requestedID;

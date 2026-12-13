@@ -186,6 +186,7 @@ struct ChatAssistantText: View {
     let images: [ChatMessageImage]
     /// Not observed: a reply's text redraws when it changes, not on every poll of the Mac.
     let remote: CantripRemoteModel
+    var messageID: String? = nil
     var size: CantripRichText.Size = .body
     /// Progress notes: secondary color.
     var secondary = false
@@ -201,17 +202,17 @@ struct ChatAssistantText: View {
             CantripTabMentions.markdown(text) { mentionLinks?.canOpen($0) == true }
         )
         VStack(alignment: .leading, spacing: size == .body ? 12 : 8) {
-            ForEach(Array(CantripRichText.displaySegments(markdown).enumerated()), id: \.offset) { _, segment in
+            ForEach(Array(CantripRichText.displaySegments(markdown, messageID: messageID).enumerated()), id: \.offset) { _, segment in
                 switch segment {
                 case .prose(let prose):
-                    CantripMarkdownText(markdown: prose, size: size, secondary: secondary) { url in
+                    CantripMarkdownText(markdown: prose, size: size, secondary: secondary, messageID: messageID) { url in
                         _ = open(url)
                     }
                     .frame(maxWidth: proseMaxWidth ?? .infinity, alignment: .leading)
                 case .code(let code, _):
                     CantripCodeBlockText(code: code, size: size, secondary: secondary)
                 case .table(let table):
-                    CantripMarkdownTable(markdown: table, size: size, secondary: secondary) { url in
+                    CantripMarkdownTable(markdown: table, size: size, secondary: secondary, messageID: messageID) { url in
                         _ = open(url)
                     }
                 case .image(let line):

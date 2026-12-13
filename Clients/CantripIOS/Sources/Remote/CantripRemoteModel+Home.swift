@@ -68,84 +68,239 @@ extension CantripRemoteModel {
         await selectSession(id)
     }
 
-    func refreshHomeData() async {
+    /// Records host-advertised Home section revision tokens (from `GET /api/v1/sessions` or SSE
+    /// `homeRevisions`) and confirms any matching cold-launch SavedCopy parts without extra HTTP calls.
+    func observeHostHomeRevisions(_ incoming: CantripHomeSectionRevisions?) {
+        guard let incoming, !incoming.isEmpty else { return }
+        hostHomeRevisions = incoming
+        if savedCopyParts.contains(CantripSavedCopy.Part.tasks),
+           let savedTasksRev = savedCopyHomeRevisions.tasks,
+           savedTasksRev == incoming.tasks {
+            confirmSaved(CantripSavedCopy.Part.tasks)
+            syncedHomeRevisions.tasks = incoming.tasks
+            if homeTasksFetched == nil {
+                homeTasksFetched = (savedTasksRev, homeTasks)
+            }
+        }
+    }
+
+    /// Revision-gating and off-screen lazy-load policy for Home sub-tab sections.
+    /// - Older hosts (`hostRevision == nil`) fall back to existing behavior (always fetch).
+    /// - Modern hosts skip unchanged sections (`syncedRevision == hostRevision`) and skip
+    ///   off-screen sections (`!isVisible`) until opened or force-refreshed.
+    func shouldFetchHomeSection(
+        hostRevision: String?,
+        syncedRevision: String?,
+        isVisible: Bool,
+        hasSavedCopy: Bool = false,
+        force: Bool = false
+    ) -> Bool {
+        if force { return true }
+        guard let hostRevision else { return true }
+        if hasSavedCopy { return true }
+        if syncedRevision == hostRevision { return false }
+        return isVisible
+    }
+
+    /// A Tasks tab appeared or went away: lazily fetches Tasks/Views/Autonomy sections on open.
+    func setHomeTasksShown(_ shown: Bool) {
+        homeTasksViewers = Swift.max(0, homeTasksViewers + (shown ? 1 : -1))
+        if shown, homeTasksViewers == 1 {
+            Task { [weak self] in await self?.refreshHomeData() }
+        }
+    }
+
+    /// An Artifacts tab appeared or went away: lazily fetches Artifacts on open.
+    func setHomeArtifactsShown(_ shown: Bool) {
+        homeArtifactsViewers = Swift.max(0, homeArtifactsViewers + (shown ? 1 : -1))
+        if shown, homeArtifactsViewers == 1 {
+            Task { [weak self] in await self?.refreshHomeData() }
+        }
+    }
+
+    /// A Spaces tab appeared or went away: lazily fetches Spaces on open.
+    func setHomeSpacesShown(_ shown: Bool) {
+        homeSpacesViewers = Swift.max(0, homeSpacesViewers + (shown ? 1 : -1))
+        if shown, homeSpacesViewers == 1 {
+            Task { [weak self] in await self?.refreshHomeSpaces() }
+        }
+    }
+
+    func refreshHomeData(force: Bool = false) async {
         guard isHomeSelected, isConfigured, !homeDataRefreshInFlight else { return }
+
+        let targetRevs = hostHomeRevisions
+        let tasksVisible = homeTasksViewers > 0
+        let artifactsVisible = homeArtifactsViewers > 0
+        let spacesVisible = homeSpacesViewers > 0 || homeInspectorViewers > 0
+        let autonomyVisible = homeTasksViewers > 0 || homeInspectorViewers > 0
+
+        let fetchTasks = shouldFetchHomeSection(
+            hostRevision: targetRevs?.tasks,
+            syncedRevision: syncedHomeRevisions.tasks,
+            isVisible: tasksVisible,
+            hasSavedCopy: savedCopyParts.contains(CantripSavedCopy.Part.tasks),
+            force: force
+        )
+        let fetchArtifacts = shouldFetchHomeSection(
+            hostRevision: targetRevs?.artifacts,
+            syncedRevision: syncedHomeRevisions.artifacts,
+            isVisible: artifactsVisible,
+            hasSavedCopy: savedCopyParts.contains(CantripSavedCopy.Part.artifacts),
+            force: force
+        )
+        let fetchViews = (homeViewsSupported || (targetRevs?.views != nil && tasksVisible))
+            && shouldFetchHomeSection(
+                hostRevision: targetRevs?.views,
+                syncedRevision: syncedHomeRevisions.views,
+                isVisible: tasksVisible,
+                hasSavedCopy: savedCopyParts.contains(CantripSavedCopy.Part.views),
+                force: force
+            )
+        let fetchSpaces = homeSpacesSupported && shouldFetchHomeSection(
+            hostRevision: targetRevs?.spaces,
+            syncedRevision: syncedHomeRevisions.spaces,
+            isVisible: spacesVisible,
+            force: force
+        )
+        let fetchGoals = (autonomyVisible || force) && shouldFetchHomeSection(
+            hostRevision: targetRevs?.goals,
+            syncedRevision: syncedHomeRevisions.goals,
+            isVisible: autonomyVisible,
+            force: force
+        )
+        let fetchDecisions = (autonomyVisible || force) && shouldFetchHomeSection(
+            hostRevision: targetRevs?.decisions,
+            syncedRevision: syncedHomeRevisions.decisions,
+            isVisible: autonomyVisible,
+            force: force
+        )
+        let fetchLeases = (autonomyVisible || force) && shouldFetchHomeSection(
+            hostRevision: targetRevs?.leases,
+            syncedRevision: syncedHomeRevisions.leases,
+            isVisible: autonomyVisible,
+            force: force
+        )
+        let fetchUpcoming = homeUpcomingViewers > 0
+        let fetchLiveCardsNow = CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards)
+            && shouldFetchHomeSection(
+                hostRevision: targetRevs?.liveCards,
+                syncedRevision: syncedHomeRevisions.liveCards,
+                isVisible: tasksVisible,
+                force: force
+            )
+        let fetchBackground = homeInspectorViewers > 0
+            || (selectedSession?.backgroundInputCount ?? 0) > 0
+            || homeBackground?.runs.contains(where: \.needsInput) == true
+
+        // Short-circuit cleanly with zero HTTP requests when nothing visible changed.
+        guard fetchTasks || fetchArtifacts || fetchViews || fetchSpaces
+            || fetchGoals || fetchDecisions || fetchLeases
+            || fetchUpcoming || fetchLiveCardsNow || fetchBackground else {
+            return
+        }
+
         homeDataRefreshInFlight = true
-        let showsInitialLoading = homeTasks.isEmpty && homeArtifacts.isEmpty
+        let showsInitialLoading = (fetchTasks && homeTasks.isEmpty) || (fetchArtifacts && homeArtifacts.isEmpty)
         if showsInitialLoading { isLoadingHomeData = true }
         defer {
             homeDataRefreshInFlight = false
             if showsInitialLoading { isLoadingHomeData = false }
         }
         let orderRevision = homeTaskOrderRevision
-        let tasksRevision = homeTasksFetched.flatMap { $0.tasks == homeTasks ? $0.revision : nil }
-        let artifactsRevision = homeArtifactsFetched.flatMap { $0.artifacts == homeArtifacts ? $0.revision : nil }
-        // Views, Upcoming, Goals, Leases and live run cards load alongside the lists.
-        let views = homeViewsSupported ? Task { await self.refreshHomeViews() } : nil
-        let upcoming = homeUpcomingViewers > 0 ? Task { await self.refreshHomeUpcoming() } : nil
-        let goalsTask = Task { await self.refreshHomeGoals() }
-        let decisionsTask = Task { await self.refreshHomeDecisions() }
-        let leasesTask = Task { await self.refreshHomeLeases() }
-        let liveCards = CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards)
-            ? Task { await self.refreshHomeLiveCards() } : nil
-        defer {
-            _ = goalsTask
-            _ = decisionsTask
-            _ = leasesTask
-        }
+        let tasksRevision = force ? nil : homeTasksFetched.flatMap { $0.tasks == homeTasks ? $0.revision : nil }
+        let artifactsRevision = force ? nil : homeArtifactsFetched.flatMap { $0.artifacts == homeArtifacts ? $0.revision : nil }
+
+        let views = fetchViews ? Task { await self.refreshHomeViews(force: force) } : nil
+        let upcoming = fetchUpcoming ? Task { await self.refreshHomeUpcoming() } : nil
+        let goalsTask = fetchGoals ? Task { await self.refreshHomeGoals(force: force) } : nil
+        let decisionsTask = fetchDecisions ? Task { await self.refreshHomeDecisions(force: force) } : nil
+        let leasesTask = fetchLeases ? Task { await self.refreshHomeLeases(force: force) } : nil
+        let liveCards = fetchLiveCardsNow ? Task { await self.refreshHomeLiveCards(force: force) } : nil
         defer {
             if let views, Task.isCancelled { views.cancel() }
             if let upcoming, Task.isCancelled { upcoming.cancel() }
+            if let goalsTask, Task.isCancelled { goalsTask.cancel() }
+            if let decisionsTask, Task.isCancelled { decisionsTask.cancel() }
+            if let leasesTask, Task.isCancelled { leasesTask.cancel() }
             if let liveCards, Task.isCancelled { liveCards.cancel() }
         }
         do {
-            async let tasks = performHistoryRead { try await $0.homeTasks(ifChangedFrom: tasksRevision) }
-            async let artifacts = performHistoryRead { try await $0.homeArtifacts(ifChangedFrom: artifactsRevision) }
-            let values = try await (tasks, artifacts)
+            async let tasksResult: CantripHomeTasksSnapshot? = fetchTasks
+                ? performHistoryRead { try await $0.homeTasks(ifChangedFrom: tasksRevision) }
+                : nil
+            async let artifactsResult: (artifacts: [CantripHomeArtifact], revision: String, supportsDownloads: Bool)? = fetchArtifacts
+                ? performHistoryRead { try await $0.homeArtifacts(ifChangedFrom: artifactsRevision) }
+                : nil
+            let values = try await (tasksResult, artifactsResult)
             guard isHomeSelected else { return }
-            confirmSaved(CantripSavedCopy.Part.tasks)
-            confirmSaved(CantripSavedCopy.Part.artifacts)
-            if let snapshot = values.0 {
-                // A snapshot fetched across a reorder may still carry the old order.
-                if orderRevision == homeTaskOrderRevision {
-                    if homeTasks != snapshot.tasks { homeTasks = snapshot.tasks }
-                    homeTasksFetched = (snapshot.revision, snapshot.tasks)
-                }
-                if homeTasksSupportReordering != snapshot.supportsReordering {
-                    homeTasksSupportReordering = snapshot.supportsReordering
-                }
-                if homeViewsSupported != snapshot.supportsViews {
-                    homeViewsSupported = snapshot.supportsViews
-                    if !snapshot.supportsViews {
-                        homeViews = []
-                        homeViewsFetched = nil
-                        homeViewsError = nil
-                        confirmSaved(CantripSavedCopy.Part.views)
+            if fetchTasks {
+                confirmSaved(CantripSavedCopy.Part.tasks)
+                if let snapshot = values.0 {
+                    // A snapshot fetched across a reorder may still carry the old order.
+                    if orderRevision == homeTaskOrderRevision {
+                        if homeTasks != snapshot.tasks { homeTasks = snapshot.tasks }
+                        homeTasksFetched = (snapshot.revision, snapshot.tasks)
                     }
+                    if homeTasksSupportReordering != snapshot.supportsReordering {
+                        homeTasksSupportReordering = snapshot.supportsReordering
+                    }
+                    if homeViewsSupported != snapshot.supportsViews {
+                        homeViewsSupported = snapshot.supportsViews
+                        if !snapshot.supportsViews {
+                            homeViews = []
+                            homeViewsFetched = nil
+                            homeViewsError = nil
+                            confirmSaved(CantripSavedCopy.Part.views)
+                        }
+                    }
+                    if homeDataError != snapshot.error { homeDataError = snapshot.error }
+                } else if homeDataError != nil {
+                    // Unchanged means the Mac saved its tasks fine; clear a stale fetch error.
+                    homeDataError = nil
                 }
-                if homeDataError != snapshot.error { homeDataError = snapshot.error }
-            } else if homeDataError != nil {
-                // Unchanged means the Mac saved its tasks fine; clear a stale fetch error.
-                homeDataError = nil
+                if let rev = targetRevs?.tasks { syncedHomeRevisions.tasks = rev }
             }
-            if let snapshot = values.1 {
-                if homeArtifacts != snapshot.artifacts { homeArtifacts = snapshot.artifacts }
-                if homeArtifactsSupportDownloads != snapshot.supportsDownloads {
-                    homeArtifactsSupportDownloads = snapshot.supportsDownloads
+            if fetchArtifacts {
+                confirmSaved(CantripSavedCopy.Part.artifacts)
+                if let snapshot = values.1 {
+                    if homeArtifacts != snapshot.artifacts { homeArtifacts = snapshot.artifacts }
+                    if homeArtifactsSupportDownloads != snapshot.supportsDownloads {
+                        homeArtifactsSupportDownloads = snapshot.supportsDownloads
+                    }
+                    homeArtifactsFetched = (snapshot.revision, snapshot.artifacts)
                 }
-                homeArtifactsFetched = (snapshot.revision, snapshot.artifacts)
+                if let rev = targetRevs?.artifacts { syncedHomeRevisions.artifacts = rev }
             }
-            if let views { await views.value } else if homeViewsSupported { await refreshHomeViews() }
-            if homeSpacesSupported { await refreshHomeSpaces() }
+            if let views {
+                await views.value
+            } else if homeViewsSupported,
+                      shouldFetchHomeSection(
+                          hostRevision: targetRevs?.views,
+                          syncedRevision: syncedHomeRevisions.views,
+                          isVisible: tasksVisible,
+                          hasSavedCopy: savedCopyParts.contains(CantripSavedCopy.Part.views),
+                          force: force
+                      ) {
+                await refreshHomeViews(force: force)
+            }
+            if fetchSpaces { await refreshHomeSpaces(force: force) }
             if let upcoming { await upcoming.value } else if homeUpcomingViewers > 0 { await refreshHomeUpcoming() }
             if let liveCards {
                 await liveCards.value
-            } else if CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards) {
-                await refreshHomeLiveCards()
+            } else if CantripHomeLiveCards.needed(homeTasks, live: homeLiveCards),
+                      shouldFetchHomeSection(
+                          hostRevision: targetRevs?.liveCards,
+                          syncedRevision: syncedHomeRevisions.liveCards,
+                          isVisible: tasksVisible,
+                          force: force
+                      ) {
+                await refreshHomeLiveCards(force: force)
             }
-            if homeInspectorViewers > 0
-                || (selectedSession?.backgroundInputCount ?? 0) > 0
-                || homeBackground?.runs.contains(where: \.needsInput) == true {
+            if let goalsTask { await goalsTask.value }
+            if let decisionsTask { await decisionsTask.value }
+            if let leasesTask { await leasesTask.value }
+            if fetchBackground {
                 await refreshHomeBackground()
             }
         } catch is CancellationError {
@@ -159,14 +314,18 @@ extension CantripRemoteModel {
 
     /// The latest runs' live cards, sent with the revision last fetched. Reading them also has the
     /// Mac rebuild stale ones; a failed read leaves them showing as updating.
-    func refreshHomeLiveCards() async {
+    func refreshHomeLiveCards(force: Bool = false) async {
         guard isHomeSelected, isConfigured, !homeLiveCardsRefreshInFlight else { return }
+        let targetRev = hostHomeRevisions?.liveCards
+        if !force, let targetRev, syncedHomeRevisions.liveCards == targetRev { return }
         homeLiveCardsRefreshInFlight = true
         defer { homeLiveCardsRefreshInFlight = false }
-        let revision = homeLiveCards?.revision
+        let revision = force ? nil : homeLiveCards?.revision
         do {
             let snapshot = try await performHistoryRead { try await $0.homeLiveCards(ifChangedFrom: revision) }
-            guard isHomeSelected, let snapshot, homeLiveCards != snapshot else { return }
+            guard isHomeSelected else { return }
+            if let targetRev { syncedHomeRevisions.liveCards = targetRev }
+            guard let snapshot, homeLiveCards != snapshot else { return }
             homeLiveCards = snapshot
         } catch {
             return
@@ -174,17 +333,23 @@ extension CantripRemoteModel {
     }
 
     /// Home's views list, sent with its revision while the shown list is still the one fetched.
-    func refreshHomeViews() async {
-        guard (isHomeSelected || isFamiliarSelected), isConfigured, (homeViewsSupported || isFamiliarSelected), !homeViewsRefreshInFlight else { return }
+    func refreshHomeViews(force: Bool = false) async {
+        guard (isHomeSelected || isFamiliarSelected), isConfigured, (homeViewsSupported || isFamiliarSelected || homeTasksViewers > 0), !homeViewsRefreshInFlight else { return }
+        let targetRev = hostHomeRevisions?.views
+        if !force, let targetRev, syncedHomeRevisions.views == targetRev,
+           !savedCopyParts.contains(CantripSavedCopy.Part.views) {
+            return
+        }
         homeViewsRefreshInFlight = true
         defer { homeViewsRefreshInFlight = false }
-        let revision = homeViewsFetched.flatMap { $0.views == homeViews ? $0.revision : nil }
+        let revision = force ? nil : homeViewsFetched.flatMap { $0.views == homeViews ? $0.revision : nil }
         do {
             let snapshot = try await performHistoryRead { try await $0.homeViews(ifChangedFrom: revision) }
             guard isHomeSelected || isFamiliarSelected else { return }
             if !homeViewsSupported { homeViewsSupported = true }
             confirmSaved(CantripSavedCopy.Part.views)
             if homeViewsError != nil { homeViewsError = nil }
+            if let targetRev { syncedHomeRevisions.views = targetRev }
             guard let snapshot else { return }
             let ordered = snapshot.views.filter(\.pinned) + snapshot.views.filter { !$0.pinned }
             if homeViews != ordered { homeViews = ordered }
@@ -205,8 +370,10 @@ extension CantripRemoteModel {
     }
 
     /// Home's interactive Spaces list, sent with its revision while the shown list matches.
-    func refreshHomeSpaces() async {
-        guard (isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0), isConfigured, !homeSpacesRefreshInFlight else { return }
+    func refreshHomeSpaces(force: Bool = false) async {
+        guard (isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 || homeSpacesViewers > 0), isConfigured, !homeSpacesRefreshInFlight else { return }
+        let targetRev = hostHomeRevisions?.spaces
+        if !force, let targetRev, syncedHomeRevisions.spaces == targetRev { return }
         homeSpacesRefreshInFlight = true
         let showLoading = homeSpaces.isEmpty && homeSpacesFetched == nil
         if showLoading { isLoadingHomeSpaces = true }
@@ -214,12 +381,13 @@ extension CantripRemoteModel {
             homeSpacesRefreshInFlight = false
             if showLoading { isLoadingHomeSpaces = false }
         }
-        let revision = homeSpacesFetched.flatMap { $0.spaces == homeSpaces ? $0.revision : nil }
+        let revision = force ? nil : homeSpacesFetched.flatMap { $0.spaces == homeSpaces ? $0.revision : nil }
         do {
             let snapshot = try await performHistoryRead { try await $0.homeSpaces(ifChangedFrom: revision) }
-            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
+            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 || homeSpacesViewers > 0 else { return }
             if !homeSpacesSupported { homeSpacesSupported = true }
             if homeSpacesError != nil { homeSpacesError = nil }
+            if let targetRev { syncedHomeRevisions.spaces = targetRev }
             guard let snapshot else { return }
             let ordered = snapshot.spaces.filter(\.pinned) + snapshot.spaces.filter { !$0.pinned }
             if homeSpaces != ordered { homeSpaces = ordered }
@@ -227,14 +395,14 @@ extension CantripRemoteModel {
         } catch is CancellationError {
             return
         } catch CantripRemoteError.http(404, _) {
-            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
+            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 || homeSpacesViewers > 0 else { return }
             homeSpacesSupported = false
             homeSpaces = []
             homeSpacesFetched = nil
             cachedHomeSpaceBundles = [:]
             homeSpacesError = nil
         } catch {
-            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
+            guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 || homeSpacesViewers > 0 else { return }
             let message = error.localizedDescription
             if homeSpacesError != message { homeSpacesError = message }
         }
@@ -267,13 +435,26 @@ extension CantripRemoteModel {
         }
     }
 
-    func refreshInspectorData() async {
+    func refreshInspectorData(force: Bool = false) async {
         guard isConfigured, homeInspectorViewers > 0 else { return }
-        async let spaces: Void = homeSpacesSupported ? refreshHomeSpaces() : ()
+        let targetRevs = hostHomeRevisions
+        let fetchSpaces = homeSpacesSupported && shouldFetchHomeSection(
+            hostRevision: targetRevs?.spaces, syncedRevision: syncedHomeRevisions.spaces, isVisible: true, force: force
+        )
+        let fetchGoals = shouldFetchHomeSection(
+            hostRevision: targetRevs?.goals, syncedRevision: syncedHomeRevisions.goals, isVisible: true, force: force
+        )
+        let fetchDecisions = shouldFetchHomeSection(
+            hostRevision: targetRevs?.decisions, syncedRevision: syncedHomeRevisions.decisions, isVisible: true, force: force
+        )
+        let fetchLeases = shouldFetchHomeSection(
+            hostRevision: targetRevs?.leases, syncedRevision: syncedHomeRevisions.leases, isVisible: true, force: force
+        )
+        async let spaces: Void = fetchSpaces ? refreshHomeSpaces(force: force) : ()
         async let upcoming: Void = refreshHomeUpcoming()
-        async let goals: Void = refreshHomeGoals()
-        async let decisions: Void = refreshHomeDecisions()
-        async let leases: Void = refreshHomeLeases()
+        async let goals: Void = fetchGoals ? refreshHomeGoals(force: force) : ()
+        async let decisions: Void = fetchDecisions ? refreshHomeDecisions(force: force) : ()
+        async let leases: Void = fetchLeases ? refreshHomeLeases(force: force) : ()
         async let background: Void = refreshHomeBackground()
         _ = await (spaces, upcoming, goals, decisions, leases, background)
     }

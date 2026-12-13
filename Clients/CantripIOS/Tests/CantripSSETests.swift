@@ -2,8 +2,38 @@ import Foundation
 import XCTest
 @testable import Hermes
 
+private final class SSEHomeRevisionURLProtocol: URLProtocol {
+    static var handler: ((URLRequest) throws -> (Int, Data))?
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        do {
+            let handler = try XCTUnwrap(Self.handler)
+            let (status, data) = try handler(request)
+            let response = try XCTUnwrap(HTTPURLResponse(
+                url: try XCTUnwrap(request.url),
+                statusCode: status,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+}
+
 @MainActor
 final class CantripSSETests: XCTestCase {
+    override func tearDown() {
+        SSEHomeRevisionURLProtocol.handler = nil
+        super.tearDown()
+    }
     func testSSEParserHandlesEventsCommentsKeepalivesAndCRLF() {
         var parser = CantripSSEParser()
         XCTAssertNil(parser.feedLine(": connected\r"))
@@ -116,5 +146,291 @@ final class CantripSSETests: XCTestCase {
         XCTAssertEqual(stitched.latestSeq, 42)
         XCTAssertNil(stitched.isDelta)
         XCTAssertNil(stitched.afterSeq)
+    }
+
+    func testHomeSectionRevisionGatingSkipsUnchangedAndOffScreenPolls() async throws {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.protocolClasses = [SSEHomeRevisionURLProtocol.self]
+        let client = URLSession(configuration: cfg)
+        defer { client.invalidateAndCancel() }
+
+        let suite = "CantripHomeRevGateTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })
+        )
+        let model = CantripRemoteModel(urlSession: client, servers: profiles)
+        let configured = await model.configure(
+            url: "https://cantrip.example",
+            pairingToken: "rev-gate-token",
+            tailscaleOnly: true,
+            startPollingImmediately: false
+        )
+        XCTAssertTrue(configured)
+        model.appIsActive = true
+        defer {
+            model.setAppActive(false)
+            model.clearConfiguration()
+        }
+
+        let homeID = CantripHomeIdentity.sessionID
+        let tabID = "11111111-1111-1111-1111-111111111119"
+        var revs = (
+            tasks: "t-rev-1",
+            artifacts: "a-rev-1",
+            views: "v-rev-1",
+            spaces: "s-rev-1",
+            goals: "g-rev-1",
+            decisions: "d-rev-1",
+            leases: "l-rev-1",
+            liveCards: "lc-rev-1"
+        )
+        var requestedPaths: [String] = []
+
+        SSEHomeRevisionURLProtocol.handler = { request in
+            let path = request.url?.path ?? ""
+            requestedPaths.append(path)
+            switch path {
+            case "/api/v1/sessions":
+                let payload: [String: Any] = [
+                    "sessions": [[
+                        "id": tabID, "title": "Project", "workdir": "/tmp",
+                        "isStreaming": false, "canResume": false, "councilMode": false,
+                        "queuedCount": 0, "historyRevision": "tab-r1",
+                    ]],
+                    "home": [
+                        "id": homeID, "title": "Cantrip Home", "workdir": "/tmp",
+                        "isStreaming": false, "canResume": false, "councilMode": false,
+                        "queuedCount": 0, "isCantripHome": true, "supportsSSE": false,
+                        "supportsPagedHistory": true, "historyRevision": "home-r1",
+                    ],
+                    "tasksRevision": revs.tasks,
+                    "artifactsRevision": revs.artifacts,
+                    "viewsRevision": revs.views,
+                    "spacesRevision": revs.spaces,
+                    "goalsRevision": revs.goals,
+                    "decisionsRevision": revs.decisions,
+                    "leasesRevision": revs.leases,
+                    "liveCardsRevision": revs.liveCards,
+                ]
+                return (200, try JSONSerialization.data(withJSONObject: payload))
+            case "/api/v1/home":
+                let payload: [String: Any] = [
+                    "session": [
+                        "id": homeID, "title": "Cantrip Home", "workdir": "/tmp",
+                        "isStreaming": false, "canResume": false, "councilMode": false,
+                        "queuedCount": 0, "isCantripHome": true, "supportsSSE": false,
+                        "supportsPagedHistory": true, "historyRevision": "home-r1",
+                        "messages": [],
+                    ],
+                ]
+                return (200, try JSONSerialization.data(withJSONObject: payload))
+            case "/api/v1/home/tasks":
+                return (200, Data(#"{"tasks":[],"revision":"\#(revs.tasks)","supportsReordering":true,"supportsViews":true}"#.utf8))
+            case "/api/v1/home/artifacts":
+                return (200, Data(#"{"artifacts":[],"revision":"\#(revs.artifacts)","supportsDownloads":true}"#.utf8))
+            case "/api/v1/home/views":
+                return (200, Data(#"{"views":[],"revision":"\#(revs.views)"}"#.utf8))
+            case "/api/v1/home/spaces":
+                return (200, Data(#"{"spaces":[],"revision":"\#(revs.spaces)"}"#.utf8))
+            case "/api/v1/home/goals":
+                return (200, Data(#"{"goals":[],"revision":"\#(revs.goals)"}"#.utf8))
+            case "/api/v1/home/decisions":
+                return (200, Data(#"{"decisions":[],"pendingCount":0,"revision":"\#(revs.decisions)"}"#.utf8))
+            case "/api/v1/home/leases":
+                return (200, Data(#"{"leases":[],"definitions":[],"revision":"\#(revs.leases)"}"#.utf8))
+            case "/api/v1/home/upcoming":
+                return (200, Data(#"{"items":[],"revision":"u-rev-1"}"#.utf8))
+            default:
+                return (200, Data("{}".utf8))
+            }
+        }
+
+        // 1. Viewing Home Chat only (no sub-tabs open): 3 steady-state polls fire ZERO Home sub-tab GETs!
+        _ = model.showHome()
+        await model.refresh()
+        requestedPaths.removeAll()
+
+        await model.refresh()
+        await model.refresh()
+        await model.refresh()
+        let subTabCallsWhileChatting = requestedPaths.filter { $0.hasPrefix("/api/v1/home/") }
+        XCTAssertTrue(
+            subTabCallsWhileChatting.isEmpty,
+            "Home Chat polls must skip all off-screen Home sub-tabs (got: \(subTabCallsWhileChatting))"
+        )
+        XCTAssertEqual(requestedPaths, ["/api/v1/sessions", "/api/v1/sessions", "/api/v1/sessions"])
+
+        // 2. Opening Artifacts lazily fetches ONLY `/api/v1/home/artifacts`; next poll fires 0 sub-tab GETs.
+        requestedPaths.removeAll()
+        model.homeArtifactsViewers = 1
+        await model.refreshHomeData()
+        XCTAssertEqual(requestedPaths, ["/api/v1/home/artifacts"])
+
+        requestedPaths.removeAll()
+        await model.refreshHomeData()
+        XCTAssertTrue(requestedPaths.isEmpty, "Unchanged Artifacts revision must fire 0 GETs")
+
+        // 3. Opening Tasks lazily fetches Tasks/Views/Goals/Decisions/Leases once; unchanged poll fires 0 GETs.
+        model.homeArtifactsViewers = 0
+        model.homeTasksViewers = 1
+        requestedPaths.removeAll()
+        await model.refreshHomeData()
+        XCTAssertTrue(requestedPaths.contains("/api/v1/home/tasks"))
+        XCTAssertTrue(requestedPaths.contains("/api/v1/home/goals"))
+        XCTAssertTrue(requestedPaths.contains("/api/v1/home/decisions"))
+        XCTAssertTrue(requestedPaths.contains("/api/v1/home/leases"))
+        XCTAssertFalse(requestedPaths.contains("/api/v1/home/artifacts"), "Off-screen Artifacts must not be re-fetched")
+        XCTAssertFalse(requestedPaths.contains("/api/v1/home/spaces"), "Off-screen Spaces must not be fetched")
+
+        requestedPaths.removeAll()
+        await model.refreshHomeData()
+        XCTAssertTrue(requestedPaths.isEmpty, "Unchanged Tasks sub-tab poll must fire 0 GETs")
+
+        // 4. Bumping ONLY `goalsRevision` fetches ONLY `/api/v1/home/goals` (no storm across other 7 sections).
+        revs.goals = "g-rev-2"
+        requestedPaths.removeAll()
+        await model.refresh()
+        let changedSubTabCalls = requestedPaths.filter { $0.hasPrefix("/api/v1/home/") }
+        XCTAssertEqual(changedSubTabCalls, ["/api/v1/home/goals"], "Only the single section whose revision changed should fetch")
+
+        // 5. Pull-to-refresh (`force: true`) still forces a fresh fetch even when revisions match.
+        requestedPaths.removeAll()
+        await model.refreshHomeData(force: true)
+        XCTAssertTrue(requestedPaths.contains("/api/v1/home/tasks"))
+        model.homeTasksViewers = 0
+    }
+
+    func testMultiplexedSSEUpdatesSidebarAndRelaxesPollDelayWithFastFallback() async throws {
+        var parser = CantripSSEParser()
+        // Parse a per-session event with `id: 9`, followed by a multiplexed broadcast without `id:`.
+        XCTAssertNil(parser.feedLine("id: 9"))
+        XCTAssertNil(parser.feedLine("event: status"))
+        XCTAssertNil(parser.feedLine(#"data: {"sessionID":"s1","isStreaming":true,"queuedCount":0}"#))
+        let statusEv = parser.feedLine("")
+        XCTAssertEqual(statusEv?.eventID, "9")
+
+        XCTAssertNil(parser.feedLine("event: sessionsStatus"))
+        XCTAssertNil(parser.feedLine(#"data: {"sessions":[{"id":"tab-a","isStreaming":true,"queuedCount":2,"pendingInputCount":1,"isWaiting":false,"activeWaitCount":0,"status":"Building","historyRevision":"r9","latestSeq":12}]}"#))
+        let broadcastEv = parser.feedLine("")
+        XCTAssertNil(broadcastEv?.eventID, "Broadcast events must never carry or inherit an SSE Last-Event-ID")
+        guard case .sessionsStatus(let decoded) = broadcastEv else {
+            return XCTFail("Expected .sessionsStatus, got \(String(describing: broadcastEv))")
+        }
+        XCTAssertEqual(decoded.sessions.count, 1)
+        XCTAssertEqual(decoded.sessions[0].queuedCount, 2)
+        XCTAssertEqual(decoded.sessions[0].pendingInputCount, 1)
+
+        // Verify model applies multiplexed sidebar status in-place and relaxes pollDelay to 45s/60s while healthy.
+        let suite = "CantripSSEMultiplexTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })
+        )
+        let model = CantripRemoteModel(servers: profiles)
+        let tabA = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaa1"
+        let tabB = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbb2"
+        let sA = try JSONDecoder().decode(CantripSessionResponse.self, from: Data("""
+        {"session":{"id":"\(tabA)","title":"Tab A","workdir":"/tmp","isStreaming":true,"canResume":false,"councilMode":false,"queuedCount":0,"supportsSSE":true,"historyRevision":"r1","messages":[]}}
+        """.utf8)).session
+        let sB = try JSONDecoder().decode(CantripSessionResponse.self, from: Data("""
+        {"session":{"id":"\(tabB)","title":"Tab B","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsSSE":true,"historyRevision":"r1","messages":[]}}
+        """.utf8)).session
+
+        model.sessions = [sA, sB]
+        model.selectedSessionID = tabA
+        model.selectedSession = sA
+        model.connectionState = .connected
+        model.isFrontmost = true
+
+        // Without SSE active: fast 1.5s poll while streaming.
+        XCTAssertEqual(model.pollDelay, .milliseconds(1500))
+
+        // With SSE active on selected session: relaxes to 45s frontmost / 60s background safety heartbeat.
+        model.sseConnectedSessionID = tabA
+        XCTAssertEqual(model.pollDelay, .seconds(45))
+        model.isFrontmost = false
+        XCTAssertEqual(model.pollDelay, .seconds(60))
+        model.isFrontmost = true
+
+        // Multiplexed `sessionsStatus` updates Tab B's busy/queued/pending counters immediately without polling.
+        model.applySSEEvent(.sessionsStatus(.init(
+            sessions: [
+                .init(id: tabA, isStreaming: true, queuedCount: 0, pendingInputCount: 0, isWaiting: false, activeWaitCount: 0, status: "Streaming", historyRevision: "r1", latestSeq: 10),
+                .init(id: tabB, isStreaming: true, queuedCount: 3, pendingInputCount: 1, isWaiting: false, activeWaitCount: 0, status: "Testing", historyRevision: "r2", latestSeq: 5),
+            ],
+            home: nil,
+            familiar: nil
+        )), expectedSessionID: tabA)
+        XCTAssertEqual(model.sessions.first(where: { $0.id == tabB })?.isStreaming, true)
+        XCTAssertEqual(model.sessions.first(where: { $0.id == tabB })?.queuedCount, 3)
+        XCTAssertEqual(model.sessions.first(where: { $0.id == tabB })?.pendingInputCount, 1)
+        XCTAssertEqual(model.sessions.first(where: { $0.id == tabB })?.status, "Testing")
+
+        // Multiplexed `homeRevisions` updates hostHomeRevisions cleanly without forcing off-screen fetches.
+        model.applySSEEvent(.homeRevisions(.init(tasks: "t-9", artifacts: "a-9", spaces: "s-9")), expectedSessionID: tabA)
+        XCTAssertEqual(model.hostHomeRevisions?.tasks, "t-9")
+        XCTAssertEqual(model.hostHomeRevisions?.spaces, "s-9")
+
+        // On SSE disconnect: pollDelay snaps back to 1.5s immediately.
+        model.sseConnectedSessionID = nil
+        XCTAssertEqual(model.pollDelay, .milliseconds(1500))
+    }
+
+    func testOffMainThreadMarkdownCacheKeyingAndBoundedLRUEviction() async throws {
+        CantripRichText.clearCaches()
+        defer { CantripRichText.clearCaches() }
+
+        let style15 = CantripRichText.Style(size: 15, secondary: false)
+        let style18 = CantripRichText.Style(size: 18, secondary: false)
+        let sample = String(repeating: "**Step:** Verified streaming frame `ok` without UI hitches.\n\n", count: 16)
+        XCTAssertGreaterThan(sample.utf8.count, CantripRichText.asyncParseThresholdBytes)
+
+        // Cache miss before async prepare.
+        XCTAssertNil(CantripRichText.cachedAttributed(sample, style: style15, isDark: true, messageID: "msg-1"))
+
+        // Prepare off the main thread, then verify O(1) main-thread cache hit returns exact instance.
+        let prepared = await CantripRichText.prepareAttributed(sample, style: style15, isDark: true, messageID: "msg-1")
+        let hit = try XCTUnwrap(CantripRichText.cachedAttributed(sample, style: style15, isDark: true, messageID: "msg-1"))
+        XCTAssertTrue(prepared === hit, "Pre-parsed NSAttributedString must hit O(1) cache by reference")
+
+        // Key discriminates colorScheme, font scale, and message length/content.
+        XCTAssertNil(CantripRichText.cachedAttributed(sample, style: style15, isDark: false, messageID: "msg-1"))
+        XCTAssertNil(CantripRichText.cachedAttributed(sample, style: style18, isDark: true, messageID: "msg-1"))
+        XCTAssertNil(CantripRichText.cachedAttributed(sample + "!", style: style15, isDark: true, messageID: "msg-1"))
+
+        // BoundedLRU enforces both maxEntries and maxBytes with true LRU eviction order.
+        let lru = CantripRichText.BoundedLRU<String, Int>(maxEntries: 3, maxBytes: 1_000)
+        lru.set(1, forKey: "a", cost: 100)
+        lru.set(2, forKey: "b", cost: 100)
+        lru.set(3, forKey: "c", cost: 100)
+        // Touch "a" so "b" becomes least recently used.
+        XCTAssertEqual(lru.get("a"), 1)
+        lru.set(4, forKey: "d", cost: 100)
+        XCTAssertNil(lru.get("b"), "Least-recently-used entry must be evicted when maxEntries is exceeded")
+        XCTAssertEqual(lru.get("a"), 1)
+        XCTAssertEqual(lru.count, 3)
+
+        // Byte budget eviction keeps total bytes bounded.
+        let byteLRU = CantripRichText.BoundedLRU<String, Int>(maxEntries: 10, maxBytes: 250)
+        byteLRU.set(1, forKey: "x", cost: 100)
+        byteLRU.set(2, forKey: "y", cost: 100)
+        byteLRU.set(3, forKey: "z", cost: 100)
+        XCTAssertLessThanOrEqual(byteLRU.bytes, 250)
+        XCTAssertNil(byteLRU.get("x"))
+
+        // `prepareMessage` warms segments + prose + tables off the main thread.
+        let tableMsg = "Summary:\n\n| Metric | Value |\n|---|---:|\n| Poll reduction | 90% |"
+        let segs = await CantripRichText.prepareMessage(tableMsg, messageID: "msg-table", style: style15, isDark: true)
+        XCTAssertEqual(segs.count, 2)
+        XCTAssertNotNil(CantripRichText.cachedDisplaySegments(tableMsg, messageID: "msg-table"))
+        XCTAssertNotNil(CantripRichText.cachedAttributed("Summary:", style: style15, isDark: true, messageID: "msg-table"))
+        XCTAssertNotNil(CantripRichText.cachedTable("| Metric | Value |\n|---|---:|\n| Poll reduction | 90% |", style: style15, isDark: true, messageID: "msg-table"))
     }
 }

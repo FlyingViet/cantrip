@@ -1118,12 +1118,28 @@ final class RemoteControlServer {
         guard let socket = connection.detachForSSE() else {
             return
         }
+        var initialBroadcasts: [(event: String, payloadJSON: Data)] = []
+        if let manager {
+            let homeEnabled = AppSettings.shared.cantripHomeEnabled
+            let statusObj = buildSessionsStatusPayload(manager: manager, homeEnabled: homeEnabled)
+            if let statusJSON = try? JSONSerialization.data(withJSONObject: statusObj, options: [.sortedKeys]) {
+                initialBroadcasts.append((event: "sessionsStatus", payloadJSON: statusJSON))
+            }
+            if homeEnabled {
+                let revs = homeSectionRevisions()
+                if !revs.isEmpty,
+                   let revsJSON = try? JSONSerialization.data(withJSONObject: revs, options: [.sortedKeys]) {
+                    initialBroadcasts.append((event: "homeRevisions", payloadJSON: revsJSON))
+                }
+            }
+        }
         let admitted = sseBroker.subscribe(
             sessionID: session.id,
             connection: socket,
             requestID: connection.trace.id,
             lastEventID: lastEventID,
-            initialStatus: initialStatus
+            initialStatus: initialStatus,
+            initialBroadcasts: initialBroadcasts
         )
         if !admitted {
             let errBody = Data(#"{"error":"Too many active event streams; fall back to polling."}"#.utf8)
