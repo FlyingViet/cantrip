@@ -30,6 +30,13 @@ private final class CLIConnection: @unchecked Sendable {
                         written += n
                     } else if n < 0 && errno == EINTR {
                         continue
+                    } else if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                        var pfd = pollfd(fd: descriptor, events: Int16(POLLOUT), revents: 0)
+                        let ready = Darwin.poll(&pfd, 1, 5_000)
+                        if ready > 0 && (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) == 0 {
+                            continue
+                        }
+                        break
                     } else {
                         break
                     }
@@ -158,6 +165,9 @@ final class CLIServer {
     /// `cantrip status|pair|config` requests, answered on the main actor (set by HostServices).
     var controlHandler: (@MainActor ([String: Any]) -> [String: Any])?
     private let listenerQueue = DispatchQueue(label: "cantrip.cli.listener")
+    private let clientReadQueue = DispatchQueue(label: "cantrip.cli.read", qos: .userInitiated)
+    private let clientDispatchPool = IsolatedWorkPool(label: "cantrip.cli.dispatch", laneCount: 4, qos: .userInitiated)
+    private var pendingClientSources: [ObjectIdentifier: DispatchSourceRead] = [:]
     private var healthTimer: DispatchSourceTimer?
 
     func start() {
@@ -242,7 +252,7 @@ final class CLIServer {
                 if errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR { break }
                 break
             }
-            _ = fcntl(clientFD, F_SETFL, fcntl(clientFD, F_GETFL) & ~O_NONBLOCK)
+            _ = fcntl(clientFD, F_SETFL, fcntl(clientFD, F_GETFL) | O_NONBLOCK)
             _ = fcntl(clientFD, F_SETFD, fcntl(clientFD, F_GETFD) | FD_CLOEXEC)
             var noSigPipe: Int32 = 1
             setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe, socklen_t(MemoryLayout<Int32>.size))
@@ -261,34 +271,70 @@ final class CLIServer {
                 connection.close()
                 continue
             }
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                self?.serve(readFD: readFD, connection: connection)
-            }
+            _ = fcntl(readFD, F_SETFD, fcntl(readFD, F_GETFD) | FD_CLOEXEC)
+            serveNonBlocking(readFD: readFD, connection: connection)
         }
     }
 
-    private func serve(readFD: Int32, connection: CLIConnection) {
-        defer { Darwin.close(readFD) }
-        var timeout = timeval(tv_sec: 10, tv_usec: 0)
-        setsockopt(readFD, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+    private func serveNonBlocking(readFD: Int32, connection: CLIConnection) {
+        let source = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: clientReadQueue)
+        let key = ObjectIdentifier(source)
         var buffer = Data()
-        var chunk = [UInt8](repeating: 0, count: 16_384)
-        while buffer.count < (1 << 20) {
-            let n = Darwin.read(readFD, &chunk, chunk.count)
-            if n > 0 {
-                buffer.append(contentsOf: chunk[0..<n])
-                if let nl = buffer.firstIndex(of: 0x0A) {
-                    let line = buffer.subdata(in: buffer.startIndex..<nl)
-                    handleRequest(line, on: connection)
+        var finished = false
+        let timeoutWork = DispatchWorkItem { [weak self] in
+            guard !finished else { return }
+            finished = true
+            self?.pendingClientSources[key]?.cancel()
+            connection.close()
+        }
+        source.setCancelHandler { [weak self] in
+            self?.pendingClientSources.removeValue(forKey: key)
+            Darwin.close(readFD)
+        }
+        source.setEventHandler { [weak self] in
+            guard !finished else { return }
+            var chunk = [UInt8](repeating: 0, count: 16_384)
+            while buffer.count < (1 << 20) {
+                let n = Darwin.read(readFD, &chunk, chunk.count)
+                if n > 0 {
+                    buffer.append(contentsOf: chunk[0..<n])
+                    if let nl = buffer.firstIndex(of: 0x0A) {
+                        let line = buffer.subdata(in: buffer.startIndex..<nl)
+                        finished = true
+                        timeoutWork.cancel()
+                        self?.pendingClientSources[key]?.cancel()
+                        self?.clientDispatchPool.async { [weak self] in
+                            self?.handleRequest(line, on: connection)
+                        }
+                        return
+                    }
+                } else if n < 0 && errno == EINTR {
+                    continue
+                } else if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    return
+                } else {
+                    finished = true
+                    timeoutWork.cancel()
+                    self?.pendingClientSources[key]?.cancel()
+                    connection.close()
                     return
                 }
-            } else if n < 0 && errno == EINTR {
-                continue
-            } else {
-                break
             }
+            finished = true
+            timeoutWork.cancel()
+            self?.pendingClientSources[key]?.cancel()
+            connection.close()
         }
-        connection.close()
+        clientReadQueue.async { [weak self] in
+            guard let self else {
+                Darwin.close(readFD)
+                connection.close()
+                return
+            }
+            self.pendingClientSources[key] = source
+            self.clientReadQueue.asyncAfter(deadline: .now() + 10, execute: timeoutWork) // check:allow-timer: bounded 10s read timeout replacing SO_RCVTIMEO on non-blocking CLI socket
+            source.resume()
+        }
     }
 
     /// Resolves the caller's true identity from the kernel peer PID by walking the process tree

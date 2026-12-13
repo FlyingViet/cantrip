@@ -44,6 +44,7 @@ struct PrivateLocalToolServer: Codable, Equatable {
 /// with its keychain secrets or sign-in and applies its tool limit and per-tab switches.
 final class MCPRelayClient: @unchecked Sendable {
     struct Failure: LocalizedError { let message: String; var errorDescription: String? { message } }
+    private static let clientQueue = DispatchQueue(label: "cantrip.mcp-relay-client", qos: .userInitiated)
 
     private let connection: NWConnection
     private let hello: [String: String]
@@ -61,6 +62,10 @@ final class MCPRelayClient: @unchecked Sendable {
         if let tab { hello["tab"] = tab.uuidString }
         if let hostCapability { hello["hostCapability"] = hostCapability }
         self.hello = hello
+    }
+
+    deinit {
+        close()
     }
 
     /// Every way out resumes the caller once: connected, failed, closed, timed out or cancelled.
@@ -86,8 +91,8 @@ final class MCPRelayClient: @unchecked Sendable {
                     if once.take() { continuation.resume(throwing: CancellationError()) }
                     return
                 }
-                connection.start(queue: .global(qos: .userInitiated))
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
+                connection.start(queue: Self.clientQueue)
+                Self.clientQueue.asyncAfter(deadline: .now() + timeout) {
                     if once.take() { continuation.resume(throwing: Failure(message: "Cantrip's MCP relay didn't answer in time.")) }
                 }
             }
@@ -415,6 +420,7 @@ final class PrivateLocalToolSession: @unchecked Sendable {
     private let lock = NSLock()
     private var loaded: [String: PrivateLocalTools.Tool] = [:]
     private var clients: [String: MCPRelayClient] = [:]
+    private var closed = false
     /// Calls by tool name, refused calls by tool name.
     private(set) var calls: [String: Int] = [:]
     private(set) var refused: [String: Int] = [:]
@@ -587,13 +593,31 @@ final class PrivateLocalToolSession: @unchecked Sendable {
     private func connection(_ server: String) async throws -> MCPRelayClient {
         if let client = lock.withLock({ clients[server] }) { return client }
         let client = MCPRelayClient(server: server, tab: ChatSession.privateLocalID, backend: "Private Local", path: socketPath)
-        try await client.open()
-        lock.withLock { clients[server] = client }
-        return client
+        do {
+            try await client.open()
+        } catch {
+            client.close()
+            throw error
+        }
+        let (chosen, duplicate): (MCPRelayClient?, MCPRelayClient?) = lock.withLock {
+            if closed { return (nil, client) }
+            if let existing = clients[server] { return (existing, client) }
+            clients[server] = client
+            return (client, nil)
+        }
+        duplicate?.close()
+        guard let chosen else {
+            throw MCPRelayClient.Failure(message: "The MCP connection closed.")
+        }
+        return chosen
     }
 
     func close() {
-        let open = lock.withLock { () -> [MCPRelayClient] in defer { clients = [:] }; return Array(clients.values) }
+        let open = lock.withLock { () -> [MCPRelayClient] in
+            closed = true
+            defer { clients = [:] }
+            return Array(clients.values)
+        }
         open.forEach { $0.close() }
     }
 }

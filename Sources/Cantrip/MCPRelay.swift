@@ -59,7 +59,14 @@ final class MCPRelay: @unchecked Sendable {
     private var listenFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
     private let queue = DispatchQueue(label: "cantrip.mcp-relay")
+    /// Event-driven non-blocking read queue shared by all `DispatchSourceRead` session listeners
+    /// (zero threads blocked per idle client).
+    private let ioQueue = DispatchQueue(label: "cantrip.mcp-relay.io", qos: .userInitiated)
     private var sessions: [ObjectIdentifier: Session] = [:]
+
+    var activeSessionCount: Int {
+        queue.sync { sessions.count }
+    }
 
     init(environment: Environment, path: String = MCPRelay.socketPath) {
         self.environment = environment
@@ -102,7 +109,7 @@ final class MCPRelay: @unchecked Sendable {
                 return
             }
             chmod(path, 0o600)
-            guard Darwin.listen(fd, 64) == 0 else {
+            guard Darwin.listen(fd, 128) == 0 else {
                 let err = errno
                 Darwin.close(fd)
                 Log.write("mcp-relay: couldn't listen on \(path) (errno=\(err))")
@@ -110,6 +117,7 @@ final class MCPRelay: @unchecked Sendable {
             }
             let flags = fcntl(fd, F_GETFL, 0)
             if flags >= 0 { _ = fcntl(fd, F_SETFL, flags | O_NONBLOCK) }
+            _ = fcntl(fd, F_SETFD, fcntl(fd, F_GETFD, 0) | FD_CLOEXEC)
             listenFD = fd
             let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
             source.setEventHandler { [weak self] in self?.acceptPending() }
@@ -154,9 +162,10 @@ final class MCPRelay: @unchecked Sendable {
             var nosig: Int32 = 1
             setsockopt(clientFD, SOL_SOCKET, SO_NOSIGPIPE, &nosig, socklen_t(MemoryLayout<Int32>.size))
             let cflags = fcntl(clientFD, F_GETFL, 0)
-            if cflags >= 0, (cflags & O_NONBLOCK) != 0 {
-                _ = fcntl(clientFD, F_SETFL, cflags & ~O_NONBLOCK)
+            if cflags >= 0, (cflags & O_NONBLOCK) == 0 {
+                _ = fcntl(clientFD, F_SETFL, cflags | O_NONBLOCK)
             }
+            _ = fcntl(clientFD, F_SETFD, fcntl(clientFD, F_GETFD, 0) | FD_CLOEXEC)
 
             var euid: uid_t = 0
             var egid: gid_t = 0
@@ -171,7 +180,7 @@ final class MCPRelay: @unchecked Sendable {
                 Darwin.close(clientFD)
                 continue
             }
-            let session = Session(fd: clientFD, peerPID: gotPID ? peerPID : 0, relay: self)
+            let session = Session(fd: clientFD, peerPID: gotPID ? peerPID : 0, relay: self, ioQueue: ioQueue)
             sessions[ObjectIdentifier(session)] = session
             session.start()
         }
@@ -263,6 +272,7 @@ final class MCPRelay: @unchecked Sendable {
         let fd: Int32
         let peerPID: pid_t
         weak var relay: MCPRelay?
+        private let ioQueue: DispatchQueue
         private var buffer = Data()
         private var hello: Hello?
         private var resolvedServer: MCPServer?
@@ -275,21 +285,41 @@ final class MCPRelay: @unchecked Sendable {
         private var toolListIDs = Set<String>()
         private let lock = NSLock()
         private let writeQueue = DispatchQueue(label: "cantrip.mcp-relay.write", qos: .userInitiated)
+        private var readSource: DispatchSourceRead?
+        private var eofGraceWork: DispatchWorkItem?
+        private var readSourceCancelled = false
         private var closed = false
+        private var fdClosed = false
 
-        init(fd: Int32, peerPID: pid_t, relay: MCPRelay) {
+        init(fd: Int32, peerPID: pid_t, relay: MCPRelay, ioQueue: DispatchQueue) {
             self.fd = fd
             self.peerPID = peerPID
             self.relay = relay
+            self.ioQueue = ioQueue
         }
 
         func start() {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                self?.readLoop()
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: ioQueue)
+            source.setEventHandler { [weak self] in
+                self?.drainReadable()
+            }
+            source.setCancelHandler { [weak self] in
+                self?.onReadSourceCancelled()
+            }
+            let shouldResume = lock.withLock { () -> Bool in
+                guard !closed else { return false }
+                readSource = source
+                return true
+            }
+            if shouldResume {
+                source.resume()
+            } else {
+                source.cancel()
             }
         }
 
-        private func readLoop() {
+        private func drainReadable() {
+            guard !lock.withLock({ closed }) else { return }
             var chunk = [UInt8](repeating: 0, count: 65_536)
             while true {
                 let n = Darwin.read(fd, &chunk, chunk.count)
@@ -299,6 +329,7 @@ final class MCPRelay: @unchecked Sendable {
                         let line = buffer.subdata(in: buffer.startIndex..<newline)
                         buffer.removeSubrange(buffer.startIndex...newline)
                         if !line.isEmpty { handle(line) }
+                        if lock.withLock({ closed }) { return }
                     }
                     if buffer.count > (16 << 20) {
                         close()
@@ -306,15 +337,67 @@ final class MCPRelay: @unchecked Sendable {
                     }
                 } else if n < 0 && errno == EINTR {
                     continue
+                } else if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                    return
                 } else {
-                    if !buffer.isEmpty {
-                        let tail = buffer
-                        buffer.removeAll(keepingCapacity: false)
-                        handle(tail)
-                    }
-                    upstream?.finishInput()
+                    handleEOF(isError: n < 0)
                     return
                 }
+            }
+        }
+
+        private func handleEOF(isError: Bool) {
+            let sourceToCancel = lock.withLock { () -> DispatchSourceRead? in
+                let s = readSource
+                readSource = nil
+                return s
+            }
+            sourceToCancel?.cancel()
+
+            if isError {
+                close()
+                return
+            }
+            if !buffer.isEmpty {
+                let tail = buffer
+                buffer.removeAll(keepingCapacity: false)
+                handle(tail)
+            }
+            guard !lock.withLock({ closed }) else { return }
+            let activeUpstream = lock.withLock { upstream }
+            guard let activeUpstream else {
+                close()
+                return
+            }
+            activeUpstream.finishInput()
+            // Allow a brief grace window for half-closed clients to receive final stdout/HTTP replies,
+            // then force-close the session & reap any lingering child process so FDs/children never leak.
+            let graceSeconds: TimeInterval = (activeUpstream is HTTPUpstream) ? 10.0 : 2.5
+            let work = DispatchWorkItem { [weak self] in
+                self?.close()
+            }
+            let scheduled = lock.withLock { () -> Bool in
+                guard !closed else { return false }
+                eofGraceWork?.cancel()
+                eofGraceWork = work
+                return true
+            }
+            if scheduled {
+                ioQueue.asyncAfter(deadline: .now() + graceSeconds, execute: work) // check:allow-timer: bounded EOF grace deadline to reap lingering upstream after client closes
+            }
+        }
+
+        private func onReadSourceCancelled() {
+            let shouldCloseFD = lock.withLock { () -> Bool in
+                readSourceCancelled = true
+                readSource = nil
+                guard closed, !fdClosed else { return false }
+                fdClosed = true
+                return true
+            }
+            if shouldCloseFD {
+                let fd = self.fd
+                writeQueue.async { Darwin.close(fd) }
             }
         }
 
@@ -381,21 +464,28 @@ final class MCPRelay: @unchecked Sendable {
             let deliver: (Data) -> Void = { [weak self] message in self?.fromUpstream(message) }
             let failed: (String) -> Void = { [weak self] reason in self?.upstreamEnded(reason) }
             if let builtIn = relay.environment.builtIn(effectiveHello, deliver) {
-                upstream = builtIn
+                lock.withLock { upstream = builtIn }
                 return
             }
             do {
+                let created: Upstream
                 if server.isRemote {
-                    upstream = try HTTPUpstream(server: server, environment: relay.environment, deliver: deliver)
+                    created = try HTTPUpstream(server: server, environment: relay.environment, deliver: deliver, ended: failed)
                 } else if BitwardenAutoUnlock.isBitwardenServer(name: server.name, isRemote: server.isRemote) {
-                    upstream = BitwardenMCPUpstream(server: server, secrets: relay.environment.secrets,
-                                                    coordinator: relay.environment.bitwardenCoordinator,
-                                                    onSignInProblem: relay.environment.onSignInProblem,
-                                                    deliver: deliver, ended: failed)
-                } else {
-                    upstream = try ProcessUpstream(server: server, secrets: relay.environment.secrets,
+                    created = BitwardenMCPUpstream(server: server, secrets: relay.environment.secrets,
+                                                   coordinator: relay.environment.bitwardenCoordinator,
+                                                   onSignInProblem: relay.environment.onSignInProblem,
                                                    deliver: deliver, ended: failed)
+                } else {
+                    created = try ProcessUpstream(server: server, secrets: relay.environment.secrets,
+                                                  deliver: deliver, ended: failed)
                 }
+                let attached = lock.withLock { () -> Bool in
+                    guard !closed else { return false }
+                    upstream = created
+                    return true
+                }
+                if !attached { created.stop() }
             } catch {
                 refusal = error.localizedDescription
                 if let failure = error as? MCPSecrets.Failure {
@@ -433,6 +523,14 @@ final class MCPRelay: @unchecked Sendable {
                             offset += written
                         } else if written < 0 && errno == EINTR {
                             continue
+                        } else if written < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) {
+                            var pfd = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+                            let ready = Darwin.poll(&pfd, 1, 5_000)
+                            if ready > 0 && (pfd.revents & Int16(POLLERR | POLLHUP | POLLNVAL)) == 0 {
+                                continue
+                            }
+                            self.close()
+                            return
                         } else {
                             self.close()
                             return
@@ -443,14 +541,33 @@ final class MCPRelay: @unchecked Sendable {
         }
 
         func close() {
-            let wasOpen = lock.withLock { () -> Bool in
-                defer { closed = true }
-                return !closed
+            let (wasOpen, sourceToCancel, activeUpstream, shouldCloseFDNow): (Bool, DispatchSourceRead?, Upstream?, Bool) = lock.withLock {
+                guard !closed else { return (false, nil, nil, false) }
+                closed = true
+                eofGraceWork?.cancel()
+                eofGraceWork = nil
+                let source = readSource
+                readSource = nil
+                let up = upstream
+                upstream = nil
+                if source != nil {
+                    return (true, source, up, false)
+                }
+                if !fdClosed {
+                    fdClosed = true
+                    return (true, nil, up, true)
+                }
+                return (true, nil, up, false)
             }
             guard wasOpen else { return }
-            upstream?.stop()
+            activeUpstream?.stop()
             Darwin.shutdown(fd, SHUT_RDWR)
-            Darwin.close(fd)
+            if let sourceToCancel {
+                sourceToCancel.cancel()
+            } else if shouldCloseFDNow {
+                let fd = self.fd
+                writeQueue.async { Darwin.close(fd) }
+            }
             relay?.ended(self)
         }
     }
@@ -466,10 +583,18 @@ protocol Upstream: AnyObject {
 
 /// A local server, run by the host with its keychain secrets in its environment.
 final class ProcessUpstream: Upstream, @unchecked Sendable {
+    private static let reapQueue = DispatchQueue(label: "cantrip.mcp-relay.reap", qos: .utility)
+
     private let process = Process()
     private let input = Pipe()
     private let output = Pipe()
+    private let inputQueue = DispatchQueue(label: "cantrip.mcp-relay.process-in", qos: .userInitiated)
+    private let lock = NSLock()
     private var pending = Data()
+    private var inputClosed = false
+    private var stopped = false
+    private var finishGraceWork: DispatchWorkItem?
+    private var killEscalationWork: DispatchWorkItem?
 
     init(server: MCPServer, secrets: MCPSecrets.Store, extraEnv: [String: String] = [:],
          removedEnv: Set<String> = [], deliver: @escaping (Data) -> Void,
@@ -490,6 +615,11 @@ final class ProcessUpstream: Upstream, @unchecked Sendable {
         process.arguments = command.hasPrefix("/") ? server.args : [command] + server.args
         process.environment = environment
         if let cwd = server.cwd { process.currentDirectoryURL = URL(fileURLWithPath: (cwd as NSString).expandingTildeInPath) }
+        for handle in [input.fileHandleForReading, input.fileHandleForWriting,
+                       output.fileHandleForReading, output.fileHandleForWriting] {
+            let hfd = handle.fileDescriptor
+            _ = fcntl(hfd, F_SETFD, fcntl(hfd, F_GETFD, 0) | FD_CLOEXEC)
+        }
         _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, 1)
         process.standardInput = input
         process.standardOutput = output
@@ -508,22 +638,86 @@ final class ProcessUpstream: Upstream, @unchecked Sendable {
                 if !line.isEmpty { deliver(line) }
             }
         }
-        process.terminationHandler = { process in ended("exited with \(process.terminationStatus)") }
+        process.terminationHandler = { [weak self] process in
+            self?.cancelTimers()
+            ended("exited with \(process.terminationStatus)")
+        }
         try process.run()
+        // Close parent copies of child-owned pipe ends immediately so no other thread's
+        // spawn can inherit them and EOF propagates cleanly in both directions.
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+    }
+
+    deinit {
+        stop()
     }
 
     func send(_ message: Data, id: Any?) {
         var line = message
         line.append(0x0A)
-        try? input.fileHandleForWriting.write(contentsOf: line)
+        inputQueue.async { [weak self] in
+            guard let self, !self.lock.withLock({ self.inputClosed || self.stopped }) else { return }
+            try? self.input.fileHandleForWriting.write(contentsOf: line)
+        }
     }
 
-    func finishInput() { try? input.fileHandleForWriting.close() }
+    func finishInput() {
+        inputQueue.async { [weak self] in
+            guard let self else { return }
+            let shouldClose = self.lock.withLock { () -> Bool in
+                guard !self.inputClosed else { return false }
+                self.inputClosed = true
+                return true
+            }
+            if shouldClose {
+                try? self.input.fileHandleForWriting.close()
+            }
+        }
+        let work = DispatchWorkItem { [weak self] in
+            self?.stop()
+        }
+        let scheduled = lock.withLock { () -> Bool in
+            guard !stopped, finishGraceWork == nil else { return false }
+            finishGraceWork = work
+            return true
+        }
+        if scheduled {
+            Self.reapQueue.asyncAfter(deadline: .now() + 3.0, execute: work) // check:allow-timer: bounded grace deadline to terminate child process ignoring stdin EOF
+        }
+    }
 
     func stop() {
+        let shouldTerminate = lock.withLock { () -> Bool in
+            guard !stopped else { return false }
+            stopped = true
+            inputClosed = true
+            finishGraceWork?.cancel()
+            finishGraceWork = nil
+            return true
+        }
+        guard shouldTerminate else { return }
         output.fileHandleForReading.readabilityHandler = nil
         try? input.fileHandleForWriting.close()
-        if process.isRunning { process.terminate() }
+        if process.isRunning {
+            let pid = process.processIdentifier
+            process.terminate()
+            let killWork = DispatchWorkItem { [weak self] in
+                guard let self, self.process.isRunning else { return }
+                kill(pid, SIGKILL)
+            }
+            lock.withLock { killEscalationWork = killWork }
+            Self.reapQueue.asyncAfter(deadline: .now() + 1.5, execute: killWork) // check:allow-timer: bounded SIGTERM->SIGKILL escalation for wedged MCP child process
+        }
+    }
+
+    private func cancelTimers() {
+        lock.withLock {
+            finishGraceWork?.cancel()
+            finishGraceWork = nil
+            killEscalationWork?.cancel()
+            killEscalationWork = nil
+        }
     }
 }
 
@@ -926,14 +1120,18 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
     let server: MCPServer
     let environment: MCPRelay.Environment
     let deliver: (Data) -> Void
+    private let ended: (String) -> Void
     private let url: URL
     private var staticHeaders: [String: String]
     private var sessionID: String?
     private var protocolVersion: String?
     private let lock = NSLock()
-    private var tasks: [Task<Void, Never>] = []
+    private var tasks: [UUID: Task<Void, Never>] = [:]
+    private var inputFinished = false
+    private var stopped = false
 
-    init(server: MCPServer, environment: MCPRelay.Environment, deliver: @escaping (Data) -> Void) throws {
+    init(server: MCPServer, environment: MCPRelay.Environment,
+         deliver: @escaping (Data) -> Void, ended: @escaping (String) -> Void = { _ in }) throws {
         guard let text = server.url, let url = URL(string: text), ["https", "http"].contains(url.scheme ?? "") else {
             throw MCPOAuth.Failure(kind: .discovery, message: "\(server.name) has no valid address.")
         }
@@ -943,6 +1141,7 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
         self.server = server
         self.environment = environment
         self.deliver = deliver
+        self.ended = ended
         self.url = url
         var headers = server.headers
         for name in server.secretHeaders {
@@ -960,7 +1159,9 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
     func send(_ message: Data, id: Any?) {
         let isInitialize = ((try? JSONSerialization.jsonObject(with: message)) as? [String: Any])?["method"] as? String == "initialize"
         let gate = lock.withLock { initializing }
+        let taskID = UUID()
         let task = Task { [weak self] in
+            defer { self?.taskFinished(taskID) }
             if !isInitialize { await gate?.value }
             guard let self else { return }
             do {
@@ -976,9 +1177,17 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
             }
         }
         lock.withLock {
-            tasks.append(task)
+            tasks[taskID] = task
             if isInitialize { initializing = task }
         }
+    }
+
+    private func taskFinished(_ id: UUID) {
+        let shouldEnd = lock.withLock { () -> Bool in
+            tasks.removeValue(forKey: id)
+            return inputFinished && tasks.isEmpty && !stopped
+        }
+        if shouldEnd { ended("client closed") }
     }
 
     private func post(_ message: Data, retryAuthorization: Bool) async throws {
@@ -1040,16 +1249,27 @@ final class HTTPUpstream: Upstream, @unchecked Sendable {
 
     func finishInput() {
         // A backend closing its side ends the server's session (DELETE is optional; best effort).
-        let session = lock.withLock { sessionID }
-        guard let session else { return }
-        var request = URLRequest(url: url)
-        request.httpMethod = "DELETE"
-        request.setValue(session, forHTTPHeaderField: "Mcp-Session-Id")
-        let transport = environment.transport
-        Task { _ = try? await transport(request) }
+        let (session, drained): (String?, Bool) = lock.withLock {
+            inputFinished = true
+            return (sessionID, tasks.isEmpty && !stopped)
+        }
+        if let session {
+            var request = URLRequest(url: url)
+            request.httpMethod = "DELETE"
+            request.setValue(session, forHTTPHeaderField: "Mcp-Session-Id")
+            let transport = environment.transport
+            Task { _ = try? await transport(request) }
+        }
+        if drained { ended("client closed") }
     }
 
     func stop() {
-        lock.withLock { tasks }.forEach { $0.cancel() }
+        let running = lock.withLock { () -> [Task<Void, Never>] in
+            stopped = true
+            let values = Array(tasks.values)
+            tasks.removeAll()
+            return values
+        }
+        running.forEach { $0.cancel() }
     }
 }

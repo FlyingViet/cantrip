@@ -198,6 +198,7 @@ final class CodeModeConnections: @unchecked Sendable {
     private let path: String
     private let lock = NSLock()
     private var clients: [String: MCPRelayClient] = [:]
+    private var closed = false
 
     init(hello: MCPRelay.Hello, path: String) {
         self.hello = hello
@@ -208,9 +209,23 @@ final class CodeModeConnections: @unchecked Sendable {
         if let client = lock.withLock({ clients[server] }) { return client }
         let client = MCPRelayClient(server: server, tab: hello.tab.flatMap(UUID.init(uuidString:)),
                                     backend: hello.backend ?? "", path: path)
-        try await client.open()
-        lock.withLock { clients[server] = client }
-        return client
+        do {
+            try await client.open()
+        } catch {
+            client.close()
+            throw error
+        }
+        let (chosen, duplicate): (MCPRelayClient?, MCPRelayClient?) = lock.withLock {
+            if closed { return (nil, client) }
+            if let existing = clients[server] { return (existing, client) }
+            clients[server] = client
+            return (client, nil)
+        }
+        duplicate?.close()
+        guard let chosen else {
+            throw MCPRelayClient.Failure(message: "The MCP connection closed.")
+        }
+        return chosen
     }
 
     func drop(_ server: String) {
@@ -218,7 +233,11 @@ final class CodeModeConnections: @unchecked Sendable {
     }
 
     func close() {
-        let open = lock.withLock { () -> [MCPRelayClient] in defer { clients = [:] }; return Array(clients.values) }
+        let open = lock.withLock { () -> [MCPRelayClient] in
+            closed = true
+            defer { clients = [:] }
+            return Array(clients.values)
+        }
         open.forEach { $0.close() }
     }
 }
@@ -256,7 +275,7 @@ final class CodeModeUpstream: Upstream, @unchecked Sendable {
     private let budget = CodeModeProgramBudget()
     private let deliver: (Data) -> Void
     private let lock = NSLock()
-    private var tasks: [Task<Void, Never>] = []
+    private var tasks: [UUID: Task<Void, Never>] = [:]
 
     init(hello: MCPRelay.Hello, host: CodeModeHost = .shared, deliver: @escaping (Data) -> Void) {
         self.hello = hello
@@ -291,11 +310,13 @@ final class CodeModeUpstream: Upstream, @unchecked Sendable {
 
     private func start(id: Any, _ work: @escaping @Sendable () async -> [String: Any]) {
         let idBox = IDBox(id)
+        let taskID = UUID()
         let task = Task { [weak self] in
+            defer { self?.lock.withLock { _ = self?.tasks.removeValue(forKey: taskID) } }
             let result = await work()
             self?.reply(idBox.id, result)
         }
-        lock.withLock { tasks.append(task) }
+        lock.withLock { tasks[taskID] = task }
     }
 
     private func reply(_ id: Any, _ result: [String: Any]) {
@@ -306,7 +327,11 @@ final class CodeModeUpstream: Upstream, @unchecked Sendable {
     func finishInput() { stop() }
 
     func stop() {
-        let running = lock.withLock { () -> [Task<Void, Never>] in defer { tasks = [] }; return tasks }
+        let running = lock.withLock { () -> [Task<Void, Never>] in
+            let values = Array(tasks.values)
+            tasks.removeAll()
+            return values
+        }
         running.forEach { $0.cancel() }
     }
 

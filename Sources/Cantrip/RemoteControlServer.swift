@@ -3,6 +3,35 @@ import Network
 import CryptoKit
 import Combine
 
+/// Bounded, isolated worker pool backed by serial `DispatchQueue`s.
+///
+/// On Darwin/libdispatch, serial queues execute on GCD's overcommit thread pool instead of the
+/// 64-thread non-overcommit `com.apple.root.<qos>` pool shared by `DispatchQueue.global(qos:)`.
+/// Routing HTTP response finalization, downloads, and detail encoding through a bounded pool of
+/// serial lanes keeps remote requests responsive even if unrelated subsystems saturate global queues
+/// while capping concurrent CPU work (e.g. parallel gzip compression).
+final class IsolatedWorkPool: @unchecked Sendable {
+    private let lanes: [DispatchQueue]
+    private let lock = NSLock()
+    private var nextIndex = 0
+
+    init(label: String, laneCount: Int = 4, qos: DispatchQoS = .userInitiated) {
+        let count = max(1, laneCount)
+        self.lanes = (0..<count).map { idx in
+            DispatchQueue(label: "\(label).\(idx)", qos: qos)
+        }
+    }
+
+    func async(_ work: @escaping @Sendable () -> Void) {
+        let lane = lock.withLock { () -> DispatchQueue in
+            let queue = lanes[nextIndex]
+            nextIndex = (nextIndex + 1) % lanes.count
+            return queue
+        }
+        lane.async(execute: work)
+    }
+}
+
 /// Authenticated HTTP control plane for the live sessions owned by the app.
 /// Loopback HTTP remains available for Tailscale Serve. A separate Bonjour
 /// listener uses forward-secret TLS with the pairing token as a PSK for LAN use.
@@ -20,6 +49,8 @@ final class RemoteControlServer {
     let queue = DispatchQueue(label: "com.cantrip.remote-control")
     let encodingQueue: DispatchQueue
     let detailEncodingQueue = DispatchQueue(label: "cantrip.remote-details", qos: .utility)
+    let responseWorkPool = IsolatedWorkPool(label: "cantrip.remote-response", laneCount: 4, qos: .userInitiated)
+    let downloadWorkPool = IsolatedWorkPool(label: "cantrip.remote-download", laneCount: 4, qos: .userInitiated)
     let memoryQueue = DispatchQueue(label: "cantrip.remote-memory", qos: .utility)
     /// Serial, so a request that arrives while the vocabulary is being gathered reuses its result.
     let vocabularyQueue = DispatchQueue(label: "cantrip.remote-voice-vocabulary", qos: .utility)
@@ -850,7 +881,7 @@ final class RemoteControlServer {
     /// main actor, and an error before the first byte still gets a JSON error response.
     func sendDownload(_ download: CantripHomeArtifactDownload, on connection: RemoteRequestConnection) {
         connection.trace.enter(.encodeWait)
-        DispatchQueue.global(qos: .userInitiated).async {
+        downloadWorkPool.async { [self] in
             connection.trace.enter(.encode)
             let body: RemoteStreamBody
             do {
@@ -940,10 +971,10 @@ final class RemoteControlServer {
             response.append(payload)
             connection.send(response, status: status, bodyBytes: body.count, wireBytes: payload.count)
         }
-        // Never on the caller's queue: the main actor, or the serial JSON queue that also
-        // encodes every client's tab-list poll. Hashing a large body counts too.
+        // Never on the caller's queue (main actor or serial JSON queue), and never on the
+        // shared global concurrent pool where unrelated blocking work could starve HTTP replies.
         if compress || (tagged && body.count >= HTTPCompression.minimumBytes) {
-            DispatchQueue.global(qos: .userInitiated).async(execute: respond)
+            responseWorkPool.async(respond)
         } else {
             respond()
         }

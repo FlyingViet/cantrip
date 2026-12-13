@@ -16,6 +16,7 @@ final class RemoteAskpass {
         let id: UUID
         var request: BackendInputRequest?
     }
+    private static let readPool = IsolatedWorkPool(label: "cantrip.remote-askpass.read", laneCount: 4, qos: .userInitiated)
     private var clients: [Int32: Client] = [:]
     private var stopped = false
     private var turn = UUID()
@@ -143,7 +144,7 @@ final class RemoteAskpass {
             return true
         }
         guard admitted else { Darwin.close(fd); Darwin.close(readFD); return }
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        Self.readPool.async { [weak self] in
             defer { Darwin.close(readFD) }
             guard let self else { return }
             do {

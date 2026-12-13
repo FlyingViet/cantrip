@@ -208,6 +208,9 @@ enum AntigravityHook {
 final class AntigravityHookServer {
     typealias Respond = (_ decision: String, _ reason: String?) -> Void
 
+    private static let acceptQueue = DispatchQueue(label: "cantrip.agy-hook.accept", qos: .userInitiated)
+    private static let readPool = IsolatedWorkPool(label: "cantrip.agy-hook.read", laneCount: 4, qos: .userInitiated)
+
     let socketPath: String
     let directory: URL
     private let lock = NSLock()
@@ -231,7 +234,7 @@ final class AntigravityHookServer {
             guard Darwin.listen(listener, 16) == 0 else { throw POSIXError(.EIO) }
             _ = fcntl(listener, F_SETFL, fcntl(listener, F_GETFL) | O_NONBLOCK)
             let fd = listener
-            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .userInitiated))
+            let source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: Self.acceptQueue)
             source.setEventHandler { [weak self] in self?.acceptAll() }
             source.setCancelHandler { Darwin.close(fd) }
             self.source = source
@@ -269,7 +272,7 @@ final class AntigravityHookServer {
             setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout<Int32>.size))
             var timeout = timeval(tv_sec: 30, tv_usec: 0)
             setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            Self.readPool.async { [weak self] in
                 let answered = NSLock()
                 var done = false
                 let respond: Respond = { decision, reason in
