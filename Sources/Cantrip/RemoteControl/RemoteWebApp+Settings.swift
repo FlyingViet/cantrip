@@ -54,6 +54,7 @@ extension RemoteControlServer {
     const SETTINGS_NATIVE_SEARCH=[
       {id:"native.mcp",title:"MCP Servers",subtitle:"Manage shared Model Context Protocol servers",destination:"tools",scope:"allTabs",keywords:["mcp","servers","integrations"],action:"mcp"},
       {id:"native.skills",title:"Skills & Rules",subtitle:"Shared skills synced across all backends",destination:"tools",scope:"allTabs",keywords:["skills","rules","library"],action:"skills"},
+      {id:"native.usage",title:"Usage Limits",subtitle:"Plan quotas, usage percentages, and reset times",destination:"models",scope:"allTabs",keywords:["usage","limits","quota","reset","plan","copilot","claude","codex"]},
       {id:"native.backends",title:"Agent Backends & Sign-ins",subtitle:"Ready backends and Add another backend setup",destination:"models",scope:"allTabs",keywords:["backends","claude","copilot","codex","sign in"],action:"backends"},
       {id:"native.policy",title:"Agent Policy & Privacy Gate",subtitle:"Allow/ask/deny guardrails and Privacy Gate routing",destination:"privacy",scope:"allTabs",keywords:["policy","privacy","gate","enforce","observe","rules"],action:"policy"},
       {id:"native.secrets",title:"Secrets Broker",subtitle:"Zero-exposure Bitwarden & Keychain credential names",destination:"privacy",scope:"allTabs",keywords:["secrets","bitwarden","keychain","credentials"],action:"secrets"},
@@ -181,6 +182,13 @@ extension RemoteControlServer {
       try{const sb=await api("/api/v1/sandbox/status");if(macSettingsState!==state)return;state.sandbox=sb;state.sandboxError="";renderMacSettings()}
       catch(err){if(macSettingsState!==state)return;state.sandbox=null;state.sandboxError=err?.message||"Could not read sandbox status";renderMacSettings()}
     }
+    async function loadMacUsageSummary(state){
+      if(state.usageLoading)return;
+      state.usageLoading=true;
+      try{const u=await api("/api/v1/copilot/usage");if(macSettingsState!==state)return;state.usage=u;state.usageError=""}
+      catch(err){if(macSettingsState!==state)return;state.usage=null;state.usageError=err?.message||"Usage limits unavailable"}
+      finally{if(macSettingsState===state){state.usageLoading=false;renderMacSettings()}}
+    }
     function selectMacSettingsDestination(state,id,options={}){
       state.activeDest=id;saveWebSettingsPage(id);state.mobileView="detail";
       state.highlightKey=options.fieldKey||null;
@@ -261,6 +269,19 @@ extension RemoteControlServer {
       const bucket=buckets[destMeta.id];
       const pageNode=el("section","settings-page"),heading=el("h3","",destMeta.title);
       heading.id=macSettingID("page",destMeta.id);pageNode.setAttribute("aria-labelledby",heading.id);pageNode.append(heading);
+      // Promote Usage Limits near the top of Models (and fetch once when opened).
+      if(destMeta.id==="models"){
+        if(!state.usage&&!state.usageError&&!state.usageLoading)loadMacUsageSummary(state);
+        const uBox=el("div","settings-section"),uHead=el("div","settings-section-head");
+        uHead.append(el("h4","","Usage Limits"),el("span","settings-scope",macSettingsScopeLabel("allTabs",data.mac)));
+        const summaryParts=[];
+        if(state.usage?.copilot?.premiumRequests?.percentUsed!=null)summaryParts.push(`Copilot: ${Math.round(state.usage.copilot.premiumRequests.percentUsed)}% used`);
+        if(state.usage?.claude?.fiveHour?.percentUsed!=null)summaryParts.push(`Claude 5h: ${Math.round(state.usage.claude.fiveHour.percentUsed)}% used`);
+        if(state.usage?.codex?.primary?.percentUsed!=null)summaryParts.push(`Codex: ${Math.round(state.usage.codex.primary.percentUsed)}% used`);
+        const uText=state.usageError?state.usageError:(summaryParts.length?summaryParts.join(" · "):state.usage?"All backend plan quotas within limits.":"Checking usage limits…");
+        const uRow=el("div","settings-row"),uBtn=el("button","control","Refresh Usage Limits");uBtn.type="button";uBtn.onclick=()=>loadMacUsageSummary(state);
+        uRow.append(el("p","settings-help",uText),uBtn);uBox.append(uHead,uRow);pageNode.append(uBox);
+      }
       for(const item of bucket.primary)pageNode.append(renderMacSettingsSectionBox(state,item,data.mac));
       // Native Web tool shortcuts inside their canonical destinations (never duplicating manifest fields).
       const shortcuts=[];

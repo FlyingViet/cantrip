@@ -230,6 +230,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                         content: content,
                         inspector: inspector
                     )
+                    .environment(\.cantripDuoBottomSafeInset, safe.bottom)
                     .padding(.leading, safe.leading)
                     .padding(.trailing, safe.trailing)
                 }
@@ -261,7 +262,9 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                 .transition(spaceDismissedBySwipe ? .identity : (reduceMotion ? .opacity : .move(edge: .trailing)))
             }
         }
-        .ignoresSafeArea(.container, edges: [.top, .leading, .trailing])
+        // Extend container surfaces (sidebar, hairline divider, chat canvas) cleanly to the bottom edge
+        // so there is no dead empty strip below the sidebar/composer, while still respecting `.keyboard`.
+        .ignoresSafeArea(.container, edges: .all)
         .onChange(of: geo.size, initial: true) { _, newSize in
             containerWidth = newSize.width
             onContainerSizeChange(newSize)
@@ -526,7 +529,10 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
                 .allowsHitTesting(!motion.isInteracting)
                 .transition(.identity)
             }
-            NavigationStack { content() }
+            NavigationStack {
+                content()
+                    .ignoresSafeArea(.container, edges: .bottom)
+            }
                 .environment(\.cantripDuoSpaceLeadingInset, spaceLeadingInset)
                 .environment(\.cantripDuoSpaceTrailingInset, spaceTrailingInset)
                 .environment(\.cantripTranscriptWidthFreeze, motion.widthFreeze)
@@ -675,9 +681,11 @@ private struct DuoSpaceOverlayLayer<SpaceOverlay: View>: View {
                 overlay(topLayout)
                     .environment(\.cantripDuoSpaceLeadingInset, topLayout.spaceHeaderLeadingInset)
                     .environment(\.cantripDuoSpaceTrailingInset, topLayout.spaceHeaderTrailingInset)
+                    .environment(\.cantripDuoBottomSafeInset, safe.bottom)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, safe.leading)
                     .padding(.trailing, safe.trailing)
+                    .padding(.bottom, safe.bottom)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CantripHomeTheme.canvasBackground.ignoresSafeArea())

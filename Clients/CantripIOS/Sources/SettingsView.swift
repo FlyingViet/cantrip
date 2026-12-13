@@ -19,11 +19,13 @@ struct SettingsView: View {
     var initialPage: SettingsDestination? = nil
     @Environment(\.dismiss) private var dismiss
     @State private var page: SettingsDestination?
+    @State private var showingUsageLimits = false
     @State private var fallback: CantripUsageFallback?
     @State private var searchText = ""
     @StateObject private var focusRouter = SettingsFocusRouter()
     @StateObject private var macSettings = CantripSettingsStore()
     @StateObject private var searchBackends: CantripBackendsStore
+    @StateObject private var rootUsage = CopilotUsageModel()
 
     init(
         env: HermesEnv,
@@ -102,6 +104,7 @@ struct SettingsView: View {
         // Clear any pending search focus when the user backs out to the root list or switches destinations manually.
         .onChange(of: page) { _, selected in
             if let selected {
+                showingUsageLimits = false
                 SettingsDestinationStore.save(selected)
                 if focusRouter.activeFocus?.destination != selected { focusRouter.clear() }
             } else {
@@ -139,6 +142,7 @@ struct SettingsView: View {
     }
 
     private func navigate(to focus: SettingsNavigationFocus) {
+        showingUsageLimits = false
         focusRouter.set(focus)
         page = focus.destination
     }
@@ -172,9 +176,13 @@ struct SettingsView: View {
                 .navigationSplitViewColumnWidth(min: 230, ideal: 260, max: 320)
         } detail: {
             NavigationStack {
-                pageView(page ?? .devices)
+                if showingUsageLimits {
+                    usageLimitsDetail
+                } else {
+                    pageView(page ?? .devices)
+                }
             }
-            .id(page)
+            .id(showingUsageLimits ? "usageLimits" : (page?.rawValue ?? "devices"))
         }
         .navigationSplitViewStyle(.balanced)
     }
@@ -200,14 +208,26 @@ struct SettingsView: View {
                         .ignoresSafeArea()
                 }
                 NavigationStack {
-                    pageView(page ?? .devices)
+                    if showingUsageLimits {
+                        usageLimitsDetail
+                    } else {
+                        pageView(page ?? .devices)
+                    }
                 }
-                .id(page)
+                .id(showingUsageLimits ? "usageLimits" : (page?.rawValue ?? "devices"))
                 .frame(width: layout.trailingWidth)
             }
         }
     }
     #endif
+
+    private var usageLimitsDetail: some View {
+        CopilotUsageView(model: rootUsage, remote: remote, embedded: true)
+            .task {
+                rootUsage.useSource(remote.usageIdentity)
+                await rootUsage.refresh { try await remote.copilotUsage() }
+            }
+    }
 
     private var home: some View {
         homeList
@@ -284,6 +304,30 @@ struct SettingsView: View {
         } else {
             Section {
                 SettingsStatusCard(remote: remote, fallback: fallback)
+                if showsSideBySide {
+                    Button {
+                        page = nil
+                        showingUsageLimits = true
+                    } label: {
+                        usageLimitsRowLabel
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!remote.isConfigured)
+                    .listRowBackground(showingUsageLimits ? Color.accentColor.opacity(0.22) : nil)
+                    .accessibilityAddTraits(showingUsageLimits ? .isSelected : [])
+                    .accessibilityIdentifier("settings.root.usageLimits")
+                } else {
+                    NavigationLink {
+                        usageLimitsDetail
+                            .settingsBack(to: "Settings")
+                    } label: {
+                        usageLimitsRowLabel
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.root.usageLimits")
+                }
                 SettingsPauseRow()
             }
             if let pending = macSettings.manifest?.pending {
@@ -293,14 +337,17 @@ struct SettingsView: View {
                 ForEach(SettingsDestination.available) { item in
                     #if os(iOS)
                     if showsSideBySide {
-                        Button { page = item } label: {
+                        Button {
+                            showingUsageLimits = false
+                            page = item
+                        } label: {
                             SettingsPageRow(page: item)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .contentShape(Rectangle())
                         }
                         .foregroundStyle(.primary)
-                        .listRowBackground(page == item ? Color.accentColor.opacity(0.22) : nil)
-                        .accessibilityAddTraits(page == item ? .isSelected : [])
+                        .listRowBackground(!showingUsageLimits && page == item ? Color.accentColor.opacity(0.22) : nil)
+                        .accessibilityAddTraits(!showingUsageLimits && page == item ? .isSelected : [])
                     } else {
                         NavigationLink(value: item) { SettingsPageRow(page: item) }
                     }
@@ -311,6 +358,26 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var usageLimitsRowLabel: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "gauge.with.dots.needle.33percent")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(.white)
+                .frame(width: 30, height: 30)
+                .background(Color.teal.gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Usage Limits")
+                    .foregroundStyle(.primary)
+                Text("Plan quotas, usage bars, and reset times")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+        .accessibilityElement(children: .combine)
     }
 
     @ViewBuilder

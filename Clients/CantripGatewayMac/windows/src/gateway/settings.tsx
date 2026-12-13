@@ -384,6 +384,13 @@ function SettingsApp(): JSX.Element {
 
               {current.id === "models" ? (
                 <>
+                  {state?.selectedID ? (
+                    <FormSection header={`Usage Limits · ${scopeLabel("allTabs", macName)}`}>
+                      <FormRow label="Plan quotas & resets">
+                        <span class="caption muted">View Copilot, Claude, Codex, and Antigravity plan limits in the main toolbar’s Usage Limits sheet or menu (⌘U).</span>
+                      </FormRow>
+                    </FormSection>
+                  ) : null}
                   <MacSettingsProjectedList
                     model={mac}
                     sections={toProjectedItems(modelPrimarySections, false)}

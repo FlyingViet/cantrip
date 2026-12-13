@@ -47,7 +47,6 @@ struct SettingsProjectedManifestSections<Fallback: View>: View {
                 macName: macName,
                 showScopeBadges: showScopeBadges,
                 highlightedFieldKey: highlightedFieldKey,
-                focus: focus,
                 fallback: fallback
             )
         } else {
@@ -83,11 +82,7 @@ private struct SettingsProjectedManifestBody<Fallback: View>: View {
     let macName: String
     let showScopeBadges: Bool
     let highlightedFieldKey: String?
-    let focus: SettingsNavigationFocus?
     let fallback: Fallback
-    @State private var pushedLinkSection: SettingsProjection.ProjectedSection?
-    @State private var localFocusGuard = SettingsFocusGuard()
-    @Environment(\.settingsFocusRouter) private var focusRouter
 
     struct SectionGroup: Identifiable {
         let id: String
@@ -108,85 +103,156 @@ private struct SettingsProjectedManifestBody<Fallback: View>: View {
     }
 
     var body: some View {
-        Group {
-            if let manifest = store.manifest {
-                if let pending = manifest.pending,
-                   SettingsProjection.ownsPending(destination, pending: pending, manifest: manifest) {
-                    SettingsPendingSection(store: store, pending: pending)
-                }
-                if !sections.isEmpty {
-                    ForEach(Self.groups(sections)) { group in
-                        if group.links {
-                            Section {
-                                ForEach(group.sections) { item in
-                                    NavigationLink {
-                                        SettingsManifestLinkPage(
-                                            store: store,
-                                            pageID: item.wirePageID,
-                                            sectionID: item.wireSectionID,
-                                            highlightedFieldKey: highlightedFieldKey
-                                        )
-                                        .settingsBack(to: destination.title)
-                                    } label: {
-                                        LabeledContent(item.section.title, value: item.section.summary ?? "")
-                                    }
-                                    .accessibilityIdentifier("settings.section.\(item.wireSectionID)")
+        // Emit bare, unmodified `Section`s only (NEVER attach `.navigationDestination` or `.onChange`
+        // to this Group inside a SwiftUI `Form`, which otherwise wraps empty results in a blank card
+        // and collapses multi-section headers/footers into a single malformed row).
+        if let manifest = store.manifest {
+            if let pending = manifest.pending,
+               SettingsProjection.ownsPending(destination, pending: pending, manifest: manifest) {
+                SettingsPendingSection(store: store, pending: pending)
+            }
+            if !sections.isEmpty {
+                ForEach(Self.groups(sections)) { group in
+                    if group.links {
+                        Section {
+                            ForEach(group.sections) { item in
+                                NavigationLink {
+                                    SettingsManifestLinkPage(
+                                        store: store,
+                                        pageID: item.wirePageID,
+                                        sectionID: item.wireSectionID,
+                                        highlightedFieldKey: highlightedFieldKey
+                                    )
+                                    .settingsBack(to: destination.title)
+                                } label: {
+                                    LabeledContent(item.section.title, value: item.section.summary ?? "")
                                 }
-                            } header: {
-                                if showScopeBadges, let first = group.sections.first {
-                                    SettingsScopeLabel.forKind(first.scope, macName: macName)
-                                }
+                                .accessibilityIdentifier("settings.section.\(item.wireSectionID)")
                             }
-                        } else if let item = group.sections.first {
-                            SettingsManifestSectionView(
-                                store: store,
-                                manifest: manifest,
-                                section: item.section,
-                                scopeBadge: showScopeBadges ? (item.scope, macName) : nil,
-                                highlightedFieldKey: highlightedFieldKey
-                            )
+                        } header: {
+                            if showScopeBadges, let first = group.sections.first {
+                                SettingsScopeLabel.forKind(first.scope, macName: macName)
+                            }
                         }
+                    } else if let item = group.sections.first {
+                        SettingsManifestSectionView(
+                            store: store,
+                            manifest: manifest,
+                            section: item.section,
+                            scopeBadge: showScopeBadges ? (item.scope, macName) : nil,
+                            highlightedFieldKey: highlightedFieldKey
+                        )
                     }
-                } else {
-                    fallback
                 }
             } else {
                 fallback
-                if store.manifest == nil, let error = store.loadError {
-                    Section {
-                        Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-                        Button("Retry") { Task { await store.load(force: true) } }
-                            .disabled(store.isLoading)
-                    }
+            }
+        } else {
+            fallback
+            if store.manifest == nil, let error = store.loadError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    Button("Retry") { Task { await store.load(force: true) } }
+                        .disabled(store.isLoading)
                 }
             }
         }
-        .navigationDestination(item: $pushedLinkSection) { item in
-            SettingsManifestLinkPage(
-                store: store,
-                pageID: item.wirePageID,
-                sectionID: item.wireSectionID,
-                highlightedFieldKey: focus?.fieldKey ?? highlightedFieldKey
-            )
-            .settingsBack(to: destination.title)
-        }
-        .onChange(of: focus?.nonce, initial: true) { _, _ in
-            guard let focus, focus.destination == destination, let targetSectionID = focus.sectionID,
-                  let match = sections.first(where: { $0.wireSectionID == targetSectionID && $0.section.link == true }) else { return }
-            let allowed: Bool
-            if let focusRouter {
-                allowed = focusRouter.consumeLinkPush(matching: destination)?.nonce == focus.nonce
-            } else {
-                allowed = localFocusGuard.consumeIfNew(focus, matching: destination) != nil
+    }
+}
+
+/// Attached to the enclosing `Form` / `List` (never to a child `Group` or `Section`) to handle
+/// programmatic Search navigation into linked manifest subpages and nested Advanced subpages.
+struct SettingsProjectedFocusNavigationModifier: ViewModifier {
+    let destination: SettingsDestination
+    let sections: [SettingsProjection.ProjectedSection]
+    let advancedSections: [SettingsProjection.ProjectedSection]
+    let advancedTitle: String
+    let macName: String
+    let showScopeBadges: Bool
+    let focus: SettingsNavigationFocus?
+    @Binding var pushAdvanced: Bool
+    @Environment(\.cantripSettings) private var store
+    @Environment(\.settingsFocusRouter) private var focusRouter
+    @State private var pushedLinkSection: SettingsProjection.ProjectedSection?
+    @State private var localFocusGuard = SettingsFocusGuard()
+
+    func body(content: Content) -> some View {
+        content
+            .navigationDestination(item: $pushedLinkSection) { item in
+                if let store {
+                    SettingsManifestLinkPage(
+                        store: store,
+                        pageID: item.wirePageID,
+                        sectionID: item.wireSectionID,
+                        highlightedFieldKey: focus?.fieldKey
+                    )
+                    .settingsBack(to: destination.title)
+                }
             }
-            if allowed { pushedLinkSection = match }
-        }
+            #if os(iOS)
+            .navigationDestination(isPresented: $pushAdvanced) {
+                SettingsAdvancedSubpage(
+                    destination: destination,
+                    title: advancedTitle,
+                    sections: advancedSections,
+                    macName: macName,
+                    showScopeBadges: showScopeBadges,
+                    highlightedFieldKey: focus?.fieldKey,
+                    focus: focus
+                )
+                .settingsBack(to: destination.title)
+            }
+            #endif
+            .onChange(of: focus?.nonce, initial: true) { _, _ in
+                guard let focus, focus.destination == destination else { return }
+                #if os(iOS)
+                if focus.openAdvanced, !advancedSections.isEmpty {
+                    let allowed = focusRouter != nil
+                        ? focusRouter!.consumeContainerPush(matching: destination)?.nonce == focus.nonce
+                        : localFocusGuard.consumeIfNew(focus, matching: destination) != nil
+                    if allowed { pushAdvanced = true }
+                    return
+                }
+                #endif
+                if let targetSectionID = focus.sectionID,
+                   let match = sections.first(where: { $0.wireSectionID == targetSectionID && $0.section.link == true }) {
+                    let allowed = focusRouter != nil
+                        ? focusRouter!.consumeLinkPush(matching: destination)?.nonce == focus.nonce
+                        : localFocusGuard.consumeIfNew(focus, matching: destination) != nil
+                    if allowed { pushedLinkSection = match }
+                }
+            }
+    }
+}
+
+extension View {
+    func settingsProjectedNavigation(
+        destination: SettingsDestination,
+        sections: [SettingsProjection.ProjectedSection],
+        advancedSections: [SettingsProjection.ProjectedSection] = [],
+        advancedTitle: String = "Advanced",
+        macName: String,
+        showScopeBadges: Bool = false,
+        focus: SettingsNavigationFocus? = nil,
+        pushAdvanced: Binding<Bool> = .constant(false)
+    ) -> some View {
+        modifier(SettingsProjectedFocusNavigationModifier(
+            destination: destination,
+            sections: sections,
+            advancedSections: advancedSections,
+            advancedTitle: advancedTitle,
+            macName: macName,
+            showScopeBadges: showScopeBadges,
+            focus: focus,
+            pushAdvanced: pushAdvanced
+        ))
     }
 }
 
 /// Nested Advanced entry: pushes a compact subpage on folded iOS (avoiding long inline accordions
 /// and supporting automatic route-based push from Search hits) and renders a clean DisclosureGroup
-/// on macOS / desktop. Never renders when `sections` is empty.
+/// on macOS / desktop. Never renders when `sections` is empty; keeps `.navigationDestination` on
+/// the enclosing `Form` via `pushAdvanced` binding so the `Section` stays native and unmodified.
 struct SettingsAdvancedGroup: View {
     let destination: SettingsDestination
     let title: String
@@ -195,10 +261,29 @@ struct SettingsAdvancedGroup: View {
     let macName: String
     var showScopeBadges: Bool = false
     var focus: SettingsNavigationFocus? = nil
+    @Binding var pushAdvanced: Bool
     @State private var expanded = false
-    @State private var pushAdvanced = false
-    @State private var localFocusGuard = SettingsFocusGuard()
     @Environment(\.settingsFocusRouter) private var focusRouter
+
+    init(
+        destination: SettingsDestination,
+        title: String,
+        subtitle: String,
+        sections: [SettingsProjection.ProjectedSection],
+        macName: String,
+        showScopeBadges: Bool = false,
+        focus: SettingsNavigationFocus? = nil,
+        pushAdvanced: Binding<Bool> = .constant(false)
+    ) {
+        self.destination = destination
+        self.title = title
+        self.subtitle = subtitle
+        self.sections = sections
+        self.macName = macName
+        self.showScopeBadges = showScopeBadges
+        self.focus = focus
+        _pushAdvanced = pushAdvanced
+    }
 
     var body: some View {
         if !sections.isEmpty {
@@ -221,29 +306,11 @@ struct SettingsAdvancedGroup: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.tertiary)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("settings.advanced.\(destination.rawValue)")
-            }
-            .navigationDestination(isPresented: $pushAdvanced) {
-                SettingsAdvancedSubpage(
-                    destination: destination,
-                    title: title,
-                    sections: sections,
-                    macName: macName,
-                    showScopeBadges: showScopeBadges,
-                    highlightedFieldKey: focus?.fieldKey,
-                    focus: focus
-                )
-                .settingsBack(to: destination.title)
-            }
-            .onChange(of: focus?.nonce, initial: true) { _, _ in
-                guard let focus, focus.destination == destination, focus.openAdvanced else { return }
-                let allowed = focusRouter != nil
-                    ? focusRouter!.consumeContainerPush(matching: destination)?.nonce == focus.nonce
-                    : localFocusGuard.consumeIfNew(focus, matching: destination) != nil
-                if allowed { pushAdvanced = true }
             }
             #else
             Section {
@@ -263,15 +330,15 @@ struct SettingsAdvancedGroup: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .accessibilityIdentifier("settings.advanced.\(destination.rawValue)")
-            }
-            .onChange(of: focus?.nonce, initial: true) { _, _ in
-                guard let focus, focus.destination == destination, focus.openAdvanced else { return }
-                let allowed = focusRouter != nil
-                    ? focusRouter!.consumeContainerPush(matching: destination)?.nonce == focus.nonce
-                    : localFocusGuard.consumeIfNew(focus, matching: destination) != nil
-                if allowed { expanded = true }
+                .onChange(of: focus?.nonce, initial: true) { _, _ in
+                    guard let focus, focus.destination == destination, focus.openAdvanced else { return }
+                    if focusRouter?.consumeContainerPush(matching: destination)?.nonce == focus.nonce {
+                        expanded = true
+                    }
+                }
             }
             #endif
         }
@@ -299,6 +366,13 @@ struct SettingsAdvancedSubpage: View {
             )
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: destination,
+            sections: sections,
+            macName: macName,
+            showScopeBadges: showScopeBadges,
+            focus: focus
+        )
         .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -488,6 +562,7 @@ struct SettingsManifestFieldRow: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, highlighted ? 4 : 0)
         .padding(.horizontal, highlighted ? 6 : 0)
         .background(highlighted ? Color.accentColor.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: 8))

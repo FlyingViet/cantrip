@@ -61,13 +61,20 @@ struct SettingsVoiceAlertsPage: View {
             DictationSettingsSection(remote: remote)
             replyVoice
 
-            // 3. Notifications & Live Activities (This device — iOS only)
+            // 3. Notifications & Live Activities (This device — iOS only; CantripNotificationSettingsSection
+            // already includes CantripLiveStatusSettingsSection so it is not duplicated here).
             #if os(iOS)
             CantripNotificationSettingsSection(remote: remote)
-            CantripLiveStatusSettingsSection()
             #endif
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: .voice,
+            sections: projectedVoiceSections,
+            macName: remote.macName,
+            showScopeBadges: true,
+            focus: focus
+        )
         .navigationTitle(SettingsDestination.voice.title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -266,6 +273,13 @@ struct SettingsGeneralPage: View {
             }
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: .general,
+            sections: projected.primary,
+            macName: remote.macName,
+            showScopeBadges: true,
+            focus: focus
+        )
         .navigationTitle(SettingsDestination.general.title)
         .navigationBarTitleDisplayMode(.inline)
         .task {
@@ -284,6 +298,7 @@ struct SettingsWorkspaceMemoryPage: View {
     var focus: SettingsNavigationFocus? = nil
     var onNavigate: (SettingsNavigationFocus) -> Void = { _ in }
     @Environment(\.cantripSettings) private var macSettings
+    @State private var pushAdvanced = false
 
     private var projected: SettingsProjection.ProjectedDestination {
         SettingsProjection.project(macSettings?.manifest)[.workspace]
@@ -336,10 +351,20 @@ struct SettingsWorkspaceMemoryPage: View {
                 subtitle: "Child-tab limits, build queue, simulator pool, and storage upkeep",
                 sections: projected.advanced,
                 macName: remote.macName,
-                focus: focus
+                focus: focus,
+                pushAdvanced: $pushAdvanced
             )
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: .workspace,
+            sections: projected.primary,
+            advancedSections: projected.advanced,
+            advancedTitle: "Advanced workspace & storage",
+            macName: remote.macName,
+            focus: focus,
+            pushAdvanced: $pushAdvanced
+        )
         .navigationTitle(SettingsDestination.workspace.title)
         .navigationBarTitleDisplayMode(.inline)
     }
@@ -355,6 +380,7 @@ struct SettingsToolsPage: View {
     /// Opens Cantrip Home's chat, where GitHub's sign-in code shows.
     var onOpenHome: () -> Void = {}
     @Environment(\.cantripSettings) private var macSettings
+    @State private var pushAdvanced = false
     /// The Mac's GitHub sign-in status, from GET /api/v1/backends.
     @StateObject private var backends: CantripBackendsStore
 
@@ -377,22 +403,12 @@ struct SettingsToolsPage: View {
     }
 
     var body: some View {
-        CantripMCPServersView(
+        CantripMCPServersContainerView(
             remote: remote,
             tabID: nil,
             embedded: true,
-            extra: AnyView(Group {
-                if let macTools { macTools }
-                SettingsAdvancedGroup(
-                    destination: .tools,
-                    title: "Advanced tool settings",
-                    subtitle: "Code Mode sandboxed chaining and custom CLI executable paths",
-                    sections: projected.advanced,
-                    macName: remote.macName,
-                    focus: focus
-                )
-            }),
-            leading: AnyView(Group {
+            leading: {
+                Section { SettingsScopeLabel.allTabs(on: remote.macName) }
                 SettingsGitHubSection(remote: remote, backends: backends, onOpenHome: onOpenHome)
                 Section {
                     NavigationLink {
@@ -421,15 +437,29 @@ struct SettingsToolsPage: View {
                     highlightedFieldKey: focus?.fieldKey,
                     focus: focus
                 )
-            })
+            },
+            extra: {
+                if let macTools { macTools }
+                SettingsAdvancedGroup(
+                    destination: .tools,
+                    title: "Advanced tool settings",
+                    subtitle: "Code Mode sandboxed chaining and custom CLI executable paths",
+                    sections: projected.advanced,
+                    macName: remote.macName,
+                    focus: focus,
+                    pushAdvanced: $pushAdvanced
+                )
+            }
         )
-        .safeAreaInset(edge: .top, spacing: 0) {
-            SettingsScopeLabel.allTabs(on: remote.macName)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal)
-                .padding(.vertical, 6)
-                .background(.bar)
-        }
+        .settingsProjectedNavigation(
+            destination: .tools,
+            sections: projected.primary,
+            advancedSections: projected.advanced,
+            advancedTitle: "Advanced tool settings",
+            macName: remote.macName,
+            focus: focus,
+            pushAdvanced: $pushAdvanced
+        )
         .navigationTitle(SettingsDestination.tools.title)
         .task { await backends.poll() }
     }
@@ -445,6 +475,7 @@ struct SettingsDevicesPage: View {
     var focus: SettingsNavigationFocus? = nil
     var onNavigate: (SettingsNavigationFocus) -> Void = { _ in }
     @Environment(\.cantripSettings) private var macSettings
+    @State private var pushAdvanced = false
 
     private var projected: SettingsProjection.ProjectedDestination {
         SettingsProjection.project(macSettings?.manifest)[.devices]
@@ -456,46 +487,56 @@ struct SettingsDevicesPage: View {
             env: env,
             remote: remote,
             canChangeGateway: canChangeGateway,
-            navigationTitleText: SettingsDestination.devices.title,
-            manifestContent: AnyView(Group {
-                SettingsProjectedManifestSections(
-                    destination: .devices,
-                    sections: projected.primary,
-                    macName: remote.macName,
-                    showScopeBadges: true,
-                    highlightedFieldKey: focus?.fieldKey,
-                    focus: focus
-                )
-                Section {
-                    NavigationLink {
-                        CantripMacAccessView(remote: remote)
-                            .settingsBack(to: SettingsDestination.devices.title)
-                    } label: {
-                        Label(SettingsAboutPage.macAccessTitle, systemImage: "display")
-                    }
-                    .disabled(!remote.isConfigured)
-                    .accessibilityIdentifier("settings.macAccess")
-                    Button {
-                        onNavigate(SettingsNavigationFocus(destination: .privacy))
-                    } label: {
-                        Label("How Cantrip Protects Mac Access & Pairing", systemImage: "hand.raised")
-                    }
-                    .accessibilityIdentifier("settings.devices.privacyLink")
-                } header: {
-                    SettingsScopedSectionHeader(title: "Mac Screen & Permissions", scope: .thisMac, macName: remote.macName)
-                } footer: {
-                    Text(SettingsAboutPage.macAccessFooter)
+            navigationTitleText: SettingsDestination.devices.title
+        ) {
+            SettingsProjectedManifestSections(
+                destination: .devices,
+                sections: projected.primary,
+                macName: remote.macName,
+                showScopeBadges: true,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            )
+            Section {
+                NavigationLink {
+                    CantripMacAccessView(remote: remote)
+                        .settingsBack(to: SettingsDestination.devices.title)
+                } label: {
+                    Label(SettingsAboutPage.macAccessTitle, systemImage: "display")
                 }
-                SettingsAdvancedGroup(
-                    destination: .devices,
-                    title: "Advanced network ports",
-                    subtitle: "Loopback HTTP port for Tailscale Serve and optional pinned LAN direct port",
-                    sections: projected.advanced,
-                    macName: remote.macName,
-                    showScopeBadges: true,
-                    focus: focus
-                )
-            })
+                .disabled(!remote.isConfigured)
+                .accessibilityIdentifier("settings.macAccess")
+                Button {
+                    onNavigate(SettingsNavigationFocus(destination: .privacy))
+                } label: {
+                    Label("How Cantrip Protects Mac Access & Pairing", systemImage: "hand.raised")
+                }
+                .accessibilityIdentifier("settings.devices.privacyLink")
+            } header: {
+                SettingsScopedSectionHeader(title: "Mac Screen & Permissions", scope: .thisMac, macName: remote.macName)
+            } footer: {
+                Text(SettingsAboutPage.macAccessFooter)
+            }
+            SettingsAdvancedGroup(
+                destination: .devices,
+                title: "Advanced network ports",
+                subtitle: "Loopback HTTP port for Tailscale Serve and optional pinned LAN direct port",
+                sections: projected.advanced,
+                macName: remote.macName,
+                showScopeBadges: true,
+                focus: focus,
+                pushAdvanced: $pushAdvanced
+            )
+        }
+        .settingsProjectedNavigation(
+            destination: .devices,
+            sections: projected.primary,
+            advancedSections: projected.advanced,
+            advancedTitle: "Advanced network ports",
+            macName: remote.macName,
+            showScopeBadges: true,
+            focus: focus,
+            pushAdvanced: $pushAdvanced
         )
     }
 }

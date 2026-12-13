@@ -4,12 +4,13 @@ import SwiftUI
 /// shows whether it's the active Mac and when this device last reached it; its page switches to
 /// it, re-enters its pairing token or removes it. Hermes gateways show below while a Hermes
 /// backend is in the picker.
-struct SettingsMacsPage: View {
+struct SettingsMacsPage<ManifestContent: View>: View {
     @ObservedObject var env: HermesEnv
     @ObservedObject var remote: CantripRemoteModel
     var canChangeGateway = true
     var navigationTitleText = "Macs"
-    var manifestContent: AnyView? = nil
+    let hasCustomManifest: Bool
+    let manifestContent: ManifestContent
     @ObservedObject private var servers: ServerProfiles
     @State private var pairing = false
 
@@ -18,13 +19,29 @@ struct SettingsMacsPage: View {
         remote: CantripRemoteModel,
         canChangeGateway: Bool = true,
         navigationTitleText: String = "Macs",
-        manifestContent: AnyView? = nil
+        @ViewBuilder manifestContent: () -> ManifestContent
     ) {
         self.env = env
         self.remote = remote
         self.canChangeGateway = canChangeGateway
         self.navigationTitleText = navigationTitleText
-        self.manifestContent = manifestContent
+        self.hasCustomManifest = true
+        self.manifestContent = manifestContent()
+        _servers = ObservedObject(wrappedValue: remote.servers)
+    }
+
+    init(
+        env: HermesEnv,
+        remote: CantripRemoteModel,
+        canChangeGateway: Bool = true,
+        navigationTitleText: String = "Macs"
+    ) where ManifestContent == EmptyView {
+        self.env = env
+        self.remote = remote
+        self.canChangeGateway = canChangeGateway
+        self.navigationTitleText = navigationTitleText
+        self.hasCustomManifest = false
+        self.manifestContent = EmptyView()
         _servers = ObservedObject(wrappedValue: remote.servers)
     }
 
@@ -68,7 +85,7 @@ struct SettingsMacsPage: View {
                         .textSelection(.enabled)
                 }
             }
-            if let manifestContent {
+            if hasCustomManifest {
                 manifestContent
             } else {
                 SettingsManifestSections(page: "macs")

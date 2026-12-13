@@ -91,7 +91,7 @@ extension ChatView {
         .frame(maxWidth: usesWideReadingColumn ? CantripHomeTheme.composerMaxWidth : .infinity)
         .padding(.horizontal, usesWideReadingColumn ? 20 : 12)
         .padding(.top, vm.activeLane.usesCantripRemote ? 6 : 8)
-        .padding(.bottom, vm.activeLane.usesCantripRemote ? 10 : 8)
+        .padding(.bottom, max(vm.activeLane.usesCantripRemote ? 10 : 8, duoBottomSafeInset))
         .frame(maxWidth: .infinity)
         .background {
             if vm.activeLane.usesCantripRemote {

@@ -1,5 +1,11 @@
 import SwiftUI
 
+extension EnvironmentValues {
+    /// Bottom hardware safe-area inset (home indicator clearance when keyboard is hidden; 0 when keyboard is shown)
+    /// propagated into Duo shell columns so surfaces fill edge-to-edge without interactive controls colliding.
+    @Entry var cantripDuoBottomSafeInset: CGFloat = 0
+}
+
 /// Unified compact sidebar/drawer footer combining a clickable multi-server selector (friendly host
 /// name + connection status dot + server switcher/details popover) with the Local model button.
 struct CantripServerSelectorFooter: View {
@@ -22,6 +28,7 @@ struct CantripServerSelectorFooter: View {
     @State private var showingPairSheet = false
     @State private var switchingServerID: UUID?
     @State private var switchError: String?
+    @Environment(\.cantripDuoBottomSafeInset) private var duoBottomSafeInset
 
     /// Renders the server selector menu content directly (shared by the interactive popover and UI verification).
     var serverMenuContent: some View {
@@ -120,7 +127,7 @@ struct CantripServerSelectorFooter: View {
         }
         .padding(.horizontal, 12)
         .padding(.top, 9)
-        .padding(.bottom, 10)
+        .padding(.bottom, max(10, duoBottomSafeInset))
         .overlay(alignment: .top) {
             Rectangle()
                 .fill(CantripHomeTheme.hairline)

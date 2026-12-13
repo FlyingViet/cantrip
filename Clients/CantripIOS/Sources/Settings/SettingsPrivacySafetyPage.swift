@@ -250,6 +250,13 @@ struct SettingsPrivacySafetyPage: View {
             }
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: .privacy,
+            sections: projected.primary,
+            macName: remote.macName,
+            showScopeBadges: true,
+            focus: focus
+        )
         .navigationTitle(SettingsDestination.privacy.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }

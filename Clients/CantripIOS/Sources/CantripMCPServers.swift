@@ -48,7 +48,9 @@ struct CantripMCPState: Decodable, Equatable {
 
 /// Settings for shared MCP servers: connect remote ones (the page opens in the Mac's agent
 /// Chrome), approve the consent page from here, and switch servers per backend or per tab.
-struct CantripMCPServersView: View {
+typealias CantripMCPServersView = CantripMCPServersContainerView<EmptyView, EmptyView>
+
+struct CantripMCPServersContainerView<Leading: View, Extra: View>: View {
     @ObservedObject var remote: CantripRemoteModel
     /// The tab the sheet was opened from, for its own switches.
     let tabID: String?
@@ -56,24 +58,44 @@ struct CantripMCPServersView: View {
     /// opens its sign-in and switches.
     var embedded = false
     /// More sections at the end (Gateway Mac's local model tools).
-    var extra: AnyView? = nil
+    let extra: Extra
     /// Sections before the servers (Settings' GitHub sign-in).
-    var leading: AnyView? = nil
+    let leading: Leading
     @Environment(\.dismiss) private var dismiss
     @State private var snapshot: CantripMCPSnapshot?
     @State private var error: String?
     @State private var working: String?
-    static let backends = ["Copilot", "Claude Code", "Codex", "Antigravity"]
-    static let roles: [(id: String, label: String)] = [
-        ("home", "Home"),
-        ("agents", "Agents"),
-        ("tabs", "Project Tabs"),
-    ]
+    static var backends: [String] { ["Copilot", "Claude Code", "Codex", "Antigravity"] }
+    static var roles: [(id: String, label: String)] {
+        [
+            ("home", "Home"),
+            ("agents", "Agents"),
+            ("tabs", "Project Tabs"),
+        ]
+    }
+
+    init(
+        remote: CantripRemoteModel,
+        tabID: String?,
+        embedded: Bool = false,
+        @ViewBuilder leading: () -> Leading,
+        @ViewBuilder extra: () -> Extra
+    ) {
+        self.remote = remote
+        self.tabID = tabID
+        self.embedded = embedded
+        self.leading = leading()
+        self.extra = extra()
+    }
+
+    init(remote: CantripRemoteModel, tabID: String?, embedded: Bool = false) where Leading == EmptyView, Extra == EmptyView {
+        self.init(remote: remote, tabID: tabID, embedded: embedded, leading: { EmptyView() }, extra: { EmptyView() })
+    }
 
     var body: some View {
         CantripSheetStack(embedded: embedded) {
             List {
-                if let leading { leading }
+                leading
                 Section {
                     Text("Every backend on your Mac shares these servers. Sign-ins open in the Mac's agent Chrome; approve them here.")
                         .font(.footnote).foregroundStyle(.secondary)
@@ -119,9 +141,9 @@ struct CantripMCPServersView: View {
                         }
                     }
                 }
-                if let extra { extra }
+                extra
             }
-            .navigationTitle(embedded ? "Tools & sign-ins" : "MCP Servers")
+            .navigationTitle(embedded ? SettingsDestination.tools.title : "MCP Servers")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if !embedded {

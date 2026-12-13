@@ -569,3 +569,162 @@ final class SettingsMapTests: XCTestCase {
         }
     }
 }
+
+@MainActor
+final class CantripDuoBottomFillTests: XCTestCase {
+    func testUnfoldedDuoShellFillsBottomEdgeAndPropagatesHomeIndicatorInset() throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let suite = "duo-bottom-fill-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })
+        )
+        let remote = CantripRemoteModel(servers: profiles)
+
+        struct FooterAndComposerProbe: View {
+            @ObservedObject var remote: CantripRemoteModel
+            @Environment(\.cantripDuoBottomSafeInset) private var inset
+            let onReport: (CGFloat, CGFloat) -> Void
+            var body: some View {
+                VStack(spacing: 0) {
+                    Spacer()
+                    HStack(spacing: 8) {
+                        Text("Message Pip…")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        Image(systemName: "arrow.up.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(Color.accentColor)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
+                    .background(CantripHomeTheme.cardFill, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(CantripHomeTheme.cardBorder, lineWidth: 1))
+                    .padding(.horizontal, 20)
+                    .padding(.top, 6)
+                    .padding(.bottom, max(10, inset))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(CantripHomeTheme.canvasBackground)
+                .toolbar(.hidden, for: .navigationBar)
+                .background(
+                    GeometryReader { proxy in
+                        Color.clear
+                            .onChange(of: proxy.frame(in: .global).maxY, initial: true) { _, y in
+                                onReport(inset, y)
+                            }
+                            .onChange(of: inset, initial: true) { _, v in
+                                onReport(v, proxy.frame(in: .global).maxY)
+                            }
+                    }
+                )
+            }
+        }
+
+        func measurePose(height: CGFloat, bottomInset: CGFloat, keyboardRaised: Bool, saveShotPath: String?) -> (inset: CGFloat, sidebarMaxY: CGFloat, chatMaxY: CGFloat) {
+            var observedInset: CGFloat = -1
+            var sidebarMaxY: CGFloat = 0
+            var chatMaxY: CGFloat = 0
+
+            let nav = ChatNavigationView(
+                isTabListPresented: .constant(false),
+                hasTabs: true,
+                canSelectTabs: true,
+                allowsSidebar: false,
+                showsPersistentSidebar: true,
+                usesDuoTopBar: true,
+                showsDuoTopBar: true,
+                sidebar: { _, _ in EmptyView() },
+                content: {
+                    FooterAndComposerProbe(remote: remote) { inset, maxY in
+                        observedInset = inset
+                        chatMaxY = maxY
+                    }
+                },
+                persistentSidebar: {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        CantripServerSelectorFooter(
+                            remote: remote,
+                            isLocalActive: false,
+                            onSelectLocal: {},
+                            onManageHosts: {}
+                        )
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(CantripHomeTheme.sidebarBackground, ignoresSafeAreaEdges: .all)
+                    .background(
+                        GeometryReader { proxy in
+                            Color.clear
+                                .onAppear { sidebarMaxY = proxy.frame(in: .global).maxY }
+                                .onChange(of: proxy.frame(in: .global).maxY, initial: true) { _, y in sidebarMaxY = y }
+                        }
+                    )
+                },
+                persistentRail: { EmptyView() },
+                duoTopBar: { _ in
+                    HStack {
+                        Text(keyboardRaised ? "Cantrip · Unfolded Duo (Keyboard Raised)" : "Cantrip · Unfolded Duo (Keyboard Hidden)")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.white)
+                        Spacer()
+                    }
+                    .padding(.horizontal, 16)
+                },
+                inspector: { EmptyView() },
+                duoSpaceOverlay: { _ in EmptyView() }
+            )
+            .preferredColorScheme(.dark)
+
+            let controller = UIHostingController(rootView: nav)
+            if keyboardRaised {
+                // Simulate software keyboard cropping the viewport above the home indicator (`safe.bottom == 0`).
+                controller.safeAreaRegions = []
+            } else {
+                // Preserve real hardware container safe-area insets (home indicator clearance > 0).
+                controller.additionalSafeAreaInsets = UIEdgeInsets(top: 0, left: 0, bottom: bottomInset, right: 0)
+            }
+            let window = UIWindow(windowScene: scene)
+            window.overrideUserInterfaceStyle = .dark
+            window.frame = CGRect(x: 0, y: 0, width: 951, height: height)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            defer { window.isHidden = true }
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
+            RunLoop.main.run(until: Date().addingTimeInterval(0.15))
+
+            if let saveShotPath {
+                let renderer = UIGraphicsImageRenderer(bounds: window.bounds)
+                let image = renderer.image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                    if !keyboardRaised {
+                        let pillW: CGFloat = 134, pillH: CGFloat = 5
+                        let pill = CGRect(x: (window.bounds.width - pillW) / 2, y: window.bounds.height - 8 - pillH, width: pillW, height: pillH)
+                        UIColor.white.withAlphaComponent(0.55).setFill()
+                        UIBezierPath(roundedRect: pill, cornerRadius: 2.5).fill()
+                    }
+                }
+                try? image.pngData()?.write(to: URL(fileURLWithPath: saveShotPath))
+            }
+            return (observedInset, sidebarMaxY, chatMaxY)
+        }
+
+        let shotDir = ProcessInfo.processInfo.environment["CANTRIP_UI_QA_SHOT_DIR"]
+        // 1. Keyboard hidden (unfolded Duo landscape 951x669, hardware home indicator inset active)
+        let hidden = measurePose(height: 669, bottomInset: 0, keyboardRaised: false, saveShotPath: shotDir.map { "\($0)/duo-unfolded-kb-hidden.png" })
+        XCTAssertEqual(hidden.sidebarMaxY, 669, accuracy: 2, "Sidebar must extend cleanly to the bottom edge (zero dead strip)")
+        XCTAssertEqual(hidden.chatMaxY, 669, accuracy: 2, "Chat canvas must extend cleanly to the bottom edge (zero dead strip)")
+        XCTAssertGreaterThanOrEqual(hidden.inset, 20, "Home indicator inset must propagate so footer & composer clear the gesture bar")
+
+        // 2. Keyboard raised (viewport shrinks above keyboard, bottomInset drops to 0)
+        let raised = measurePose(height: 390, bottomInset: 0, keyboardRaised: true, saveShotPath: shotDir.map { "\($0)/duo-unfolded-kb-raised.png" })
+        XCTAssertEqual(raised.sidebarMaxY, 390, accuracy: 2, "Sidebar must sit flush with top of software keyboard")
+        XCTAssertEqual(raised.chatMaxY, 390, accuracy: 2, "Chat composer container must sit flush above software keyboard")
+        XCTAssertEqual(raised.inset, 0, accuracy: 1, "Bottom hardware inset must drop to 0 when keyboard is shown")
+    }
+}

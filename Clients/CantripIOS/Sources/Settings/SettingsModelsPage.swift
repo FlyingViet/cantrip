@@ -54,6 +54,24 @@ struct SettingsModelsPage: View {
             }
             Section { SettingsScopeLabel.allTabs(on: remote.macName) }
 
+            // Promoted near the top of Models so backend plan quotas and resets are immediately reachable.
+            Section {
+                NavigationLink {
+                    CopilotUsageView(model: usage, remote: remote, embedded: true)
+                        .task {
+                            usage.useSource(remote.usageIdentity)
+                            await usage.refresh { try await remote.copilotUsage() }
+                        }
+                        .settingsBack(to: SettingsDestination.models.title)
+                } label: {
+                    Label("Usage Limits", systemImage: "gauge.with.dots.needle.33percent")
+                }
+                .disabled(!remote.isConfigured)
+                .accessibilityIdentifier("settings.usageLimits")
+            } footer: {
+                Text("How much of each backend's plan is used, and when it resets.")
+            }
+
             // Active default backend + Ready/Needs-Sign-In backend model configurations.
             SettingsProjectedManifestSections(
                 destination: .models,
@@ -117,24 +135,27 @@ struct SettingsModelsPage: View {
 
             tiersSection
             CantripUsageFallbackSection(model: remote, fallback: $fallback)
-            Section {
-                NavigationLink {
-                    CopilotUsageView(model: usage, remote: remote, embedded: true)
-                        .task {
-                            usage.useSource(remote.usageIdentity)
-                            await usage.refresh { try await remote.copilotUsage() }
-                        }
-                        .settingsBack(to: SettingsDestination.models.title)
-                } label: {
-                    Label("Usage Limits", systemImage: "gauge.with.dots.needle.33percent")
-                }
-                .disabled(!remote.isConfigured)
-                .accessibilityIdentifier("settings.usageLimits")
-            } footer: {
-                Text("How much of each backend's plan is used, and when it resets.")
-            }
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: .models,
+            sections: partitionedSections.primary,
+            macName: remote.macName,
+            focus: focus
+        )
+        #if os(iOS)
+        .navigationDestination(isPresented: $showUnavailableBackends) {
+            SettingsUnavailableBackendsSubpage(
+                backends: backends,
+                unavailableStatuses: partitionedBackends.unavailable,
+                unavailableSections: partitionedSections.unavailable,
+                macName: remote.macName,
+                highlightedFieldKey: focus?.fieldKey,
+                focus: focus
+            )
+            .settingsBack(to: SettingsDestination.models.title)
+        }
+        #endif
         .navigationTitle(SettingsDestination.models.title)
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
@@ -174,21 +195,11 @@ struct SettingsModelsPage: View {
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.tertiary)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("settings.models.addBackend")
-        }
-        .navigationDestination(isPresented: $showUnavailableBackends) {
-            SettingsUnavailableBackendsSubpage(
-                backends: backends,
-                unavailableStatuses: partitionedBackends.unavailable,
-                unavailableSections: partitionedSections.unavailable,
-                macName: remote.macName,
-                highlightedFieldKey: focus?.fieldKey,
-                focus: focus
-            )
-            .settingsBack(to: SettingsDestination.models.title)
         }
         #else
         Section {
@@ -299,6 +310,12 @@ private struct SettingsUnavailableBackendsSubpage: View {
             )
         }
         .formStyle(.grouped)
+        .settingsProjectedNavigation(
+            destination: .models,
+            sections: unavailableSections,
+            macName: macName,
+            focus: focus
+        )
         .navigationTitle("Add another backend")
         .navigationBarTitleDisplayMode(.inline)
     }
