@@ -261,6 +261,54 @@ struct CantripSpaceDetail: Decodable, Equatable, Sendable {
         }
         return result
     }
+
+    /// True when opening this Space should kick off an immediate background data-only refresh
+    /// (stale-while-revalidate) so cached data renders instantly while fresh tool telemetry arrives.
+    func needsImmediateRevalidate(now: Date = Date(), staleAfter: TimeInterval = 5) -> Bool {
+        if space.refreshing { return true }
+        guard space.sources.contains("tool"), space.problems.isEmpty else { return false }
+        guard let refreshedAt = space.refreshedAt else { return true }
+        return now.timeIntervalSince(refreshedAt) >= staleAfter
+    }
+}
+
+/// Wire response for `GET /api/v1/home/spaces/<id>` and `POST /api/v1/home/spaces/<id>/refresh`.
+/// When the client sent a matching `X-Cantrip-Bundle-Revision`, the host omits `bundle` and sets
+/// `bundleUnchanged: true`; `resolve(preserving:)` merges it with the client's cached bundle.
+struct CantripSpaceDetailResponse: Decodable {
+    var space: CantripSpaceSummary
+    var bundle: CantripSpaceBundle?
+    var bundleUnchanged: Bool?
+    var bundleRevision: String?
+    var state: [String: CantripAnyJSON]?
+    var stateRevision: String?
+    var data: [String: CantripAnyJSON]?
+    var actions: [CantripSpaceAction]?
+    var refreshAfter: Int?
+
+    func resolve(preserving existingBundle: CantripSpaceBundle?) throws -> CantripSpaceDetail {
+        let resolvedBundle: CantripSpaceBundle
+        if let bundle {
+            resolvedBundle = bundle
+        } else if let existingBundle,
+                  !existingBundle.revision.isEmpty,
+                  (bundleUnchanged == true
+                   || bundleRevision?.caseInsensitiveCompare(existingBundle.revision) == .orderedSame
+                   || space.bundleRevision.caseInsensitiveCompare(existingBundle.revision) == .orderedSame) {
+            resolvedBundle = existingBundle
+        } else {
+            throw CantripRemoteError.invalidResponse
+        }
+        return CantripSpaceDetail(
+            space: space,
+            bundle: resolvedBundle,
+            state: state ?? [:],
+            stateRevision: stateRevision ?? space.stateRevision,
+            data: CantripSpaceDetail.hydrateData(data ?? [:]),
+            actions: actions ?? [],
+            refreshAfter: max(5, refreshAfter ?? 15)
+        )
+    }
 }
 
 struct CantripSpacesSnapshot: Equatable, Sendable {
@@ -488,8 +536,23 @@ extension CantripRemoteAPI {
 
     static let compactSpaceDataHeaders = ["X-Cantrip-Space-Data": "compact"]
 
-    func homeSpace(id: String) async throws -> CantripSpaceDetail {
-        try await request(path: try Self.homeSpacePath(id), extraHeaders: Self.compactSpaceDataHeaders)
+    static func spaceHeaders(knownBundleRevision: String? = nil, revalidate: Bool = false) -> [String: String] {
+        var headers = compactSpaceDataHeaders
+        if let revision = knownBundleRevision?.trimmingCharacters(in: .whitespacesAndNewlines), !revision.isEmpty {
+            headers["X-Cantrip-Bundle-Revision"] = revision
+        }
+        if revalidate {
+            headers["X-Cantrip-Space-Revalidate"] = "1"
+        }
+        return headers
+    }
+
+    func homeSpace(id: String, knownBundle: CantripSpaceBundle? = nil, revalidate: Bool = false) async throws -> CantripSpaceDetail {
+        let response: CantripSpaceDetailResponse = try await request(
+            path: try Self.homeSpacePath(id),
+            extraHeaders: Self.spaceHeaders(knownBundleRevision: knownBundle?.revision, revalidate: revalidate)
+        )
+        return try response.resolve(preserving: knownBundle)
     }
 
     func updateHomeSpaceState(
@@ -506,13 +569,14 @@ extension CantripRemoteAPI {
         return try await request(path: try Self.homeSpacePath(id, "state"), method: "POST", body: body)
     }
 
-    func refreshHomeSpace(id: String) async throws -> CantripSpaceDetail {
-        try await request(
+    func refreshHomeSpace(id: String, knownBundle: CantripSpaceBundle? = nil) async throws -> CantripSpaceDetail {
+        let response: CantripSpaceDetailResponse = try await request(
             path: try Self.homeSpacePath(id, "refresh"),
             method: "POST",
             body: Data("{}".utf8),
-            extraHeaders: Self.compactSpaceDataHeaders
+            extraHeaders: Self.spaceHeaders(knownBundleRevision: knownBundle?.revision)
         )
+        return try response.resolve(preserving: knownBundle)
     }
 
     func pinHomeSpace(id: String, pinned: Bool) async throws -> CantripSpaceSummary {
@@ -657,8 +721,22 @@ extension CantripRemoteModel {
         try await performHistoryRead { try await $0.homeSpaces(ifChangedFrom: revision) }
     }
 
-    func fetchHomeSpace(id: String) async throws -> CantripSpaceDetail {
-        try await performHistoryRead { try await $0.homeSpace(id: id) }
+    func fetchHomeSpace(id: String, knownBundle: CantripSpaceBundle? = nil, revalidate: Bool = false) async throws -> CantripSpaceDetail {
+        let cachedBundle = knownBundle ?? cachedHomeSpaceBundles[id]
+        let detail: CantripSpaceDetail
+        do {
+            detail = try await performHistoryRead {
+                try await $0.homeSpace(id: id, knownBundle: cachedBundle, revalidate: revalidate)
+            }
+        } catch CantripRemoteError.invalidResponse where cachedBundle != nil {
+            cachedHomeSpaceBundles.removeValue(forKey: id)
+            detail = try await performHistoryRead {
+                try await $0.homeSpace(id: id, knownBundle: nil, revalidate: revalidate)
+            }
+        }
+        cachedHomeSpaceBundles[id] = detail.bundle
+        cachedHomeSpaceBundles[detail.space.id] = detail.bundle
+        return detail
     }
 
     func saveHomeSpaceState(
@@ -672,9 +750,22 @@ extension CantripRemoteModel {
         }
     }
 
-    func refreshHomeSpace(id: String) async throws -> CantripSpaceDetail {
+    func refreshHomeSpace(id: String, knownBundle: CantripSpaceBundle? = nil) async throws -> CantripSpaceDetail {
         // Space data refresh re-runs verified read-only data sources and is safe to fall back across routes.
-        let refreshed = try await performHistoryRead { try await $0.refreshHomeSpace(id: id) }
+        let cachedBundle = knownBundle ?? cachedHomeSpaceBundles[id]
+        let refreshed: CantripSpaceDetail
+        do {
+            refreshed = try await performHistoryRead {
+                try await $0.refreshHomeSpace(id: id, knownBundle: cachedBundle)
+            }
+        } catch CantripRemoteError.invalidResponse where cachedBundle != nil {
+            cachedHomeSpaceBundles.removeValue(forKey: id)
+            refreshed = try await performHistoryRead {
+                try await $0.refreshHomeSpace(id: id, knownBundle: nil)
+            }
+        }
+        cachedHomeSpaceBundles[id] = refreshed.bundle
+        cachedHomeSpaceBundles[refreshed.space.id] = refreshed.bundle
         replaceCachedHomeSpace(refreshed.space)
         return refreshed
     }

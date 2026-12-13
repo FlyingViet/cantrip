@@ -101,10 +101,15 @@ Every Space loads Cantrip's bundled iOS & iPhone Duo UI kit CSS (`.stack`, `.row
 ### Spaces API
 
 - `GET /api/v1/home/spaces[?revision=]`
-- `GET /api/v1/home/spaces/<id>`
+- `GET /api/v1/home/spaces/<id>` — supports opt-in `X-Cantrip-Space-Data: compact` (`?spaceData=compact`),
+  `X-Cantrip-Bundle-Revision: <rev>` (`?bundleRevision=<rev>`, omitting unchanged HTML/CSS/JS with
+  `bundleUnchanged: true`), and `X-Cantrip-Space-Revalidate: 1` (`?revalidate=1`, immediate
+  stale-while-revalidate when tool data is older than 5 seconds; defaults to on for cold opens).
 - `POST /api/v1/home/spaces/<id>/state` (`{"patch": {...}, "stateRevision": "..."}`)
 - `GET /api/v1/home/spaces/<id>/data`
-- `POST /api/v1/home/spaces/<id>/refresh`
+- `POST /api/v1/home/spaces/<id>/refresh` — coalesces onto any in-flight refresh, reuses warm pooled
+  MCP relay connections for read-only tool sources, and omits unchanged bundle HTML/CSS/JS when
+  `X-Cantrip-Bundle-Revision` (`?bundleRevision=`) matches or `?dataOnly=1` / `?includeBundle=0` is sent.
 - `POST /api/v1/home/spaces/<id>/pin` (`{"pinned": true|false}`)
 - `POST /api/v1/home/spaces/<id>/actions/<actionID>` (`{"confirmed": true, "input": "..."}`)
 - `DELETE /api/v1/home/spaces/<id>`

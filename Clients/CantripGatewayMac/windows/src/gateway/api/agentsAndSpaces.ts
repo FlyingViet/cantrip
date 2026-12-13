@@ -272,6 +272,23 @@ export interface SpaceDetail {
   refreshAfter: number;
 }
 
+export interface SpaceDetailResponse {
+  space: SpaceSummary;
+  bundle?: SpaceBundle;
+  bundleUnchanged?: boolean;
+  bundleRevision?: string;
+  state: Record<string, unknown>;
+  stateRevision: string;
+  data: Record<string, unknown>;
+  actions: SpaceAction[];
+  refreshAfter: number;
+}
+
+export interface SpaceFetchOptions {
+  knownBundleRevision?: string | null;
+  revalidate?: boolean;
+}
+
 export interface SpacesListResponse {
   unchanged?: boolean;
   revision: string;
@@ -384,15 +401,30 @@ export const deleteRule = (id: string) =>
 export const polishRule = (body: { instruction: string; kind?: AgentRuleKind; category?: string; title?: string }) =>
   api<RulePolishResponse>("/api/v1/rules/polish", { method: "POST", body });
 
+function spaceRequestHeaders(opts?: SpaceFetchOptions): Record<string, string> | undefined {
+  const headers: Record<string, string> = {};
+  const rev = opts?.knownBundleRevision?.trim();
+  if (rev) headers["x-cantrip-bundle-revision"] = rev;
+  if (opts?.revalidate) headers["x-cantrip-space-revalidate"] = "1";
+  return Object.keys(headers).length > 0 ? headers : undefined;
+}
+
 export const fetchHomeSpaces = (revision?: string | null) =>
   api<SpacesListResponse>(withRev("/api/v1/home/spaces", revision));
-export const fetchHomeSpace = (id: string) => api<SpaceDetail>(`/api/v1/home/spaces/${pathComponent(id)}`);
+export const fetchHomeSpace = (id: string, opts?: SpaceFetchOptions) =>
+  api<SpaceDetailResponse>(`/api/v1/home/spaces/${pathComponent(id)}`, {
+    headers: spaceRequestHeaders(opts),
+  });
 export const updateHomeSpaceState = (
   id: string,
   payload: { patch?: Record<string, unknown>; state?: Record<string, unknown>; stateRevision?: string },
 ) => api<SpaceStateResponse>(`/api/v1/home/spaces/${pathComponent(id)}/state`, { method: "POST", body: payload });
-export const refreshHomeSpace = (id: string) =>
-  api<SpaceDetail>(`/api/v1/home/spaces/${pathComponent(id)}/refresh`, { method: "POST", body: {} });
+export const refreshHomeSpace = (id: string, opts?: SpaceFetchOptions) =>
+  api<SpaceDetailResponse>(`/api/v1/home/spaces/${pathComponent(id)}/refresh`, {
+    method: "POST",
+    body: {},
+    headers: spaceRequestHeaders(opts),
+  });
 export const pinHomeSpace = (id: string, pinned: boolean) =>
   api<SpaceSummary>(`/api/v1/home/spaces/${pathComponent(id)}/pin`, { method: "POST", body: { pinned } });
 export const deleteHomeSpace = (id: string) =>

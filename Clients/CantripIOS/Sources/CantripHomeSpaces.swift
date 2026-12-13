@@ -683,6 +683,7 @@ struct CantripSpaceRunnerScreen: View {
     @State private var pendingAction: PendingSpaceAction?
     @State private var pendingChatAsk: PendingChatAsk?
     @State private var bridgeEvents = CantripSpaceBridgeCoordinator()
+    @State private var swrTask: Task<Void, Never>?
 
     private struct PendingSpaceAction: Identifiable {
         let id = UUID()
@@ -850,12 +851,16 @@ struct CantripSpaceRunnerScreen: View {
         }
         #endif
         .task(id: spaceID) {
-            await loadSpace(silent: false)
+            defer {
+                swrTask?.cancel()
+                swrTask = nil
+            }
+            await loadSpace(silent: false, revalidate: true)
             while !Task.isCancelled {
-                let seconds = max(8, detail?.refreshAfter ?? 15)
+                let seconds = max(5, detail?.refreshAfter ?? 15)
                 try? await Task.sleep(for: .seconds(seconds))
                 if Task.isCancelled { break }
-                await loadSpace(silent: true)
+                await loadSpace(silent: true, revalidate: false)
             }
         }
         .sheet(isPresented: $showingEditSheet) {
@@ -1229,18 +1234,37 @@ struct CantripSpaceRunnerScreen: View {
         #endif
     }
 
-    private func loadSpace(silent: Bool) async {
+    private func loadSpace(silent: Bool, revalidate: Bool = false) async {
         if !silent {
             isLoading = true
             loadError = nil
         }
         defer { if !silent { isLoading = false } }
         do {
-            let loaded = try await remote.fetchHomeSpace(id: spaceID)
+            let knownBundle = detail?.space.id == spaceID ? detail?.bundle : nil
+            let loaded = try await remote.fetchHomeSpace(id: spaceID, knownBundle: knownBundle, revalidate: revalidate)
             detail = loaded
             loadError = nil
+            if !silent && loaded.needsImmediateRevalidate() {
+                scheduleImmediateRevalidate(bundle: loaded.bundle)
+            }
         } catch {
             if !silent { loadError = error.localizedDescription }
+        }
+    }
+
+    private func scheduleImmediateRevalidate(bundle: CantripSpaceBundle) {
+        swrTask?.cancel()
+        let targetID = spaceID
+        swrTask = Task {
+            guard !Task.isCancelled else { return }
+            do {
+                let refreshed = try await remote.refreshHomeSpace(id: targetID, knownBundle: bundle)
+                guard !Task.isCancelled, targetID == spaceID else { return }
+                detail = refreshed
+            } catch {
+                // Silent stale-while-revalidate: cached Space data is already visible.
+            }
         }
     }
 
@@ -1267,10 +1291,11 @@ struct CantripSpaceRunnerScreen: View {
         isRefreshingData = true
         defer { isRefreshingData = false }
         do {
-            let refreshed = try await remote.refreshHomeSpace(id: spaceID)
-            detail = refreshed
+            let knownBundle = detail?.space.id == spaceID ? detail?.bundle : nil
+            let refreshed = try await remote.refreshHomeSpace(id: spaceID, knownBundle: knownBundle)
             let dataMap = refreshed.data.mapValues(\.any)
-            bridgeEvents.pushData(dataMap)
+            bridgeEvents.pushData(refreshed.data)
+            detail = refreshed
             if let reqID { bridgeEvents.resolve(reqID, ok: true, value: dataMap) }
         } catch {
             if let reqID {

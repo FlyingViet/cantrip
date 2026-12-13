@@ -379,6 +379,10 @@ struct SessionTabTests {
             try await testHomeSpacesAndSuggestions()
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "remote-request" {
+            try await testRemoteRequestIsolation()
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "duplex-voice" {
             try await testDuplexVoiceGateway()
             return

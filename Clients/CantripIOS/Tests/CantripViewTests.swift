@@ -750,4 +750,121 @@ final class CantripViewTests: XCTestCase {
         }
         XCTAssertEqual(rows.count, 1)
     }
+
+    func testSpaceBundleRevisionOmissionRevalidateHeadersAndMerge() async throws {
+        var capturedHeaders: [[String: String]] = []
+        var serverMode = "unchanged"
+        let cachedBundle = CantripSpaceBundle(
+            html: "<main><h1>Telemetry Board</h1></main>",
+            css: "h1 { color: #fff; }",
+            js: "window.__tick = 1;",
+            revision: "rev-v1"
+        )
+        ViewRequestProtocol.handler = { request, _ in
+            capturedHeaders.append(request.allHTTPHeaderFields ?? [:])
+            switch serverMode {
+            case "unchanged":
+                return (200, Data("""
+                {
+                  "space": {"id": "sp-tl", "name": "Telemetry Board", "pinned": true, "sources": ["tool"], "bundleRevision": "rev-v1", "stateRevision": "s1", "refreshing": true},
+                  "bundleUnchanged": true,
+                  "bundleRevision": "rev-v1",
+                  "state": {"tab": "perf"},
+                  "stateRevision": "s1",
+                  "data": {"telemetry": {"root": {"fps": 60}, "fetchedAt": "2026-12-12T15:00:00Z"}},
+                  "actions": [],
+                  "refreshAfter": 5
+                }
+                """.utf8))
+            case "updated":
+                return (200, Data("""
+                {
+                  "space": {"id": "sp-tl", "name": "Telemetry Board", "pinned": true, "sources": ["tool"], "bundleRevision": "rev-v2", "stateRevision": "s1", "refreshing": false},
+                  "bundle": {"html": "<main><h1>Telemetry Board v2</h1></main>", "css": "", "js": "", "revision": "rev-v2"},
+                  "state": {"tab": "perf"},
+                  "stateRevision": "s1",
+                  "data": {"telemetry": {"root": {"fps": 61}}},
+                  "actions": [],
+                  "refreshAfter": 5
+                }
+                """.utf8))
+            default:
+                return (200, Data("""
+                {
+                  "space": {"id": "sp-tl", "name": "Telemetry Board", "pinned": true, "sources": ["tool"], "bundleRevision": "rev-v1", "stateRevision": "s1", "refreshing": false},
+                  "bundle": {"html": "<main><h1>Legacy</h1></main>", "css": "", "js": "", "revision": "rev-v1"},
+                  "state": {},
+                  "stateRevision": "s1",
+                  "data": {},
+                  "actions": [],
+                  "refreshAfter": 15
+                }
+                """.utf8))
+            }
+        }
+        addTeardownBlock { @MainActor in ViewRequestProtocol.handler = nil }
+
+        let api = try self.api()
+
+        // 1. Data-only GET with revalidate + matching knownBundle preserves cached HTML/CSS/JS.
+        let opened = try await api.homeSpace(id: "sp-tl", knownBundle: cachedBundle, revalidate: true)
+        XCTAssertEqual(capturedHeaders.last?["X-Cantrip-Bundle-Revision"], "rev-v1")
+        XCTAssertEqual(capturedHeaders.last?["X-Cantrip-Space-Revalidate"], "1")
+        XCTAssertEqual(capturedHeaders.last?["X-Cantrip-Space-Data"], "compact")
+        XCTAssertEqual(opened.bundle, cachedBundle)
+        XCTAssertEqual(opened.refreshAfter, 5)
+        XCTAssertTrue(opened.needsImmediateRevalidate(), "Host refreshing=true triggers immediate SWR follow-up")
+
+        // 2. Data-only POST /refresh preserves cached bundle and hydrates compact data.
+        let refreshed = try await api.refreshHomeSpace(id: "sp-tl", knownBundle: cachedBundle)
+        XCTAssertEqual(capturedHeaders.last?["X-Cantrip-Bundle-Revision"], "rev-v1")
+        XCTAssertNil(capturedHeaders.last?["X-Cantrip-Space-Revalidate"])
+        XCTAssertEqual(refreshed.bundle, cachedBundle)
+        if case .object(let entry)? = refreshed.data["telemetry"],
+           case .array(let rows)? = entry["rows"],
+           case .object(let row)? = rows.first {
+            XCTAssertEqual(row["fps"], .number(60))
+        } else {
+            XCTFail("Expected hydrated telemetry rows on data-only refresh")
+        }
+
+        // 3. Hot-reload when host sends a newer bundle revision.
+        serverMode = "updated"
+        let hotReloaded = try await api.refreshHomeSpace(id: "sp-tl", knownBundle: cachedBundle)
+        XCTAssertEqual(hotReloaded.bundle.revision, "rev-v2")
+        XCTAssertTrue(hotReloaded.bundle.html.contains("v2"))
+
+        // 4. Older host ignoring X-Cantrip-Bundle-Revision still decodes cleanly.
+        serverMode = "legacy"
+        let legacy = try await api.refreshHomeSpace(id: "sp-tl", knownBundle: cachedBundle)
+        XCTAssertEqual(legacy.bundle.html, "<main><h1>Legacy</h1></main>")
+
+        // 5. needsImmediateRevalidate edge cases.
+        let now = Date(timeIntervalSince1970: 2_000)
+        func detail(sources: [String] = ["tool"], refreshedAt: Date?, refreshing: Bool = false, problems: [String] = []) -> CantripSpaceDetail {
+            CantripSpaceDetail(
+                space: CantripSpaceSummary(
+                    id: "sp-1", name: "T", sources: sources, bundleRevision: "b1", stateRevision: "s1",
+                    refreshedAt: refreshedAt, refreshing: refreshing, problems: problems
+                ),
+                bundle: cachedBundle
+            )
+        }
+        XCTAssertTrue(detail(refreshedAt: now.addingTimeInterval(-10)).needsImmediateRevalidate(now: now))
+        XCTAssertFalse(detail(refreshedAt: now.addingTimeInterval(-2)).needsImmediateRevalidate(now: now))
+        XCTAssertFalse(detail(sources: ["records"], refreshedAt: nil).needsImmediateRevalidate(now: now))
+        XCTAssertFalse(detail(refreshedAt: now.addingTimeInterval(-30), problems: ["offline"]).needsImmediateRevalidate(now: now))
+        XCTAssertTrue(detail(refreshedAt: now, refreshing: true).needsImmediateRevalidate(now: now))
+    }
+
+    @MainActor
+    func testSpaceBridgeDeduplicatesAndPushesDataOnlyUpdates() {
+        let bridge = CantripSpaceBridgeCoordinator()
+        let initial: [String: CantripAnyJSON] = ["metrics": .object(["root": .object(["fps": .number(30)])])]
+        let updated: [String: CantripAnyJSON] = ["metrics": .object(["root": .object(["fps": .number(60)])])]
+        bridge.recordBakedData(initial)
+        XCTAssertFalse(bridge.pushDataIfChanged(initial), "Identical baked data should not push redundantly")
+        XCTAssertTrue(bridge.pushDataIfChanged(updated), "New data must push even when stateRevision is unchanged")
+        XCTAssertFalse(bridge.pushDataIfChanged(updated), "Repeated identical push should deduplicate")
+    }
 }

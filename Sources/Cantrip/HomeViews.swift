@@ -259,6 +259,7 @@ struct HomeViewBlockTemplate: Codable, Equatable, Sendable {
 struct HomeViewTemplate: Codable, Equatable, Sendable {
     struct Refresh: Codable, Equatable, Sendable {
         var everyMinutes: Int?
+        var everySeconds: Int? = nil
         var afterTasks: [String]?
     }
 
@@ -1440,6 +1441,7 @@ final class HomeViews {
         loaded = loading
         refreshing = []
         revision = UUID()
+        HomeRelayPool.shared.closeAll()
     }
 
     private func ensureLoaded() {
@@ -1838,17 +1840,18 @@ final class HomeViews {
         guard server.tools.contains(where: { $0.name == call.name }) else {
             throw Failure(message: "\(call.server) · \(call.name) isn't a read-only tool Cantrip can call.")
         }
-        let client = MCPRelayClient(
-            server: call.server,
-            tab: ChatSession.cantripHomeID,
-            backend: "Cantrip views",
-            hostCapability: MCPHost.viewsCapabilityToken
-        )
-        defer { client.close() }
-        let timeouts = toolTimeouts
-        try await client.open(timeout: timeouts.open)
+        let socketPath = PrivateLocalTools.shared.socketPath()
+        let configuredServer = PrivateLocalTools.shared.registry().first(where: { $0.name == call.server })
+        let fingerprint = HomeRelayPool.fingerprint(for: configuredServer)
         let arguments = call.arguments?.any as? [String: Any] ?? [:]
-        let result = try await client.callTool(call.name, arguments: arguments, timeout: timeouts.call)
+        let result = try await HomeRelayPool.shared.call(
+            server: call.server,
+            tool: call.name,
+            arguments: arguments,
+            socketPath: socketPath,
+            configFingerprint: fingerprint,
+            timeouts: toolTimeouts
+        )
         if result.isError { throw Failure(message: "The tool reported an error: \(result.text.prefix(200))") }
         return result.text
     }

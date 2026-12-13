@@ -229,6 +229,7 @@ extension CantripRemoteModel {
             homeSpacesSupported = false
             homeSpaces = []
             homeSpacesFetched = nil
+            cachedHomeSpaceBundles = [:]
             homeSpacesError = nil
         } catch {
             guard isHomeSelected || isFamiliarSelected || homeInspectorViewers > 0 else { return }
@@ -246,6 +247,7 @@ extension CantripRemoteModel {
 
     func removeCachedHomeSpace(id: String) {
         homeSpaces.removeAll { $0.id == id }
+        cachedHomeSpaceBundles.removeValue(forKey: id)
     }
 
     /// A Tasks screen appeared or went away. The first one reads Upcoming at once; the poll keeps it

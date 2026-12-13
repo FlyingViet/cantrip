@@ -263,6 +263,13 @@ final class MCPServerHub: ObservableObject {
         let old = snapshot
         snapshot = new
         revision = UUID()
+        for name in Set(old.servers.map(\.name)).union(new.servers.map(\.name)) {
+            let before = old.servers.first { $0.name == name }
+            let after = new.servers.first { $0.name == name }
+            if HomeRelayPool.fingerprint(for: before) != HomeRelayPool.fingerprint(for: after) {
+                HomeRelayPool.shared.invalidate(server: name)
+            }
+        }
         var recheck = false
         for name in Set(states.keys).union(flows.keys) {
             let before = old.servers.first { $0.name == name }, after = new.servers.first { $0.name == name }

@@ -1287,6 +1287,14 @@ export class WindowsHostServer {
 
     // Interactive Spaces
     if (root === "spaces") {
+      const headerBundleRev = req.headers["x-cantrip-bundle-revision"];
+      const knownBundleRevision =
+        (typeof headerBundleRev === "string" ? headerBundleRev : query.get("bundleRevision"))?.trim() || null;
+      const omitBundle =
+        query.get("includeBundle") === "0"
+        || query.get("includeBundle")?.toLowerCase() === "false"
+        || query.get("dataOnly") === "1"
+        || query.get("dataOnly")?.toLowerCase() === "true";
       if (parts.length === 1) {
         if (method === "GET") {
           this.sendJSON(req, res, 200, this.spaces.listSpaces(query.get("revision")));
@@ -1302,7 +1310,7 @@ export class WindowsHostServer {
       }
       if (parts.length === 2) {
         if (method === "GET") {
-          const reply = this.spaces.getSpace(parts[1]);
+          const reply = this.spaces.getSpace(parts[1], { knownBundleRevision, omitBundle });
           this.sendJSON(req, res, reply.status, reply.body);
           return;
         }
@@ -1320,7 +1328,7 @@ export class WindowsHostServer {
           return;
         }
         if (parts[2] === "refresh") {
-          const reply = this.spaces.refreshSpace(parts[1]);
+          const reply = this.spaces.refreshSpace(parts[1], { knownBundleRevision, omitBundle });
           this.sendJSON(req, res, reply.status, reply.body);
           return;
         }

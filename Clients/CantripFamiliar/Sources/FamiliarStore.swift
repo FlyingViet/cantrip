@@ -83,6 +83,7 @@ final class FamiliarStore: ObservableObject {
     private var spacesRevision: String?
     private var suggestionsRevision: String?
     private var pollTask: Task<Void, Never>?
+    private var spaceRevalidateTask: Task<Void, Never>?
     private var toastTask: Task<Void, Never>?
     private weak var remote: CantripRemoteModel?
 
@@ -131,6 +132,8 @@ final class FamiliarStore: ObservableObject {
     }
 
     func resetCache() {
+        spaceRevalidateTask?.cancel()
+        spaceRevalidateTask = nil
         spacesRevision = nil
         suggestionsRevision = nil
         spaces = []
@@ -167,10 +170,17 @@ final class FamiliarStore: ObservableObject {
             selectedTeamRoomID = remote.familiarTeamRooms.first?.id
         }
 
-        if let openID = activeSpaceID,
+        let visibleSpaceID: String? = activeSpaceID ?? {
+            if case .space(let id) = duoRightPane { return id }
+            return nil
+        }()
+        if let openID = visibleSpaceID,
            let summary = spaces.first(where: { $0.id == openID }),
            let current = activeSpaceDetail,
-           (summary.bundleRevision != current.bundle.revision || summary.stateRevision != current.stateRevision) {
+           current.space.id == openID,
+           (summary.bundleRevision != current.bundle.revision
+            || summary.stateRevision != current.stateRevision
+            || summary.refreshedAt != current.space.refreshedAt) {
             await reloadActiveSpace(id: openID, silent: true)
         }
     }
@@ -254,6 +264,8 @@ final class FamiliarStore: ObservableObject {
         if case .space = duoRightPane {
             // Keep right pane detail if still pinned beside chat.
         } else {
+            spaceRevalidateTask?.cancel()
+            spaceRevalidateTask = nil
             activeSpaceDetail = nil
         }
     }
@@ -261,9 +273,14 @@ final class FamiliarStore: ObservableObject {
     func reloadPaneSpace(id: String) async {
         guard let remote else { return }
         do {
-            let detail = try await remote.fetchHomeSpace(id: id)
+            let knownBundle = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.bundle : nil
+            let detail = try await remote.fetchHomeSpace(id: id, knownBundle: knownBundle, revalidate: true)
+            guard activeSpaceID == id || duoRightPane == .space(id: id) else { return }
             activeSpaceDetail = detail
             replaceSpaceSummary(detail.space)
+            if detail.needsImmediateRevalidate() {
+                scheduleSpaceRevalidate(id: id, bundle: detail.bundle)
+            }
         } catch {
             showToast("Couldn't load Space: \(error.localizedDescription)")
         }
@@ -274,16 +291,37 @@ final class FamiliarStore: ObservableObject {
         if !silent { isLoadingSpace = true }
         defer { if !silent { isLoadingSpace = false } }
         do {
-            let previousBundleRev = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.bundle.revision : nil
-            let detail = try await remote.fetchHomeSpace(id: id)
+            let existing = activeSpaceDetail?.space.id == id ? activeSpaceDetail : nil
+            let previousBundleRev = existing?.bundle.revision
+            let detail = try await remote.fetchHomeSpace(id: id, knownBundle: existing?.bundle, revalidate: !silent)
             guard activeSpaceID == id || duoRightPane == .space(id: id) else { return }
             activeSpaceDetail = detail
             replaceSpaceSummary(detail.space)
             if let previousBundleRev, previousBundleRev != detail.bundle.revision {
                 showToast("Updated \(detail.space.name)")
             }
+            if !silent && detail.needsImmediateRevalidate() {
+                scheduleSpaceRevalidate(id: id, bundle: detail.bundle)
+            }
         } catch {
             if !silent { showToast("Couldn't open Space: \(error.localizedDescription)") }
+        }
+    }
+
+    private func scheduleSpaceRevalidate(id: String, bundle: CantripSpaceBundle) {
+        spaceRevalidateTask?.cancel()
+        spaceRevalidateTask = Task { [weak self] in
+            guard let self, let remote = self.remote, !Task.isCancelled else { return }
+            do {
+                let refreshed = try await remote.refreshHomeSpace(id: id, knownBundle: bundle)
+                guard !Task.isCancelled else { return }
+                if self.activeSpaceID == id || self.duoRightPane == .space(id: id) {
+                    self.activeSpaceDetail = refreshed
+                }
+                self.replaceSpaceSummary(refreshed.space)
+            } catch {
+                // Silent stale-while-revalidate: cached Space data is already visible.
+            }
         }
     }
 
@@ -294,7 +332,8 @@ final class FamiliarStore: ObservableObject {
         }()
         guard let remote, let id = targetID else { return nil }
         do {
-            let detail = try await remote.refreshHomeSpace(id: id)
+            let knownBundle = activeSpaceDetail?.space.id == id ? activeSpaceDetail?.bundle : nil
+            let detail = try await remote.refreshHomeSpace(id: id, knownBundle: knownBundle)
             if activeSpaceID == id || duoRightPane == .space(id: id) { activeSpaceDetail = detail }
             replaceSpaceSummary(detail.space)
             return detail

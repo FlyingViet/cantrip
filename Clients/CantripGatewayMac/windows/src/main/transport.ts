@@ -52,7 +52,17 @@ export function pskKey(token: string): Buffer {
 }
 
 /** Request headers forwarded to the Mac; everything else (cookies, Origin, Accept-Encoding) stays local. */
-const FORWARDED = new Set(["authorization", "content-type", "accept", "if-none-match", "if-modified-since", "x-cantrip-client"]);
+const FORWARDED = new Set([
+  "authorization",
+  "content-type",
+  "accept",
+  "if-none-match",
+  "if-modified-since",
+  "x-cantrip-client",
+  "x-cantrip-space-data",
+  "x-cantrip-bundle-revision",
+  "x-cantrip-space-revalidate",
+]);
 
 export function forwardedHeaders(headers: Iterable<[string, string]>): Record<string, string> {
   const result: Record<string, string> = {};

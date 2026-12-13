@@ -878,6 +878,11 @@ final class CantripSpaceSchemeHandler: NSObject, WKURLSchemeHandler {
 @MainActor
 final class CantripSpaceBridgeCoordinator {
     weak var webView: WKWebView?
+    private(set) var lastDeliveredData: [String: CantripAnyJSON]?
+
+    func recordBakedData(_ data: [String: CantripAnyJSON]) {
+        lastDeliveredData = data
+    }
 
     func resolve(_ requestID: String, ok: Bool, value: Any) {
         guard let webView else { return }
@@ -904,6 +909,18 @@ final class CantripSpaceBridgeCoordinator {
         webView.evaluateJavaScript("window.__cantripReceiveData && window.__cantripReceiveData(\(json));", completionHandler: nil)
     }
 
+    func pushData(_ data: [String: CantripAnyJSON]) {
+        lastDeliveredData = data
+        pushData(data.mapValues(\.any))
+    }
+
+    @discardableResult
+    func pushDataIfChanged(_ data: [String: CantripAnyJSON]) -> Bool {
+        guard lastDeliveredData != data else { return false }
+        pushData(data)
+        return true
+    }
+
     func pushViewport(_ viewport: CantripSpaceViewport) {
         guard let webView else { return }
         let json = CantripSpaceKit.encodeJSONObject(viewport.jsonDictionary)
@@ -917,6 +934,10 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
     var loadedBundleRevision: String = ""
     var loadedStateRevision: String = ""
     var lastViewport: CantripSpaceViewport?
+    private(set) var isDocumentLoaded = false
+    private var bakedStateRevision: String = ""
+    private var bakedData: [String: CantripAnyJSON] = [:]
+    private var latestDetail: CantripSpaceDetail?
 
     let bridge: CantripSpaceBridgeCoordinator
     var onStatePatch: (String, [String: CantripAnyJSON]) -> Void
@@ -973,10 +994,15 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
         webView.navigationDelegate = self
         webView.uiDelegate = self
         schemeHandler = handler
+        isDocumentLoaded = false
         loadedBundleRevision = detail.bundle.revision
         loadedStateRevision = detail.stateRevision
+        bakedStateRevision = detail.stateRevision
+        bakedData = detail.data
+        latestDetail = detail
         lastViewport = viewport
         bridge.webView = webView
+        bridge.recordBakedData(detail.data)
         webView.load(URLRequest(url: handler.entryURL))
         return webView
     }
@@ -984,30 +1010,49 @@ final class CantripSpaceWebViewCoordinator: NSObject, WKScriptMessageHandler, WK
     @MainActor
     func syncWebView(_ webView: WKWebView, detail: CantripSpaceDetail, viewport: CantripSpaceViewport) {
         bridge.webView = webView
+        latestDetail = detail
         if loadedBundleRevision != detail.bundle.revision {
+            isDocumentLoaded = false
             loadedBundleRevision = detail.bundle.revision
             loadedStateRevision = detail.stateRevision
+            bakedStateRevision = detail.stateRevision
+            bakedData = detail.data
             lastViewport = viewport
+            bridge.recordBakedData(detail.data)
             let html = CantripSpaceKit.buildHTML(detail: detail, viewport: viewport)
             schemeHandler?.update(html: html)
             if let url = schemeHandler?.entryURL {
                 webView.load(URLRequest(url: url))
             }
         } else {
-            if loadedStateRevision != detail.stateRevision {
-                loadedStateRevision = detail.stateRevision
-                bridge.pushState(detail.state.mapValues(\.any))
-                bridge.pushData(detail.data.mapValues(\.any))
+            if isDocumentLoaded {
+                if loadedStateRevision != detail.stateRevision {
+                    loadedStateRevision = detail.stateRevision
+                    bridge.pushState(detail.state.mapValues(\.any))
+                }
+                _ = bridge.pushDataIfChanged(detail.data)
             }
             if lastViewport != viewport {
                 lastViewport = viewport
-                bridge.pushViewport(viewport)
+                if isDocumentLoaded {
+                    bridge.pushViewport(viewport)
+                }
             }
         }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         Task { @MainActor in
+            isDocumentLoaded = true
+            if let latest = latestDetail {
+                if latest.stateRevision != bakedStateRevision {
+                    loadedStateRevision = latest.stateRevision
+                    bridge.pushState(latest.state.mapValues(\.any))
+                }
+                if latest.data != bakedData {
+                    bridge.pushData(latest.data)
+                }
+            }
             if let lastViewport {
                 bridge.pushViewport(lastViewport)
             }

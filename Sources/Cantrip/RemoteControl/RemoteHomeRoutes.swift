@@ -119,6 +119,25 @@ extension RemoteControlServer {
         let spaces = HomeSpaces.shared
         let compactSpaceData = request.query("spaceData")?.lowercased() == "compact"
             || request.headers["x-cantrip-space-data"]?.lowercased() == "compact"
+        let knownBundleRevision = (request.headers["x-cantrip-bundle-revision"] ?? request.query("bundleRevision"))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let omitBundleRequested = request.query("includeBundle")?.lowercased() == "false"
+            || request.query("includeBundle") == "0"
+            || request.query("dataOnly") == "1"
+            || request.query("dataOnly")?.lowercased() == "true"
+        let rawRevalidate = (request.headers["x-cantrip-space-revalidate"] ?? request.query("revalidate"))?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .lowercased()
+        let explicitRevalidate: Bool?
+        switch rawRevalidate {
+        case "1", "true", "yes": explicitRevalidate = true
+        case "0", "false", "no": explicitRevalidate = false
+        default: explicitRevalidate = nil
+        }
+        let revalidateOnGet = explicitRevalidate ?? (knownBundleRevision?.isEmpty != false)
+        let maxAgeSeconds: TimeInterval? = (request.query("maxAge") ?? request.headers["x-cantrip-space-max-age"])
+            .flatMap(Double.init)
+            .flatMap { $0.isFinite && $0 >= 0 ? $0 : nil }
         do {
             if parts.count == 4 {
                 guard request.method == "GET" else {
@@ -147,7 +166,14 @@ extension RemoteControlServer {
             if parts.count == 5 {
                 switch request.method {
                 case "GET":
-                    sendJSON(try spaces.detail(id, compactData: compactSpaceData), on: connection)
+                    sendJSON(try spaces.detail(
+                        id,
+                        compactData: compactSpaceData,
+                        knownBundleRevision: knownBundleRevision,
+                        omitBundle: omitBundleRequested,
+                        revalidate: revalidateOnGet,
+                        maxAgeSeconds: maxAgeSeconds
+                    ), on: connection)
                 case "DELETE":
                     try spaces.delete(id)
                     sendJSON(["deleted": true], on: connection)
@@ -190,7 +216,15 @@ extension RemoteControlServer {
                 Task { @MainActor in
                     _ = await RunCards.bounded(20) { await spaces.refresh(id); return true }
                     guard let space = spaces.find(id) else { return self.sendError(404, "space not found", on: connection) }
-                    self.sendJSON(spaces.payload(space, compactData: compactSpaceData), on: connection)
+                    self.sendJSON(
+                        spaces.payload(
+                            space,
+                            compactData: compactSpaceData,
+                            knownBundleRevision: knownBundleRevision,
+                            omitBundle: omitBundleRequested
+                        ),
+                        on: connection
+                    )
                 }
             case "pin" where parts.count == 6:
                 guard request.method == "POST", request.body.count <= 4_096,
@@ -229,6 +263,8 @@ extension RemoteControlServer {
                     extraInput: extraInput.map(String.init),
                     target: target,
                     compactData: compactSpaceData,
+                    knownBundleRevision: knownBundleRevision,
+                    omitBundle: omitBundleRequested,
                     manager: manager, on: connection
                 )
             default:
@@ -245,6 +281,7 @@ extension RemoteControlServer {
     @MainActor
     func performSpaceAction(_ action: HomeSpaceAction, spaceID: UUID, extraInput: String?,
                                     target: String? = nil, compactData: Bool = false,
+                                    knownBundleRevision: String? = nil, omitBundle: Bool = false,
                                     manager: SessionManager, on connection: RemoteRequestConnection) throws {
         let spaces = HomeSpaces.shared
         switch action.kind {
@@ -260,7 +297,12 @@ extension RemoteControlServer {
             Task { @MainActor in
                 _ = await RunCards.bounded(20) { await spaces.refresh(spaceID); return true }
                 guard let space = spaces.find(spaceID) else { return self.sendError(404, "space not found", on: connection) }
-                var body = spaces.payload(space, compactData: compactData)
+                var body = spaces.payload(
+                    space,
+                    compactData: compactData,
+                    knownBundleRevision: knownBundleRevision,
+                    omitBundle: omitBundle
+                )
                 body["result"] = "refreshed"
                 self.sendJSON(body, on: connection)
             }

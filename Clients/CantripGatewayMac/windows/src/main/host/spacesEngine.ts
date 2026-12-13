@@ -306,10 +306,18 @@ export class HostSpacesEngine {
     return { status: 201, body: this.detailPayload(space) };
   }
 
-  private detailPayload(space: HostSpaceRecord): Record<string, unknown> {
+  private detailPayload(
+    space: HostSpaceRecord,
+    opts?: { knownBundleRevision?: string | null; omitBundle?: boolean },
+  ): Record<string, unknown> {
+    const known = opts?.knownBundleRevision?.trim() ?? "";
+    const bundleMatches = Boolean(known) && known.toLowerCase() === space.bundle.revision.toLowerCase();
+    const omit = bundleMatches || opts?.omitBundle === true;
     return {
       space: this.toSummary(space),
-      bundle: space.bundle,
+      ...(omit
+        ? { bundleRevision: space.bundle.revision, ...(bundleMatches ? { bundleUnchanged: true } : {}) }
+        : { bundle: space.bundle }),
       state: space.state,
       stateRevision: space.stateRevision,
       data: space.data,
@@ -326,10 +334,13 @@ export class HostSpacesEngine {
     };
   }
 
-  getSpace(id: string): { status: number; body: Record<string, unknown> } {
+  getSpace(
+    id: string,
+    opts?: { knownBundleRevision?: string | null; omitBundle?: boolean },
+  ): { status: number; body: Record<string, unknown> } {
     const space = this.spacesDoc.spaces.find((s) => s.id.toUpperCase() === id.toUpperCase());
     if (!space) return { status: 404, body: { error: "Space not found." } };
-    return { status: 200, body: this.detailPayload(space) };
+    return { status: 200, body: this.detailPayload(space, opts) };
   }
 
   updateSpaceState(id: string, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
@@ -361,13 +372,16 @@ export class HostSpacesEngine {
     return { status: 200, body: { state: space.state, stateRevision: space.stateRevision } };
   }
 
-  refreshSpace(id: string): { status: number; body: Record<string, unknown> } {
+  refreshSpace(
+    id: string,
+    opts?: { knownBundleRevision?: string | null; omitBundle?: boolean },
+  ): { status: number; body: Record<string, unknown> } {
     const space = this.spacesDoc.spaces.find((s) => s.id.toUpperCase() === id.toUpperCase());
     if (!space) return { status: 404, body: { error: "Space not found." } };
     space.refreshedAt = new Date().toISOString();
     space.updatedAt = space.refreshedAt;
     this.saveSpaces();
-    return { status: 200, body: this.detailPayload(space) };
+    return { status: 200, body: this.detailPayload(space, opts) };
   }
 
   pinSpace(id: string, pinned: boolean): { status: number; body: Record<string, unknown> } {

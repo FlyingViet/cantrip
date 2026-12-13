@@ -522,11 +522,13 @@ actor MCPSignIns {
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
         try secrets.write(MCPSecrets.oauthAccount(server), try encoder.encode(credential))
+        HomeRelayPool.shared.invalidate(server: server)
     }
 
     /// Signing out removes the tokens; the registered client stays for the next sign-in.
     func signOut(_ server: String) throws {
         try secrets.delete(MCPSecrets.oauthAccount(server))
+        HomeRelayPool.shared.invalidate(server: server)
     }
 
     /// The saved registration, or the one inside a sign-in saved before registrations were kept.
@@ -557,6 +559,7 @@ actor MCPSignIns {
     /// Drops a registration the sign-in server refused, so the next try registers again.
     func forgetClient(_ server: String) throws {
         try secrets.delete(MCPSecrets.clientAccount(server))
+        HomeRelayPool.shared.invalidate(server: server)
     }
 
     /// A current access token: the stored one while fresh, else refreshed. `force` refreshes

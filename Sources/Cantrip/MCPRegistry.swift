@@ -179,7 +179,15 @@ enum MCPSecrets {
         return result as? Data
     }
 
+    private static func invalidatePool(for account: String) {
+        guard !account.hasPrefix("backup/"),
+              let slash = account.firstIndex(of: "/"),
+              slash > account.startIndex else { return }
+        HomeRelayPool.shared.invalidate(server: String(account[..<slash]))
+    }
+
     static func save(_ account: String, _ value: Data) throws {
+        defer { invalidatePool(for: account) }
         let attributes: [String: Any] = [kSecValueData as String: value,
                                          kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly]
         let update = SecItemUpdate(query(account) as CFDictionary, attributes as CFDictionary)
@@ -192,6 +200,7 @@ enum MCPSecrets {
     }
 
     static func remove(_ account: String) throws {
+        defer { invalidatePool(for: account) }
         let status = SecItemDelete(query(account) as CFDictionary)
         guard status == errSecSuccess || status == errSecItemNotFound else { throw failure(status) }
     }

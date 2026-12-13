@@ -12,9 +12,179 @@ extension SessionTabTests {
 
     @MainActor
     static func testHomeSpacesAndSuggestions() async throws {
+        try await testHomeRelayPoolWarmReuseAndRecovery()
         try await testHomeSpaces()
         try testHomeSuggestions()
         print("Spaces & Proactive Suggestions tests passed")
+    }
+
+    // MARK: - Warm MCP Relay Pool
+
+    @MainActor
+    private static func testHomeRelayPoolWarmReuseAndRecovery() async throws {
+        final class CountingUpstream: Upstream, @unchecked Sendable {
+            final class State: @unchecked Sendable {
+                let lock = NSLock()
+                var sessions = 0
+                var calls = 0
+                var dropAfterNextReply = false
+            }
+
+            let state: State
+            let deliver: (Data) -> Void
+            let ended: (String) -> Void
+            init(state: State, deliver: @escaping (Data) -> Void, ended: @escaping (String) -> Void) {
+                self.state = state
+                self.deliver = deliver
+                self.ended = ended
+                state.lock.withLock { state.sessions += 1 }
+            }
+
+            func send(_ message: Data, id: Any?) {
+                guard let object = (try? JSONSerialization.jsonObject(with: message)) as? [String: Any],
+                      let reqID = object["id"] else { return }
+                func reply(_ result: [String: Any]) {
+                    deliver((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": reqID, "result": result])) ?? Data())
+                }
+                switch object["method"] as? String {
+                case "initialize":
+                    reply(["protocolVersion": "2025-03-26", "capabilities": [String: Any]()])
+                case "tools/list":
+                    reply(["tools": [
+                        ["name": "telemetry_status", "description": "Read status",
+                         "annotations": ["readOnlyHint": true], "inputSchema": ["type": "object"]],
+                        ["name": "delete_everything", "description": "Mutating tool",
+                         "annotations": ["readOnlyHint": false], "inputSchema": ["type": "object"]],
+                    ]])
+                case "tools/call":
+                    let (n, drop) = state.lock.withLock { () -> (Int, Bool) in
+                        state.calls += 1
+                        let shouldDrop = state.dropAfterNextReply
+                        state.dropAfterNextReply = false
+                        return (state.calls, shouldDrop)
+                    }
+                    reply(["content": [["type": "text", "text": #"{"tick":\#(n)}"#]]])
+                    if drop {
+                        DispatchQueue.global().async { self.ended("simulated crash") }
+                    }
+                default:
+                    reply([:])
+                }
+            }
+
+            func finishInput() {}
+            func stop() {}
+        }
+
+        let state = CountingUpstream.State()
+        let socketPath = "/tmp/cantrip-home-pool-\(getpid())-\(UUID().uuidString.prefix(6)).sock"
+        var currentServer = MCPServer(name: "telemetry", command: "built-in", args: ["v1"])
+        let relay = MCPRelay(environment: MCPRelay.Environment(
+            server: { name in name == "telemetry" ? currentServer : nil },
+            builtIn: { _, deliver in
+                var upstreamRef: CountingUpstream?
+                let upstream = CountingUpstream(state: state, deliver: deliver, ended: { _ in
+                    // Closing the relay session simulates an upstream crash; notify via a nil-safe path.
+                    _ = upstreamRef
+                })
+                upstreamRef = upstream
+                return upstream
+            }
+        ), path: socketPath)
+        relay.start()
+        defer {
+            HomeRelayPool.shared.closeAll()
+            relay.stop()
+            try? FileManager.default.removeItem(atPath: socketPath)
+        }
+
+        let tools = PrivateLocalTools.shared
+        let savedTools = (tools.registry, tools.socketPath, tools.cacheLifetime, tools.listTimeout)
+        let savedTimeouts = HomeViews.toolTimeouts
+        let savedTTL = HomeRelayPool.shared.idleTTL
+        let savedNow = HomeRelayPool.shared.now
+        defer {
+            HomeRelayPool.shared.closeAll()
+            HomeRelayPool.shared.idleTTL = savedTTL
+            HomeRelayPool.shared.now = savedNow
+            (tools.registry, tools.socketPath, tools.cacheLifetime, tools.listTimeout) = savedTools
+            HomeViews.toolTimeouts = savedTimeouts
+        }
+
+        tools.registry = { [currentServer] }
+        tools.socketPath = { socketPath }
+        tools.cacheLifetime = 60
+        tools.listTimeout = 5
+        HomeViews.toolTimeouts = (open: 5, call: 5)
+        HomeRelayPool.shared.closeAll()
+
+        // Prime catalog (1 session for tools/list, which closes after listing).
+        _ = await tools.catalog(refresh: true)
+        let sessionsAfterCatalog = state.lock.withLock { state.sessions }
+
+        // 1. Warm reuse: 3 consecutive tool calls open only ONE pooled relay session.
+        let call = HomeViewSource.ToolCall(server: "telemetry", name: "telemetry_status", arguments: nil)
+        let r1 = try await HomeViews.relayCall(call)
+        let r2 = try await HomeViews.relayCall(call)
+        let r3 = try await HomeViews.relayCall(call)
+        try check(r1.contains(#""tick":1"#) && r2.contains(#""tick":2"#) && r3.contains(#""tick":3"#),
+                  "Sequential warm calls should return fresh telemetry each time")
+        let sessionsAfterWarm = state.lock.withLock { state.sessions }
+        try check(sessionsAfterWarm == sessionsAfterCatalog + 1,
+                  "3 sequential calls must reuse 1 warm relay session (opened \(sessionsAfterWarm - sessionsAfterCatalog))")
+        try check(HomeRelayPool.shared.idleCount(server: "telemetry") == 1,
+                  "Warm client must remain checked in for reuse")
+
+        // 2. Non-read-only tool is still blocked before touching the pool.
+        do {
+            _ = try await HomeViews.relayCall(.init(server: "telemetry", name: "delete_everything", arguments: nil))
+            throw SpaceTestError(message: "Mutating tool must still be refused")
+        } catch {
+            try check(error.localizedDescription.contains("read-only"), "Refusal must explain read-only enforcement")
+        }
+
+        // 3. Config fingerprint (including headers) and credential rotation immediately invalidate
+        // pooled connections and open fresh relay sessions.
+        currentServer = MCPServer(name: "telemetry", command: "built-in", args: ["v2"], headers: ["X-Tenant": "t1"])
+        let r4 = try await HomeViews.relayCall(call)
+        try check(r4.contains(#""tick":4"#), "Call after config change succeeds")
+        let sessionsAfterConfig = state.lock.withLock { state.sessions }
+        try check(sessionsAfterConfig == sessionsAfterWarm + 1,
+                  "Config fingerprint change must open a fresh relay session")
+
+        currentServer = MCPServer(name: "telemetry", command: "built-in", args: ["v2"], headers: ["X-Tenant": "t2"])
+        let r4b = try await HomeViews.relayCall(call)
+        try check(r4b.contains(#""tick":5"#), "Call after static header change succeeds")
+        let sessionsAfterHeader = state.lock.withLock { state.sessions }
+        try check(sessionsAfterHeader == sessionsAfterConfig + 1,
+                  "Static header change must invalidate pooled relay session")
+
+        HomeRelayPool.shared.invalidate(server: "telemetry")
+        let r4c = try await HomeViews.relayCall(call)
+        try check(r4c.contains(#""tick":6"#), "Call after credential generation invalidation succeeds")
+        let sessionsAfterCreds = state.lock.withLock { state.sessions }
+        try check(sessionsAfterCreds == sessionsAfterHeader + 1,
+                  "Credential rotation invalidation must open a fresh relay session")
+
+        // 4. Dead connection recovery: stopping the relay and restarting drops the pooled socket;
+        // the next call detects the closed connection, reconnects once, and succeeds.
+        relay.stop()
+        relay.start()
+        let r5 = try await HomeViews.relayCall(call)
+        try check(r5.contains(#""tick":7"#), "Dead warm connection must transparently reconnect and succeed")
+        let sessionsAfterReconnect = state.lock.withLock { state.sessions }
+        try check(sessionsAfterReconnect == sessionsAfterCreds + 1,
+                  "Reconnect after relay drop opens exactly one replacement session")
+
+        // 5. Idle TTL sweep closes and evicts expired connections.
+        var clock = Date()
+        HomeRelayPool.shared.idleTTL = 60
+        HomeRelayPool.shared.now = { clock }
+        _ = try await HomeViews.relayCall(call)
+        try check(HomeRelayPool.shared.idleCount(server: "telemetry") == 1, "Connection idle before TTL")
+        clock = clock.addingTimeInterval(120)
+        HomeRelayPool.shared.sweepIdle()
+        try check(HomeRelayPool.shared.idleCount(server: "telemetry") == 0, "Expired idle connection must be evicted")
     }
 
     // MARK: - Spaces
@@ -199,6 +369,111 @@ extension SessionTabTests {
         try check(compactData["recs"]?["rows"] != nil,
                   "Compact payload preserves rows for workspace records")
         try spaces.delete(shapeID)
+
+        // 7c. Fast telemetry refresh: everySeconds/everyMinutes>=1, data-only payload omission,
+        // immediate stale-while-revalidate on open, and single-flight coalescing.
+        let badInterval = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: """
+        {"name":"Too Fast","html":"<div>x</div>","refresh":{"everySeconds":2}}
+        """)
+        do {
+            _ = try spaces.apply(badInterval, activities: [], allowCodeEdit: true)
+            throw SpaceTestError(message: "everySeconds < 5 must be rejected")
+        } catch let err as CantripHomeError {
+            try check(err.status == 422, "everySeconds < 5 rejected with 422")
+        }
+
+        final class Counter: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+            var gate: CheckedContinuation<Void, Never>?
+            func next() -> Int { lock.withLock { count += 1; return count } }
+            var value: Int { lock.withLock { count } }
+        }
+        let counter = Counter()
+        let swrProposal = try CantripHomeProtocol.decode(HomeSpaceProposal.self, from: """
+        {
+          "id": null,
+          "name": "Live Telemetry",
+          "html": "<main><h1>Telemetry</h1></main>",
+          "css": "h1 { color: #fff; }",
+          "js": "console.log('telemetry');",
+          "data": {
+            "metrics": {"tool": {"server": "homelab", "name": "telemetry_status", "arguments": {}}}
+          },
+          "refresh": {"everyMinutes": 1, "everySeconds": 5}
+        }
+        """)
+        spaces.callTool = { _ in #"{"fps":30,"tick":\#(counter.next())}"# }
+        let swrSaved = try spaces.apply(swrProposal, activities: [], allowCodeEdit: true)
+        let swrID = swrSaved.space!.id
+        await spaces.refresh(swrID)
+        let swrSpace = spaces.find(swrID)!
+        let swrBundleRev = swrSpace.bundle.revision.uuidString
+        try check(spaces.clientRefreshAfter(swrSpace) == 5, "everySeconds=5 lowers client refreshAfter to 5s")
+
+        // Data-only payload omits unchanged HTML/CSS/JS when bundleRevision matches (case-insensitive).
+        let omitted = spaces.payload(swrSpace, compactData: true, knownBundleRevision: swrBundleRev.lowercased())
+        try check(omitted["bundle"] == nil, "Matching bundleRevision must omit bundle HTML/CSS/JS")
+        try check(omitted["bundleUnchanged"] as? Bool == true, "Matching bundleRevision sets bundleUnchanged=true")
+        try check(omitted["bundleRevision"] as? String == swrBundleRev, "Omitted payload still carries bundleRevision")
+        try check((omitted["data"] as? [String: Any])?["metrics"] != nil, "Omitted payload includes tool data")
+
+        let mismatched = spaces.payload(swrSpace, compactData: true, knownBundleRevision: UUID().uuidString)
+        try check(mismatched["bundle"] != nil && mismatched["bundleUnchanged"] == nil,
+                  "Mismatched bundleRevision must return full bundle for hot-reload")
+
+        let forcedOmit = spaces.payload(swrSpace, compactData: true, omitBundle: true)
+        try check(forcedOmit["bundle"] == nil && forcedOmit["bundleRevision"] as? String == swrBundleRev,
+                  "omitBundle=true omits bundle even without knownBundleRevision")
+
+        // Healthy fetches honor maxAge directly without retryAfter 60s blocking.
+        let tenSecondsLater = Date().addingTimeInterval(10)
+        try check(spaces.isStale(swrSpace, now: tenSecondsLater, maxAge: HomeSpaces.openRevalidateAfter),
+                  "Healthy 10s-old fetch must be stale under 5s openRevalidateAfter")
+        try check(!spaces.isStale(swrSpace, now: Date().addingTimeInterval(2), maxAge: HomeSpaces.openRevalidateAfter),
+                  "Healthy 2s-old fetch stays fresh under 5s openRevalidateAfter")
+
+        // Stale-while-revalidate on open returns immediately with refreshing=true and coalesces
+        // a concurrent POST /refresh onto the exact same in-flight tool call.
+        let callsBeforeSWR = counter.value
+        var startedSWRCall: CheckedContinuation<Void, Never>?
+        var releaseSWRCall: CheckedContinuation<Void, Never>?
+        spaces.callTool = { _ in
+            let n = counter.next()
+            await withCheckedContinuation { cont in
+                Task { @MainActor in
+                    releaseSWRCall = cont
+                    startedSWRCall?.resume()
+                    startedSWRCall = nil
+                }
+            }
+            return #"{"fps":60,"tick":\#(n)}"#
+        }
+        let openPayload = try spaces.detail(
+            swrID,
+            now: tenSecondsLater,
+            compactData: true,
+            revalidate: true
+        )
+        let openSpaceSummary = openPayload["space"] as? [String: Any]
+        try check(openSpaceSummary?["refreshing"] as? Bool == true,
+                  "Stale-while-revalidate detail() must immediately report refreshing=true")
+        // Wait for the background SWR tool call to enter callTool.
+        if releaseSWRCall == nil {
+            await withCheckedContinuation { cont in
+                startedSWRCall = cont
+            }
+        }
+        let joinTask = Task { @MainActor in await spaces.refresh(swrID) }
+        releaseSWRCall?.resume()
+        releaseSWRCall = nil
+        await joinTask.value
+        try check(counter.value == callsBeforeSWR + 1,
+                  "Concurrent POST /refresh must coalesce onto the in-flight SWR refresh (calls=\(counter.value - callsBeforeSWR))")
+        let afterSWR = try spaces.detail(swrID, compactData: true, revalidate: false)
+        let metricsRoot = ((afterSWR["data"] as? [String: Any])?["metrics"] as? [String: Any])?["root"] as? [String: Any]
+        try check((metricsRoot?["fps"] as? Double) == 60, "Coalesced refresh must persist the fresh telemetry")
+        try spaces.delete(swrID)
 
         do {
             _ = try spaces.action(spaceID: space.id, actionID: "replan", confirmed: false)

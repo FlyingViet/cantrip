@@ -20,6 +20,8 @@ export interface RequestOptions {
   body?: unknown;
   /** Raw body (chunk uploads); sent as application/octet-stream. */
   raw?: Uint8Array;
+  /** Optional extra headers forwarded to the host (bypasses URL-keyed 304 cache to avoid variant collisions). */
+  headers?: Record<string, string>;
   timeoutMs?: number;
   /** Adds recentExchanges=3 (session reads and session-returning writes). */
   recent?: boolean;
@@ -62,8 +64,9 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
   // Long reasoning comes as step titles; its text loads when it's opened (remote.reasoningSteps).
   let url = path + (path.includes("?") ? "&" : "?") + "history=recent&reasoning=summary";
   if (options.recent) url += "&recentExchanges=3";
-  const headers: Record<string, string> = { accept: "application/json", "x-cantrip-gateway": bridge.key };
-  const kept = method === "GET" ? revalidated.get(url) : undefined;
+  const headers: Record<string, string> = { accept: "application/json", "x-cantrip-gateway": bridge.key, ...(options.headers ?? {}) };
+  const useRevalidationCache = method === "GET" && (!options.headers || Object.keys(options.headers).length === 0);
+  const kept = useRevalidationCache ? revalidated.get(url) : undefined;
   if (kept) headers["if-none-match"] = kept.etag;
   let body: BodyInit | undefined;
   if (options.raw) {
@@ -96,7 +99,7 @@ export async function api<T>(path: string, options: RequestOptions = {}): Promis
     }
     const notModified = response.status === 304 && kept !== undefined;
     const text = notModified ? kept.text : await response.text();
-    if (method === "GET") keepRead(url, response, text, notModified ? kept.etag : undefined);
+    if (useRevalidationCache) keepRead(url, response, text, notModified ? kept.etag : undefined);
     let data: unknown = null;
     if (text) {
       try { data = JSON.parse(text); } catch { data = null; }
