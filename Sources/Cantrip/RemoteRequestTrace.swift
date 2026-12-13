@@ -276,6 +276,15 @@ final class RemoteRequestConnection {
 
     /// Hands ownership of the live NWConnection to a WebSocket session without closing it.
     func detachForUpgrade() -> NWConnection? {
+        detachForStreaming(status: 101, outcome: "upgraded")
+    }
+
+    /// Hands ownership of the live NWConnection to a non-blocking Server-Sent Events stream.
+    func detachForSSE() -> NWConnection? {
+        detachForStreaming(status: 200, outcome: "sse_stream")
+    }
+
+    private func detachForStreaming(status: Int, outcome: String) -> NWConnection? {
         queue.sync {
             guard state == .active else { return nil }
             state = .closed
@@ -286,8 +295,8 @@ final class RemoteRequestConnection {
             drainTimer?.cancel()
             drainTimer = nil
             socket.stateUpdateHandler = nil
-            trace.response(status: 101, bytes: 0)
-            trace.report(outcome: "upgraded", terminal: true)
+            trace.response(status: status, bytes: 0)
+            trace.report(outcome: outcome, terminal: true)
             return socket
         }
     }

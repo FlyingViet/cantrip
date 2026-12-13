@@ -1,0 +1,317 @@
+import Foundation
+import XCTest
+@testable import Cantrip
+
+final class RemoteSSEStreamingXCTests: XCTestCase {
+    @MainActor
+    func testSSEEndpointStreamsLiveTextDeltasThinkingSummaryStepDeltaKeepalivesAndTurnComplete() async throws {
+        let prevHomeEnabled = AppSettings.shared.cantripHomeEnabled
+        AppSettings.shared.cantripHomeEnabled = true
+        defer { AppSettings.shared.cantripHomeEnabled = prevHomeEnabled }
+
+        let broker = RemoteSSEBroker()
+        broker.keepaliveInterval = 0.25
+
+        let manager = SessionManager()
+        let chat = ChatSession()
+        let userMsg = ChatMessage(role: .user, text: "Stream me tokens")
+        let assistantMsg = ChatMessage(role: .assistant, text: "")
+        chat.messages = [userMsg, assistantMsg]
+        manager.sessions.append(chat)
+
+        let server = RemoteControlServer(manager: manager, sseBroker: broker)
+        server.advertisesLANService = false
+        let port = Int.random(in: 22_000...44_000)
+        let token = UUID().uuidString
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        let readyDeadline = Date().addingTimeInterval(5)
+        while !server.isHTTPListenerReady && Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(server.isHTTPListenerReady)
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        let client = URLSession(configuration: config)
+        defer { client.invalidateAndCancel() }
+
+        // Open authenticated SSE stream on /api/v1/sessions/<id>/events
+        let url = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)/events")!
+        var req = URLRequest(url: url)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+
+        let (bytes, resp) = try await client.bytes(for: req)
+        let http = try XCTUnwrap(resp as? HTTPURLResponse)
+        XCTAssertEqual(http.statusCode, 200)
+        XCTAssertTrue((http.value(forHTTPHeaderField: "Content-Type") ?? "").lowercased().contains("text/event-stream"))
+        XCTAssertEqual(http.value(forHTTPHeaderField: "X-Accel-Buffering"), "no")
+        XCTAssertTrue((http.value(forHTTPHeaderField: "Cache-Control") ?? "").contains("no-cache"))
+
+        // Publish live events asynchronously while reading the chunked SSE stream.
+        let publisherTask = Task {
+            try? await Task.sleep(for: .milliseconds(120))
+            broker.publishTextDelta(sessionID: chat.id, messageID: assistantMsg.id, delta: "Hello ", offset: 0)
+            broker.publishThinkingSummary(
+                sessionID: chat.id,
+                messageID: assistantMsg.id,
+                stepNumber: 1,
+                title: "Checking SSE framing",
+                reasoningBytes: 12_345
+            )
+            broker.publishStepDelta(
+                sessionID: chat.id,
+                messageID: assistantMsg.id,
+                activityID: "act-1",
+                title: "Running swift test",
+                toolName: "bash",
+                state: "running"
+            )
+            broker.publishTextDelta(sessionID: chat.id, messageID: assistantMsg.id, delta: "world!", offset: 6)
+            // Wait long enough for at least one `: ping` keepalive frame.
+            try? await Task.sleep(for: .milliseconds(350))
+            broker.publishTurnComplete(
+                sessionID: chat.id,
+                messageID: assistantMsg.id,
+                outcome: "completed",
+                isStreaming: false,
+                queuedCount: 0
+            )
+        }
+        defer { publisherTask.cancel() }
+
+        var seenEvents: [(event: String, id: String?, data: String)] = []
+        var sawPing = false
+        var currentEvent = "message"
+        var currentID: String?
+        var dataLines: [String] = []
+        var lineBytes: [UInt8] = []
+
+        for try await byte in bytes {
+            if byte == 0x0A {
+                let raw = String(decoding: lineBytes, as: UTF8.self)
+                lineBytes.removeAll(keepingCapacity: true)
+                let line = raw.hasSuffix("\r") ? String(raw.dropLast()) : raw
+                if line.isEmpty {
+                    if !dataLines.isEmpty {
+                        seenEvents.append((currentEvent, currentID, dataLines.joined(separator: "\n")))
+                        if currentEvent == "turnComplete" { break }
+                    }
+                    currentEvent = "message"
+                    dataLines.removeAll(keepingCapacity: true)
+                } else if line == ": ping" {
+                    sawPing = true
+                } else if line.hasPrefix("event:") {
+                    currentEvent = line.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("id:") {
+                    currentID = line.dropFirst(3).trimmingCharacters(in: .whitespaces)
+                } else if line.hasPrefix("data:") {
+                    dataLines.append(line.dropFirst(5).trimmingCharacters(in: .whitespaces))
+                }
+            } else {
+                lineBytes.append(byte)
+            }
+        }
+
+        XCTAssertTrue(sawPing, "Keepalive `: ping` comment must flush cleanly over chunked SSE")
+        let names = seenEvents.map(\.event)
+        XCTAssertTrue(names.contains("status"), "Initial status frame must be sent on subscribe: \(names)")
+        XCTAssertTrue(names.contains("textDelta"))
+        XCTAssertTrue(names.contains("thinkingSummary"))
+        XCTAssertTrue(names.contains("stepDelta"))
+        XCTAssertEqual(names.last, "turnComplete")
+
+        let textPayloads = seenEvents.filter { $0.event == "textDelta" }.compactMap { item -> [String: Any]? in
+            try? JSONSerialization.jsonObject(with: Data(item.data.utf8)) as? [String: Any]
+        }
+        XCTAssertEqual(textPayloads.compactMap { $0["delta"] as? String }.joined(), "Hello world!")
+        XCTAssertEqual(textPayloads.compactMap { $0["offset"] as? Int }, [0, 6])
+
+        // Verify compact thinkingSummary never contains raw multi-KB thinking text.
+        let thinkingPayload = try XCTUnwrap(
+            seenEvents.first(where: { $0.event == "thinkingSummary" })
+                .flatMap { try? JSONSerialization.jsonObject(with: Data($0.data.utf8)) as? [String: Any] }
+        )
+        XCTAssertEqual(thinkingPayload["title"] as? String, "Checking SSE framing")
+        XCTAssertEqual(thinkingPayload["reasoningBytes"] as? Int, 12_345)
+        XCTAssertNil(thinkingPayload["thinking"])
+
+        // Verify Last-Event-ID replays missed events on reconnect.
+        let firstDeltaID = try XCTUnwrap(seenEvents.first(where: { $0.event == "textDelta" })?.id)
+        var replayReq = URLRequest(url: url)
+        replayReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        replayReq.setValue(firstDeltaID, forHTTPHeaderField: "Last-Event-ID")
+        let (replayBytes, replayResp) = try await client.bytes(for: replayReq)
+        XCTAssertEqual((replayResp as? HTTPURLResponse)?.statusCode, 200)
+        var replayedNames: [String] = []
+        var rEvent = "message"
+        var rData: [String] = []
+        var rLine: [UInt8] = []
+        for try await b in replayBytes {
+            if b == 0x0A {
+                let s = String(decoding: rLine, as: UTF8.self).trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+                rLine.removeAll(keepingCapacity: true)
+                if s.isEmpty {
+                    if !rData.isEmpty {
+                        replayedNames.append(rEvent)
+                        if rEvent == "turnComplete" { break }
+                    }
+                    rEvent = "message"
+                    rData.removeAll(keepingCapacity: true)
+                } else if s.hasPrefix("event:") {
+                    rEvent = s.dropFirst(6).trimmingCharacters(in: .whitespaces)
+                } else if s.hasPrefix("data:") {
+                    rData.append(s.dropFirst(5).trimmingCharacters(in: .whitespaces))
+                }
+            } else {
+                rLine.append(b)
+            }
+        }
+        XCTAssertTrue(replayedNames.contains("turnComplete"), "Last-Event-ID must replay subsequent events: \(replayedNames)")
+
+        // Verify /api/v1/home/events also streams cleanly.
+        let homeURL = URL(string: "http://127.0.0.1:\(port)/api/v1/home/events")!
+        var homeReq = URLRequest(url: homeURL)
+        homeReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (_, homeResp) = try await client.bytes(for: homeReq)
+        XCTAssertEqual((homeResp as? HTTPURLResponse)?.statusCode, 200)
+    }
+
+    @MainActor
+    func testSSEMultiSubscriberFanOutDisconnectCleanupAndNonStarvation() async throws {
+        let broker = RemoteSSEBroker()
+        broker.keepaliveInterval = 10
+
+        let manager = SessionManager()
+        let chat = ChatSession()
+        let largeBody = String(repeating: "HTTP non-starvation verification line under concurrent SSE streams.\n", count: 200)
+        chat.messages = [
+            ChatMessage(role: .user, text: "Check SSE isolation"),
+            ChatMessage(role: .assistant, text: largeBody),
+        ]
+        manager.sessions.append(chat)
+
+        let server = RemoteControlServer(manager: manager, sseBroker: broker)
+        server.advertisesLANService = false
+        let port = Int.random(in: 22_000...44_000)
+        let token = UUID().uuidString
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        let readyDeadline = Date().addingTimeInterval(5)
+        while !server.isHTTPListenerReady && Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(server.isHTTPListenerReady)
+
+        // Open 16 concurrent SSE subscribers on dedicated ephemeral sessions.
+        let totalStreams = 16
+        var sessions: [URLSession] = []
+        var tasks: [Task<Void, Never>] = []
+        let url = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)/events")!
+
+        for _ in 0..<totalStreams {
+            let cfg = URLSessionConfiguration.ephemeral
+            cfg.timeoutIntervalForRequest = 10
+            let s = URLSession(configuration: cfg)
+            sessions.append(s)
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let t = Task<Void, Never> {
+                do {
+                    let (bytes, _) = try await s.bytes(for: req)
+                    for try await _ in bytes {
+                        if Task.isCancelled { break }
+                    }
+                } catch {}
+            }
+            tasks.append(t)
+        }
+        defer {
+            tasks.forEach { $0.cancel() }
+            sessions.forEach { $0.invalidateAndCancel() }
+        }
+
+        let connectDeadline = Date().addingTimeInterval(5)
+        while broker.subscriberCount(for: chat.id) < totalStreams && Date() < connectDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertEqual(broker.subscriberCount(for: chat.id), totalStreams)
+
+        // While all 16 SSE streams are open, verify >= 4 KB gzipped/ETagged HTTP GET completes promptly.
+        let httpCfg = URLSessionConfiguration.ephemeral
+        httpCfg.timeoutIntervalForRequest = 5
+        let httpClient = URLSession(configuration: httpCfg)
+        defer { httpClient.invalidateAndCancel() }
+        var getReq = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)?history=recent")!)
+        getReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        getReq.setValue("gzip", forHTTPHeaderField: "Accept-Encoding")
+        let started = Date()
+        let (data, resp) = try await httpClient.data(for: getReq)
+        XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertGreaterThan(data.count, HTTPCompression.minimumBytes)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.5, "SSE streams must never starve HTTP GET endpoints")
+
+        // Disconnect half the subscribers and verify clean broker teardown.
+        for idx in 0..<(totalStreams / 2) {
+            tasks[idx].cancel()
+            sessions[idx].invalidateAndCancel()
+        }
+        let halfDeadline = Date().addingTimeInterval(5)
+        while broker.subscriberCount(for: chat.id) > totalStreams / 2 && Date() < halfDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(broker.subscriberCount(for: chat.id), totalStreams / 2)
+
+        // Close remaining subscribers and verify zero leaked subscribers.
+        for idx in (totalStreams / 2)..<totalStreams {
+            tasks[idx].cancel()
+            sessions[idx].invalidateAndCancel()
+        }
+        let zeroDeadline = Date().addingTimeInterval(5)
+        while broker.subscriberCount(for: chat.id) > 0 && Date() < zeroDeadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        XCTAssertEqual(broker.subscriberCount(for: chat.id), 0)
+    }
+
+    @MainActor
+    func testSSEPrivateSessionAndUnauthorizedRequestsAreRejected() async throws {
+        let broker = RemoteSSEBroker()
+        let manager = SessionManager()
+        let chat = ChatSession()
+        chat.isPrivate = true
+        XCTAssertTrue(chat.isPrivate)
+        manager.sessions.append(chat)
+
+        let server = RemoteControlServer(manager: manager, sseBroker: broker)
+        server.advertisesLANService = false
+        let port = Int.random(in: 22_000...44_000)
+        let token = UUID().uuidString
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        let readyDeadline = Date().addingTimeInterval(5)
+        while !server.isHTTPListenerReady && Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(server.isHTTPListenerReady, "HTTP listener failed to become ready on port \(port)")
+
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 5
+        cfg.timeoutIntervalForResource = 5
+        let client = URLSession(configuration: cfg)
+        defer { client.invalidateAndCancel() }
+        let url = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)/events")!
+
+        // Unauthorized -> 401
+        let (_, unauthResp) = try await client.data(for: URLRequest(url: url))
+        XCTAssertEqual((unauthResp as? HTTPURLResponse)?.statusCode, 401)
+
+        // Private session -> 404
+        var privReq = URLRequest(url: url)
+        privReq.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let (_, privResp) = try await client.data(for: privReq)
+        XCTAssertEqual((privResp as? HTTPURLResponse)?.statusCode, 404)
+        XCTAssertEqual(broker.subscriberCount, 0)
+    }
+}

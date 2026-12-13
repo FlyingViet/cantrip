@@ -958,6 +958,15 @@ extension ChatSession {
         }
         let finishedConsolidationSourceID = activeConsolidationSourceMessageID
         let finishedConsolidationLocalOnly = activeConsolidationRequiresLocalOnly
+        if !isPrivate {
+            RemoteSSEBroker.shared.publishTurnComplete(
+                sessionID: id,
+                messageID: messages.last(where: { $0.role == .assistant })?.id,
+                outcome: "completed",
+                isStreaming: false,
+                queuedCount: queued.count
+            )
+        }
         if let sourceID = finishedConsolidationSourceID {
             markAgentConsolidationSettled(sourceMessageID: sourceID)
             activeConsolidationSourceMessageID = nil
@@ -1823,6 +1832,23 @@ extension ChatSession {
             }
         }
         attachApp(from: activity, toMessageAt: messageIndex)
+        if !isPrivate {
+            let stateName: String
+            switch activity.state {
+            case .running: stateName = "running"
+            case .succeeded: stateName = "succeeded"
+            case .failed: stateName = "failed"
+            case .cancelled: stateName = "cancelled"
+            }
+            RemoteSSEBroker.shared.publishStepDelta(
+                sessionID: id,
+                messageID: messages[messageIndex].id,
+                activityID: activity.id,
+                title: activity.title,
+                toolName: activity.toolName,
+                state: stateName
+            )
+        }
     }
 
     func attachApp(from activity: ToolActivity, toMessageAt index: Int) {

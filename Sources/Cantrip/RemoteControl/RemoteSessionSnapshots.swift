@@ -354,6 +354,8 @@ extension RemoteControlServer {
         // POST …/delete-message {"messageID"} deletes a prompt and its reply; clients drop
         // cached copies of every message listed in deletedMessageIDs.
         result["supportsDeleteMessage"] = !session.isCantripHomeRun
+        // GET …/events exposes authenticated Server-Sent Events live token/status streaming.
+        result["supportsSSE"] = !session.isPrivate
         // POST …/messages takes {"location": {latitude, longitude, label?, accuracy?, precise?,
         // timeZone?, age?, device?}}; without it, the model is told to use the Mac's location.
         result["supportsClientLocation"] = !session.isLocalPrivate && !session.isMuseTab

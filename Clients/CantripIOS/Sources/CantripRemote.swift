@@ -196,6 +196,12 @@ final class CantripRemoteModel: ObservableObject {
     var transientDetailFailures = 0
     var outboxFlushTask: Task<Void, Never>?
     var outboxRetryTask: Task<Void, Never>?
+    /// Live SSE subscription state for the currently active tab (automatic fallback to delta polling).
+    var sseTask: Task<Void, Never>?
+    var sseTargetSessionID: String?
+    var sseConnectedSessionID: String?
+    var sseUnsupportedForPairing = false
+    var sseLastEventIDBySession: [String: String] = [:]
     var backgroundedAt: Date?
     var backgroundInterfaceGeneration: Int?
     static let backgroundSocketFlushThreshold: TimeInterval = 25
@@ -284,7 +290,10 @@ final class CantripRemoteModel: ObservableObject {
         }
         let viewedBusy = selectedSession?.isStreaming == true || (selectedSession?.queuedCount ?? 0) > 0
             || sessions.contains { $0.id == selectedSessionID && ($0.isStreaming || $0.queuedCount > 0) }
-        let delay = viewedBusy || detailError != nil || !isConnected ? Self.pollInterval : .seconds(5)
+        // When SSE is actively streaming tokens for the viewed tab, keep background reconcile polling calm (5s);
+        // when SSE is disconnected or unsupported, poll at 1.5s while busy.
+        let needsFastPoll = (viewedBusy && !isSSEActiveForSelectedSession) || detailError != nil || !isConnected
+        let delay = needsFastPoll ? Self.pollInterval : .seconds(5)
         return isFrontmost ? delay : max(delay, Self.backgroundPollInterval)
     }
     var hasConfiguration: Bool { baseURL != nil || fallbackBaseURL != nil || token != nil }
@@ -725,6 +734,7 @@ final class CantripRemoteModel: ObservableObject {
             videoUploadTask?.cancel()
             outboxRetryTask?.cancel()
             outboxRetryTask = nil
+            stopSSEStream()
             lanBrowser.stop()
             stopPolling()
             cancelServerReachabilityProbes()
@@ -1148,6 +1158,7 @@ final class CantripRemoteModel: ObservableObject {
             savedCopy.open(pairing: nil)
             savedCopyParts = []
             cancelOutboxTasks()
+            stopSSEStream(clearUnsupported: true)
             outboxItems = []
             transientPollFailures = 0
             transientDetailFailures = 0
@@ -1487,6 +1498,7 @@ final class CantripRemoteModel: ObservableObject {
             savedCopy.open(pairing: nil)
             if !savedCopyParts.isEmpty { savedCopyParts = [] }
             cancelOutboxTasks()
+            stopSSEStream(clearUnsupported: true)
             if !outboxItems.isEmpty { outboxItems = [] }
             return
         }

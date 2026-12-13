@@ -794,7 +794,16 @@ extension ChatSession {
                     let newlines = text.reversed().prefix { $0 == "\n" }.count + delta.prefix { $0 == "\n" }.count
                     if !text.isEmpty, newlines < 2 { delta = String(repeating: "\n", count: 2 - newlines) + delta }
                 }
+                let priorOffset = messages[idx].text.count
                 messages[idx].text += delta
+                if !isPrivate {
+                    RemoteSSEBroker.shared.publishTextDelta(
+                        sessionID: id,
+                        messageID: messages[idx].id,
+                        delta: delta,
+                        offset: priorOffset
+                    )
+                }
                 recordOutput(
                     delta,
                     messageID: messages[idx].id,
@@ -809,10 +818,29 @@ extension ChatSession {
                !(messages[idx].thinking.isEmpty
                  && delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 messages[idx].appendThinking(delta)
+                if !isPrivate {
+                    let steps = ReasoningStep.steps(from: messages[idx].reasoningBlocks)
+                    let title = steps.last?.title ?? "Thinking…"
+                    RemoteSSEBroker.shared.publishThinkingSummary(
+                        sessionID: id,
+                        messageID: messages[idx].id,
+                        stepNumber: max(1, steps.count),
+                        title: title,
+                        reasoningBytes: messages[idx].thinking.utf8.count
+                    )
+                }
             }
             statusText = currentActivity?.title ?? "Thinking…"
         case .status(let status):
             statusText = status
+            if !isPrivate {
+                RemoteSSEBroker.shared.publishStatus(
+                    sessionID: id,
+                    isStreaming: isStreaming,
+                    status: status,
+                    queuedCount: queued.count
+                )
+            }
             if BackgroundWaitStatus.isWaiting(status) {
                 // A new pause: the turn's own work is done and only background tasks remain.
                 if !isWaitingOnBackgroundWatchers { pauseDeliveryAttempted.removeAll() }

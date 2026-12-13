@@ -53,6 +53,7 @@ final class RemoteControlServer {
     let detailWorkPool = IsolatedWorkPool(label: "cantrip.remote-details", laneCount: 4, qos: .userInitiated)
     let responseWorkPool = IsolatedWorkPool(label: "cantrip.remote-response", laneCount: 4, qos: .userInitiated)
     let downloadWorkPool = IsolatedWorkPool(label: "cantrip.remote-download", laneCount: 4, qos: .userInitiated)
+    let sseBroker: RemoteSSEBroker
     let memoryQueue = DispatchQueue(label: "cantrip.remote-memory", qos: .utility)
     /// Serial, so a request that arrives while the vocabulary is being gathered reuses its result.
     let vocabularyQueue = DispatchQueue(label: "cantrip.remote-voice-vocabulary", qos: .utility)
@@ -139,11 +140,13 @@ final class RemoteControlServer {
          resourceLeases: ResourceLeaseManager? = nil,
          voiceVocabulary: VoiceVocabularyService? = nil,
          watchDevices: WatchDeviceRegistry = .shared,
+         sseBroker: RemoteSSEBroker = .shared,
          encodingQueue: DispatchQueue = DispatchQueue(label: "cantrip.remote-encoding", qos: .userInitiated),
          sendTimeout: TimeInterval = 15,
          requestLog: @escaping (String) -> Void = Log.write) {
         self.manager = manager
         self.watchDevices = watchDevices
+        self.sseBroker = sseBroker
         self.buildMonitor = buildMonitor
         self.usage = usage
         self.notifications = notifications
@@ -279,6 +282,7 @@ final class RemoteControlServer {
 
     func stop() {
         setReadyHTTPPort(nil)
+        sseBroker.closeAll(sendTerminator: true)
         let desktop = desktopOverride
         Task { @MainActor in (desktop ?? RemoteDesktop.shared).stop() }
         updateNotificationActivation(fingerprint: nil)
@@ -891,6 +895,56 @@ final class RemoteControlServer {
 
     func sendError(_ status: Int, _ message: String, on connection: RemoteRequestConnection) {
         sendJSON(["error": message], status: status, on: connection)
+    }
+
+    /// Upgrades an authenticated `GET …/events` request into a non-blocking HTTP/1.1 chunked
+    /// Server-Sent Events stream for `session` (`Last-Event-ID` & optional `?afterMessageID=`).
+    @MainActor
+    func handleSSEStream(session: ChatSession, request: HTTPRequest, on connection: RemoteRequestConnection) {
+        guard !session.isPrivate else {
+            sendError(404, "session not found", on: connection)
+            return
+        }
+        let lastEventID = (request.headers["last-event-id"] ?? request.query("lastEventID")).flatMap(UInt64.init)
+        let summary = snapshot(session, includeMessages: false, on: connection)
+        var initialStatus: [String: Any] = [
+            "sessionID": session.id.uuidString,
+            "isStreaming": session.isStreaming,
+            "queuedCount": session.queued.count,
+        ]
+        if let status = session.statusText, !status.isEmpty {
+            initialStatus["status"] = status
+        }
+        if let rev = summary["historyRevision"] as? String {
+            initialStatus["historyRevision"] = rev
+        }
+        if let lastMsg = session.messages.last {
+            initialStatus["latestMessageID"] = lastMsg.id.uuidString
+            initialStatus["latestTextLength"] = lastMsg.text.count
+        }
+        guard let socket = connection.detachForSSE() else {
+            return
+        }
+        let admitted = sseBroker.subscribe(
+            sessionID: session.id,
+            connection: socket,
+            requestID: connection.trace.id,
+            lastEventID: lastEventID,
+            initialStatus: initialStatus
+        )
+        if !admitted {
+            let errBody = Data(#"{"error":"Too many active event streams; fall back to polling."}"#.utf8)
+            let head = "HTTP/1.1 503 Service Unavailable\r\n"
+                + "Content-Type: application/json; charset=utf-8\r\n"
+                + "Content-Length: \(errBody.count)\r\n"
+                + "Retry-After: 5\r\n"
+                + "Connection: close\r\n\r\n"
+            var reply = Data(head.utf8)
+            reply.append(errBody)
+            socket.send(content: reply, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                socket.cancel()
+            })
+        }
     }
 
     /// Streams an artifact (or a folder zip) from disk; files are opened and measured off the

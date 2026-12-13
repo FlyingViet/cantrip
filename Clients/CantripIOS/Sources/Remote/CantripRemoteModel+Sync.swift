@@ -420,6 +420,9 @@ extension CantripRemoteModel {
         }
         clearPostAckSyncFailures(forSession: session.id)
         reconcileOutbox(with: session)
+        if session.id == selectedSessionID {
+            syncSSEForActiveSession()
+        }
     }
 
     static func historySuffix(_ messages: [CantripRemoteMessage], groups: Int) -> [CantripRemoteMessage] {

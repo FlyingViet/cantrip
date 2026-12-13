@@ -498,7 +498,26 @@ extension RemoteControlServer {
             return
         }
         switch String(parts[3]) {
+        case "events":
+            guard parts.count == 4 else {
+                sendError(404, "not found", on: connection)
+                return
+            }
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            handleSSEStream(session: manager.homeSession, request: request, on: connection)
+            return
         case "familiar":
+            if parts.count == 5, parts[4] == "events" {
+                guard request.method == "GET" else {
+                    sendError(405, "method not allowed", on: connection)
+                    return
+                }
+                handleSSEStream(session: manager.familiarSession, request: request, on: connection)
+                return
+            }
             guard parts.count == 4 else {
                 sendError(404, "not found", on: connection)
                 return

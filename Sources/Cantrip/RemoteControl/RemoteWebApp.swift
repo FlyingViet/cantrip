@@ -667,9 +667,46 @@ extension RemoteControlServer {
         if(session.messages.some(m=>m.subagents?.some(stale)))session={...session,messages:session.messages.map(m=>m.subagents?.some(stale)?{...m,subagents:m.subagents.map(a=>stale(a)?{...a,status:"completed",canCancel:false}:a)}:m)}}
       historyCache.delete(session.id);historyCache.set(session.id,session);while(historyCache.size>5){const id=historyCache.keys().next().value;historyCache.delete(id);expandedHistory.delete(id);historyPaused.delete(id)}return session}
     function scheduleRefresh(){if(timer)clearTimeout(timer);timer=null;if(!token||document.hidden||uiNavigating)return;
-      // Fast polling follows the open tab; other tabs' status still refreshes every 5 s.
+      // Fast polling follows the open tab when SSE isn't active; other tabs' status still refreshes every 5 s.
       const selectedAgent=agentSessionMap.get(selected),busy=sessionItems.some(s=>s.id===selected&&(s.isStreaming||s.queuedCount))||(selectedAgent&&(selectedAgent.isStreaming||selectedAgent.queuedCount))||$("historyError").textContent||document.documentElement.dataset.cantripConnected!=="true";
-      timer=setTimeout(refresh,busy?1500:5000)}
+      const sseLive=sseConnectedID&&sseConnectedID===selected;
+      timer=setTimeout(refresh,(busy&&!sseLive)?1500:5000)}
+    let sseAbort=null,sseTargetKey=null,sseConnectedID=null,sseUnsupported=false,sseRetryTimer=null;const sseLastIDs=new Map();
+    function stopWebSSE(resetUnsupported=false){if(sseRetryTimer){clearTimeout(sseRetryTimer);sseRetryTimer=null}if(sseAbort){sseAbort.abort();sseAbort=null}sseTargetKey=null;sseConnectedID=null;if(resetUnsupported){sseUnsupported=false;sseLastIDs.clear()}}
+    function applyWebSSEEvent(sessionID,eventName,payload){if(!payload||payload.sessionID!==sessionID)return;const cached=historyCache.get(sessionID);if(!cached)return;
+      if(eventName==="textDelta"){const msgs=[...(cached.messages||[])];let idx=msgs.findLastIndex(m=>m.id===payload.messageID);const delta=String(payload.delta||""),offset=Number(payload.offset)||0;
+        if(idx>=0){const cur=String(msgs[idx].text||"");if(offset===cur.length)msgs[idx]={...msgs[idx],text:cur+delta};else if(offset<cur.length){const ov=cur.length-offset;if(ov>=delta.length)return;msgs[idx]={...msgs[idx],text:cur+delta.slice(ov)}}else{refresh();return}}
+        else if(offset===0){msgs.push({id:payload.messageID,role:"assistant",text:delta,thinking:"",activities:[]})}else{refresh();return}
+        const next={...cached,messages:msgs,isStreaming:true};historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
+      if(eventName==="thinkingSummary"){const msgs=[...(cached.messages||[])];const idx=msgs.findLastIndex(m=>m.id===payload.messageID);if(idx<0)return;
+        const steps=[...(msgs[idx].reasoning||[])],num=Math.max(1,Number(payload.stepNumber)||1),si=steps.findIndex(s=>s.number===num);
+        if(si>=0)steps[si]={...steps[si],title:payload.title||steps[si].title};else steps.push({number:num,title:payload.title||"Thinking…",text:""});
+        msgs[idx]={...msgs[idx],reasoning:steps,reasoningBytes:Math.max(Number(msgs[idx].reasoningBytes)||0,Number(payload.reasoningBytes)||0)};
+        const next={...cached,messages:msgs,isStreaming:true,status:cached.status||payload.title};historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
+      if(eventName==="stepDelta"){const msgs=[...(cached.messages||[])];const idx=msgs.findLastIndex(m=>m.id===payload.messageID);if(idx<0)return;
+        const acts=[...(msgs[idx].activities||[])],ai=acts.findIndex(a=>a.id===payload.id);
+        if(ai>=0)acts[ai]={...acts[ai],title:payload.title||acts[ai].title,toolName:payload.toolName||acts[ai].toolName,state:payload.state||acts[ai].state};
+        else acts.push({id:payload.id,title:payload.title||"",toolName:payload.toolName||"",state:payload.state||"running"});
+        msgs[idx]={...msgs[idx],activities:acts};const next={...cached,messages:msgs,isStreaming:true,status:payload.state==="running"&&payload.title?payload.title:cached.status};
+        historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
+      if(eventName==="status"){const next={...cached,isStreaming:Boolean(payload.isStreaming),status:payload.status??cached.status,queuedCount:Number(payload.queuedCount)||0};
+        historyCache.set(sessionID,next);if(selected===sessionID)render(next);return}
+      if(eventName==="turnComplete"){const next={...cached,isStreaming:Boolean(payload.isStreaming),queuedCount:Number(payload.queuedCount)||0,status:payload.isStreaming?cached.status:null};
+        historyCache.set(sessionID,next);if(selected===sessionID)render(next);refresh()}}
+    function syncWebSSE(sessionID,summary){if(!token||document.hidden||uiNavigating||sseUnsupported||!sessionID||summary?.supportsSSE!==true){stopWebSSE();return}
+      const key=`${token}:${sessionID}`;if(sseTargetKey===key&&sseAbort)return;stopWebSSE();sseTargetKey=key;
+      const ctrl=new AbortController();sseAbort=ctrl;const headers={Authorization:`Bearer ${token}`,Accept:"text/event-stream"};
+      const lastID=sseLastIDs.get(sessionID);if(lastID)headers["Last-Event-ID"]=lastID;
+      (async()=>{try{const res=await fetch(`/api/v1/sessions/${encodeURIComponent(sessionID)}/events`,{headers,signal:ctrl.signal,cache:"no-store"});
+        if(res.status===404||res.status===405){sseUnsupported=true;stopWebSSE();return}
+        if(!res.ok||!res.body)throw new Error(`HTTP ${res.status}`);
+        sseConnectedID=sessionID;const reader=res.body.getReader(),dec=new TextDecoder();let buf="",ev="message",evID=null,data=[];
+        while(!ctrl.signal.aborted){const {done,value}=await reader.read();if(done)break;buf+=dec.decode(value,{stream:true});
+          let nl;while((nl=buf.indexOf("\\n"))>=0){const line=buf.slice(0,nl).replace(/\\r$/,"");buf=buf.slice(nl+1);
+            if(!line){if(data.length){try{if(evID)sseLastIDs.set(sessionID,evID);applyWebSSEEvent(sessionID,ev,JSON.parse(data.join("\\n")))}catch{}}ev="message";data=[];continue}
+            if(line.startsWith(":"))continue;const c=line.indexOf(":");const f=c>=0?line.slice(0,c):line;let v=c>=0?line.slice(c+1):"";if(v.startsWith(" "))v=v.slice(1);
+            if(f==="event")ev=v;else if(f==="id")evID=v;else if(f==="data")data.push(v)}}}catch{}
+        if(sseAbort===ctrl){sseAbort=null;sseConnectedID=null;if(token&&!document.hidden&&!sseUnsupported&&selected===sessionID){sseRetryTimer=setTimeout(()=>{sseTargetKey=null;syncWebSSE(sessionID,summary)},3000)}}})()}
     function refresh(){refreshRequested=true;if(refreshTask)return refreshTask;
       refreshTask=(async()=>{while(refreshRequested&&token){refreshRequested=false;const requestedID=selected,requestToken=token,orderRevision=tabOrderRevision,mascotEpoch=personalConnectionEpoch;
         let listedSuccessfully=false,requestSelection=requestedID;
@@ -685,10 +722,14 @@ extension RemoteControlServer {
           renderSessions(sessions);renderHomeStartFresh(listed.home);const detailID=selected;if(detailID){const cached=historyCache.get(detailID),summary=sessions.find(s=>s.id===detailID)||agentSessionMap.get(detailID);if(typeof renderSandboxPill==="function")renderSandboxPill(summary);
             if(cached)render(cached);else if(renderedSession!==detailID)render(null);
             if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision){
-              const suffix=cached?.historyRevision?`?revision=${encodeURIComponent(cached.historyRevision)}`:"";
+              const q=[];if(cached?.historyRevision)q.push(`revision=${encodeURIComponent(cached.historyRevision)}`);
+              const tailID=cached?.messages?.length?cached.messages[cached.messages.length-1]?.id:null;
+              if(tailID&&cached?.supportsPagedHistory)q.push(`afterMessageID=${encodeURIComponent(tailID)}`);
+              const suffix=q.length?`?${q.join("&")}`:"";
               const data=await api(`/api/v1/sessions/${detailID}${suffix}`);if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;if(selected!==detailID){refreshRequested=true;continue}
               if(data.session)render(cacheSession(data.session));else if(!data.unchanged||!cached)throw new Error("Invalid conversation update")}
-          }else render(null);$("historyError").textContent=""}
+            syncWebSSE(detailID,historyCache.get(detailID)||summary);
+          }else{stopWebSSE();render(null)}$("historyError").textContent=""}
         catch(error){if(token!==requestToken||selected!==requestSelection||mascotEpoch!==personalConnectionEpoch)continue;
           if(!listedSuccessfully||error.status===401)connection(false);
           $("historyError").textContent=`${listedSuccessfully?"Could not update this conversation":"Could not refresh tabs"}: ${error.message}. Retrying...`;

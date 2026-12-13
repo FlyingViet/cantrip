@@ -789,10 +789,10 @@ struct CantripAutomatedNoticePayload: Codable, Equatable, Hashable, Sendable {
 struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     let id: String
     let role: String
-    let text: String
+    var text: String
     let thinking: String
     let author: String?
-    let activities: [CantripRemoteActivity]
+    var activities: [CantripRemoteActivity]
     let apps: [CantripRemoteMCPAppSummary]?
     var subagents: [CantripRemoteSubagent]?
     /// Reasoning split into titled steps; absent from Mac hosts before this field existed.
@@ -908,11 +908,11 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     let id: String
     let title: String
     let workdir: String
-    let isStreaming: Bool
+    var isStreaming: Bool
     let canResume: Bool
     let councilMode: Bool
-    let queuedCount: Int
-    let status: String?
+    var queuedCount: Int
+    var status: String?
     var messages: [CantripRemoteMessage]?
     let supportsImageAttachments: Bool?
     let queued: [CantripRemoteQueuedPrompt]?
@@ -983,6 +983,8 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// `?afterMessageID=`. Absent on full/paged responses and older hosts.
     var isDelta: Bool? = nil
     var deltaAnchorID: String? = nil
+    /// Host supports Server-Sent Events live token/status streaming (`GET …/events`). Absent on older hosts.
+    var supportsSSE: Bool? = nil
     /// Cantrip Home: "N Replies" for each prompt whose thread other messages split up, by prompt
     /// ID, for the whole conversation. Nil from older Macs.
     var threadReplies: [String: Int]? = nil

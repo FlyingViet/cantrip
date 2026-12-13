@@ -1431,6 +1431,14 @@ extension RemoteControlServer {
             }
             return
         }
+        if parts.count == 2, parts[1] == "events" {
+            guard request.method == "GET" else {
+                sendError(405, "method not allowed", on: connection)
+                return
+            }
+            handleSSEStream(session: session, request: request, on: connection)
+            return
+        }
         if parts.count == 1, request.method == "GET" {
             if connection.trace.usesPagedHistory {
                 let summary = snapshot(session, includeMessages: false, on: connection)
