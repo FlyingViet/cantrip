@@ -586,6 +586,7 @@ final class SessionManager: ObservableObject {
         let selectedID = active.id
         // A question this tab just answered is collected while the tab can still be read.
         tabAsks?.refresh()
+        RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(session.id)
         RemoteSSEBroker.shared.disconnectAndClear(sessionID: session.id)
         session.cancel()
         if session.isPrivate { session.deleteTranscript() }

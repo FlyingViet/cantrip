@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 import SQLite3
 
@@ -342,6 +343,210 @@ final class StateDatabase: @unchecked Sendable {
         guard let db else { return false }
         let mode = truncate ? SQLITE_CHECKPOINT_TRUNCATE : SQLITE_CHECKPOINT_PASSIVE
         return sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil) == SQLITE_OK
+    }
+
+    /// Opens `directoryURL` by walking every path component with `openat(..., O_DIRECTORY | O_NOFOLLOW)`
+    /// (normalizing macOS's standard `/var` -> `/private/var` and `/tmp` -> `/private/tmp` root links)
+    /// and verifies `fstat` ownership (`st_uid == geteuid()`). Caller must `close()` the returned FD.
+    static func openVerifiedDirectoryFD(at directoryURL: URL, createIfMissing: Bool) throws -> (fd: Int32, canonicalURL: URL) {
+        var rawPath = directoryURL.standardizedFileURL.path
+        guard rawPath.hasPrefix("/") else {
+            throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Directory path must be absolute.")
+        }
+        if rawPath == "/var" || rawPath.hasPrefix("/var/") {
+            rawPath = "/private" + rawPath
+        } else if rawPath == "/tmp" || rawPath.hasPrefix("/tmp/") {
+            rawPath = "/private" + rawPath
+        }
+        let components = rawPath.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        var currentFD = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard currentFD >= 0 else {
+            throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Could not open root directory.")
+        }
+        let uid = geteuid()
+        for (idx, comp) in components.enumerated() {
+            guard comp != ".", comp != ".." else {
+                Darwin.close(currentFD)
+                throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Invalid path component in directory.")
+            }
+            var nextFD = openat(currentFD, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            if nextFD < 0 && errno == ENOENT && createIfMissing {
+                if mkdirat(currentFD, comp, 0o700) != 0 && errno != EEXIST {
+                    let err = errno
+                    Darwin.close(currentFD)
+                    throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Could not create directory component '\(comp)' (errno \(err)).")
+                }
+                nextFD = openat(currentFD, comp, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            }
+            if nextFD < 0 {
+                let err = errno
+                Darwin.close(currentFD)
+                let detail = (err == ELOOP || err == ENOTDIR)
+                    ? "Directory path contains a symbolic link or non-directory component ('\(comp)')."
+                    : "Could not open directory component '\(comp)' (errno \(err))."
+                throw Failure.sqlite(code: SQLITE_CANTOPEN, message: detail)
+            }
+            var st = stat()
+            guard fstat(nextFD, &st) == 0, (st.st_mode & S_IFMT) == S_IFDIR else {
+                Darwin.close(nextFD)
+                Darwin.close(currentFD)
+                throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Path component '\(comp)' is not a real directory.")
+            }
+            if idx == components.count - 1 && st.st_uid != uid {
+                Darwin.close(nextFD)
+                Darwin.close(currentFD)
+                throw Failure.sqlite(code: SQLITE_PERM, message: "Backup directory must be owned by the current user.")
+            }
+            Darwin.close(currentFD)
+            currentFD = nextFD
+        }
+        var pathBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        let canonicalPath: String
+        if fcntl(currentFD, F_GETPATH, &pathBuf) == 0 {
+            canonicalPath = String(cString: pathBuf)
+        } else {
+            canonicalPath = "/" + components.joined(separator: "/")
+        }
+        return (currentFD, URL(fileURLWithPath: canonicalPath, isDirectory: true))
+    }
+
+    /// Creates a hot, transactionally consistent SQLite snapshot at `destinationURL` using
+    /// SQLite's native online backup API (`sqlite3_backup_init` / `sqlite3_backup_step` /
+    /// `sqlite3_backup_finish`). Anchors all filesystem operations to a verified `O_NOFOLLOW`
+    /// directory descriptor (`openat` + `fstat` + `renameat`) to eliminate symlink TOCTOU races.
+    @discardableResult
+    func onlineBackup(to destinationURL: URL, pagesPerStep: Int32 = 256) throws -> Int64 {
+        let finalName = destinationURL.lastPathComponent
+        guard !finalName.isEmpty, finalName != ".", finalName != "..", !finalName.contains("/") else {
+            throw Failure.sqlite(code: SQLITE_MISUSE, message: "Invalid backup filename.")
+        }
+        let destDirURL = destinationURL.deletingLastPathComponent()
+        let (dirFD, canonicalDir) = try Self.openVerifiedDirectoryFD(at: destDirURL, createIfMissing: true)
+        defer { Darwin.close(dirFD) }
+
+        let canonicalDest = canonicalDir.appendingPathComponent(finalName)
+        let resolvedSrc = url.standardizedFileURL.resolvingSymlinksInPath().path
+        if resolvedSrc == canonicalDest.path {
+            throw Failure.sqlite(code: SQLITE_MISUSE, message: "Backup destination cannot be the live state database.")
+        }
+        var srcStat = stat()
+        let hasSrcStat = stat(resolvedSrc, &srcStat) == 0
+        var destStat = stat()
+        if fstatat(dirFD, finalName, &destStat, AT_SYMLINK_NOFOLLOW) == 0 {
+            if (destStat.st_mode & S_IFMT) == S_IFLNK {
+                throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Refusing to overwrite symlink backup destination.")
+            }
+            if hasSrcStat && destStat.st_dev == srcStat.st_dev && destStat.st_ino == srcStat.st_ino {
+                throw Failure.sqlite(code: SQLITE_MISUSE, message: "Backup destination cannot alias the live state database.")
+            }
+        }
+
+        let tempName = ".cantrip-backup-\(UUID().uuidString).sqlite"
+        let tempFD = openat(dirFD, tempName, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard tempFD >= 0 else {
+            throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Could not create temporary backup file (errno \(errno)).")
+        }
+        var tempStat = stat()
+        guard fstat(tempFD, &tempStat) == 0,
+              (tempStat.st_mode & S_IFMT) == S_IFREG,
+              tempStat.st_uid == geteuid() else {
+            Darwin.close(tempFD)
+            unlinkat(dirFD, tempName, 0)
+            throw Failure.sqlite(code: SQLITE_PERM, message: "Temporary backup file failed ownership verification.")
+        }
+        _ = fchmod(tempFD, 0o600)
+        Darwin.close(tempFD)
+        var committed = false
+        defer {
+            if !committed { unlinkat(dirFD, tempName, 0) }
+        }
+
+        let tempURL = canonicalDir.appendingPathComponent(tempName)
+        var destHandle: OpaquePointer?
+        let openFlags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX
+        let openRC = sqlite3_open_v2(tempURL.path, &destHandle, openFlags, nil)
+        guard openRC == SQLITE_OK, let destHandle else {
+            let msg = destHandle.map { String(cString: sqlite3_errmsg($0)) } ?? "open destination failed"
+            sqlite3_close(destHandle)
+            throw Failure.sqlite(code: openRC, message: msg)
+        }
+
+        let stepPages = max(16, pagesPerStep)
+        let backupErr: (Int32, String)? = try {
+            lock.lock()
+            defer { lock.unlock() }
+            guard let srcDB = db else { throw Failure.closed }
+            guard let backup = sqlite3_backup_init(destHandle, "main", srcDB, "main") else {
+                let code = sqlite3_errcode(destHandle)
+                let msg = String(cString: sqlite3_errmsg(destHandle))
+                return (code, msg)
+            }
+            defer { _ = sqlite3_backup_finish(backup) }
+            var rc: Int32 = SQLITE_OK
+            repeat {
+                rc = sqlite3_backup_step(backup, stepPages)
+                if rc == SQLITE_BUSY || rc == SQLITE_LOCKED {
+                    sqlite3_sleep(5)
+                }
+            } while rc == SQLITE_OK || rc == SQLITE_BUSY || rc == SQLITE_LOCKED
+            if rc != SQLITE_DONE {
+                let msg = String(cString: sqlite3_errmsg(destHandle))
+                return (rc, msg)
+            }
+            return nil
+        }()
+
+        if let (code, msg) = backupErr {
+            sqlite3_close(destHandle)
+            throw Failure.sqlite(code: code, message: "SQLite online backup failed: \(msg)")
+        }
+
+        // Verify snapshot integrity before committing via anchored `renameat`.
+        var checkStmt: OpaquePointer?
+        guard sqlite3_prepare_v2(destHandle, "PRAGMA quick_check", -1, &checkStmt, nil) == SQLITE_OK,
+              let checkStmt else {
+            let code = sqlite3_errcode(destHandle)
+            sqlite3_close(destHandle)
+            throw Failure.sqlite(code: code, message: "Could not verify backup integrity.")
+        }
+        var checkResult = ""
+        if sqlite3_step(checkStmt) == SQLITE_ROW, let cStr = sqlite3_column_text(checkStmt, 0) {
+            checkResult = String(cString: cStr)
+        }
+        sqlite3_finalize(checkStmt)
+        sqlite3_close(destHandle)
+        guard checkResult.lowercased() == "ok" else {
+            throw Failure.sqlite(code: SQLITE_CORRUPT, message: "Backup integrity check failed: \(checkResult)")
+        }
+
+        let verifyFD = openat(dirFD, tempName, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard verifyFD >= 0 else {
+            throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Could not verify backup file before commit.")
+        }
+        var finalStat = stat()
+        let okStat = fstat(verifyFD, &finalStat) == 0
+            && (finalStat.st_mode & S_IFMT) == S_IFREG
+            && finalStat.st_uid == geteuid()
+            && finalStat.st_dev == tempStat.st_dev
+            && finalStat.st_ino == tempStat.st_ino
+        _ = fchmod(verifyFD, 0o600)
+        _ = fsync(verifyFD)
+        Darwin.close(verifyFD)
+        guard okStat else {
+            throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Backup temp file inode or ownership changed unexpectedly before commit.")
+        }
+
+        var preRenameStat = stat()
+        if fstatat(dirFD, finalName, &preRenameStat, AT_SYMLINK_NOFOLLOW) == 0,
+           (preRenameStat.st_mode & S_IFMT) == S_IFLNK {
+            throw Failure.sqlite(code: SQLITE_CANTOPEN, message: "Refusing to overwrite symlink backup destination.")
+        }
+        guard renameat(dirFD, tempName, dirFD, finalName) == 0 else {
+            throw Failure.sqlite(code: SQLITE_IOERR, message: "Could not commit backup file (errno \(errno)).")
+        }
+        committed = true
+        _ = fsync(dirFD)
+        return Int64(finalStat.st_size)
     }
 
     func schemaVersion() throws -> Int32 {

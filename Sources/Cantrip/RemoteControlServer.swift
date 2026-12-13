@@ -2,6 +2,7 @@ import Foundation
 import Network
 import CryptoKit
 import Combine
+import os
 
 /// Bounded, isolated worker pool backed by serial `DispatchQueue`s.
 ///
@@ -85,7 +86,47 @@ final class RemoteControlServer {
     var lanPinnedRetryDelay: TimeInterval = 0.25
     /// ...and after a fallback, the pinned port is reclaimed once it is free again.
     var lanReclaimInterval: TimeInterval = 30
-    var token = ""
+    /// Bounded HTTP/1.1 persistent connection settings (overridable in tests).
+    var keepAliveEnabled: Bool = true
+    var keepAliveIdleTimeout: TimeInterval = 45
+    var keepAliveMaxRequests: Int = 100
+    /// Absolute deadline to receive a complete HTTP request (headers + body), preventing Slowloris stalls.
+    var requestReadTimeout: TimeInterval = 15
+    /// Hard cap on simultaneous active HTTP connections (excess sockets receive 503 and close).
+    var maxActiveConnections: Int = 256
+    private final class WeakConnection {
+        weak var value: RemoteRequestConnection?
+        init(_ value: RemoteRequestConnection) { self.value = value }
+    }
+    /// Active connections tracked on `queue` so `stop()`, connection caps, and token rotation close sockets cleanly.
+    private var activeConnections: [ObjectIdentifier: WeakConnection] = [:]
+    /// Thread-safe pairing token storage so off-`@MainActor` MVCC GET/SSE handlers authenticate without locking main.
+    private let tokenLock = OSAllocatedUnfairLock(initialState: "")
+    var token: String {
+        get { tokenLock.withLock { $0 } }
+        set {
+            let changed = tokenLock.withLock { current -> Bool in
+                let diff = current != newValue
+                current = newValue
+                return diff
+            }
+            if changed { closeActiveConnections() }
+        }
+    }
+
+    /// Atomically replaces the active pairing token and immediately closes all SSE streams and
+    /// active HTTP connections (optionally keeping `keeping` alive only long enough to flush its
+    /// final `Connection: close` rotation reply).
+    func revokeTokenImmediately(newToken: String, except keeping: RemoteRequestConnection? = nil) {
+        tokenLock.withLock { $0 = newToken }
+        sseBroker.closeAll(sendTerminator: true)
+        keeping?.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
+        closeActiveConnections(except: keeping)
+    }
+    /// Lock-free MVCC snapshot hub serving read-only GETs and SSE initial status off `@MainActor`.
+    let mvccHub = RemoteMVCCSnapshotHub()
+    var mvccCancellables: Set<AnyCancellable> = []
+    var mvccPublishScheduled = false
     let buildMonitor: GitHubBuildMonitor
     let usage: UsageTracker
     let notifications: RemoteNotifications
@@ -199,6 +240,7 @@ final class RemoteControlServer {
             activeLANPort = lanPort
             self.token = token
             Self.activeServer = self
+            attachMVCCObservers()
             PairingTicketStore.shared.onActiveTicketsChanged = { [weak self] remaining in
                 if remaining == 0 { self?.stopPairExchangeLANListener() }
             }
@@ -283,6 +325,8 @@ final class RemoteControlServer {
     func stop() {
         setReadyHTTPPort(nil)
         sseBroker.closeAll(sendTerminator: true)
+        closeActiveConnections()
+        detachMVCCObservers()
         let desktop = desktopOverride
         Task { @MainActor in (desktop ?? RemoteDesktop.shared).stop() }
         updateNotificationActivation(fingerprint: nil)
@@ -641,10 +685,59 @@ final class RemoteControlServer {
     }
 
     func accept(_ connection: NWConnection, voiceOnly: Bool = false, pairExchangeOnly: Bool = false) {
+        // NWListener delivers new connections directly on `queue`; enforce the connection cap synchronously.
+        activeConnections = activeConnections.filter { $0.value.value != nil }
+        if activeConnections.count >= max(1, maxActiveConnections) {
+            let body = Data(#"{"error":"Too many concurrent connections. Try again shortly."}"#.utf8)
+            let head = "HTTP/1.1 503 Service Unavailable\r\n"
+                + "Content-Type: application/json; charset=utf-8\r\n"
+                + "Content-Length: \(body.count)\r\n"
+                + "Retry-After: 5\r\n"
+                + "Connection: close\r\n\r\n"
+            var reply = Data(head.utf8)
+            reply.append(body)
+            connection.start(queue: queue)
+            connection.send(content: reply, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+                connection.cancel()
+            })
+            return
+        }
         let request = RemoteRequestConnection(socket: connection, queue: queue,
                                               sendTimeout: sendTimeout, log: requestLog)
+        let key = ObjectIdentifier(request)
+        activeConnections[key] = WeakConnection(request)
+        request.onClosed = { [weak self] in
+            self?.activeConnections.removeValue(forKey: key)
+        }
         request.start()
+        armReadDeadline(on: request)
         receiveRequest(on: request, buffer: Data(), voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
+    }
+
+    private func armReadDeadline(on connection: RemoteRequestConnection) {
+        let timeout = max(0.2, requestReadTimeout)
+        connection.armRequestReadDeadline(timeout) { [weak self, weak connection] in
+            guard let self, let connection, !connection.isTerminated else { return }
+            connection.markTerminated()
+            self.sendError(408, "request timeout", on: connection)
+        }
+    }
+
+    func closeActiveConnections(except keeping: RemoteRequestConnection? = nil) {
+        let keepID = keeping.map(ObjectIdentifier.init)
+        queue.async { [weak self] in
+            guard let self else { return }
+            var retained: [ObjectIdentifier: WeakConnection] = [:]
+            for (id, weakConn) in self.activeConnections {
+                guard let conn = weakConn.value else { continue }
+                if id == keepID {
+                    retained[id] = weakConn
+                } else {
+                    conn.closeImmediately()
+                }
+            }
+            self.activeConnections = retained
+        }
     }
 
     /// Starts (or replaces) a short-lived forward-secret TLS-PSK LAN listener keyed strictly by
@@ -763,29 +856,66 @@ final class RemoteControlServer {
     }
 
     func receiveRequest(on connection: RemoteRequestConnection, buffer: Data, voiceOnly: Bool = false, pairExchangeOnly: Bool = false) {
-        connection.socket.receive(
-            minimumIncompleteLength: 1,
-            maximumLength: 64 * 1024
-        ) { [weak self] data, _, isComplete, error in
-            guard let self else {
-                connection.socket.cancel()
+        func process(_ next: Data, isComplete: Bool, error: NWError?) {
+            guard !connection.isTerminated else { return }
+            if next.isEmpty && (isComplete || error != nil) {
+                // Clean peer EOF between HTTP/1.1 keep-alive requests: close silently without a 400 error.
+                connection.closeImmediately()
                 return
             }
-            var next = buffer
-            if let data { next.append(data) }
-            if isComplete {
-                connection.markPeerReadClosed()
+            if HTTPRequest.headersExceedLimit(next) {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
+                self.sendError(431, "request headers too large", on: connection)
+                return
             }
             if next.count > self.maximumRequestBytes {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
                 self.sendError(413, "request too large", on: connection)
                 return
             }
             if let request = HTTPRequest.parse(next) {
+                connection.cancelIdleTimeout()
+                connection.cancelRequestReadDeadline()
+                connection.requestsServed += 1
+                let leftover = (request.rawByteCount > 0 && request.rawByteCount < next.count)
+                    ? Data(next[request.rawByteCount...])
+                    : Data()
+                let remaining = max(0, self.keepAliveMaxRequests - connection.requestsServed)
+                let canKeepAlive = self.keepAliveEnabled
+                    && !pairExchangeOnly
+                    && request.wantsKeepAlive
+                    && remaining > 0
+                    && !isComplete
+                    && !connection.isPeerReadClosed
+                connection.configureKeepAlive(
+                    allowed: canKeepAlive,
+                    remaining: remaining,
+                    idleTimeoutSeconds: max(1, Int(self.keepAliveIdleTimeout.rounded()))
+                )
+                if canKeepAlive {
+                    connection.onKeepAliveCycleComplete = { [weak self, weak connection] in
+                        guard let self, let connection else { return }
+                        connection.armIdleTimeout(self.keepAliveIdleTimeout)
+                        self.receiveRequest(
+                            on: connection,
+                            buffer: leftover,
+                            voiceOnly: voiceOnly,
+                            pairExchangeOnly: pairExchangeOnly
+                        )
+                    }
+                } else {
+                    connection.onKeepAliveCycleComplete = nil
+                }
+
                 connection.trace.identify(request)
                 connection.trace.enter(.parse)
                 if !voiceOnly, !pairExchangeOnly, request.method == "GET", request.path == "/health" {
                     self.send(status: 200, contentType: "application/json; charset=utf-8",
                               body: Self.healthBody, on: connection)
+                    return
+                }
+                if !voiceOnly, !pairExchangeOnly, request.method == "GET",
+                   self.tryHandleMVCCRead(request, on: connection) {
                     return
                 }
                 let json = authorized(request.headers["authorization"]) ? request.json : nil
@@ -795,11 +925,71 @@ final class RemoteControlServer {
                     self?.route(request, json: json, on: connection, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
                 }
             } else if !HTTPRequest.needsMoreData(next) {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
                 self.sendError(400, "malformed request", on: connection)
             } else if isComplete || error != nil {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
                 self.sendError(400, "incomplete request", on: connection)
             } else {
+                if !connection.hasRequestReadDeadline {
+                    self.armReadDeadline(on: connection)
+                }
+                self.receiveMore(on: connection, buffer: next, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
+            }
+        }
+
+        if !buffer.isEmpty {
+            process(buffer, isComplete: false, error: nil)
+            return
+        }
+        receiveMore(on: connection, buffer: buffer, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
+    }
+
+    private func receiveMore(on connection: RemoteRequestConnection, buffer: Data, voiceOnly: Bool, pairExchangeOnly: Bool) {
+        connection.socket.receive(
+            minimumIncompleteLength: 1,
+            maximumLength: 64 * 1024
+        ) { [weak self] data, _, isComplete, error in
+            guard let self else {
+                connection.socket.cancel()
+                return
+            }
+            guard !connection.isTerminated else { return }
+            var next = buffer
+            if let data, !data.isEmpty {
+                connection.cancelIdleTimeout()
+                if !connection.hasRequestReadDeadline {
+                    self.armReadDeadline(on: connection)
+                }
+                next.append(data)
+            }
+            if isComplete {
+                connection.markPeerReadClosed()
+            }
+            if next.isEmpty && (isComplete || error != nil) {
+                connection.closeImmediately()
+                return
+            }
+            if HTTPRequest.headersExceedLimit(next) {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
+                self.sendError(431, "request headers too large", on: connection)
+                return
+            }
+            if next.count > self.maximumRequestBytes {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
+                self.sendError(413, "request too large", on: connection)
+                return
+            }
+            if HTTPRequest.parse(next) != nil {
                 self.receiveRequest(on: connection, buffer: next, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
+            } else if !HTTPRequest.needsMoreData(next) {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
+                self.sendError(400, "malformed request", on: connection)
+            } else if isComplete || error != nil {
+                connection.configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 0)
+                self.sendError(400, "incomplete request", on: connection)
+            } else {
+                self.receiveMore(on: connection, buffer: next, voiceOnly: voiceOnly, pairExchangeOnly: pairExchangeOnly)
             }
         }
     }
@@ -995,9 +1185,11 @@ final class RemoteControlServer {
         case 403: reason = "Forbidden"
         case 404: reason = "Not Found"
         case 405: reason = "Method Not Allowed"
+        case 408: reason = "Request Timeout"
         case 409: reason = "Conflict"
         case 413: reason = "Payload Too Large"
         case 422: reason = "Unprocessable Content"
+        case 431: reason = "Request Header Fields Too Large"
         case 503: reason = "Service Unavailable"
         default: reason = "Internal Server Error"
         }
@@ -1005,6 +1197,11 @@ final class RemoteControlServer {
             && body.count <= HTTPCompression.maximumBytes
             && HTTPCompression.isCompressible(contentType: contentType)
         let tagged = HTTPEntityTag.applies(status: status, isGet: connection.trace.isGet, contentType: contentType)
+        let eligibleKeepAliveStatus = status != 400 && status != 401 && status != 408 && status != 413 && status != 431 && status < 500
+        let useKeepAlive = keepAliveEnabled && connection.allowsKeepAlive && eligibleKeepAliveStatus
+        let connectionHeaders = useKeepAlive
+            ? "Connection: keep-alive\r\nKeep-Alive: timeout=\(connection.keepAliveIdleTimeoutSeconds), max=\(connection.keepAliveRemainingRequests)\r\n\r\n"
+            : "Connection: close\r\n\r\n"
         let respond = {
             let entityTag = tagged ? HTTPEntityTag.tag(for: body) : nil
             if let entityTag, HTTPEntityTag.matches(connection.trace.ifNoneMatch, entityTag) {
@@ -1016,8 +1213,8 @@ final class RemoteControlServer {
                     + "X-Content-Type-Options: nosniff\r\n"
                     + "X-Cantrip-Request-ID: \(connection.trace.id)\r\n"
                     + "Referrer-Policy: no-referrer\r\n"
-                    + "Connection: close\r\n\r\n"
-                connection.send(Data(header.utf8), status: 304, bodyBytes: 0, wireBytes: 0)
+                    + connectionHeaders
+                connection.send(Data(header.utf8), status: 304, bodyBytes: 0, wireBytes: 0, keepAlive: useKeepAlive)
                 return
             }
             var payload = body
@@ -1039,10 +1236,10 @@ final class RemoteControlServer {
                 + "X-Cantrip-Request-ID: \(connection.trace.id)\r\n"
                 + "Content-Security-Policy: \(contentSecurityPolicy)\r\n"
                 + "Referrer-Policy: no-referrer\r\n"
-                + "Connection: close\r\n\r\n"
+                + connectionHeaders
             var response = Data(header.utf8)
             response.append(payload)
-            connection.send(response, status: status, bodyBytes: body.count, wireBytes: payload.count)
+            connection.send(response, status: status, bodyBytes: body.count, wireBytes: payload.count, keepAlive: useKeepAlive)
         }
         // Never on the caller's queue (main actor or serial JSON queue), and never on the
         // shared global concurrent pool where unrelated blocking work could starve HTTP replies.

@@ -907,7 +907,7 @@
     {
       "id": "macos-state-engine",
       "platform": "macos",
-      "title": "Embedded SQLite WAL + FTS5 State Engine & Unified Monotonic Seq Sync",
+      "title": "Embedded SQLite WAL + FTS5 State Engine, Lock-Free MVCC, Keep-Alive & Durable Storage",
       "ownerPaths": [
         "Sources/Cantrip/State/StateDatabase.swift",
         "Sources/Cantrip/State/StateStore.swift",
@@ -915,12 +915,19 @@
         "Sources/Cantrip/State/StateSearch.swift",
         "Sources/Cantrip/State/StateMigration.swift",
         "Sources/Cantrip/State/StatePortability.swift",
+        "Sources/Cantrip/State/StateBackup.swift",
         "Sources/Cantrip/State/StateCLI.swift",
+        "Sources/Cantrip/CantripPaths.swift",
+        "Sources/Cantrip/StorageUpkeep.swift",
         "Sources/Cantrip/RunJournal.swift",
+        "Sources/Cantrip/HTTPRequest.swift",
+        "Sources/Cantrip/RemoteRequestTrace.swift",
+        "Sources/Cantrip/RemoteControlServer.swift",
+        "Sources/Cantrip/RemoteControl/RemoteMVCCSnapshots.swift",
         "Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
         "Sources/Cantrip/RemoteControl/RemoteSessionSnapshots.swift"
       ],
-      "navigation": "Run `cantrip search <query>`, `cantrip records [TASK_UUID]`, `cantrip export <path>`, `cantrip import <path>`, or reconnect SSE `Last-Event-ID` / HTTP `?afterSeq=` across host restarts.",
+      "navigation": "Run `cantrip search <query>`, `cantrip records [TASK_UUID]`, `cantrip backup [DIR]`, `cantrip export <path>`, `cantrip import <path>`, or verify lock-free MVCC GET/SSE reads and HTTP/1.1 Keep-Alive reuse.",
       "driver": "shell-test",
       "spec": {
         "command": ["make", "test-state-store"]
@@ -929,7 +936,9 @@
         "assertions": [
           "Embedded libsqlite3 WAL + FTS5 store (PRAGMA user_version migrations, >64 KB external blobs) unifies sessions, messages, session_events, Home tasks/workspace_records, handoffs, background runs/jobs, idempotency keys, and derived plain-file Cantrip Memory FTS5 indexing",
           "Coalesced streaming checkpoints (~300ms + immediate boundary flush) and monotonic per-session seq power restart-safe SSE Last-Event-ID and ?afterSeq= while keeping ?afterMessageID= backward-compatible",
-          "Private Local and ephemeral isPrivate sessions stay strictly excluded from SQLite, FTS5, SSE, and exports; legacy JSON/RunJournal auto-migration creates 0600 timestamped backups and rejects symlinks"
+          "Private Local and ephemeral isPrivate sessions stay strictly excluded from SQLite, FTS5, MVCC snapshots, SSE, and exports; legacy JSON/RunJournal auto-migration creates 0600 timestamped backups and rejects symlinks",
+          "Remote HTTP GET/SSE reads serve immutable off-@MainActor MVCC snapshots (0ms main_wait_ms even while @MainActor is blocked) over bounded HTTP/1.1 Keep-Alive connections with Slowloris deadlines, 64 KiB header cap, connection caps, and immediate token revocation",
+          "Durable state lives under ~/Library/Application Support/Cantrip with automatic zero-loss upgrade migration and anchored sqlite3_backup_* online backups, while ~/.cache/Cantrip disposable caches enforce TTL + LRU size pruning"
         ]
       }
     }

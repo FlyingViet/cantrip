@@ -27,6 +27,7 @@ extension RemoteControlServer {
                         return
                     }
                     let section = try manager.createSection(named: name)
+                    publishMVCCSnapshot()
                     Log.write("remote-control: tab section added")
                     reply(201, extra: ["section": section.json])
                 default:
@@ -50,9 +51,11 @@ extension RemoteControlServer {
                 }
                 if let name = json["name"] as? String { try manager.renameSection(id, to: name) }
                 if let position = json["position"] as? NSNumber { try manager.moveSection(id, to: position.intValue) }
+                publishMVCCSnapshot()
                 reply()
             case "DELETE":
                 try manager.deleteSection(id)
+                publishMVCCSnapshot()
                 Log.write("remote-control: tab section removed")
                 let sessions = manager.sessions.filter { !$0.isPrivate }
                     .map { snapshot($0, includeMessages: false, on: connection) }
@@ -83,6 +86,7 @@ extension RemoteControlServer {
                     sendError(404, "session not found", on: connection)
                     return
                 }
+                publishMVCCSnapshot()
                 if connection.trace.usesPagedHistory {
                     let summary = snapshot(session, includeMessages: false, on: connection)
                     sendPagedSession(session, summary: summary, end: session.messages.endIndex,
@@ -116,6 +120,7 @@ extension RemoteControlServer {
                     sendError(404, "session not found", on: connection)
                     return
                 }
+                publishMVCCSnapshot()
                 let summary = snapshot(session, includeMessages: false, on: connection)
                 var payload: [String: Any] = [
                     "ok": true,
@@ -155,7 +160,9 @@ extension RemoteControlServer {
             }
             Task { @MainActor in
                 do {
-                    sendJSON(try await SettingsManifest.handle(json, local: local), on: connection)
+                    let reply = try await SettingsManifest.handle(json, local: local, connection: connection)
+                    publishMVCCSnapshot()
+                    sendJSON(reply, on: connection)
                 } catch let error as SettingsManifestError {
                     var body: [String: Any] = ["error": error.message]
                     if !error.fields.isEmpty { body["fields"] = error.fields }
@@ -205,6 +212,21 @@ extension RemoteControlServer {
     ) -> [String: Any] {
         connection.trace.enter(.snapshot)
         defer { connection.trace.enter(.handler) }
+        return snapshotFields(
+            session,
+            includeMessages: includeMessages,
+            stepSummaries: connection.trace.usesStepSummaries,
+            reasoningSummaries: connection.trace.usesReasoningSummaries
+        )
+    }
+
+    @MainActor
+    func snapshotFields(
+        _ session: ChatSession,
+        includeMessages: Bool = true,
+        stepSummaries: Bool = false,
+        reasoningSummaries: Bool = false
+    ) -> [String: Any] {
         var result: [String: Any] = [
             "id": session.id.uuidString,
             "title": session.title,
@@ -418,11 +440,9 @@ extension RemoteControlServer {
             let home = HomeReplyView(session)
             let live = session.liveReplyID
             let tags = ThreadTags.tags(in: session.messages, range: session.messages.indices, sessionID: session.id)
-            let summaries = connection.trace.usesStepSummaries
-            let reasoningSummaries = connection.trace.usesReasoningSummaries
             result["messages"] = session.messages.map {
                 messageSnapshot($0, sessionID: session.id, liveReplyID: live, home: home, thread: tags[$0.id],
-                                stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
+                                stepSummaries: stepSummaries, reasoningSummaries: reasoningSummaries)
             }
             result["threadReplies"] = ThreadTags.replyCountsObject(in: session.messages, sessionID: session.id)
         }
@@ -760,7 +780,7 @@ extension RemoteControlServer {
         }
     }
 
-    private struct QueuedItemMetadata: Sendable {
+    struct QueuedItemMetadata: Sendable {
         let handoffID: String?
         let handoffSummary: String?
         let mergedCount: Int?
@@ -768,7 +788,7 @@ extension RemoteControlServer {
     }
 
     @MainActor
-    private static func queuedMetadata(for session: ChatSession) -> [UUID: QueuedItemMetadata] {
+    static func queuedMetadata(for session: ChatSession) -> [UUID: QueuedItemMetadata] {
         let batchIDs: Set<UUID>
         let batchCount: Int
         if let group = session.groupingPlan?.group, group.count >= 2 {
@@ -803,7 +823,7 @@ extension RemoteControlServer {
         return count
     }
 
-    private nonisolated static func queuedPromptSnapshot(
+    nonisolated static func queuedPromptSnapshot(
         _ prompt: QueuedPrompt,
         sessionID: UUID,
         plan: [String: Any]?,

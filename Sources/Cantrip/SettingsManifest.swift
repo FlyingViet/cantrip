@@ -293,6 +293,8 @@ enum SettingsManifest {
             "storageUpkeepEnabled": .bool(s.storageUpkeepEnabled),
             "storageSessionRetentionDays": .int(s.storageSessionRetentionDays),
             "storageSimulatorCleanup": .bool(s.storageSimulatorCleanup),
+            "stateBackupDirectory": .string(s.stateBackupDirectory),
+            "stateBackupIntervalHours": .int(s.stateBackupIntervalHours),
             "buildRoot": .string(s.buildRoot),
             "simulatorPoolPhone": .string(s.simulatorPoolPhone),
             "simulatorPoolPhoneOS": .string(s.simulatorPoolPhoneOS),
@@ -661,6 +663,19 @@ enum SettingsManifest {
                               help: "Exported to agents as CANTRIP_BUILD_ROOT for large build output; builds stay local while it isn't mounted.")
         buildRoot.access = .atMac
         buildRoot.placeholder = "None (build locally)"
+        var backupDir = field("stateBackupDirectory", .path, "State backup folder",
+                              help: "Optional local or mounted folder for periodic online SQLite backups (`sqlite3_backup`) of durable state. Disabled when empty.")
+        backupDir.access = .atMac
+        backupDir.placeholder = "None (disabled)"
+        var backupInterval = field("stateBackupIntervalHours", .integer, "Back up state every")
+        backupInterval.range = Double(StateBackup.intervalHoursRange.lowerBound)...Double(StateBackup.intervalHoursRange.upperBound)
+        backupInterval.step = 1
+        backupInterval.unit = "hours"
+        let backupStatus = SettingsField(
+            key: "stateBackupStatus", kind: .info, label: "State backup",
+            value: .string(StateBackup.statusText(rawDirectory: s.stateBackupDirectory))
+        )
+        let backupNow = SettingsField(key: "runStateBackupNow", kind: .action, label: "Back Up State Now")
         let status = StorageUpkeepStatus.shared
         let storageStatus = SettingsField(key: "storageStatus", kind: .info, label: "Last cleanup", value: .string(status.statusText))
         let cleanNow = SettingsField(key: "cleanUpStorageNow", kind: .action, label: status.isRunning ? "Cleaning Up…" : "Clean Up Now")
@@ -762,7 +777,8 @@ enum SettingsManifest {
                                 fields: cliFields),
                 SettingsSection(id: "access", title: "View Mac", fields: [desktop, screenSettings, accessibilitySettings]),
                 SettingsSection(id: "storage", title: "Storage upkeep",
-                                fields: [upkeep, retention, simulatorCleanup, buildRoot, storageStatus, cleanNow]),
+                                fields: [upkeep, retention, simulatorCleanup, buildRoot, storageStatus, cleanNow,
+                                         backupDir, backupInterval, backupStatus, backupNow]),
                 SettingsSection(id: "simulators", title: "Simulator pool",
                                 footer: "Tabs lease simulators with `cantrip sim acquire`.", link: true,
                                 summary: "\(s.simulatorPoolPhone), up to \(s.simulatorPoolMaxBooted) booted",
@@ -930,7 +946,8 @@ enum SettingsManifest {
     // MARK: - Changes
 
     /// Answers a POST; returns the manifest after it (and `result` for actions).
-    static func handle(_ json: [String: Any], settings s: AppSettings = .shared, local: Bool) async throws -> [String: Any] {
+    static func handle(_ json: [String: Any], settings s: AppSettings = .shared, local: Bool,
+                       connection: RemoteRequestConnection? = nil) async throws -> [String: Any] {
         if let id = json["keep"] as? String {
             guard let held = pending, held.id == id else {
                 throw SettingsManifestError(status: 409, message: "That change was already undone. Make it again if you still want it.")
@@ -944,7 +961,7 @@ enum SettingsManifest {
             return manifest(s, local: local)
         }
         if let action = json["action"] as? String {
-            let result = try await perform(action, settings: s, local: local)
+            let result = try await perform(action, settings: s, local: local, connection: connection)
             var object = manifest(s, local: local)
             if !result.isEmpty { object["result"] = result }
             return object
@@ -1227,7 +1244,8 @@ enum SettingsManifest {
         return payload
     }
 
-    private static func perform(_ key: String, settings s: AppSettings, local: Bool) async throws -> [String: Any] {
+    private static func perform(_ key: String, settings s: AppSettings, local: Bool,
+                                connection: RemoteRequestConnection? = nil) async throws -> [String: Any] {
         let fields = pages(s, local: local).flatMap { $0.sections.flatMap(\.fields) }
         guard let field = fields.first(where: { $0.key == key && $0.kind == .action }) else {
             throw SettingsManifestError(status: 422, message: "There's no action \(key).")
@@ -1249,14 +1267,10 @@ enum SettingsManifest {
                 }
                 return ["message": "Replaced. Pair your devices again."]
             }
-            // After this reply is on its way: the server then switches tokens and listeners.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                MainActor.assumeIsolated {
-                    guard s.replaceRemoteControlToken(with: token) else {
-                        if pending?.previousToken != nil { finishPending() }
-                        return
-                    }
-                }
+            // Immediately save & revoke the old token across all other sockets and SSE streams while
+            // letting this single rotation response flush cleanly with `Connection: close`.
+            guard s.replaceRemoteControlToken(with: token, except: connection) else {
+                throw SettingsManifestError(status: 500, message: s.remoteControlError ?? "Couldn't save the new pairing token.")
             }
             hold(Pending(id: UUID().uuidString, keys: ["pairingToken"], summary: "the new pairing token", previous: [:],
                          previousToken: previous.isEmpty ? nil : previous,
@@ -1330,6 +1344,17 @@ enum SettingsManifest {
             let status = StorageUpkeepStatus.shared
             if !status.isRunning { status.runNow() }
             return ["message": "Cleaning up. Results show under Last cleanup."]
+        case "runStateBackupNow":
+            let rawDir = AppSettings.shared.stateBackupDirectory
+            do {
+                let target = try StateBackup.resolveDirectory(rawDir)
+                let res = try await Task.detached(priority: .utility) {
+                    try StateBackup.runBackup(into: target)
+                }.value
+                return ["message": "Backed up state.sqlite (\(StorageUpkeep.format(res.bytes))) to \(res.destinationPath)."]
+            } catch {
+                throw SettingsManifestError(status: 422, message: error.localizedDescription)
+            }
         case "openScreenRecordingSettings":
             ScreenCapture.shared.requestAccess()
             try? MacAttention.shared.openSettings(.screenRecording)

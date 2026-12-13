@@ -38,6 +38,80 @@ enum StateCLI {
           Query Home task workspace records directly from state.sqlite (read-only).
     """
 
+    static let backupUsage = """
+    Usage:
+      cantrip backup [DIR] [--status] [--keep N] [--json]
+          Run an online SQLite backup (`sqlite3_backup`) of durable state.sqlite into DIR
+          (or the configured `stateBackupDirectory` setting).
+          --status   Show current backup configuration and last backup status.
+          --keep N   Number of timestamped snapshots to keep (default: 7).
+          --json     Print result as JSON.
+    """
+
+    static func runBackup(
+        _ arguments: [String],
+        store: StateStore = .shared,
+        defaults: UserDefaults = CantripPaths.defaults
+    ) throws -> Int32 {
+        if arguments.first == "help" || arguments.contains("--help") || arguments.contains("-h") {
+            print(backupUsage)
+            return 0
+        }
+        var dirArg: String?
+        var statusOnly = false
+        var keep = StateBackup.defaultRetentionCount
+        var jsonOut = false
+        var idx = 0
+        while idx < arguments.count {
+            let arg = arguments[idx]
+            switch arg {
+            case "--status":
+                statusOnly = true
+            case "--keep":
+                idx += 1
+                guard idx < arguments.count, let n = Int(arguments[idx]), n >= 1 else {
+                    throw CantripCLI.Failure(message: "--keep requires a positive integer.", code: 2)
+                }
+                keep = min(n, 365)
+            case "--json":
+                jsonOut = true
+            default:
+                if arg.hasPrefix("--") {
+                    throw CantripCLI.Failure(message: "Unknown option \(arg).\n\(backupUsage)", code: 2)
+                }
+                guard dirArg == nil else {
+                    throw CantripCLI.Failure(message: "Expected at most one backup directory.\n\(backupUsage)", code: 2)
+                }
+                dirArg = arg
+            }
+            idx += 1
+        }
+        let configuredDir = dirArg ?? (defaults.string(forKey: "stateBackupDirectory") ?? "")
+        if statusOnly {
+            let text = StateBackup.statusText(rawDirectory: configuredDir, defaults: defaults)
+            if jsonOut {
+                let obj: [String: Any] = ["directory": configuredDir, "status": text]
+                let data = try JSONSerialization.data(withJSONObject: obj, options: [.prettyPrinted, .sortedKeys])
+                print(String(decoding: data, as: UTF8.self))
+            } else {
+                print(text)
+            }
+            return 0
+        }
+        let targetDir = try StateBackup.resolveDirectory(configuredDir)
+        let result = try StateBackup.runBackup(store: store, into: targetDir, retentionCount: keep, defaults: defaults)
+        if jsonOut {
+            let encoder = JSONEncoder()
+            encoder.dateEncodingStrategy = .iso8601
+            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+            let data = try encoder.encode(result)
+            print(String(decoding: data, as: UTF8.self))
+        } else {
+            print("Backed up state.sqlite (\(StorageUpkeep.format(result.bytes))) to \(result.destinationPath)")
+        }
+        return 0
+    }
+
     static func runExport(_ arguments: [String], store: StateStore = .shared) throws -> Int32 {
         if arguments.isEmpty || arguments.first == "help" || arguments.contains("--help") || arguments.contains("-h") {
             print(exportUsage)

@@ -1129,7 +1129,7 @@ final class CantripHomeStore: ObservableObject {
     private var tasksLoaded = false
 
     nonisolated static var rootDirectory: URL {
-        CantripPaths.cache("home", isDirectory: true)
+        CantripPaths.homeDirectory
     }
 
     nonisolated static var artifactDirectory: URL {
@@ -1169,6 +1169,7 @@ final class CantripHomeStore: ObservableObject {
     private init() {
         LiveCards.shared.onRefresh = { [weak self] in self?.liveCardsRefreshed() }
         do {
+            CantripPaths.migrateDurableStateIfNeeded()
             try FileManager.default.createDirectory(
                 at: Self.artifactDirectory, withIntermediateDirectories: true
             )

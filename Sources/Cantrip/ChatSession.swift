@@ -6,15 +6,23 @@ import Combine
 @MainActor
 final class ChatSession: ObservableObject {
     @Published var messages: [ChatMessage] = [] {
-        didSet { remoteMessageRevision = UUID() }
+        didSet {
+            remoteMessageRevision = UUID()
+            RemoteControlServer.notifySessionMutated(self)
+        }
     }
     var remoteMessageRevision = UUID()
     var remoteQueueRevision = UUID()
     @Published var isStreaming = false {
-        didSet { if oldValue, !isStreaming { releaseSimulatorsWhenIdle() } }
+        didSet {
+            if oldValue, !isStreaming { releaseSimulatorsWhenIdle() }
+            RemoteControlServer.notifySessionMutated(self)
+        }
     }
     @Published var isWaitingOnBackgroundWatchers = false
-    @Published var statusText: String?
+    @Published var statusText: String? {
+        didSet { RemoteControlServer.notifySessionMutated(self) }
+    }
     @Published var focusRequested = false
     /// Image file paths pasted (⌘V) to attach to the next query.
     @Published var attachments: [String] = []
@@ -25,6 +33,7 @@ final class ChatSession: ObservableObject {
             guard queuePaused != oldValue else { return }
             remoteQueueRevision = UUID()
             UserDefaults.standard.set(queuePaused, forKey: TabDefaults.queuePaused(id))
+            RemoteControlServer.notifySessionMutated(self)
         }
     }
     /// Messages queued while a response is streaming (run in order after).
@@ -35,6 +44,7 @@ final class ChatSession: ObservableObject {
             if !autoDeliveredItemIDs.isEmpty { autoDeliveredItemIDs.formIntersection(queued.map(\.id)) }
             scheduleQueueGrouping()
             scheduleQueuePlanning()
+            RemoteControlServer.notifySessionMutated(self)
         }
     }
     /// Queued messages sent with Auto delivery (not commands, councils or very long messages), or
@@ -92,7 +102,10 @@ final class ChatSession: ObservableObject {
     /// inside an open child tab). Nil if the session is closed or private.
     static var openSessionMessagesProvider: ((UUID) -> [ChatMessage]?)?
     @Published var pendingInputs: [InputRequestSnapshot] = [] {
-        didSet { remoteMessageRevision = UUID() }
+        didSet {
+            remoteMessageRevision = UUID()
+            RemoteControlServer.notifySessionMutated(self)
+        }
     }
     var inputRequests: [UUID: BackendInputRequest] = [:]
     @Published var inputReplyID: UUID?
@@ -259,8 +272,12 @@ final class ChatSession: ObservableObject {
     var specialistAgentNameOverride: String?
     /// Set once a finished background run is torn down, so nothing writes its files again.
     var cantripHomeRunDiscarded = false
-    @Published var automaticTitle = "New chat"
-    @Published var tabMetadata = SessionTabMetadata()
+    @Published var automaticTitle = "New chat" {
+        didSet { RemoteControlServer.notifySessionMutated(self) }
+    }
+    @Published var tabMetadata = SessionTabMetadata() {
+        didSet { RemoteControlServer.notifySessionMutated(self) }
+    }
     @Published var tabActionError: String?
     /// The scheduled task or incident the Home background conversation is running.
     var cantripHomeRunLabel: String?
@@ -363,6 +380,7 @@ final class ChatSession: ObservableObject {
             updateCopilotSessionStorage()
             if isPrivate {
                 StateStore.shared.revokeSession(id)
+                RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(id)
                 RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
                 cancelInputs()
                 deleteTranscript()   // scrub anything already written
@@ -371,6 +389,7 @@ final class ChatSession: ObservableObject {
                 Log.write("session \(id.uuidString.prefix(8)): private mode ON")
             } else {
                 StateStore.shared.unrevokeSession(id)
+                RemoteControlServer.notifySessionMutated(self, unrevoke: true)
                 do {
                     journal = try makeJournal(id)
                     journalError = nil

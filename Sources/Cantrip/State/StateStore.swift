@@ -20,6 +20,7 @@ final class StateStore: @unchecked Sendable {
     static let defaultStreamCoalesceInterval: TimeInterval = 0.30
 
     static let shared: StateStore = {
+        CantripPaths.migrateDurableStateIfNeeded()
         do {
             return try StateStore(url: CantripPaths.stateDatabase)
         } catch {

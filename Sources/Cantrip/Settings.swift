@@ -123,6 +123,24 @@ final class AppSettings: ObservableObject {
             d.set(storageSessionRetentionDays, forKey: "storageSessionRetentionDays")
         }
     }
+    /// Optional local or mounted folder for periodic online SQLite backups (`sqlite3_backup_*`).
+    /// Empty string disables backups by default (never hardcoded to any external path).
+    @Published var stateBackupDirectory: String {
+        didSet {
+            let trimmed = stateBackupDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != stateBackupDirectory { stateBackupDirectory = trimmed }
+            d.set(stateBackupDirectory, forKey: "stateBackupDirectory")
+        }
+    }
+    /// Hours between automatic online SQLite backups when `stateBackupDirectory` is set.
+    @Published var stateBackupIntervalHours: Int {
+        didSet {
+            let range = StateBackup.intervalHoursRange
+            let clamped = min(max(stateBackupIntervalHours, range.lowerBound), range.upperBound)
+            if clamped != stateBackupIntervalHours { stateBackupIntervalHours = clamped }
+            d.set(stateBackupIntervalHours, forKey: "stateBackupIntervalHours")
+        }
+    }
 
     /// Cantrip's OpenAI-compatible API on loopback (`OpenAIEndpoint`). Off until turned on.
     @Published var openAIEndpointEnabled: Bool {
@@ -231,18 +249,23 @@ final class AppSettings: ObservableObject {
     static func makePairingToken() -> String? { RemoteControlCredentials.generate() }
 
     /// Saves `token` as the pairing token (a new one, or the previous one when a paired device's
-    /// replacement is undone) and restarts the server with it.
+    /// replacement is undone) and immediately revokes the old token on the active remote server.
     @discardableResult
-    func replaceRemoteControlToken(with token: String) -> Bool {
+    func replaceRemoteControlToken(with token: String, except keeping: RemoteRequestConnection? = nil) -> Bool {
         PairingTicketStore.shared.revokeAll()
         let status = RemoteControlCredentials.store(token)
         if status == errSecSuccess {
             remoteControlError = nil
+            RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping)
             remoteControlCredentialRevision += 1
             return true
         }
         if HostMode.isHeadless, !RemoteTokenFile.inUse {
-            return useRemoteTokenFile(because: "Keychain save failed (OSStatus \(status))", token: token) != nil
+            let saved = useRemoteTokenFile(because: "Keychain save failed (OSStatus \(status))", token: token) != nil
+            if saved {
+                RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping)
+            }
+            return saved
         }
         remoteControlError = RemoteTokenFile.inUse
             ? "Could not save the pairing token file at \(RemoteTokenFile.url.path)."
@@ -955,6 +978,8 @@ final class AppSettings: ObservableObject {
             "storageUpkeepEnabled": storageUpkeepEnabled,
             "storageSessionRetentionDays": storageSessionRetentionDays,
             "storageSimulatorCleanup": storageSimulatorCleanup,
+            "stateBackupDirectory": stateBackupDirectory,
+            "stateBackupIntervalHours": stateBackupIntervalHours,
             "simulatorPoolPhone": simulatorPoolPhone,
             "simulatorPoolPhoneOS": simulatorPoolPhoneOS,
             "simulatorPoolDuoOS": simulatorPoolDuoOS,
@@ -1114,6 +1139,8 @@ final class AppSettings: ObservableObject {
             self.storageSessionRetentionDays = $0
         }
         bool("storageSimulatorCleanup") { self.storageSimulatorCleanup = $0 }
+        str("stateBackupDirectory") { self.stateBackupDirectory = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        int("stateBackupIntervalHours", StateBackup.intervalHoursRange) { self.stateBackupIntervalHours = $0 }
         if let phone = (dict["simulatorPoolPhone"] as? String)?.trimmingCharacters(in: .whitespaces), !phone.isEmpty {
             simulatorPoolPhone = phone
             applied.append("simulatorPoolPhone")
@@ -1323,6 +1350,9 @@ final class AppSettings: ObservableObject {
         storageUpkeepEnabled = d.object(forKey: "storageUpkeepEnabled") == nil ? true : d.bool(forKey: "storageUpkeepEnabled")
         storageSessionRetentionDays = StorageUpkeep.Configuration.retentionDays(d)
         storageSimulatorCleanup = d.bool(forKey: "storageSimulatorCleanup")
+        stateBackupDirectory = (d.string(forKey: "stateBackupDirectory") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedBackupInterval = d.integer(forKey: "stateBackupIntervalHours")
+        stateBackupIntervalHours = savedBackupInterval == 0 ? 24 : min(max(savedBackupInterval, StateBackup.intervalHoursRange.lowerBound), StateBackup.intervalHoursRange.upperBound)
         let simulatorPolicy = SimulatorPool.Policy.standard(d)
         simulatorPoolPhone = simulatorPolicy.phone
         simulatorPoolPhoneOS = simulatorPolicy.phoneOS

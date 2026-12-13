@@ -13,6 +13,45 @@ enum StorageUpkeep {
     static let pushedWorktreeIdle: TimeInterval = 86_400
     /// Build output inside an agent worktree nobody touched for this long goes, whatever its commits.
     static let worktreeOutputIdle: TimeInterval = 12 * 3_600
+    /// Default TTL for disposable cache entries under `~/.cache/Cantrip/`.
+    static let defaultDisposableCacheTTLDays = 7
+    /// Default total size cap for disposable cache subdirectories under `~/.cache/Cantrip/` (2 GB).
+    static let defaultDisposableCacheMaxBytes: Int64 = 2 * (1 << 30)
+    /// Closed allowlist of disposable cache subdirectories under `~/.cache/Cantrip/` eligible for
+    /// TTL/size pruning. Durable state (`~/Library/Application Support/Cantrip`), user Home
+    /// artifacts, Private Local transcripts, memory notes, skills, and rules are never in this list.
+    static let disposableCacheSubdirectories: [String] = [
+        "deploy",
+        "remote-previews",
+        "browser",
+        "sandbox-caches",
+        "generated-images",
+        "link-previews",
+        "map-tiles",
+        "artifact-thumbnails",
+        "tmp",
+    ]
+
+    struct DisposableCacheOptions: Equatable {
+        var cacheRoot: URL
+        var subdirectories: [String] = StorageUpkeep.disposableCacheSubdirectories
+        var maxAge: TimeInterval = TimeInterval(StorageUpkeep.defaultDisposableCacheTTLDays) * 86_400
+        var maxTotalBytes: Int64 = StorageUpkeep.defaultDisposableCacheMaxBytes
+    }
+
+    struct DisposableCacheRemoval: Codable, Equatable {
+        let path: String
+        let category: String
+        let bytes: Int64
+        let reason: String
+    }
+
+    struct DisposableCacheReport: Codable, Equatable {
+        var removed: [DisposableCacheRemoval] = []
+        var bytesAfter: Int64 = 0
+        var errors: [String] = []
+        var bytesRemoved: Int64 { removed.reduce(0) { $0 + $1.bytes } }
+    }
 
     struct Configuration {
         /// `~/.copilot/session-state`: one folder per Copilot CLI session (Cantrip tabs, Home runs,
@@ -49,6 +88,8 @@ enum StorageUpkeep {
         var simulatorPool = SimulatorPool.Context()
         /// Build and package caches (`BuildCaches.sweep`); nil skips them (tests).
         var caches: BuildCaches.SweepOptions?
+        /// Disposable `~/.cache/Cantrip` subdirectories pruned by TTL and size cap; nil skips.
+        var disposableCaches: DisposableCacheOptions?
 
         static func standard(defaults: UserDefaults = .standard, now: Date = Date()) -> Configuration {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -69,7 +110,7 @@ enum StorageUpkeep {
             return Configuration(
                 sessionRoot: sessions,
                 outputFolders: cache.appendingPathComponent("session-output-folders.json"),
-                transcriptFolders: [cache.appendingPathComponent("chats"), cache.appendingPathComponent("home")],
+                transcriptFolders: [cache.appendingPathComponent("chats"), CantripPaths.homeDirectory, cache.appendingPathComponent("home")],
                 memoryVault: checkedVault,
                 repositoryParents: [home.appendingPathComponent("Coding"), home.appendingPathComponent("Projects"), home],
                 // Child tabs and agents keep worktrees in ~/.cache/Cantrip/worktrees, including ones
@@ -81,7 +122,8 @@ enum StorageUpkeep {
                 protectedPaths: protectedPaths(defaults: defaults, childTabs: cache.appendingPathComponent("child-tabs.json")),
                 now: now,
                 simulators: hasSimulators ? simulators : nil,
-                caches: .standard(home: home, now: now)
+                caches: .standard(home: home, now: now),
+                disposableCaches: DisposableCacheOptions(cacheRoot: cache)
             )
         }
 
@@ -163,10 +205,12 @@ enum StorageUpkeep {
         var transcriptImagesTrimmed: Int?
         var transcriptsTrimmed: Int?
         var transcriptBytesTrimmed: Int64?
+        /// Disposable `~/.cache/Cantrip` entries evicted by TTL or size cap.
+        var disposableCaches: DisposableCacheReport?
 
         enum Category: String, CaseIterable {
             case sessions, transcriptImages, worktrees, worktreeBuildOutput, agentBuildFolders, checkoutBuildOutput,
-                 orphanedBuildFolders, packageCaches, simulators
+                 orphanedBuildFolders, packageCaches, simulators, disposableCaches
 
             var label: String {
                 switch self {
@@ -179,6 +223,7 @@ enum StorageUpkeep {
                 case .orphanedBuildFolders: return "DerivedData of deleted projects"
                 case .packageCaches: return "package caches"
                 case .simulators: return "simulators"
+                case .disposableCaches: return "disposable caches"
                 }
             }
         }
@@ -188,13 +233,15 @@ enum StorageUpkeep {
         var bytesRemoved: Int64 {
             sessionBytesRemoved + (transcriptBytesTrimmed ?? 0) + worktreeBytesRemoved + worktreeOutputBytesRemoved
                 + (simulators?.bytesRemoved ?? 0) + (caches?.bytesRemoved ?? 0)
+                + (disposableCaches?.bytesRemoved ?? 0)
         }
 
         func categoryBytes() -> [String: Int64] {
             var bytes: [Category: Int64] = [.sessions: sessionBytesRemoved, .transcriptImages: transcriptBytesTrimmed ?? 0,
                                             .worktrees: worktreeBytesRemoved,
                                             .worktreeBuildOutput: worktreeOutputBytesRemoved,
-                                            .simulators: simulators?.bytesRemoved ?? 0]
+                                            .simulators: simulators?.bytesRemoved ?? 0,
+                                            .disposableCaches: disposableCaches?.bytesRemoved ?? 0]
             for removal in caches?.removed ?? [] {
                 let category = removal.category.flatMap(Category.init(rawValue:)) ?? .agentBuildFolders
                 bytes[category, default: 0] += removal.bytes
@@ -235,10 +282,14 @@ enum StorageUpkeep {
                 let count = caches.count == 1 ? "1 build cache" : "\(caches.count) build caches"
                 parts.append("\(count) (\(StorageUpkeep.format(caches.bytesRemoved)))")
             }
+            if let disposable = disposableCaches, !disposable.removed.isEmpty {
+                let count = disposable.removed.count == 1 ? "1 disposable cache item" : "\(disposable.removed.count) disposable cache items"
+                parts.append("\(count) (\(StorageUpkeep.format(disposable.bytesRemoved)))")
+            }
             var text = parts.isEmpty
                 ? (dryRun ? "Nothing to clean up right now." : "Nothing needed cleaning up.")
                 : (dryRun ? "Would remove " : "Removed ") + parts.joined(separator: " and ") + "."
-            let failed = errors.count + (simulators?.errors.count ?? 0) + (caches?.errors.count ?? 0)
+            let failed = errors.count + (simulators?.errors.count ?? 0) + (caches?.errors.count ?? 0) + (disposableCaches?.errors.count ?? 0)
             if failed > 0 { text += " \(failed) could not be removed." }
             return text
         }
@@ -403,9 +454,98 @@ enum StorageUpkeep {
             caches.currentProcesses = c.processes
             report.caches = BuildCaches.sweep(caches, processes: processes, dryRun: dryRun, log: log)
         }
+        if let disposable = c.disposableCaches {
+            report.disposableCaches = sweepDisposableCaches(disposable, now: c.now, dryRun: dryRun, log: log)
+        }
         report.bytesByCategory = report.categoryBytes()
         report.freeBytesAfter = freeBytes(c.sessionRoot)
         report.finishedAt = Date()
+        return report
+    }
+
+    /// Prunes ONLY explicitly classified disposable cache subdirectories under `~/.cache/Cantrip/`
+    /// by TTL (`maxAge`) and oldest-first size cap (`maxTotalBytes`). Refuses symlinks via `lstat`
+    /// and never touches durable state, user artifacts, memories, skills, or rules.
+    static func sweepDisposableCaches(
+        _ options: DisposableCacheOptions,
+        now: Date = Date(),
+        dryRun: Bool = false,
+        log: (String) -> Void = { _ in }
+    ) -> DisposableCacheReport {
+        let fm = FileManager.default
+        let canonicalRoot = options.cacheRoot.standardizedFileURL.resolvingSymlinksInPath().path
+        let allowed = Set(Self.disposableCacheSubdirectories)
+        struct Candidate {
+            let url: URL
+            let category: String
+            let bytes: Int64
+            let modified: Date
+        }
+        var candidates: [Candidate] = []
+        var report = DisposableCacheReport()
+
+        for name in options.subdirectories where allowed.contains(name) {
+            let dir = options.cacheRoot.appendingPathComponent(name, isDirectory: true)
+            var dirStat = stat()
+            guard lstat(dir.path, &dirStat) == 0, (dirStat.st_mode & S_IFMT) == S_IFDIR else { continue }
+            guard dir.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(canonicalRoot + "/") else { continue }
+            guard let children = try? fm.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+            ) else { continue }
+            for child in children {
+                var st = stat()
+                guard lstat(child.path, &st) == 0 else { continue }
+                let kind = st.st_mode & S_IFMT
+                guard kind == S_IFREG || kind == S_IFDIR else { continue }
+                guard child.standardizedFileURL.resolvingSymlinksInPath().path.hasPrefix(canonicalRoot + "/") else { continue }
+                let mod = (try? child.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+                    ?? Date(timeIntervalSince1970: TimeInterval(st.st_mtimespec.tv_sec))
+                let size: Int64 = kind == S_IFDIR ? allocatedSize(child) : Int64(max(0, st.st_size))
+                candidates.append(Candidate(url: child, category: name, bytes: size, modified: mod))
+            }
+        }
+
+        // Oldest first so TTL pass and LRU size-cap pass share one deterministic order.
+        candidates.sort { $0.modified < $1.modified }
+        var kept: [Candidate] = []
+        var remainingBytes: Int64 = 0
+
+        func evict(_ item: Candidate, reason: String) {
+            if !dryRun {
+                do {
+                    try fm.removeItem(at: item.url)
+                } catch {
+                    report.errors.append("\(item.url.path): \(error.localizedDescription)")
+                    kept.append(item)
+                    remainingBytes += item.bytes
+                    return
+                }
+            }
+            report.removed.append(DisposableCacheRemoval(
+                path: item.url.path, category: item.category, bytes: item.bytes, reason: reason
+            ))
+            log("disposable-cache: \(dryRun ? "would remove" : "removed") \(item.category)/\(item.url.lastPathComponent) (\(format(item.bytes)), \(reason))")
+        }
+
+        for item in candidates {
+            if now.timeIntervalSince(item.modified) > options.maxAge {
+                evict(item, reason: "expired TTL")
+            } else {
+                kept.append(item)
+                remainingBytes += item.bytes
+            }
+        }
+        if options.maxTotalBytes >= 0, remainingBytes > options.maxTotalBytes {
+            var idx = 0
+            while remainingBytes > options.maxTotalBytes, idx < kept.count {
+                let item = kept[idx]
+                idx += 1
+                remainingBytes -= item.bytes
+                evict(item, reason: "over size cap")
+            }
+        }
+        report.bytesAfter = max(0, remainingBytes)
         return report
     }
 

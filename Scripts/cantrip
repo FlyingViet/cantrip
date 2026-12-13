@@ -35,8 +35,17 @@ import time
 
 SOCKET = os.path.expanduser("~/.cache/Cantrip/cantrip.sock")
 RUNS_DIR = os.path.expanduser("~/.cache/Cantrip/runs")
-STATE_DB = os.path.expanduser("~/.cache/Cantrip/state.sqlite")
-BLOBS_DIR = os.path.expanduser("~/.cache/Cantrip/blobs")
+APP_SUPPORT_DIR = os.path.expanduser("~/Library/Application Support/Cantrip")
+STATE_DB = (
+    os.path.join(APP_SUPPORT_DIR, "state.sqlite")
+    if os.path.exists(os.path.join(APP_SUPPORT_DIR, "state.sqlite"))
+    else os.path.expanduser("~/.cache/Cantrip/state.sqlite")
+)
+BLOBS_DIR = (
+    os.path.join(APP_SUPPORT_DIR, "blobs")
+    if os.path.exists(os.path.join(APP_SUPPORT_DIR, "state.sqlite"))
+    else os.path.expanduser("~/.cache/Cantrip/blobs")
+)
 
 
 def repo_dir():
@@ -296,7 +305,7 @@ def inspect_runs(identifier=None):
 
 
 HOST_COMMANDS = {"daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "secret", "secrets", "env",
-                 "weather", "protocol", "export", "import", "search", "records", "help"}
+                 "weather", "protocol", "export", "import", "search", "records", "backup", "help"}
 TAB_ACTIONS = {"list", "read", "ask", "reply", "steer", "pause", "resume", "help"}
 SKILLS_ACTIONS = {"list", "add", "edit", "enable", "disable", "sync", "check", "help"}
 INSTRUCTIONS_ACTIONS = {"list", "edit", "check", "help"}

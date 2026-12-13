@@ -46,11 +46,13 @@ enum StateMigration {
         return fmt
     }()
 
-    /// Runs automatic migration once for `cacheRoot` into `store` if not already completed.
+    /// Runs automatic migration once for `cacheRoot` (and durable `homeRoot` when migrated to
+    /// Application Support) into `store` if not already completed.
     @discardableResult
     static func migrateIfNeeded(
         store: StateStore = .shared,
         cacheRoot: URL = CantripPaths.cache,
+        homeRoot: URL? = nil,
         now: Date = Date()
     ) throws -> Report {
         if let done = try store.database.meta(migrationMetaKey), !done.isEmpty {
@@ -62,9 +64,23 @@ enum StateMigration {
             return report
         }
 
+        if homeRoot == nil,
+           cacheRoot.standardizedFileURL.path == CantripPaths.cache.standardizedFileURL.path {
+            CantripPaths.migrateDurableStateIfNeeded()
+        }
+
         let fm = FileManager.default
         let canonicalCacheRoot = cacheRoot.standardizedFileURL.resolvingSymlinksInPath().path
-        let homeDir = cacheRoot.appendingPathComponent("home", isDirectory: true)
+        let defaultHomeRoot: URL = {
+            if let homeRoot { return homeRoot }
+            if cacheRoot.standardizedFileURL.path == CantripPaths.cache.standardizedFileURL.path,
+               fm.fileExists(atPath: CantripPaths.homeDirectory.path) {
+                return CantripPaths.homeDirectory
+            }
+            return cacheRoot.appendingPathComponent("home", isDirectory: true)
+        }()
+        let homeDir = defaultHomeRoot
+        let canonicalHomeRoot = homeDir.standardizedFileURL.resolvingSymlinksInPath().path
         let chatsDir = cacheRoot.appendingPathComponent("chats", isDirectory: true)
         let runsDir = cacheRoot.appendingPathComponent("runs", isDirectory: true)
         let homeRunsDir = homeDir.appendingPathComponent("runs", isDirectory: true)
@@ -88,32 +104,32 @@ enum StateMigration {
 
         let runFiles = (
             ((try? fm.contentsOfDirectory(at: runsDir, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])) ?? [])
-                .map { (url: $0, isHomeRun: false, rel: "runs/\($0.lastPathComponent)") }
+                .map { (url: $0, isHomeRun: false, rel: "runs/\($0.lastPathComponent)", root: canonicalCacheRoot) }
             + ((try? fm.contentsOfDirectory(at: homeRunsDir, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey])) ?? [])
-                .map { (url: $0, isHomeRun: true, rel: "home/runs/\($0.lastPathComponent)") }
+                .map { (url: $0, isHomeRun: true, rel: "home/runs/\($0.lastPathComponent)", root: canonicalHomeRoot) }
         ).filter { entry in
             guard entry.url.pathExtension == "jsonl",
                   let id = UUID(uuidString: entry.url.deletingPathExtension().lastPathComponent),
                   !StateStore.isExcludedSession(id) else { return false }
-            return isSafeRegularFile(entry.url, inside: canonicalCacheRoot)
+            return isSafeRegularFile(entry.url, inside: entry.root)
         }
 
-        var legacyFilesToBackup: [(source: URL, relative: String)] = []
-        for (url, rel) in [
-            (tasksURL, "home/tasks.json"),
-            (artifactsURL, "home/artifacts.json"),
-            (bgRunsURL, "home/background-runs.json"),
-            (bgJobsURL, "home/background-jobs.json"),
-            (handoffsURL, "home/handoff-log.json"),
-            (idempotencyURL, "remote-idempotency.json"),
-        ] where isSafeRegularFile(url, inside: canonicalCacheRoot) {
-            legacyFilesToBackup.append((url, rel))
+        var legacyFilesToBackup: [(source: URL, relative: String, root: String)] = []
+        for (url, rel, root) in [
+            (tasksURL, "home/tasks.json", canonicalHomeRoot),
+            (artifactsURL, "home/artifacts.json", canonicalHomeRoot),
+            (bgRunsURL, "home/background-runs.json", canonicalHomeRoot),
+            (bgJobsURL, "home/background-jobs.json", canonicalHomeRoot),
+            (handoffsURL, "home/handoff-log.json", canonicalHomeRoot),
+            (idempotencyURL, "remote-idempotency.json", canonicalCacheRoot),
+        ] where isSafeRegularFile(url, inside: root) {
+            legacyFilesToBackup.append((url, rel, root))
         }
         for file in chatFiles {
-            legacyFilesToBackup.append((file, "chats/\(file.lastPathComponent)"))
+            legacyFilesToBackup.append((file, "chats/\(file.lastPathComponent)", canonicalCacheRoot))
         }
         for entry in runFiles {
-            legacyFilesToBackup.append((entry.url, entry.rel))
+            legacyFilesToBackup.append((entry.url, entry.rel, entry.root))
         }
 
         var report = Report()
@@ -124,14 +140,17 @@ enum StateMigration {
 
         // 1. Copy every verified regular non-symlink legacy file into a 0700 timestamped backup
         //    directory with strict 0600 file permissions (non-destructive).
-        let backupRoot = cacheRoot.appendingPathComponent(
+        let backupParent = (homeRoot == nil && cacheRoot.standardizedFileURL.path == CantripPaths.cache.standardizedFileURL.path)
+            ? CantripPaths.appSupport
+            : cacheRoot
+        let backupRoot = backupParent.appendingPathComponent(
             "legacy-backup-\(backupStampFormatter.string(from: now))",
             isDirectory: true
         )
         try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupRoot.path)
         for item in legacyFilesToBackup {
-            guard let raw = readSafeRegularFile(item.source, inside: canonicalCacheRoot) else { continue }
+            guard let raw = readSafeRegularFile(item.source, inside: item.root) else { continue }
             let dest = backupRoot.appendingPathComponent(item.relative)
             let destDir = dest.deletingLastPathComponent()
             try fm.createDirectory(
@@ -153,7 +172,7 @@ enum StateMigration {
         // 2. Migrate everything inside a single atomic SQLite transaction (using O_NOFOLLOW reads).
         try store.database.inTransaction {
             // Home tasks & normalized workspace records
-            if let data = readSafeRegularFile(tasksURL, inside: canonicalCacheRoot),
+            if let data = readSafeRegularFile(tasksURL, inside: canonicalHomeRoot),
                let tasks = try? decoder.decode([CantripHomeTask].self, from: data) {
                 try store.saveTasks(tasks)
                 report.tasksMigrated = tasks.count
@@ -161,28 +180,28 @@ enum StateMigration {
             }
 
             // Home artifacts
-            if let data = readSafeRegularFile(artifactsURL, inside: canonicalCacheRoot),
+            if let data = readSafeRegularFile(artifactsURL, inside: canonicalHomeRoot),
                let artifacts = try? decoder.decode([CantripHomeArtifact].self, from: data) {
                 try store.saveArtifacts(artifacts)
                 report.artifactsMigrated = artifacts.count
             }
 
             // Home background runs
-            if let data = readSafeRegularFile(bgRunsURL, inside: canonicalCacheRoot),
+            if let data = readSafeRegularFile(bgRunsURL, inside: canonicalHomeRoot),
                let runs = try? decoder.decode([CantripHomeBackgroundRun].self, from: data) {
                 try store.saveBackgroundRuns(runs)
                 report.backgroundRunsMigrated = runs.count
             }
 
             // Home background jobs
-            if let data = readSafeRegularFile(bgJobsURL, inside: canonicalCacheRoot),
+            if let data = readSafeRegularFile(bgJobsURL, inside: canonicalHomeRoot),
                let jobs = try? decoder.decode([CantripHomeBackgroundJob].self, from: data) {
                 try store.saveBackgroundJobs(jobs)
                 report.backgroundJobsMigrated = jobs.count
             }
 
             // Handoff log
-            if let data = readSafeRegularFile(handoffsURL, inside: canonicalCacheRoot),
+            if let data = readSafeRegularFile(handoffsURL, inside: canonicalHomeRoot),
                let handoffs = try? decoder.decode([HandoffRecord].self, from: data) {
                 try store.saveHandoffs(handoffs)
                 report.handoffsMigrated = handoffs.count
@@ -250,7 +269,7 @@ enum StateMigration {
         }
 
         // Remove migrated JSONL run journals so only SQLite holds live run events (backups remain intact).
-        for entry in runFiles where isSafeRegularFile(entry.url, inside: canonicalCacheRoot) {
+        for entry in runFiles where isSafeRegularFile(entry.url, inside: entry.root) {
             try? fm.removeItem(at: entry.url)
         }
         return report

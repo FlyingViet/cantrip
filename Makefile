@@ -38,7 +38,7 @@ test: test-check test-verify test-prune test-mcp-relay test-architectures test-t
 test-state-store:
 	@HOME_DIR="$$(mktemp -d)"; \
 	trap 'rm -rf "$$HOME_DIR"' EXIT; \
-	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter StateStoreXCTests
+	HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" swift test -j 4 --filter 'StateStoreXCTests|Phase2StateAndServerXCTests'
 
 test-specialist-agents:
 	@HOME_DIR="$$(mktemp -d)"; \

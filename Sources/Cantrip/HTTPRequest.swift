@@ -8,6 +8,23 @@ struct HTTPRequest {
     var queryItems: [URLQueryItem] = []
     /// The request target exactly as sent (path and query), which device signatures cover.
     var rawTarget: String?
+    /// Wire HTTP version from the request line (`HTTP/1.1` or `HTTP/1.0`).
+    var httpVersion: String = "HTTP/1.1"
+    /// Exact number of bytes consumed from the receive buffer (header + CRLFCRLF + body), enabling
+    /// clean HTTP/1.1 keep-alive / pipelined request boundary slicing.
+    var rawByteCount: Int = 0
+
+    /// True when the client requested (or HTTP/1.1 defaults to) a persistent keep-alive connection.
+    var wantsKeepAlive: Bool {
+        let tokens = (headers["connection"] ?? "")
+            .lowercased()
+            .split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        if tokens.contains("close") { return false }
+        if httpVersion == "HTTP/1.1" { return true }
+        if httpVersion == "HTTP/1.0" { return tokens.contains("keep-alive") }
+        return false
+    }
 
     var target: String {
         var components = URLComponents()
@@ -31,7 +48,19 @@ struct HTTPRequest {
         return try? JSONSerialization.jsonObject(with: body) as? [String: Any]
     }
 
+    /// Strict cap on HTTP header bytes before `\r\n\r\n` to prevent pre-auth header-flood DoS.
+    static let maximumHeaderBytes = 64 * 1024
+
+    static func headersExceedLimit(_ data: Data) -> Bool {
+        let delimiter = Data([13, 10, 13, 10])
+        if let headerRange = data.range(of: delimiter) {
+            return headerRange.upperBound > maximumHeaderBytes
+        }
+        return data.count > maximumHeaderBytes
+    }
+
     static func parse(_ data: Data) -> HTTPRequest? {
+        guard !headersExceedLimit(data) else { return nil }
         let delimiter = Data([13, 10, 13, 10])
         guard let headerRange = data.range(of: delimiter),
               let headerText = String(
@@ -43,6 +72,8 @@ struct HTTPRequest {
         let lines = headerText.components(separatedBy: "\r\n")
         let requestParts = lines.first?.split(separator: " ", maxSplits: 2) ?? []
         guard requestParts.count == 3 else { return nil }
+        let version = String(requestParts[2]).uppercased()
+        guard version == "HTTP/1.1" || version == "HTTP/1.0" else { return nil }
         var headers: [String: String] = [:]
         var sawContentLength = false
         for line in lines.dropFirst() {
@@ -78,11 +109,14 @@ struct HTTPRequest {
             headers: headers,
             body: data.subdata(in: bodyStart..<(bodyStart + contentLength)),
             queryItems: components.queryItems ?? [],
-            rawTarget: target
+            rawTarget: target,
+            httpVersion: version,
+            rawByteCount: bodyStart + contentLength
         )
     }
 
     static func needsMoreData(_ data: Data) -> Bool {
+        guard !headersExceedLimit(data) else { return false }
         let delimiter = Data([13, 10, 13, 10])
         guard let headerRange = data.range(of: delimiter) else { return true }
         guard let headerText = String(

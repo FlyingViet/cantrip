@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "backup", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -52,6 +52,7 @@ enum CantripCLI {
             case "import": return try StateCLI.runImport(Array(arguments.dropFirst()))
             case "search": return try StateCLI.runSearch(Array(arguments.dropFirst()))
             case "records": return try StateCLI.runRecords(Array(arguments.dropFirst()))
+            case "backup": return try StateCLI.runBackup(Array(arguments.dropFirst()))
             default: print(usage)
             }
             return 0
@@ -170,6 +171,8 @@ enum CantripCLI {
                                   Full-text FTS5 search across chats, workspace records, and Cantrip Memory notes
       cantrip records [TASK_UUID] [--task NAME] [--query TEXT] [--json]
                                   Query Home task workspace records directly from state.sqlite
+      cantrip backup [DIR] [--status] [--keep N] [--json]
+                                  Run an online SQLite backup (`sqlite3_backup`) of durable state.sqlite
       cantrip sandbox [status | profile TAB_ID | test | set TAB_ID MODE] [--json]
                                   Inspect, test, or configure macOS Seatbelt workspace sandboxing
       cantrip telemetry summary [--days N] [--by model|tab|hook] [--json]

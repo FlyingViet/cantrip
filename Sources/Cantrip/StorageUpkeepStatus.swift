@@ -138,6 +138,13 @@ final class StorageUpkeepStatus: ObservableObject {
     }
 
     func runIfDue(now: Date = Date()) {
+        let backupDir = AppSettings.shared.stateBackupDirectory
+        let backupHours = AppSettings.shared.stateBackupIntervalHours
+        if !backupDir.isEmpty {
+            DispatchQueue.global(qos: .utility).async {
+                _ = StateBackup.runIfDue(rawDirectory: backupDir, intervalHours: backupHours, now: now)
+            }
+        }
         guard AppSettings.shared.storageUpkeepEnabled, !isRunning else { return }
         lastReport = StorageUpkeep.lastReport(in: stateDirectory) ?? lastReport
         // A few minutes' slack so an hourly check doesn't push the daily run an hour later each day.
