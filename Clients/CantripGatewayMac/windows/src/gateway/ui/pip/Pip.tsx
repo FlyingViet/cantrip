@@ -4,6 +4,7 @@ import type { JSX } from "preact";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { CELEBRATION_DURATION, drawMascot, isBusy, spriteFrameForMood, type MascotMood, type OutfitID } from "./mascot";
 import { personalMascot } from "../../state/privateMascot";
+import { personalMascotEnabled } from "./prefs";
 import {
   activeHostMascotSummary,
   drawDynamicHostMascot,
@@ -27,6 +28,10 @@ export interface PipProps {
   frameTime?: number;
   /** Outfit thumbnails always opt out. */
   personal?: boolean;
+  /** Private Local sessions never render custom host mascot packs; they use `privateMascot` or a built-in look. */
+  isLocalPrivate?: boolean;
+  /** When false, renders only the mascot character with a transparent background (no circle, border, or shadow). */
+  background?: boolean;
   /** Explicit host dynamic mascot preview card. */
   dynamicPack?: HostMascotSummary;
 }
@@ -42,17 +47,28 @@ interface Live extends PipProps {
 
 /** Decorative: the caller labels the control that hosts Pip. */
 export function Pip(props: PipProps): JSX.Element {
-  const pack = props.personal === false ? null : personalMascot.value.pack;
-  // Subscribe to host mascot signals when rendering live avatar
+  // Subscribe to host mascot & personal preference signals when rendering live avatar.
   void hostMascotProfile.value;
   void hostMascotCatalog.value;
+  const personalEnabled = personalMascotEnabled.value;
   const spriteEntry = hostMascotSpriteBitmap.value;
   const previewMap = hostMascotSpriteMap.value;
-  const hostPack = props.dynamicPack ?? (props.personal === false ? null : activeHostMascotSummary());
-  const hostSprite = props.dynamicPack
-    ? (previewMap[props.dynamicPack.id]?.bitmap ?? null)
-    : (props.personal === false ? null : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? spriteEntry.bitmap : null));
-  const hostSpriteBitmaps = props.dynamicPack || props.personal === false
+  const rawHostPack = props.dynamicPack ?? (props.personal === false ? null : activeHostMascotSummary());
+  const activeHostIsCustom = Boolean(rawHostPack && !rawHostPack.builtIn && rawHostPack.id !== "personal");
+  const isLocal = Boolean(props.isLocalPrivate);
+  const hostPack = isLocal
+    ? (rawHostPack?.id === "luma" ? rawHostPack : null)
+    : rawHostPack;
+  const rawPersonalPack = props.personal === false ? null : personalMascot.value.pack;
+  const pack = rawPersonalPack && (personalEnabled || (isLocal && activeHostIsCustom))
+    ? rawPersonalPack
+    : null;
+  const hostSprite = isLocal
+    ? null
+    : props.dynamicPack
+      ? (previewMap[props.dynamicPack.id]?.bitmap ?? null)
+      : (props.personal === false ? null : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? spriteEntry.bitmap : null));
+  const hostSpriteBitmaps = isLocal || props.dynamicPack || props.personal === false
     ? null
     : (spriteEntry && hostPack && spriteEntry.id === hostPack.id ? (spriteEntry.bitmaps ?? null) : null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -62,6 +78,7 @@ export function Pip(props: PipProps): JSX.Element {
   const previousPack = useRef(pack);
   Object.assign(live.current, {
     mood: props.mood, outfit: props.outfit, size: props.size, frameTime: props.frameTime,
+    background: props.background, isLocalPrivate: props.isLocalPrivate,
     pack, hostPack, hostSprite, hostSpriteBitmaps,
   });
 
@@ -98,6 +115,7 @@ export function Pip(props: PipProps): JSX.Element {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, pixels, pixels);
       ctx.setTransform(pixels / size, 0, 0, pixels / size, 0, 0);
+      const showBg = state.background !== false;
       const options = {
         mood: state.mood,
         outfit: state.outfit,
@@ -105,25 +123,35 @@ export function Pip(props: PipProps): JSX.Element {
         time: state.frameTime ?? (motion ? Date.now() / 1000 : 1),
         reduceMotion: !motion && state.frameTime === undefined,
         celebration,
+        background: showBg,
       };
       const activeSprite = spriteFrameForMood(state.mood, options.time, state.hostSpriteBitmaps, state.hostSprite);
       if (activeSprite && state.hostPack?.kind === "sprite") {
         const pal = state.hostPack.palette;
         ctx.save();
-        ctx.beginPath();
-        ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
-        const bg = ctx.createRadialGradient(size * 0.5, size * 0.5, 0, size * 0.5, size * 0.5, size * 0.55);
-        bg.addColorStop(0, pal?.bgTop ?? (dark.matches ? "#1f1836" : "#efeaff"));
-        bg.addColorStop(1, pal?.bgBottom ?? (dark.matches ? "#000000" : "#dcd4f8"));
-        ctx.fillStyle = bg;
-        ctx.fill();
-        ctx.clip();
+        if (showBg) {
+          ctx.beginPath();
+          ctx.arc(size / 2, size / 2, size / 2, 0, Math.PI * 2);
+          const bg = ctx.createRadialGradient(size * 0.5, size * 0.5, 0, size * 0.5, size * 0.5, size * 0.55);
+          bg.addColorStop(0, pal?.bgTop ?? (dark.matches ? "#1f1836" : "#efeaff"));
+          bg.addColorStop(1, pal?.bgBottom ?? (dark.matches ? "#000000" : "#dcd4f8"));
+          ctx.fillStyle = bg;
+          ctx.fill();
+          ctx.clip();
+        }
         const ar = activeSprite.width && activeSprite.height
           ? activeSprite.width / activeSprite.height
           : 1;
-        const dw = ar >= 1 ? size : size * ar;
-        const dh = ar >= 1 ? size / ar : size;
-        ctx.drawImage(activeSprite, (size - dw) / 2, (size - dh) / 2, dw, dh);
+        const fit = showBg ? 1 : 0.94;
+        const dw = (ar >= 1 ? size : size * ar) * fit;
+        const dh = (ar >= 1 ? size / ar : size) * fit;
+        if (!showBg && !options.reduceMotion && state.mood === "thinking") {
+          ctx.translate(size / 2, size / 2);
+          ctx.rotate(0.055 * Math.sin(options.time * 2.2));
+          ctx.drawImage(activeSprite, -dw / 2, -dh / 2, dw, dh);
+        } else {
+          ctx.drawImage(activeSprite, (size - dw) / 2, (size - dh) / 2, dw, dh);
+        }
         ctx.restore();
       } else if (state.hostPack && (state.hostPack.kind === "vector" || state.hostPack.id === "luma")) {
         drawDynamicHostMascot(ctx, state.hostPack, options);
@@ -213,7 +241,7 @@ export function Pip(props: PipProps): JSX.Element {
       live.current.celebrationStart = performance.now();
     }
     refresh.current();
-  }, [props.mood, props.outfit, props.size, props.frameTime, pack]);
+  }, [props.mood, props.outfit, props.size, props.frameTime, props.background, props.isLocalPrivate, pack, hostPack, hostSprite, hostSpriteBitmaps]);
 
   return (
     <canvas
@@ -224,8 +252,10 @@ export function Pip(props: PipProps): JSX.Element {
         display: "block",
         width: `${props.size}px`,
         height: `${props.size}px`,
-        // `.shadow(color: .black.opacity(0.2), radius: 8, y: 3)`, following the drawn circle's edge.
-        filter: "drop-shadow(0 3px 8px rgba(0, 0, 0, 0.2))",
+        ...(props.background === false ? {} : {
+          // `.shadow(color: .black.opacity(0.2), radius: 8, y: 3)`, following the drawn circle's edge.
+          filter: "drop-shadow(0 3px 8px rgba(0, 0, 0, 0.2))",
+        }),
       }}
     />
   );

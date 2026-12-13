@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   DEFAULT_OUTFIT, MASCOT_NAME_KEY, MASCOT_NAME_MAX_LENGTH, MASCOT_OUTFIT_KEY, MOODS, OUTFITS, currentActivity, displayName,
-  isBusy, isLookup, isOutfitID, moodAccessibilityStatus, moodTitle, openness, outfitFor, resolveMood, spriteFrameForMood,
+  drawMascot, isBusy, isLookup, isOutfitID, moodAccessibilityStatus, moodTitle, openness, outfitFor, resolveMood, spriteFrameForMood,
   type MascotActivity, type TranscriptMessage,
 } from "../src/gateway/ui/pip/mascot";
+import { drawDynamicHostMascot, LUMA_PALETTE } from "../src/gateway/ui/pip/dynamicMascot";
+import { drawPrivateMascot } from "../src/gateway/ui/pip/privateMascot";
 
 // Mirrors Hermes/Tests/CantripMascotTests.swift.
 describe("Pip mood", () => {
@@ -154,6 +156,107 @@ describe("Pip multi-state sprite selection", () => {
     }
     expect(spriteFrameForMood("sleeping", 1.0, { idle: frames.idle, blink: frames.blink }, fallback)).toBe(frames.blink);
     expect(spriteFrameForMood("idle", 1.0, null, fallback)).toBe(fallback);
+  });
+});
+
+describe("Transparent thinking mascot mode (background: false)", () => {
+  const makeMockCtx = () => {
+    const ops: string[] = [];
+    const gradient = { addColorStop: () => {} };
+    const ctx = {
+      canvas: { width: 44, height: 44 },
+      save: () => ops.push("save"),
+      restore: () => ops.push("restore"),
+      beginPath: () => ops.push("beginPath"),
+      closePath: () => ops.push("closePath"),
+      arc: (...args: number[]) => ops.push(`arc:${args.slice(0, 3).map((v) => v.toFixed(2)).join(",")}`),
+      clip: () => ops.push("clip"),
+      fill: () => ops.push("fill"),
+      stroke: () => ops.push("stroke"),
+      translate: () => {},
+      rotate: () => {},
+      scale: () => {},
+      moveTo: () => {},
+      lineTo: () => {},
+      quadraticCurveTo: () => {},
+      bezierCurveTo: () => {},
+      ellipse: () => ops.push("ellipse"),
+      drawImage: () => ops.push("drawImage"),
+      createRadialGradient: () => gradient,
+      createLinearGradient: () => gradient,
+      getTransform: () => ({ a: 1, b: 0, c: 0, d: 1, e: 0, f: 0 }),
+      setTransform: () => {},
+      measureText: () => ({ actualBoundingBoxAscent: 50, actualBoundingBoxDescent: 10, actualBoundingBoxLeft: 20, actualBoundingBoxRight: 20 }),
+      fillText: () => {},
+    } as unknown as CanvasRenderingContext2D;
+    return { ctx, ops };
+  };
+
+  it("omits circular background clip and backdrop fill for dynamic host mascots when background is false", () => {
+    const withBg = makeMockCtx();
+    const withoutBg = makeMockCtx();
+    const pack = {
+      id: "luma", title: "Luma", summary: "Luma", kind: "vector", builtIn: true, revision: "r1",
+      aspectMode: "fullscreen", sparkX: 0.5, sparkY: 0.25, palette: LUMA_PALETTE,
+      vectorSpec: { archetype: "spiritFox", earStyle: "tallFox", eyeStyle: "luminous", tailStyle: "waveFox", markStyle: "diamondRune", accessory: "none" },
+      availableStates: ["idle", "thinking"],
+    };
+    drawDynamicHostMascot(withBg.ctx, pack, { mood: "thinking", size: 44, time: 1, reduceMotion: true, celebration: null, background: true });
+    drawDynamicHostMascot(withoutBg.ctx, pack, { mood: "thinking", size: 44, time: 1, reduceMotion: true, celebration: null, background: false });
+    expect(withBg.ops).toContain("clip");
+    expect(withBg.ops).toContain("arc:22.00,22.00,22.00");
+    expect(withoutBg.ops).not.toContain("clip");
+    expect(withoutBg.ops).not.toContain("arc:22.00,22.00,22.00");
+    expect(withoutBg.ops).toContain("fill");
+  });
+
+  it("omits circular background fill and clip for private mascots when background is false", () => {
+    const withBg = makeMockCtx();
+    const withoutBg = makeMockCtx();
+    const fakeImg = {} as CanvasImageSource;
+    const pack = { revision: "a".repeat(64), sparkX: 0.8, sparkY: 0.2, portrait: fakeImg, blink: fakeImg, dispose: () => {} };
+    drawPrivateMascot(withBg.ctx, pack, { mood: "thinking", size: 44, time: 1, reduceMotion: true, celebration: null, dark: true, background: true });
+    drawPrivateMascot(withoutBg.ctx, pack, { mood: "thinking", size: 44, time: 1, reduceMotion: true, celebration: null, dark: true, background: false });
+    expect(withBg.ops).toContain("clip");
+    expect(withBg.ops).toContain("arc:0.50,0.50,0.50");
+    expect(withoutBg.ops).not.toContain("clip");
+    expect(withoutBg.ops).not.toContain("arc:0.50,0.50,0.50");
+    expect(withoutBg.ops).toContain("drawImage");
+  });
+
+  it("omits circular clip and white hairline rim for plush outfits when background is false", () => {
+    const origPath2D = globalThis.Path2D;
+    const origDocument = globalThis.document;
+    class StubPath2D {
+      moveTo() {}
+      lineTo() {}
+      closePath() {}
+      ellipse() {}
+    }
+    (globalThis as unknown as { Path2D: unknown }).Path2D = StubPath2D;
+    (globalThis as unknown as { document: unknown }).document = {
+      createElement: () => ({
+        width: 44,
+        height: 44,
+        getContext: () => ({
+          ...makeMockCtx().ctx,
+          reset: () => {},
+        }),
+      }),
+    };
+    try {
+      const withBg = makeMockCtx();
+      const withoutBg = makeMockCtx();
+      drawMascot(withBg.ctx, { mood: "thinking", outfit: "starryPlush", size: 44, time: 1, reduceMotion: true, background: true });
+      drawMascot(withoutBg.ctx, { mood: "thinking", outfit: "starryPlush", size: 44, time: 1, reduceMotion: true, background: false });
+      expect(withBg.ops).toContain("arc:22.00,22.00,22.00");
+      expect(withBg.ops).toContain("arc:22.00,22.00,21.50");
+      expect(withoutBg.ops).not.toContain("arc:22.00,22.00,22.00");
+      expect(withoutBg.ops).not.toContain("arc:22.00,22.00,21.50");
+    } finally {
+      (globalThis as unknown as { Path2D: unknown }).Path2D = origPath2D;
+      (globalThis as unknown as { document: unknown }).document = origDocument;
+    }
   });
 });
 

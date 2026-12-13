@@ -424,7 +424,7 @@ function WorkStatus(props: { session: RemoteSessionSummary | null }): JSX.Elemen
   if (!session?.isStreaming || chatQuestion(session)) return null;
   return (
     <div class="work-status" role="status">
-      <ThinkingIndicator class="accent" />
+      <ThinkingIndicator class="accent" isLocalPrivate={Boolean(session.isLocalPrivate)} />
       <span class="callout muted">{session.status?.trim() || "Cantrip is working…"}</span>
     </div>
   );

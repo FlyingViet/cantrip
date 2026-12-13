@@ -3,7 +3,7 @@ import Foundation
 extension RemoteControlServer {
     static let webAppQueueStyles = """
     .waiting-indicator{display:none;flex:none;width:13px;height:13px;margin-right:4px;vertical-align:-2px;color:var(--waiting)}
-    [data-waiting=true] .waiting-indicator{display:inline-block}[data-waiting=true] .brain-indicator{display:none}
+    [data-waiting=true] .waiting-indicator{display:inline-block}[data-waiting=true] .mascot-thinking-indicator{display:none}
     .tab-indicator{display:inline-flex;align-items:center;margin-right:4px;vertical-align:-2px}.tab-indicator svg{width:12px;height:12px}.tab-indicator.waiting{color:var(--waiting)}.tab-indicator.working{color:var(--orange)}.tab-indicator.input{color:var(--orange);font-weight:800}
     .section-waiting{display:inline-flex;align-items:center;gap:2px;margin-left:4px;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--waiting) 14%,transparent);color:var(--waiting);font-size:10.5px;font-weight:600}.section-waiting svg{width:10px;height:10px}
     .waiting-banner{display:flex;align-items:center;gap:7px;margin:0 14px 8px;padding:6px 10px;border:1px solid color-mix(in srgb,var(--waiting) 28%,transparent);border-radius:9px;background:color-mix(in srgb,var(--waiting) 11%,transparent);color:var(--text);font-size:12px;font-weight:500}.waiting-banner svg{flex:none;width:13px;height:13px;color:var(--waiting)}.waiting-banner span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

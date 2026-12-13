@@ -521,7 +521,7 @@ extension LauncherView {
                     RemoteInputView(session: session, openSecureInput: { showingInputRequests = true })
                     if let status = session.statusText {
                         HStack(spacing: 6) {
-                            ProgressView().controlSize(.small)
+                            LauncherMascotThinkingView(size: 20, isLocalPrivate: session.isLocalPrivate)
                             Text(status).font(.callout).foregroundStyle(.secondary)
                         }
                         .id("status")

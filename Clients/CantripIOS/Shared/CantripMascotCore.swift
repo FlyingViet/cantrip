@@ -306,6 +306,7 @@ struct CantripDynamicMascotRenderer {
     let motion: Bool
     let isAlwaysOn: Bool
     let celebration: TimeInterval?
+    let showsBackground: Bool
 
     init(
         spec: CantripHostMascotVectorSpec = .luma,
@@ -316,7 +317,8 @@ struct CantripDynamicMascotRenderer {
         audioLevel: Double = 0,
         motion: Bool = true,
         isAlwaysOn: Bool = false,
-        celebration: TimeInterval? = nil
+        celebration: TimeInterval? = nil,
+        showsBackground: Bool = true
     ) {
         self.spec = spec
         self.palette = palette
@@ -327,6 +329,7 @@ struct CantripDynamicMascotRenderer {
         self.motion = motion
         self.isAlwaysOn = isAlwaysOn
         self.celebration = celebration
+        self.showsBackground = showsBackground
     }
 
     /// Reference coordinate box matching Concept C's exact Watch Ultra proportions (210 × 262).
@@ -345,20 +348,22 @@ struct CantripDynamicMascotRenderer {
         let bgBottom = palette.color(palette.bgBottom, fallback: .black)
 
         // 1. Background fill (pure edge-to-edge OLED radial glow for fullscreen, crisp circle for avatar)
-        if layout == .avatar {
-            let s = min(size.width, size.height)
-            let circle = Path(ellipseIn: CGRect(x: (size.width - s) * 0.5, y: (size.height - s) * 0.5, width: s, height: s))
-            context.clip(to: circle)
-        }
-        context.fill(
-            Path(CGRect(origin: .zero, size: size)),
-            with: .radialGradient(
-                Gradient(colors: [bgTop, bgTop.opacity(0.45), bgBottom]),
-                center: CGPoint(x: size.width * 0.5, y: size.height * 0.52),
-                startRadius: 0,
-                endRadius: max(size.width, size.height) * 0.72
+        if showsBackground {
+            if layout == .avatar {
+                let s = min(size.width, size.height)
+                let circle = Path(ellipseIn: CGRect(x: (size.width - s) * 0.5, y: (size.height - s) * 0.5, width: s, height: s))
+                context.clip(to: circle)
+            }
+            context.fill(
+                Path(CGRect(origin: .zero, size: size)),
+                with: .radialGradient(
+                    Gradient(colors: [bgTop, bgTop.opacity(0.45), bgBottom]),
+                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.52),
+                    startRadius: 0,
+                    endRadius: max(size.width, size.height) * 0.72
+                )
             )
-        )
+        }
 
         // Map reference 210×262 design box cleanly into target canvas
         let scale: CGFloat
@@ -368,6 +373,11 @@ struct CantripDynamicMascotRenderer {
             scale = min(size.width / Self.refW, size.height / Self.refH) * 0.99
             offsetX = (size.width - Self.refW * scale) * 0.5
             offsetY = (size.height - Self.refH * scale) * 0.5 + size.height * 0.032
+        } else if !showsBackground {
+            let s = min(size.width, size.height)
+            scale = s / 248.0
+            offsetX = (size.width - Self.refW * scale) * 0.5
+            offsetY = (size.height - 278.0 * scale) * 0.5
         } else {
             let s = min(size.width, size.height)
             scale = s / 218.0
@@ -414,7 +424,7 @@ struct CantripDynamicMascotRenderer {
             : [primary, primary.opacity(0.88), secondary]
 
         // 2. Ambient voice aura behind mascot during active voice or busy states
-        if state.isActiveVoice || state.isBusy {
+        if showsBackground, state.isActiveVoice || state.isBusy {
             let pulse = motion ? (0.14 + 0.16 * audioLevel + 0.05 * sin(t * 4.0)) : 0.18
             let auraCenter = pt(105, 130)
             let rx = (94 + CGFloat(audioLevel) * 14) * scale
@@ -1242,6 +1252,8 @@ struct CantripSpriteMascotRenderer {
     let dark: Bool
     /// Forces a pure `#000000` OLED backdrop behind transparent sprite cutouts (used by Pendant Always-On).
     var pureBlackOLED: Bool = false
+    /// When false, renders only the transparent cutout without any backdrop fill, circular clip, or aura.
+    var showsBackground: Bool = true
 
     func draw(in context: inout GraphicsContext, size: CGSize) {
         guard size.width > 1, size.height > 1 else { return }
@@ -1266,40 +1278,42 @@ struct CantripSpriteMascotRenderer {
         let accent = pal.map { $0.color($0.accent, fallback: Color(red: 0.36, green: 0.91, blue: 0.86)) }
             ?? Color(red: 0.36, green: 0.91, blue: 0.86)
 
-        if layout == .avatar {
-            let s = min(size.width, size.height)
-            let circle = Path(ellipseIn: CGRect(x: (size.width - s) * 0.5, y: (size.height - s) * 0.5, width: s, height: s))
-            context.clip(to: circle)
-            context.fill(
-                circle,
-                with: .radialGradient(
-                    Gradient(colors: [bgTop, bgTop.opacity(0.6), bgBottom]),
-                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.48),
-                    startRadius: 0,
-                    endRadius: s * 0.65
-                )
-            )
-        } else if pureBlackOLED {
-            context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
-        } else {
-            context.fill(
-                Path(CGRect(origin: .zero, size: size)),
-                with: .radialGradient(
-                    Gradient(colors: [bgTop, bgTop.opacity(0.45), bgBottom]),
-                    center: CGPoint(x: size.width * 0.5, y: size.height * 0.52),
-                    startRadius: 0,
-                    endRadius: max(size.width, size.height) * 0.72
-                )
-            )
-            if state.isActiveVoice || state.isBusy {
-                let pulse = motion ? (0.14 + 0.16 * audioLevel + 0.05 * sin(t * 4.0)) : 0.18
-                let center = CGPoint(x: size.width * 0.5, y: size.height * 0.52)
-                let radius = max(size.width, size.height) * (0.46 + CGFloat(audioLevel) * 0.08)
+        if showsBackground {
+            if layout == .avatar {
+                let s = min(size.width, size.height)
+                let circle = Path(ellipseIn: CGRect(x: (size.width - s) * 0.5, y: (size.height - s) * 0.5, width: s, height: s))
+                context.clip(to: circle)
                 context.fill(
-                    Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
-                    with: .radialGradient(Gradient(colors: [accent.opacity(pulse), .clear]),
-                                          center: center, startRadius: 0, endRadius: radius)
+                    circle,
+                    with: .radialGradient(
+                        Gradient(colors: [bgTop, bgTop.opacity(0.6), bgBottom]),
+                        center: CGPoint(x: size.width * 0.5, y: size.height * 0.48),
+                        startRadius: 0,
+                        endRadius: s * 0.65
+                    )
                 )
+            } else if pureBlackOLED {
+                context.fill(Path(CGRect(origin: .zero, size: size)), with: .color(.black))
+            } else {
+                context.fill(
+                    Path(CGRect(origin: .zero, size: size)),
+                    with: .radialGradient(
+                        Gradient(colors: [bgTop, bgTop.opacity(0.45), bgBottom]),
+                        center: CGPoint(x: size.width * 0.5, y: size.height * 0.52),
+                        startRadius: 0,
+                        endRadius: max(size.width, size.height) * 0.72
+                    )
+                )
+                if state.isActiveVoice || state.isBusy {
+                    let pulse = motion ? (0.14 + 0.16 * audioLevel + 0.05 * sin(t * 4.0)) : 0.18
+                    let center = CGPoint(x: size.width * 0.5, y: size.height * 0.52)
+                    let radius = max(size.width, size.height) * (0.46 + CGFloat(audioLevel) * 0.08)
+                    context.fill(
+                        Path(ellipseIn: CGRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)),
+                        with: .radialGradient(Gradient(colors: [accent.opacity(pulse), .clear]),
+                                              center: center, startRadius: 0, endRadius: radius)
+                    )
+                }
             }
         }
 
@@ -1337,7 +1351,7 @@ struct CantripSpriteMascotRenderer {
             context.stroke(wave, with: .color(accent.opacity(0.88)), style: StrokeStyle(lineWidth: 5, lineCap: .round))
         }
 
-        if layout == .fullscreen && !pureBlackOLED {
+        if showsBackground && layout == .fullscreen && !pureBlackOLED {
             let scrimHeight = size.height * 0.18
             context.fill(
                 Path(CGRect(x: 0, y: 0, width: size.width, height: scrimHeight)),
@@ -1355,7 +1369,7 @@ struct CantripSpriteMascotRenderer {
         guard iw > 0, ih > 0 else { return }
         let ratio = layout == .fullscreen
             ? min(size.width / iw, size.height / ih) * 1.02
-            : min(size.width / iw, size.height / ih) * 1.06
+            : min(size.width / iw, size.height / ih) * (showsBackground ? 1.06 : 0.96)
         let w = iw * ratio, h = ih * ratio
         let rect = CGRect(x: (size.width - w) * 0.5, y: (size.height - h) * 0.5, width: w, height: h)
         context.draw(Image(decorative: image, scale: 1), in: rect)
@@ -1370,6 +1384,7 @@ struct CantripSpriteMascotPlaceholderRenderer {
     let time: TimeInterval
     let motion: Bool
     let dark: Bool
+    var showsBackground: Bool = true
 
     func draw(in context: inout GraphicsContext, size: CGSize) {
         guard size.width > 1, size.height > 1 else { return }
@@ -1380,24 +1395,26 @@ struct CantripSpriteMascotPlaceholderRenderer {
         let center = CGPoint(x: size.width * 0.5, y: size.height * 0.5)
         let s = min(size.width, size.height)
 
-        if layout == .avatar {
-            let circle = Path(ellipseIn: CGRect(x: center.x - s * 0.5, y: center.y - s * 0.5, width: s, height: s))
-            context.clip(to: circle)
-            context.fill(
-                circle,
-                with: .radialGradient(
-                    Gradient(colors: [bgTop, bgBottom]),
-                    center: center, startRadius: 0, endRadius: s * 0.6
+        if showsBackground {
+            if layout == .avatar {
+                let circle = Path(ellipseIn: CGRect(x: center.x - s * 0.5, y: center.y - s * 0.5, width: s, height: s))
+                context.clip(to: circle)
+                context.fill(
+                    circle,
+                    with: .radialGradient(
+                        Gradient(colors: [bgTop, bgBottom]),
+                        center: center, startRadius: 0, endRadius: s * 0.6
+                    )
                 )
-            )
-        } else {
-            context.fill(
-                Path(CGRect(origin: .zero, size: size)),
-                with: .radialGradient(
-                    Gradient(colors: [bgTop, bgBottom]),
-                    center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.65
+            } else {
+                context.fill(
+                    Path(CGRect(origin: .zero, size: size)),
+                    with: .radialGradient(
+                        Gradient(colors: [bgTop, bgBottom]),
+                        center: center, startRadius: 0, endRadius: max(size.width, size.height) * 0.65
+                    )
                 )
-            )
+            }
         }
 
         let pulse = motion ? 0.55 + 0.35 * sin(time * 3.2) : 0.72

@@ -219,7 +219,7 @@ export function VoiceModeSheet(props: { onClose: () => void }): JSX.Element {
       <div class="voice-mode-header">
         <span class="voice-mode-indicator">
           {working && !state.speaking && !state.listening
-            ? <ThinkingIndicator size={28} class="accent" />
+            ? <ThinkingIndicator size={28} class="accent" isLocalPrivate={Boolean(remote.selectedSession.value?.isLocalPrivate)} />
             : <Waveform active={state.listening || state.speaking} tone={state.listening ? "red" : "accent"} size="large" live={state.listening} />}
         </span>
         <span class="voice-mode-status" role="status">{statusText}</span>

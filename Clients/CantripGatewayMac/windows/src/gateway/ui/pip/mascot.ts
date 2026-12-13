@@ -273,6 +273,8 @@ export interface DrawMascotOptions {
   celebration?: number | null;
   /** Light-mode backgrounds exist only for parity with Swift; the Windows app is dark. Default true. */
   dark?: boolean;
+  /** When false, renders only the mascot character with a transparent background (no circle, border, or shadow). */
+  background?: boolean;
 }
 
 /// Draws one frame of Pip into `ctx`'s current coordinate space at (0, 0, size, size), clipped to a
@@ -377,14 +379,16 @@ function hoodEdge(theta: number): { x: number; y: number; nx: number; ny: number
 }
 
 /// The hood: a superellipse with a fluffy edge.
-function hoodPath(s: number, amount: number): Path2D {
+function hoodPath(s: number, amount: number, roundedBottom = false): Path2D {
   const path = new Path2D();
   const steps = 240;
   for (let step = 0; step <= steps; step++) {
     const theta = (step / steps) * 2 * Math.PI;
     const fluff = 1 + amount * (0.014 * Math.sin(theta * 24) + 0.007 * Math.sin(theta * 37 + 1));
+    const n = Math.sin(theta);
+    const verticalRadius = roundedBottom && n >= 0 ? 0.28 : 0.5;
     const x = (0.5 + 0.385 * signedPow(Math.cos(theta), HOOD_EXPONENT) * fluff) * s;
-    const y = (0.69 + 0.5 * signedPow(Math.sin(theta), HOOD_EXPONENT) * fluff) * s;
+    const y = (0.69 + verticalRadius * signedPow(n, HOOD_EXPONENT) * fluff) * s;
     if (step === 0) path.moveTo(x, y);
     else path.lineTo(x, y);
   }
@@ -501,6 +505,7 @@ class Renderer {
   private readonly celebration: number | null;
   private readonly motion: boolean;
   private readonly dark: boolean;
+  private readonly background: boolean;
 
   constructor(options: DrawMascotOptions) {
     this.mood = options.mood;
@@ -510,27 +515,32 @@ class Renderer {
     this.time = this.motion ? options.time : 1;
     this.celebration = options.celebration ?? null;
     this.dark = options.dark ?? true;
+    this.background = options.background !== false;
   }
 
   draw(ctx: Ctx): void {
     const s = this.size;
     if (!(s > 0)) return;
     ctx.save();
-    // CantripMascotView: `.saturation(mood == .sleeping ? 0.72 : 1).clipShape(Circle())`.
-    ctx.beginPath();
-    ctx.arc(0.5 * s, 0.5 * s, 0.5 * s, 0, Math.PI * 2);
-    ctx.clip();
+    if (this.background) {
+      // CantripMascotView: `.saturation(mood == .sleeping ? 0.72 : 1).clipShape(Circle())`.
+      ctx.beginPath();
+      ctx.arc(0.5 * s, 0.5 * s, 0.5 * s, 0, Math.PI * 2);
+      ctx.clip();
+    }
     if (this.mood === "sleeping") withLayer(ctx, () => "saturate(0.72)", (layer) => this.drawScene(layer));
     else this.drawScene(ctx);
     ctx.restore();
-    // `.overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }`, outside the clip.
-    ctx.save();
-    ctx.beginPath();
-    ctx.arc(0.5 * s, 0.5 * s, Math.max(0, 0.5 * s - 0.5), 0, Math.PI * 2);
-    ctx.strokeStyle = rgba(WHITE, 0.7);
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.restore();
+    if (this.background) {
+      // `.overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }`, outside the clip.
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(0.5 * s, 0.5 * s, Math.max(0, 0.5 * s - 0.5), 0, Math.PI * 2);
+      ctx.strokeStyle = rgba(WHITE, 0.7);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+    }
   }
 
   private drawScene(ctx: Ctx): void {
@@ -540,9 +550,11 @@ class Renderer {
     const palette = outfit.palette;
     const isCat = outfit.isCat;
 
-    ellipse(ctx, p(0.5), p(0.5), p(0.5), p(0.5));
-    ctx.fillStyle = radial(ctx, this.dark ? palette.darkBackground : palette.background, p(0.36), p(0.28), 0.78 * s);
-    ctx.fill();
+    if (this.background) {
+      ellipse(ctx, p(0.5), p(0.5), p(0.5), p(0.5));
+      ctx.fillStyle = radial(ctx, this.dark ? palette.darkBackground : palette.background, p(0.36), p(0.28), 0.78 * s);
+      ctx.fill();
+    }
 
     const t = this.time;
     const breathePeriod = mood === "sleeping" ? 4.6 : 3.2;
@@ -562,13 +574,14 @@ class Renderer {
       this.drawTail(ctx, s, t, progress);
       this.drawPandaEars(ctx, s);
     }
-    const hood = hoodPath(s, palette.fluff);
+    const hood = hoodPath(s, palette.fluff, !this.background);
     withLayer(ctx, blur((palette.fur ? 0.0045 : 0.002) * s), (fluff) => {
       fluff.fillStyle = radial(fluff, palette.hood, p(0.36), p(0.3), 0.8 * s);
       fluff.fill(hood);
     });
     if (palette.fur) {
       withLayer(ctx, blur(0.005 * s), (fur) => {
+        if (!this.background) fur.clip(hood);
         const light = rgba(WHITE, 0.2);
         const dark = rgba(palette.recess, isCat ? 0.07 : 0.13);
         for (const tuft of TUFTS) {
@@ -587,9 +600,15 @@ class Renderer {
       rim.lineWidth = 0.02 * s;
       rim.stroke(hood);
     });
+    if (!this.background && !this.dark && isCat) {
+      ctx.strokeStyle = rgba([0.36, 0.4, 0.49], 0.22);
+      ctx.lineWidth = 0.01 * s;
+      ctx.stroke(hood);
+    }
 
     if (outfit.id === "dinoHoodie") {
-      ellipse(ctx, p(0.5), p(0.9), p(0.165), p(0.1));
+      if (this.background) ellipse(ctx, p(0.5), p(0.9), p(0.165), p(0.1));
+      else ellipse(ctx, p(0.5), p(0.88), p(0.16), p(0.08));
       ctx.fillStyle = linear(ctx, [[0.9, 0.97, 0.7], [0.78, 0.9, 0.52]], p(0.5), p(0.8), p(0.5), p(1.0));
       ctx.fill();
       this.drawHoodEyes(ctx, s);

@@ -782,6 +782,39 @@ final class CantripMascotTests: XCTestCase {
             remoteHeader.overrideUserInterfaceStyle = style
             try await capture(remoteHeader, size: CGSize(width: 393, height: 340), scene: scene,
                               to: output.appendingPathComponent("cantrip-remote-header-\(name).png"))
+
+            let thinkingSheet = UIHostingController(rootView:
+                VStack(alignment: .leading, spacing: 18) {
+                    Text("Transparent Thinking Mascot (\(name))")
+                        .font(.headline)
+                    ForEach(CantripMascotOutfit.allCases) { outfit in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(outfit.title)
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary)
+                            HStack(spacing: 14) {
+                                CantripMascotView(mood: .thinking, outfit: outfit, size: 18, frameTime: 1, usesPersonal: false, showsBackground: false)
+                                CantripMascotView(mood: .thinking, outfit: outfit, size: 22, frameTime: 1, usesPersonal: false, showsBackground: false)
+                                CantripMascotView(mood: .thinking, outfit: outfit, size: 28, frameTime: 1, usesPersonal: false, showsBackground: false)
+                                CantripMascotView(mood: .thinking, outfit: outfit, size: 56, frameTime: 1, usesPersonal: false, showsBackground: false)
+                            }
+                            HStack(spacing: 10) {
+                                CantripMascotView(mood: .thinking, outfit: outfit, size: 22, frameTime: 1, usesPersonal: false, showsBackground: false)
+                                Text("Cantrip is working…")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
+                                Spacer(minLength: 0)
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+                .frame(width: 393, height: 560, alignment: .topLeading)
+                .background(Color(.systemBackground))
+            )
+            thinkingSheet.overrideUserInterfaceStyle = style
+            try await capture(thinkingSheet, size: CGSize(width: 393, height: 560), scene: scene,
+                              to: output.appendingPathComponent("cantrip-thinking-mascot-transparent-\(name).png"))
         }
     }
 

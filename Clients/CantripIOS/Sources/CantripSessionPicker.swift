@@ -90,7 +90,8 @@ struct CantripSessionPicker: View {
                     CantripSessionTitle(
                         title: selectedSession?.title ?? (sessions.isEmpty ? "No tabs" : "Choose a tab"),
                         isStreaming: selectedSession?.isStreaming == true,
-                        isWaiting: selectedSession?.isWaitingOnWait == true
+                        isWaiting: selectedSession?.isWaitingOnWait == true,
+                        isLocalPrivate: selectedSession?.isLocalPrivate == true
                     )
                         .font(.body.weight(.semibold))
                         .lineLimit(2)
@@ -158,6 +159,7 @@ struct CantripSessionTitle: View {
     let title: String
     let isStreaming: Bool
     var isWaiting: Bool = false
+    var isLocalPrivate: Bool = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -165,7 +167,7 @@ struct CantripSessionTitle: View {
                 .multilineTextAlignment(.leading)
                 .foregroundStyle(.primary)
             if isStreaming {
-                ThinkingView(size: 18)
+                ThinkingView(size: 18, isLocalPrivate: isLocalPrivate)
                     .fixedSize()
                     .accessibilityHidden(true)
             } else if isWaiting {

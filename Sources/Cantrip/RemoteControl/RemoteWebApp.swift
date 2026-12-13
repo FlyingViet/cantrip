@@ -130,11 +130,12 @@ extension RemoteControlServer {
     .remote-sidebar .session-select{flex:1;max-width:none;padding:9px 6px 9px 9px;text-align:left;white-space:normal;overflow-wrap:anywhere;line-height:1.35}
     .remote-sidebar .session-close{opacity:1}.remote-sidebar .session-menu{flex:none}.remote-sidebar .tools,.remote-sidebar .prompt-row{flex-wrap:wrap}.remote-sidebar .prompt-row input{flex:1 1 80px}
     .session-name{font-weight:600}.session-status{display:block;margin-top:4px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--secondary);font-size:11px;font-weight:400}
-    .brain-indicator{display:inline-block;flex:none;width:16px;height:16px;margin-right:4px;vertical-align:-3px;color:var(--tertiary);visibility:hidden}
-    [data-streaming=true] .brain-indicator{visibility:visible;color:var(--accent);animation:pulse 1.1s ease-in-out infinite}
-    #sessionProgress{min-width:0;padding:0 14px 9px;font-size:12px}#sessionProgress .brain-indicator,#sessionProgress .waiting-indicator{margin:0}#sessionProgressText{display:-webkit-box;min-width:0;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
-    [data-cantrip-connected=false] .brain-indicator,[data-cantrip-connected=false].remote-sidebar .status-icon.running{animation:none;color:var(--tertiary)}
-    @media(prefers-reduced-motion:reduce){.brain-indicator,.spinner,.status-icon.running{animation:none}}
+    .mascot-thinking-indicator{display:inline-block;flex:none;width:18px;height:18px;margin-right:4px;vertical-align:-4px;background:transparent;border:0;border-radius:0;box-shadow:none;visibility:hidden}
+    [data-streaming=true] .mascot-thinking-indicator,.run-status .mascot-thinking-indicator{visibility:visible;animation:cantrip-think-bob 2.2s ease-in-out infinite}
+    @keyframes cantrip-think-bob{0%,100%{transform:rotate(-3deg)}50%{transform:rotate(3deg)}}
+    #sessionProgress{min-width:0;padding:0 14px 9px;font-size:12px}#sessionProgress .mascot-thinking-indicator,#sessionProgress .waiting-indicator{margin:0}#sessionProgressText{display:-webkit-box;min-width:0;overflow:hidden;overflow-wrap:anywhere;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.35}
+    [data-cantrip-connected=false] .mascot-thinking-indicator,[data-cantrip-connected=false].remote-sidebar .status-icon.running{animation:none;opacity:.55}
+    @media(prefers-reduced-motion:reduce){.mascot-thinking-indicator,.spinner,.status-icon.running{animation:none}}
     .session-tab[draggable=true]{cursor:grab}.session-tab.drop-target{outline:2px solid var(--accent);outline-offset:-2px}
     #modelEditor{width:min(calc(100% - 24px),480px);max-height:90vh;overflow:auto;padding:20px;border:1px solid var(--line);border-radius:14px;background:Canvas;color:var(--text)}
     #modelEditor::backdrop{background:rgba(0,0,0,.35)}#modelForm{display:grid;gap:14px}#modelForm label{display:grid;gap:6px}
@@ -547,10 +548,11 @@ extension RemoteControlServer {
     // The native Mac embed exposes this bridge; ordinary browsers keep the top tab strip.
     // Native shells (Mac Remote, Cantrip Gateway for Windows) get the left tab list and an unpair hook.
     const sidebarLayout=Boolean(window.webkit?.messageHandlers?.cantripRemoteUnpair||window.cantripGateway?.sidebarLayout);
-    if(sidebarLayout){document.documentElement.classList.add("remote-sidebar");$("sessionSidebar").classList.remove("hidden");$("sessionSidebar").append($("sessions"));$("sessionSidebarHeader").append($("newSection"),$("newSession"));$("sessionProgress").prepend(brainIndicator(),hourglassIndicator())}
+    var mascotThinkingReady=false;
+    if(sidebarLayout){document.documentElement.classList.add("remote-sidebar");$("sessionSidebar").classList.remove("hidden");$("sessionSidebar").append($("sessions"));$("sessionSidebarHeader").append($("newSection"),$("newSession"));$("sessionProgress").prepend(thinkingMascotIndicator(),hourglassIndicator())}
     function connection(active){document.documentElement.dataset.cantripConnected=active?"true":"false";const label=document.querySelector(".connection-label");if(label)label.textContent=active?"Connected":"Reconnecting…";updateProgressConnection();renderPersonalMascot()}
-    function brainIndicator(){const icon=document.createElementNS("http://www.w3.org/2000/svg","svg");icon.setAttribute("class","brain-indicator");icon.setAttribute("viewBox","0 0 24 24");icon.setAttribute("aria-hidden","true");icon.setAttribute("focusable","false");
-      const path=document.createElementNS(icon.namespaceURI,"path");path.setAttribute("d","M12 5C12 1 6 1 6 5C3 5 2 8 4 10C1 12 2 16 5 17C4 21 10 23 12 19C14 23 20 21 19 17C22 16 23 12 20 10C22 8 21 5 18 5C18 1 12 1 12 5V19M6 5C6 8 9 7 9 10M4 10C7 10 8 12 6 14M5 17C8 16 10 17 10 19M18 5C18 8 15 7 15 10M20 10C17 10 16 12 18 14M19 17C16 16 14 17 14 19");path.setAttribute("fill","none");path.setAttribute("stroke","currentColor");path.setAttribute("stroke-width","1.5");path.setAttribute("stroke-linecap","round");path.setAttribute("stroke-linejoin","round");icon.append(path);return icon}
+    function thinkingMascotIndicator(isLocalPrivate=false){const canvas=document.createElement("canvas");canvas.className="mascot-thinking-indicator";canvas.setAttribute("aria-hidden","true");canvas.dataset.localPrivate=String(Boolean(isLocalPrivate));if(mascotThinkingReady)paintThinkingMascot(canvas);return canvas}
+    function syncThinkingMascot(container,isLocalPrivate){const canvas=container?.querySelector(".mascot-thinking-indicator");if(!canvas)return;const next=String(Boolean(isLocalPrivate));if(canvas.dataset.localPrivate!==next){canvas.dataset.localPrivate=next;if(mascotThinkingReady)paintThinkingMascot(canvas)}}
     function setText(node,text){if(node.textContent!==text)node.textContent=text}
     function progressSummary(session){const parts=[session.pendingInputCount?"Needs your input":session.isStreaming?(session.status||"Working…"):isSessionWaiting(session)?waitSummaryText(session):(session.canResume?"Paused":"Ready")];if(session.isLocalPrivate)parts.unshift("Self-hosted, saved");if(session.queuedCount>0)parts.push(`${session.queuedCount} queued`);return parts.join(" · ")}
     function updateProgressConnection(){if(!sidebarLayout)return;const connected=document.documentElement.dataset.cantripConnected==="true";
@@ -559,7 +561,7 @@ extension RemoteControlServer {
     function renderEnvironment(session){const line=$("sessionEnvironment"),env=session?.environment;line.classList.toggle("hidden",!env);if(!env){line.textContent="";line.title="";return}
       const text=`${env.name} · ${env.label}`;if(line.textContent!==text)line.textContent=text;line.classList.toggle("warn",Boolean(env.problems?.length));
       line.title=[env.developerDir?`DEVELOPER_DIR=${env.developerDir}`:"",env.path?.length?`PATH first: ${env.path.join(":")}`:"",env.variables?.length?`Variables: ${env.variables.join(" ")}`:"",...(env.problems||[])].filter(Boolean).join("\\n")}
-    function renderProgress(session){renderEnvironment(session);renderWaitingBanner(session);if(!sidebarLayout)return;const progress=$("sessionProgress");progress.classList.toggle("hidden",!session);progress.dataset.streaming=String(Boolean(session?.isStreaming));progress.dataset.waiting=String(isSessionWaiting(session));progress.dataset.status=session?progressSummary(session):"";if(!session)setText($("sessionProgressText"),"");updateProgressConnection()}
+    function renderProgress(session){renderEnvironment(session);renderWaitingBanner(session);if(!sidebarLayout)return;const progress=$("sessionProgress");progress.classList.toggle("hidden",!session);progress.dataset.streaming=String(Boolean(session?.isStreaming));progress.dataset.waiting=String(isSessionWaiting(session));progress.dataset.status=session?progressSummary(session):"";syncThinkingMascot(progress,session?.isLocalPrivate);if(!session)setText($("sessionProgressText"),"");updateProgressConnection()}
     function atBottom(){const root=document.scrollingElement||document.documentElement;return root.scrollHeight-root.clientHeight-root.scrollTop<=4}
     // historyScrollIntent: the latest input gesture points upward (cleared by each render).
     // historyReading: the reader is heading into older history, so loaded pages may chain.
@@ -815,7 +817,7 @@ extension RemoteControlServer {
         const item=entry.item;let tab=existing.get(item.id);
         if(!tab){tab=document.createElement("span");tab.dataset.sessionId=item.id;
           const button=document.createElement("button");button.className="session-select";
-          if(sidebarLayout){const title=document.createElement("span"),status=document.createElement("span");title.className="session-name";status.className="session-status";button.append(brainIndicator(),hourglassIndicator(),title,status)}
+          if(sidebarLayout){const title=document.createElement("span"),status=document.createElement("span");title.className="session-name";status.className="session-status";button.append(thinkingMascotIndicator(item.isLocalPrivate),hourglassIndicator(),title,status)}
           const close=document.createElement("button");close.className="session-close";tab.append(button,close)}
         tab.className=`session-tab ${item.id===selected?"active":""}${item.isCantripHome?" home-tab":""}${item.parentID?" child-tab":""}`;
         tab.draggable=Boolean(item.supportsTabReordering);
@@ -828,7 +830,7 @@ extension RemoteControlServer {
           if(id&&id!==item.id&&source>=0&&target>=0&&item.supportsTabReordering)moveTab(id,item.id,source<target)};
         tab.onkeydown=event=>{if(!event.altKey||!item.supportsTabReordering)return;const earlier=sidebarLayout?"ArrowUp":"ArrowLeft",later=sidebarLayout?"ArrowDown":"ArrowRight";
           if(event.key===earlier||event.key===later){event.preventDefault();moveTabBy(item.id,event.key===earlier?-1:1)}};
-        const button=tab.children[0],waiting=isSessionWaiting(item);tab.dataset.streaming=String(Boolean(item.isStreaming));tab.dataset.waiting=String(waiting);if(sidebarLayout){setText(button.querySelector(".session-name"),item.title);button.dataset.title=item.title;button.dataset.status=progressSummary(item);button.dataset.locked=String(Boolean(item.isLocked))}else{updateStripTabButton(button,item,waiting)}
+        const button=tab.children[0],waiting=isSessionWaiting(item);tab.dataset.streaming=String(Boolean(item.isStreaming));tab.dataset.waiting=String(waiting);if(sidebarLayout){syncThinkingMascot(button,item.isLocalPrivate);setText(button.querySelector(".session-name"),item.title);button.dataset.title=item.title;button.dataset.status=progressSummary(item);button.dataset.locked=String(Boolean(item.isLocked))}else{updateStripTabButton(button,item,waiting)}
         // A tab's running background agents: "⚙ 2" beside its name.
         const backgroundCount=Math.max(0,Number(item.backgroundTaskCount)||0);let backgroundBadge=button.querySelector(".session-bg");
         if(backgroundCount){if(!backgroundBadge){backgroundBadge=document.createElement("span");backgroundBadge.className="session-bg";backgroundBadge.setAttribute("role","img")}
@@ -2222,7 +2224,7 @@ extension RemoteControlServer {
         appendChatInputs(box,session);
         const queue=queueList(session);if(queue)box.append(queue);
         if(session.deliveryStatus){const note=document.createElement("div");note.className="run-status";note.textContent=session.deliveryStatus;box.append(note)}
-        if(!sidebarLayout&&(session.isStreaming||session.queuedCount)){const status=document.createElement("div");status.className="run-status";if(session.isStreaming){const spinner=document.createElement("span");spinner.className="spinner";status.append(spinner)}const label=document.createElement("span");label.textContent=session.isStreaming?(session.status||"Working…"):`${session.queuedCount} queued`;status.append(label);box.append(status)}}
+        if(!sidebarLayout&&(session.isStreaming||session.queuedCount)){const status=document.createElement("div");status.className="run-status";if(session.isStreaming){status.append(thinkingMascotIndicator(session.isLocalPrivate))}const label=document.createElement("span");label.textContent=session.isStreaming?(session.status||"Working…"):`${session.queuedCount} queued`;status.append(label);box.append(status)}}
       lastRenderedSession=session;
       mcpReconcile(liveBox,box);pruneMacImages();renderPinnedSubagents(sessionID,pinned);renderActivityInspector(session);followThread(sessionID);
       settleConversationPosition(anchor,shouldFollow?root.scrollHeight:Math.min(previousTop+(prepend?root.scrollHeight-previousHeight:0),Math.max(0,root.scrollHeight-root.clientHeight)),shouldFollow,scrollRevision)}
@@ -2951,11 +2953,12 @@ extension RemoteControlServer {
       if(sel&&hostMascotCatalog?.packs?.length){
         sel.replaceChildren(...hostMascotCatalog.packs.map(p=>{const o=document.createElement("option");o.value=p.id;o.textContent=p.title;o.selected=p.id===hostMascotProfile?.activeMascotID;return o}));
         sel.style.display="";if(ren)ren.style.display="";if(gen)gen.style.display="";if(imp)imp.style.display=""}}
-    function paintVectorMascot(ctx,pack,pose,pixels){
+    function paintVectorMascot(ctx,pack,pose,pixels,showBg=true){
       const pal=pack?.palette||{bgTop:"#192842",bgBottom:"#000000",primary:"#F5F1FF",secondary:"#7C63E6",accent:"#5CE8DC",eye:"#5CE8DC",cheek:"#FF7EB3",ink:"#181233"};
-      ctx.save();ctx.scale(pixels,pixels);ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);
-      const bg=ctx.createLinearGradient(0,0,0,1);bg.addColorStop(0,pal.bgTop);bg.addColorStop(1,pal.bgBottom);ctx.fillStyle=bg;ctx.fill();ctx.clip();
-      ctx.translate(.5,.54+pose.hop);ctx.rotate(pose.tilt);ctx.scale(pose.scale,pose.scale);
+      ctx.save();ctx.scale(pixels,pixels);
+      if(showBg){ctx.beginPath();ctx.arc(.5,.5,.5,0,Math.PI*2);
+        const bg=ctx.createLinearGradient(0,0,0,1);bg.addColorStop(0,pal.bgTop);bg.addColorStop(1,pal.bgBottom);ctx.fillStyle=bg;ctx.fill();ctx.clip()}
+      ctx.translate(.5,.54+pose.hop);ctx.rotate(pose.tilt);const fit=showBg?1:0.9;ctx.scale(pose.scale*fit,pose.scale*fit);
       // Ears
       const earStyle=pack?.vectorSpec?.earStyle||"tallFox";
       if(earStyle==="tallFox"||earStyle==="cat"){
@@ -2974,7 +2977,27 @@ extension RemoteControlServer {
           ctx.beginPath();ctx.arc(sx+.02,-.01,.018,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill()}}
       // Tail wave
       ctx.beginPath();ctx.moveTo(-.32,.34);ctx.quadraticCurveTo(0,.22,.32,.34);ctx.strokeStyle=pal.accent;ctx.lineWidth=.06;ctx.lineCap="round";ctx.stroke();
+      if(pose.spark){for(const [sx,sy] of [[-.36,-.20],[.36,-.18]]){ctx.beginPath();for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?.02:.055,x=sx+Math.cos(a)*r,y=sy+Math.sin(a)*r;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)}ctx.closePath();ctx.fillStyle=pal.accent;ctx.fill()}}
       ctx.restore()}
+    function paintThinkingMascot(canvas){
+      const ctx=canvas?.getContext?.("2d");if(!ctx)return;
+      const pixels=Math.max(18,Math.round(18*(devicePixelRatio||1)));
+      if(canvas.width!==pixels||canvas.height!==pixels){canvas.width=pixels;canvas.height=pixels}
+      ctx.setTransform(1,0,0,1,0,0);ctx.clearRect(0,0,pixels,pixels);
+      const isLocal=canvas.dataset.localPrivate==="true",pack=personalState.pack;
+      const hostCustom=!isLocal&&hostMascotActivePack&&!hostMascotActivePack.builtIn&&hostMascotActivePack.id!=="personal"?hostMascotActivePack:null;
+      const hostHasCustom=Boolean(hostMascotActivePack&&!hostMascotActivePack.builtIn&&hostMascotActivePack.id!=="personal");
+      const usePersonal=Boolean(pack&&(personalEnabled||(isLocal&&hostHasCustom))&&(isLocal||hostMascotProfile?.activeMascotID==="personal"||!hostMascotActivePack));
+      const pose={closed:false,scale:1,tilt:0,hop:0,spark:0.9};
+      if(hostCustom?.bitmap){const img=hostCustom.bitmaps?.thinking||hostCustom.bitmap;ctx.save();ctx.scale(pixels,pixels);
+        const ar=img.width&&img.height?img.width/img.height:1;const dw=(ar>=1?1:ar)*0.94,dh=(ar>=1?1/ar:1)*0.94;
+        ctx.drawImage(img,(1-dw)/2,(1-dh)/2,dw,dh);ctx.restore();return}
+      if(hostCustom){paintVectorMascot(ctx,hostCustom,pose,pixels,false);return}
+      if(usePersonal){ctx.save();ctx.scale(pixels,pixels);ctx.drawImage(pack.portrait,.03,.03,.94,.94);
+        ctx.translate(pack.sparkX,pack.sparkY);ctx.beginPath();for(let i=0;i<8;i++){const a=i*Math.PI/4,r=i%2?.02:.075,x=Math.sin(a)*r,y=-Math.cos(a)*r;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)}
+        ctx.closePath();ctx.fillStyle="#ffd777";ctx.fill();ctx.restore();return}
+      paintVectorMascot(ctx,isLocal?null:hostMascotActivePack,pose,pixels,false)}
+    function repaintThinkingMascots(){if(typeof mascotThinkingReady==="undefined"||!mascotThinkingReady||typeof document.querySelectorAll!=="function")return;for(const c of document.querySelectorAll("canvas.mascot-thinking-indicator"))paintThinkingMascot(c)}
     async function loadPersonalMascot(){
       const state=personalState;
       if(!personalEnabled||!token||!state.revision||state.hostError||state.pack||state.loading||state.attempts>=3||Date.now()<state.retryAt)return;
@@ -3042,7 +3065,7 @@ extension RemoteControlServer {
       $("personalMascotHeader").classList.toggle("hidden",!showHeader);
       $("personalMascotCanvas").classList.toggle("hidden",!(personalState.pack||hostMascotActivePack));
       $("personalMascotEnabled").checked=personalEnabled;const error=personalState.error||"";if($("personalMascotError").textContent!==error)$("personalMascotError").textContent=error;
-      syncHostMascotControls();updatePersonalAnimation()}
+      syncHostMascotControls();updatePersonalAnimation();repaintThinkingMascots()}
     function setPersonalEnabled(enabled){personalEnabled=enabled;clearPersonalPack(personalState.revision,personalState.hostError);renderPersonalMascot();loadPersonalMascot()}
     $("personalMascotEnabled").onchange=()=>{const enabled=$("personalMascotEnabled").checked;try{localStorage.setItem(personalMascotKey,String(enabled))}catch{}setPersonalEnabled(enabled)};
     if($("hostMascotSelect"))$("hostMascotSelect").onchange=async()=>{const id=$("hostMascotSelect").value;if(!id)return;try{const cat=await api("/api/v1/mascots/profile",{method:"PUT",body:{activeMascotID:id}});hostMascotCatalog=cat;hostMascotProfile=cat.profile;hostMascotCatalogRev=cat.catalogRevision;await loadHostMascotCatalog()}catch{}};
@@ -3054,7 +3077,8 @@ extension RemoteControlServer {
     personalObserver?.observe($("personalMascotCanvas"));
     document.addEventListener("visibilitychange",updatePersonalAnimation);
     personalMotion.addEventListener("change",updatePersonalAnimation);personalDark.addEventListener("change",updatePersonalAnimation);
-    window.addEventListener("resize",updatePersonalAnimation);window.addEventListener("pagehide",resetPersonalMascot);
+    mascotThinkingReady=true;repaintThinkingMascots();
+    window.addEventListener("resize",()=>{updatePersonalAnimation();repaintThinkingMascots()});window.addEventListener("pagehide",resetPersonalMascot);
     async function startRemoteUI(){
       if(token){const focus=await restoreUIState();if(!token)return;pair(false);
         if(focus){$("draft").focus();if(Number.isInteger(focus.start)&&Number.isInteger(focus.end))$("draft").setSelectionRange(focus.start,focus.end)}

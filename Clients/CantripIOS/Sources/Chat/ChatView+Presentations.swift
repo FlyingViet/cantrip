@@ -239,6 +239,8 @@ struct ChatViewAlertsAndVoiceModifier: ViewModifier {
                     onClose: { showVoiceMode = false },
                     remote: remote
                 )
+                .cantripPersonalMascot(remote.privateMascot)
+                .cantripHostMascot(remote.hostMascot)
             }
             .modifier(CantripThreadPresenter(remote: remote))
             .alert("Message not confirmed", isPresented: Binding(

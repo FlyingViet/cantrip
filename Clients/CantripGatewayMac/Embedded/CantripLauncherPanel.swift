@@ -155,6 +155,8 @@ struct MacLauncherPanelView: View {
         .frame(minWidth: 480, minHeight: 320)
         .modifier(MacHomeSheets(remote: remote, voice: voice, navigation: navigation, vm: vm,
                                 usageModel: usageModel, directLocal: directLocal))
+        .cantripPersonalMascot(remote.privateMascot)
+        .cantripHostMascot(remote.hostMascot)
         .onAppear {
             navigation.chat = vm
             vm.setAppActive(true)

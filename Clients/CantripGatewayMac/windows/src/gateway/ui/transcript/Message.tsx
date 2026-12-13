@@ -25,6 +25,8 @@ import {
 } from "../activity/TurnActivity";
 import { hasTurnReasoning, TurnReasoningChip } from "../activity/ReasoningInspector";
 import { Icon, StatusIcon, symbolIcon } from "../icons";
+import { Pip } from "../pip/Pip";
+import { mascotOutfit } from "../pip/prefs";
 import { sanitizeAccentHex } from "../spaces/spaceKit";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "../kit";
 import { copyImage, openViewer } from "../viewer";
@@ -709,8 +711,18 @@ function openMessageMenu(event: MouseEvent, session: RemoteSessionSummary, messa
   openMenu(point, messageMenu(session, messageID, onReply, canDelete), { label: MESSAGE_MENU_LABEL });
 }
 
-export function ThinkingIndicator(props: { size?: number; class?: string }): JSX.Element {
-  return <span class={`thinking${props.class ? ` ${props.class}` : ""}`} role="img" aria-label="Thinking"><Icon name="brain" size={(props.size ?? 22) as 22} /></span>;
+export function ThinkingIndicator(props: { size?: number; class?: string; isLocalPrivate?: boolean }): JSX.Element {
+  return (
+    <span class={`thinking${props.class ? ` ${props.class}` : ""}`} aria-hidden="true">
+      <Pip
+        mood="thinking"
+        outfit={mascotOutfit.value}
+        size={props.size ?? 22}
+        background={false}
+        isLocalPrivate={props.isLocalPrivate}
+      />
+    </span>
+  );
 }
 
 /** A child card's request and replies keep their mentions (drawn as such); its titles and status read as "@Label". */
@@ -923,7 +935,7 @@ export function MessageRow(props: {
             </>
           )}
           {handoffs.length ? <div class="handoff-stack">{handoffs.map((handoff) => <HandoffCard key={handoff.id} handoff={plainMentionsDeep(handoff)} />)}</div> : null}
-          {thinking ? <ThinkingIndicator class="muted" /> : null}
+          {thinking ? <ThinkingIndicator class="muted" isLocalPrivate={Boolean(session.isLocalPrivate || message.isLocalPrivate)} /> : null}
           {triggerReply ? (
             <button type="button" class="btn plain reply-action" title="Reply to this response (select text first to quote a specific part)" onClick={triggerReply}>
               <Icon name="arrow.uturn.backward" size={12} />Reply

@@ -9,6 +9,7 @@ struct VoiceModeView: View {
     @ObservedObject var vm: ChatViewModel
     let onClose: () -> Void
     var remote: CantripRemoteModel? = nil
+    var isLocalPrivate: Bool? = nil
     @StateObject private var duplex = DuplexVoiceController()
 
     private var statusText: String {
@@ -116,7 +117,11 @@ struct VoiceModeView: View {
         HStack(spacing: 12) {
             Group {
                 if vm.isWorking, !voice.isSpeaking, !voice.isListening {
-                    ThinkingView(size: 28, color: .accentColor)
+                    ThinkingView(
+                        size: 28,
+                        color: .accentColor,
+                        isLocalPrivate: isLocalPrivate ?? (remote?.selectedSession?.isLocalPrivate == true)
+                    )
                 } else {
                     WaveformView(active: voice.isListening || voice.isSpeaking, color: stateColor,
                                  barCount: 5, barWidth: 5, spacing: 4, minHeight: 8, maxHeight: 32)

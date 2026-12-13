@@ -262,6 +262,21 @@ private struct ObservedHostMascot<Content: View>: View {
     }
 }
 
+private struct CantripMascotChrome: ViewModifier {
+    let showsBackground: Bool
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if showsBackground {
+            content
+                .clipShape(Circle())
+                .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }
+                .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+        } else {
+            content
+        }
+    }
+}
+
 /// A fluffy hooded plush with a star pin, drawn natively so it stays crisp and animates
 /// without bundled assets. Motion stops for Reduce Motion, Low Power Mode and inactive scenes.
 struct CantripMascotView: View {
@@ -278,6 +293,10 @@ struct CantripMascotView: View {
     var frameTime: TimeInterval? = nil
     var celebrationProgress: TimeInterval? = nil
     var usesPersonal = true
+    /// Private Local sessions never render custom host mascot packs; they use `privateMascot` or a built-in look.
+    var isLocalPrivate = false
+    /// When false, renders only the mascot character itself with a transparent background (no circle, border, or shadow).
+    var showsBackground = true
     /// Optional explicit dynamic host pack preview (used by custom pack cards in customization).
     var dynamicPreview: CantripHostMascotSummary? = nil
     var dynamicPreviewSprite: CantripDecodedSpriteMascot? = nil
@@ -307,12 +326,26 @@ struct CantripMascotView: View {
 
     private func mascotCanvas(store: CantripHostMascotStore?) -> some View {
         let resolvedPreviewSprite = dynamicPreviewSprite ?? dynamicPreview.flatMap { store?.spritesByID[$0.id] }
+        let hostHasCustomActive: Bool = {
+            guard let store, let active = store.activePackSummary,
+                  !active.builtIn, active.id != "personal" else { return false }
+            return true
+        }()
         let activeCustom: CantripHostMascotSummary? = {
-            guard usesPersonal, let store, let active = store.activePackSummary,
+            guard !isLocalPrivate, usesPersonal, let store, let active = store.activePackSummary,
                   !active.builtIn, active.id != "personal" else { return nil }
             return active
         }()
         let resolvedActiveSprite = activeCustom.flatMap { store?.activeSprite ?? store?.spritesByID[$0.id] }
+        let usePersonalPack = usesPersonal && personal != nil && (personalEnabled || (isLocalPrivate && hostHasCustomActive))
+        let resolvedOutfit: CantripMascotOutfit = {
+            guard !isLocalPrivate, usesPersonal, dynamicPreview == nil,
+                  let activeID = store?.profile.activeMascotID,
+                  let hostOutfit = CantripMascotOutfit(rawValue: activeID) else {
+                return outfit
+            }
+            return hostOutfit
+        }()
         return TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !animates)) { timeline in
             let time = frameTime ?? (animates ? timeline.date.timeIntervalSinceReferenceDate : 1)
             let celeb = celebrationProgress ?? celebration(at: timeline.date)
@@ -327,7 +360,8 @@ struct CantripMascotView: View {
                         audioLevel: audioLevel,
                         motion: hasMotion,
                         isAlwaysOn: false,
-                        dark: colorScheme == .dark
+                        dark: colorScheme == .dark,
+                        showsBackground: showsBackground
                     ).draw(in: &context, size: canvasSize)
                 } else if let preview = dynamicPreview {
                     if preview.isSprite {
@@ -336,7 +370,8 @@ struct CantripMascotView: View {
                             layout: layout,
                             time: time,
                             motion: hasMotion,
-                            dark: colorScheme == .dark
+                            dark: colorScheme == .dark,
+                            showsBackground: showsBackground
                         ).draw(in: &context, size: canvasSize)
                     } else {
                         CantripDynamicMascotRenderer(
@@ -347,7 +382,8 @@ struct CantripMascotView: View {
                             time: time,
                             audioLevel: audioLevel,
                             motion: hasMotion,
-                            celebration: celeb
+                            celebration: celeb,
+                            showsBackground: showsBackground
                         ).draw(in: &context, size: canvasSize)
                     }
                 } else if let active = activeCustom {
@@ -360,7 +396,8 @@ struct CantripMascotView: View {
                             audioLevel: audioLevel,
                             motion: hasMotion,
                             isAlwaysOn: false,
-                            dark: colorScheme == .dark
+                            dark: colorScheme == .dark,
+                            showsBackground: showsBackground
                         ).draw(in: &context, size: canvasSize)
                     } else if active.isSprite {
                         CantripSpriteMascotPlaceholderRenderer(
@@ -368,7 +405,8 @@ struct CantripMascotView: View {
                             layout: layout,
                             time: time,
                             motion: hasMotion,
-                            dark: colorScheme == .dark
+                            dark: colorScheme == .dark,
+                            showsBackground: showsBackground
                         ).draw(in: &context, size: canvasSize)
                     } else {
                         CantripDynamicMascotRenderer(
@@ -379,16 +417,18 @@ struct CantripMascotView: View {
                             time: time,
                             audioLevel: audioLevel,
                             motion: hasMotion,
-                            celebration: celeb
+                            celebration: celeb,
+                            showsBackground: showsBackground
                         ).draw(in: &context, size: canvasSize)
                     }
-                } else if usesPersonal, personalEnabled, let personal {
+                } else if usePersonalPack, let personal {
                     CantripPrivateMascotRenderer(
                         pack: personal, mood: mood, time: time,
                         celebration: celeb,
-                        motion: hasMotion, dark: colorScheme == .dark
+                        motion: hasMotion, dark: colorScheme == .dark,
+                        showsBackground: showsBackground
                     ).draw(in: &context, size: canvasSize)
-                } else if outfit.isLuma {
+                } else if resolvedOutfit.isLuma {
                     CantripDynamicMascotRenderer(
                         spec: .luma,
                         palette: .luma,
@@ -397,14 +437,16 @@ struct CantripMascotView: View {
                         time: time,
                         audioLevel: audioLevel,
                         motion: hasMotion,
-                        celebration: celeb
+                        celebration: celeb,
+                        showsBackground: showsBackground
                     ).draw(in: &context, size: canvasSize)
                 } else {
                     CantripMascotRenderer(
-                        mood: mood, outfit: outfit, time: time,
+                        mood: mood, outfit: resolvedOutfit, time: time,
                         celebration: celeb,
                         motion: hasMotion,
-                        dark: colorScheme == .dark
+                        dark: colorScheme == .dark,
+                        showsBackground: showsBackground
                     )
                     .draw(in: &context, size: canvasSize)
                 }
@@ -412,9 +454,7 @@ struct CantripMascotView: View {
         }
         .frame(width: size, height: size)
         .saturation(mood == .sleeping ? 0.72 : 1)
-        .clipShape(Circle())
-        .overlay { Circle().strokeBorder(.white.opacity(0.7), lineWidth: 1) }
-        .shadow(color: .black.opacity(0.2), radius: 8, y: 3)
+        .modifier(CantripMascotChrome(showsBackground: showsBackground))
         .onReceive(NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)) { _ in
             lowPowerMode = ProcessInfo.processInfo.isLowPowerModeEnabled
         }
@@ -452,6 +492,7 @@ struct CantripMascotRenderer {
     let celebration: TimeInterval?
     let motion: Bool
     let dark: Bool
+    var showsBackground: Bool = true
 
     private static let ink = Color(red: 0.16, green: 0.12, blue: 0.24)
 
@@ -535,13 +576,15 @@ struct CantripMascotRenderer {
         }
 
         let palette = outfit.palette
-        context.fill(
-            Path(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s)),
-            with: .radialGradient(
-                Gradient(colors: dark ? palette.darkBackground : palette.background),
-                center: p(0.36, 0.28), startRadius: 0, endRadius: 0.78 * s
+        if showsBackground {
+            context.fill(
+                Path(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s)),
+                with: .radialGradient(
+                    Gradient(colors: dark ? palette.darkBackground : palette.background),
+                    center: p(0.36, 0.28), startRadius: 0, endRadius: 0.78 * s
+                )
             )
-        )
+        }
 
         let t = motion ? time : 1
         let breathePeriod = mood == .sleeping ? 4.6 : 3.2
@@ -574,7 +617,7 @@ struct CantripMascotRenderer {
             drawTail(&figure, s: s, t: t, progress: progress)
             drawPandaEars(&figure, s: s)
         }
-        let hood = hoodPath(s, fluff: palette.fluff)
+        let hood = hoodPath(s, fluff: palette.fluff, roundedBottom: !showsBackground)
         figure.drawLayer { fluff in
             fluff.addFilter(.blur(radius: (palette.fur ? 0.0045 : 0.002) * s))
             fluff.fill(hood, with: .radialGradient(
@@ -584,6 +627,9 @@ struct CantripMascotRenderer {
         }
         if palette.fur {
             figure.drawLayer { fur in
+                if !showsBackground {
+                    fur.clip(to: hood)
+                }
                 fur.addFilter(.blur(radius: 0.005 * s))
                 for tuft in Self.tufts {
                     var strand = fur
@@ -600,9 +646,13 @@ struct CantripMascotRenderer {
             rim.addFilter(.blur(radius: 0.014 * s))
             rim.stroke(hood, with: .color(.white.opacity(0.4)), lineWidth: 0.02 * s)
         }
+        if !showsBackground && !dark && outfit.isCat {
+            figure.stroke(hood, with: .color(Self.catOutline.opacity(0.32)), lineWidth: 0.01 * s)
+        }
 
         if outfit == .dinoHoodie {
-            figure.fill(ellipse(0.5, 0.9, 0.165, 0.1), with: .linearGradient(
+            let belly = showsBackground ? ellipse(0.5, 0.9, 0.165, 0.1) : ellipse(0.5, 0.88, 0.16, 0.08)
+            figure.fill(belly, with: .linearGradient(
                 Gradient(colors: [Color(red: 0.9, green: 0.97, blue: 0.7), Color(red: 0.78, green: 0.9, blue: 0.52)]),
                 startPoint: p(0.5, 0.8), endPoint: p(0.5, 1.0)
             ))
@@ -1044,7 +1094,7 @@ struct CantripMascotRenderer {
         }
     }
 
-    private func hoodPath(_ s: CGFloat, fluff amount: Double = 1) -> Path {
+    private func hoodPath(_ s: CGFloat, fluff amount: Double = 1, roundedBottom: Bool = false) -> Path {
         var path = Path()
         let steps = 240
         let exponent = 2 / 2.35
@@ -1053,9 +1103,10 @@ struct CantripMascotRenderer {
             let fluff = 1 + amount * (0.014 * sin(theta * 24) + 0.007 * sin(theta * 37 + 1))
             let c = cos(theta)
             let n = sin(theta)
+            let verticalRadius = (roundedBottom && n >= 0) ? 0.28 : 0.5
             let point = CGPoint(
                 x: (0.5 + 0.385 * (c < 0 ? -1 : 1) * pow(abs(c), exponent) * fluff) * s,
-                y: (0.69 + 0.5 * (n < 0 ? -1 : 1) * pow(abs(n), exponent) * fluff) * s
+                y: (0.69 + verticalRadius * (n < 0 ? -1 : 1) * pow(abs(n), exponent) * fluff) * s
             )
             if step == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }

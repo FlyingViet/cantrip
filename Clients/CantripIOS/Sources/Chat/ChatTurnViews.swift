@@ -358,7 +358,7 @@ struct TurnView: View, Equatable {
                     )
                 }
                 if turn.streaming && turn.text.isEmpty && !showsWork && cantripApps.isEmpty && cantripSubagents.isEmpty {
-                    ThinkingView(size: 22, color: .gray)
+                    ThinkingView(size: 22, color: .gray, isLocalPrivate: turn.isLocalPrivate == true)
                 }
                 if let err = turn.error {
                     Label(err, systemImage: "exclamationmark.triangle")

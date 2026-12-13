@@ -1514,7 +1514,11 @@ extension ChatView {
             }
         } else if vm.isWorking && !(vm.activeLane.usesCantripRemote && remote.chatInputRequest != nil) {
             HStack(spacing: 10) {
-                ThinkingView(size: compactActivity ? 18 : 22, color: .accentColor)
+                ThinkingView(
+                    size: compactActivity ? 18 : 22,
+                    color: .accentColor,
+                    isLocalPrivate: remote.selectedSession?.isLocalPrivate == true
+                )
                 Text(
                     vm.runStatusText
                         ?? (vm.activeLane.usesCantripRemote

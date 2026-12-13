@@ -141,6 +141,7 @@ struct CantripPrivateMascotRenderer {
     let celebration: TimeInterval?
     let motion: Bool
     let dark: Bool
+    var showsBackground: Bool = true
 
     struct Pose: Equatable {
         let tilt: Double
@@ -183,22 +184,25 @@ struct CantripPrivateMascotRenderer {
     func draw(in context: inout GraphicsContext, size: CGSize) {
         let s = min(size.width, size.height)
         let pose = Pose(mood: mood, time: time, motion: motion, celebration: celebration)
-        context.fill(
-            Path(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s)),
-            with: .linearGradient(
-                Gradient(colors: dark
-                    ? [Color(red: 0.22, green: 0.16, blue: 0.34), Color(red: 0.12, green: 0.09, blue: 0.2)]
-                    : [Color(red: 1, green: 0.97, blue: 0.9), Color(red: 0.91, green: 0.85, blue: 0.98)]),
-                startPoint: .zero, endPoint: CGPoint(x: s, y: s)
+        if showsBackground {
+            context.fill(
+                Path(ellipseIn: CGRect(x: 0, y: 0, width: s, height: s)),
+                with: .linearGradient(
+                    Gradient(colors: dark
+                        ? [Color(red: 0.22, green: 0.16, blue: 0.34), Color(red: 0.12, green: 0.09, blue: 0.2)]
+                        : [Color(red: 1, green: 0.97, blue: 0.9), Color(red: 0.91, green: 0.85, blue: 0.98)]),
+                    startPoint: .zero, endPoint: CGPoint(x: s, y: s)
+                )
             )
-        )
+        }
         var figure = context
         figure.translateBy(x: s * 0.5, y: s * (0.78 - pose.hop))
         figure.rotate(by: .degrees(pose.tilt))
         figure.scaleBy(x: 1 / pose.stretch, y: pose.stretch)
         figure.translateBy(x: -s * 0.5, y: -s * 0.78)
+        let inset = showsBackground ? 0 : s * 0.03
         figure.draw(Image(decorative: pose.closedEyes ? pack.blink : pack.portrait, scale: 1),
-                    in: CGRect(x: 0, y: 0, width: s, height: s))
+                    in: CGRect(x: inset, y: inset, width: s - inset * 2, height: s - inset * 2))
 
         if mood.isBusy || mood == .listening || mood == .speaking || celebration != nil {
             let center = CGPoint(x: pack.spark.x * s, y: pack.spark.y * s)

@@ -772,20 +772,26 @@ extension SessionTabTests {
         const ready={id:"ready",title:"Other project",isStreaming:false,queuedCount:0,messages:[]};
         selected=running.id;connection(true);renderSessions([running,ready]);render(running);await settle();
         const progress=$("sessionProgress"),label=$("sessionProgressText");
+        const canvasAlpha=(canvas,x,y)=>canvas.getContext("2d").getImageData(x,y,1,1).data[3];
+        const hasVisiblePixels=canvas=>{const d=canvas.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;for(let i=3;i<d.length;i+=4)if(d[i]>24)return true;return false};
         if(!sidebarLayout){
-          check(progress.classList.contains("hidden")&&!nav.querySelector(".brain-indicator"),"Browser keeps its existing tab presentation");
-          check($("messages").querySelector(".run-status .spinner"),"Browser retains its transcript progress indicator");
+          check(progress.classList.contains("hidden")&&!nav.querySelector(".mascot-thinking-indicator")&&!document.querySelector(".brain-indicator"),"Browser keeps its existing tab presentation without brain SVG");
+          const browserMascot=$("messages").querySelector(".run-status .mascot-thinking-indicator");
+          check(browserMascot&&browserMascot.tagName==="CANVAS"&&browserMascot.getAttribute("aria-hidden")==="true","Browser shows a decorative thinking mascot canvas");
+          check(canvasAlpha(browserMascot,0,0)===0&&canvasAlpha(browserMascot,browserMascot.width-1,0)===0&&hasVisiblePixels(browserMascot),"Browser thinking mascot renders with a transparent background");
         }else{
-          const tab=nav.firstElementChild,button=tab.children[0],brain=button.querySelector(".brain-indicator");
-          const status=button.querySelector(".session-status"),pinnedBrain=progress.querySelector(".brain-indicator");
+          const tab=nav.firstElementChild,button=tab.children[0],mascot=button.querySelector(".mascot-thinking-indicator");
+          const status=button.querySelector(".session-status"),pinnedMascot=progress.querySelector(".mascot-thinking-indicator");
+          check(!document.querySelector(".brain-indicator"),"Legacy brain indicator is completely removed");
           check(label.textContent==="Running focused tests · 2 queued"&&status.textContent===label.textContent,"Host activity and queue count appear in the sidebar and pinned status");
           check(button.getAttribute("aria-label").includes("Active project — Running focused tests · 2 queued · Locked"),"Tab accessibility includes title, activity, queue and lock");
           check(progress.getAttribute("role")==="status"&&progress.getAttribute("aria-live")==="polite","Selected progress is announced accessibly");
-          check(brain.getAttribute("aria-hidden")==="true"&&brain.querySelector("path").getAttribute("d").length>0,"Brain graphic has a path without duplicating accessible status");
+          check(mascot&&mascot.tagName==="CANVAS"&&mascot.getAttribute("aria-hidden")==="true","Thinking mascot canvas renders without duplicating accessible status");
+          check(canvasAlpha(mascot,0,0)===0&&canvasAlpha(mascot,mascot.width-1,mascot.height-1)===0&&hasVisiblePixels(mascot),"Thinking mascot has transparent corners (no circle or backdrop fill) and visible mascot artwork");
           const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
-          check(getComputedStyle(brain).animationName===(reduced?"none":"pulse"),"Active brain animates unless Reduce Motion is enabled");
-          check(getComputedStyle(pinnedBrain).visibility==="visible","Current progress has a visible brain");
-          check(!$("messages").querySelector(".run-status .spinner"),"Mac progress is pinned rather than duplicated at the transcript bottom");
+          check(getComputedStyle(mascot).animationName===(reduced?"none":"cantrip-think-bob"),"Active thinking mascot animates unless Reduce Motion is enabled");
+          check(getComputedStyle(pinnedMascot).visibility==="visible"&&canvasAlpha(pinnedMascot,0,0)===0&&hasVisiblePixels(pinnedMascot),"Current progress has a visible transparent thinking mascot");
+          check(!$("messages").querySelector(".run-status .spinner")&&!$("messages").querySelector(".run-status .mascot-thinking-indicator"),"Mac progress is pinned rather than duplicated at the transcript bottom");
           check(!$("stop").classList.contains("hidden"),"Stop remains available while working");
           const tool=$("messages").querySelector(".steps");
           tool.open=true;await settle();
@@ -793,7 +799,7 @@ extension SessionTabTests {
           $("draft").value="Keep my draft";button.focus();
           const textNode=status.firstChild,pinnedText=label.firstChild;
           for(let index=0;index<10;index++){renderSessions([{...running},{...ready}]);render({...running})}
-          check(button===nav.firstElementChild.children[0]&&brain===button.querySelector(".brain-indicator"),"Polling preserves controls and running animation nodes");
+          check(button===nav.firstElementChild.children[0]&&mascot===button.querySelector(".mascot-thinking-indicator"),"Polling preserves controls and running animation nodes");
           check(status.firstChild===textNode&&label.firstChild===pinnedText,"Unchanged polls do not rewrite or reannounce progress text");
           check(document.activeElement===button&&$("draft").value==="Keep my draft","Progress polling preserves focus and drafts");
           check($("messages").querySelector(".steps").open,"Progress polling preserves open tool details");
@@ -804,7 +810,7 @@ extension SessionTabTests {
           connection(false);
           check(label.textContent==="Reconnecting… Last known: Running focused tests · 2 queued","Disconnect labels stale progress explicitly");
           check(status.textContent.startsWith("Last known:")&&button.getAttribute("aria-label").includes("Last known:"),"Background tab status also marks stale data");
-          check(getComputedStyle(brain).animationName==="none"&&getComputedStyle(pinnedBrain).animationName==="none","Disconnect pauses activity animation");
+          check(getComputedStyle(mascot).animationName==="none"&&getComputedStyle(pinnedMascot).animationName==="none","Disconnect pauses activity animation");
           check(getComputedStyle(tool.querySelector(".status-icon.running")).animationName==="none","Stale tool activity must not keep animating");
           render(running);connection(true);
           check(label.textContent==="Running focused tests · 2 queued"&&!status.textContent.includes("Last known:"),"Reconnect restores identical snapshots without waiting for a transcript change");
@@ -821,6 +827,18 @@ extension SessionTabTests {
           renderSessions([longStatus,ready]);render(longStatus);
           check(label.getBoundingClientRect().height<=parseFloat(getComputedStyle(label).lineHeight)*2+1,"Long status is capped at two lines rather than covering the conversation");
           check(progress.title===longStatus.status+" · 2 queued","Full status remains available on hover and in accessible text");
+          const privTab={...running,id:"private-local",title:"Private Local",isLocalPrivate:true,status:"Thinking…",queuedCount:0};
+          const prevHostPack=hostMascotActivePack;
+          hostMascotActivePack={id:"custom-red",builtIn:false,kind:"vector",palette:{bgTop:"#000000",bgBottom:"#000000",primary:"#FF0000",secondary:"#FF0000",accent:"#FF0000",eye:"#FF0000",cheek:"#FF0000",ink:"#FF0000"},vectorSpec:{archetype:"spiritFox",earStyle:"tallFox",eyeStyle:"luminous",tailStyle:"waveFox",markStyle:"diamondRune",accessory:"none"}};
+          selected=privTab.id;renderSessions([running,privTab,ready]);render(privTab);
+          const normalCanvas=nav.children[0].children[0].querySelector(".mascot-thinking-indicator");
+          const privCanvas=nav.children[1].children[0].querySelector(".mascot-thinking-indicator");
+          paintThinkingMascot(normalCanvas);paintThinkingMascot(privCanvas);
+          const normalPx=Array.from(normalCanvas.getContext("2d").getImageData(0,0,normalCanvas.width,normalCanvas.height).data);
+          const privPx=Array.from(privCanvas.getContext("2d").getImageData(0,0,privCanvas.width,privCanvas.height).data);
+          check(privCanvas.dataset.localPrivate==="true"&&pinnedMascot.dataset.localPrivate==="true","Private Local marks its thinking mascot isolated");
+          check(normalPx.join(",")!==privPx.join(","),"Custom host mascot does not leak into Private Local thinking indicator");
+          hostMascotActivePack=prevHostPack;selected=running.id;
           for(const [session,expected] of [
             [{...running,isStreaming:false,status:null,queuedCount:0},"Ready"],
             [{...running,isStreaming:false,status:null,queuedCount:3},"Ready · 3 queued"],
@@ -828,7 +846,7 @@ extension SessionTabTests {
           ]){
             renderSessions([session,ready]);render(session);
             check(label.textContent===expected&&status.textContent===expected,"Completion, queued and resumable states stay accurate");
-            check(getComputedStyle(brain).visibility==="hidden"&&getComputedStyle(brain).animationName==="none","Finished work no longer animates");
+            check(getComputedStyle(mascot).visibility==="hidden"&&getComputedStyle(mascot).animationName==="none","Finished work no longer animates");
             check($("stop").classList.contains("hidden"),"Finished work removes Stop");
           }
           check(!$("resume").classList.contains("hidden"),"Paused work retains Resume");

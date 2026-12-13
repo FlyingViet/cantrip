@@ -57,9 +57,8 @@
 .lane-badge.tab { color: var(--teal); background: rgba(100, 210, 255, 0.13); }
 .author { font-size: 10.5px; font-weight: 600; color: var(--secondary); }
 .author.consolidated { color: var(--accent); }
-.thinking { display: inline-flex; color: var(--accent); animation: pulse 1.4s ease-in-out infinite; }
-.thinking.muted { color: var(--tertiary); }
-@media (prefers-reduced-motion: reduce) { .thinking { animation: none; } }
+.thinking { display: inline-flex; align-items: center; justify-content: center; flex: none; background: transparent; }
+.thinking.muted { background: transparent; }
 .error-line { display: flex; gap: 6px; align-items: flex-start; color: var(--red); font-size: 12px; }
 .error-line .icon { margin-top: 2px; }
 .error-actions { flex-wrap: wrap; }

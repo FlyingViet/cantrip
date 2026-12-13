@@ -164,20 +164,24 @@ export function personalMascotPose(mood: MascotMood, time: number, reduceMotion:
 }
 
 export function drawPrivateMascot(ctx: CanvasRenderingContext2D, pack: PrivateMascotPack, options: {
-  mood: MascotMood; time: number; reduceMotion: boolean; celebration: number | null; size: number; dark: boolean;
+  mood: MascotMood; time: number; reduceMotion: boolean; celebration: number | null; size: number; dark: boolean; background?: boolean;
 }): void {
+  const showBg = options.background !== false;
   const pose = personalMascotPose(options.mood, options.time, options.reduceMotion, options.celebration);
   ctx.save();
   ctx.scale(options.size, options.size);
-  ctx.beginPath();
-  ctx.arc(0.5, 0.5, 0.5, 0, Math.PI * 2);
-  ctx.fillStyle = options.dark ? "#30213f" : "#fff4df";
-  ctx.fill();
-  ctx.clip();
+  if (showBg) {
+    ctx.beginPath();
+    ctx.arc(0.5, 0.5, 0.5, 0, Math.PI * 2);
+    ctx.fillStyle = options.dark ? "#30213f" : "#fff4df";
+    ctx.fill();
+    ctx.clip();
+  }
   ctx.translate(0.5, 0.5 + pose.hop);
   ctx.rotate(pose.tilt);
   ctx.scale(pose.scale, pose.scale);
-  ctx.drawImage(pose.closed ? pack.blink : pack.portrait, -0.5, -0.5, 1, 1);
+  const extent = showBg ? 1 : 0.94;
+  ctx.drawImage(pose.closed ? pack.blink : pack.portrait, -extent / 2, -extent / 2, extent, extent);
   if (pose.spark) {
     ctx.translate(pack.sparkX - 0.5, pack.sparkY - 0.5);
     ctx.scale(pose.spark, pose.spark);

@@ -1009,7 +1009,7 @@ private struct FamiliarMessageRow: View {
             }
 
             if FamiliarChatPresentation.showsThinkingIndicator(for: message, isLive: isLive) {
-                ThinkingView(size: 22, color: .gray)
+                ThinkingView(size: 22, color: .gray, isLocalPrivate: message.isLocalPrivate == true)
             }
 
             if let onReply, !isLive, message.role == "assistant",

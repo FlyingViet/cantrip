@@ -804,9 +804,16 @@ struct MacHomeSheets: ViewModifier {
         case .maintenance:
             CantripMaintenanceSheet(remote: remote).macSheetFrame()
         case .voiceMode:
-            VoiceModeView(voice: voice, vm: vm, onClose: { navigation.sheet = nil })
-                .macSheetFrame(width: 520, height: 620)
-                .onDisappear { vm.leaveVoiceMode() }
+            VoiceModeView(
+                voice: voice,
+                vm: vm,
+                onClose: { navigation.sheet = nil },
+                isLocalPrivate: remote.selectedSession?.isLocalPrivate == true
+            )
+            .cantripPersonalMascot(remote.privateMascot)
+            .cantripHostMascot(remote.hostMascot)
+            .macSheetFrame(width: 520, height: 620)
+            .onDisappear { vm.leaveVoiceMode() }
         case .queue:
             if let sessionID = remote.selectedSessionID {
                 CantripQueueView(remote: remote, sessionID: sessionID).macSheetFrame()

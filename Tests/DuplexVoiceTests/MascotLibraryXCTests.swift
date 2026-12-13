@@ -1,7 +1,9 @@
 import CryptoKit
 import Foundation
 import ImageIO
+import SwiftUI
 import UniformTypeIdentifiers
+import WebKit
 import XCTest
 @testable import Cantrip
 
@@ -590,5 +592,168 @@ final class MascotLibraryXCTests: XCTestCase {
         let (_, watchH) = try pngDimensions(of: idleData)
         XCTAssertLessThanOrEqual(watchH, 320)
         XCTAssertEqual(try cornerAlpha(of: idleData), 0)
+    }
+
+    func testLauncherMascotThinkingViewIsTransparentAndIsolatesPrivateLocal() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("launcher-think-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let mascotsDir = tmp.appendingPathComponent("Mascots", isDirectory: true)
+        let privateDir = tmp.appendingPathComponent("PrivateMascot", isDirectory: true)
+        let privateStore = PrivateMascot.Store(directory: privateDir)
+        let library = MascotLibrary(rootDirectory: mascotsDir, privateMascotStore: privateStore)
+
+        // Install a custom host sprite pack with a distinct centered transparent thinking cutout
+        func makeCutoutPNG(r: CGFloat, g: CGFloat, b: CGFloat) throws -> Data {
+            let ctx = try XCTUnwrap(CGContext(
+                data: nil, width: 64, height: 64, bitsPerComponent: 8, bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.clear(CGRect(x: 0, y: 0, width: 64, height: 64))
+            ctx.setFillColor(CGColor(red: r, green: g, blue: b, alpha: 1))
+            ctx.fillEllipse(in: CGRect(x: 16, y: 16, width: 32, height: 32))
+            let img = try XCTUnwrap(ctx.makeImage())
+            let out = NSMutableData()
+            let dest = try XCTUnwrap(CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil))
+            CGImageDestinationAddImage(dest, img, nil)
+            XCTAssertTrue(CGImageDestinationFinalize(dest))
+            return out as Data
+        }
+
+        let hostThinkingPNG = try makeCutoutPNG(r: 0.95, g: 0.15, b: 0.15)
+        let hostIdlePNG = try makeCutoutPNG(r: 0.2, g: 0.2, b: 0.95)
+        let manifest = MascotLibrary.PackManifest(
+            version: 2, id: "crimson-sprite", title: "Crimson", summary: "Host sprite",
+            kind: "sprite", aspectMode: "square", sparkX: 0.5, sparkY: 0.25,
+            palette: .luma, vectorSpec: nil, frames: nil, prompt: nil, createdAt: nil
+        )
+        _ = try library.installPack(manifest: manifest, frames: ["idle": hostIdlePNG, "thinking": hostThinkingPNG], activate: true)
+
+        // 1. Normal session resolves the active custom host sprite's thinking frame
+        let normalArtwork = LauncherThinkingMascotArtwork.resolve(library: library, privateStore: privateStore, isLocalPrivate: false)
+        guard case .sprite(let normalImage, nil) = normalArtwork else {
+            return XCTFail("Expected host sprite artwork for normal session")
+        }
+        XCTAssertEqual(normalImage.width, 64)
+
+        // 2. Private Local without a private mascot falls back to built-in vector (never leaking the custom host sprite)
+        let privateFallback = LauncherThinkingMascotArtwork.resolve(library: library, privateStore: privateStore, isLocalPrivate: true)
+        guard case .vector(let spec, _) = privateFallback else {
+            return XCTFail("Private Local must not leak custom host sprite when no private mascot exists")
+        }
+        XCTAssertEqual(spec, .luma)
+
+        // 3. Private Local with a private mascot resolves the private mascot (never the custom host sprite)
+        try FileManager.default.createDirectory(at: privateDir, withIntermediateDirectories: true)
+        try Data(#"{"version":1,"sparkX":0.8,"sparkY":0.2}"#.utf8).write(to: privateDir.appendingPathComponent("manifest.json"))
+        let privatePNG = try makeCutoutPNG(r: 0.1, g: 0.9, b: 0.3)
+        try privatePNG.write(to: privateDir.appendingPathComponent("portrait.png"))
+        try privatePNG.write(to: privateDir.appendingPathComponent("blink.png"))
+
+        let privateResolved = LauncherThinkingMascotArtwork.resolve(library: library, privateStore: privateStore, isLocalPrivate: true)
+        guard case .sprite(_, let spark) = privateResolved else {
+            return XCTFail("Private Local should use PrivateMascot when configured")
+        }
+        XCTAssertNotNil(spark)
+
+        // 4. Rendered LauncherMascotThinkingView across artwork modes has transparent corners (alpha == 0) and visible mascot interior
+        for art in [normalArtwork, privateFallback, privateResolved, .plush(outfit: "starryPlush"), .plush(outfit: "dinoHoodie"), .plush(outfit: "pandaKitty")] {
+            let canvas = Canvas { ctx, size in
+                LauncherMascotThinkingView.draw(art, in: &ctx, size: size, time: 1.0, motion: false)
+            }
+            .frame(width: 48, height: 48)
+            let renderer = ImageRenderer(content: canvas)
+            renderer.scale = 2
+            let cg = try XCTUnwrap(renderer.cgImage)
+            let w = cg.width, h = cg.height
+            var pixels = [UInt8](repeating: 0, count: w * h * 4)
+            let ctx = try XCTUnwrap(CGContext(
+                data: &pixels, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ))
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            for (cx, cy) in [(0, 0), (w - 1, 0), (0, h - 1), (w - 1, h - 1)] {
+                XCTAssertEqual(pixels[(cy * w + cx) * 4 + 3], 0, "Corner (\(cx),\(cy)) must be fully transparent")
+            }
+            let hasVisible = stride(from: 3, to: pixels.count, by: 4).contains { pixels[$0] > 128 }
+            XCTAssertTrue(hasVisible, "Thinking mascot must draw visible character pixels")
+        }
+    }
+
+    func testRemoteWebThinkingMascotIndicatorInWKWebView() async throws {
+        final class NavWaiter: NSObject, WKNavigationDelegate {
+            var onFinish: (() -> Void)?
+            func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+                onFinish?()
+            }
+        }
+
+        let html = RemoteControlServer.webApp
+        for sidebar in [false, true] {
+            let config = WKWebViewConfiguration()
+            if sidebar {
+                let script = WKUserScript(
+                    source: "window.cantripGateway = { sidebarLayout: true };",
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true
+                )
+                config.userContentController.addUserScript(script)
+            }
+            let webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 900, height: 640), configuration: config)
+            let delegate = NavWaiter()
+            webView.navigationDelegate = delegate
+            await withCheckedContinuation { continuation in
+                delegate.onFinish = { continuation.resume() }
+                webView.loadHTMLString(html, baseURL: URL(string: "http://127.0.0.1:8765/")!)
+            }
+            try await Task.sleep(for: .milliseconds(80))
+
+            _ = try await webView.callAsyncJavaScript("""
+            const check=(cond,msg)=>{if(!cond)throw new Error(msg)};
+            const settle=()=>new Promise(r=>setTimeout(r,40));
+            const canvasAlpha=(c,x,y)=>c.getContext("2d").getImageData(x,y,1,1).data[3];
+            const hasVisible=c=>{const d=c.getContext("2d").getImageData(0,0,c.width,c.height).data;for(let i=3;i<d.length;i+=4)if(d[i]>24)return true;return false};
+            const running={id:"working",title:"Active project",isStreaming:true,status:"Thinking…",queuedCount:1,messages:[
+              {id:"p1",role:"user",text:"Hi"},{id:"r1",role:"assistant",text:"",thinking:"",activities:[]}
+            ]};
+            const priv={id:"priv",title:"Private Local",isLocalPrivate:true,isStreaming:true,status:"Thinking…",queuedCount:0,messages:[]};
+            const ready={id:"ready",title:"Idle tab",isStreaming:false,queuedCount:0,messages:[]};
+            selected=running.id;connection(true);renderSessions([running,priv,ready]);render(running);await settle();
+            check(!document.querySelector(".brain-indicator"),"No legacy brain indicator SVG may remain");
+            if(!sidebarLayout){
+              const m=$("messages").querySelector(".run-status .mascot-thinking-indicator");
+              check(m&&m.tagName==="CANVAS"&&m.getAttribute("aria-hidden")==="true","Browser shows decorative thinking mascot canvas");
+              check(canvasAlpha(m,0,0)===0&&canvasAlpha(m,m.width-1,m.height-1)===0&&hasVisible(m),"Browser thinking mascot has transparent corners and visible pixels");
+            }else{
+              const nav=$("sessions"),progress=$("sessionProgress");
+              const button=nav.children[0].children[0],mascot=button.querySelector(".mascot-thinking-indicator");
+              const pinned=progress.querySelector(".mascot-thinking-indicator");
+              check(mascot&&mascot.tagName==="CANVAS"&&mascot.getAttribute("aria-hidden")==="true","Sidebar thinking mascot is a decorative canvas");
+              check(canvasAlpha(mascot,0,0)===0&&canvasAlpha(mascot,mascot.width-1,mascot.height-1)===0&&hasVisible(mascot),"Sidebar mascot has transparent corners and visible artwork");
+              check(getComputedStyle(pinned).visibility==="visible"&&canvasAlpha(pinned,0,0)===0&&hasVisible(pinned),"Pinned progress mascot is visible and transparent");
+              const reduced=matchMedia("(prefers-reduced-motion: reduce)").matches;
+              check(getComputedStyle(mascot).animationName===(reduced?"none":"cantrip-think-bob"),"Active mascot animates unless Reduce Motion is set");
+              for(let i=0;i<5;i++){renderSessions([{...running},{...priv},{...ready}]);render({...running})}
+              check(mascot===nav.children[0].children[0].querySelector(".mascot-thinking-indicator"),"Polling preserves thinking mascot DOM node");
+              connection(false);
+              check(getComputedStyle(mascot).animationName==="none"&&getComputedStyle(pinned).animationName==="none","Disconnect pauses mascot animation");
+              connection(true);
+              hostMascotActivePack={id:"custom-crimson",builtIn:false,kind:"vector",palette:{bgTop:"#000000",bgBottom:"#000000",primary:"#FF0000",secondary:"#FF0000",accent:"#FF0000",eye:"#FF0000",cheek:"#FF0000",ink:"#FF0000"},vectorSpec:{archetype:"spiritFox",earStyle:"tallFox",eyeStyle:"luminous",tailStyle:"waveFox",markStyle:"diamondRune",accessory:"none"}};
+              selected=priv.id;renderSessions([running,priv,ready]);render(priv);repaintThinkingMascots();
+              const normalC=nav.children[0].children[0].querySelector(".mascot-thinking-indicator");
+              const privC=nav.children[1].children[0].querySelector(".mascot-thinking-indicator");
+              const normalPx=Array.from(normalC.getContext("2d").getImageData(0,0,normalC.width,normalC.height).data);
+              const privPx=Array.from(privC.getContext("2d").getImageData(0,0,privC.width,privC.height).data);
+              check(privC.dataset.localPrivate==="true"&&pinned.dataset.localPrivate==="true","Private Local marks thinking mascot isolated");
+              check(normalPx.join(",")!==privPx.join(","),"Custom host mascot must not leak into Private Local");
+              const done={...running,isStreaming:false,status:null,queuedCount:0};
+              selected=done.id;renderSessions([done,ready]);render(done);
+              check(getComputedStyle(mascot).visibility==="hidden"&&getComputedStyle(mascot).animationName==="none","Finished work hides and stops mascot animation");
+            }
+            """, arguments: [:], in: nil, contentWorld: .page)
+        }
     }
 }

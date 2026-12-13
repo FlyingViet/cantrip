@@ -451,7 +451,7 @@ struct ChatHeaderTitle: View {
             if isLocked { Image(systemName: isLocalPrivate ? "lock.shield.fill" : "lock.fill") }
             Text(title).lineLimit(1).truncationMode(.tail)
             if isWorking {
-                ThinkingView(size: 18).fixedSize().accessibilityHidden(true)
+                ThinkingView(size: 18, isLocalPrivate: isLocalPrivate).fixedSize().accessibilityHidden(true)
             }
         }
         .font(.headline)
@@ -650,19 +650,25 @@ struct CantripCenteredHeaderTitle: View {
     }
 }
 
-/// A pulsing brain for the "thinking" state (the agent is working) — used instead
-/// of the waveform, which is for listening/speaking (audio).
+/// The active mascot's `.thinking` pose rendered cleanly without any background fill, circle,
+/// border, or shadow — used instead of the waveform, which is for listening/speaking (audio).
 struct ThinkingView: View {
-    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @AppStorage(CantripMascotOutfit.storageKey) private var outfit: CantripMascotOutfit = .luma
     var size: CGFloat = 28
     var color: Color = .accentColor
+    var isLocalPrivate: Bool = false
+    var frameTime: TimeInterval? = nil
 
     var body: some View {
-        Image(systemName: "brain")
-            .font(.system(size: size))
-            .foregroundStyle(color)
-            .symbolEffect(.variableColor.iterative.dimInactiveLayers, options: .repeating, isActive: !reduceMotion)
-            .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+        CantripMascotView(
+            mood: .thinking,
+            outfit: outfit,
+            size: size,
+            frameTime: frameTime,
+            isLocalPrivate: isLocalPrivate,
+            showsBackground: false
+        )
+        .accessibilityIdentifier("cantrip.thinking.mascot")
     }
 }
 

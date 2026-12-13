@@ -1037,7 +1037,11 @@ struct MacHomeChatView: View {
             }
         } else if vm.isWorking && remote.chatInputRequest == nil {
             HStack(spacing: 10) {
-                ThinkingView(size: 22, color: .accentColor)
+                ThinkingView(
+                    size: 22,
+                    color: .accentColor,
+                    isLocalPrivate: remote.selectedSession?.isLocalPrivate == true
+                )
                 Text(vm.runStatusText ?? "Cantrip is working…")
                     .font(.callout).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
