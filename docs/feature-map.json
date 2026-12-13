@@ -69,6 +69,29 @@
       }
     },
     {
+      "id": "macos-lsp-bridge",
+      "platform": "macos",
+      "title": "Host LSP Bridge, 4-Tool cantrip-lsp MCP & Post-Edit Diagnostics",
+      "ownerPaths": [
+        "Sources/Cantrip/LSP/LSPFraming.swift",
+        "Sources/Cantrip/LSP/LSPModels.swift",
+        "Sources/Cantrip/LSP/LSPClient.swift",
+        "Sources/Cantrip/LSP/LSPManager.swift",
+        "Sources/Cantrip/LSP/LSPMCPHost.swift",
+        "Sources/Cantrip/LSP/LSPPostEditDiagnostics.swift"
+      ],
+      "navigation": "Open any coding Project Tab or worktree child tab -> agents automatically get `cantrip-lsp` (`definition`, `references`, `symbols`, `diagnostics`) and compact post-edit compiler diagnostics; kept off in Cantrip Home.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "LSPBridgeXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "LSPBridgeXCTests passes (JSON-RPC framing, single-flight multiplexing, idle/workspace-close/host-shutdown reaping + SIGKILL, WorkspaceSandbox & AgentPolicy boundaries, 4-tool cantrip-lsp relay & Home exclusion, post-edit diagnostic compaction, and live clangd smoke)"
+        ]
+      }
+    },
+    {
       "id": "macos-cantrip-hooks",
       "platform": "macos",
       "title": "Cantrip Hooks (Host-Owned, Backend-Agnostic Lifecycle Hooks & Hash-Pinned Repo Trust)",

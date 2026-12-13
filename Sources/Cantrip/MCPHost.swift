@@ -34,6 +34,7 @@ final class MCPHost {
         let environment = MCPRelay.Environment(
             server: { name in
                 if name == CodeMode.serverName { return CodeMode.isEnabled ? CodeMode.virtualServer : nil }
+                if name == LSPBridge.serverName { return LSPBridge.isEnabled ? LSPBridge.virtualServer : nil }
                 return MCPRegistry.load()?.servers.first { $0.name == name }
             },
             refusal: { hello, server in
@@ -54,7 +55,13 @@ final class MCPHost {
                 DispatchQueue.main.async { MainActor.assumeIsolated { MCPServerHub.shared.reportProblem(name, message) } }
             },
             builtIn: { hello, deliver in
-                hello.server == CodeMode.serverName ? CodeModeUpstream(hello: hello, deliver: deliver) : nil
+                if hello.server == CodeMode.serverName {
+                    return CodeModeUpstream(hello: hello, deliver: deliver)
+                }
+                if hello.server == LSPBridge.serverName {
+                    return LSPMCPUpstream(hello: hello, deliver: deliver)
+                }
+                return nil
             })
         let relay = MCPRelay(environment: environment)
         relay.start()
@@ -93,6 +100,9 @@ final class MCPHost {
         // Only authenticated in-process host Home Spaces/Views calls bypass attended Home chat
         // role scoping; external processes spoofing `backend == "Cantrip views"` are refused.
         if hello.backend == "Cantrip views" {
+            if server.name == LSPBridge.serverName {
+                return "\(server.name) is only available to coding Project Tabs."
+            }
             guard hello.hostCapability == viewsCapabilityToken else {
                 return "\(server.name) requires an authenticated Cantrip host view context."
             }
@@ -117,6 +127,11 @@ final class MCPHost {
             if !server.isEnabled(for: role) {
                 return "\(server.name) is switched off for \(role.displayName) in Cantrip's MCP Servers settings."
             }
+            if server.name == LSPBridge.serverName,
+               let session = LSPMCPHost.sessionManager?.managedSession(id: tabUUID),
+               !session.isCodingProjectTab {
+                return "\(server.name) is only enabled on coding Project Tabs and worktree child tabs."
+            }
         }
         return nil
     }
@@ -133,13 +148,26 @@ final class MCPHost {
         workdir: String,
         policy: AgentPolicyDocument? = nil
     ) -> String? {
+        let argPaths: [String] = (arguments["path"] as? String)
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty ? nil : [$0] } ?? []
         let request = CantripHomeActionRequest(
             kind: .mcp,
+            paths: argPaths,
             server: server.name,
-            tool: toolName
+            tool: toolName,
+            readOnly: server.name == LSPBridge.serverName && LSPBridge.toolNameSet.contains(toolName)
         )
         let tabID = hello.tab.flatMap(UUID.init(uuidString:))
         let context = WorkspaceSandboxRuntimeRegistry.shared.policyContext(for: tabID, workdir: workdir)
+        if server.name == LSPBridge.serverName,
+           let overlapRefusal = LSPMCPHost.overlappingReadProtectedRule(
+               inWorkspace: workdir,
+               policy: policy,
+               context: context
+           ) {
+            return overlapRefusal
+        }
         let outcome = AgentPolicyGate.decide(
             request,
             guardrail: nil,

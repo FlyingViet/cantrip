@@ -171,6 +171,7 @@ final class HostServices {
             postsMacNotifications: postsMacNotifications
         )
         CodeModeHost.manager = manager
+        LSPMCPHost.sessionManager = manager
         MCPHost.shared.start(remote: remoteControlServer, postsMacNotifications: postsMacNotifications)
         BackendStatusMonitor.shared.remote = remoteControlServer
         StorageUpkeepStatus.shared.remote = remoteControlServer
@@ -347,6 +348,7 @@ final class HostServices {
 
     func stop(gracefulRestart: Bool = false, alreadyCheckpointed: Bool = false) {
         HomeUpcoming.shared.stop()
+        LSPManager.shared.shutdownAll(syncGraceSeconds: 0.4)
         remoteControlServer?.stop()
         OpenAIEndpoint.shared.stop()
         if !alreadyCheckpointed {

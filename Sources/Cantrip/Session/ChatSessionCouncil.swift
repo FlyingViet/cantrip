@@ -862,6 +862,7 @@ extension ChatSession {
             if !isLocalPrivate,
                (activity.state == .succeeded || activity.state == .failed),
                activity.toolName != "Cantrip hook",
+               activity.toolName != "Cantrip LSP",
                postToolHookFiredIDs.insert(activity.id).inserted {
                 let ctx = hookContext()
                 let toolName = activity.toolName
@@ -871,15 +872,21 @@ extension ChatSession {
                 let summary = activity.outputTail ?? activity.output
                 Task { @MainActor [weak self] in
                     let feedback = await Task.detached(priority: .utility) {
-                        CantripHookEngine.shared.runPostToolUse(
-                            context: ctx, tool: toolName, command: cmd, files: files, exitCode: exitCode, summary: summary
+                        await CantripHookEngine.shared.runPostToolUseAsync(
+                            context: ctx,
+                            tool: toolName,
+                            command: cmd,
+                            files: files,
+                            exitCode: exitCode,
+                            summary: summary,
+                            skipDuplicateLSP: true
                         )
                     }.value
                     if let feedback {
                         self?.updateActivity(ToolActivity(
                             id: "hook-post-\(UUID().uuidString)",
-                            title: "PostToolUse hook feedback",
-                            toolName: "Cantrip hook",
+                            title: feedback.hasPrefix("[Cantrip LSP]") ? "LSP post-edit diagnostics" : "PostToolUse hook feedback",
+                            toolName: feedback.hasPrefix("[Cantrip LSP]") ? "Cantrip LSP" : "Cantrip hook",
                             state: .succeeded,
                             input: toolName,
                             output: feedback,

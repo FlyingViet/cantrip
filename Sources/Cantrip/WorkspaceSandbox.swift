@@ -1209,7 +1209,14 @@ enum WorkspaceSandbox {
         let wsPrefix = wsReal.hasSuffix("/") ? wsReal : wsReal + "/"
 
         func isInsideWorkspace(_ raw: String, allowProtectedConfig: Bool) -> Bool {
-            let candidate = raw.hasPrefix("/") ? raw : (wsReal as NSString).appendingPathComponent(raw)
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return false }
+            let candidate: String
+            if trimmed == "~" || trimmed.hasPrefix("~/") || trimmed.hasPrefix("/") {
+                candidate = trimmed
+            } else {
+                candidate = (wsReal as NSString).appendingPathComponent(trimmed)
+            }
             guard let resolved = try? canonicalRealPath(candidate, requireExisting: false) else { return false }
             guard resolved == wsReal || resolved.hasPrefix(wsPrefix) else { return false }
             if !allowProtectedConfig {
@@ -1317,7 +1324,11 @@ enum WorkspaceSandbox {
             }
             return true
 
-        case .url, .mcp, .other:
+        case .mcp:
+            guard LSPBridge.isReadOnlyLSPTool(request) else { return false }
+            return request.paths.allSatisfy { isInsideWorkspace($0, allowProtectedConfig: true) }
+
+        case .url, .other:
             return false
         }
     }

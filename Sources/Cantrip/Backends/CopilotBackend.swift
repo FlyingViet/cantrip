@@ -145,6 +145,8 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         var guardrail: String?
         /// Other tabs route every tool request through Cantrip's agent policy too.
         var policy = false
+        /// Enables host-side post-edit LSP diagnostics via Copilot's `onPostToolUse` hook on coding tabs.
+        var postEditDiagnostics = false
         /// Effective Seatbelt sandbox mode for this tab ("off", "workspace-write", "workspace-write-offline").
         var sandboxMode: String = WorkspaceSandboxMode.off.rawValue
         var disabledMcpServers: [String]?
@@ -177,6 +179,7 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                 + (homeProtocol.map { "\n\n" + $0 } ?? "") + (folderRules.map { "\n\n" + $0 } ?? "")]
             if let guardrail { object["guardrail"] = guardrail }
             if policy { object["policy"] = true }
+            if postEditDiagnostics { object["postEditDiagnostics"] = true }
             if let disabledMcpServers, !disabledMcpServers.isEmpty {
                 object["disabledMcpServers"] = disabledMcpServers
             }
@@ -257,6 +260,59 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
         availabilityLock.withLock { injectionAvailable && sessionHasSubagents }
     }
 
+    /// True only on coding Project Tabs and worktree child tabs (never Home, Familiar, Voice,
+    /// Specialist Agents, Private Local, or read-only sessions).
+    static func enablesPostEditDiagnostics(
+        allowTools: Bool,
+        readOnly: Bool,
+        guardrail: CantripHomeGuardrail?,
+        tabID: UUID?
+    ) -> Bool {
+        guard LSPBridge.isEnabled, allowTools, !readOnly, guardrail == nil else { return false }
+        guard let tabID else { return false }
+        if tabID == ChatSession.cantripHomeID || tabID == ChatSession.familiarID
+            || tabID == ChatSession.cantripHomeBackgroundID || tabID == ChatSession.privateLocalID
+            || tabID == ChatSession.museID || tabID == ChatSession.watchVoiceID
+            || SpecialistAgentRuntimeRegistry.isSpecialistAgentSession(tabID) {
+            return false
+        }
+        return true
+    }
+
+    private func handlePostToolUse(id: String, owner: String, toolName: String, toolArgs: [String: Any]) {
+        let workdir = configuration?.workdir ?? ""
+        let tabKind = childPolicy != nil ? "child" : "regular"
+        let tabID = self.tabID
+        let argsData = try? JSONSerialization.data(withJSONObject: toolArgs)
+        Task.detached(priority: .utility) { [weak self] in
+            let decodedArgs = argsData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+            let feedback = await LSPPostEditDiagnostics.shared.collect(
+                workspace: workdir,
+                tabKind: tabKind,
+                tool: toolName,
+                arguments: decodedArgs,
+                tabID: tabID
+            )
+            self?.queue.async { [weak self] in
+                guard let self, self.runID == owner else { return }
+                var reply: [String: Any] = ["kind": "postToolUseReply", "runID": owner, "id": id]
+                if let feedback, !feedback.isEmpty {
+                    reply["additionalContext"] = feedback
+                    self.onEvent?(.activity(ToolActivity(
+                        id: "lsp-post-\(UUID().uuidString)",
+                        title: "LSP post-edit diagnostics",
+                        toolName: "Cantrip LSP",
+                        state: .succeeded,
+                        input: toolName,
+                        output: feedback,
+                        fileChanges: []
+                    )))
+                }
+                try? self.write(reply)
+            }
+        }
+    }
+
     /// Home chat compacts once its context passes 40% of the window (about 380K of 952K tokens)
     /// instead of the CLI's 80%. Every model call in a Home turn sends the whole context, which had
     /// reached 705K tokens, and the runtime's memory grows with it (40% chosen 2026-11-19).
@@ -278,6 +334,12 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
             mcpApps: settings.copilotMCPApps,
             guardrail: guardrail?.rawValue,
             policy: !readOnly && guardrail == nil && (AgentPolicyGate.enforcesEverywhere || sandboxMode.isActive),
+            postEditDiagnostics: Self.enablesPostEditDiagnostics(
+                allowTools: allowToolsOverride ?? (settings.copilotAllowTools || settings.allowActions),
+                readOnly: readOnly,
+                guardrail: guardrail,
+                tabID: tabID
+            ),
             sandboxMode: sandboxMode.rawValue,
             disabledMcpServers: MCPBackendConfig.disabledForRun(disabledMcpServers, tab: tabID),
             excludedTools: excludedTools,
@@ -935,6 +997,11 @@ final class CopilotBackend: Backend, CantripHomeGuardedBackend {
                     guard let id = object["id"] as? String else { throw CocoaError(.coderReadCorrupt) }
                     attempt?.visibleOutput = true
                     answerPolicy(id: id, owner: current, detail: object["detail"] as? String ?? "")
+                case "postToolUse":
+                    guard let id = object["id"] as? String else { continue }
+                    let toolName = object["toolName"] as? String ?? ""
+                    let toolArgs = object["toolArgs"] as? [String: Any] ?? [:]
+                    handlePostToolUse(id: id, owner: current, toolName: toolName, toolArgs: toolArgs)
                 case "input":
                     guard let id = object["id"] as? String,
                           let rawKind = object["inputKind"] as? String,

@@ -12,6 +12,10 @@ enum CopilotSessionBridge {
     const rootTurnTypes = new Set(['system.notification', 'user.message', 'assistant.turn_start',
       'assistant.message_start', 'assistant.message', 'tool.execution_start']);
     const inputs = new Map();
+    const postHooks = new Map();
+    const editToolNames = new Set(['edit', 'edit_file', 'create', 'create_file', 'write', 'write_file',
+      'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'apply_patch',
+      'multiedit', 'notebookedit', 'notebook_edit', 'patch', 'str_replace_editor']);
     const subagentTools = ['task', 'read_agent', 'write_agent', 'list_agents'];
     const watcherCalls = new Map(), watcherAgents = new Map();
     let completedWatchers = [], watcherWakeScheduled = false, commands = Promise.resolve();
@@ -207,6 +211,32 @@ enum CopilotSessionBridge {
       emit({kind:'inputClosed',runID:pending.owner,id:command.id});
       finishIfIdle();
     }
+    function isEditToolName(name) {
+      const lower = String(name ?? '').trim().toLowerCase();
+      if (!lower || lower.startsWith('mcp__')) return false;
+      return editToolNames.has(lower) || lower.includes('edit') || lower.includes('write') || lower.includes('patch');
+    }
+    function requestPostToolUse(toolName, toolArgs) {
+      if (!runID || stopping || !isEditToolName(toolName)) return Promise.resolve(undefined);
+      const id = randomUUID(), owner = runID;
+      return new Promise(resolve => {
+        const timer = setTimeout(() => {
+          postHooks.delete(id);
+          resolve(undefined);
+        }, 2800);
+        postHooks.set(id, { owner, resolve, timer });
+        emit({ kind: 'postToolUse', runID: owner, id, toolName: String(toolName), toolArgs: toolArgs ?? {} });
+      });
+    }
+    function answerPostToolUse(command) {
+      const pending = postHooks.get(command.id);
+      if (!pending || (command.runID && pending.owner !== command.runID)) return;
+      postHooks.delete(command.id);
+      clearTimeout(pending.timer);
+      const ctx = typeof command.additionalContext === 'string' && command.additionalContext.trim()
+        ? command.additionalContext : undefined;
+      pending.resolve(ctx ? { additionalContext: ctx } : undefined);
+    }
     function onEvent(event) {
       if (!runID || stopping) return;
       // A running command's output so far: Cantrip only reads the build queue's lines, its newest [n/m] step counter or
@@ -301,6 +331,9 @@ enum CopilotSessionBridge {
           : config.systemGuidance ? { mode: 'append', content: config.systemGuidance } : undefined,
         includeSubAgentStreamingEvents: false,
         enableFileHooks: config.allowTools && !config.readOnly,
+        hookHandlers: config.postEditDiagnostics === true ? {
+          onPostToolUse: input => requestPostToolUse(input?.toolName, input?.toolArgs)
+        } : undefined,
         onPermissionRequest: request => {
           const allowed = config.allowTools && !config.readOnly;
           if (allowed && (config.guardrail || config.policy)) {
@@ -614,6 +647,7 @@ enum CopilotSessionBridge {
       if (stopping) return;
       stopping = true;
       for (const [id,pending] of inputs) answerInput({id,runID:pending.owner,decision:'cancel'});
+      for (const [id,pending] of postHooks) answerPostToolUse({id,runID:pending.owner});
       const deadline = setTimeout(() => process.exit(1), 2000);
       try {
         if (session && runID) await session.abort();
@@ -634,6 +668,7 @@ enum CopilotSessionBridge {
       catch { void stop(); return; }
       // Input callbacks can be awaited by session.send: responses must bypass the send queue.
       if (immediate.kind === 'inputAnswer') { answerInput(immediate); return; }
+      if (immediate.kind === 'postToolUseReply') { answerPostToolUse(immediate); return; }
       // View requests must not wait behind a turn's session.send.
       if (immediate.kind === 'appRequest') { void appRequest(immediate); return; }
       if (immediate.kind === 'cancelAgent') { void cancelAgent(immediate); return; }
@@ -646,6 +681,9 @@ enum CopilotSessionBridge {
           turnIdle = true;
           for (const [id, pending] of inputs) {
             if (pending.owner === cancelledID) answerInput({ id, runID: cancelledID, decision: 'cancel' });
+          }
+          for (const [id, pending] of postHooks) {
+            if (pending.owner === cancelledID) answerPostToolUse({ id, runID: cancelledID });
           }
           emit({ kind: 'aborted', runID: cancelledID });
           pendingAbort = Promise.resolve(session?.abort?.())

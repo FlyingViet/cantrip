@@ -338,7 +338,9 @@ extension SessionTabTests {
         }
         let relay = "/checkout/Scripts/cantrip-mcp"
         let claude = MCPBackendConfig.claude(snapshot, excluded: ["notes"], relay: relay)["mcpServers"] as? [String: [String: Any]] ?? [:]
-        precondition(claude.keys.sorted() == ["errors", "flows", "mobbin", "vault"], "A tab's excluded servers are left out")
+        precondition(claude.keys.sorted() == ["cantrip-lsp", "errors", "flows", "mobbin", "vault"], "A tab's excluded servers are left out and cantrip-lsp stays included: \(claude.keys.sorted())")
+        let claudeNoLSP = MCPBackendConfig.claude(snapshot, excluded: ["notes", LSPBridge.serverName], relay: relay)["mcpServers"] as? [String: [String: Any]] ?? [:]
+        precondition(claudeNoLSP.keys.sorted() == ["errors", "flows", "mobbin", "vault"], "Excluding cantrip-lsp omits it cleanly")
         precondition(claude["mobbin"]?["command"] as? String == relay
                      && claude["mobbin"]?["args"] as? [String] == ["mobbin", "--backend", "Claude Code"]
                      && claude["mobbin"]?["type"] as? String == "stdio", "Relayed servers run the relay")
@@ -393,9 +395,9 @@ extension SessionTabTests {
         let reservedCopilot = MCPBackendConfig.copilot(reserved, relay: relay)["mcpServers"] as? [String: Any] ?? [:]
         let reservedClaude = MCPBackendConfig.claude(reserved, relay: relay)["mcpServers"] as? [String: Any] ?? [:]
         let reservedAgy = MCPBackendConfig.antigravity(existing: nil, snapshot: reserved, managed: [], relay: relay)
-        precondition(reservedCopilot.keys.sorted() == ["agent_chrome", "browser_mcp"]
-                     && reservedClaude.keys.sorted() == ["agent_chrome", "browser_mcp"]
-                     && reservedAgy.managed == ["agent_chrome", "browser_mcp"], "A reserved server name is renamed for every backend")
+        precondition(reservedCopilot.keys.sorted() == ["agent_chrome", "browser_mcp", "cantrip-lsp"]
+                     && reservedClaude.keys.sorted() == ["agent_chrome", "browser_mcp", "cantrip-lsp"]
+                     && reservedAgy.managed == ["agent_chrome", "browser_mcp", "cantrip-lsp"], "A reserved server name is renamed for every backend")
         let reservedCodex = MCPBackendConfig.codexArgs(reserved, relay: relay)
         precondition(reservedCodex.contains("mcp_servers.browser_mcp.command=\"/usr/bin/true\"")
                      && !reservedCodex.contains { $0.hasPrefix("mcp_servers.browser.") }, "Codex never gets a reserved server name")

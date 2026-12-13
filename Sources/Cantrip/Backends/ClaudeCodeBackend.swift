@@ -543,6 +543,7 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
     // MARK: - Internals
 
     static let policyHookID = "cantrip_home_policy"
+    static let postEditHookID = "cantrip_lsp_post_edit"
 
     /// A root `assistant` message Claude sent instead of an answer because the plan is used up
     /// (its `error` field is `rate_limit` or `billing_error`): the message to show, and the code.
@@ -616,12 +617,64 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
         return !readOnly && (guardrail != nil || sandboxActive || AgentPolicyGate.enforcesEverywhere || CantripHookEngine.shared.hasEnabledPreToolHooks)
     }
 
-    /// Cantrip's PreToolUse hook. Hooks run before Claude Code's own permission rules and in
-    /// every permission mode, so neither a `Bash(*)` allow rule nor bypassPermissions skips the
-    /// policy. Calls no rule decides get no decision and follow Claude's normal flow.
+    private var enablesPostEditLSPDiagnostics: Bool {
+        CopilotBackend.enablesPostEditDiagnostics(
+            allowTools: true,
+            readOnly: readOnly,
+            guardrail: guardrail,
+            tabID: tabID
+        )
+    }
+
+    /// Cantrip's PreToolUse / PostToolUse hook callback handler.
     private func answerPolicyHook(id: String, request: [String: Any]) {
         let undecided: [String: Any] = ["continue": true]
-        guard request["callback_id"] as? String == Self.policyHookID, checksToolCalls,
+        let callbackID = request["callback_id"] as? String
+        if callbackID == Self.postEditHookID, enablesPostEditLSPDiagnostics,
+           let input = request["input"] as? [String: Any],
+           let tool = input["tool_name"] as? String {
+            let toolInput = input["tool_input"] as? [String: Any] ?? [:]
+            let workdir = processWorkdir
+            let tabKind = childPolicy != nil ? "child" : "regular"
+            let tabID = self.tabID
+            let owner = process
+            let argsData = try? JSONSerialization.data(withJSONObject: toolInput)
+            Task.detached(priority: .utility) { [weak self] in
+                let decodedArgs = argsData.flatMap { (try? JSONSerialization.jsonObject(with: $0)) as? [String: Any] }
+                let feedback = await LSPPostEditDiagnostics.shared.collect(
+                    workspace: workdir,
+                    tabKind: tabKind,
+                    tool: tool,
+                    arguments: decodedArgs,
+                    tabID: tabID
+                )
+                self?.queue.async { [weak self] in
+                    guard let self, self.process === owner else { return }
+                    if let feedback, !feedback.isEmpty {
+                        self.currentOnEvent?(.activity(ToolActivity(
+                            id: "lsp-post-\(UUID().uuidString)",
+                            title: "LSP post-edit diagnostics",
+                            toolName: "Cantrip LSP",
+                            state: .succeeded,
+                            input: tool,
+                            output: feedback,
+                            fileChanges: []
+                        )))
+                        self.sendControlResponse(id: id, response: [
+                            "continue": true,
+                            "hookSpecificOutput": [
+                                "hookEventName": "PostToolUse",
+                                "additionalContext": feedback,
+                            ],
+                        ])
+                    } else {
+                        self.sendControlResponse(id: id, response: undecided)
+                    }
+                }
+            }
+            return
+        }
+        guard callbackID == Self.policyHookID, checksToolCalls,
               let input = request["input"] as? [String: Any],
               let tool = input["tool_name"] as? String, tool != "AskUserQuestion" else {
             sendControlResponse(id: id, response: undecided)
@@ -1017,10 +1070,17 @@ final class ClaudeCodeBackend: Backend, CantripHomeGuardedBackend {
             stdinHandle = stdinPipe.fileHandleForWriting
             processWorkdir = workdir
             processSignature = launchSignature(workdir: workdir)
+            var hooks: [String: Any] = [:]
             if checksToolCalls {
+                hooks["PreToolUse"] = [["matcher": "", "hookCallbackIds": [Self.policyHookID]]]
+            }
+            if enablesPostEditLSPDiagnostics {
+                hooks["PostToolUse"] = [["matcher": "Edit|Write|MultiEdit|NotebookEdit", "hookCallbackIds": [Self.postEditHookID]]]
+            }
+            if !hooks.isEmpty {
                 writeControlRequest([
                     "subtype": "initialize",
-                    "hooks": ["PreToolUse": [["matcher": "", "hookCallbackIds": [Self.policyHookID]]]],
+                    "hooks": hooks,
                 ])
             }
             turnInFlight = false

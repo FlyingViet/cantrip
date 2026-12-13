@@ -28,7 +28,11 @@ extension ChatSession {
     func applyRoleMCPScope() {
         guard cantripHomeTask == nil, !isCantripHomeBackground, !isLocalPrivate else { return }
         let role = HomeMCPScope.role(forTabID: id, isSpecialistAgent: isSpecialistAgent)
-        let excluded = HomeMCPScope.excludedServers(for: role, snapshot: MCPServerHub.shared.snapshot)
+        var excluded = HomeMCPScope.excludedServers(for: role, snapshot: MCPServerHub.shared.snapshot)
+        // Always keep cantrip-lsp strictly off in Home, Familiar, Specialist Agents, Private, Muse, and Watch Voice.
+        if role != .projectTabs || !isCodingProjectTab {
+            excluded.insert(LSPBridge.serverName)
+        }
         // Clear any prior turn's temporary privacy exclusions before setting the base role scope.
         applyPrivacyCloudRestriction(nil)
         if let copilotBackend = copilot as? CopilotBackend {
@@ -59,6 +63,7 @@ extension ChatSession {
                 snapshot: MCPServerHub.shared.snapshot
             )
             var excluded = roleExcluded
+            excluded.insert(LSPBridge.serverName)
             if !compiled.allowedMCPServers.isEmpty {
                 let configured = CantripHomeTaskTools.configuredServers()
                 excluded.formUnion(configured.filter {
