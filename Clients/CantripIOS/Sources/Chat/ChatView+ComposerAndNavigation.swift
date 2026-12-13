@@ -1,6 +1,18 @@
 import SwiftUI
 import MarkdownUI
 
+/// Reads `cantripDuoBottomSafeInset` inside `DuoShellColumns` (not on `ChatView`, which sits
+/// above `ChatNavigationView`) so the composer stays tightly aligned near the bottom edge when
+/// the keyboard is hidden and hugs the top of the keyboard when raised.
+private struct CantripComposerBottomPadding: ViewModifier {
+    @Environment(\.cantripDuoBottomSafeInset) private var duoBottomSafeInset
+    let defaultPadding: CGFloat
+
+    func body(content: Content) -> some View {
+        content.padding(.bottom, max(defaultPadding, duoBottomSafeInset))
+    }
+}
+
 extension ChatView {
     var inputBar: some View {
         VStack(spacing: 8) {
@@ -91,7 +103,7 @@ extension ChatView {
         .frame(maxWidth: usesWideReadingColumn ? CantripHomeTheme.composerMaxWidth : .infinity)
         .padding(.horizontal, usesWideReadingColumn ? 20 : 12)
         .padding(.top, vm.activeLane.usesCantripRemote ? 6 : 8)
-        .padding(.bottom, max(vm.activeLane.usesCantripRemote ? 10 : 8, duoBottomSafeInset))
+        .modifier(CantripComposerBottomPadding(defaultPadding: vm.activeLane.usesCantripRemote ? 8 : 8))
         .frame(maxWidth: .infinity)
         .background {
             if vm.activeLane.usesCantripRemote {

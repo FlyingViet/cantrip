@@ -48,7 +48,18 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
     @State private var columnVisibility: NavigationSplitViewVisibility = .all
     @State private var containerWidth: CGFloat = 0
     @State private var splitDetailWidth: CGFloat = 0
+    @State private var duoHardwareSafeArea = EdgeInsets()
+    @State private var duoHardwareSize: CGSize = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Minimal bottom clearance for anchored Duo controls (composer & sidebar footer) when the
+    /// software keyboard is closed. iPhone Duo reports oversized UIKit container bottom insets
+    /// (34 pt unfolded, 82 pt folded landscape) even though the home-indicator pill sits 8–13 pt
+    /// from the bottom edge; clamping to 14 pt clears the pill while eliminating the dead bottom gap.
+    static func duoCompactBottomInset(hardwareBottomSafeInset: CGFloat, keyboardInset: CGFloat) -> CGFloat {
+        guard keyboardInset <= 1, hardwareBottomSafeInset > 0 else { return 0 }
+        return min(hardwareBottomSafeInset, 14)
+    }
 
     /// The chat keeps at least this width beside the sidebar; narrower, the sidebar overlays it.
     static var minimumChatWidthBesideSidebar: CGFloat { 400 }
@@ -172,27 +183,56 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         GeometryReader { geo in
             duoShellBody(geo: geo)
         }
+        .background {
+            // Probe hardware container geometry with `.keyboard` ignored so `hardwareSafe`,
+            // `screen`, `topLayout`, and `onContainerSizeChange` stay rock-solid when the
+            // software keyboard opens or closes, and `keyboardInset` can be isolated cleanly.
+            GeometryReader { hwGeo in
+                Color.clear
+                    .onChange(of: hwGeo.safeAreaInsets, initial: true) { _, insets in
+                        duoHardwareSafeArea = insets
+                    }
+                    .onChange(of: hwGeo.size, initial: true) { _, size in
+                        duoHardwareSize = size
+                    }
+            }
+            .ignoresSafeArea(.keyboard)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
         .onChange(of: overlays, initial: true) { _, value in sidebarOverlays.wrappedValue = value }
     }
 
     private func duoShellBody(geo: GeometryProxy) -> some View {
-        let safe = geo.safeAreaInsets
-        let liveOverlays = Self.overlaysSidebar(containerWidth: geo.size.width)
+        let hasHardwareProbe = duoHardwareSize.width > 0 && duoHardwareSize.height > 0
+        let hardwareSafe = hasHardwareProbe ? duoHardwareSafeArea : geo.safeAreaInsets
+        let hardwareSize = hasHardwareProbe ? duoHardwareSize : geo.size
+        let keyboardDelta = max(0, geo.safeAreaInsets.bottom - hardwareSafe.bottom)
+        let keyboardInset: CGFloat = keyboardDelta > 1 ? geo.safeAreaInsets.bottom : 0
+        let hardwareCompactBottomInset = Self.duoCompactBottomInset(
+            hardwareBottomSafeInset: hardwareSafe.bottom,
+            keyboardInset: 0
+        )
+        let activeCompactBottomInset = Self.duoCompactBottomInset(
+            hardwareBottomSafeInset: hardwareSafe.bottom,
+            keyboardInset: keyboardInset
+        )
+        let liveOverlays = Self.overlaysSidebar(containerWidth: hardwareSize.width)
         let liveLeftWidth: CGFloat = (showsPersistentSidebar && !liveOverlays) ? CantripDuoSidebar.width : 0
         let liveInspectorOverlays = Self.overlaysInspector(
-            containerWidth: geo.size.width,
+            containerWidth: hardwareSize.width,
             inspectorWidth: inspectorWidth,
             leftColumnWidth: liveLeftWidth
         )
         let screen = CGSize(
-            width: geo.size.width + safe.leading + safe.trailing,
-            height: geo.size.height + safe.top + safe.bottom
+            width: hardwareSize.width + hardwareSafe.leading + hardwareSafe.trailing,
+            height: hardwareSize.height + hardwareSafe.top + hardwareSafe.bottom
         )
         let occlusions = CantripDuoLayoutMetrics.screenOcclusions(in: geo)
         let corners = CantripDuoLayoutMetrics.cornerInsets(in: geo)
         let topLayout = CantripDuoLayoutMetrics.topBarLayout(
             screen: screen,
-            safe: safe,
+            safe: hardwareSafe,
             occlusions: occlusions,
             corners: corners,
             isLandscape: screen.width > screen.height
@@ -200,7 +240,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         let showingInlineRootTopBar = showsDuoTopBar || isSpaceOverlayPresented
         let topChromeHeight = isSpaceOverlayPresented
             ? topLayout.headerBackgroundHeight
-            : (showsDuoTopBar ? topLayout.headerBackgroundHeight : (safe.top + topLayout.spaceStatusTopPadding))
+            : (showsDuoTopBar ? topLayout.headerBackgroundHeight : (hardwareSafe.top + topLayout.spaceStatusTopPadding))
 
         return ZStack(alignment: .topLeading) {
             // Underlying navigation shell keeps stable geometry and visible top bar so interactive
@@ -223,6 +263,9 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                         inspectorWidth: inspectorWidth,
                         spaceLeadingInset: topLayout.spaceHeaderLeadingInset,
                         spaceTrailingInset: topLayout.spaceHeaderTrailingInset,
+                        hardwareCompactBottomInset: hardwareCompactBottomInset,
+                        activeCompactBottomInset: activeCompactBottomInset,
+                        sidebarKeyboardOverlap: keyboardInset,
                         openPersistentSidebar: openPersistentSidebar,
                         dismissPersistentSidebar: dismissPersistentSidebar,
                         dismissInspector: dismissInspector,
@@ -230,9 +273,8 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                         content: content,
                         inspector: inspector
                     )
-                    .environment(\.cantripDuoBottomSafeInset, safe.bottom)
-                    .padding(.leading, safe.leading)
-                    .padding(.trailing, safe.trailing)
+                    .padding(.leading, hardwareSafe.leading)
+                    .padding(.trailing, hardwareSafe.trailing)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(CantripHomeTheme.canvasBackground)
@@ -242,7 +284,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
                         .frame(width: topLayout.barRect.width, height: topLayout.barRect.height)
                         .offset(x: topLayout.barRect.minX, y: topLayout.barRect.minY)
                 } else {
-                    CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > safe.leading)
+                    CantripDuoStatusStrip(hasLeadingCornerInset: topLayout.spaceStatusRect.minX > hardwareSafe.leading)
                         .frame(width: topLayout.spaceStatusRect.width, height: topLayout.spaceStatusRect.height)
                         .offset(x: topLayout.spaceStatusRect.minX, y: topLayout.spaceStatusRect.minY)
                         .allowsHitTesting(false)
@@ -253,7 +295,8 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
 
             if isSpaceOverlayPresented {
                 DuoSpaceOverlayLayer(
-                    safe: safe,
+                    safe: hardwareSafe,
+                    bottomInset: activeCompactBottomInset,
                     topLayout: topLayout,
                     onDismissBySwipe: onDismissSpaceBySwipe,
                     overlay: { duoSpaceOverlay($0) }
@@ -265,7 +308,7 @@ struct ChatNavigationView<Sidebar: View, Content: View, PersistentSidebar: View,
         // Extend container surfaces (sidebar, hairline divider, chat canvas) cleanly to the bottom edge
         // so there is no dead empty strip below the sidebar/composer, while still respecting `.keyboard`.
         .ignoresSafeArea(.container, edges: .all)
-        .onChange(of: geo.size, initial: true) { _, newSize in
+        .onChange(of: hardwareSize, initial: true) { _, newSize in
             containerWidth = newSize.width
             onContainerSizeChange(newSize)
         }
@@ -463,6 +506,9 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
     let inspectorWidth: CGFloat
     let spaceLeadingInset: CGFloat
     let spaceTrailingInset: CGFloat
+    let hardwareCompactBottomInset: CGFloat
+    let activeCompactBottomInset: CGFloat
+    let sidebarKeyboardOverlap: CGFloat
     let openPersistentSidebar: () -> Void
     let dismissPersistentSidebar: () -> Void
     let dismissInspector: () -> Void
@@ -482,6 +528,9 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
         inspectorWidth: CGFloat,
         spaceLeadingInset: CGFloat,
         spaceTrailingInset: CGFloat,
+        hardwareCompactBottomInset: CGFloat,
+        activeCompactBottomInset: CGFloat,
+        sidebarKeyboardOverlap: CGFloat,
         openPersistentSidebar: @escaping () -> Void,
         dismissPersistentSidebar: @escaping () -> Void,
         dismissInspector: @escaping () -> Void,
@@ -498,6 +547,9 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
         self.inspectorWidth = inspectorWidth
         self.spaceLeadingInset = spaceLeadingInset
         self.spaceTrailingInset = spaceTrailingInset
+        self.hardwareCompactBottomInset = hardwareCompactBottomInset
+        self.activeCompactBottomInset = activeCompactBottomInset
+        self.sidebarKeyboardOverlap = sidebarKeyboardOverlap
         self.openPersistentSidebar = openPersistentSidebar
         self.dismissPersistentSidebar = dismissPersistentSidebar
         self.dismissInspector = dismissInspector
@@ -515,17 +567,20 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
         let sideBySideMounted = !liveOverlays && motion.isMounted
         let overlayMounted = !isSpaceOverlayPresented && liveOverlays && motion.isMounted
 
-        HStack(spacing: 0) {
+        HStack(alignment: .top, spacing: 0) {
             if sideBySideMounted {
                 HStack(spacing: 0) {
                     persistentSidebar()
                         .frame(width: CantripDuoSidebar.width)
+                        .environment(\.cantripDuoBottomSafeInset, hardwareCompactBottomInset)
+                        .environment(\.cantripDuoSidebarKeyboardOverlap, sidebarKeyboardOverlap)
                     Rectangle()
                         .fill(CantripHomeTheme.hairline)
                         .frame(width: 1)
                         .ignoresSafeArea()
                 }
                 .modifier(CantripSideBySideRevealModifier(motion: motion, totalWidth: sidebarTotalWidth))
+                .ignoresSafeArea(.keyboard, edges: .bottom)
                 .allowsHitTesting(!motion.isInteracting)
                 .transition(.identity)
             }
@@ -533,6 +588,8 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
                 content()
                     .ignoresSafeArea(.container, edges: .bottom)
             }
+                .ignoresSafeArea(.container, edges: .bottom)
+                .environment(\.cantripDuoBottomSafeInset, activeCompactBottomInset)
                 .environment(\.cantripDuoSpaceLeadingInset, spaceLeadingInset)
                 .environment(\.cantripDuoSpaceTrailingInset, spaceTrailingInset)
                 .environment(\.cantripTranscriptWidthFreeze, motion.widthFreeze)
@@ -598,7 +655,7 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
             if overlayMounted {
                 ZStack(alignment: isRightToLeft ? .trailing : .leading) {
                     Color.black
-                        .ignoresSafeArea(.container, edges: .bottom)
+                        .ignoresSafeArea(.all, edges: .bottom)
                         .modifier(CantripDrawerBackdropModifier(motion: motion, maxOpacity: 0.4))
                         .contentShape(Rectangle())
                         .onTapGesture {
@@ -609,10 +666,12 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
                     HStack(spacing: 0) {
                         persistentSidebar()
                             .frame(width: CantripDuoSidebar.width)
+                            .environment(\.cantripDuoBottomSafeInset, hardwareCompactBottomInset)
+                            .environment(\.cantripDuoSidebarKeyboardOverlap, sidebarKeyboardOverlap)
                         Rectangle()
                             .fill(CantripHomeTheme.hairline)
                             .frame(width: 1)
-                            .ignoresSafeArea(.container, edges: .bottom)
+                            .ignoresSafeArea()
                     }
                     .overlay(alignment: isRightToLeft ? .leading : .trailing) {
                         CantripDrawerEdgeShadow(motion: motion, isRightToLeft: isRightToLeft)
@@ -624,6 +683,7 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
                     .accessibilityAction(.escape, dismissPersistentSidebar)
                     .transition(.identity)
                 }
+                .ignoresSafeArea(.keyboard, edges: .bottom)
             }
         }
         .overlay(alignment: .trailing) {
@@ -669,6 +729,7 @@ private struct DuoShellColumns<Content: View, PersistentSidebar: View, Inspector
 /// Extracted full-screen Duo Space overlay with interactive leading-edge swipe-back.
 private struct DuoSpaceOverlayLayer<SpaceOverlay: View>: View {
     let safe: EdgeInsets
+    let bottomInset: CGFloat
     let topLayout: CantripDuoTopBarLayout
     let onDismissBySwipe: () -> Void
     @ViewBuilder let overlay: (_ layout: CantripDuoTopBarLayout) -> SpaceOverlay
@@ -681,11 +742,11 @@ private struct DuoSpaceOverlayLayer<SpaceOverlay: View>: View {
                 overlay(topLayout)
                     .environment(\.cantripDuoSpaceLeadingInset, topLayout.spaceHeaderLeadingInset)
                     .environment(\.cantripDuoSpaceTrailingInset, topLayout.spaceHeaderTrailingInset)
-                    .environment(\.cantripDuoBottomSafeInset, safe.bottom)
+                    .environment(\.cantripDuoBottomSafeInset, bottomInset)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.leading, safe.leading)
                     .padding(.trailing, safe.trailing)
-                    .padding(.bottom, safe.bottom)
+                    .padding(.bottom, bottomInset)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(CantripHomeTheme.canvasBackground.ignoresSafeArea())

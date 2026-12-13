@@ -8,6 +8,7 @@ import SwiftUI
 /// the list instead of hiding it.
 struct CantripDuoSidebar: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.cantripDuoSidebarKeyboardOverlap) private var keyboardOverlap
     @ObservedObject var model: CantripRemoteModel
     @ObservedObject var slashCommands: BackendSlashCommandStore
     /// Home (rather than a project tab) is showing, on `homeSection`.
@@ -123,6 +124,7 @@ struct CantripDuoSidebar: View {
                     .padding(.horizontal, 8)
                     .padding(.bottom, 12)
                 }
+                .contentMargins(.bottom, keyboardOverlap, for: .scrollContent)
                 .scrollDismissesKeyboard(.never)
                 .accessibilityIdentifier(id("list"))
                 .onChange(of: highlighted) { _, position in

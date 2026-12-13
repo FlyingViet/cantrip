@@ -1,9 +1,13 @@
 import SwiftUI
 
 extension EnvironmentValues {
-    /// Bottom hardware safe-area inset (home indicator clearance when keyboard is hidden; 0 when keyboard is shown)
-    /// propagated into Duo shell columns so surfaces fill edge-to-edge without interactive controls colliding.
+    /// Minimal bottom hardware clearance (home-indicator clearance <= 14 pt when keyboard is hidden;
+    /// 0 when keyboard is shown or on non-Duo devices) propagated into Duo shell columns so bottom
+    /// controls stay tightly anchored and aligned near the bottom edge without double-padding.
     @Entry var cantripDuoBottomSafeInset: CGFloat = 0
+    /// Height of the active software keyboard overlapping a keyboard-ignoring Duo sidebar so its
+    /// `ScrollView` can still scroll bottom tabs cleanly above the keyboard without shifting layout.
+    @Entry var cantripDuoSidebarKeyboardOverlap: CGFloat = 0
 }
 
 /// Unified compact sidebar/drawer footer combining a clickable multi-server selector (friendly host

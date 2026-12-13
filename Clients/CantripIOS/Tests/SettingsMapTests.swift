@@ -719,12 +719,22 @@ final class CantripDuoBottomFillTests: XCTestCase {
         let hidden = measurePose(height: 669, bottomInset: 0, keyboardRaised: false, saveShotPath: shotDir.map { "\($0)/duo-unfolded-kb-hidden.png" })
         XCTAssertEqual(hidden.sidebarMaxY, 669, accuracy: 2, "Sidebar must extend cleanly to the bottom edge (zero dead strip)")
         XCTAssertEqual(hidden.chatMaxY, 669, accuracy: 2, "Chat canvas must extend cleanly to the bottom edge (zero dead strip)")
-        XCTAssertGreaterThanOrEqual(hidden.inset, 20, "Home indicator inset must propagate so footer & composer clear the gesture bar")
+        XCTAssertEqual(hidden.inset, 14, accuracy: 1, "Home indicator clearance must be clamped tightly to 14pt so footer & composer sit near the bottom without a huge gap")
 
         // 2. Keyboard raised (viewport shrinks above keyboard, bottomInset drops to 0)
         let raised = measurePose(height: 390, bottomInset: 0, keyboardRaised: true, saveShotPath: shotDir.map { "\($0)/duo-unfolded-kb-raised.png" })
-        XCTAssertEqual(raised.sidebarMaxY, 390, accuracy: 2, "Sidebar must sit flush with top of software keyboard")
+        XCTAssertEqual(raised.sidebarMaxY, 390, accuracy: 2, "Sidebar must fill cleanly without extra dead padding")
         XCTAssertEqual(raised.chatMaxY, 390, accuracy: 2, "Chat composer container must sit flush above software keyboard")
         XCTAssertEqual(raised.inset, 0, accuracy: 1, "Bottom hardware inset must drop to 0 when keyboard is shown")
+    }
+
+    func testDuoCompactBottomInsetClampsOversizedHardwareInsetsAndDropsWhenKeyboardShown() {
+        typealias Nav = ChatNavigationView<EmptyView, EmptyView, EmptyView, EmptyView, EmptyView, EmptyView, EmptyView>
+        XCTAssertEqual(Nav.duoCompactBottomInset(hardwareBottomSafeInset: 34, keyboardInset: 0), 14)
+        XCTAssertEqual(Nav.duoCompactBottomInset(hardwareBottomSafeInset: 82, keyboardInset: 0), 14)
+        XCTAssertEqual(Nav.duoCompactBottomInset(hardwareBottomSafeInset: 10, keyboardInset: 0), 10)
+        XCTAssertEqual(Nav.duoCompactBottomInset(hardwareBottomSafeInset: 0, keyboardInset: 0), 0)
+        XCTAssertEqual(Nav.duoCompactBottomInset(hardwareBottomSafeInset: 34, keyboardInset: 265), 0)
+        XCTAssertEqual(Nav.duoCompactBottomInset(hardwareBottomSafeInset: 82, keyboardInset: 280), 0)
     }
 }

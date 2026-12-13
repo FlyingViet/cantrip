@@ -77,7 +77,6 @@ struct ChatView: View {
     @State var chatHeaderHeight: CGFloat = 0
     /// The window's top safe area (the status bar) without the header's inset.
     @State var windowTopInset: CGFloat = 0
-    @Environment(\.cantripDuoBottomSafeInset) var duoBottomSafeInset
     @State var showSettings = false
     @AppStorage("cantrip.ios.pairingOnboardingDeferred.v1") private var pairingOnboardingDeferred = false
     @State var settingsInitialPage: SettingsPage? = nil
@@ -579,6 +578,9 @@ struct ChatView: View {
             inputBar
         }
         .background(vm.activeLane.usesCantripRemote ? CantripHomeTheme.canvasBackground : Color(.systemBackground))
+        #if os(iOS)
+        .ignoresSafeArea(.container, edges: usesDuoTopBar ? .bottom : [])
+        #endif
         .onGeometryChange(for: ConversationReadingLayout.self) {
             ConversationReadingLayout(width: $0.size.width)
         } action: {

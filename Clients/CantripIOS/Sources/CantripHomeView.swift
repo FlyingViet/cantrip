@@ -195,6 +195,9 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
         }
         .tabViewStyle(.tabBarOnly)
         .tabBarMinimizeBehavior(.never)
+        #if os(iOS)
+        .ignoresSafeArea(.container, edges: usesDuoTopBar ? .bottom : [])
+        #endif
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !sectionsInRail && !hidesBottomBar {
                 CantripHomeCompactTabBar(
@@ -219,6 +222,7 @@ struct CantripHomeTabs<ChatContent: View, TasksContent: View, SpacesContent: Vie
             .toolbar(.hidden, for: .tabBar)
             #if os(iOS)
             .toolbar(usesDuoTopBar ? .hidden : .automatic, for: .navigationBar)
+            .ignoresSafeArea(.container, edges: usesDuoTopBar ? .bottom : [])
             #endif
     }
 }
