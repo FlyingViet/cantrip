@@ -6,6 +6,12 @@ import {
   foldTurnConsultations,
   formatActivityDuration,
 } from "../src/gateway/state/turnActivity";
+import {
+  extractReasoningTurns,
+  hasTurnReasoning,
+  reasoningChipSummary,
+  reasoningPlainCopyText,
+} from "../src/gateway/state/reasoningInspector";
 
 function makeSession(messages: RemoteMessage[]): RemoteSessionSummary {
   return {
@@ -129,5 +135,50 @@ describe("TurnActivity (Option 1 Activity Strip & Inspector Timeline)", () => {
     expect(summary).toContain("1 consult");
     expect(formatActivityDuration(54)).toBe("0:54");
     expect(formatActivityDuration(113)).toBe("1m 53s");
+  });
+
+  it("extracts per-turn reasoning scoped to the open tab and routes Inspector -> Reasoning", () => {
+    const messages: RemoteMessage[] = [
+      { id: "u1", role: "user", text: "Check layout", thinking: "", activities: [], isLocalPrivate: false, createdAt: base },
+      {
+        id: "a1",
+        role: "assistant",
+        author: "Copilot",
+        text: "Fixed layout.",
+        thinking: "",
+        activities: [],
+        isLocalPrivate: false,
+        createdAt: base + 10,
+        completedAt: base + 25,
+        reasoningBytes: 512,
+        reasoning: [
+          { number: 1, title: "Inspect safe-area insets", text: "" },
+          { number: 2, title: "Verify footer clearance", text: "" },
+        ],
+      },
+      {
+        id: "a2",
+        role: "assistant",
+        author: "Copilot",
+        text: "Still verifying.",
+        thinking: "Checking live streaming update path.",
+        activities: [],
+        isLocalPrivate: false,
+        createdAt: base + 60,
+      },
+    ];
+    const session = { ...makeSession(messages), isStreaming: true };
+    const turns = extractReasoningTurns(session);
+    expect(turns.map((t) => t.messageID)).toEqual(["a1", "a2"]);
+    expect(turns.map((t) => t.turnNumber)).toEqual([1, 2]);
+    expect(turns[0].isStreaming).toBe(false);
+    expect(turns[1].isStreaming).toBe(true);
+    expect(hasTurnReasoning(messages[0])).toBe(false);
+    expect(hasTurnReasoning(messages[1])).toBe(true);
+    expect(reasoningChipSummary(messages[1], false)).toBe("2 steps");
+    expect(reasoningPlainCopyText([
+      { number: 1, title: "Step A", text: "Full paragraph." },
+    ])).toBe("1. Step A\nFull paragraph.");
+    expect(turns[1].liveRevisionKey).toContain("a2|1|");
   });
 });

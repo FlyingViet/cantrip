@@ -377,19 +377,60 @@ final class TurnActivityMacRenderTests: XCTestCase {
                 .write(to: outDir.appendingPathComponent("mac-option1-\(label).png"))
         }
     }
+
+    func testInspectorReasoningTabAndMacScreenshots() async throws {
+        let (remote, _, _) = try await makeFixture()
+        let session = try XCTUnwrap(remote.selectedSession)
+        let turns = CantripReasoningTurnModel.turns(in: session)
+        XCTAssertTrue(CantripInspectorSegment.allCases.contains(.reasoning))
+        XCTAssertTrue(CantripAgentInspectorSegment.allCases.contains(.reasoning))
+        XCTAssertEqual(turns.map(\.messageID), ["a1", "a2"])
+        XCTAssertFalse(turns[0].isStreaming)
+        XCTAssertTrue(turns[1].isStreaming)
+
+        let env = ProcessInfo.processInfo.environment
+        let outDir = (env["REASONING_QA_DIR"] ?? env["TEST_RUNNER_REASONING_QA_DIR"])
+            .flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0, isDirectory: true) }
+        guard let outDir else { return }
+        try FileManager.default.createDirectory(at: outDir, withIntermediateDirectories: true)
+
+        for (label, scheme, appearanceName) in [
+            ("dark", ColorScheme.dark, NSAppearance.Name.darkAqua),
+            ("light", ColorScheme.light, NSAppearance.Name.aqua),
+        ] {
+            let view = Option1MacHarness(remote: remote, sessionID: session.id, inspectedID: "a2", segment: .reasoning)
+                .preferredColorScheme(scheme)
+            let hosting = NSHostingController(rootView: view)
+            let window = NSWindow(contentViewController: hosting)
+            window.appearance = NSAppearance(named: appearanceName)
+            window.styleMask = [.titled, .closable, .resizable]
+            window.setContentSize(NSSize(width: 1280, height: 760))
+            window.isReleasedWhenClosed = false
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+
+            try await Task.sleep(for: .milliseconds(300))
+            guard let rootView = window.contentView else { XCTFail("Missing contentView"); return }
+            let rep = try XCTUnwrap(rootView.bitmapImageRepForCachingDisplay(in: rootView.bounds))
+            rootView.cacheDisplay(in: rootView.bounds, to: rep)
+            try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+                .write(to: outDir.appendingPathComponent("mac-inspector-reasoning-\(label).png"))
+        }
+    }
 }
 
 private struct Option1MacHarness: View {
     @ObservedObject var remote: CantripRemoteModel
     let sessionID: String
-    @State var segment: CantripInspectorSegment = .activity
+    @State var segment: CantripInspectorSegment
     @State var spaceID: String? = nil
     @State var inspectedID: String?
 
-    init(remote: CantripRemoteModel, sessionID: String, inspectedID: String?) {
+    init(remote: CantripRemoteModel, sessionID: String, inspectedID: String?, segment: CantripInspectorSegment = .activity) {
         self.remote = remote
         self.sessionID = sessionID
         _inspectedID = State(initialValue: inspectedID)
+        _segment = State(initialValue: segment)
     }
 
     @Environment(\.colorScheme) private var colorScheme
@@ -412,9 +453,11 @@ private struct Option1MacHarness: View {
                             remote: remote,
                             cantripSessionID: sessionID,
                             remoteMessage: msg,
-                            onOpenActivity: { inspectedID = msg.id },
+                            onOpenActivity: { inspectedID = msg.id; segment = .activity },
+                            onOpenReasoning: { inspectedID = msg.id; segment = .reasoning },
                             foldedConsultations: folded.byOwner[msg.id] ?? [],
-                            isActivityInspected: inspectedID == msg.id
+                            isActivityInspected: segment == .activity && inspectedID == msg.id,
+                            isReasoningInspected: segment == .reasoning && inspectedID == msg.id
                         )
                     }
                 }

@@ -14,8 +14,8 @@ export const SECTIONS: { id: Section; title: string; icon: "bubble.left.and.bubb
   { id: "artifacts", title: "Artifacts", icon: "square.grid.2x2" },
 ];
 
-export type InspectorSegment = "activity" | "live" | "spaces" | "terminal";
-export type AgentInspectorSegment = "activity" | "profile" | "spaces" | "comms";
+export type InspectorSegment = "activity" | "reasoning" | "live" | "spaces" | "terminal";
+export type AgentInspectorSegment = "activity" | "reasoning" | "profile" | "spaces" | "comms";
 
 export type SheetState =
   | { kind: "background"; focusSessionID?: string }
@@ -83,6 +83,15 @@ export function openActivityInspector(messageID?: string): void {
     if (messageID) inspectedActivityMessageID.value = messageID;
     if (openAgentID.value) agentInspectorSegment.value = "activity";
     else inspectorSegment.value = "activity";
+    inspectorOpen.value = true;
+  });
+}
+
+export function openReasoningInspector(messageID?: string): void {
+  batch(() => {
+    if (messageID) inspectedActivityMessageID.value = messageID;
+    if (openAgentID.value) agentInspectorSegment.value = "reasoning";
+    else inspectorSegment.value = "reasoning";
     inspectorOpen.value = true;
   });
 }

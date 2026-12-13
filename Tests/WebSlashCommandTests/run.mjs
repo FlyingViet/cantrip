@@ -726,6 +726,90 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
     same(actContext.activityDuration(54), "0:54", "Web activityDuration formats sub-minute elapsed");
     same(actContext.activityDuration(113), "1m 53s", "Web activityDuration formats multi-minute elapsed");
 
+    // Inspector -> Reasoning tab + inline turn Reasoning chip (Web RemoteWebApp+Activity).
+    const rMakeNode = tag => {
+        const classes = new Set();
+        return {
+            tagName: tag, children: [], style: {}, attributes: {}, dataset: {}, textContent: "", disabled: false,
+            get className() { return [...classes].join(" "); },
+            set className(v) { classes.clear(); for (const c of String(v).split(/\s+/).filter(Boolean)) classes.add(c); },
+            classList: {
+                add: c => classes.add(c),
+                remove: c => classes.delete(c),
+                toggle: (c, f) => { if (f === undefined) { if (classes.has(c)) classes.delete(c); else classes.add(c); } else if (f) classes.add(c); else classes.delete(c); },
+                contains: c => classes.has(c),
+            },
+            append(...items) { this.children.push(...items); },
+            replaceChildren(...items) { this.children = [...items]; },
+            setAttribute(k, v) { this.attributes[k] = String(v); },
+            scrollIntoView() {},
+        };
+    };
+    const rPanel = rMakeNode("aside");
+    const rToggleBtn = rMakeNode("button");
+    const rFetched = [];
+    const rContext = vm.createContext({
+        $: id => (id === "activityInspector" ? rPanel : id === "toggleInspector" ? rToggleBtn : null),
+        document: {
+            createElement: rMakeNode,
+            body: rMakeNode("body"),
+            querySelectorAll: () => [],
+        },
+        requestAnimationFrame: fn => fn(),
+        isAssistantReply: msg => msg && msg.role === "assistant" && !msg.childResult,
+        replyBlockStarts: () => [0],
+        subagentActive: () => false,
+        openAgentOutputModal() {},
+        appendProse(parent, text) { parent.append(text); },
+        api: async path => {
+            rFetched.push(path);
+            return {
+                reasoning: [
+                    { number: 1, title: "Inspect layout", text: "Full untruncated reasoning text from server." },
+                ],
+            };
+        },
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppActivityScript"]), rContext);
+    const rSession = {
+        id: "tab-r1",
+        title: "Cantrip",
+        isStreaming: true,
+        isLocalPrivate: false,
+        messages: [
+            { id: "u1", role: "user", text: "Explain the fix", createdAt: 1765500000 },
+            {
+                id: "a1", role: "assistant", author: "Copilot", text: "Fixed.", createdAt: 1765500010, completedAt: 1765500025,
+                reasoningBytes: 320,
+                reasoning: [{ number: 1, title: "Inspect layout", text: "" }],
+            },
+            {
+                id: "a2", role: "assistant", author: "Copilot", text: "Working…", createdAt: 1765500040,
+                thinking: "Streaming live thought details.",
+            },
+        ],
+    };
+    rContext.__rSession = rSession;
+    vm.runInContext("lastRenderedSession = __rSession;", rContext);
+    same(rContext.webHasReasoning(rSession.messages[0]), false, "Web reasoning check ignores user turns");
+    same(rContext.webHasReasoning(rSession.messages[1]), true, "Web reasoning check detects summarized reasoningBytes turns");
+    same(rContext.webReasoningTurns(rSession).map(t => t.messageID), ["a1", "a2"], "Web reasoning turns list all turns with reasoning in open tab");
+    const rChip = rContext.renderWebReasoningChip(rSession.messages[1], false);
+    expect(collectText(rChip).includes("Reasoning") && collectText(rChip).includes("Inspect layout"), "Web inline reasoning chip shows summary");
+    rContext.openReasoningInspector("a1");
+    await new Promise(resolve => setImmediate(resolve));
+    const rRendered = collectText(rPanel);
+    expect(rRendered.includes("Activity") && rRendered.includes("Reasoning"), "Web Inspector renders both Activity and Reasoning tabs");
+    expect(rFetched.some(p => p.endsWith("/messages/a1/reasoning")), "Web Reasoning tab auto-fetches full untruncated reasoning text");
+    expect(rRendered.includes("Full untruncated reasoning text from server."), "Web Reasoning tab displays full fetched reasoning text");
+    expect(rRendered.includes("Streaming live thought details."), "Web Reasoning tab displays live streaming turn thinking");
+    const tabpanel = rPanel.children.find(c => c.attributes?.role === "tabpanel");
+    expect(tabpanel?.id === "insp-panel-body" && tabpanel?.attributes?.["aria-labelledby"] === "insp-tab-reasoning",
+        "Web Reasoning panel connects tabpanel role and aria-labelledby to active tab");
+    const rTabBtn = rPanel.children[0]?.children?.[0]?.children?.[1];
+    expect(rTabBtn?.attributes?.["aria-controls"] === "insp-panel-body" && typeof rTabBtn?.onkeydown === "function",
+        "Web Inspector tabs wire aria-controls and keyboard arrow navigation");
+
     // Automated wait/scheduled notice parsing & collapsible disclosure rendering (Web RemoteWebApp+Replies).
     const autoExpanded = new Set();
     const autoContext = vm.createContext({

@@ -23,6 +23,7 @@ import {
   standaloneConsultationModel,
   TurnActivityStrip,
 } from "../activity/TurnActivity";
+import { hasTurnReasoning, TurnReasoningChip } from "../activity/ReasoningInspector";
 import { Icon, StatusIcon, symbolIcon } from "../icons";
 import { sanitizeAccentHex } from "../spaces/spaceKit";
 import { confirmDialog, MenuButton, openMenu, Spinner, toast, type MenuEntry } from "../kit";
@@ -839,6 +840,11 @@ export function MessageRow(props: {
   const text = isError ? "" : (message.displayText ?? message.text ?? "");
   const activityModel = isError ? null : buildTurnActivityModel(message, props.foldedConsultations ?? [], session, props.streaming);
   const hasActivityStrip = Boolean(activityModel?.hasActivity);
+  const hasReasoning = !isError && hasTurnReasoning(message);
+  const reasoningSelected = Boolean(
+    hasReasoning && nav.inspectorOpen.value && nav.inspectedActivityMessageID.value === message.id
+      && (nav.openAgentID.value ? nav.agentInspectorSegment.value === "reasoning" : nav.inspectorSegment.value === "reasoning"),
+  );
   const activitySelected = Boolean(
     hasActivityStrip && nav.inspectorOpen.value && nav.inspectedActivityMessageID.value === message.id
       && (nav.openAgentID.value ? nav.agentInspectorSegment.value === "activity" : nav.inspectorSegment.value === "activity"),
@@ -875,7 +881,7 @@ export function MessageRow(props: {
               {message.author}
             </div>
           ) : null}
-          {!hasActivityStrip && steps.length ? <ReasoningSteps steps={steps} streaming={props.streaming}
+          {!hasReasoning && !hasActivityStrip && steps.length ? <ReasoningSteps steps={steps} streaming={props.streaming}
             load={message.reasoningBytes ? () => remote.reasoningSteps(session.id, message.id, props.streaming) : undefined} /> : null}
           {apps.length ? <MCPAppStack sessionID={session.id} apps={apps} /> : null}
           {showsBrowserPreview(message.activities, props.streaming) ? (
@@ -891,6 +897,14 @@ export function MessageRow(props: {
             ) : (
               <ReplyText message={message} session={session} settled={hasActivityStrip ? [] : settled} streaming={props.streaming} />
             )
+          ) : null}
+          {hasReasoning ? (
+            <TurnReasoningChip
+              message={message}
+              streaming={props.streaming}
+              selected={reasoningSelected}
+              onOpen={() => nav.openReasoningInspector(message.id)}
+            />
           ) : null}
           {hasActivityStrip && activityModel ? (
             <TurnActivityStrip

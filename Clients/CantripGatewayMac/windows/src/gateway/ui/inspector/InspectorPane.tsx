@@ -36,6 +36,7 @@ import { isSafeSpaceLink, sanitizeAccentHex } from "../spaces/spaceKit";
 import { SpaceFrame } from "../spaces/SpaceView";
 import { TerminalPane } from "../transcript/TerminalPane";
 import { ActivityInspectorSegment } from "../activity/TurnActivity";
+import { extractReasoningTurns, ReasoningInspectorSegment } from "../activity/ReasoningInspector";
 
 export function inspectorAttentionCount(): number {
   const tabInputs = remote.sessions.value.reduce((acc, s) => acc + Math.max(0, s.pendingInputCount ?? 0), 0);
@@ -61,26 +62,45 @@ function HomeInspector(): JSX.Element {
   const seg = nav.inspectorSegment.value;
   const terminalBusy = Boolean(remote.selectedSession.value?.terminalBusy);
   const streaming = Boolean(remote.selectedSession.value?.isStreaming);
+  const reasoningCount = extractReasoningTurns(remote.selectedSession.value).length;
+
+  const tabs = ["activity", "reasoning", "live", "spaces", "terminal"] as const;
 
   return (
     <aside class="inspector" aria-label="Inspector" data-id="home.inspector">
       <div class="inspector-header">
         <div class="inspector-seg" role="tablist" aria-label="Inspector mode">
-          {(["activity", "live", "spaces", "terminal"] as const).map((item) => {
+          {tabs.map((item, idx) => {
             const active = seg === item;
-            const label = item === "activity" ? "Activity" : item === "live" ? "Live" : item === "spaces" ? "Spaces" : "Terminal";
+            const label = item === "activity" ? "Activity" : item === "reasoning" ? "Reasoning" : item === "live" ? "Live" : item === "spaces" ? "Spaces" : "Terminal";
             return (
               <button
                 key={item}
+                id={`home-inspector-tab-${item}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="home-inspector-panel"
+                tabIndex={active ? 0 : -1}
                 class={`inspector-seg-btn${active ? " active" : ""}`}
                 data-id={`inspector.segment.${item}`}
                 onClick={() => { nav.inspectorSegment.value = item; }}
+                onKeyDown={(e) => {
+                  const next = e.key === "ArrowRight" ? tabs[(idx + 1) % tabs.length]
+                    : e.key === "ArrowLeft" ? tabs[(idx - 1 + tabs.length) % tabs.length]
+                    : e.key === "Home" ? tabs[0]
+                    : e.key === "End" ? tabs[tabs.length - 1]
+                    : null;
+                  if (next) {
+                    e.preventDefault();
+                    nav.inspectorSegment.value = next;
+                    document.getElementById(`home-inspector-tab-${next}`)?.focus();
+                  }
+                }}
               >
-                {item === "activity" && streaming ? <span class="inspector-dot amber" aria-hidden="true" /> : null}
+                {(item === "activity" || item === "reasoning") && streaming ? <span class="inspector-dot amber" aria-hidden="true" /> : null}
                 <span>{label}</span>
+                {item === "reasoning" && reasoningCount > 0 ? <span class="inspector-count">{reasoningCount}</span> : null}
                 {item === "terminal" && terminalBusy ? <span class="inspector-dot amber" aria-hidden="true" /> : null}
                 {item === "spaces" && homeSpaces.value.length > 0 ? <span class="inspector-count">{homeSpaces.value.length}</span> : null}
               </button>
@@ -93,8 +113,8 @@ function HomeInspector(): JSX.Element {
         </button>
       </div>
 
-      <div class="inspector-body">
-        {seg === "activity" ? <ActivityInspectorSegment /> : seg === "live" ? <LiveSegment /> : seg === "spaces" ? <SpacesSegment /> : <InspectorTerminalSegment />}
+      <div id="home-inspector-panel" role="tabpanel" aria-labelledby={`home-inspector-tab-${seg}`} class="inspector-body">
+        {seg === "activity" ? <ActivityInspectorSegment /> : seg === "reasoning" ? <ReasoningInspectorSegment /> : seg === "live" ? <LiveSegment /> : seg === "spaces" ? <SpacesSegment /> : <InspectorTerminalSegment />}
       </div>
     </aside>
   );
@@ -424,23 +444,46 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
     }
   }
 
+  const reasoningCount = extractReasoningTurns(remote.selectedSession.value).length;
+  const streaming = Boolean(remote.selectedSession.value?.isStreaming);
+
+  const agentTabs = ["activity", "reasoning", "profile", "spaces", "comms"] as const;
+
   return (
     <aside class="inspector" aria-label={`${agent.name} Inspector`} data-id="agent.inspector.root">
       <div class="inspector-header">
         <div class="inspector-seg" role="tablist" aria-label="Agent inspector">
-          {(["activity", "profile", "spaces", "comms"] as const).map((item) => {
+          {agentTabs.map((item, idx) => {
             const active = seg === item;
-            const label = item === "activity" ? "Activity" : item === "profile" ? "Profile" : item === "spaces" ? "Spaces" : "Comms";
+            const label = item === "activity" ? "Activity" : item === "reasoning" ? "Reasoning" : item === "profile" ? "Profile" : item === "spaces" ? "Spaces" : "Comms";
             return (
               <button
                 key={item}
+                id={`agent-inspector-tab-${item}`}
                 type="button"
                 role="tab"
                 aria-selected={active}
+                aria-controls="agent-inspector-panel"
+                tabIndex={active ? 0 : -1}
                 class={`inspector-seg-btn${active ? " active" : ""}`}
+                data-id={`agent.inspector.tab.${item}`}
                 onClick={() => { nav.agentInspectorSegment.value = item; }}
+                onKeyDown={(e) => {
+                  const next = e.key === "ArrowRight" ? agentTabs[(idx + 1) % agentTabs.length]
+                    : e.key === "ArrowLeft" ? agentTabs[(idx - 1 + agentTabs.length) % agentTabs.length]
+                    : e.key === "Home" ? agentTabs[0]
+                    : e.key === "End" ? agentTabs[agentTabs.length - 1]
+                    : null;
+                  if (next) {
+                    e.preventDefault();
+                    nav.agentInspectorSegment.value = next;
+                    document.getElementById(`agent-inspector-tab-${next}`)?.focus();
+                  }
+                }}
               >
-                {label}
+                {(item === "activity" || item === "reasoning") && streaming ? <span class="inspector-dot amber" aria-hidden="true" /> : null}
+                <span>{label}</span>
+                {item === "reasoning" && reasoningCount > 0 ? <span class="inspector-count">{reasoningCount}</span> : null}
               </button>
             );
           })}
@@ -452,9 +495,11 @@ function AgentInspector(props: { agent: SpecialistAgent }): JSX.Element {
       </div>
 
       {seg === "activity" ? (
-        <div class="inspector-body"><ActivityInspectorSegment /></div>
+        <div id="agent-inspector-panel" role="tabpanel" aria-labelledby="agent-inspector-tab-activity" class="inspector-body"><ActivityInspectorSegment /></div>
+      ) : seg === "reasoning" ? (
+        <div id="agent-inspector-panel" role="tabpanel" aria-labelledby="agent-inspector-tab-reasoning" class="inspector-body"><ReasoningInspectorSegment /></div>
       ) : (
-      <div class="inspector-scroll">
+      <div id="agent-inspector-panel" role="tabpanel" aria-labelledby={`agent-inspector-tab-${seg}`} class="inspector-scroll">
         {seg === "profile" ? (
           <>
             <div class="insp-agent-card">

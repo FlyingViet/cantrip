@@ -1472,10 +1472,24 @@ struct ChatView: View {
                             }
                             showInspector = true
                         } : nil,
+                        onOpenReasoning: vm.activeLane.usesCantripRemote ? {
+                            guard CantripSwipeTaps.allowsTap() else { return }
+                            inspectedActivityMessageID = remoteMessage?.id
+                            if vm.activeLane == .cantrip, remote.selectedAgent != nil {
+                                agentInspectorSegment = .reasoning
+                            } else {
+                                inspectorSegment = .reasoning
+                            }
+                            showInspector = true
+                        } : nil,
                         foldedConsultations: remoteMessage.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
                         isActivityInspected: showInspector
                             && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .activity)
                                 || inspectorSegment == .activity)
+                            && inspectedActivityMessageID == remoteMessage?.id,
+                        isReasoningInspected: showInspector
+                            && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .reasoning)
+                                || inspectorSegment == .reasoning)
                             && inspectedActivityMessageID == remoteMessage?.id,
                         threadLine: remoteMessage.flatMap { threadLines[$0.id] }
                     )

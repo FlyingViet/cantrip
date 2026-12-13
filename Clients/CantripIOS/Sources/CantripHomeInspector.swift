@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Segments of the collapsible right Inspector pane (`Activity` | `Live` | `Spaces` | `Terminal`).
+/// Segments of the collapsible right Inspector pane (`Activity` | `Reasoning` | `Live` | `Spaces` | `Terminal`).
 enum CantripInspectorSegment: String, CaseIterable, Identifiable {
     case activity
+    case reasoning
     case live
     case spaces
     case terminal
@@ -11,6 +12,7 @@ enum CantripInspectorSegment: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .activity: "Activity"
+        case .reasoning: "Reasoning"
         case .live: "Live"
         case .spaces: "Spaces"
         case .terminal: "Terminal"
@@ -288,6 +290,11 @@ struct CantripHomeInspectorView: View {
                         selectedMessageID: inspectedActivityMessageID,
                         onOpenTab: onOpenTab
                     )
+                case .reasoning:
+                    CantripReasoningInspectorSegmentView(
+                        remote: remote,
+                        selectedMessageID: inspectedActivityMessageID
+                    )
                 case .live:
                     liveBody
                 case .spaces:
@@ -322,42 +329,32 @@ struct CantripHomeInspectorView: View {
 
     private var segmentBar: some View {
         HStack(spacing: 8) {
-            HStack(spacing: 3) {
-                ForEach(CantripInspectorSegment.allCases) { item in
-                    let active = segment == item
-                    Button {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            segment = item
-                        }
-                    } label: {
-                        HStack(spacing: 4) {
-                            if item == .activity, remote.selectedSession?.isStreaming == true {
-                                Circle()
-                                    .fill(CantripHomeTheme.workingAmber)
-                                    .frame(width: 6, height: 6)
-                            }
-                            Text(item.title)
-                                .font(.system(size: 11.5, weight: active ? .semibold : .medium))
-                                .lineLimit(1)
-                            if item == .terminal, remote.selectedSession?.terminalBusy == true {
-                                Circle()
-                                    .fill(CantripHomeTheme.workingAmber)
-                                    .frame(width: 6, height: 6)
-                            }
-                        }
-                        .foregroundStyle(active ? (colorScheme == .dark ? Color.white : Color.primary) : Color.primary.opacity(0.6))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 6)
-                        .background(
-                            active ? CantripHomeTheme.elevatedSurface(for: colorScheme) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        )
-                        .shadow(color: active ? .black.opacity(colorScheme == .dark ? 0.28 : 0.10) : .clear, radius: 2, y: 1)
-                        .contentShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+            ViewThatFits(in: .horizontal) {
+                segmentPills(equalWidth: true)
+                ScrollViewReader { proxy in
+                    let hasLeadingOverflow = segment != CantripInspectorSegment.allCases.first
+                    let hasTrailingOverflow = segment != CantripInspectorSegment.allCases.last
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        segmentPills(equalWidth: false)
+                            .padding(.trailing, hasTrailingOverflow ? 16 : 0)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityAddTraits(active ? .isSelected : [])
-                    .accessibilityIdentifier("inspector.segment.\(item.rawValue)")
+                    .mask(
+                        HStack(spacing: 0) {
+                            if hasLeadingOverflow {
+                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 18)
+                            }
+                            Color.black
+                            if hasTrailingOverflow {
+                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 22)
+                            }
+                        }
+                    )
+                    .onAppear { proxy.scrollTo(segment, anchor: .center) }
+                    .onChange(of: segment) { _, next in
+                        withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(next, anchor: .center) }
+                    }
                 }
             }
             .padding(3)
@@ -379,7 +376,56 @@ struct CantripHomeInspectorView: View {
             }
         }
         .padding(.horizontal, 14)
-        .frame(height: 50)
+        .padding(.vertical, 6)
+        .frame(minHeight: 50)
+    }
+
+    @ViewBuilder
+    private func segmentPills(equalWidth: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(CantripInspectorSegment.allCases) { item in
+                let active = segment == item
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        segment = item
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        if item == .activity, remote.selectedSession?.isStreaming == true {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 5, height: 5)
+                        }
+                        Text(item.title)
+                            .font(.caption.weight(active ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                        if item == .terminal, remote.selectedSession?.terminalBusy == true {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 5, height: 5)
+                        }
+                    }
+                    .foregroundStyle(active ? (colorScheme == .dark ? Color.white : Color.primary) : Color.primary.opacity(0.65))
+                    .padding(.horizontal, equalWidth ? 5 : 6)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: equalWidth ? .infinity : nil)
+                    .background(
+                        active ? CantripHomeTheme.elevatedSurface(for: colorScheme) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    )
+                    .shadow(color: active ? .black.opacity(colorScheme == .dark ? 0.28 : 0.10) : .clear, radius: 2, y: 1)
+                    #if !os(macOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .id(item)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .accessibilityIdentifier("inspector.segment.\(item.rawValue)")
+            }
+        }
     }
 
     // MARK: Live Segment

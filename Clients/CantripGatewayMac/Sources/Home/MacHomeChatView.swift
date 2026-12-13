@@ -190,10 +190,23 @@ struct MacHomeChatView: View {
                             }
                             navigation.showingInspector = true
                         },
+                        onOpenReasoning: {
+                            navigation.inspectedActivityMessageID = message?.id
+                            if isTab, remote.selectedAgent != nil {
+                                navigation.agentInspectorSegment = .reasoning
+                            } else {
+                                navigation.inspectorSegment = .reasoning
+                            }
+                            navigation.showingInspector = true
+                        },
                         foldedConsultations: message.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
                         isActivityInspected: navigation.showingInspector
                             && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)
                                 || navigation.inspectorSegment == .activity)
+                            && navigation.inspectedActivityMessageID == message?.id,
+                        isReasoningInspected: navigation.showingInspector
+                            && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .reasoning)
+                                || navigation.inspectorSegment == .reasoning)
                             && navigation.inspectedActivityMessageID == message?.id,
                         threadLine: message.flatMap { threadLines[$0.id] }
                     )

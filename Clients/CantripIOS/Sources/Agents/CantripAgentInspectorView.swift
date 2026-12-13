@@ -1,9 +1,10 @@
 import SwiftUI
 
 /// Right-hand Inspector pane for a selected Specialist Agent on macOS (and iPad/Duo):
-/// `Activity` | `Profile` | `Spaces` | `Comms`.
+/// `Activity` | `Reasoning` | `Profile` | `Spaces` | `Comms`.
 enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
     case activity
+    case reasoning
     case profile
     case spaces
     case comms
@@ -12,6 +13,7 @@ enum CantripAgentInspectorSegment: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .activity: return "Activity"
+        case .reasoning: return "Reasoning"
         case .profile: return "Profile"
         case .spaces: return "Spaces"
         case .comms: return "Comms"
@@ -101,11 +103,16 @@ struct CantripAgentInspectorView: View {
                     selectedMessageID: inspectedActivityMessageID,
                     onOpenTab: onSelectAgent
                 )
+            } else if segment == .reasoning {
+                CantripReasoningInspectorSegmentView(
+                    remote: remote,
+                    selectedMessageID: inspectedActivityMessageID
+                )
             } else {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 12) {
                         switch segment {
-                        case .activity:
+                        case .activity, .reasoning:
                             EmptyView()
                         case .profile:
                             profileContent
@@ -127,37 +134,89 @@ struct CantripAgentInspectorView: View {
     }
 
     private var segmentBar: some View {
-        HStack(spacing: 4) {
-            ForEach(CantripAgentInspectorSegment.allCases) { item in
-                let selected = segment == item
-                Button {
-                    segment = item
-                } label: {
-                    Text(item.title)
-                        .font(.system(size: 12, weight: selected ? .semibold : .medium))
-                        .foregroundStyle(selected ? .white : CantripHomeTheme.sectionHeaderText)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 7)
-                        .background(
-                            selected ? Color.white.opacity(0.10) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        )
-                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        HStack(spacing: 6) {
+            ViewThatFits(in: .horizontal) {
+                agentSegmentPills(equalWidth: true)
+                ScrollViewReader { proxy in
+                    let hasLeadingOverflow = segment != CantripAgentInspectorSegment.allCases.first
+                    let hasTrailingOverflow = segment != CantripAgentInspectorSegment.allCases.last
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        agentSegmentPills(equalWidth: false)
+                            .padding(.trailing, hasTrailingOverflow ? 16 : 0)
+                    }
+                    .mask(
+                        HStack(spacing: 0) {
+                            if hasLeadingOverflow {
+                                LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 18)
+                            }
+                            Color.black
+                            if hasTrailingOverflow {
+                                LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                    .frame(width: 22)
+                            }
+                        }
+                    )
+                    .onAppear { proxy.scrollTo(segment, anchor: .center) }
+                    .onChange(of: segment) { _, next in
+                        withAnimation(.easeOut(duration: 0.16)) { proxy.scrollTo(next, anchor: .center) }
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("agent.inspector.tab.\(item.rawValue)")
             }
             if showsCloseButton {
                 Button("Done", action: onClose)
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(CantripHomeTheme.accentSky)
                     .buttonStyle(.plain)
+                    #if !os(macOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
                     .padding(.leading, 4)
                     .accessibilityIdentifier("agent.inspector.close")
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+    }
+
+    @ViewBuilder
+    private func agentSegmentPills(equalWidth: Bool) -> some View {
+        HStack(spacing: 3) {
+            ForEach(CantripAgentInspectorSegment.allCases) { item in
+                let selected = segment == item
+                Button {
+                    segment = item
+                } label: {
+                    HStack(spacing: 3) {
+                        if item == .activity, remote.selectedSession?.isStreaming == true {
+                            Circle()
+                                .fill(CantripHomeTheme.workingAmber)
+                                .frame(width: 5, height: 5)
+                        }
+                        Text(item.title)
+                            .font(.caption.weight(selected ? .semibold : .medium))
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                    .foregroundStyle(selected ? (colorScheme == .dark ? Color.white : Color.primary) : Color.primary.opacity(0.65))
+                    .padding(.horizontal, equalWidth ? 5 : 6)
+                    .padding(.vertical, 7)
+                    .frame(maxWidth: equalWidth ? .infinity : nil)
+                    .background(
+                        selected ? CantripHomeTheme.elevatedSurface(for: colorScheme) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    )
+                    #if !os(macOS)
+                    .frame(minWidth: 44, minHeight: 44)
+                    #endif
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .id(item)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .accessibilityIdentifier("agent.inspector.tab.\(item.rawValue)")
+            }
+        }
     }
 
     // MARK: - Profile Segment

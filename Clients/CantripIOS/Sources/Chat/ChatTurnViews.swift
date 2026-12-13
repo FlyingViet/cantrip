@@ -19,10 +19,14 @@ struct TurnView: View, Equatable {
     var onJumpToMessage: ((String) -> Void)? = nil
     /// Opens Cantrip's right Inspector (`Activity` tab) focused on this turn without moving scroll position.
     var onOpenActivity: (() -> Void)? = nil
+    /// Opens Cantrip's right Inspector (`Reasoning` tab) focused on this turn's full reasoning text.
+    var onOpenReasoning: (() -> Void)? = nil
     /// Consultation `.handoff` results folded into this turn's Activity strip & timeline.
     var foldedConsultations: [CantripRemoteHandoffResult] = []
     /// True while `Inspector -> Activity` is focused on this turn.
     var isActivityInspected: Bool = false
+    /// True while `Inspector -> Reasoning` is focused on this turn.
+    var isReasoningInspected: Bool = false
     /// Cantrip Home: this row's place on a quoted reply's thread line.
     var threadLine: CantripThreadLine? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -254,6 +258,17 @@ struct TurnView: View, Equatable {
                 } else {
                     replyParts(turn.text, placed: activityModel != nil ? [] : placed)
                 }
+                if let message = remoteMessage,
+                   turn.executionLane?.usesCantripRemote == true,
+                   CantripReasoningTurnModel.hasReasoning(message),
+                   let onOpenReasoning {
+                    CantripTurnReasoningChip(
+                        message: message,
+                        streaming: turn.streaming,
+                        isSelected: isReasoningInspected,
+                        onOpen: onOpenReasoning
+                    )
+                }
                 if let activityModel {
                     CantripTurnActivityStrip(
                         model: activityModel,
@@ -416,6 +431,7 @@ struct TurnView: View, Equatable {
             && lhs.cantripSessionID == rhs.cantripSessionID && lhs.threadLine == rhs.threadLine
             && lhs.foldedConsultations == rhs.foldedConsultations
             && lhs.isActivityInspected == rhs.isActivityInspected
+            && lhs.isReasoningInspected == rhs.isReasoningInspected
             && (lhs.onReply == nil) == (rhs.onReply == nil)
     }
 
