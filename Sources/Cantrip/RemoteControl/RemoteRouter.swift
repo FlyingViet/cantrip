@@ -140,6 +140,9 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/rules"
                 || request.path.hasPrefix("/api/v1/rules/")
                 || request.path == "/api/v1/github/builds"
+                || request.path == "/api/v1/github/builds/fix"
+                || request.path == "/api/v1/github/builds/dismiss"
+                || request.path == "/api/v1/github/builds/settings"
                 || request.path == "/api/v1/memory"
                 || request.path == "/api/v1/memory/document"
                 || request.path == "/api/v1/voice/vocabulary"
@@ -602,15 +605,11 @@ extension RemoteControlServer {
             }
             return
         }
-        if request.path == "/api/v1/github/builds" {
-            guard request.method == "GET" else {
-                sendError(405, "method not allowed", on: connection)
-                return
-            }
-            Task {
-                let snapshot = await buildMonitor.snapshot()
-                sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
-            }
+        if request.path == "/api/v1/github/builds"
+            || request.path == "/api/v1/github/builds/fix"
+            || request.path == "/api/v1/github/builds/dismiss"
+            || request.path == "/api/v1/github/builds/settings" {
+            handleGitHubBuildsAndAutoHeal(request, json: json, on: connection)
             return
         }
         if request.path == "/api/v1/link-previews/image" || request.path.hasPrefix("/api/v1/link-previews/image/") {
@@ -1212,6 +1211,10 @@ extension RemoteControlServer {
             handleSessionSandbox(request, session: session, subpath: parts, json: json, on: connection)
             return
         }
+        if parts.count >= 2, parts[1] == "gate" {
+            handleSessionMainTabGate(request, session: session, subpath: parts, on: connection)
+            return
+        }
         if parts.count == 2, parts[1] == "model-settings" {
             do {
                 guard !session.isLocalPrivate else {
@@ -1527,14 +1530,21 @@ extension RemoteControlServer {
         case "metadata":
             guard let body = json,
                   !body.isEmpty,
-                  Set(body.keys).isSubset(of: ["customTitle", "isLocked", "sectionID", "mergeChildTabsWhenIdle"]),
+                  Set(body.keys).isSubset(of: [
+                      "customTitle", "isLocked", "sectionID", "mergeChildTabsWhenIdle",
+                      "postTurnGateEnabled", "postTurnGateAutoFix",
+                  ]),
                   body["customTitle"] == nil || body["customTitle"] is String,
                   ["isLocked", "mergeChildTabsWhenIdle"].allSatisfy({ key in
                       body[key] == nil || (body[key] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true
                   }),
+                  ["postTurnGateEnabled", "postTurnGateAutoFix"].allSatisfy({ key in
+                      body[key] == nil || body[key] is NSNull
+                          || (body[key] as? NSNumber).map({ CFGetTypeID($0) == CFBooleanGetTypeID() }) == true
+                  }),
                   body["sectionID"] == nil || body["sectionID"] is NSNull
                     || (body["sectionID"] as? String).flatMap(UUID.init(uuidString:)) != nil else {
-                sendError(400, "Provide customTitle (string), isLocked (boolean), mergeChildTabsWhenIdle (boolean) and/or sectionID (UUID or null).", on: connection)
+                sendError(400, "Provide customTitle (string), isLocked (boolean), mergeChildTabsWhenIdle (boolean), postTurnGateEnabled/postTurnGateAutoFix (boolean or null), and/or sectionID (UUID or null).", on: connection)
                 return
             }
             do {
@@ -1544,6 +1554,14 @@ extension RemoteControlServer {
                 try session.updateTab(name: body["customTitle"] as? String,
                                       isLocked: body["isLocked"] as? Bool)
                 if let whenIdle = body["mergeChildTabsWhenIdle"] as? Bool { try session.setMergesChildTabsWhenIdle(whenIdle) }
+                if body.keys.contains("postTurnGateEnabled") || body.keys.contains("postTurnGateAutoFix") {
+                    try session.updatePostTurnGateOverrides(
+                        hasEnabledKey: body.keys.contains("postTurnGateEnabled"),
+                        enabled: body["postTurnGateEnabled"] as? Bool,
+                        hasAutoFixKey: body.keys.contains("postTurnGateAutoFix"),
+                        autoFix: body["postTurnGateAutoFix"] as? Bool
+                    )
+                }
                 sendSession(session, recentExchanges: recentExchanges, on: connection)
             } catch let error as SessionTabError {
                 sendError(400, error.localizedDescription, on: connection)

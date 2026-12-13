@@ -69,6 +69,30 @@
       }
     },
     {
+      "id": "macos-main-tab-gates-ci-heal",
+      "platform": "macos",
+      "title": "Main-Tab Post-Turn Gates & GitHub CI/PR Auto-Heal",
+      "ownerPaths": [
+        "Sources/Cantrip/MainTabGate.swift",
+        "Sources/Cantrip/PreMergeGate.swift",
+        "Sources/Cantrip/GitHubAutoHeal.swift",
+        "Sources/Cantrip/GitHubBuildMonitor.swift",
+        "Sources/Cantrip/RemoteControl/RemoteGitHubHealRoutes.swift",
+        "Clients/CantripIOS/Sources/CantripMainTabGateViews.swift",
+        "Clients/CantripIOS/Sources/GitHubBuildsView.swift"
+      ],
+      "navigation": "Open Tab Settings -> Post-Turn Verification Gate (or tap the composer Gate chip) to configure/run .cantrip/gate.json on main coding tabs; open GitHub Builds for CI failures, PR review comments, one-tap Fix in Tab, and opt-in non-main PR auto-queue.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "MainTabGateAndCIAutoHealXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "MainTabGateAndCIAutoHealXCTests passes (clean-turn skip, TestOutputCompactor compaction & secret redaction, anti-tamper & symlink rejection, AgentPolicyGate & Offline Seatbelt enforcement, <=2 bounded auto-fix & duplicate halt, GitHub CI/PR collection, prompt-injection fencing, non-main PR auto-queue caps, and Remote routes)"
+        ]
+      }
+    },
+    {
       "id": "macos-lsp-bridge",
       "platform": "macos",
       "title": "Host LSP Bridge, 4-Tool cantrip-lsp MCP & Post-Edit Diagnostics",

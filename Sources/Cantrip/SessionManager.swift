@@ -567,6 +567,7 @@ final class SessionManager: ObservableObject {
         session.cancel()
         if session.isPrivate { session.deleteTranscript() }
         sessions.remove(at: index)
+        MainTabGateRuntimeStore.shared.clear(sessionID: session.id)
         LSPManager.shared.workspaceClosed(closedWorkdir, remainingOpenWorkdirs: sessions.map(\.workdir))
         childTabs?.sessionClosed(session.id)
         if sessions.isEmpty { adopt(ChatSession()) }

@@ -950,8 +950,37 @@ extension ChatSession {
             let summary = messages.last(where: { $0.role == .assistant })?.text ?? ""
             if !isLocalPrivate {
                 let ctx = hookContext()
+                let generation = streamGeneration
+                let finalizeAfterStopAndGate: @MainActor (Bool, String?) -> Void = { [weak self] stopPassed, stopReason in
+                    guard let self, self.streamGeneration == generation else { return }
+                    if !stopPassed {
+                        CantripHookEngine.shared.fireAsync(
+                            event: .onFailure,
+                            context: ctx,
+                            error: stopReason ?? "Blocked by Stop hook"
+                        )
+                        self.completeRun(status: "failed", summary: summary)
+                        self.finishStream()
+                        return
+                    }
+                    let handledByMainGate = self.runPostTurnMainTabGateIfNeeded(generation: generation) { [weak self] gatePassed in
+                        guard let self, self.streamGeneration == generation else { return }
+                        if gatePassed {
+                            CantripHookEngine.shared.fireAsync(event: .onDone, context: ctx, summary: summary)
+                            self.completeRun(status: "succeeded", summary: summary)
+                        } else {
+                            CantripHookEngine.shared.fireAsync(event: .onFailure, context: ctx, error: "Post-turn verification gate failed")
+                            self.completeRun(status: "failed", summary: summary)
+                        }
+                        self.finishStream()
+                    }
+                    if !handledByMainGate {
+                        CantripHookEngine.shared.fireAsync(event: .onDone, context: ctx, summary: summary)
+                        self.completeRun(status: "succeeded", summary: summary)
+                        self.finishStream()
+                    }
+                }
                 if CantripHookEngine.shared.hasEnabledStopHooks {
-                    let generation = streamGeneration
                     Task { @MainActor [weak self] in
                         let stopRes = await Task.detached(priority: .utility) {
                             CantripHookEngine.shared.runStopGate(context: ctx, summary: summary)
@@ -968,21 +997,15 @@ extension ChatSession {
                                 output: stopRes.reason,
                                 fileChanges: []
                             ))
-                            CantripHookEngine.shared.fireAsync(
-                                event: .onFailure,
-                                context: ctx,
-                                error: stopRes.reason ?? "Blocked by Stop hook \(hookTitle)"
-                            )
-                            self.completeRun(status: "failed", summary: summary)
+                            finalizeAfterStopAndGate(false, stopRes.reason ?? "Blocked by Stop hook \(hookTitle)")
                         } else {
-                            CantripHookEngine.shared.fireAsync(event: .onDone, context: ctx, summary: summary)
-                            self.completeRun(status: "succeeded", summary: summary)
+                            finalizeAfterStopAndGate(true, nil)
                         }
-                        self.finishStream()
                     }
                     return
                 }
-                CantripHookEngine.shared.fireAsync(event: .onDone, context: ctx, summary: summary)
+                finalizeAfterStopAndGate(true, nil)
+                return
             }
             completeRun(status: "succeeded", summary: summary)
             finishStream()

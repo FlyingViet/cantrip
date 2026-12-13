@@ -1000,6 +1000,9 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var sandboxProjectDefault: String? = nil
     var sandboxVerified: Bool? = nil
     var sandboxViolationCount: Int? = nil
+    /// Main-tab `.cantrip/gate.json` post-turn verification gate status & opt-in settings (absent from older Macs).
+    var supportsMainTabGate: Bool? = nil
+    var mainTabGate: CantripMainTabGateSnapshot? = nil
     /// Whether this tab explicitly chose its own backend rather than following the Mac's default.
     var hasOwnBackend: Bool? = nil
     var isLocalPrivate: Bool? = nil

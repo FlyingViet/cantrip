@@ -1129,14 +1129,37 @@ extension ChatView {
                 )
             }
             if canOpenModel, let session, !(isCompactWidth && session.isStreaming) {
-                if session.supportsSandbox == true, !isPrivateLocal {
-                    CantripComposerSandboxChip(
-                        mode: session.sandboxMode ?? "off",
-                        isCompact: isCompactWidth,
+                let showGate = session.supportsMainTabGate == true && (session.mainTabGate?.shouldShowChip == true) && !isPrivateLocal
+                let showSandbox = session.supportsSandbox == true && !isPrivateLocal
+                if isCompactWidth, showGate, showSandbox, let gate = session.mainTabGate {
+                    CantripComposerSafetyChip(
+                        sandboxMode: session.sandboxMode ?? "off",
+                        gate: gate,
                         isDisabled: remote.isMutating
                     ) {
                         composerFocused = false
                         remote.modelSettingsSession = session
+                    }
+                } else {
+                    if showGate, let gate = session.mainTabGate {
+                        CantripComposerGateChip(
+                            gate: gate,
+                            isCompact: isCompactWidth,
+                            isDisabled: remote.isMutating
+                        ) {
+                            composerFocused = false
+                            remote.modelSettingsSession = session
+                        }
+                    }
+                    if showSandbox {
+                        CantripComposerSandboxChip(
+                            mode: session.sandboxMode ?? "off",
+                            isCompact: isCompactWidth,
+                            isDisabled: remote.isMutating
+                        ) {
+                            composerFocused = false
+                            remote.modelSettingsSession = session
+                        }
                     }
                 }
                 CantripComposerModelChip(
