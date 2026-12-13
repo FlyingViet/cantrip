@@ -242,6 +242,8 @@ final class ChatSession: ObservableObject {
     /// Each journaled activity's child steps as last written (`journalRecord`), for this run.
     var journaledChildren: [String: [String: Int]] = [:]
     var recordedArtifacts: Set<String> = []
+    /// Pre-turn shadow-index git baseline captured off `@MainActor` when a coding turn begins.
+    var pendingTurnCheckpointTask: (runID: UUID, task: Task<TurnCheckpointEngine.PendingSnapshot?, Never>)?
     var journal: RunJournal?
     let makeJournal: (UUID) throws -> RunJournal
     @Published var journalError: String?
@@ -390,6 +392,8 @@ final class ChatSession: ObservableObject {
             mcpAppContext.removeAll()
             updateCopilotSessionStorage()
             if isPrivate {
+                pendingTurnCheckpointTask?.task.cancel()
+                pendingTurnCheckpointTask = nil
                 StateStore.shared.revokeSession(id)
                 RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(id)
                 RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)

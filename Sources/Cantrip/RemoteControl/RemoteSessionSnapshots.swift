@@ -288,6 +288,7 @@ extension RemoteControlServer {
             "tabPaused": session.isTabCleanPaused,
             "supportsPagedHistory": true,
             "supportsIdempotentSend": true,
+            "supportsTurnCheckpoints": session.supportsTurnCheckpoints,
             "supportsStartFresh": session.supportsStartFresh,
             // GET /api/v1/sessions/{id}/commands: the backend's slash commands and skills.
             "supportsBackendCommands": true,

@@ -55,7 +55,7 @@ final class StateDatabase: @unchecked Sendable {
     }
 
     /// Current schema version stored in `PRAGMA user_version`.
-    static let currentSchemaVersion: Int32 = 2
+    static let currentSchemaVersion: Int32 = 3
 
     /// Payloads larger than 64 KB are offloaded to content-addressed files on disk.
     static let blobInlineLimit = 64 * 1024
@@ -300,6 +300,31 @@ final class StateDatabase: @unchecked Sendable {
                 WHERE target_id = '91A48C51-6D58-4B56-972C-F81A93701E73'
                    OR child_id = '91A48C51-6D58-4B56-972C-F81A93701E73'
                 """,
+            ]
+        ),
+        Migration(
+            version: 3,
+            statements: [
+                """
+                CREATE TABLE IF NOT EXISTS turn_checkpoints (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    message_id TEXT NOT NULL,
+                    repo_root TEXT NOT NULL,
+                    before_tree TEXT NOT NULL,
+                    after_tree TEXT NOT NULL,
+                    file_count INTEGER NOT NULL,
+                    additions INTEGER NOT NULL,
+                    deletions INTEGER NOT NULL,
+                    kind TEXT NOT NULL DEFAULT 'turn',
+                    parent_checkpoint_id TEXT,
+                    files_json TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_session_created ON turn_checkpoints(session_id, created_at DESC)",
+                "CREATE INDEX IF NOT EXISTS idx_turn_checkpoints_message ON turn_checkpoints(message_id)",
             ]
         ),
     ]

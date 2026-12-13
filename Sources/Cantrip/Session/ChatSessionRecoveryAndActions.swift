@@ -1014,6 +1014,7 @@ extension ChatSession {
            !hasPendingRichCard {
             messages.remove(at: idx)
         }
+        finalizeTurnCheckpointIfNeeded(assistantMessageID: messages.last(where: { $0.role == .assistant })?.id)
         persistTranscript()
         if isCantripHome, GracefulRestartCoordinator.shared.hasPendingAfterHomeTurn {
             GracefulRestartCoordinator.shared.homeTurnFinished()

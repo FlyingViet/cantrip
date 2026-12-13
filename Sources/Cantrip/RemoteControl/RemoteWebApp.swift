@@ -54,6 +54,7 @@ extension RemoteControlServer {
     .message-tools{display:flex;justify-content:flex-end;gap:6px;margin-top:4px;opacity:0;transition:opacity .15s}.message:hover>.message-tools,.message:focus-within>.message-tools{opacity:1}@media (hover:none){.message-tools{opacity:1}}.message-tools .control{min-height:0;padding:2px 8px;font-size:12px}
     \(RemoteControlServer.webAppReplyStyles)
     \(RemoteControlServer.webAppActivityStyles)
+    \(RemoteControlServer.webAppCheckpointStyles)
     .error-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}.message.error .muted{margin:6px 0 0;color:var(--secondary)}
     .handoffs{display:grid;gap:6px;margin:8px 0}
     .muse-card{display:grid;gap:6px;padding:10px 12px;border:1px solid var(--line);border-left:3px solid var(--accent);border-radius:10px;background:var(--surface);font-size:13px}.muse-card.held{border-left-color:var(--orange)}.muse-card:not(.waiting):not(.held){border-left-color:var(--line)}
@@ -1118,6 +1119,7 @@ extension RemoteControlServer {
     function canDeleteMessage(session,message){return Boolean(session?.supportsDeleteMessage)&&!session.isStreaming&&["user","assistant","error"].includes(message.role)&&!message.isPreview}
     \(RemoteControlServer.webAppReplyScript)
     \(RemoteControlServer.webAppActivityScript)
+    \(RemoteControlServer.webAppCheckpointScript)
     function appendErrorRecovery(row,session){const note=document.createElement("p"),actions=document.createElement("div"),fresh=document.createElement("button"),model=document.createElement("button"),busy=Boolean(session.isStreaming||session.queuedCount);
       note.className="muted";note.textContent="This error happened twice in a row. Start fresh to drop the earlier context, or try another model.";actions.className="error-actions";
       fresh.className="control";fresh.textContent="Start Fresh";fresh.disabled=busy;model.className="control";model.textContent=session.isLocalPrivate?"Private Local Settings":"Change Model";model.disabled=busy;
@@ -1957,7 +1959,7 @@ extension RemoteControlServer {
       // Refit when the card changes size (a rotated phone, a resized window) until the user moves the map.
       if(window.ResizeObserver){let last=0;new ResizeObserver(()=>{if(!wrap.isConnected||wrap.clientWidth===last)return;last=wrap.clientWidth;drawMap()}).observe(wrap)}
       return wrap}
-    function appendReply(row,message,settled,session,activityModel){const images=message.images||[],text=(images.length&&message.displayText)||message.text||"";inlineImages=images.length&&!session.isLocalPrivate?{sessionID:session.id,images:new Map(images.map(image=>[image.id,image]))}:null;textOnlyImages=Boolean(session.isLocalPrivate);try{appendReplyText(row,message,text,settled,session,activityModel)}finally{inlineImages=null;textOnlyImages=false}if(webHasReasoning(message)){const chip=renderWebReasoningChip(message,Boolean(activityModel?.isLive));row.append(chip)}if(activityModel&&activityModel.hasActivity){const strip=renderWebActivityStrip(activityModel);strip.dataset.messageId=message.id;row.append(strip)}const nonBuildCards=(!session.isLocalPrivate&&Array.isArray(message.cards))?message.cards.filter(c=>c.type!=="build"&&c.type!=="transfer"):[];if(nonBuildCards.length)appendCards(row,nonBuildCards,message.id)}
+    function appendReply(row,message,settled,session,activityModel){const images=message.images||[],text=(images.length&&message.displayText)||message.text||"";inlineImages=images.length&&!session.isLocalPrivate?{sessionID:session.id,images:new Map(images.map(image=>[image.id,image]))}:null;textOnlyImages=Boolean(session.isLocalPrivate);try{appendReplyText(row,message,text,settled,session,activityModel)}finally{inlineImages=null;textOnlyImages=false}if(webHasReasoning(message)){const chip=renderWebReasoningChip(message,Boolean(activityModel?.isLive));row.append(chip)}if(activityModel&&activityModel.hasActivity){const strip=renderWebActivityStrip(activityModel);strip.dataset.messageId=message.id;row.append(strip)}if(message.checkpoint&&message.checkpoint.fileCount>0&&!session.isLocalPrivate){row.append(renderWebCheckpointPill(session,message.checkpoint))}const nonBuildCards=(!session.isLocalPrivate&&Array.isArray(message.cards))?message.cards.filter(c=>c.type!=="build"&&c.type!=="transfer"):[];if(nonBuildCards.length)appendCards(row,nonBuildCards,message.id)}
     // Notes a reply wrote between tool calls (`work.noteBlocks` blocks) live in Inspector -> Activity; main chat shows the answer cleanly.
     function appendReplyText(row,message,text,settled,session,activityModel){const work=message.work,live=Boolean(session.isStreaming)&&session.messages?.findLast?.(isAssistantReply)?.id===message.id;
       if(work&&work.noteBlocks>0&&!session.isLocalPrivate&&(live||work.hasAnswer)){const starts=replyBlockStarts(text),cut=work.noteBlocks<starts.length?starts[work.noteBlocks]:text.length,notes=text.slice(0,cut).replace(/\\s+$/,""),answer=text.slice(cut);

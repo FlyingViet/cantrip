@@ -69,6 +69,7 @@ enum RemoteHistory {
         // Home's Muse request card: the exact text, its state and the actions open now.
         if let card = message.museRequest { result["museRequest"] = card.snapshot }
         if let actionCard = message.actionCard { result["actionCard"] = actionCard.snapshot(includeApprovalNonce: false) }
+        if let checkpoint = message.checkpoint { result["checkpoint"] = checkpoint.json }
         if !reasoning.isEmpty {
             result["reasoning"] = reasoning.enumerated().map { idx, step in
                 let ts = idx < message.reasoningTimes.count ? message.reasoningTimes[idx] : nil

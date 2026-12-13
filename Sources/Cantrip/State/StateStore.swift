@@ -397,8 +397,15 @@ final class StateStore: @unchecked Sendable {
         seqLock.lock()
         seqCounters.removeValue(forKey: sessionID)
         seqLock.unlock()
+        // Scrub any hidden git checkpoint refs BEFORE deleting SQLite rows so Private-mode
+        // switches and tab deletions never leave orphaned refs behind in git repositories.
+        let checkpointsToScrub = allTurnCheckpointsForScrubbing(sessionID: sessionID)
+        for ckpt in checkpointsToScrub {
+            TurnCheckpointEngine.deleteRefs(in: ckpt.repoRoot, sessionID: ckpt.sessionID, checkpointID: ckpt.id)
+        }
         let sid = sessionID.uuidString
         try database.inTransaction {
+            try database.run("DELETE FROM turn_checkpoints WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM messages_fts WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM handoffs_fts WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
             try database.run("DELETE FROM handoffs WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])

@@ -9,6 +9,7 @@ const swift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp.sw
 const repliesSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Replies.swift`, "utf8");
 const queueSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Queue.swift`, "utf8");
 const activitySwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Activity.swift`, "utf8");
+const checkpointsSwift = readFileSync(`${root}Sources/Cantrip/RemoteControl/RemoteWebApp+Checkpoints.swift`, "utf8");
 let failures = 0, passes = 0;
 function expect(condition, message) {
     if (condition) passes++;
@@ -29,6 +30,14 @@ function swiftUnescape(text) {
     });
 }
 function extractSwiftMultilineLiteral(source, declaration) {
+    const rawMarker = `${declaration} = #"""`;
+    const rawIdx = source.indexOf(rawMarker);
+    if (rawIdx >= 0) {
+        const bodyStart = rawIdx + rawMarker.length;
+        const bodyEnd = source.indexOf('\n    """#', bodyStart);
+        if (bodyEnd < 0) throw new Error(`Unterminated raw multiline literal for ${declaration}`);
+        return source.slice(bodyStart, bodyEnd).replace(/\\/g, "\\\\");
+    }
     const marker = `${declaration} = """`;
     const idx = source.indexOf(marker);
     if (idx < 0) throw new Error(`Missing ${marker}`);
@@ -43,10 +52,12 @@ const templateInterpolations = {
     "RemoteControlServer.webAppQueueStyles": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueStyles"),
     "RemoteControlServer.webAppQueueScript": extractSwiftMultilineLiteral(queueSwift, "static let webAppQueueScript"),
     "RemoteControlServer.webAppActivityStyles": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityStyles"),
+    "RemoteControlServer.webAppCheckpointStyles": extractSwiftMultilineLiteral(checkpointsSwift, "static let webAppCheckpointStyles"),
+    "RemoteControlServer.webAppCheckpointScript": extractSwiftMultilineLiteral(checkpointsSwift, "static let webAppCheckpointScript"),
     "RemoteControlServer.webAppActivityScript": extractSwiftMultilineLiteral(activitySwift, "static let webAppActivityScript"),
 };
 function expandTemplateInterpolations(text) {
-    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript)\)/g, (_, name) =>
+    return text.replace(/\\\(RemoteControlServer\.(webAppReplyStyles|webAppReplyScript|webAppQueueStyles|webAppQueueScript|webAppActivityStyles|webAppActivityScript|webAppCheckpointStyles|webAppCheckpointScript)\)/g, (_, name) =>
         templateInterpolations[`RemoteControlServer.${name}`]
     );
 }
@@ -862,6 +873,43 @@ same(mentions.currentMentions(), [], "deleting a mention's text drops its chip")
         "Web does not hijack normal user messages mentioning Automated mid-sentence");
     same(autoContext.parseAutomatedNotice("(Automated: unclosed"), null,
         "Web ignores unclosed automated prefix");
+
+    // Turn checkpoints diff pill, syntax highlighting, and inline review prompt batching (Web RemoteWebApp+Checkpoints).
+    const ckptContext = vm.createContext({
+        document: {
+            createElement: makeNode,
+            createTextNode: text => ({ textContent: text }),
+            getElementById: () => null,
+            body: makeNode("body"),
+        },
+        $: () => null,
+        api: async () => ({}),
+        setTimeout,
+    });
+    vm.runInContext(swiftUnescape(templateInterpolations["RemoteControlServer.webAppCheckpointScript"]), ckptContext);
+    const pill = ckptContext.renderWebCheckpointPill(
+        { id: "tab-1" },
+        { checkpointID: "ckpt-1", fileCount: 3, additions: 42, deletions: 7, kind: "turn" }
+    );
+    const pillText = collectText(pill);
+    expect(pillText.includes("3 files") && pillText.includes("+42") && pillText.includes("−7"),
+        "Web checkpoint pill renders file count and +/- counts");
+    const codeHost = makeNode("span");
+    ckptContext.appendSyntaxHighlightedCode(codeHost, 'let x = "hi" // note', "Demo.swift");
+    same(collectText(codeHost).replace(/\s+/g, " ").trim(), 'let x = "hi" // note',
+        "Web syntax highlighter preserves exact text via safe DOM nodes");
+    expect(codeHost.children.some(c => c.className === "syn-kw" && c.textContent === "let"),
+        "Web syntax highlighter tags Swift keywords");
+    expect(codeHost.children.some(c => c.className === "syn-str" && c.textContent === '"hi"'),
+        "Web syntax highlighter tags quoted strings");
+    expect(codeHost.children.some(c => c.className === "syn-com" && c.textContent === "// note"),
+        "Web syntax highlighter tags comments");
+    const batched = ckptContext.formatWebInlineDiffReviewPrompt([
+        { filePath: "Sources/B.swift", lineNumber: 20, hunkHeader: "@@ -19,2 +19,3 @@", hunkSnippet: "+return x", note: "Guard nil" },
+        { filePath: "Sources/A.swift", lineNumber: 5, hunkHeader: "@@ -4,1 +4,2 @@", hunkSnippet: "+let a = 1", note: "Use let" },
+    ]);
+    expect(batched.includes("1. `Sources/A.swift:5` — Use let") && batched.includes("2. `Sources/B.swift:20` — Guard nil") && batched.includes("```diff"),
+        "Web inline review comment batcher sorts by file:line and embeds diff hunks");
 }
 
 console.log(failures === 0 ? `Web slash command tests passed (${passes})` : `${failures} web slash command tests failed`);

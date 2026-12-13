@@ -202,6 +202,12 @@ struct MacHomeChatView: View {
                             }
                             navigation.showingInspector = true
                         },
+                        onComposeReviewPrompt: { prompt in
+                            input = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? prompt
+                                : input + "\n\n" + prompt
+                            focusComposerField()
+                        },
                         foldedConsultations: message.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
                         isActivityInspected: navigation.showingInspector
                             && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .activity)

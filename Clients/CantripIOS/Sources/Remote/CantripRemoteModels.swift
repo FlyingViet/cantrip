@@ -849,6 +849,8 @@ struct CantripRemoteMessage: Decodable, Equatable, Identifiable {
     var activityTimeline: [CantripTurnActivityEvent]? = nil
     /// Additive metadata for automated wake-up prompts; absent on older Mac hosts and transcripts.
     var automatedNotice: CantripAutomatedNoticePayload? = nil
+    /// Non-intrusive shadow-index git checkpoint summary when this coding turn edited files.
+    var checkpoint: CantripTurnCheckpointSummary? = nil
 
     var presentedText: String { displayText ?? text }
     /// Result cards Cantrip posts into Home's chat; never a model reply.
@@ -1046,6 +1048,7 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// The tab can start its next prompt in a new model session, keeping its history. Nil from
     /// older Macs; false for Cantrip Home.
     var supportsStartFresh: Bool? = nil
+    var supportsTurnCheckpoints: Bool? = nil
     /// The Mac lists this tab's backend slash commands and skills
     /// (`GET /api/v1/sessions/{id}/commands`). Nil from older Macs, which never get that call.
     var supportsBackendCommands: Bool? = nil

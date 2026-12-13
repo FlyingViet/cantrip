@@ -1120,6 +1120,14 @@ extension CantripRemoteAPI {
                 continue
             }
             guard (200..<300).contains(http.statusCode) else {
+                if http.statusCode == 409,
+                   let conflict = try? JSONDecoder().decode(CantripRevertConflictPayload.self, from: data),
+                   conflict.conflict == true {
+                    throw CantripRevertConflictError(
+                        conflictingFiles: conflict.conflictingFiles,
+                        message: conflict.error
+                    )
+                }
                 let serverMessage = (try? JSONDecoder().decode(CantripErrorResponse.self, from: data))?.error
                     ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
                 throw CantripRemoteError.http(http.statusCode, serverMessage)
@@ -1148,6 +1156,14 @@ extension CantripRemoteAPI {
             throw CantripRemoteError.authentication
         }
         guard (200..<300).contains(response.statusCode) else {
+            if response.statusCode == 409,
+               let conflict = try? JSONDecoder().decode(CantripRevertConflictPayload.self, from: response.body),
+               conflict.conflict == true {
+                throw CantripRevertConflictError(
+                    conflictingFiles: conflict.conflictingFiles,
+                    message: conflict.error
+                )
+            }
             let serverMessage = (
                 try? JSONDecoder().decode(CantripErrorResponse.self, from: response.body)
             )?.error ?? HTTPURLResponse.localizedString(forStatusCode: response.statusCode)

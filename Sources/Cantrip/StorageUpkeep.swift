@@ -90,6 +90,9 @@ enum StorageUpkeep {
         var caches: BuildCaches.SweepOptions?
         /// Disposable `~/.cache/Cantrip` subdirectories pruned by TTL and size cap; nil skips.
         var disposableCaches: DisposableCacheOptions?
+        /// StateStore holding turn checkpoint metadata + git refs to TTL-prune; nil skips (tests).
+        var turnCheckpointStore: StateStore? = nil
+        var turnCheckpointRetentionDays: Int = TurnCheckpointEngine.defaultRetentionDays
 
         static func standard(defaults: UserDefaults = .standard, now: Date = Date()) -> Configuration {
             let home = FileManager.default.homeDirectoryForCurrentUser
@@ -123,7 +126,9 @@ enum StorageUpkeep {
                 now: now,
                 simulators: hasSimulators ? simulators : nil,
                 caches: .standard(home: home, now: now),
-                disposableCaches: DisposableCacheOptions(cacheRoot: cache)
+                disposableCaches: DisposableCacheOptions(cacheRoot: cache),
+                turnCheckpointStore: StateStore.shared,
+                turnCheckpointRetentionDays: TurnCheckpointEngine.defaultRetentionDays
             )
         }
 
@@ -188,6 +193,7 @@ enum StorageUpkeep {
         var worktreesRemoved: [Worktree] = []
         var worktreesKept: [Worktree] = []
         var prunedRepositories: [String] = []
+        var turnCheckpointsPruned: Int? = nil
         var errors: [String] = []
         var freeBytesBefore: Int64?
         var freeBytesAfter: Int64?
@@ -456,6 +462,19 @@ enum StorageUpkeep {
         }
         if let disposable = c.disposableCaches {
             report.disposableCaches = sweepDisposableCaches(disposable, now: c.now, dryRun: dryRun, log: log)
+        }
+        if let checkpointStore = c.turnCheckpointStore {
+            let pruned = TurnCheckpointEngine.pruneExpired(
+                retentionDays: c.turnCheckpointRetentionDays,
+                store: checkpointStore,
+                git: c.git,
+                now: c.now,
+                dryRun: dryRun
+            )
+            report.turnCheckpointsPruned = pruned
+            if pruned > 0 {
+                log("turn checkpoints \(dryRun ? "would prune" : "pruned"): \(pruned)")
+            }
         }
         report.bytesByCategory = report.categoryBytes()
         report.freeBytesAfter = freeBytes(c.sessionRoot)

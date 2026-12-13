@@ -21,6 +21,8 @@ struct TurnView: View, Equatable {
     var onOpenActivity: (() -> Void)? = nil
     /// Opens Cantrip's right Inspector (`Reasoning` tab) focused on this turn's full reasoning text.
     var onOpenReasoning: (() -> Void)? = nil
+    /// Appends batched inline diff-review comments into the active composer and focuses it.
+    var onComposeReviewPrompt: ((String) -> Void)? = nil
     /// Consultation `.handoff` results folded into this turn's Activity strip & timeline.
     var foldedConsultations: [CantripRemoteHandoffResult] = []
     /// True while `Inspector -> Activity` is focused on this turn.
@@ -276,6 +278,18 @@ struct TurnView: View, Equatable {
                         onOpenTab: onOpenTab
                     )
                 }
+                if let checkpoint = remoteMessage?.checkpoint,
+                   checkpoint.fileCount > 0,
+                   let sessionID = cantripSessionID,
+                   turn.executionLane?.usesCantripRemote == true,
+                   turn.isLocalPrivate != true {
+                    CantripTurnCheckpointPill(
+                        checkpoint: checkpoint,
+                        sessionID: sessionID,
+                        remote: remote,
+                        onComposeReviewPrompt: onComposeReviewPrompt
+                    )
+                }
                 let rawCards = CantripCard.forReply(cards: remoteMessage?.cards ?? turn.cards,
                                                     weather: remoteMessage?.weatherCard ?? turn.weatherCard,
                                                     places: remoteMessage?.placeCard ?? turn.placeCard,
@@ -434,6 +448,7 @@ struct TurnView: View, Equatable {
             && lhs.isActivityInspected == rhs.isActivityInspected
             && lhs.isReasoningInspected == rhs.isReasoningInspected
             && (lhs.onReply == nil) == (rhs.onReply == nil)
+            && (lhs.onComposeReviewPrompt == nil) == (rhs.onComposeReviewPrompt == nil)
     }
 
     /// Loads the reasoning text of a reply the Mac sent with step titles only.

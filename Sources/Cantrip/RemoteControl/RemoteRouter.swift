@@ -1223,6 +1223,10 @@ extension RemoteControlServer {
             handleSessionMainTabGate(request, session: session, subpath: parts, on: connection)
             return
         }
+        if parts.count >= 2, parts[1] == "checkpoints" {
+            handleSessionCheckpoints(request, json: json, session: session, subpath: parts, on: connection)
+            return
+        }
         if parts.count == 2, parts[1] == "model-settings" {
             do {
                 guard !session.isLocalPrivate else {

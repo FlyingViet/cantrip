@@ -1487,6 +1487,12 @@ struct ChatView: View {
                             }
                             showInspector = true
                         } : nil,
+                        onComposeReviewPrompt: vm.activeLane.usesCantripRemote ? CantripSwipeTaps.tap { prompt in
+                            input = input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                ? prompt
+                                : input + "\n\n" + prompt
+                            composerFocused = true
+                        } : nil,
                         foldedConsultations: remoteMessage.flatMap { foldedConsultations.byOwner[$0.id] } ?? [],
                         isActivityInspected: showInspector
                             && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .activity)
