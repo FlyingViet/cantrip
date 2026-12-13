@@ -573,7 +573,7 @@ enum WorkspaceSandbox {
             let execLits = orderedUnique(extraExecLiterals.compactMap {
                 try? canonicalRealPath($0, requireExisting: true)
             })
-            lines.append(";; Kernel-enforced child process-exec allowlist (root-owned system/Xcode roots + explicit staged exec literals only)")
+            lines.append(";; Kernel-enforced child process-exec allowlist (root-owned system/Xcode roots + explicit verified exec literals only)")
             lines.append("(allow process-exec")
             for sp in execSubpaths {
                 lines.append("  (subpath \"\(escapeSBPLString(sp))\")")
@@ -586,7 +586,7 @@ enum WorkspaceSandbox {
             lines.append("(allow process-exec)")
         }
         lines += [
-            "(allow signal (target self))",
+            "(allow signal (target same-sandbox))",
             "(allow process-info* (target self))",
             "(allow sysctl-read)",
             "(allow file-map-executable)",
