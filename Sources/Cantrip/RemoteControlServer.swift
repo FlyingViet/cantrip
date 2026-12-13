@@ -898,19 +898,22 @@ final class RemoteControlServer {
     }
 
     /// Upgrades an authenticated `GET …/events` request into a non-blocking HTTP/1.1 chunked
-    /// Server-Sent Events stream for `session` (`Last-Event-ID` & optional `?afterMessageID=`).
+    /// Server-Sent Events stream for `session` (`Last-Event-ID` / `?afterSeq=` / `?afterMessageID=`).
     @MainActor
     func handleSSEStream(session: ChatSession, request: HTTPRequest, on connection: RemoteRequestConnection) {
-        guard !session.isPrivate else {
+        guard !session.isPrivate, !session.isLocalPrivate else {
             sendError(404, "session not found", on: connection)
             return
         }
-        let lastEventID = (request.headers["last-event-id"] ?? request.query("lastEventID")).flatMap(UInt64.init)
+        let lastEventID = (request.headers["last-event-id"]
+            ?? request.query("afterSeq")
+            ?? request.query("lastEventID")).flatMap(UInt64.init)
         let summary = snapshot(session, includeMessages: false, on: connection)
         var initialStatus: [String: Any] = [
             "sessionID": session.id.uuidString,
             "isStreaming": session.isStreaming,
             "queuedCount": session.queued.count,
+            "latestSeq": session.latestSeq,
         ]
         if let status = session.statusText, !status.isEmpty {
             initialStatus["status"] = status

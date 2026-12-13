@@ -82,4 +82,39 @@ final class CantripSSETests: XCTestCase {
         XCTAssertEqual(reply.activities.first?.state, "succeeded")
         XCTAssertFalse(updated.isStreaming)
     }
+
+    func testSeqSyncCursorDecodingAndEmptyDeltaStitching() throws {
+        let suite = "CantripSeqSyncTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let profiles = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in })
+        )
+        let model = CantripRemoteModel(servers: profiles)
+        let sessionID = "11111111-1111-1111-1111-111111111112"
+        let userID = "22222222-2222-2222-2222-222222222223"
+        let assistantID = "33333333-3333-3333-3333-333333333334"
+
+        let initialJSON = Data("""
+        {"session":{"id":"\(sessionID)","title":"Seq Tab","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":42,"historyRevision":"r1","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[{"id":"\(userID)","role":"user","text":"Hi","thinking":"","activities":[]},{"id":"\(assistantID)","role":"assistant","text":"Hello","thinking":"","activities":[]}]}}
+        """.utf8)
+        let initial = try JSONDecoder().decode(CantripSessionResponse.self, from: initialJSON).session
+        model.selectedSessionID = sessionID
+        model.apply(initial)
+        XCTAssertEqual(model.deltaAfterSeq(for: sessionID), 42)
+
+        // Caught-up ?afterSeq=42 delta returns empty messages + previousMessageID == assistantID and preserves full transcript.
+        let emptyDeltaJSON = Data("""
+        {"session":{"id":"\(sessionID)","title":"Seq Tab","workdir":"/tmp","isStreaming":false,"canResume":false,"councilMode":false,"queuedCount":0,"supportsPagedHistory":true,"supportsSSE":true,"supportsSeqSync":true,"latestSeq":42,"afterSeq":42,"isDelta":true,"previousMessageID":"\(assistantID)","historyRevision":"r1","historyStartID":"\(userID)","hasOlderMessages":false,"messages":[]}}
+        """.utf8)
+        let delta = try JSONDecoder().decode(CantripSessionResponse.self, from: emptyDeltaJSON).session
+        model.apply(delta)
+        let stitched = try XCTUnwrap(model.selectedSession)
+        XCTAssertEqual(stitched.transcript.map(\.id), [userID, assistantID])
+        XCTAssertEqual(stitched.latestSeq, 42)
+        XCTAssertNil(stitched.isDelta)
+        XCTAssertNil(stitched.afterSeq)
+    }
 }

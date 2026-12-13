@@ -11,6 +11,9 @@ extension ChatSession {
     var lastActivityDate: Date? {
         if isStreaming, let currentRunStartedAt { return currentRunStartedAt }
         if let finished = lastRunOutcome?.finishedAt { return finished }
+        if !isPrivate, !isLocalPrivate, let updated = StateStore.shared.sessionUpdatedAt(id) {
+            return updated
+        }
         return (try? transcriptURL.resourceValues(forKeys: [.contentModificationDateKey]))?
             .contentModificationDate
     }
@@ -59,6 +62,9 @@ extension ChatSession {
     func deleteTranscript() {
         SessionTabMetadata.remove(id: id)
         SessionOutputFolders.shared.remove(id)
+        if !isLocalPrivate {
+            try? StateStore.shared.deleteSession(id)
+        }
         try? FileManager.default.removeItem(at: transcriptURL)
         do {
             try journal?.remove()
@@ -67,6 +73,7 @@ extension ChatSession {
         }
         journal = nil
         lastRunOutcome = nil
+        hasOlderArchivedMessagesInSQLite = false
         TabDefaults.removeAll(for: id)
     }
 
@@ -79,25 +86,68 @@ extension ChatSession {
             !($0.role == .assistant && $0.text.isEmpty && $0.apps.isEmpty
               && $0.delegations.isEmpty && $0.builds.isEmpty)
         }
-        do {
-            if isLocalPrivate {
+        if isLocalPrivate {
+            // Private Local stays strictly excluded from shared SQLite persistence.
+            do {
                 try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: SessionManager.chatsDir.path)
-            }
-            let data = try JSONEncoder().encode(persistable)
-            try data.write(to: transcriptURL, options: .atomic)
-            if isLocalPrivate {
+                let data = try JSONEncoder().encode(persistable)
+                try data.write(to: transcriptURL, options: .atomic)
                 try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: transcriptURL.path)
+            } catch {
+                privateStorageError = "Private Local history could not be saved. Check the Mac's disk and file permissions before reopening this tab."
+                reportJournalFailure(error)
+            }
+            return
+        }
+        do {
+            let now = Date()
+            let written = try StateStore.shared.saveMessages(
+                sessionID: id,
+                messages: persistable,
+                sessionTitle: title,
+                isHomeRun: isCantripHomeRun,
+                specialistAgentID: specialistAgentID,
+                preserveEarlierMessages: hasOlderArchivedMessagesInSQLite && !persistable.isEmpty,
+                now: now
+            )
+            try StateStore.shared.upsertSession(StateStore.SessionRow(
+                id: id,
+                title: title,
+                customTitle: tabMetadata.customTitle,
+                workdir: workdir,
+                backend: tabMetadata.backend?.rawValue,
+                sectionID: tabMetadata.sectionID,
+                isLocked: tabMetadata.isLocked,
+                isHomeRun: isCantripHomeRun,
+                specialistAgentID: specialistAgentID,
+                metadataJSON: nil,
+                lastSeq: StateStore.shared.latestSeq(for: id),
+                createdAt: now,
+                updatedAt: now
+            ))
+            if written > 0, !isStreaming, let lastMsg = persistable.last {
+                let payload = try JSONSerialization.data(
+                    withJSONObject: ["messageID": lastMsg.id.uuidString, "count": persistable.count],
+                    options: [.sortedKeys]
+                )
+                _ = try StateStore.shared.appendSessionEvent(
+                    sessionID: id,
+                    runID: lastMsg.runID ?? lastJournalRunID ?? id,
+                    kind: "sse_messages_saved",
+                    timestamp: now,
+                    messageID: lastMsg.id,
+                    payloadData: payload,
+                    flushPendingStream: false
+                )
             }
         } catch {
-            if isLocalPrivate {
-                privateStorageError = "Private Local history could not be saved. Check the Mac's disk and file permissions before reopening this tab."
-            }
             reportJournalFailure(error)
         }
     }
 
     func loadTranscript() {
-        if isLocalPrivate, FileManager.default.fileExists(atPath: transcriptURL.path) {
+        if isLocalPrivate {
+            guard FileManager.default.fileExists(atPath: transcriptURL.path) else { return }
             do { messages = try JSONDecoder().decode([ChatMessage].self, from: Data(contentsOf: transcriptURL)) }
             catch {
                 let message = "Private Local history could not be read. It has not been overwritten. Repair or restore the transcript on the Mac before reopening Cantrip."
@@ -107,6 +157,18 @@ extension ChatSession {
             }
             return
         }
+        let totalInSQLite = StateStore.shared.countMessages(sessionID: id)
+        if totalInSQLite > 0, let restored = try? StateStore.shared.loadMessages(sessionID: id, limit: 30),
+           !restored.isEmpty {
+            hasOlderArchivedMessagesInSQLite = totalInSQLite > restored.count
+            messages = restored
+            if let first = messages.first(where: { $0.role == .user }) {
+                automaticTitle = AutomatedNotice.tabTitle(for: first.text)
+            }
+            Log.write("transcript: restored \(messages.count) messages from state.sqlite (\(id.uuidString.prefix(8)))")
+            return
+        }
+        // Compatibility read fallback for legacy JSON transcripts not yet migrated.
         guard let data = try? Data(contentsOf: transcriptURL),
               let restored = try? JSONDecoder().decode([ChatMessage].self, from: data),
               !restored.isEmpty else { return }
@@ -114,7 +176,7 @@ extension ChatSession {
         if let first = messages.first(where: { $0.role == .user }) {
             automaticTitle = AutomatedNotice.tabTitle(for: first.text)
         }
-        Log.write("transcript: restored \(messages.count) messages (\(id.uuidString.prefix(8)))")
+        Log.write("transcript: restored \(messages.count) messages from legacy JSON (\(id.uuidString.prefix(8)))")
     }
 
     /// Finished child tabs merge only while this tab is idle (`SessionTabMetadata.mergeChildTabsWhenIdle`).
@@ -313,10 +375,41 @@ extension ChatSession {
 
     func saveTabMetadata(_ updated: SessionTabMetadata) throws {
         if !isPrivate {
-            // New, empty tabs need a transcript file to participate in tab
-            // restoration. Renaming existing tabs must not rewrite their history.
-            if !FileManager.default.fileExists(atPath: transcriptURL.path) {
-                try JSONEncoder().encode(messages).write(to: transcriptURL, options: .atomic)
+            if isLocalPrivate {
+                if !FileManager.default.fileExists(atPath: transcriptURL.path) {
+                    try JSONEncoder().encode(messages).write(to: transcriptURL, options: .atomic)
+                }
+            } else {
+                // Ensure new tabs participate in SQLite session restoration (including any unsaved
+                // initial messages) without rewriting or truncating existing saved history.
+                let now = Date()
+                try StateStore.shared.upsertSession(StateStore.SessionRow(
+                    id: id,
+                    title: updated.customTitle ?? title,
+                    customTitle: updated.customTitle,
+                    workdir: workdir,
+                    backend: updated.backend?.rawValue,
+                    sectionID: updated.sectionID,
+                    isLocked: updated.isLocked,
+                    isHomeRun: isCantripHomeRun,
+                    specialistAgentID: specialistAgentID,
+                    metadataJSON: nil,
+                    lastSeq: StateStore.shared.latestSeq(for: id),
+                    createdAt: now,
+                    updatedAt: now
+                ))
+                if StateStore.shared.countMessages(sessionID: id) == 0,
+                   !FileManager.default.fileExists(atPath: transcriptURL.path),
+                   !messages.isEmpty {
+                    try StateStore.shared.saveMessages(
+                        sessionID: id,
+                        messages: messages,
+                        sessionTitle: updated.customTitle ?? title,
+                        isHomeRun: isCantripHomeRun,
+                        specialistAgentID: specialistAgentID,
+                        now: now
+                    )
+                }
             }
             updated.save(id: id)
         }
@@ -325,13 +418,13 @@ extension ChatSession {
 
     // MARK: - Durable run state
 
-    func appendRunEvent(_ event: RunJournal.Event, durable: Bool = false) {
+    func appendRunEvent(_ event: RunJournal.Event, durable: Bool = false, explicitSeq: UInt64? = nil) {
         guard !isPrivate else { return }
         guard let journal else {
             reportJournalFailure(CocoaError(.fileNoSuchFile))
             return
         }
-        journal.enqueue(event, durable: durable) { [weak self, weak journal] result in
+        journal.enqueue(event, durable: durable, explicitSeq: explicitSeq) { [weak self, weak journal] result in
             guard case .failure(let error) = result else { return }
             Task { @MainActor in
                 guard let self, self.journal === journal, !self.isPrivate else { return }
@@ -634,7 +727,9 @@ extension ChatSession {
     func recordOutput(
         _ text: String,
         messageID: UUID,
-        author: String? = nil
+        author: String? = nil,
+        offset: Int? = nil,
+        seq: UInt64? = nil
     ) {
         guard !text.isEmpty, let runID = currentRunID else { return }
         var event = RunJournal.Event(
@@ -645,9 +740,10 @@ extension ChatSession {
         event.messageID = messageID
         event.role = ChatMessage.Role.assistant.rawValue
         event.text = text
+        event.textOffset = offset
         event.author = author
         event.channel = "text"
-        appendRunEvent(event)
+        appendRunEvent(event, explicitSeq: seq)
     }
 
     func recordActivity(_ activity: ToolActivity, messageID: UUID) {

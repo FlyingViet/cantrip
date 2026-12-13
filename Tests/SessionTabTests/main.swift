@@ -426,6 +426,39 @@ struct SessionTabTests {
             print("Remote idempotency & compact ACK tests passed")
             return
         }
+        if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "state-engine" {
+            try await testStartFresh()
+            try await testDeleteMessage()
+            try await testPrivateLocal()
+            try await testPrivateLocalTools()
+            try await testRemoteMessageIdempotency()
+            try await testRemoteHistory()
+            try await testSessionModelSettings()
+            try await testJournalDelivery()
+            try await testRunContinuity()
+            try testCantripHomeSchedules()
+            try testCantripHomeMonthlySchedules()
+            do {
+                let savedPolicy = PrivacyGate.shared.policy
+                PrivacyGate.shared.policy = {
+                    var doc = AgentPolicyDocument()
+                    doc.privacyGate.enabled = false
+                    return doc
+                }
+                defer { PrivacyGate.shared.policy = savedPolicy }
+                try await testCantripHome()
+            }
+            try await testHandoffReport()
+            try await testCantripHomeHandoffResults()
+            try await testMemorySearchIndexRetrieval()
+            try await testTabInsight()
+            try await testChildConversationAndMessageReplies()
+            try await testSubagentJournalDeltas()
+            try await testJournalRecoversAfterDiskFull()
+            try await testQueueManagementAndGracefulRestart()
+            print("State engine regression suite passed")
+            return
+        }
         if ProcessInfo.processInfo.environment["CANTRIP_TAB_TEST_ONLY"] == "autonomy" {
             try await testGoalEngineAndResourceLeases()
             try await testAutonomyPhase2()

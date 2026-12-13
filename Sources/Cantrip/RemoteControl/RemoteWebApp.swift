@@ -724,6 +724,7 @@ extension RemoteControlServer {
             if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision){
               const q=[];if(cached?.historyRevision)q.push(`revision=${encodeURIComponent(cached.historyRevision)}`);
               const tailID=cached?.messages?.length?cached.messages[cached.messages.length-1]?.id:null;
+              if(cached?.supportsSeqSync&&typeof cached?.latestSeq==="number")q.push(`afterSeq=${encodeURIComponent(String(cached.latestSeq))}`);
               if(tailID&&cached?.supportsPagedHistory)q.push(`afterMessageID=${encodeURIComponent(tailID)}`);
               const suffix=q.length?`?${q.join("&")}`:"";
               const data=await api(`/api/v1/sessions/${detailID}${suffix}`);if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;if(selected!==detailID){refreshRequested=true;continue}

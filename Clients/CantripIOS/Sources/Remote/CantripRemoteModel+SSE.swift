@@ -63,6 +63,9 @@ extension CantripRemoteModel {
                     return
                 }
                 let lastID = self.sseLastEventIDBySession[sessionID]
+                    ?? (self.detailCache[sessionID]?.supportsSeqSync == true
+                        ? self.detailCache[sessionID]?.latestSeq.map(String.init)
+                        : nil)
                 let anchorID = self.deltaAnchorMessageID(for: sessionID)
                 do {
                     let req = try CantripSSEClient.makeRequest(

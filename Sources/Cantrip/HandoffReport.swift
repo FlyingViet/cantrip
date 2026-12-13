@@ -92,23 +92,37 @@ struct HandoffRecord: Codable, Equatable, Identifiable {
     var isActive: Bool { status == .queued || status == .running }
 }
 
-/// Home's handoffs for `cantrip handoffs`, kept 30 days in `~/.cache/Cantrip/home/handoff-log.json`
-/// (metadata only). Home's transcript keeps only its latest messages after a restart and the
+/// Home's handoffs for `cantrip handoffs`, kept 30 days in `state.sqlite` (`handoffs` table;
+/// metadata only). Home's transcript keeps only its latest messages after a restart and the
 /// Background list its latest runs, so this is what lets the command look back a week.
 @MainActor
 final class HandoffLog {
-    static let shared = HandoffLog(url: CantripHomeStore.rootDirectory.appendingPathComponent("handoff-log.json"))
+    static let shared = HandoffLog(
+        url: CantripHomeStore.rootDirectory.appendingPathComponent("handoff-log.json"),
+        stateStore: .shared
+    )
     static let retention: TimeInterval = TimeInterval(HandoffReport.maximumDays) * 86_400
     static let maximumRecords = 2_000
 
     let url: URL
+    private let stateStore: StateStore?
     private(set) var records: [UUID: HandoffRecord] = [:]
 
-    init(url: URL) {
+    init(url: URL, stateStore: StateStore? = nil) {
         self.url = url
+        self.stateStore = stateStore
+        if let stateStore {
+            if let list = try? stateStore.loadHandoffs(), !list.isEmpty {
+                records = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+                return
+            }
+        }
         let decoder = JSONDecoder()
         if let list = try? PrivateFile.read([HandoffRecord].self, from: url, decoder: decoder) {
             records = Dictionary(list.map { ($0.id, $0) }, uniquingKeysWith: { $1 })
+            if let stateStore, !list.isEmpty {
+                try? stateStore.saveHandoffs(list)
+            }
         }
     }
 
@@ -127,8 +141,13 @@ final class HandoffLog {
         }
         guard next != records else { return }
         records = next
+        let ordered = next.values.sorted { $0.createdAt < $1.createdAt }
         do {
-            try PrivateFile.write(next.values.sorted { $0.createdAt < $1.createdAt }, to: url)
+            if let stateStore {
+                try stateStore.saveHandoffs(ordered)
+            } else {
+                try PrivateFile.write(ordered, to: url)
+            }
         } catch {
             Log.write("handoffs: log save failed: \(error.localizedDescription)")
         }

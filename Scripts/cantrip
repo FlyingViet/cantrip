@@ -28,12 +28,15 @@ when that bundle was built from older source than the checkout.
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
 
 SOCKET = os.path.expanduser("~/.cache/Cantrip/cantrip.sock")
 RUNS_DIR = os.path.expanduser("~/.cache/Cantrip/runs")
+STATE_DB = os.path.expanduser("~/.cache/Cantrip/state.sqlite")
+BLOBS_DIR = os.path.expanduser("~/.cache/Cantrip/blobs")
 
 
 def repo_dir():
@@ -175,25 +178,60 @@ def event_summary(event):
     return ""
 
 
-def inspect_runs(identifier=None):
+def load_sqlite_run_events():
+    if not os.path.exists(STATE_DB):
+        return {}
+    by_session = {}
     try:
-        paths = [
-            os.path.join(RUNS_DIR, name)
-            for name in os.listdir(RUNS_DIR)
-            if name.endswith(".jsonl")
-        ]
+        conn = sqlite3.connect(f"file:{STATE_DB}?mode=ro", uri=True, timeout=5)
+        try:
+            rows = conn.execute(
+                "SELECT session_id, seq, kind, payload_json, payload_blob_hash "
+                "FROM session_events WHERE kind NOT LIKE 'sse_%' ORDER BY session_id, seq ASC"
+            ).fetchall()
+            for session_id, seq, kind, payload_json, blob_hash in rows:
+                raw = payload_json
+                if blob_hash:
+                    blob_path = os.path.join(BLOBS_DIR, blob_hash[:2], f"{blob_hash}.blob")
+                    try:
+                        with open(blob_path, "r", encoding="utf-8") as bf:
+                            raw = bf.read()
+                    except OSError:
+                        continue
+                if not raw:
+                    continue
+                try:
+                    ev = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue
+                ev.setdefault("sequence", seq)
+                ev.setdefault("sessionID", session_id)
+                by_session.setdefault(session_id, []).append(ev)
+        finally:
+            conn.close()
+    except sqlite3.Error:
+        pass
+    return by_session
+
+
+def inspect_runs(identifier=None):
+    by_session = load_sqlite_run_events()
+    try:
+        for name in os.listdir(RUNS_DIR):
+            if name.endswith(".jsonl"):
+                sid = name[:-6]
+                if sid not in by_session:
+                    by_session[sid] = load_run_events(os.path.join(RUNS_DIR, name))
     except OSError:
-        paths = []
-    if not paths:
+        pass
+    if not by_session:
         print("cantrip: no durable runs recorded", file=sys.stderr)
         return 1
 
     if identifier:
         needle = identifier.lower()
         selected = []
-        for path in paths:
-            events = load_run_events(path)
-            session_id = os.path.basename(path)[:-6]
+        for session_id, events in by_session.items():
             matching_runs = {
                 event.get("runID")
                 for event in events
@@ -223,15 +261,14 @@ def inspect_runs(identifier=None):
 
     summaries = []
     terminal = {"result", "cancelled", "conversation_reset"}
-    for path in paths:
-        events = load_run_events(path)
+    for session_id, events in by_session.items():
         runs = {}
         for event in events:
             run_id = event.get("runID")
             if not run_id:
                 continue
             state = runs.setdefault(run_id, {
-                "session": event.get("sessionID", ""),
+                "session": event.get("sessionID", session_id),
                 "started": "",
                 "mode": "?",
                 "prompt": "",
@@ -259,7 +296,7 @@ def inspect_runs(identifier=None):
 
 
 HOST_COMMANDS = {"daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "secret", "secrets", "env",
-                 "weather", "protocol", "help"}
+                 "weather", "protocol", "export", "import", "search", "records", "help"}
 TAB_ACTIONS = {"list", "read", "ask", "reply", "steer", "pause", "resume", "help"}
 SKILLS_ACTIONS = {"list", "add", "edit", "enable", "disable", "sync", "check", "help"}
 INSTRUCTIONS_ACTIONS = {"list", "edit", "check", "help"}

@@ -958,7 +958,7 @@ extension ChatSession {
         }
         let finishedConsolidationSourceID = activeConsolidationSourceMessageID
         let finishedConsolidationLocalOnly = activeConsolidationRequiresLocalOnly
-        if !isPrivate {
+        if !isPrivate && !isLocalPrivate {
             RemoteSSEBroker.shared.publishTurnComplete(
                 sessionID: id,
                 messageID: messages.last(where: { $0.role == .assistant })?.id,
@@ -1399,6 +1399,7 @@ extension ChatSession {
         clearQueue()
         clearCurrentRun()
         clearLastRunOutcome()
+        hasOlderArchivedMessagesInSQLite = false
         persistTranscript()
     }
 
@@ -1628,6 +1629,20 @@ extension ChatSession {
         for backend in councilInstances.values { backend.reset() }
         councilInstances = [:]
         TabDefaults.removeCouncilSeats(for: id)
+        if !isPrivate, !isLocalPrivate {
+            try? StateStore.shared.deleteMessages(sessionID: id, ids: removed.map(\.id))
+            if let payload = try? JSONSerialization.data(
+                withJSONObject: ["deletedMessageIDs": removed.map(\.id.uuidString)],
+                options: [.sortedKeys]
+            ) {
+                _ = try? StateStore.shared.appendSessionEvent(
+                    sessionID: id,
+                    runID: lastJournalRunID ?? id,
+                    kind: "sse_message_deleted",
+                    payloadData: payload
+                )
+            }
+        }
         persistTranscript()
 
         let sessionTag = id.uuidString.prefix(8)
@@ -1834,7 +1849,7 @@ extension ChatSession {
             }
         }
         attachApp(from: activity, toMessageAt: messageIndex)
-        if !isPrivate {
+        if !isPrivate && !isLocalPrivate {
             let stateName: String
             switch activity.state {
             case .running: stateName = "running"

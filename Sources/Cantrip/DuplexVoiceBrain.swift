@@ -1627,7 +1627,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
 
         if let tasksSummary, !tasksSummary.isEmpty {
             sections.append("""
-            Cantrip Home tasks & trackers (read-only snapshot — for full workspace records, read \(CantripHomeStore.tasksFile.path) or run `cantrip schedule list`; hand off task edits or runs via [[DELEGATE: ...]]):
+            Cantrip Home tasks & trackers (read-only snapshot — for full workspace records, run `cantrip records` or `cantrip schedule list`; hand off task edits or runs via [[DELEGATE: ...]]):
             \(tasksSummary)
             """)
         }

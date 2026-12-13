@@ -980,9 +980,13 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     /// causes `recentExchanges` to drop the prior exchange and return only `[U_new, A_new]`.
     var previousMessageID: String? = nil
     /// True when the host returned an incremental tail starting at `deltaAnchorID` in response to
-    /// `?afterMessageID=`. Absent on full/paged responses and older hosts.
+    /// `?afterMessageID=` or `?afterSeq=`. Absent on full/paged responses and older hosts.
     var isDelta: Bool? = nil
     var deltaAnchorID: String? = nil
+    /// Unified durable monotonic per-session sequence cursor shared by SSE `Last-Event-ID` and `?afterSeq=`.
+    var supportsSeqSync: Bool? = nil
+    var latestSeq: UInt64? = nil
+    var afterSeq: UInt64? = nil
     /// Host supports Server-Sent Events live token/status streaming (`GET …/events`). Absent on older hosts.
     var supportsSSE: Bool? = nil
     /// Cantrip Home: "N Replies" for each prompt whose thread other messages split up, by prompt
@@ -1723,12 +1727,13 @@ struct CantripMessageAckResponse: Decodable, Equatable, Sendable {
     let isStreaming: Bool
     let queuedCount: Int
     let historyRevision: String?
+    var latestSeq: UInt64? = nil
     /// Present only if an older host ignored `?ack=compact` and returned the full session payload.
     var fallbackSession: CantripRemoteSession? = nil
 
     enum CodingKeys: String, CodingKey {
         case ok, accepted, deduplicated, sessionID, clientMessageID, messageID,
-             queued, isStreaming, queuedCount, historyRevision
+             queued, isStreaming, queuedCount, historyRevision, latestSeq
     }
 }
 

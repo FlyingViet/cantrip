@@ -903,6 +903,35 @@
           "Home open-tabs roster reports active wait titles and deadlines instead of idle and keeps waiting tabs visible in detailed lists and collapsed sections across macOS Launcher, Home Window, iOS/Duo, Web, and Windows"
         ]
       }
+    },
+    {
+      "id": "macos-state-engine",
+      "platform": "macos",
+      "title": "Embedded SQLite WAL + FTS5 State Engine & Unified Monotonic Seq Sync",
+      "ownerPaths": [
+        "Sources/Cantrip/State/StateDatabase.swift",
+        "Sources/Cantrip/State/StateStore.swift",
+        "Sources/Cantrip/State/StateStore+Domain.swift",
+        "Sources/Cantrip/State/StateSearch.swift",
+        "Sources/Cantrip/State/StateMigration.swift",
+        "Sources/Cantrip/State/StatePortability.swift",
+        "Sources/Cantrip/State/StateCLI.swift",
+        "Sources/Cantrip/RunJournal.swift",
+        "Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
+        "Sources/Cantrip/RemoteControl/RemoteSessionSnapshots.swift"
+      ],
+      "navigation": "Run `cantrip search <query>`, `cantrip records [TASK_UUID]`, `cantrip export <path>`, `cantrip import <path>`, or reconnect SSE `Last-Event-ID` / HTTP `?afterSeq=` across host restarts.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-state-store"]
+      },
+      "proof": {
+        "assertions": [
+          "Embedded libsqlite3 WAL + FTS5 store (PRAGMA user_version migrations, >64 KB external blobs) unifies sessions, messages, session_events, Home tasks/workspace_records, handoffs, background runs/jobs, idempotency keys, and derived plain-file Cantrip Memory FTS5 indexing",
+          "Coalesced streaming checkpoints (~300ms + immediate boundary flush) and monotonic per-session seq power restart-safe SSE Last-Event-ID and ?afterSeq= while keeping ?afterMessageID= backward-compatible",
+          "Private Local and ephemeral isPrivate sessions stay strictly excluded from SQLite, FTS5, SSE, and exports; legacy JSON/RunJournal auto-migration creates 0600 timestamped backups and rejects symlinks"
+        ]
+      }
     }
   ]
 }

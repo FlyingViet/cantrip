@@ -18,12 +18,9 @@ enum CantripHomeTaskContext {
     }
 
     /// One standalone command (no cd, pipes or redirects, which Home's guardrail rejects next to
-    /// its state files) that prints every record of a task.
+    /// its state files) that prints every record of a task directly from `state.sqlite`.
     static var readRecordsCommand: String {
-        let path = CantripHomeStore.tasksFile.path
-        return #"python3 -c "import json,sys;t=next(x for x in json.load(open('"#
-            + path
-            + #"')) if x['id']==sys.argv[1]);[print(r['id'],json.dumps(r['values'],ensure_ascii=False)) for r in (t.get('workspace') or {}).get('records',[])]" TASK_UUID"#
+        "\(TabInsight.command) records TASK_UUID"
     }
 
     struct Related: Equatable {

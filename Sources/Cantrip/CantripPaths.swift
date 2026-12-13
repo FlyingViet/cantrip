@@ -63,4 +63,14 @@ enum CantripPaths {
     static func appSupport(_ relativePath: String, isDirectory: Bool = false) -> URL {
         appSupport.appendingPathComponent(relativePath, isDirectory: isDirectory)
     }
+
+    /// Primary embedded SQLite WAL + FTS5 state database (`~/.cache/Cantrip/state.sqlite`).
+    static var stateDatabase: URL {
+        cache("state.sqlite")
+    }
+
+    /// Content-addressed disk store for large payloads/artifacts (> 64 KB) referenced from SQLite.
+    static var blobsDirectory: URL {
+        cache("blobs", isDirectory: true)
+    }
 }

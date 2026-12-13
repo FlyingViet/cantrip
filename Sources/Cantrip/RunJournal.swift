@@ -118,6 +118,8 @@ final class RunJournal {
         var messageID: UUID?
         var role: String?
         var text: String?
+        /// Character offset in the target message when streaming `output` deltas (for SSE merge).
+        var textOffset: Int?
         var author: String?
         var channel: String?
         /// The prompt that started the message's thread (ChatMessage.threadID).
@@ -224,6 +226,7 @@ final class RunJournal {
 
     let sessionID: UUID
     let fileURL: URL
+    private let stateStore: StateStore?
     private let compactionThreshold: UInt64
 
     private static let writer = DispatchQueue(label: "cantrip.run-journal", qos: .utility)
@@ -243,17 +246,34 @@ final class RunJournal {
     private let synchronize: (FileHandle) throws -> Void
     private let writeData: (FileHandle, Data) throws -> Void
 
-    init(sessionID: UUID, directory: URL = RunJournal.defaultDirectory,
+    /// True when this journal stores events in embedded SQLite (`session_events`) rather than JSONL.
+    var usesSQLite: Bool { stateStore != nil }
+
+    init(sessionID: UUID, directory: URL? = nil,
+         stateStore: StateStore? = nil,
          compactionThreshold: UInt64 = RunJournal.defaultCompactionThreshold,
-         synchronize: @escaping (FileHandle) throws -> Void = { try $0.synchronize() },
-         writeData: @escaping (FileHandle, Data) throws -> Void = { try $0.write(contentsOf: $1) }) throws {
+         synchronize: ((FileHandle) throws -> Void)? = nil,
+         writeData: ((FileHandle, Data) throws -> Void)? = nil) throws {
         self.sessionID = sessionID
-        fileURL = directory.appendingPathComponent("\(sessionID.uuidString).jsonl")
+        let resolvedDir = directory ?? RunJournal.defaultDirectory
+        fileURL = resolvedDir.appendingPathComponent("\(sessionID.uuidString).jsonl")
         self.compactionThreshold = compactionThreshold
-        self.synchronize = synchronize
-        self.writeData = writeData
+        self.synchronize = synchronize ?? { try $0.synchronize() }
+        self.writeData = writeData ?? { try $0.write(contentsOf: $1) }
+        // Default sessions (non-Private-Local, no custom JSONL directory or fault-injection hooks)
+        // persist directly into the unified SQLite `session_events` log (`state.sqlite`).
+        let useSQLite = !StateStore.isExcludedSession(sessionID)
+            && synchronize == nil
+            && writeData == nil
+            && (stateStore != nil || directory == nil)
+        self.stateStore = useSQLite ? (stateStore ?? StateStore.shared) : nil
         try Self.writer.sync {
-            try open(directory: directory)
+            if let store = self.stateStore {
+                try store.ensureSessionRow(id: sessionID)
+                nextSequence = Int(store.latestSeq(for: sessionID)) + 1
+            } else {
+                try open(directory: resolvedDir)
+            }
             Self.openJournals.removeAll { $0.value == nil }
             Self.openJournals.append(WeakJournal(self))
         }
@@ -306,28 +326,29 @@ final class RunJournal {
     }
 
     /// Synchronous barriers are for restoration/tests, not streamed events.
-    func append(_ event: Event, durable: Bool = false) throws {
-        try Self.writer.sync { try write(event, durable: durable) }
+    func append(_ event: Event, durable: Bool = false, explicitSeq: UInt64? = nil) throws {
+        try Self.writer.sync { try write(event, durable: durable, explicitSeq: explicitSeq) }
     }
 
     /// Accepts an immutable value; encoding, writes and fsync run in FIFO order.
     /// A durable completion acknowledges fsync, not merely enqueueing the event.
-    func enqueue(_ event: Event, durable: Bool = false,
+    func enqueue(_ event: Event, durable: Bool = false, explicitSeq: UInt64? = nil,
                  completion: @escaping (Result<Void, Error>) -> Void) {
         Self.writer.async {
-            completion(Result { try self.write(event, durable: durable) })
+            completion(Result { try self.write(event, durable: durable, explicitSeq: explicitSeq) })
         }
     }
 
-    private func write(_ event: Event, durable: Bool) throws {
+    private func write(_ event: Event, durable: Bool, explicitSeq: UInt64? = nil) throws {
         if let failure { throw failure }
         do {
-            try writeRecord(event, durable: durable)
+            try writeRecord(event, durable: durable, explicitSeq: explicitSeq)
         } catch {
             // Never append a terminal success after a missing/partial event.
             failure = error
             throw error
         }
+        guard stateStore == nil else { return }
         if Self.terminalKinds.contains(event.kind) {
             // Queued after this write so its acknowledgement is not delayed.
             Self.writer.async { self.compactIfNeeded() }
@@ -424,6 +445,42 @@ final class RunJournal {
 
     private func removeEventsOnWriter(_ drop: (Event) -> Bool) throws -> Int {
         if let failure { throw failure }
+        if let store = stateStore {
+            let stored = try store.sessionEvents(sessionID: sessionID)
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            let decoded: [(seq: UInt64, event: Event?)] = stored.map { row in
+                guard !row.kind.hasPrefix("sse_") else { return (row.seq, nil) }
+                return (row.seq, try? decoder.decode(Event.self, from: row.payload))
+            }
+            let queueKinds: Set<EventKind> = [.queueAdded, .queueRemoved, .queueCleared, .queueReordered]
+            var removedSeqs = Set<UInt64>()
+            var claimed = Set<UUID>()
+            var removedMessageIDs = Set<UUID>()
+            for entry in decoded {
+                guard let event = entry.event, !queueKinds.contains(event.kind), drop(event) else { continue }
+                removedSeqs.insert(entry.seq)
+                claimed.formUnion(event.claimedQueueItemIDs)
+                if let mid = event.messageID { removedMessageIDs.insert(mid) }
+            }
+            if !claimed.isEmpty {
+                for entry in decoded {
+                    guard let event = entry.event, event.kind != .queueCleared, event.kind != .queueReordered else { continue }
+                    let items = event.claimedQueueItemIDs + (event.queueItem.map { [$0.id] } ?? [])
+                    if items.contains(where: claimed.contains) { removedSeqs.insert(entry.seq) }
+                }
+            }
+            // Also drop SSE-only marker rows tied to deleted message IDs.
+            if !removedMessageIDs.isEmpty {
+                for row in stored where row.kind.hasPrefix("sse_") {
+                    if let mid = row.messageID, removedMessageIDs.contains(mid) {
+                        removedSeqs.insert(row.seq)
+                    }
+                }
+            }
+            guard !removedSeqs.isEmpty else { return 0 }
+            return try store.deleteSessionEvents(sessionID: sessionID, seqs: Array(removedSeqs))
+        }
         guard let handle else { throw CocoaError(.fileNoSuchFile) }
         let data = try Data(contentsOf: fileURL)
         let lines = data.split(separator: 0x0A)
@@ -555,7 +612,44 @@ final class RunJournal {
         return kept
     }
 
-    private func writeRecord(_ event: Event, durable: Bool) throws {
+    private func writeRecord(_ event: Event, durable: Bool, explicitSeq: UInt64? = nil) throws {
+        if let store = stateStore {
+            if event.kind == .output, !durable, let messageID = event.messageID, let text = event.text, !text.isEmpty {
+                let seq = explicitSeq ?? store.allocateSeq(for: sessionID)
+                nextSequence = max(nextSequence, Int(seq) + 1)
+                store.bufferStreamedText(
+                    sessionID: sessionID,
+                    runID: event.runID,
+                    messageID: messageID,
+                    delta: text,
+                    offset: event.textOffset ?? 0,
+                    author: event.author,
+                    seq: seq
+                )
+                return
+            }
+            // Flush any buffered streamed text before committing an immediate boundary event.
+            store.flushStreamedText(for: sessionID)
+            let seq = explicitSeq ?? store.allocateSeq(for: sessionID)
+            var stamped = event
+            stamped.sequence = Int(seq)
+            let payloadData = try Self.encoder.encode(stamped)
+            let (sseEvent, sseJSON) = Self.sseProjection(for: stamped)
+            _ = try store.appendSessionEvent(
+                sessionID: sessionID,
+                runID: stamped.runID,
+                kind: stamped.kind.rawValue,
+                timestamp: stamped.timestamp,
+                messageID: stamped.messageID,
+                payloadData: payloadData,
+                sseEvent: sseEvent,
+                sseJSON: sseJSON,
+                explicitSeq: seq,
+                flushPendingStream: false
+            )
+            nextSequence = max(nextSequence, Int(seq) + 1)
+            return
+        }
         guard let handle else { throw CocoaError(.fileNoSuchFile) }
         var stamped = event
         stamped.sequence = nextSequence
@@ -568,6 +662,25 @@ final class RunJournal {
         let now = DispatchTime.now().uptimeNanoseconds
         if durable || now - lastSynchronization >= 1_000_000_000 {
             try flushOnWriter()
+        }
+    }
+
+    private static func sseProjection(for event: Event) -> (String?, String?) {
+        switch event.kind {
+        case .output:
+            guard let mid = event.messageID, let text = event.text, !text.isEmpty else { return (nil, nil) }
+            let obj: [String: Any] = [
+                "sessionID": event.sessionID.uuidString,
+                "messageID": mid.uuidString,
+                "delta": text,
+                "offset": max(0, event.textOffset ?? 0),
+                "seq": UInt64(max(0, event.sequence)),
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: obj, options: [.sortedKeys]),
+                  let json = String(data: data, encoding: .utf8) else { return (nil, nil) }
+            return ("textDelta", json)
+        default:
+            return (nil, nil)
         }
     }
 
@@ -585,6 +698,10 @@ final class RunJournal {
 
     private func flushOnWriter() throws {
         if let failure { throw failure }
+        if let store = stateStore {
+            store.flushStreamedText(for: sessionID)
+            return
+        }
         guard let handle else { throw CocoaError(.fileNoSuchFile) }
         guard needsSynchronization else { return }
         do {
@@ -613,6 +730,22 @@ final class RunJournal {
 
     private func recoverOnWriter(_ events: (RecoveryState?) -> [Event]) throws -> Bool {
         guard let previous = failure else { return false }
+        if let store = stateStore {
+            do {
+                let currentEvents = Self.loadSQLiteEvents(sessionID: sessionID, from: store)
+                nextSequence = max(nextSequence, Int(store.latestSeq(for: sessionID)) + 1)
+                failure = nil
+                for event in events(Self.recoveryState(from: currentEvents)) {
+                    try writeRecord(event, durable: true)
+                }
+                store.flushStreamedText(for: sessionID)
+                NSLog("run-journal: SQLite recovered after a failed write (code %ld)", (previous as NSError).code)
+                return true
+            } catch {
+                failure = error
+                throw error
+            }
+        }
         try? handle?.close()
         handle = nil
         do {
@@ -645,17 +778,23 @@ final class RunJournal {
     /// Exit is the one global synchronous drain: no queued records are abandoned.
     static func drainForTermination() -> [Error] {
         writer.sync {
-            openJournals.compactMap { entry in
-                guard let journal = entry.value, journal.handle != nil else { return nil }
+            let errors = openJournals.compactMap { entry -> Error? in
+                guard let journal = entry.value, (journal.handle != nil || journal.stateStore != nil) else { return nil }
                 do { try journal.flushOnWriter(); return nil }
                 catch { return error }
             }
+            StateStore.shared.flushAllStreamedText()
+            _ = StateStore.shared.database.checkpointWAL(truncate: false)
+            return errors
         }
     }
 
     func recoveryState() -> RecoveryState? {
         Self.writer.sync {
-            Self.recoveryState(from: Self.loadEvents(from: fileURL))
+            if let store = stateStore {
+                return Self.recoveryState(from: Self.loadSQLiteEvents(sessionID: sessionID, from: store))
+            }
+            return Self.recoveryState(from: Self.loadEvents(from: fileURL))
         }
     }
 
@@ -663,6 +802,9 @@ final class RunJournal {
         // Privacy/deletion must wait for earlier writes; they cannot recreate
         // the file after this barrier returns.
         try Self.writer.sync {
+            if let store = stateStore {
+                try store.clearSessionEvents(sessionID: sessionID)
+            }
             try handle?.close()
             handle = nil
             if FileManager.default.fileExists(atPath: fileURL.path) {
@@ -671,8 +813,29 @@ final class RunJournal {
         }
     }
 
+    static func loadSQLiteEvents(sessionID: UUID, from store: StateStore = .shared) -> [Event] {
+        guard !StateStore.isExcludedSession(sessionID),
+              let stored = try? store.sessionEvents(sessionID: sessionID) else { return [] }
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        return stored.compactMap { row in
+            guard !row.kind.hasPrefix("sse_") else { return nil }
+            return try? decoder.decode(Event.self, from: row.payload)
+        }
+    }
+
     static func loadEvents(from url: URL) -> [Event] {
-        load(from: url).events
+        if FileManager.default.fileExists(atPath: url.path) {
+            return load(from: url).events
+        }
+        if url.deletingLastPathComponent().standardizedFileURL.path == defaultDirectory.standardizedFileURL.path,
+           let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
+           !StateStore.isExcludedSession(id) {
+            return Self.writer.sync {
+                loadSQLiteEvents(sessionID: id, from: .shared)
+            }
+        }
+        return []
     }
 
     /// A journal as read from disk.

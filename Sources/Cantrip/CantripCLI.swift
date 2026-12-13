@@ -4,7 +4,7 @@ import Foundation
 /// `cantrip daemon|pair|config|status|doctor`: a terminal client of the running Cantrip host (the
 /// menu bar app or `--headless`), over the user-only CLI socket. Runs instead of the app.
 enum CantripCLI {
-    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "privacy", "muse", "mascot", "protocol", "help"]
+    static let commands: Set<String> = ["daemon", "pair", "config", "status", "doctor", "cleanup", "seed-worktree", "tab", "tabs", "action", "trigger", "artifact", "runs", "handoffs", "queue", "restart", "sandbox", "telemetry", "eval", "gates", "sim", "lease", "goal", "hooks", "hook", "mcp", "api", "skills", "instructions", "secret", "secrets", "env", "weather", "build-queue", "fleet", "schedule", "privacy", "muse", "mascot", "protocol", "export", "import", "search", "records", "help"]
 
     struct Failure: Error { let message: String; var code: Int32 = 1 }
 
@@ -48,6 +48,10 @@ enum CantripCLI {
             case "telemetry": return try telemetry(Array(arguments.dropFirst()))
             case "eval": return try MainActor.assumeIsolated { try eval(Array(arguments.dropFirst())) }
             case "gates": return try gates(Array(arguments.dropFirst()))
+            case "export": return try StateCLI.runExport(Array(arguments.dropFirst()))
+            case "import": return try StateCLI.runImport(Array(arguments.dropFirst()))
+            case "search": return try StateCLI.runSearch(Array(arguments.dropFirst()))
+            case "records": return try StateCLI.runRecords(Array(arguments.dropFirst()))
             default: print(usage)
             }
             return 0
@@ -158,6 +162,14 @@ enum CantripCLI {
                                   The forecast a reply's weather card shows (Open-Meteo; default: the Mac's location)
       cantrip protocol [list | KIND...] [--json]
                                   Print Cantrip Home's fenced-block JSON schema and rules on demand (offline)
+      cantrip export <path> [--tasks-json] [--json]
+                                  Export durable state from state.sqlite to a portable JSON archive
+      cantrip import <path> [--replace] [--json]
+                                  Import a portable JSON archive into state.sqlite and rebuild FTS5 indexes
+      cantrip search <query> [--scope messages|records|memory|all] [--limit N] [--json]
+                                  Full-text FTS5 search across chats, workspace records, and Cantrip Memory notes
+      cantrip records [TASK_UUID] [--task NAME] [--query TEXT] [--json]
+                                  Query Home task workspace records directly from state.sqlite
       cantrip sandbox [status | profile TAB_ID | test | set TAB_ID MODE] [--json]
                                   Inspect, test, or configure macOS Seatbelt workspace sandboxing
       cantrip telemetry summary [--days N] [--by model|tab|hook] [--json]
@@ -1613,15 +1625,27 @@ enum CantripCLI {
         var text = words.joined(separator: " ")
         var title: String?
         if let taskID {
-            let data = (try? Data(contentsOf: CantripHomeStore.tasksFile)) ?? Data()
-            let tasks = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
-            guard let task = tasks.first(where: { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) == taskID }) else {
+            var matchedTitle: String?
+            var matchedPrompt: String?
+            if let sqliteTasks = try? StateStore.shared.loadTasks(),
+               let found = sqliteTasks.first(where: { $0.id == taskID }) {
+                matchedTitle = found.title
+                matchedPrompt = found.prompt
+            } else {
+                let data = (try? Data(contentsOf: CantripHomeStore.tasksFile)) ?? Data()
+                let tasks = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] ?? []
+                if let task = tasks.first(where: { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) == taskID }) {
+                    matchedTitle = task["title"] as? String ?? "Untitled task"
+                    matchedPrompt = task["prompt"] as? String ?? ""
+                }
+            }
+            guard let foundTitle = matchedTitle else {
                 throw Failure(message: "No Home task \(taskID.uuidString).")
             }
-            title = task["title"] as? String ?? "Untitled task"
+            title = foundTitle
             if text.isEmpty {
                 // As a scheduled run sends it.
-                text = ChatSession.cantripHomeScheduledTaskPrefix + (title ?? "") + "\n\n" + (task["prompt"] as? String ?? "")
+                text = ChatSession.cantripHomeScheduledTaskPrefix + foundTitle + "\n\n" + (matchedPrompt ?? "")
             }
         } else if kind == .homeTask {
             title = "Test task"

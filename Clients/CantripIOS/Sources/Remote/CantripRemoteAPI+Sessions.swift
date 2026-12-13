@@ -15,11 +15,12 @@ extension CantripRemoteAPI {
         return response.session
     }
 
-    func sessionUpdate(id: String, revision: String?, afterMessageID: String? = nil) async throws -> CantripRemoteSession? {
+    func sessionUpdate(id: String, revision: String?, afterMessageID: String? = nil, afterSeq: UInt64? = nil) async throws -> CantripRemoteSession? {
         var path = "/api/v1/sessions/\(id)"
         let anchor = afterMessageID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
         var items: [URLQueryItem] = []
         if let revision { items.append(URLQueryItem(name: "revision", value: revision)) }
+        if let afterSeq { items.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
         if let anchor { items.append(URLQueryItem(name: "afterMessageID", value: anchor)) }
         if !items.isEmpty {
             var components = URLComponents()
@@ -31,7 +32,7 @@ extension CantripRemoteAPI {
         let response: CantripSessionUpdate = try await request(
             path: path,
             includeRecentExchanges: true,
-            revalidating: (revision == nil && anchor == nil) ? CantripSavedCopy.Part.tab(id) : nil,
+            revalidating: (revision == nil && anchor == nil && afterSeq == nil) ? CantripSavedCopy.Part.tab(id) : nil,
             keepAs: { ($0.session?.isDelta == true) ? nil : Self.savedPart(for: $0.session) }
         )
         if let session = response.session { return session }

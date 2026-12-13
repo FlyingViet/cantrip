@@ -362,6 +362,7 @@ final class ChatSession: ObservableObject {
             mcpAppContext.removeAll()
             updateCopilotSessionStorage()
             if isPrivate {
+                StateStore.shared.revokeSession(id)
                 RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
                 cancelInputs()
                 deleteTranscript()   // scrub anything already written
@@ -369,6 +370,7 @@ final class ChatSession: ObservableObject {
                 journalRetryTask?.cancel()
                 Log.write("session \(id.uuidString.prefix(8)): private mode ON")
             } else {
+                StateStore.shared.unrevokeSession(id)
                 do {
                     journal = try makeJournal(id)
                     journalError = nil
@@ -525,6 +527,11 @@ final class ChatSession: ObservableObject {
 
 
     // MARK: - Domain extension stored state
+    var hasOlderArchivedMessagesInSQLite = false
+    /// Unified monotonic per-session sequence cursor backed by `state.sqlite` (0 for private tabs).
+    var latestSeq: UInt64 {
+        (isPrivate || isLocalPrivate) ? 0 : StateStore.shared.latestSeq(for: id)
+    }
     var tabPreviewCache: (key: String, value: String?)?
     var fallbackModel: FallbackRun?
     var journalRetryTask: Task<Void, Never>?

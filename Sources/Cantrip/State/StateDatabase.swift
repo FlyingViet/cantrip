@@ -1,0 +1,647 @@
+import CryptoKit
+import Foundation
+import SQLite3
+
+/// Low-level, zero-dependency embedded SQLite WAL + FTS5 engine for Cantrip (`state.sqlite`).
+///
+/// Design invariants:
+/// - Uses system `libsqlite3` only (`import SQLite3`), compiled with `WAL`, `synchronous=NORMAL`,
+///   `foreign_keys=ON`, and a 5-second busy timeout for safe concurrent CLI + host access.
+/// - Schema upgrades are driven strictly by `PRAGMA user_version` inside `BEGIN IMMEDIATE`
+///   transactions so upgrades are atomic and idempotent across restarts.
+/// - Serializes access to the shared connection handle via `NSRecursiveLock` so multi-statement
+///   transactions never interleave across threads.
+/// - Large binary/JSON payloads (> `blobInlineLimit`, 64 KB) are stored content-addressed on disk
+///   under `blobsDirectory` with only metadata/path/SHA-256 hash kept in SQLite.
+final class StateDatabase: @unchecked Sendable {
+    enum Failure: Error, LocalizedError, CustomStringConvertible {
+        case sqlite(code: Int32, message: String)
+        case unsupportedFutureSchema(version: Int32, supported: Int32)
+        case closed
+        case corruptBlob(String)
+
+        var description: String {
+            switch self {
+            case .sqlite(let code, let message): return "SQLite error \(code): \(message)"
+            case .unsupportedFutureSchema(let found, let supported):
+                return "state.sqlite schema version \(found) is newer than supported version \(supported)."
+            case .closed: return "StateDatabase is closed."
+            case .corruptBlob(let hash): return "Referenced state blob \(hash.prefix(12)) could not be read."
+            }
+        }
+
+        var errorDescription: String? { description }
+    }
+
+    enum BindValue {
+        case null
+        case int64(Int64)
+        case double(Double)
+        case text(String)
+        case blob(Data)
+
+        static func int(_ value: Int) -> BindValue { .int64(Int64(value)) }
+        static func uint64(_ value: UInt64) -> BindValue { .int64(Int64(bitPattern: value)) }
+        static func bool(_ value: Bool) -> BindValue { .int64(value ? 1 : 0) }
+        static func optionalText(_ value: String?) -> BindValue { value.map(BindValue.text) ?? .null }
+        static func optionalDouble(_ value: Double?) -> BindValue { value.map(BindValue.double) ?? .null }
+        static func optionalInt64(_ value: Int64?) -> BindValue { value.map(BindValue.int64) ?? .null }
+    }
+
+    struct Migration {
+        let version: Int32
+        let statements: [String]
+    }
+
+    /// Current schema version stored in `PRAGMA user_version`.
+    static let currentSchemaVersion: Int32 = 1
+
+    /// Payloads larger than 64 KB are offloaded to content-addressed files on disk.
+    static let blobInlineLimit = 64 * 1024
+
+    static let migrations: [Migration] = [
+        Migration(
+            version: 1,
+            statements: [
+                """
+                CREATE TABLE IF NOT EXISTS meta (
+                    key TEXT PRIMARY KEY,
+                    value TEXT NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS blobs (
+                    hash TEXT PRIMARY KEY,
+                    relative_path TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    mime_type TEXT NOT NULL DEFAULT 'application/json',
+                    created_at REAL NOT NULL
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL DEFAULT '',
+                    custom_title TEXT,
+                    workdir TEXT,
+                    backend TEXT,
+                    section_id TEXT,
+                    is_locked INTEGER NOT NULL DEFAULT 0,
+                    is_home_run INTEGER NOT NULL DEFAULT 0,
+                    specialist_agent_id TEXT,
+                    metadata_json TEXT,
+                    last_seq INTEGER NOT NULL DEFAULT 0,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_sessions_updated ON sessions(updated_at DESC)",
+                """
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    session_id TEXT NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    role TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    author TEXT,
+                    run_id TEXT,
+                    thread_id TEXT,
+                    created_at REAL,
+                    completed_at REAL,
+                    updated_at REAL NOT NULL,
+                    seq INTEGER NOT NULL DEFAULT 0,
+                    payload_json TEXT NOT NULL,
+                    payload_blob_hash TEXT,
+                    FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_messages_session_ordinal ON messages(session_id, ordinal)",
+                "CREATE INDEX IF NOT EXISTS idx_messages_session_seq ON messages(session_id, seq)",
+                "CREATE INDEX IF NOT EXISTS idx_messages_session_run ON messages(session_id, run_id)",
+                """
+                CREATE TABLE IF NOT EXISTS session_events (
+                    session_id TEXT NOT NULL,
+                    seq INTEGER NOT NULL,
+                    timestamp REAL NOT NULL,
+                    run_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    message_id TEXT,
+                    payload_json TEXT NOT NULL,
+                    payload_blob_hash TEXT,
+                    sse_event TEXT,
+                    sse_json TEXT,
+                    PRIMARY KEY (session_id, seq),
+                    FOREIGN KEY(session_id) REFERENCES sessions(id) ON DELETE CASCADE
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_session_events_run ON session_events(session_id, run_id, seq)",
+                "CREATE INDEX IF NOT EXISTS idx_session_events_msg ON session_events(session_id, message_id, seq)",
+                """
+                CREATE TABLE IF NOT EXISTS tasks (
+                    id TEXT PRIMARY KEY,
+                    position INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    enabled INTEGER NOT NULL,
+                    state TEXT NOT NULL,
+                    has_schedule INTEGER NOT NULL,
+                    next_run_at REAL,
+                    last_run_at REAL,
+                    owner_agent_id TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_blob_hash TEXT
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_tasks_position ON tasks(position ASC)",
+                """
+                CREATE TABLE IF NOT EXISTS workspace_records (
+                    id TEXT PRIMARY KEY,
+                    task_id TEXT NOT NULL,
+                    position INTEGER NOT NULL,
+                    title TEXT NOT NULL,
+                    body_text TEXT NOT NULL,
+                    values_json TEXT NOT NULL,
+                    values_blob_hash TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL,
+                    FOREIGN KEY(task_id) REFERENCES tasks(id) ON DELETE CASCADE
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_workspace_records_task_pos ON workspace_records(task_id, position ASC)",
+                """
+                CREATE TABLE IF NOT EXISTS artifacts (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    relative_path TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    mime_type TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL,
+                    created_at REAL NOT NULL
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_artifacts_created ON artifacts(created_at DESC)",
+                """
+                CREATE TABLE IF NOT EXISTS handoffs (
+                    id TEXT PRIMARY KEY,
+                    source_kind TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    child_id TEXT,
+                    status TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    created_at REAL NOT NULL,
+                    finished_at REAL,
+                    payload_json TEXT NOT NULL,
+                    payload_blob_hash TEXT
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_handoffs_created ON handoffs(created_at DESC)",
+                """
+                CREATE TABLE IF NOT EXISTS background_runs (
+                    id TEXT PRIMARY KEY,
+                    position INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    task_id TEXT,
+                    label TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    started_at REAL NOT NULL,
+                    finished_at REAL,
+                    payload_json TEXT NOT NULL,
+                    payload_blob_hash TEXT
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_background_runs_pos ON background_runs(position ASC)",
+                """
+                CREATE TABLE IF NOT EXISTS background_jobs (
+                    id TEXT PRIMARY KEY,
+                    kind TEXT NOT NULL,
+                    task_id TEXT,
+                    state TEXT NOT NULL,
+                    due_at REAL NOT NULL,
+                    payload_json TEXT NOT NULL,
+                    payload_blob_hash TEXT
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_background_jobs_due ON background_jobs(due_at ASC)",
+                """
+                CREATE TABLE IF NOT EXISTS idempotency_keys (
+                    session_id TEXT NOT NULL,
+                    client_message_id TEXT NOT NULL,
+                    request_digest TEXT NOT NULL,
+                    message_id TEXT,
+                    queued INTEGER NOT NULL,
+                    accepted_at REAL NOT NULL,
+                    PRIMARY KEY (session_id, client_message_id)
+                )
+                """,
+                "CREATE INDEX IF NOT EXISTS idx_idempotency_accepted ON idempotency_keys(accepted_at ASC)",
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
+                    body,
+                    author,
+                    session_id UNINDEXED,
+                    message_id UNINDEXED,
+                    role UNINDEXED,
+                    created_at UNINDEXED,
+                    tokenize='porter unicode61'
+                )
+                """,
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS workspace_records_fts USING fts5(
+                    title,
+                    body,
+                    task_title,
+                    task_id UNINDEXED,
+                    record_id UNINDEXED,
+                    updated_at UNINDEXED,
+                    tokenize='porter unicode61'
+                )
+                """,
+                """
+                CREATE TABLE IF NOT EXISTS memory_files (
+                    path TEXT PRIMARY KEY,
+                    mtime REAL NOT NULL,
+                    size INTEGER NOT NULL
+                )
+                """,
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+                    body,
+                    heading,
+                    path UNINDEXED,
+                    stamp UNINDEXED,
+                    kind UNINDEXED,
+                    tokenize='porter unicode61'
+                )
+                """,
+            ]
+        ),
+    ]
+
+    let url: URL
+    let blobsDirectory: URL
+    let blobInlineLimit: Int
+    private var db: OpaquePointer?
+    private let lock = NSRecursiveLock()
+    private var transactionDepth = 0
+
+    init(
+        url: URL = CantripPaths.stateDatabase,
+        blobsDirectory: URL? = nil,
+        blobInlineLimit: Int = StateDatabase.blobInlineLimit
+    ) throws {
+        self.url = url
+        self.blobsDirectory = blobsDirectory
+            ?? url.deletingLastPathComponent().appendingPathComponent("blobs", isDirectory: true)
+        self.blobInlineLimit = max(1024, blobInlineLimit)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700]
+        )
+        var handle: OpaquePointer?
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+        let rc = sqlite3_open_v2(url.path, &handle, flags, nil)
+        guard rc == SQLITE_OK, let handle else {
+            let message = handle.map { String(cString: sqlite3_errmsg($0)) } ?? "open failed"
+            sqlite3_close(handle)
+            throw Failure.sqlite(code: rc, message: message)
+        }
+        db = handle
+        sqlite3_busy_timeout(handle, 5_000)
+        do {
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try configurePragmas()
+            try applyMigrations()
+        } catch {
+            close()
+            throw error
+        }
+    }
+
+    deinit {
+        close()
+    }
+
+    func close() {
+        lock.lock()
+        defer { lock.unlock() }
+        if let db {
+            sqlite3_wal_checkpoint_v2(db, nil, SQLITE_CHECKPOINT_PASSIVE, nil, nil)
+            sqlite3_close(db)
+        }
+        db = nil
+    }
+
+    /// Runs a WAL checkpoint (e.g. before clean shutdown or portable export).
+    @discardableResult
+    func checkpointWAL(truncate: Bool = false) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { return false }
+        let mode = truncate ? SQLITE_CHECKPOINT_TRUNCATE : SQLITE_CHECKPOINT_PASSIVE
+        return sqlite3_wal_checkpoint_v2(db, nil, mode, nil, nil) == SQLITE_OK
+    }
+
+    func schemaVersion() throws -> Int32 {
+        var version: Int32 = 0
+        try query("PRAGMA user_version") { row in
+            version = sqlite3_column_int(row, 0)
+        }
+        return version
+    }
+
+    func pragmaString(_ name: String) throws -> String {
+        var value = ""
+        try query("PRAGMA \(name)") { row in
+            value = Self.columnText(row, 0)
+        }
+        return value
+    }
+
+    func pragmaInt(_ name: String) throws -> Int32 {
+        var value: Int32 = 0
+        try query("PRAGMA \(name)") { row in
+            value = sqlite3_column_int(row, 0)
+        }
+        return value
+    }
+
+    func meta(_ key: String) throws -> String? {
+        var value: String?
+        try query("SELECT value FROM meta WHERE key = ?", [.text(key)]) { row in
+            value = Self.columnText(row, 0)
+        }
+        return value
+    }
+
+    func setMeta(_ key: String, value: String) throws {
+        try run(
+            "INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)",
+            [.text(key), .text(value)]
+        )
+    }
+
+    // MARK: - Transactions & Queries
+
+    @discardableResult
+    func inTransaction<T>(_ body: () throws -> T) throws -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        guard db != nil else { throw Failure.closed }
+        let isOuter = transactionDepth == 0
+        let savepoint = "sp_\(transactionDepth)"
+        if isOuter {
+            try execute("BEGIN IMMEDIATE")
+        } else {
+            try execute("SAVEPOINT \(savepoint)")
+        }
+        transactionDepth += 1
+        do {
+            let result = try body()
+            transactionDepth -= 1
+            if isOuter {
+                try execute("COMMIT")
+            } else {
+                try execute("RELEASE SAVEPOINT \(savepoint)")
+            }
+            return result
+        } catch {
+            transactionDepth -= 1
+            if isOuter {
+                try? execute("ROLLBACK")
+            } else {
+                try? execute("ROLLBACK TO SAVEPOINT \(savepoint)")
+                try? execute("RELEASE SAVEPOINT \(savepoint)")
+            }
+            throw error
+        }
+    }
+
+    func execute(_ sql: String) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { throw Failure.closed }
+        var errMsg: UnsafeMutablePointer<CChar>?
+        let rc = sqlite3_exec(db, sql, nil, nil, &errMsg)
+        if rc != SQLITE_OK {
+            let msg = errMsg.map { String(cString: $0) } ?? String(cString: sqlite3_errmsg(db))
+            sqlite3_free(errMsg)
+            throw Failure.sqlite(code: rc, message: msg)
+        }
+    }
+
+    func run(_ sql: String, _ bindings: [BindValue] = []) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { throw Failure.closed }
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        try bind(bindings, to: stmt, on: db)
+        let rc = sqlite3_step(stmt)
+        guard rc == SQLITE_DONE || rc == SQLITE_ROW else {
+            throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
+        }
+    }
+
+    func query(_ sql: String, _ bindings: [BindValue] = [], _ onRow: (OpaquePointer) throws -> Void) throws {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let db else { throw Failure.closed }
+        let stmt = try prepare(sql, on: db)
+        defer { sqlite3_finalize(stmt) }
+        try bind(bindings, to: stmt, on: db)
+        while true {
+            let rc = sqlite3_step(stmt)
+            if rc == SQLITE_ROW {
+                try onRow(stmt)
+            } else if rc == SQLITE_DONE {
+                break
+            } else {
+                throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
+            }
+        }
+    }
+
+    // MARK: - External Blob Offloading (> 64 KB)
+
+    /// Stores `data` inline as UTF-8 text when `data.count <= blobInlineLimit`, or writes a
+    /// content-addressed file under `blobsDirectory` and records metadata in `blobs` when larger.
+    func encodePayload(_ data: Data, mimeType: String = "application/json") throws -> (inline: String, blobHash: String?) {
+        if data.count <= blobInlineLimit, let inline = String(data: data, encoding: .utf8) {
+            return (inline, nil)
+        }
+        let hash = try storeBlob(data, mimeType: mimeType)
+        return ("", hash)
+    }
+
+    /// Resolves a payload stored either inline (`inline`) or via `blobHash`.
+    func decodePayload(inline: String, blobHash: String?) throws -> Data {
+        if let blobHash, !blobHash.isEmpty {
+            return try loadBlob(hash: blobHash)
+        }
+        return Data(inline.utf8)
+    }
+
+    /// Writes `data` content-addressed under `blobsDirectory/<h[0..1]>/<hash>.blob` and indexes it.
+    @discardableResult
+    func storeBlob(_ data: Data, mimeType: String = "application/octet-stream") throws -> String {
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let prefix = String(hash.prefix(2))
+        let relativePath = "\(prefix)/\(hash).blob"
+        let targetURL = blobsDirectory.appendingPathComponent(relativePath)
+        let dirURL = targetURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: targetURL.path) {
+            try FileManager.default.createDirectory(
+                at: dirURL,
+                withIntermediateDirectories: true,
+                attributes: [.posixPermissions: 0o700]
+            )
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dirURL.path)
+            try data.write(to: targetURL, options: [.atomic])
+            try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: targetURL.path)
+        }
+        try run(
+            """
+            INSERT OR IGNORE INTO blobs(hash, relative_path, size_bytes, mime_type, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            [.text(hash), .text(relativePath), .int(data.count), .text(mimeType), .double(Date().timeIntervalSince1970)]
+        )
+        return hash
+    }
+
+    func loadBlob(hash: String) throws -> Data {
+        var relativePath: String?
+        try query("SELECT relative_path FROM blobs WHERE hash = ?", [.text(hash)]) { row in
+            relativePath = Self.columnText(row, 0)
+        }
+        let path = relativePath ?? "\(String(hash.prefix(2)))/\(hash).blob"
+        let fileURL = blobsDirectory.appendingPathComponent(path)
+        guard let data = try? Data(contentsOf: fileURL) else {
+            throw Failure.corruptBlob(hash)
+        }
+        return data
+    }
+
+    /// Removes blob metadata and files no longer referenced by any table.
+    @discardableResult
+    func pruneUnreferencedBlobs() throws -> Int {
+        var orphans: [(hash: String, relativePath: String)] = []
+        try inTransaction {
+            try query(
+                """
+                SELECT hash, relative_path FROM blobs
+                WHERE hash NOT IN (
+                    SELECT payload_blob_hash FROM messages WHERE payload_blob_hash IS NOT NULL
+                    UNION SELECT payload_blob_hash FROM session_events WHERE payload_blob_hash IS NOT NULL
+                    UNION SELECT payload_blob_hash FROM tasks WHERE payload_blob_hash IS NOT NULL
+                    UNION SELECT values_blob_hash FROM workspace_records WHERE values_blob_hash IS NOT NULL
+                    UNION SELECT payload_blob_hash FROM handoffs WHERE payload_blob_hash IS NOT NULL
+                    UNION SELECT payload_blob_hash FROM background_runs WHERE payload_blob_hash IS NOT NULL
+                    UNION SELECT payload_blob_hash FROM background_jobs WHERE payload_blob_hash IS NOT NULL
+                )
+                """
+            ) { row in
+                orphans.append((Self.columnText(row, 0), Self.columnText(row, 1)))
+            }
+            for item in orphans {
+                try run("DELETE FROM blobs WHERE hash = ?", [.text(item.hash)])
+            }
+        }
+        for item in orphans {
+            try? FileManager.default.removeItem(at: blobsDirectory.appendingPathComponent(item.relativePath))
+        }
+        return orphans.count
+    }
+
+    // MARK: - Column Helpers
+
+    static func columnText(_ stmt: OpaquePointer, _ index: Int32) -> String {
+        sqlite3_column_text(stmt, index).map { String(cString: $0) } ?? ""
+    }
+
+    static func columnOptionalText(_ stmt: OpaquePointer, _ index: Int32) -> String? {
+        guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+        return sqlite3_column_text(stmt, index).map { String(cString: $0) }
+    }
+
+    static func columnOptionalDouble(_ stmt: OpaquePointer, _ index: Int32) -> Double? {
+        guard sqlite3_column_type(stmt, index) != SQLITE_NULL else { return nil }
+        return sqlite3_column_double(stmt, index)
+    }
+
+    static func columnInt64(_ stmt: OpaquePointer, _ index: Int32) -> Int64 {
+        sqlite3_column_int64(stmt, index)
+    }
+
+    static func columnUInt64(_ stmt: OpaquePointer, _ index: Int32) -> UInt64 {
+        UInt64(bitPattern: sqlite3_column_int64(stmt, index))
+    }
+
+    // MARK: - Setup & Migrations
+
+    private func configurePragmas() throws {
+        try execute("PRAGMA journal_mode = WAL")
+        try execute("PRAGMA synchronous = NORMAL")
+        try execute("PRAGMA foreign_keys = ON")
+        try execute("PRAGMA temp_store = MEMORY")
+        // Ensure WAL/SHM sidecar files stay strictly owner-only once created.
+        for suffix in ["-wal", "-shm"] {
+            let sidecar = url.path + suffix
+            if FileManager.default.fileExists(atPath: sidecar) {
+                try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: sidecar)
+            }
+        }
+    }
+
+    private func applyMigrations() throws {
+        let current = try schemaVersion()
+        if current > Self.currentSchemaVersion {
+            throw Failure.unsupportedFutureSchema(version: current, supported: Self.currentSchemaVersion)
+        }
+        for migration in Self.migrations where migration.version > current {
+            try inTransaction {
+                for sql in migration.statements {
+                    try execute(sql)
+                }
+                try execute("PRAGMA user_version = \(migration.version)")
+            }
+        }
+    }
+
+    private func prepare(_ sql: String, on db: OpaquePointer) throws -> OpaquePointer {
+        var stmt: OpaquePointer?
+        let rc = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
+        guard rc == SQLITE_OK, let stmt else {
+            throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
+        }
+        return stmt
+    }
+
+    private func bind(_ bindings: [BindValue], to stmt: OpaquePointer, on db: OpaquePointer) throws {
+        let transient = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
+        for (offset, value) in bindings.enumerated() {
+            let idx = Int32(offset + 1)
+            let rc: Int32
+            switch value {
+            case .null:
+                rc = sqlite3_bind_null(stmt, idx)
+            case .int64(let v):
+                rc = sqlite3_bind_int64(stmt, idx, v)
+            case .double(let v):
+                rc = sqlite3_bind_double(stmt, idx, v)
+            case .text(let s):
+                rc = sqlite3_bind_text(stmt, idx, s, -1, transient)
+            case .blob(let data):
+                rc = data.withUnsafeBytes { raw in
+                    sqlite3_bind_blob(stmt, idx, raw.baseAddress, Int32(data.count), transient)
+                }
+            }
+            guard rc == SQLITE_OK else {
+                throw Failure.sqlite(code: rc, message: String(cString: sqlite3_errmsg(db)))
+            }
+        }
+    }
+}

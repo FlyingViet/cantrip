@@ -9,7 +9,8 @@ import CryptoKit
 @MainActor
 final class RemoteMessageIdempotencyStore {
     static let shared = RemoteMessageIdempotencyStore(
-        fileURL: CantripPaths.cache.appendingPathComponent("remote-idempotency.json")
+        fileURL: CantripPaths.cache.appendingPathComponent("remote-idempotency.json"),
+        stateStore: .shared
     )
 
     nonisolated static let defaultTTL: TimeInterval = 24 * 60 * 60
@@ -80,6 +81,7 @@ final class RemoteMessageIdempotencyStore {
     }
 
     private let fileURL: URL?
+    private let stateStore: StateStore?
     private let ttl: TimeInterval
     private let maxRecords: Int
     private let now: () -> Date
@@ -90,11 +92,13 @@ final class RemoteMessageIdempotencyStore {
 
     init(
         fileURL: URL? = nil,
+        stateStore: StateStore? = nil,
         ttl: TimeInterval = RemoteMessageIdempotencyStore.defaultTTL,
         maxRecords: Int = RemoteMessageIdempotencyStore.maximumRecords,
         now: @escaping () -> Date = Date.init
     ) {
         self.fileURL = fileURL
+        self.stateStore = stateStore
         self.ttl = ttl
         self.maxRecords = maxRecords
         self.now = now
@@ -171,8 +175,19 @@ final class RemoteMessageIdempotencyStore {
             pending.resolve(.success(record))
         }
         pruneExpired()
-        if persist {
-            savePersisted()
+        if persist && !StateStore.isExcludedSession(record.sessionID) {
+            if let stateStore {
+                try? stateStore.upsertIdempotencyRow(StateStore.IdempotencyRow(
+                    sessionID: record.sessionID,
+                    clientMessageID: record.clientMessageID,
+                    requestDigest: record.requestDigest,
+                    messageID: record.messageID,
+                    queued: record.queued,
+                    acceptedAt: record.acceptedAt
+                ))
+            } else {
+                savePersisted()
+            }
         }
         return record
     }
@@ -193,7 +208,9 @@ final class RemoteMessageIdempotencyStore {
         let before = persistentKeys.count
         completed = completed.filter { $0.key.sessionID != sessionID }
         persistentKeys = persistentKeys.filter { $0.sessionID != sessionID }
-        if persistentKeys.count != before {
+        if let stateStore {
+            try? stateStore.deleteIdempotencyRows(for: sessionID)
+        } else if persistentKeys.count != before {
             savePersisted()
         }
     }
@@ -218,19 +235,57 @@ final class RemoteMessageIdempotencyStore {
             }
         }
         if changedPersistent {
-            savePersisted()
+            if let stateStore {
+                try? stateStore.pruneIdempotencyRows(cutoff: cutoff, maxRecords: maxRecords)
+            } else {
+                savePersisted()
+            }
         }
     }
 
     private func loadPersisted() {
+        let cutoff = now().addingTimeInterval(-ttl)
+        if let stateStore {
+            do {
+                let rows = try stateStore.loadIdempotencyRows(since: cutoff)
+                for row in rows {
+                    let rec = Record(
+                        sessionID: row.sessionID,
+                        clientMessageID: row.clientMessageID,
+                        requestDigest: row.requestDigest,
+                        messageID: row.messageID,
+                        queued: row.queued,
+                        acceptedAt: row.acceptedAt
+                    )
+                    let key = Key(sessionID: rec.sessionID, clientMessageID: rec.clientMessageID)
+                    completed[key] = rec
+                    persistentKeys.insert(key)
+                }
+                if !rows.isEmpty {
+                    pruneExpired()
+                    return
+                }
+            } catch {
+                Log.write("remote-control: could not load SQLite idempotency cache: \(error.localizedDescription)")
+            }
+        }
         guard let fileURL else { return }
         do {
             guard let records = try PrivateFile.read([Record].self, from: fileURL) else { return }
-            let cutoff = now().addingTimeInterval(-ttl)
-            for record in records where record.acceptedAt >= cutoff {
+            for record in records where record.acceptedAt >= cutoff && !StateStore.isExcludedSession(record.sessionID) {
                 let key = Key(sessionID: record.sessionID, clientMessageID: record.clientMessageID)
                 completed[key] = record
                 persistentKeys.insert(key)
+                if let stateStore {
+                    try? stateStore.upsertIdempotencyRow(StateStore.IdempotencyRow(
+                        sessionID: record.sessionID,
+                        clientMessageID: record.clientMessageID,
+                        requestDigest: record.requestDigest,
+                        messageID: record.messageID,
+                        queued: record.queued,
+                        acceptedAt: record.acceptedAt
+                    ))
+                }
             }
             pruneExpired()
         } catch {

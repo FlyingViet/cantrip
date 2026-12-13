@@ -280,6 +280,12 @@ final class HostServices {
         .debounce(for: .seconds(1), scheduler: DispatchQueue.main)
         .sink { enabled, indexed, path in
             if enabled && indexed { MemoryStore.prepareSearchIndex(path: path) } else { MemoryStore.removeSearchIndex() }
+            if enabled, !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let vault = URL(fileURLWithPath: (path as NSString).expandingTildeInPath, isDirectory: true)
+                DispatchQueue.global(qos: .utility).async {
+                    _ = try? StateStore.shared.refreshMemoryIndex(vault: vault)
+                }
+            }
         }
         .store(in: &cancellables)
 
