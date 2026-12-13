@@ -7,8 +7,9 @@
 Open apps, calculate, run tasks, orchestrate Specialist Agents, build offline
 interactive Spaces, or talk hands-free with full-duplex voice. Cantrip drives
 Claude Code, GitHub Copilot CLI, OpenAI Codex CLI, Google Antigravity (`agy`),
-or your own OpenAI-compatible model server. Bring an authenticated backend;
-provider charges and usage limits still apply.
+any Agent Client Protocol (ACP) stdio coding CLI (such as OpenCode, Gemini CLI,
+Kiro, or custom binaries), or your own OpenAI-compatible model server. Bring an
+authenticated backend; provider charges and usage limits still apply.
 
 **[User Guide](docs/README.md)** ·
 [Mac setup](docs/getting-started-macos.md) ·
@@ -195,8 +196,11 @@ connect to the same live sessions over LAN or Tailscale.
   interactive places/maps, links, menus/orders (with thumbnails and Copy Image),
   and one live elapsed/ETA card per build, test, or transfer across every
   client. [Cards](docs/cards.md)
-- **Backends, dynamic Model Tiers & Private Local:** switch seamlessly between
+- **Backends, generic ACP, dynamic Model Tiers & Private Local:** switch seamlessly between
   Claude Code, GitHub Copilot CLI, OpenAI Codex CLI, Google Antigravity (`agy`),
+  any generic **Agent Client Protocol (ACP)** JSON-RPC 2.0 stdio coding CLI
+  (OpenCode, Gemini CLI, Kiro, or custom profiles with full policy, Seatbelt
+  sandbox, approval cards, streaming, session resume, and mid-chat switching),
   and local Ollama / OpenAI-compatible servers (`oMLX`, `LM Studio`,
   `mlx-serve`) with dynamic **Fast / Standard / Deep** tiers, a strict
   **Private Local** tab (no tools, no cloud fallback), and an OpenAI-compatible

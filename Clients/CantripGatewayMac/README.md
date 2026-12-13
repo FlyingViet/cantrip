@@ -88,6 +88,7 @@ you click **Pair**.
 | Direct address | The Cantrip Mac can't run Tailscale (e.g. a work laptop) | Set **Direct port** (e.g. `8766`) in that Mac's Cantrip settings, then enter **Direct address** as `IP:port`, e.g. `192.168.0.152:8766`. Works wherever this Mac can route to that IP, such as through a home router's Tailscale subnet route. |
 
 Every route is end-to-end encrypted with the pairing token. The connection code, host API
+(including `/api/v1/acp/profiles` for generic Agent Client Protocol coding CLI profiles)
 and capability checks are shared with the iPhone app; see
 [Host API](../CantripIOS/README.md#host-api) in the Cantrip Agent README and
 Cantrip's [remote-control guide](https://github.com/FlyingViet/cantrip/blob/main/docs/remote-control.md).

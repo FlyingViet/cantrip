@@ -280,6 +280,8 @@ extension ChatSession {
         case .codex:
             let m = codex.modelOverride ?? settings.codexModel
             return m.isEmpty ? (settings.codexAvailableModels.first { $0.isDefault }?.id ?? "codex") : m
+        case .acp:
+            return acp.resolvedProfile()?.name ?? "acp"
         default:
             return nil
         }
@@ -670,7 +672,7 @@ extension ChatSession {
     var backendKeepsSession: Bool {
         if isLocalPrivate { return false }
         switch currentRunBackend ?? effectiveBackendKind {
-        case .claudeCode, .codex, .antigravity: return true
+        case .claudeCode, .codex, .antigravity, .acp: return true
         // copilotRemote keeps its ACP session while the app runs, but an
         // interrupted turn's context isn't replayable — inject like the
         // other stateless backends.
@@ -1333,6 +1335,7 @@ extension ChatSession {
         copilotRemote.reset()
         codex.reset()
         antigravity.reset()
+        acp.reset()
         localModel.reset()
         privateLocalModel.reset()
     }

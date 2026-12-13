@@ -184,4 +184,49 @@ struct CantripHomeActionRequest: Equatable {
             self.init(kind: .other, tool: name)
         }
     }
+
+    /// A generic Agent Client Protocol (ACP) `session/request_permission` tool call.
+    /// Fails closed: unknown or omitted `kind` maps to `.other` so it is always checked by policy.
+    init(acpTool tool: [String: Any]) {
+        let raw = tool["rawInput"] as? [String: Any] ?? [:]
+        var paths = ((tool["locations"] as? [[String: Any]]) ?? []).compactMap { $0["path"] as? String }
+        for key in ["path", "filePath", "file_path", "fileName", "target", "destination"] {
+            if let p = raw[key] as? String, !p.isEmpty { paths.append(p) }
+        }
+        let kind = (tool["kind"] as? String ?? "").lowercased()
+        let title = tool["title"] as? String ?? ""
+        switch kind {
+        case "execute":
+            let command = raw["command"] as? String
+                ?? raw["fullCommandText"] as? String
+                ?? raw["cmd"] as? String
+                ?? title
+            let cwd = (raw["cwd"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            self.init(kind: .shell, command: command, cwd: cwd, paths: paths)
+        case "edit", "move":
+            self.init(kind: .write, paths: paths, tool: title.isEmpty ? kind : title, writesFiles: true)
+        case "delete":
+            let cmd = paths.isEmpty
+                ? (raw["command"] as? String ?? title)
+                : "rm -- " + paths.map { "'\($0.replacingOccurrences(of: "'", with: "'\\''"))'" }.joined(separator: " ")
+            self.init(kind: .shell, command: cmd, paths: paths, writesFiles: true)
+        case "read", "search":
+            self.init(kind: .read, paths: paths, tool: title.isEmpty ? kind : title, readOnly: true)
+        case "fetch":
+            let url = raw["url"] as? String ?? raw["uri"] as? String ?? raw["query"] as? String
+            self.init(kind: .url, url: url, tool: title.isEmpty ? "fetch" : title, readOnly: true)
+        default:
+            if !title.isEmpty {
+                let parts = title.components(separatedBy: "__")
+                if parts.count >= 3, parts[0] == "mcp" {
+                    self.init(kind: .mcp, server: parts[1], tool: parts[2...].joined(separator: "__"),
+                              mcpArguments: Self.formatMCPArguments(raw))
+                } else {
+                    self.init(kind: .mcp, tool: title, mcpArguments: Self.formatMCPArguments(raw))
+                }
+            } else {
+                self.init(kind: .other, paths: paths, tool: kind.isEmpty ? "acp_tool" : kind)
+            }
+        }
+    }
 }

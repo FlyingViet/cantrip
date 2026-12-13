@@ -2,6 +2,8 @@ import Foundation
 
 struct CopilotModelInfo: Codable, Equatable, Identifiable {
     let id: String
+    /// Optional human-friendly label (used by ACP agent profiles so pickers show "OpenCode" for id "opencode").
+    var displayName: String? = nil
     var contextWindow: Int?
     var maxOutputTokens: Int?
     /// nil means unknown; an empty list means effort is not supported.

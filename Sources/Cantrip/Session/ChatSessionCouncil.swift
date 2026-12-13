@@ -41,6 +41,12 @@ extension ChatSession {
                 readOnly: true,
                 modelOverride: member.model.isEmpty ? nil : member.model
             )
+        case .acp:
+            fresh = ACPBackend(
+                persistKey: TabDefaults.councilACP(id, seat: index, model: member.model),
+                readOnly: true,
+                modelOverride: member.model.isEmpty ? nil : member.model
+            )
         case .localModel:
             let b = OpenAICompatibleBackend()
             b.modelOverride = member.model.isEmpty ? nil : member.model

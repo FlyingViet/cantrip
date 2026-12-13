@@ -746,6 +746,8 @@ enum DuplexVoiceBrainPlanner {
             return ToolLocator.shared.copilot(configured: settings.copilotPath) != nil
         case .localModel:
             return !settings.localBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .acp:
+            return settings.effectiveACPProfiles.contains { ACPAgentProfileStore.resolveExecutable($0.executable) != nil }
         case .copilotRemote:
             return false
         }
@@ -986,6 +988,7 @@ enum DuplexVoiceBrainPlanner {
         case .localModel: backendShort = "Local"
         case .copilot: backendShort = "Copilot"
         case .copilotRemote: backendShort = "Remote"
+        case .acp: backendShort = "ACP"
         }
         let compactModel = modelName
             .replacingOccurrences(of: "claude-", with: "")
@@ -1477,6 +1480,20 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             agy.guardrail = guardrail
             agy.guardrailLabel = "Cantrip Voice"
             return agy
+
+        case .acp:
+            let acp = ACPBackend(
+                persistKey: "duplexVoice.acp.\(voiceSessionID.uuidString)",
+                readOnly: false,
+                modelOverride: target.model.isEmpty ? nil : target.model,
+                persistsSession: false
+            )
+            acp.tabID = voiceSessionID
+            acp.guardrail = guardrail
+            acp.guardrailLabel = "Cantrip Voice"
+            acp.homeProtocol = systemPrompt
+            acp.excludedMcpServers = excludedMCP
+            return acp
 
         case .localModel:
             let local = OpenAICompatibleBackend()

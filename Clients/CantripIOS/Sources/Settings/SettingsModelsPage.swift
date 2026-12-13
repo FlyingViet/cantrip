@@ -128,6 +128,32 @@ struct SettingsModelsPage: View {
                 }
             }
 
+            // Manage generic Agent Client Protocol (stdio JSON-RPC 2.0) CLI profiles on the paired Mac.
+            // Gate on the Mac's SettingsManifest advertising the `acp` section so older Macs show an update hint.
+            let hostSupportsACP = macSettings?.manifest == nil
+                || (macSettings?.manifest?.pages.contains { page in
+                    page.id == "models" && page.sections.contains { $0.id == "acp" }
+                } ?? false)
+            Section {
+                if hostSupportsACP {
+                    NavigationLink {
+                        CantripACPProfilesView(remote: remote)
+                            .settingsBack(to: SettingsDestination.models.title)
+                    } label: {
+                        Label("ACP Agents", systemImage: "terminal")
+                    }
+                    .disabled(!remote.isConfigured)
+                    .accessibilityIdentifier("settings.acpProfiles")
+                } else {
+                    Label("ACP Agents — Update Cantrip on your Mac to manage ACP profiles.", systemImage: "arrow.down.circle")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("settings.acpProfiles.updateMac")
+                }
+            } footer: {
+                Text("Configure OpenCode, Gemini CLI, Cursor ACP, Kiro, or any custom Agent Client Protocol stdio binary.")
+            }
+
             // "Add another backend…" retains every unavailable/not-installed backend with status & setup path.
             if !partitionedBackends.unavailable.isEmpty || !partitionedSections.unavailable.isEmpty {
                 unavailableBackendsSection

@@ -259,6 +259,7 @@ enum SettingsManifest {
             "localAPIKey": .bool(!s.localAPIKey.isEmpty),
             "localSystemPrompt": .string(s.localSystemPrompt),
             "acpAddress": .string(s.acpAddress),
+            "acpDefaultProfileID": .string(s.acpDefaultProfileID),
             "claudePath": .string(s.claudePath),
             "copilotPath": .string(s.copilotPath),
             "codexPath": .string(s.codexPath),
@@ -475,6 +476,16 @@ enum SettingsManifest {
         var acp = field("acpAddress", .text, "ACP server (host:port)",
                         help: "A Copilot CLI started with `copilot --acp --port 3000`, reached through a tunnel when it's on another machine.")
         acp.placeholder = "127.0.0.1:3000"
+        var acpProfile = field("acpDefaultProfileID", .choice, "Default ACP agent",
+                               help: "Which Agent Client Protocol (ACP) CLI profile new ACP tabs run (OpenCode, Gemini CLI, Cursor Agent, Kiro, or custom binaries).")
+        acpProfile.choices = [.init(value: .string(""), label: "Automatic (first available)")]
+            + s.effectiveACPProfiles.map { profile in
+                let ok = ACPAgentProfileStore.resolveExecutable(profile.executable) != nil
+                let label = ok ? "\(profile.name) (\(profile.commandSummary))" : "\(profile.name) — not found"
+                return .init(value: .string(profile.id), label: label)
+            }
+        let detectACP = SettingsField(key: "detectACPProfiles", kind: .action, label: "Detect Installed ACP Agents",
+                                      help: "Scans PATH for OpenCode, Gemini CLI, Cursor Agent, and Kiro.")
 
         // Tools
         let endpointOn = field("openAIEndpointEnabled", .toggle, "OpenAI-compatible API for apps on this Mac",
@@ -719,6 +730,11 @@ enum SettingsManifest {
                 SettingsSection(id: "antigravity", title: "Antigravity", link: true,
                                 summary: Self.summary([s.agyModel.isEmpty ? "" : s.agyModelLabel(s.agyModel), s.agyEffort]),
                                 fields: agyFields),
+                SettingsSection(id: "acp", title: "ACP Agents",
+                                footer: "Runs any Agent Client Protocol (JSON-RPC 2.0 stdio) coding CLI with Cantrip's policy, sandbox, approvals, and streaming.",
+                                link: true,
+                                summary: ACPAgentProfileStore.shared.profile(id: nil, defaultID: s.acpDefaultProfileID)?.name ?? "None configured",
+                                fields: [acpProfile, detectACP]),
                 SettingsSection(id: "local", title: "Local model", link: true, summary: s.localModel,
                                 fields: [localURL, localModel, localKey, localPrompt]),
                 SettingsSection(id: "copilotRemote", title: "Copilot Remote", link: true, summary: s.acpAddress, fields: [acp]),
@@ -1352,6 +1368,19 @@ enum SettingsManifest {
                     try StateBackup.runBackup(into: target)
                 }.value
                 return ["message": "Backed up state.sqlite (\(StorageUpkeep.format(res.bytes))) to \(res.destinationPath)."]
+            } catch {
+                throw SettingsManifestError(status: 422, message: error.localizedDescription)
+            }
+        case "detectACPProfiles":
+            do {
+                let res = try ACPAgentProfileStore.shared.mergeDetectedPresets()
+                s.reloadACPProfiles()
+                if s.acpDefaultProfileID.isEmpty, let first = s.effectiveACPProfiles.first {
+                    s.acpDefaultProfileID = first.id
+                }
+                return ["message": res.added == 0
+                    ? "Checked PATH for OpenCode, Gemini CLI, Cursor Agent, and Kiro — no new ACP agents found."
+                    : "Added \(res.added) detected ACP agent profile(s)."]
             } catch {
                 throw SettingsManifestError(status: 422, message: error.localizedDescription)
             }

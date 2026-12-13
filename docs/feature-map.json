@@ -945,6 +945,35 @@
           "Home/Familiar/Specialist/task turns use SQLite FTS5 BM25 top-K retrieval (memory_fts, workspace_records_fts, handoffs_fts, non-private messages_fts) in a bounded per-turn suffix while preserving byte-identical static system/protocol/CORE prefixes and recording PromptUsage retrieval telemetry"
         ]
       }
+    },
+    {
+      "id": "macos-acp-backend",
+      "platform": "macos",
+      "title": "Generic Agent Client Protocol (ACP) JSON-RPC 2.0 Stdio Backend Adapter & Cross-Client Profile Management",
+      "ownerPaths": [
+        "Sources/Cantrip/Backends/ACPAgentProfiles.swift",
+        "Sources/Cantrip/Backends/ACPClient.swift",
+        "Sources/Cantrip/Backends/ACPBackend.swift",
+        "Sources/Cantrip/RemoteControl/RemoteACPRoutes.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Settings.swift",
+        "Sources/Cantrip/Launcher/LauncherSettingsView.swift",
+        "Clients/CantripIOS/Sources/CantripACPProfiles.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsModelsPage.swift",
+        "Clients/CantripIOS/Sources/CantripModelSettings.swift"
+      ],
+      "navigation": "Open Settings › Models › ACP Agents on Mac Launcher, Cantrip Home Window, Cantrip Agent iOS, or Web Remote -> auto-detect presets (OpenCode, Gemini CLI, Cursor Agent, Kiro) or add/edit a custom ACP stdio profile, then select Backend = ACP and any profile in a tab's Model Settings with mid-chat backend switching.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-acp"]
+      },
+      "proof": {
+        "assertions": [
+          "Non-blocking O_NONBLOCK + DispatchSourceRead JSON-RPC 2.0 stdio transport executes initialize, session/new, session/load resume + fallback, session/prompt streaming (text, thoughts, tools, unified diffs, plan, slash commands, usage), in-band session/cancel, and crash recovery",
+          "Fail-closed AgentPolicyGate + WorkspaceSandbox + CantripHomeGuardrail + read-only council enforcement gates session/request_permission (never auto-selecting allow_always), workspace-contained O_NOFOLLOW + kernel F_GETPATH fs/* callbacks, and process-group-isolated safe-env-allowlisted terminal/* callbacks",
+          "Strict allowlisted child environment blocks DYLD_*/LD_*/unrelated host secrets, clears hidden profile env secrets when executable identity changes, and restarts subprocesses via environmentDigest on secret rotation",
+          "Per-tab backend/profile switching preserves Continue-where-you-left-off transcript continuity across Copilot, Claude Code, Codex, Antigravity, and ACP across Mac, Home Window, iOS/iPad/Duo, and Web"
+        ]
+      }
     }
   ]
 }

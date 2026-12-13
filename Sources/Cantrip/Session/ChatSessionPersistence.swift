@@ -371,6 +371,8 @@ extension ChatSession {
         let codexSelection = selection(for: .codex)
         codex.modelOverride = codexSelection.flatMap { $0.model.isEmpty ? nil : $0.model }
         codex.effortOverride = codexSelection.flatMap { $0.effort.isEmpty ? nil : $0.effort }
+        let acpSelection = selection(for: .acp)
+        acp.modelOverride = acpSelection.flatMap { $0.model.isEmpty ? nil : $0.model }
     }
 
     func saveTabMetadata(_ updated: SessionTabMetadata) throws {

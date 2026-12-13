@@ -29,12 +29,18 @@ struct CantripModelOption: Decodable, Identifiable, Equatable {
     }
 
     let id: String
+    var displayName: String? = nil
     var contextWindow: Int?
     var reasoningEfforts: [String]?
     var contextTiers: [String]?
     var defaultContextPromptTokens: Int?
     var longContextPromptTokens: Int?
     var price: Price?
+
+    var title: String {
+        let trimmed = displayName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? id : trimmed
+    }
 
     /// One line under the model in the picker: its context window and Copilot's price, if known.
     var summary: String? {
@@ -172,10 +178,10 @@ struct CantripModelSettings: Decodable, Equatable {
         return models.filter { !tierIDs.contains($0.id) }
     }
 
-    /// A model or tier as the picker names it: "Deep · Claude Opus 5.5".
+    /// A model or tier as the picker names it: "Deep · Claude Opus 5.5" or an ACP profile name.
     func label(_ id: String) -> String {
-        guard let tier = tier(id) else { return id }
-        return "\(tier.label) · \(tier.modelLabel)"
+        if let tier = tier(id) { return "\(tier.label) · \(tier.modelLabel)" }
+        return models.first(where: { $0.id == id })?.title ?? id
     }
 
     /// The Mac's default for this tab, as Auto names it.
@@ -947,7 +953,7 @@ struct CantripModelPickerList: View {
             ForEach(groups, id: \.title) { group in
                 Section(group.title) {
                     ForEach(group.models) { option in
-                        row(title: option.id, detail: option.summary, selected: current == option.id, id: option.id) {
+                        row(title: option.title, detail: option.summary, selected: current == option.id, id: option.id) {
                             choose(option.id)
                         }
                     }

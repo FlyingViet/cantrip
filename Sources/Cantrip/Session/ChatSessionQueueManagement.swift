@@ -89,6 +89,7 @@ extension ChatSession {
         claudeCode.terminateProcessForShutdown(graceSeconds: graceSeconds)
         codex.terminateProcessForShutdown(graceSeconds: graceSeconds)
         antigravity.terminateProcessForShutdown(graceSeconds: graceSeconds)
+        acp.terminateProcessForShutdown(graceSeconds: graceSeconds)
         localModel.terminateProcessForShutdown(graceSeconds: graceSeconds)
         privateLocalModel.terminateProcessForShutdown(graceSeconds: graceSeconds)
         for backend in backendOverrides.values {

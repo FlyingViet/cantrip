@@ -436,6 +436,8 @@ enum CantripHomeApproval: String {
             return (settings.allowActions || settings.agyPermissionMode == "bypassPermissions") ? .automatic : .ask
         case .codex:
             return (settings.allowActions || settings.codexPermissionMode == "bypassPermissions") ? .automatic : .ask
+        case .acp:
+            return settings.allowActions ? .automatic : .ask
         case .copilotRemote, .localModel:
             return .ask
         }

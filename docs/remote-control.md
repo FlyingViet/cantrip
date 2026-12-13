@@ -2374,6 +2374,25 @@ in `~/.config/cantrip/home-assistant.json` (mode `0600`) with `enabled`,
 `baseURL`/`token` (or `envFile` supplying `HA_URL` and `HA_TOKEN`),
 `defaultDevID`, optional per-watch `deviceIDs`, and optional `hostName`.
 
+## Generic ACP Agent Profiles
+
+Pairing-authenticated `GET /api/v1/acp/profiles` and `POST /api/v1/acp/profiles`
+let Mac, Home Window, Cantrip Agent iOS, and Web Remote clients manage generic
+Agent Client Protocol (JSON-RPC 2.0 over stdio) agent profiles stored in
+`~/Library/Application Support/Cantrip/acp-profiles.json` (`0600`).
+
+- `GET` returns `{defaultProfileID, profiles, presets, message?}` with each
+  profile's `id`, `name`, `executable`, `arguments`, optional `workingDirectory`,
+  `envKeys` (key names only; secret values are never sent back over REST),
+  `presetID`, `enabled`, `available`, `resolvedExecutable`, and `commandSummary`,
+  plus built-in presets (`opencode`, `gemini`, `cursor`, `kiro`).
+- `POST` accepts `{"action":"detect"}`, `{"action":"setDefault","id"}`,
+  `{"action":"delete","id"}`, or `{"action":"upsert","profile":{...},"setDefault"?}`.
+  Hidden environment secrets are preserved on metadata edits only when `executable`
+  and `arguments` are unchanged, and cleared automatically if the binary or
+  arguments change. Working directory overrides must pass workspace-root validation
+  (broad roots such as `/` and `~` are rejected).
+
 ## Understand what is available remotely
 
 | Situation | Behavior |

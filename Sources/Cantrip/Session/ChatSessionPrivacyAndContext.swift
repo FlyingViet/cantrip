@@ -36,6 +36,7 @@ extension ChatSession {
         }
         claudeCode.excludedMcpServers = excluded
         codex.excludedMcpServers = excluded
+        acp.excludedMcpServers = excluded
     }
 
     /// Compiles and registers the latest soft/hard policy and MCP server scope for a Specialist Agent
@@ -350,7 +351,7 @@ extension ChatSession {
     /// (refused per call); nil gives back what the last cloud run took away.
     func applyPrivacyCloudRestriction(_ restriction: PrivacyCloudRestriction?) {
         let backends: [AnyObject] = [copilot as AnyObject, copilotRemote as AnyObject, claudeCode, codex, antigravity,
-                                     localModel, privateLocalModel]
+                                     acp, localModel, privateLocalModel]
         for backend in backends { PrivacyRunRestrictions.set(restriction, for: backend) }
         let copilotBackend = copilot as? CopilotBackend
         let added = privacyAddedExclusions

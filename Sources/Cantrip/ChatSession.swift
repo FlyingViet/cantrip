@@ -418,6 +418,7 @@ final class ChatSession: ObservableObject {
     let copilotRemote = CopilotACPBackend()
     let codex: CodexBackend
     let antigravity: AntigravityBackend
+    let acp: ACPBackend
     let localModel = OpenAICompatibleBackend()
     /// Tests stand in for backends other than Copilot here.
     let backendOverrides: [BackendKind: Backend]
@@ -466,6 +467,7 @@ final class ChatSession: ObservableObject {
         case .copilotRemote: return copilotRemote
         case .codex: return codex
         case .antigravity: return antigravity
+        case .acp: return acp
         case .localModel: return localModel
         }
     }
@@ -487,11 +489,13 @@ final class ChatSession: ObservableObject {
         self.claudeCode = ClaudeCodeBackend(persistKey: TabDefaults.claudeSession(id))
         self.codex = CodexBackend(persistKey: TabDefaults.codexSession(id))
         self.antigravity = AntigravityBackend(persistKey: TabDefaults.antigravitySession(id))
+        self.acp = ACPBackend(persistKey: TabDefaults.acpSession(id))
         (copilotBackend as? CopilotBackend)?.tabID = id
         copilotRemote.tabID = id
         claudeCode.tabID = id
         codex.tabID = id
         antigravity.tabID = id
+        acp.tabID = id
         localModel.tabID = id
         do {
             journal = try makeJournal(id)
@@ -533,7 +537,7 @@ final class ChatSession: ObservableObject {
             // A child tab keeps Cantrip's blocked list too (it must not quit Cantrip, for one).
             : ChildTabStore.shared.isActiveChild(id) ? .attended : nil
         let guarded: [CantripHomeGuardedBackend?] = [
-            copilotBackend as? CantripHomeGuardedBackend, copilotRemote, claudeCode, antigravity, codex, localModel
+            copilotBackend as? CantripHomeGuardedBackend, copilotRemote, claudeCode, antigravity, codex, acp, localModel
         ]
         for backend in guarded { backend?.guardrail = guardrail }
         // Remember which agent files folders this session used (Home runs hand them to the log).
@@ -824,7 +828,7 @@ final class ChatSession: ObservableObject {
         case .localModel:
             return .local(baseURL: settings.localBaseURL, model: settings.localModel,
                           apiKey: settings.localAPIKey)
-        case .codex, .copilotRemote, .antigravity:
+        case .codex, .copilotRemote, .antigravity, .acp:
             return .unavailable("this backend does not expose isolated tool-free routing; use a manual override.")
         }
     }
@@ -1591,6 +1595,7 @@ final class ChatSession: ObservableObject {
             let excluded = cantripHomeTask != nil ? Set(CantripHomeTaskTools.disabledServers()) : []
             claudeCode.excludedMcpServers = excluded
             codex.excludedMcpServers = excluded
+            acp.excludedMcpServers = excluded
             if cantripHomeTask != nil { MCPHost.taskRunTabs.insert(id.uuidString) } else { MCPHost.taskRunTabs.remove(id.uuidString) }
             resetBackendConversations()
         }
@@ -1707,6 +1712,7 @@ final class ChatSession: ObservableObject {
             (copilot as? CantripHomeProtocolCarrier)?.homeProtocol = nil
             claudeCode.homeProtocol = nil
             codex.homeProtocol = nil
+            acp.homeProtocol = nil
         }
         if isSpecialistAgent {
             homeCarrier?.homeProtocol = specialistAgentChatProtocol(compiled: activeAgentPolicy)
