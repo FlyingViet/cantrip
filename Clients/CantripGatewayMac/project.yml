@@ -188,6 +188,7 @@ targets:
       - path: ../CantripIOS/Tests/CantripHooksClientTests.swift
       - path: ../CantripIOS/Tests/CantripFallbackRoutingTests.swift
       - path: ../CantripIOS/Tests/VoiceAuthorizationTests.swift
+      - path: ../CantripIOS/Tests/CantripBrowserPreviewTests.swift
     dependencies:
       - target: CantripGatewayMac
     settings:

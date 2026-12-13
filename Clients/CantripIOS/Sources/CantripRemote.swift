@@ -48,6 +48,14 @@ final class CantripRemoteModel: ObservableObject {
     @Published var inputContext: CantripInputContext?
     @Published var inputReplyID: UUID?
     @Published var showingMacAccess = false
+    /// On-demand interactive Agent Chrome frontend inspector (`CantripBrowserViewer`).
+    @Published var showingBrowserInspector = false
+    /// Originating session ID that opened the browser inspector so attachments always target that tab.
+    @Published var browserInspectorTargetSessionID: String?
+    /// Latest live Agent Chrome status (memory-only, refreshed on tab switch / demand).
+    @Published var browserStatus: CantripBrowserStatus?
+    /// In-memory composer context attachments keyed by `"<serverID>:<sessionID>"`, surviving Home ↔ Tab switches.
+    @Published var browserContextDrafts: [String: CantripBrowserContextAttachment] = [:]
     /// The MCP Servers sheet, and the tab it was opened from.
     @Published var showingMCPServers = false
     var mcpServersTab: String?
@@ -1324,17 +1332,71 @@ final class CantripRemoteModel: ObservableObject {
         }
     }
 
+    func browserContextKey(for sessionID: String) -> String {
+        "\(selectedServerID?.uuidString ?? "none"):\(sessionID)"
+    }
+
+    func openBrowserInspector(for sessionID: String? = nil) {
+        browserInspectorTargetSessionID = sessionID ?? selectedSessionID
+        showingBrowserInspector = true
+    }
+
+    func browserContextDraft(for sessionID: String?) -> CantripBrowserContextAttachment? {
+        guard let sessionID else { return nil }
+        return browserContextDrafts[browserContextKey(for: sessionID)]
+    }
+
+    func setBrowserContextDraft(_ attachment: CantripBrowserContextAttachment?, for sessionID: String?) {
+        guard let sessionID else { return }
+        let key = browserContextKey(for: sessionID)
+        if let attachment {
+            browserContextDrafts[key] = attachment
+        } else {
+            browserContextDrafts.removeValue(forKey: key)
+        }
+    }
+
     /// A picture of the agent-only Chrome, decoded off the main thread. `image` is nil when the Mac
-    /// answered `after` with the same picture (nothing changed).
-    func browserFrame(width: Int, after: Int? = nil) async throws -> (frame: CantripBrowserFrame, image: UIImage?) {
-        let frame = try await performAuthenticated(allowFallback: true) { api in
-            try await api.browserFrame(width: width, after: after)
+    /// answered `after` with the same picture (nothing changed). Runs on the independent read lane
+    /// so an 8-second long-poll never stalls `browserPick`, `browserDiagnostics`, or tab polling.
+    func browserFrame(
+        width: Int,
+        after: Int? = nil,
+        onDemand: Bool = false
+    ) async throws -> (frame: CantripBrowserFrame, image: UIImage?) {
+        let frame = try await performHistoryRead { api in
+            try await api.browserFrame(width: width, after: after, onDemand: onDemand)
         }
         if let after, frame.seq == after { return (frame, nil) }
         let image = try await Task.detached(priority: .userInitiated) {
             try ChatImageDecoder.decode(frame.data, maximumDimension: 1920)
         }.value
         return (frame, image)
+    }
+
+    /// Queries `/api/v1/browser` quietly to see if Agent Chrome has an inspectable non-private page open.
+    func refreshBrowserStatus() async {
+        guard isConfigured, connectionState == .connected else {
+            browserStatus = nil
+            return
+        }
+        if let status = try? await performHistoryRead({ try await $0.browserStatus() }) {
+            browserStatus = status
+        }
+    }
+
+    /// Read-only DOM element pick at normalized `[0, 1]` viewport coordinates.
+    func browserPick(x: Double, y: Double, onDemand: Bool = true) async throws -> CantripBrowserPickedElement {
+        try await performHistoryRead { api in
+            try await api.browserPick(x: x, y: y, onDemand: onDemand)
+        }
+    }
+
+    /// Fetches the scrubbed in-memory console & 4xx/5xx network error buffer from the Mac.
+    func browserDiagnostics(onDemand: Bool = false) async throws -> CantripBrowserDiagnosticsSnapshot {
+        try await performHistoryRead { api in
+            try await api.browserDiagnostics(onDemand: onDemand)
+        }
     }
 
     func image(sessionID: String, imageID: String, thumbnail: Bool) async throws -> UIImage {

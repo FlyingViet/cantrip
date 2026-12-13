@@ -635,19 +635,22 @@ the line under it says how much is done and how fast (`27.0 GB of 29.1 GB · 34.
 time left counts down from the Mac's estimate at that rate. The app draws it from the same
 blocks, with an up, down or two-way arrow in the header.
 
-### Live agent browser preview
+### Live agent browser preview & interactive frontend inspector
 
-When the Mac has an agent-only Chrome driven by an MCP server named `browser`,
-replies that used it show a card with a live picture of the tab the agent is
-working in. While the reply is running the card is marked **Live** and follows
-the page while it's on screen (up to about ten pictures a second, as soon as the
-page changes); afterwards it shows the latest view. Tap it for a full-screen
-view with the page title and address; pinch or double-tap to zoom, **Done** to
-return. Cards pause while the full-screen view is open. It's view only, and the
-Mac never shows browser-internal pages such as a password manager's popup.
-Needs an updated Mac Cantrip host (`GET /api/v1/browser/frame`); with an older
-host the card refreshes about once a second and the full-screen view about
-three times a second.
+When the Mac has an agent-only Chrome driven by `agent_chrome` (or legacy
+`browser`), replies that use it show a **Live** card following the page (up to
+about ten pictures a second). Once a turn ends, tap **Inspect Page** (under the
+latest browser reply, in the tab menu, or in the macOS Home Window toolbar on
+web/localhost tabs) to reopen any non-private Agent Chrome tab on demand. Inside
+the full-screen viewer, toggle **Pick Element** and tap any DOM element to draw
+its bounding-box highlight and inspect its unique CSS selector,
+`data-testid`/component hints, computed styles, scrubbed outer HTML, and cropped
+element image; open **Errors** to view the scrubbed in-memory console & 4xx/5xx
+network error buffer; and tap **Attach to Prompt** to place a structured context
+chip (plus the element crop) above the composer. Strictly read-only: never
+clicks, types, navigates, or captures private/password-manager pages.
+Needs an updated Mac Cantrip host (`GET /api/v1/browser/frame`,
+`POST /api/v1/browser/pick`, `GET /api/v1/browser/diagnostics`).
 
 ### Subagent monitors in replies
 

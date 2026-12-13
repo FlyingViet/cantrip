@@ -1953,17 +1953,16 @@ Image reads and downsampling run off the main actor. Cantrip Agent keeps a
 bounded in-memory cache, clears it on pairing changes, and uses the same
 Tailscale-first/LAN-fallback routing as other read-only requests.
 
-## Live agent browser preview
+## Live agent browser preview & interactive frontend inspector
 
 When a reply uses tools from the MCP server named `agent_chrome` (or, in older
 history, `browser`) that drives a dedicated, agent-only Chrome, clients show a card under that reply with a live
 picture of the tab the agent is working in while the reply is streaming and a working tab is active. Once the
 agent closes its working tabs (returning to the orange start page) or the reply finishes, the Mac stops the
-DevTools stream (`404` on `/api/v1/browser/frame`) and clients hide the preview card automatically. Tap it
-while live for a larger view with the page title and address.
-Both show a change as soon as Chrome paints it (up to about ten pictures a
-second), and each picture is decoded before it replaces the last, so the image
-never blanks between pictures.
+DevTools stream (`404` on `/api/v1/browser/frame`) and clients hide the live card automatically. After a turn ends,
+iOS/iPhone Duo and macOS Home Window offer an on-demand **Inspect Page** control (inline under the latest
+browser reply, in the tab menu, and in the macOS Home Window toolbar on web/localhost tabs) to reopen Agent
+Chrome on any non-private page.
 
 - The browser MCP server records its current tab in
   `~/.local/share/agent-browser/active.json` (`targetId`, `url`, `title`, `tool`,
@@ -1972,27 +1971,43 @@ never blanks between pictures.
   `defaults write <bundle id> browserPreviewCDPPort -int <port>`) while a client
   is watching, and stops 10 seconds after the last request.
 - It uses Chrome's screencast, which sends a frame only when the page repaints
-  and never changes the window. (Clipped, scaled screenshots, used before, make
-  Chrome re-render the real window at the screenshot's size for each capture, so
-  the agent's Chrome visibly flashed while a client watched.) A tab in the
-  background paints nothing, so while it's hidden Cantrip takes plain
-  screenshots of it instead (no clip, so the window isn't touched and the tab
-  stays in the background).
-- `GET /api/v1/browser` returns the current tab and whether the agent used it in
-  the last two minutes. `GET /api/v1/browser/frame?width=N` returns a JPEG
-  (base64 in JSON, width 240–1920) with a `seq` that grows with each new picture.
-  Add `&after=<seq>` to wait for the next one: the Mac answers as soon as the
-  page changes, or with the same picture after 8 seconds, so clients ask again
-  straight away instead of polling (give that request a timeout above 8 s).
-  Clients that see no `seq` (an older Mac) poll instead. Both need the pairing
-  token.
-- `make test-browser-preview-live` checks it against a throwaway Chrome window:
-  frames, waits, background tabs, private pages, and screenshots of the window
-  to confirm streaming never changes it.
-- View only. It never clicks, types or navigates, and frames are kept in memory
-  only: they aren't added to transcripts, journals, memory or model context.
-- Browser-internal pages are never captured: extension pages such as a password
-  manager's popup, `chrome://` pages, devtools and local files.
+  and never changes the window. A tab in the background paints nothing, so while
+  it's hidden Cantrip takes plain screenshots of it instead (no clip, so the
+  window isn't touched and the tab stays in the background).
+- `GET /api/v1/browser` returns the current tab, whether the agent used it in
+  the last two minutes (`active`), whether a non-private tab is open for
+  on-demand inspection (`inspectable`), and `supportsInspector: true`.
+- `GET /api/v1/browser/frame?width=N[&after=<seq>][&onDemand=1]` returns a JPEG
+  (base64 in JSON, width 240–1920) with `seq` and viewport dimensions. Add
+  `&after=<seq>` to wait for the next change (up to 8 s); add `&onDemand=1` to
+  inspect an open non-private tab after a turn ends.
+- `POST /api/v1/browser/pick` accepts normalized viewport coordinates
+  `{"x": 0..1, "y": 0..1, "onDemand": true}` and runs strictly read-only CDP
+  calls (`Page.getLayoutMetrics`, `DOM.getNodeForLocation`, `DOM.getBoxModel`,
+  `DOM.describeNode`, `DOM.getOuterHTML`, `CSS.getComputedStyleForNode`, plus
+  side-effect-free `Runtime.callFunctionOn(..., throwOnSideEffect: true)`) to
+  return the unique CSS selector, `data-testid`/component hints, scrubbed &
+  truncated outer HTML, viewport & normalized bounding boxes, curated computed
+  layout styles, and a padded CoreGraphics-cropped element JPEG.
+- `GET /api/v1/browser/diagnostics[?onDemand=1]` exposes a strictly in-memory
+  30-item ring buffer of passive `Runtime.consoleAPICalled` (`error`/`warning`),
+  `Runtime.exceptionThrown`, `Log.entryAdded`, `Network.loadingFailed`, and HTTP
+  `4xx-5xx` `Network.responseReceived` entries. Auth headers, cookies, URL
+  userinfo, sensitive query params, OAuth fragments, and bearer/JWT/provider
+  tokens are scrubbed before storage; buffers are never persisted to disk and
+  are wiped immediately on target switch or private navigation.
+- Strictly read-only. It never clicks, types, or navigates. Unattached frames
+  and diagnostics stay in memory only; attaching from the expanded inspector
+  (**Attach to Prompt**) queues a structured context chip (with untrusted-data
+  framing and optional cropped element JPEG) above the composer until sent.
+- Private pages are never captured or inspected: browser-internal schemes
+  (`chrome://`, `chrome-extension://`, `devtools://`, `file://`, `view-source:`,
+  `about:` except idle `about:blank`, `javascript:`, `blob:`/`filesystem:`
+  wrappers around private origins), password-manager vaults, and tabs marked
+  `policy: "block"`.
+- `make test-browser-preview` tests coordinate mapping (scroll & browser zoom),
+  privacy/header/query/HTML scrubbing, JPEG cropping, and ring-buffer bounding;
+  `make test-browser-preview-live` checks streaming against a throwaway Chrome.
 - Turn it off with `defaults write <bundle id> browserPreviewEnabled -bool false`.
 - Activities from that server carry `"browser": true` in session history, so
   clients don't have to match backend-specific tool names (`agent_chrome-…` on

@@ -94,6 +94,13 @@ struct CantripTabActions: View {
             } label: {
                 Label("Tools for This Tab", systemImage: "point.3.connected.trianglepath.dotted")
             }
+            if !state.isLocalPrivate {
+                Button {
+                    model.openBrowserInspector(for: state.id)
+                } label: {
+                    Label("Inspect Page", systemImage: "viewfinder")
+                }
+            }
             if state.supportsInputRequests {
                 Button {
                     Task { await model.showInputRequests(sessionID: state.id) }

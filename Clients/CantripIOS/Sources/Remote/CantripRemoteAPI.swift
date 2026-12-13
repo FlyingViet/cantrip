@@ -27,9 +27,17 @@ struct CantripRemoteAPI {
             && (parts[4] == "videos" || parts[4] == "files")
     }
 
-    static func browserFramePath(width: Int, after: Int?) -> String {
-        "/api/v1/browser/frame?width=\(min(max(width, 240), 1920))" + (after.map { $0 > 0 ? "&after=\($0)" : "" } ?? "")
+    static func browserFramePath(width: Int, after: Int?, onDemand: Bool = false) -> String {
+        "/api/v1/browser/frame?width=\(min(max(width, 240), 1920))"
+            + (after.map { $0 > 0 ? "&after=\($0)" : "" } ?? "")
+            + (onDemand ? "&onDemand=1" : "")
     }
+
+    static func browserDiagnosticsPath(onDemand: Bool = false) -> String {
+        "/api/v1/browser/diagnostics" + (onDemand ? "?onDemand=1" : "")
+    }
+
+    static let browserPickPath = "/api/v1/browser/pick"
 
     static func isContentRead(method: String, path: String) -> Bool {
         let parts = (URLComponents(string: path)?.percentEncodedPath ?? "").split(separator: "/")
@@ -539,13 +547,36 @@ struct CantripRemoteAPI {
         }
     }
 
+    /// Current Agent Chrome status, including whether an open non-private page can be inspected on demand.
+    func browserStatus() async throws -> CantripBrowserStatus {
+        try await request(path: "/api/v1/browser")
+    }
+
     /// A JPEG of the tab the Mac's agent-only Chrome is working in (`GET /api/v1/browser/frame`).
     /// With `after` (the `seq` of the picture already shown) the Mac answers as soon as the page
     /// changes, or with the same picture after about 8 s.
-    func browserFrame(width: Int, after: Int? = nil) async throws -> CantripBrowserFrame {
-        let frame: CantripBrowserFrame = try await request(path: Self.browserFramePath(width: width, after: after))
+    func browserFrame(width: Int, after: Int? = nil, onDemand: Bool = false) async throws -> CantripBrowserFrame {
+        let frame: CantripBrowserFrame = try await request(
+            path: Self.browserFramePath(width: width, after: after, onDemand: onDemand)
+        )
         guard !frame.data.isEmpty, frame.data.count <= 8_000_000 else { throw CantripRemoteError.invalidResponse }
         return frame
+    }
+
+    /// Read-only DOM element pick at normalized `[0, 1]` viewport coordinates (`POST /api/v1/browser/pick`).
+    func browserPick(x: Double, y: Double, onDemand: Bool = true) async throws -> CantripBrowserPickedElement {
+        struct Body: Encodable {
+            let x: Double
+            let y: Double
+            let onDemand: Bool
+        }
+        let body = try JSONEncoder().encode(Body(x: x, y: y, onDemand: onDemand))
+        return try await request(path: Self.browserPickPath, method: "POST", body: body)
+    }
+
+    /// Scrubbed in-memory console & 4xx/5xx network error diagnostics (`GET /api/v1/browser/diagnostics`).
+    func browserDiagnostics(onDemand: Bool = false) async throws -> CantripBrowserDiagnosticsSnapshot {
+        try await request(path: Self.browserDiagnosticsPath(onDemand: onDemand))
     }
 
     func privateMascot(revision: String) async throws -> CantripPrivateMascot.Payload {

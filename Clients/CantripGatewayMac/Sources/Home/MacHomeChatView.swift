@@ -132,6 +132,15 @@ struct MacHomeChatView: View {
         }
         .onAppear(perform: applyPrefillAndFocus)
         .modifier(CantripThreadPresenter(remote: remote))
+        .modifier(CantripBrowserInspectorPresenter(remote: remote) { attachment, targetSessionID in
+            let destinationID = targetSessionID ?? remote.selectedSessionID
+            remote.setBrowserContextDraft(attachment, for: destinationID)
+            if let destinationID, destinationID != remote.selectedSessionID,
+               remote.sessions.contains(where: { $0.id == destinationID }) {
+                navigation.openTab(destinationID)
+            }
+            focusComposerField()
+        })
     }
 
     // MARK: Transcript
@@ -159,6 +168,9 @@ struct MacHomeChatView: View {
             let threadLines = CantripThreadLine.lines(in: transcriptMessages)
             let foldedConsultations = CantripTurnActivityModel.foldConsultations(in: transcriptMessages)
             let canReply = remote.selectedSession?.supportsMessageReplies == true
+            let latestBrowserReplyID = CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages)
+            let canInspectPage = remote.selectedSession?.isLocalPrivate != true
+                && remote.selectedSession?.isMuse != true
             ForEach(vm.turns) { turn in
                 let message = vm.remoteMessage(for: turn.id)
                 if let message, foldedConsultations.foldedIDs.contains(message.id) {
@@ -217,7 +229,15 @@ struct MacHomeChatView: View {
                             && ((isTab && remote.selectedAgent != nil && navigation.agentInspectorSegment == .reasoning)
                                 || navigation.inspectorSegment == .reasoning)
                             && navigation.inspectedActivityMessageID == message?.id,
-                        threadLine: message.flatMap { threadLines[$0.id] }
+                        threadLine: message.flatMap { threadLines[$0.id] },
+                        isLatestBrowserReply: message != nil && message?.id == latestBrowserReplyID,
+                        onInspectPage: canInspectPage ? {
+                            remote.openBrowserInspector(for: remote.selectedSessionID)
+                        } : nil,
+                        onAttachBrowserContext: canInspectPage ? { attachment in
+                            remote.setBrowserContextDraft(attachment, for: remote.selectedSessionID)
+                            focusComposerField()
+                        } : nil
                     )
                     .equatable()
                     .id(turn.id)
@@ -438,6 +458,17 @@ struct MacHomeChatView: View {
                             disabled: vm.sending || submittingRemote
                         ) {
                             replyDrafts.removeValue(forKey: remoteDraftKey(sessionID))
+                        }
+                    }
+                    if let browserContext = remote.browserContextDraft(for: sessionID) {
+                        let imagesFull = browserContext.cropImage != nil
+                            && (imageDrafts[remoteDraftKey(sessionID)] ?? []).count >= ImageAttachmentProcessor.maximumCount
+                        CantripBrowserContextChip(
+                            attachment: browserContext,
+                            disabled: vm.sending || submittingRemote,
+                            cropDroppedForImageLimit: imagesFull
+                        ) {
+                            remote.setBrowserContextDraft(nil, for: sessionID)
                         }
                     }
                     if importingImages {
@@ -1062,11 +1093,19 @@ struct MacHomeChatView: View {
         let video = videoDrafts[draftKey]
         let files = fileDrafts[draftKey] ?? []
         let replyDraft = replyDrafts[draftKey]
+        let browserContext = remote.browserContextDraft(for: sessionID)
         let originalInput = input
         // Picked tabs go out as tokens with their IDs; the draft keeps the plain text.
         let mentions = CantripTabMentions.remaining(mentionDrafts[draftKey] ?? [], in: text)
-        let wireText = CantripTabMentions.supportsMentions(remote.selectedSession) && !mentions.isEmpty
+        let baseWireText = CantripTabMentions.supportsMentions(remote.selectedSession) && !mentions.isEmpty
             ? CantripTabMentions.encode(text, mentions: mentions) : text
+        let wireText = browserContext?.formatForPrompt(userText: baseWireText) ?? baseWireText
+        var sendImages = images
+        if let crop = browserContext?.cropImage,
+           remote.selectedSession?.supportsImageAttachments == true,
+           sendImages.count < ImageAttachmentProcessor.maximumCount {
+            sendImages.append(crop)
+        }
         // From the panel: the selection and screenshots, for this Mac (or the selection as text).
         let macContext = launcher.pendingContext
         submittingRemote = true
@@ -1074,7 +1113,7 @@ struct MacHomeChatView: View {
             defer { submittingRemote = false }
             let sent = await vm.sendRemote(
                 wireText,
-                images: images,
+                images: sendImages,
                 video: video,
                 files: files,
                 sessionID: sessionID,
@@ -1090,6 +1129,9 @@ struct MacHomeChatView: View {
                 let sentFiles = Set(files.map(\.id))
                 fileDrafts[draftKey]?.removeAll { sentFiles.contains($0.id) }
                 if replyDrafts[draftKey] == replyDraft { replyDrafts.removeValue(forKey: draftKey) }
+                if remote.browserContextDraft(for: sessionID)?.id == browserContext?.id {
+                    remote.setBrowserContextDraft(nil, for: sessionID)
+                }
                 if remoteDraftKey(remote.selectedSessionID ?? "") == draftKey, input == originalInput {
                     input = ""
                     mentionDrafts.removeValue(forKey: draftKey)
@@ -1194,9 +1236,11 @@ struct MacHomeChatView: View {
 
     private var hasImageDraft: Bool {
         guard let sessionID = remote.selectedSessionID else { return false }
-        return !(imageDrafts[remoteDraftKey(sessionID)] ?? []).isEmpty
-            || videoDrafts[remoteDraftKey(sessionID)] != nil
-            || !(fileDrafts[remoteDraftKey(sessionID)] ?? []).isEmpty
+        let key = remoteDraftKey(sessionID)
+        return !(imageDrafts[key] ?? []).isEmpty
+            || videoDrafts[key] != nil
+            || !(fileDrafts[key] ?? []).isEmpty
+            || remote.browserContextDraft(for: sessionID) != nil
     }
 
     private var importingImages: Bool { imageImportID != nil }

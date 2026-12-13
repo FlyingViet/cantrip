@@ -99,6 +99,9 @@ If a control shows an update notice, update and relaunch Cantrip on the host Mac
 - **Tasks:** a task opens its records, and a record its details; each shows a back button at
   the top left, beside its title (⌘[ or Esc also goes back).
 - **Views:** screens Home builds on request (`docs/views.md`) list above the tasks, pinned first.
+- **Inspect Page:** web/localhost tabs and finished browser replies expose **Inspect Page** (toolbar,
+  tab menu, or inline pill) to open Agent Chrome in read-only inspector mode with tap-to-pick DOM
+  selection, scrubbed console/network errors, and one-tap **Attach to Prompt**.
   A view's screen draws its card across the window (tabs, tables, line and pie charts) with
   Refresh, Pin and Delete in the toolbar; its buttons ask before they run on the host. The same
   screens show in Cantrip's Home window. Debug builds draw a saved view with

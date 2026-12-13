@@ -156,6 +156,8 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/copilot/usage"
                 || request.path == "/api/v1/browser"
                 || request.path == "/api/v1/browser/frame"
+                || request.path == "/api/v1/browser/pick"
+                || request.path == "/api/v1/browser/diagnostics"
                 || request.path == "/api/v1/usage-fallback"
                 || request.path == "/api/v1/policy"
                 || request.path == "/api/v1/policy/privacy-test"
@@ -435,22 +437,80 @@ extension RemoteControlServer {
             serveVoiceVocabulary(on: connection)
             return
         }
-        if request.path == "/api/v1/browser" || request.path == "/api/v1/browser/frame" {
+        if request.path == "/api/v1/browser"
+            || request.path == "/api/v1/browser/frame"
+            || request.path == "/api/v1/browser/diagnostics"
+            || request.path == "/api/v1/browser/pick" {
+            let pairingToken = token
+            if request.path == "/api/v1/browser/pick" {
+                guard request.method == "POST" else {
+                    sendError(405, "method not allowed", on: connection)
+                    return
+                }
+                guard request.body.count <= 4096,
+                      let pick = try? JSONDecoder().decode(BrowserPreview.PickRequest.self, from: request.body) else {
+                    sendError(400, "Provide normalized x and y viewport coordinates in [0, 1].", on: connection)
+                    return
+                }
+                Task {
+                    do {
+                        let picked = try await BrowserPreviewCapture.shared.pickElement(
+                            normalizedX: pick.x,
+                            normalizedY: pick.y,
+                            onDemand: pick.onDemand ?? true
+                        )
+                        guard self.token == pairingToken, !self.token.isEmpty else {
+                            sendError(401, "Pairing changed during inspection.", on: connection)
+                            return
+                        }
+                        sendEncoded(on: connection) { try JSONEncoder().encode(picked) }
+                    } catch let error as BrowserPreview.PreviewError {
+                        sendError(error.status, error.message, on: connection)
+                    } catch {
+                        sendError(503, "The agent browser inspector isn't available.", on: connection)
+                    }
+                }
+                return
+            }
             guard request.method == "GET" else {
                 sendError(405, "method not allowed", on: connection)
                 return
             }
+            let onDemandRaw = request.query("onDemand")?.lowercased()
+            let onDemand = onDemandRaw == "1" || onDemandRaw == "true"
             if request.path == "/api/v1/browser" {
-                let status = BrowserPreview.status()
-                sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+                Task {
+                    let status = await BrowserPreviewCapture.shared.status()
+                    guard self.token == pairingToken, !self.token.isEmpty else {
+                        sendError(401, "Pairing changed during status check.", on: connection)
+                        return
+                    }
+                    sendEncoded(on: connection) { try JSONEncoder().encode(status) }
+                }
+                return
+            }
+            if request.path == "/api/v1/browser/diagnostics" {
+                Task {
+                    do {
+                        let snapshot = try await BrowserPreviewCapture.shared.diagnostics(onDemand: onDemand)
+                        guard self.token == pairingToken, !self.token.isEmpty else {
+                            sendError(401, "Pairing changed during inspection.", on: connection)
+                            return
+                        }
+                        sendEncoded(on: connection) { try JSONEncoder().encode(snapshot) }
+                    } catch let error as BrowserPreview.PreviewError {
+                        sendError(error.status, error.message, on: connection)
+                    } catch {
+                        sendError(503, "The agent browser diagnostics aren't available.", on: connection)
+                    }
+                }
                 return
             }
             let width = request.query("width").flatMap(Int.init)
             let after = request.query("after").flatMap(Int.init)
-            let pairingToken = token
             Task {
                 do {
-                    let frame = try await BrowserPreviewCapture.shared.frame(width: width, after: after)
+                    let frame = try await BrowserPreviewCapture.shared.frame(width: width, after: after, onDemand: onDemand)
                     guard self.token == pairingToken, !self.token.isEmpty else {
                         sendError(401, "Pairing changed during capture.", on: connection)
                         return

@@ -93,6 +93,29 @@
       }
     },
     {
+      "id": "macos-browser-inspector",
+      "platform": "macos",
+      "title": "Interactive BrowserPreview Frontend Inspector & Diagnostics Ring Buffer",
+      "ownerPaths": [
+        "Sources/Cantrip/BrowserPreview.swift",
+        "Sources/Cantrip/BrowserPreviewInspector.swift",
+        "Sources/Cantrip/RemoteControl/RemoteRouter.swift",
+        "Clients/CantripIOS/Sources/Remote/CantripBrowserInspectorModels.swift",
+        "Clients/CantripIOS/Sources/CantripBrowserPreview.swift",
+        "Clients/CantripIOS/Sources/CantripBrowserInspectorTray.swift"
+      ],
+      "navigation": "Tap Inspect Page (inline under finished browser replies, in tab menu, or in macOS Home Window toolbar on web/localhost tabs) -> toggle Pick Element, tap any DOM element, review scrubbed Errors, and tap Attach to Prompt.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-browser-preview"]
+      },
+      "proof": {
+        "assertions": [
+          "make test-browser-preview passes (scroll/zoom coordinate mapping, private/password-manager URL blocking, header/query/JSON/HTML secret scrubbing, 30-item ring-buffer bounding & target isolation, and element JPEG cropping)"
+        ]
+      }
+    },
+    {
       "id": "macos-lsp-bridge",
       "platform": "macos",
       "title": "Host LSP Bridge, 4-Tool cantrip-lsp MCP & Post-Edit Diagnostics",

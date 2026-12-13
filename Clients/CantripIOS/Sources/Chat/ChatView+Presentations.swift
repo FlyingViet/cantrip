@@ -163,9 +163,11 @@ struct ChatViewAgentSheetsModifier: ViewModifier {
     @Binding var showingRuleLibrary: Bool
     let openAgent: (String) -> Void
     let onDeletedActiveAgent: () -> Void
+    let onAttachBrowserContext: (CantripBrowserContextAttachment, String?) -> Void
 
     func body(content: Content) -> some View {
         content
+            .modifier(CantripBrowserInspectorPresenter(remote: remote, onAttach: onAttachBrowserContext))
             .sheet(item: $editingAgent) { agent in
                 CantripAgentProfileEditorView(
                     remote: remote,

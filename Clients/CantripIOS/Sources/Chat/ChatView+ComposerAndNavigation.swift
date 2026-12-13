@@ -58,6 +58,17 @@ extension ChatView {
                             replyDrafts.removeValue(forKey: remoteDraftKey(sessionID))
                         }
                     }
+                    if let browserContext = remote.browserContextDraft(for: sessionID) {
+                        let imagesFull = browserContext.cropImage != nil
+                            && (imageDrafts[remoteDraftKey(sessionID)] ?? []).count >= ImageAttachmentProcessor.maximumCount
+                        CantripBrowserContextChip(
+                            attachment: browserContext,
+                            disabled: vm.sending || submittingRemote,
+                            cropDroppedForImageLimit: imagesFull
+                        ) {
+                            remote.setBrowserContextDraft(nil, for: sessionID)
+                        }
+                    }
                     if importingImages {
                         Button("Cancel attachment preparation") { imageImportID = nil }
                             .frame(minHeight: 44)
@@ -1549,17 +1560,25 @@ extension ChatView {
             let video = videoDrafts[draftKey]
             let files = fileDrafts[draftKey] ?? []
             let replyDraft = replyDrafts[draftKey]
+            let browserContext = remote.browserContextDraft(for: sessionID)
             let originalInput = input
             // Picked tabs go out as tokens with their IDs; the draft keeps the plain text.
             let mentions = CantripTabMentions.remaining(mentionDrafts[draftKey] ?? [], in: text)
-            let wireText = CantripTabMentions.supportsMentions(remote.selectedSession) && !mentions.isEmpty
+            let baseWireText = CantripTabMentions.supportsMentions(remote.selectedSession) && !mentions.isEmpty
                 ? CantripTabMentions.encode(text, mentions: mentions) : text
+            let wireText = browserContext?.formatForPrompt(userText: baseWireText) ?? baseWireText
+            var sendImages = images
+            if let crop = browserContext?.cropImage,
+               remote.selectedSession?.supportsImageAttachments == true,
+               sendImages.count < ImageAttachmentProcessor.maximumCount {
+                sendImages.append(crop)
+            }
             submittingRemote = true
             Task { @MainActor in
                 defer { submittingRemote = false }
                 let sent = await vm.sendRemote(
                     wireText,
-                    images: images,
+                    images: sendImages,
                     video: video,
                     files: files,
                     sessionID: sessionID,
@@ -1573,6 +1592,9 @@ extension ChatView {
                     let sentFiles = Set(files.map(\.id))
                     fileDrafts[draftKey]?.removeAll { sentFiles.contains($0.id) }
                     if replyDrafts[draftKey] == replyDraft { replyDrafts.removeValue(forKey: draftKey) }
+                    if remote.browserContextDraft(for: sessionID)?.id == browserContext?.id {
+                        remote.setBrowserContextDraft(nil, for: sessionID)
+                    }
                     if remoteDraftKey(remote.selectedSessionID ?? "") == draftKey, input == originalInput {
                         input = ""
                         mentionDrafts.removeValue(forKey: draftKey)
@@ -1593,9 +1615,11 @@ extension ChatView {
 
     var hasImageDraft: Bool {
         guard vm.activeLane.usesCantripRemote, let sessionID = remote.selectedSessionID else { return false }
-        return !(imageDrafts[remoteDraftKey(sessionID)] ?? []).isEmpty
-            || videoDrafts[remoteDraftKey(sessionID)] != nil
-            || !(fileDrafts[remoteDraftKey(sessionID)] ?? []).isEmpty
+        let key = remoteDraftKey(sessionID)
+        return !(imageDrafts[key] ?? []).isEmpty
+            || videoDrafts[key] != nil
+            || !(fileDrafts[key] ?? []).isEmpty
+            || remote.browserContextDraft(for: sessionID) != nil
     }
 
     var importingImages: Bool { imageImportID != nil }

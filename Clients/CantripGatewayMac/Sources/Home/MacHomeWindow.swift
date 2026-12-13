@@ -172,7 +172,10 @@ struct MacHomeWindow: View {
             if !sending, env.executionLane != vm.activeLane { vm.switchLane(to: env.executionLane) }
         }
         .onChange(of: remote.transcriptRevision) { _, _ in vm.syncRemoteTranscript() }
-        .onChange(of: remote.selectedSessionID) { _, _ in vm.syncRemoteTranscript() }
+        .onChange(of: remote.selectedSessionID) { _, _ in
+            vm.syncRemoteTranscript()
+            Task { await remote.refreshBrowserStatus() }
+        }
         // Opening a tab here clears its alerts from the app icon badge on paired iPhones.
         .onChange(of: visibleTabID, initial: true) { _, id in remote.setVisibleTab(id) }
         .onChange(of: remote.selectedServerID) { _, _ in
@@ -432,6 +435,12 @@ struct MacHomeWindow: View {
                     .buttonStyle(.plain)
                     .accessibilityIdentifier("toolbar.agent.editProfile")
                 }
+                if CantripBrowserPreviewLogic.shouldShowToolbarInspectButton(
+                    session: remote.selectedSession,
+                    browserStatus: remote.browserStatus
+                ) {
+                    inspectPageToolbarButton
+                }
                 backgroundToolbarButton
                 inspectorToolbarButton
                 terminalToolbarButton
@@ -509,6 +518,39 @@ struct MacHomeWindow: View {
                 + (activeCount > 0 ? ", \(activeCount) running" : "")
             : activeCount == 0 ? "Nothing running" : "\(activeCount) running")
         .accessibilityIdentifier("home.background")
+    }
+
+    private var inspectPageToolbarButton: some View {
+        let active = remote.showingBrowserInspector
+        return Button {
+            remote.openBrowserInspector(for: remote.selectedSessionID)
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "viewfinder")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.82))
+                Text("Inspect Page")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(active ? CantripHomeTheme.accentSky : Color.primary.opacity(0.84))
+            }
+            .padding(.horizontal, 9)
+            .frame(height: 27)
+            .background(
+                CantripHomeTheme.toolbarPillFill(for: colorScheme, active: active),
+                in: RoundedRectangle(cornerRadius: 7, style: .continuous)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .strokeBorder(
+                        CantripHomeTheme.toolbarPillBorder(for: colorScheme, active: active),
+                        lineWidth: 1
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .help("Inspect the current Agent Chrome page, pick DOM elements, and capture console/network errors")
+        .accessibilityLabel("Inspect Page")
+        .accessibilityIdentifier("home.browser.inspect")
     }
 
     private var inspectorToolbarButton: some View {
@@ -619,6 +661,11 @@ struct MacHomeWindow: View {
                         model: remote, sessionID: session.id, support: CantripStartFresh.support(for: session),
                         isDisabled: remote.isMutating || CantripStartFresh.isBusy(session)
                     )
+                    if session.isLocalPrivate != true {
+                        Button("Inspect Page", systemImage: "viewfinder") {
+                            remote.openBrowserInspector(for: session.id)
+                        }
+                    }
                 }
             }
             if !navigation.showingDirectLocal, remote.selectedSession?.canResume == true {

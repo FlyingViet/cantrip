@@ -143,14 +143,14 @@ test-remote-routing:
 test-browser-preview:
 	@BIN="/tmp/cantrip-browser-preview-tests-$$$$"; H="$$(mktemp -d)"; \
 	trap 'rm -rf "$$BIN" "$$H"' EXIT; \
-	swiftc Sources/Cantrip/BrowserPreview.swift Tests/BrowserPreviewTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
+	swiftc Sources/Cantrip/BrowserPreview.swift Sources/Cantrip/BrowserPreviewInspector.swift Tests/BrowserPreviewTests/main.swift -o "$$BIN" && HOME="$$H" CFFIXED_USER_HOME="$$H" "$$BIN"
 
 # Not part of `make test`: drives a throwaway headed Chrome and screenshots its window (needs a
 # logged-in display and Screen Recording).
 test-browser-preview-live:
 	@BIN="/tmp/cantrip-browser-preview-live-$$$$"; HOME_DIR="$$(mktemp -d)"; \
 	trap 'rm -rf "$$BIN" "$$HOME_DIR"' EXIT; \
-	swiftc Sources/Cantrip/BrowserPreview.swift Tests/BrowserPreviewLiveTests/main.swift -o "$$BIN" && HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" "$$BIN"
+	swiftc Sources/Cantrip/BrowserPreview.swift Sources/Cantrip/BrowserPreviewInspector.swift Tests/BrowserPreviewLiveTests/main.swift -o "$$BIN" && HOME="$$HOME_DIR" CFFIXED_USER_HOME="$$HOME_DIR" "$$BIN"
 
 test-rich-cards:
 	@BIN="/tmp/cantrip-rich-card-tests-$$$$"; H="$$(mktemp -d)"; \

@@ -243,7 +243,16 @@ struct ChatView: View {
             showingAgentCreator: $showingAgentCreator,
             showingRuleLibrary: $showingRuleLibrary,
             openAgent: { openAgent($0, picturesHome: false) },
-            onDeletedActiveAgent: { returnHome() }
+            onDeletedActiveAgent: { returnHome() },
+            onAttachBrowserContext: { attachment, targetSessionID in
+                let destinationID = targetSessionID ?? remote.selectedSessionID
+                remote.setBrowserContextDraft(attachment, for: destinationID)
+                if let destinationID, destinationID != remote.selectedSessionID,
+                   remote.sessions.contains(where: { $0.id == destinationID }) {
+                    openTab(destinationID)
+                }
+                composerFocused = true
+            }
         ))
         .modifier(ChatViewAlertsAndVoiceModifier(
             remote: remote,
@@ -960,6 +969,14 @@ struct ChatView: View {
                                 isDisabled: state.isRemoteMutating || state.isSessionBusy
                             )
                         }
+                        if !state.isLocalPrivate {
+                            Button {
+                                composerFocused = false
+                                remote.openBrowserInspector(for: state.selectedSessionID)
+                            } label: {
+                                Label("Inspect Page", systemImage: "viewfinder")
+                            }
+                        }
                     }
                     if !state.isLocalPrivate {
                         Menu {
@@ -1441,6 +1458,11 @@ struct ChatView: View {
                 : (byOwner: [String: [CantripRemoteHandoffResult]](), foldedIDs: Set<String>())
             let canReply = vm.activeLane.usesCantripRemote
                 && remote.selectedSession?.supportsMessageReplies == true
+            let latestBrowserReplyID = vm.activeLane.usesCantripRemote
+                ? CantripBrowserPreviewLogic.latestBrowserReplyID(in: transcriptMessages) : nil
+            let canInspectPage = vm.activeLane.usesCantripRemote
+                && remote.selectedSession?.isLocalPrivate != true
+                && remote.selectedSession?.isMuse != true
             ForEach(vm.turns) { turn in
                 let remoteMessage = vm.activeLane.usesCantripRemote ? vm.remoteMessage(for: turn.id) : nil
                 if let remoteMessage, foldedConsultations.foldedIDs.contains(remoteMessage.id) {
@@ -1502,7 +1524,17 @@ struct ChatView: View {
                             && ((vm.activeLane == .cantrip && remote.selectedAgent != nil && agentInspectorSegment == .reasoning)
                                 || inspectorSegment == .reasoning)
                             && inspectedActivityMessageID == remoteMessage?.id,
-                        threadLine: remoteMessage.flatMap { threadLines[$0.id] }
+                        threadLine: remoteMessage.flatMap { threadLines[$0.id] },
+                        isLatestBrowserReply: remoteMessage != nil && remoteMessage?.id == latestBrowserReplyID,
+                        onInspectPage: canInspectPage ? {
+                            guard CantripSwipeTaps.allowsTap() else { return }
+                            composerFocused = false
+                            remote.openBrowserInspector(for: remote.selectedSessionID)
+                        } : nil,
+                        onAttachBrowserContext: canInspectPage ? { attachment in
+                            remote.setBrowserContextDraft(attachment, for: remote.selectedSessionID)
+                            composerFocused = true
+                        } : nil
                     )
                     .equatable()
                     .id(turn.id)

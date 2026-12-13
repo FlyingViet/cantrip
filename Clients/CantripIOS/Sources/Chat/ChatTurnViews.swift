@@ -31,6 +31,12 @@ struct TurnView: View, Equatable {
     var isReasoningInspected: Bool = false
     /// Cantrip Home: this row's place on a quoted reply's thread line.
     var threadLine: CantripThreadLine? = nil
+    /// True when this is the newest assistant reply that used browser tools (shows `Inspect Page` after streaming ends).
+    var isLatestBrowserReply: Bool = false
+    /// Reopens Agent Chrome on demand in interactive inspector mode.
+    var onInspectPage: (() -> Void)? = nil
+    /// Attaches a picked DOM element and/or scrubbed browser errors to the chat composer.
+    var onAttachBrowserContext: ((CantripBrowserContextAttachment) -> Void)? = nil
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     /// Parse inline markdown (bold/italic/code/links) while preserving the
@@ -235,8 +241,19 @@ struct TurnView: View, Equatable {
                     CantripBrowserPreviewCard(
                         remote: remote,
                         live: turn.streaming,
-                        activityKey: CantripBrowserPreviewLogic.latestActivityKey(in: activities)
+                        activityKey: CantripBrowserPreviewLogic.latestActivityKey(in: activities),
+                        onAttach: onAttachBrowserContext,
+                        onOpenInspector: onInspectPage
                     )
+                } else if let activities = remoteMessage?.activities,
+                          let onInspectPage,
+                          CantripBrowserPreviewLogic.showsInlineInspectButton(
+                              for: activities,
+                              isLatestBrowserReply: isLatestBrowserReply,
+                              live: turn.streaming,
+                              isLocalPrivate: turn.isLocalPrivate == true
+                          ) {
+                    CantripBrowserInspectPill(onInspect: onInspectPage)
                 }
                 if let fold {
                     if activityModel != nil {
@@ -447,6 +464,9 @@ struct TurnView: View, Equatable {
             && lhs.foldedConsultations == rhs.foldedConsultations
             && lhs.isActivityInspected == rhs.isActivityInspected
             && lhs.isReasoningInspected == rhs.isReasoningInspected
+            && lhs.isLatestBrowserReply == rhs.isLatestBrowserReply
+            && (lhs.onInspectPage == nil) == (rhs.onInspectPage == nil)
+            && (lhs.onAttachBrowserContext == nil) == (rhs.onAttachBrowserContext == nil)
             && (lhs.onReply == nil) == (rhs.onReply == nil)
             && (lhs.onComposeReviewPrompt == nil) == (rhs.onComposeReviewPrompt == nil)
     }
