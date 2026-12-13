@@ -5,12 +5,20 @@ import Foundation
 extension CantripCLI {
     static let telemetryUsage = """
     Usage:
-      cantrip telemetry summary [--days N] [--by model|tab|hook] [--json]
+      cantrip telemetry summary [--days N] [--by model|tier|tab|hook] [--json]
     """
 
     static let evalUsage = """
     Usage:
-      cantrip eval run [--suite all|policy|sandbox|hooks|protocol] [--json]
+      cantrip eval run [--suite all|policy|sandbox|hooks|protocol|coding] [--json]
+                       [--manifest PATH] [--repo PATH] [--case ID]...
+                       [--backend copilot|claude|codex|antigravity|acp]
+                       [--model MODEL] [--effort LEVEL] [--tier fast|standard|deep]
+                       [--dry-run] [--verify-reference] [--no-telemetry]
+
+    Notes:
+      - Default `--suite all` runs ONLY deterministic zero-LLM suites (policy, sandbox, hooks, protocol) in <2s.
+      - `--suite coding` is explicitly opt-in and replays manifest tasks inside clean ephemeral git worktrees.
     """
 
     static func telemetry(_ arguments: [String]) throws -> Int32 {
@@ -38,7 +46,7 @@ extension CantripCLI {
             case "--by":
                 idx += 1
                 guard idx < rest.count, let parsed = HarnessTelemetryGroupBy(rawValue: rest[idx].lowercased()) else {
-                    throw Failure(message: "--by must be model, tab, or hook.", code: 2)
+                    throw Failure(message: "--by must be model, tier, tab, or hook.", code: 2)
                 }
                 groupBy = parsed
             case "--json":
@@ -76,15 +84,64 @@ extension CantripCLI {
         let rest = first == "run" ? Array(arguments.dropFirst()) : arguments
         var suite: HarnessEvalSuite = .all
         var json = false
+        var manifestPath: String?
+        var repoPath: String?
+        var caseIDs: Set<String> = []
+        var backend: BackendKind?
+        var model: String?
+        var effort: String?
+        var tier: ModelTier?
+        var dryRun = false
+        var verifyReference = false
+        var recordTelemetry = true
         var idx = 0
         while idx < rest.count {
             switch rest[idx] {
             case "--suite":
                 idx += 1
                 guard idx < rest.count, let parsed = HarnessEvalSuite(rawValue: rest[idx].lowercased()) else {
-                    throw Failure(message: "--suite must be all, policy, sandbox, hooks, or protocol.", code: 2)
+                    throw Failure(message: "--suite must be all, policy, sandbox, hooks, protocol, or coding.", code: 2)
                 }
                 suite = parsed
+            case "--manifest":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--manifest requires a file path.", code: 2) }
+                manifestPath = rest[idx]
+            case "--repo":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--repo requires a repository path.", code: 2) }
+                repoPath = rest[idx]
+            case "--case":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--case requires a case id.", code: 2) }
+                caseIDs.insert(rest[idx])
+            case "--backend":
+                idx += 1
+                guard idx < rest.count, let parsed = CodingReplayOptions.parseBackend(rest[idx]) else {
+                    throw Failure(message: "--backend must be copilot, claude, codex, antigravity, or acp.", code: 2)
+                }
+                backend = parsed
+            case "--model":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--model requires a model id.", code: 2) }
+                model = rest[idx]
+            case "--effort":
+                idx += 1
+                guard idx < rest.count else { throw Failure(message: "--effort requires a reasoning effort.", code: 2) }
+                effort = rest[idx]
+            case "--tier":
+                idx += 1
+                guard idx < rest.count, let parsed = ModelTier(model: rest[idx]) else {
+                    throw Failure(message: "--tier must be fast, standard, or deep.", code: 2)
+                }
+                tier = parsed
+            case "--dry-run":
+                dryRun = true
+            case "--verify-reference":
+                dryRun = true
+                verifyReference = true
+            case "--no-telemetry":
+                recordTelemetry = false
             case "--json":
                 json = true
             default:
@@ -93,7 +150,25 @@ extension CantripCLI {
             idx += 1
         }
 
-        let report = try HarnessEvalRunner.shared.run(suite: suite, persist: true)
+        let report: HarnessEvalReport
+        if suite == .coding {
+            let cwd = repoPath.map { ($0 as NSString).expandingTildeInPath } ?? FileManager.default.currentDirectoryPath
+            let options = CodingReplayOptions(
+                repoURL: URL(fileURLWithPath: cwd, isDirectory: true),
+                manifestURL: manifestPath.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) },
+                caseFilterIDs: caseIDs,
+                backend: backend,
+                model: model,
+                effort: effort,
+                tier: tier,
+                dryRun: dryRun,
+                verifyReference: verifyReference,
+                recordTelemetry: recordTelemetry
+            )
+            report = try HarnessEvalRunner.shared.runCoding(options: options, persist: true)
+        } else {
+            report = try HarnessEvalRunner.shared.run(suite: suite, persist: true)
+        }
         if json {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -102,13 +177,55 @@ extension CantripCLI {
                 print(text)
             }
         } else {
-            print("Cantrip deterministic evals (\(report.suite)) — \(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) passed in \(report.durationMS)ms")
-            for item in report.cases {
-                let mark = item.passed ? "PASS" : "FAIL"
-                print("  [\(mark)] \(item.id) (\(item.durationMS)ms) — \(item.detail)")
-            }
+            print(Self.formatEvalReport(report))
         }
         return report.passed ? 0 : 1
+    }
+
+    static func formatEvalReport(_ report: HarnessEvalReport) -> String {
+        var lines: [String] = []
+        if let coding = report.codingSummary {
+            let mode = coding.dryRun ? "dry-run" : (coding.backend ?? "default")
+            let modelTag = coding.model.map { "/\($0)" } ?? ""
+            let tierTag = coding.tier.map { " [\($0)]" } ?? ""
+            lines.append("Cantrip coding replay evals (\(mode)\(modelTag)\(tierTag)) — \(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) (\(String(format: "%.1f%%", coding.passRate * 100))) in \(fmtMS(report.durationMS))")
+            var scoreParts: [String] = []
+            if let avgTurns = coding.avgTurnsToDone {
+                scoreParts.append(String(format: "avg turns/solved=%.1f", avgTurns))
+            }
+            if let medianMS = coding.medianWallClockMS {
+                scoreParts.append("median=\(fmtMS(medianMS))")
+            }
+            if let cache = coding.cacheHitRate {
+                scoreParts.append(String(format: "cache=%.1f%%", cache * 100))
+            }
+            if let cost = coding.totalCostUSD {
+                scoreParts.append("cost=\(fmtUSD(cost))")
+            }
+            if let cps = coding.costPerSolvedCaseUSD {
+                scoreParts.append("cost/solved=\(fmtUSD(cps))")
+            }
+            if !scoreParts.isEmpty {
+                lines.append("  Scores: \(scoreParts.joined(separator: " · "))")
+            }
+        } else {
+            lines.append("Cantrip deterministic evals (\(report.suite)) — \(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) passed in \(report.durationMS)ms")
+        }
+        for item in report.cases {
+            let mark = item.passed ? "PASS" : "FAIL"
+            lines.append("  [\(mark)] \(item.id) (\(fmtMS(item.durationMS))) — \(item.detail)")
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    private static func fmtMS(_ v: Int) -> String {
+        if v >= 60_000 { return String(format: "%.1fm", Double(v) / 60_000) }
+        if v >= 1_000 { return String(format: "%.1fs", Double(v) / 1_000) }
+        return "\(v)ms"
+    }
+
+    private static func fmtUSD(_ v: Double) -> String {
+        v < 0.1 ? String(format: "$%.3f", v) : String(format: "$%.2f", v)
     }
 
     static func formatTelemetrySummary(_ s: HarnessTelemetrySummary) -> String {
@@ -116,11 +233,13 @@ extension CantripCLI {
             guard let v else { return "n/a" }
             return String(format: "%.1f%%", v * 100)
         }
-        func fmtMS(_ v: Int?) -> String {
+        func fmtMSOpt(_ v: Int?) -> String {
             guard let v else { return "n/a" }
-            if v >= 60_000 { return String(format: "%.1fm", Double(v) / 60_000) }
-            if v >= 1_000 { return String(format: "%.1fs", Double(v) / 1_000) }
-            return "\(v)ms"
+            return fmtMS(v)
+        }
+        func fmtUSDOpt(_ v: Double?) -> String {
+            guard let v else { return "n/a" }
+            return fmtUSD(v)
         }
         func fmtTok(_ v: Int?) -> String {
             guard let v else { return "n/a" }
@@ -131,12 +250,12 @@ extension CantripCLI {
 
         var lines: [String] = [
             "Cantrip Harness Telemetry — last \(s.days)d (grouped by \(s.groupBy.rawValue))",
-            "  Turns: \(s.turnCount) · Handoffs: \(s.handoffCount) · Sandboxed turns: \(s.sandboxedTurnCount) (violations: \(s.sandboxViolationTotal))",
-            "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate))",
-            "  Wall time: median=\(fmtMS(s.medianWallClockMS)) p95=\(fmtMS(s.p95WallClockMS)) · Avg turns/handoff: \(s.avgTurnsToDone.map { String(format: "%.1f", $0) } ?? "n/a")",
+            "  Turns: \(s.turnCount) (pass: \(fmtPct(s.turnPassRate)), smart-routed: \(s.smartRoutedTurnCount)) · Handoffs: \(s.handoffCount) · Sandboxed turns: \(s.sandboxedTurnCount) (violations: \(s.sandboxViolationTotal))",
+            "  Tokens: in=\(fmtTok(s.totalInputTokens)) cached=\(fmtTok(s.totalCachedTokens)) out=\(fmtTok(s.totalOutputTokens)) · Cache hit: \(fmtPct(s.cacheHitRate)) · Cost: \(fmtUSDOpt(s.totalCostUSD)) (per solved: \(fmtUSDOpt(s.costPerSolvedTurnUSD)))",
+            "  Wall time: median=\(fmtMSOpt(s.medianWallClockMS)) p95=\(fmtMSOpt(s.p95WallClockMS)) · Avg turns/handoff: \(s.avgTurnsToDone.map { String(format: "%.1f", $0) } ?? "n/a")",
             "  Fallbacks: \(s.fallbackTurnCount) (\(fmtPct(s.fallbackRate))) · Done-When 1st-pass: \(s.doneWhenFirstPassCount)/\(s.doneWhenCheckedCount) (\(fmtPct(s.doneWhenFirstPassRate)))",
-            "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMS(s.avgSpecialistConsultMS)))",
-            "  Gates: \(s.gateRuns) ran (\(s.gatePasses) pass / \(s.gateFails) fail) · \(s.gateCacheHits) cache hits (\(fmtPct(s.gateCacheHitRate))) · \(s.gateSkips) skipped · avg inner=\(fmtMS(s.avgInnerGateMS)) ship=\(fmtMS(s.avgShipGateMS))"
+            "  Hooks: \(s.hookEvaluations) evals, \(s.hookCatches) catches (\(fmtPct(s.hookCatchRate))) · Specialist consults: \(s.specialistConsultCount) (avg \(fmtMSOpt(s.avgSpecialistConsultMS)))",
+            "  Gates: \(s.gateRuns) ran (\(s.gatePasses) pass / \(s.gateFails) fail) · \(s.gateCacheHits) cache hits (\(fmtPct(s.gateCacheHitRate))) · \(s.gateSkips) skipped · avg inner=\(fmtMSOpt(s.avgInnerGateMS)) ship=\(fmtMSOpt(s.avgShipGateMS))"
         ]
 
         switch s.groupBy {
@@ -146,7 +265,17 @@ extension CantripCLI {
                 lines.append("  No turns recorded in this period.")
             } else {
                 for row in s.byModel {
-                    lines.append("  \(row.backend)/\(row.model): \(row.turns) turns · in=\(fmtTok(row.inputTokens)) cache=\(fmtPct(row.cacheHitRate)) · median=\(fmtMS(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
+                    lines.append("  \(row.backend)/\(row.model): \(row.turns) turns · pass=\(fmtPct(row.passRate)) · in=\(fmtTok(row.inputTokens)) cache=\(fmtPct(row.cacheHitRate)) · cost/solved=\(fmtUSDOpt(row.costPerSolvedTurnUSD)) · median=\(fmtMSOpt(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
+                }
+            }
+        case .tier:
+            lines.append("By Tier (\(s.byTier.count)):")
+            if s.byTier.isEmpty {
+                lines.append("  No turns recorded in this period.")
+            } else {
+                for row in s.byTier {
+                    let smartNote = row.smartRoutedTurns > 0 ? " (\(row.smartRoutedTurns) smart)" : ""
+                    lines.append("  \(row.label)\(smartNote): \(row.turns) turns · pass=\(fmtPct(row.passRate)) · cache=\(fmtPct(row.cacheHitRate)) · cost/solved=\(fmtUSDOpt(row.costPerSolvedTurnUSD)) · median=\(fmtMSOpt(row.medianWallClockMS)) · fallbacks=\(row.fallbackCount)")
                 }
             }
         case .tab:
@@ -155,7 +284,7 @@ extension CantripCLI {
                 lines.append("  No tabs recorded in this period.")
             } else {
                 for row in s.byTab {
-                    lines.append("  \(row.tabKey) (\(row.tabKind)): \(row.turns) turns, \(row.handoffs) handoffs · tokens=\(fmtTok(row.totalTokens)) · median=\(fmtMS(row.medianWallClockMS)) · 1st-pass=\(fmtPct(row.doneWhenFirstPassRate))")
+                    lines.append("  \(row.tabKey) (\(row.tabKind)): \(row.turns) turns, \(row.handoffs) handoffs · tokens=\(fmtTok(row.totalTokens)) · median=\(fmtMSOpt(row.medianWallClockMS)) · 1st-pass=\(fmtPct(row.doneWhenFirstPassRate))")
                 }
             }
         case .hook:
@@ -165,7 +294,7 @@ extension CantripCLI {
             } else {
                 for row in s.byHook {
                     let roi = row.lowROI ? " [low-ROI: 0 catches]" : ""
-                    lines.append("  \(row.hookEvent)/\(row.hookKey): \(row.evaluations) evals, \(row.catches) catches (\(fmtPct(row.catchRate))), avg \(fmtMS(row.avgDurationMS))\(roi)")
+                    lines.append("  \(row.hookEvent)/\(row.hookKey): \(row.evaluations) evals, \(row.catches) catches (\(fmtPct(row.catchRate))), avg \(fmtMSOpt(row.avgDurationMS))\(roi)")
                 }
             }
         }

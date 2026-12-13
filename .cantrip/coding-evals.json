@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "sse-replay-ring-purge",
+      "label": "Purge SSE replay ring and disconnect streams on delete, start-fresh, private mode, close, and token rotation",
+      "baseCommit": "07103dd9f677afe063ca3268f1f6d4681b78bb32",
+      "referenceCommit": "1c73145e954aa6ba9fad6904b0b04f93c9306e17",
+      "prompt": "Ensure RemoteSSEBroker clears replay buffers in closeAll(), ChatSession.deleteExchange(), and ChatSession.startFresh(), and add disconnectAndClear(sessionID:) invoked when ChatSession.isPrivate flips on or SessionManager.close(_:) archives a tab so buffered SSE deltas cannot be replayed via Last-Event-ID. Add regression coverage in RemoteSSEStreamingXCTests.",
+      "verifyCommand": ["swift", "test", "--filter", "RemoteSSEStreamingXCTests"],
+      "timeoutSeconds": 360,
+      "maxTurns": 8,
+      "expectedTier": "standard",
+      "tags": ["sse", "security", "host"]
+    },
+    {
+      "id": "tiered-gates-seatbelt-off-mode",
+      "label": "Gate TieredGates Seatbelt on WorkspaceSandbox mode and verify versioned Xcode literals",
+      "baseCommit": "3300ad56766b4e3b5d9be94c0f6405d2141a8634",
+      "referenceCommit": "c2da11e9942b8472eece522a727be02c2df8fe34",
+      "prompt": "Only wrap TieredGates command execution in Seatbelt when WorkspaceSandbox is active for the tab/project (preserving trust, allowlist, repo containment, AgentPolicyGate, TOCTOU staging, and clean-tree verification when mode is .off), and support non-root versioned Xcode bundles by verifying allowed Xcode executables individually via Apple code signature validation. Add regression tests in TieredGatesXCTests.",
+      "verifyCommand": ["swift", "test", "--filter", "TieredGatesXCTests"],
+      "timeoutSeconds": 420,
+      "maxTurns": 10,
+      "expectedTier": "deep",
+      "tags": ["sandbox", "gates", "security"]
+    },
+    {
+      "id": "tiered-gates-homebrew-runtimes",
+      "label": "Allow verified Apple Silicon Homebrew runtimes in TieredGates Seatbelt sandbox",
+      "baseCommit": "7219239b95df217b4765d2e7e2d18514911c830b",
+      "referenceCommit": "fb45293083bd91de668fe442c294d56e614b058a",
+      "prompt": "Extend TieredGates auxiliary runtime verification to admit canonical Apple Silicon Homebrew runtimes under /opt/homebrew/Cellar/ with O_NOFOLLOW, regular executable, non-group/world-writable, owner, and ancestor directory checks while keeping /opt/homebrew read-only, sanitize commandGateEnvironment PATH, and allow same-sandbox signals. Add sandbox-exec regression tests in TieredGatesXCTests.",
+      "verifyCommand": ["swift", "test", "--filter", "TieredGatesXCTests"],
+      "timeoutSeconds": 420,
+      "maxTurns": 10,
+      "expectedTier": "deep",
+      "tags": ["sandbox", "homebrew", "security"]
+    }
+  ]
+}

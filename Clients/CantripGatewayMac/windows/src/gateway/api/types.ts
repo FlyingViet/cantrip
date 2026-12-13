@@ -2997,10 +2997,31 @@ export interface HarnessModelBreakdown {
   model: string;
   backend: string;
   turns: number;
+  succeededTurns?: number;
+  passRate?: number | null;
   inputTokens?: number | null;
   cachedTokens?: number | null;
   outputTokens?: number | null;
   cacheHitRate?: number | null;
+  totalCostUSD?: number | null;
+  costPerSolvedTurnUSD?: number | null;
+  medianWallClockMS?: number | null;
+  fallbackCount: number;
+}
+
+export interface HarnessTierBreakdown {
+  tier: string;
+  label: string;
+  turns: number;
+  succeededTurns: number;
+  passRate?: number | null;
+  smartRoutedTurns: number;
+  inputTokens?: number | null;
+  cachedTokens?: number | null;
+  outputTokens?: number | null;
+  cacheHitRate?: number | null;
+  totalCostUSD?: number | null;
+  costPerSolvedTurnUSD?: number | null;
   medianWallClockMS?: number | null;
   fallbackCount: number;
 }
@@ -3029,15 +3050,20 @@ export interface HarnessHookBreakdown {
 
 export interface HarnessTelemetrySummary {
   days: number;
-  groupBy: "model" | "tab" | "hook";
+  groupBy: "model" | "tier" | "tab" | "hook";
   generatedAt: string;
   turnCount: number;
+  succeededTurnCount?: number;
+  turnPassRate?: number | null;
   handoffCount: number;
   totalInputTokens?: number | null;
   totalCachedTokens?: number | null;
   totalOutputTokens?: number | null;
   cacheHitRate?: number | null;
   turnsWithTokenData: number;
+  totalCostUSD?: number | null;
+  costPerSolvedTurnUSD?: number | null;
+  smartRoutedTurnCount?: number;
   avgTurnsToDone?: number | null;
   medianWallClockMS?: number | null;
   p95WallClockMS?: number | null;
@@ -3055,6 +3081,7 @@ export interface HarnessTelemetrySummary {
   sandboxedTurnCount: number;
   sandboxViolationTotal: number;
   byModel: HarnessModelBreakdown[];
+  byTier?: HarnessTierBreakdown[];
   byTab: HarnessTabBreakdown[];
   byHook: HarnessHookBreakdown[];
 }
@@ -3081,6 +3108,8 @@ export interface HarnessEvalReport {
 export interface HarnessEvalLatestPayload {
   running: boolean;
   report?: HarnessEvalReport | null;
+  codingRunning?: boolean;
+  codingReport?: HarnessEvalReport | null;
 }
 
 export interface MCPServer {

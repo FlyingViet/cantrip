@@ -8,10 +8,32 @@ struct CantripModelBreakdown: Decodable, Equatable, Identifiable {
     let model: String
     let backend: String
     let turns: Int
+    var succeededTurns: Int? = nil
+    var passRate: Double? = nil
     let inputTokens: Int?
     let cachedTokens: Int?
     let outputTokens: Int?
     let cacheHitRate: Double?
+    var totalCostUSD: Double? = nil
+    var costPerSolvedTurnUSD: Double? = nil
+    let medianWallClockMS: Int?
+    let fallbackCount: Int
+}
+
+struct CantripTierBreakdown: Decodable, Equatable, Identifiable {
+    var id: String { tier }
+    let tier: String
+    let label: String
+    let turns: Int
+    let succeededTurns: Int
+    let passRate: Double?
+    let smartRoutedTurns: Int
+    let inputTokens: Int?
+    let cachedTokens: Int?
+    let outputTokens: Int?
+    let cacheHitRate: Double?
+    let totalCostUSD: Double?
+    let costPerSolvedTurnUSD: Double?
     let medianWallClockMS: Int?
     let fallbackCount: Int
 }
@@ -45,12 +67,17 @@ struct CantripTelemetrySummary: Decodable, Equatable {
     let groupBy: String
     let generatedAt: String
     let turnCount: Int
+    var succeededTurnCount: Int? = nil
+    var turnPassRate: Double? = nil
     let handoffCount: Int
     let totalInputTokens: Int?
     let totalCachedTokens: Int?
     let totalOutputTokens: Int?
     let cacheHitRate: Double?
     let turnsWithTokenData: Int
+    var totalCostUSD: Double? = nil
+    var costPerSolvedTurnUSD: Double? = nil
+    var smartRoutedTurnCount: Int? = nil
     let avgTurnsToDone: Double?
     let medianWallClockMS: Int?
     let p95WallClockMS: Int?
@@ -68,8 +95,42 @@ struct CantripTelemetrySummary: Decodable, Equatable {
     let sandboxedTurnCount: Int
     let sandboxViolationTotal: Int
     let byModel: [CantripModelBreakdown]
+    var byTier: [CantripTierBreakdown]? = nil
     let byTab: [CantripTabBreakdown]
     let byHook: [CantripHookBreakdown]
+}
+
+struct CantripCodingReplayCaseMetrics: Decodable, Equatable {
+    let turns: Int
+    let wallClockMS: Int
+    let verifyDurationMS: Int
+    let inputTokens: Int?
+    let cachedTokens: Int?
+    let outputTokens: Int?
+    let costUSD: Double?
+    let toolCallCount: Int?
+    let backend: String?
+    let model: String?
+    let tier: String?
+    let filesChanged: Int
+    let verifyExitCode: Int32
+}
+
+struct CantripCodingReplaySummary: Decodable, Equatable {
+    let passRate: Double
+    let avgTurnsToDone: Double?
+    let totalWallClockMS: Int
+    let medianWallClockMS: Int?
+    let totalInputTokens: Int?
+    let totalCachedTokens: Int?
+    let totalOutputTokens: Int?
+    let cacheHitRate: Double?
+    let totalCostUSD: Double?
+    let costPerSolvedCaseUSD: Double?
+    let backend: String?
+    let model: String?
+    let tier: String?
+    let dryRun: Bool
 }
 
 struct CantripEvalCaseResult: Decodable, Equatable, Identifiable {
@@ -79,6 +140,7 @@ struct CantripEvalCaseResult: Decodable, Equatable, Identifiable {
     let passed: Bool
     let durationMS: Int
     let detail: String
+    var metrics: CantripCodingReplayCaseMetrics? = nil
 }
 
 struct CantripEvalReport: Decodable, Equatable {
@@ -89,11 +151,14 @@ struct CantripEvalReport: Decodable, Equatable {
     let failedCount: Int
     let durationMS: Int
     let cases: [CantripEvalCaseResult]
+    var codingSummary: CantripCodingReplaySummary? = nil
 }
 
 struct CantripEvalLatestPayload: Decodable, Equatable {
     let running: Bool
     let report: CantripEvalReport?
+    var codingRunning: Bool? = nil
+    var codingReport: CantripEvalReport? = nil
 }
 
 // MARK: - Compact Summary Link Card (Home Autonomy & Inspector)
@@ -168,10 +233,15 @@ struct CantripEfficiencySummaryCard: View {
             return "No telemetry in last 7d · tap to run deterministic evals"
         }
         var parts = ["\(summary.turnCount) turns (7d)"]
-        if let cache = summary.cacheHitRate {
-            parts.append(String(format: "%.0f%% cache hit", cache * 100))
+        if let pass = summary.turnPassRate {
+            parts.append(String(format: "%.0f%% pass", pass * 100))
         }
-        if let ms = summary.medianWallClockMS {
+        if let cache = summary.cacheHitRate {
+            parts.append(String(format: "%.0f%% cached", cache * 100))
+        }
+        if let cps = summary.costPerSolvedTurnUSD {
+            parts.append("\(CantripEfficiencyFormat.usd(cps))/solved")
+        } else if let ms = summary.medianWallClockMS {
             parts.append("median \(CantripEfficiencyFormat.ms(ms))")
         }
         return parts.joined(separator: " · ")
@@ -201,6 +271,7 @@ struct CantripEfficiencyView: View {
     @State private var groupBy = "model"
     @State private var summary: CantripTelemetrySummary?
     @State private var evalReport: CantripEvalReport?
+    @State private var codingEvalReport: CantripEvalReport?
     @State private var loading = false
     @State private var runningEvals = false
     @State private var error: String?
@@ -230,9 +301,19 @@ struct CantripEfficiencyView: View {
                                 emptyStateCard
                             }
                             kpiGrid(summary: summary, columns: kpiCols)
-                            breakdownSection(summary: summary)
+                            CantripEfficiencyBreakdownSection(
+                                summary: summary,
+                                groupBy: $groupBy,
+                                onSelectGroup: { Task { await loadSummary() } }
+                            )
                         }
                         evalSection
+                        if let codingEvalReport {
+                            CantripCodingReplaySection(
+                                report: codingEvalReport,
+                                expandedCases: $expandedCases
+                            )
+                        }
                     }
                     .padding(16)
                 }
@@ -319,6 +400,17 @@ struct CantripEfficiencyView: View {
                 detail: summary.handoffCount == 0 ? "No handoffs in period" : "\(summary.handoffCount) handoffs"
             )
             kpiCard(
+                title: "Turn Pass & Cost",
+                value: summary.turnPassRate.map(CantripEfficiencyFormat.pct) ?? "Not enough data",
+                detail: [
+                    summary.turnCount > 0
+                        ? "\(summary.succeededTurnCount ?? 0)/\(summary.turnCount) solved"
+                        : "No turns in period",
+                    summary.costPerSolvedTurnUSD.map { "\(CantripEfficiencyFormat.usd($0))/solved" },
+                    (summary.smartRoutedTurnCount ?? 0) > 0 ? "\(summary.smartRoutedTurnCount ?? 0) smart-routed" : nil
+                ].compactMap { $0 }.joined(separator: " · ")
+            )
+            kpiCard(
                 title: "Done-When 1st-Pass",
                 value: summary.doneWhenFirstPassRate.map(CantripEfficiencyFormat.pct) ?? "Not enough data",
                 detail: summary.doneWhenCheckedCount == 0
@@ -358,89 +450,6 @@ struct CantripEfficiencyView: View {
         .padding(12)
         .frame(maxWidth: .infinity, minHeight: 82, alignment: .topLeading)
         .background(.quaternary.opacity(0.32), in: RoundedRectangle(cornerRadius: 12))
-    }
-
-    private func breakdownSection(summary: CantripTelemetrySummary) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Picker("Breakdown", selection: $groupBy) {
-                Text("By Model").tag("model")
-                Text("By Tab").tag("tab")
-                Text("By Hook").tag("hook")
-            }
-            .pickerStyle(.segmented)
-            .onChange(of: groupBy) { _, _ in Task { await loadSummary() } }
-
-            if groupBy == "model" {
-                if summary.byModel.isEmpty {
-                    Text("No model turns recorded in this period.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(summary.byModel) { row in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(row.backend) · \(row.model)").font(.subheadline.weight(.semibold))
-                                Text("\(row.turns) turns · fallbacks \(row.fallbackCount) · cache \(row.cacheHitRate.map(CantripEfficiencyFormat.pct) ?? "n/a")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(row.medianWallClockMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        Divider().opacity(0.25)
-                    }
-                }
-            } else if groupBy == "tab" {
-                if summary.byTab.isEmpty {
-                    Text("No tab telemetry recorded in this period.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(summary.byTab) { row in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("\(row.tabKey) (\(row.tabKind))").font(.subheadline.monospaced().weight(.semibold))
-                                Text("\(row.turns) turns · \(row.handoffs) handoffs · 1st-pass \(row.doneWhenFirstPassRate.map(CantripEfficiencyFormat.pct) ?? "n/a")")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(row.medianWallClockMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        Divider().opacity(0.25)
-                    }
-                }
-            } else {
-                if summary.byHook.isEmpty {
-                    Text("No hook evaluations recorded in this period.").font(.caption).foregroundStyle(.secondary)
-                } else {
-                    ForEach(summary.byHook) { row in
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 6) {
-                                    Text("\(row.hookEvent) · \(row.hookKey)").font(.subheadline.monospaced().weight(.semibold))
-                                    if row.lowROI {
-                                        Text("Low ROI")
-                                            .font(.caption2.weight(.semibold))
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.orange.opacity(0.16), in: Capsule())
-                                            .foregroundStyle(.orange)
-                                    }
-                                }
-                                Text("\(row.evaluations) evals · \(row.catches) catches (\(CantripEfficiencyFormat.pct(row.catchRate)))")
-                                    .font(.caption).foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            Text(row.avgDurationMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
-                                .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                        }
-                        .padding(.vertical, 4)
-                        Divider().opacity(0.25)
-                    }
-                }
-            }
-        }
-        .padding(12)
-        .background(.quaternary.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var evalSection: some View {
@@ -484,7 +493,7 @@ struct CantripEfficiencyView: View {
                                 .font(.caption2.monospacedDigit())
                                 .foregroundStyle(.secondary)
                         }
-                        .frame(minHeight: 40)
+                        .frame(minHeight: 44)
                     }
                 }
             } else {
@@ -501,6 +510,7 @@ struct CantripEfficiencyView: View {
         await loadSummary()
         if let latest = try? await remote.latestEvalReport() {
             evalReport = latest.report
+            codingEvalReport = latest.codingReport
             runningEvals = latest.running
         }
     }
@@ -529,6 +539,278 @@ struct CantripEfficiencyView: View {
     }
 }
 
+/// Extracted breakdown subview keeping `CantripEfficiencyView.body` shallow for Release arm64 stack safety.
+private struct CantripEfficiencyBreakdownSection: View {
+    let summary: CantripTelemetrySummary
+    @Binding var groupBy: String
+    let onSelectGroup: () -> Void
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            breakdownPicker
+                .onChange(of: groupBy) { _, _ in onSelectGroup() }
+                .accessibilityIdentifier("efficiency.breakdown")
+
+            if groupBy == "model" {
+                modelRows
+            } else if groupBy == "tier" {
+                tierRows
+            } else if groupBy == "tab" {
+                tabRows
+            } else {
+                hookRows
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private var breakdownPicker: some View {
+        if dynamicTypeSize.isAccessibilitySize {
+            Picker("Breakdown", selection: $groupBy) {
+                Text("By Model").tag("model")
+                Text("By Tier").tag("tier")
+                Text("By Tab").tag("tab")
+                Text("By Hook").tag("hook")
+            }
+            .pickerStyle(.menu)
+            .frame(minHeight: 44, alignment: .leading)
+        } else {
+            Picker("Breakdown", selection: $groupBy) {
+                Text("Model").tag("model")
+                Text("Tier").tag("tier")
+                Text("Tab").tag("tab")
+                Text("Hook").tag("hook")
+            }
+            .pickerStyle(.segmented)
+        }
+    }
+
+    @ViewBuilder
+    private var modelRows: some View {
+        if summary.byModel.isEmpty {
+            Text("No model turns recorded in this period.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            ForEach(summary.byModel) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(row.backend) · \(row.model)")
+                            .font(.subheadline.weight(.semibold))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Text(modelSubtitle(row))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(row.passRate.map(CantripEfficiencyFormat.pct) ?? "n/a")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                        Text(row.medianWallClockMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+                Divider().opacity(0.25)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tierRows: some View {
+        let tiers = summary.byTier ?? []
+        if tiers.isEmpty {
+            Text("No tier telemetry recorded in this period.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            ForEach(tiers) { row in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(row.label)
+                                .font(.subheadline.weight(.semibold))
+                            if row.smartRoutedTurns > 0 {
+                                Text("\(row.smartRoutedTurns) smart")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(smartBadgeColor.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(smartBadgeColor)
+                            }
+                        }
+                        Text(tierSubtitle(row))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 6)
+                    VStack(alignment: .trailing, spacing: 2) {
+                        Text(row.passRate.map(CantripEfficiencyFormat.pct) ?? "n/a")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                        Text(row.medianWallClockMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+                Divider().opacity(0.25)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var tabRows: some View {
+        if summary.byTab.isEmpty {
+            Text("No tab telemetry recorded in this period.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            ForEach(summary.byTab) { row in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(row.tabKey) (\(row.tabKind))").font(.subheadline.monospaced().weight(.semibold))
+                        Text("\(row.turns) turns · \(row.handoffs) handoffs · 1st-pass \(row.doneWhenFirstPassRate.map(CantripEfficiencyFormat.pct) ?? "n/a")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(row.medianWallClockMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+                Divider().opacity(0.25)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var hookRows: some View {
+        if summary.byHook.isEmpty {
+            Text("No hook evaluations recorded in this period.").font(.caption).foregroundStyle(.secondary)
+        } else {
+            ForEach(summary.byHook) { row in
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text("\(row.hookEvent) · \(row.hookKey)").font(.subheadline.monospaced().weight(.semibold))
+                            if row.lowROI {
+                                Text("Low ROI")
+                                    .font(.caption2.weight(.semibold))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2)
+                                    .background(Color.orange.opacity(0.16), in: Capsule())
+                                    .foregroundStyle(colorScheme == .light ? Color(red: 0.68, green: 0.34, blue: 0.02) : Color.orange)
+                            }
+                        }
+                        Text("\(row.evaluations) evals · \(row.catches) catches (\(CantripEfficiencyFormat.pct(row.catchRate)))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(row.avgDurationMS.map(CantripEfficiencyFormat.ms) ?? "n/a")
+                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                }
+                .padding(.vertical, 4)
+                Divider().opacity(0.25)
+            }
+        }
+    }
+
+    private var smartBadgeColor: Color {
+        colorScheme == .light ? Color(red: 0.09, green: 0.37, blue: 0.78) : Color(red: 0.48, green: 0.72, blue: 1.0)
+    }
+
+    private func modelSubtitle(_ row: CantripModelBreakdown) -> String {
+        var parts = [
+            "\(row.turns) turns",
+            "cache \(row.cacheHitRate.map(CantripEfficiencyFormat.pct) ?? "n/a")",
+            "fallbacks \(row.fallbackCount)"
+        ]
+        if let cps = row.costPerSolvedTurnUSD {
+            parts.append("\(CantripEfficiencyFormat.usd(cps))/solved")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func tierSubtitle(_ row: CantripTierBreakdown) -> String {
+        var parts = [
+            "\(row.turns) turns",
+            "cache \(row.cacheHitRate.map(CantripEfficiencyFormat.pct) ?? "n/a")"
+        ]
+        if let cps = row.costPerSolvedTurnUSD {
+            parts.append("\(CantripEfficiencyFormat.usd(cps))/solved")
+        }
+        if row.fallbackCount > 0 {
+            parts.append("fallbacks \(row.fallbackCount)")
+        }
+        return parts.joined(separator: " · ")
+    }
+}
+
+/// Extracted opt-in Coding Replay Eval scoreboard section.
+private struct CantripCodingReplaySection: View {
+    let report: CantripEvalReport
+    @Binding var expandedCases: Set<String>
+    @Environment(\.colorScheme) private var colorScheme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Coding Replay Suite").font(.subheadline.weight(.semibold))
+                Spacer()
+                Text("\(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) · \(CantripEfficiencyFormat.ms(report.durationMS))")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(report.passed
+                                     ? (colorScheme == .light ? Color(red: 0.02, green: 0.46, blue: 0.28) : Color.green)
+                                     : (colorScheme == .light ? Color(red: 0.68, green: 0.34, blue: 0.02) : Color.orange))
+            }
+            if let coding = report.codingSummary {
+                let parts: [String] = [
+                    coding.avgTurnsToDone.map { String(format: "avg %.1f turns/solved", $0) },
+                    coding.cacheHitRate.map { "cache \(CantripEfficiencyFormat.pct($0))" },
+                    coding.costPerSolvedCaseUSD.map { "\(CantripEfficiencyFormat.usd($0))/solved" },
+                    coding.backend.map { coding.model != nil ? "\($0)/\(coding.model!)" : $0 }
+                ].compactMap { $0 }
+                if !parts.isEmpty {
+                    Text(parts.joined(separator: " · "))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            ForEach(report.cases) { item in
+                DisclosureGroup(
+                    isExpanded: Binding(
+                        get: { expandedCases.contains(item.id) || !item.passed },
+                        set: { open in
+                            if open { expandedCases.insert(item.id) } else { expandedCases.remove(item.id) }
+                        }
+                    )
+                ) {
+                    Text(item.detail)
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: item.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(item.passed ? Color.green : Color.orange)
+                        Text(item.label)
+                            .font(.caption.weight(.medium))
+                            .fixedSize(horizontal: false, vertical: true)
+                        Spacer()
+                        Text(CantripEfficiencyFormat.ms(item.durationMS))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44)
+                }
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.22), in: RoundedRectangle(cornerRadius: 12))
+    }
+}
+
 enum CantripEfficiencyFormat {
     static func pct(_ value: Double) -> String {
         String(format: "%.1f%%", value * 100)
@@ -538,6 +820,10 @@ enum CantripEfficiencyFormat {
         if ms >= 60_000 { return String(format: "%.1fm", Double(ms) / 60_000) }
         if ms >= 1_000 { return String(format: "%.1fs", Double(ms) / 1_000) }
         return "\(ms)ms"
+    }
+
+    static func usd(_ value: Double) -> String {
+        value < 0.1 ? String(format: "$%.3f", value) : String(format: "$%.2f", value)
     }
 
     static func tokens(inTokens: Int?, outTokens: Int?) -> String {

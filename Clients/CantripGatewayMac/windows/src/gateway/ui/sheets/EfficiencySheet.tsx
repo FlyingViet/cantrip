@@ -15,12 +15,13 @@ import {
   formatEfficiencyDuration,
   formatEfficiencyPercent,
   formatEfficiencyTokens,
+  formatEfficiencyUSD,
 } from "../../state/efficiencyFormat";
 
 export function EfficiencySheet(props: { onClose: () => void }): JSX.Element {
   const alive = useAlive();
   const [days, setDays] = useState(7);
-  const [groupBy, setGroupBy] = useState<"model" | "tab" | "hook">("model");
+  const [groupBy, setGroupBy] = useState<"model" | "tier" | "tab" | "hook">("model");
   const [summary, setSummary] = useState<HarnessTelemetrySummary | null>(null);
   const [evalReport, setEvalReport] = useState<HarnessEvalReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -99,7 +100,9 @@ export function EfficiencySheet(props: { onClose: () => void }): JSX.Element {
               <button
                 key={d}
                 type="button"
+                aria-pressed={days === d}
                 class={`btn${days === d ? " primary" : ""}`}
+                style={days === d ? "background:#005bb5;border-color:#005bb5;color:#fff" : undefined}
                 onClick={() => setDays(d)}
               >
                 {d}d
@@ -136,6 +139,14 @@ export function EfficiencySheet(props: { onClose: () => void }): JSX.Element {
                 {" · "}
                 {formatEfficiencyPercent(summary.cacheHitRate) ??
                   (summary.turnCount === 0 ? "No telemetry" : "Not recorded by backend")}
+              </span>
+            </FormRow>
+            <FormRow label="Turn Pass & Cost">
+              <span class="sh-value" style="font-variant-numeric:tabular-nums">
+                {formatEfficiencyPercent(summary.turnPassRate) ?? "Not enough data"}
+                {summary.turnCount > 0 ? ` (${summary.succeededTurnCount ?? 0}/${summary.turnCount} solved)` : ""}
+                {formatEfficiencyUSD(summary.costPerSolvedTurnUSD) ? ` · ${formatEfficiencyUSD(summary.costPerSolvedTurnUSD)}/solved` : ""}
+                {(summary.smartRoutedTurnCount ?? 0) > 0 ? ` · ${summary.smartRoutedTurnCount} smart` : ""}
               </span>
             </FormRow>
             <FormRow label="Median Wall Time">
@@ -176,14 +187,16 @@ export function EfficiencySheet(props: { onClose: () => void }): JSX.Element {
           <FormSection header="Breakdown">
             <FormRow label="Group by">
               <div style="display:flex;gap:6px">
-                {(["model", "tab", "hook"] as const).map((by) => (
+                {(["model", "tier", "tab", "hook"] as const).map((by) => (
                   <button
                     key={by}
                     type="button"
+                    aria-pressed={groupBy === by}
                     class={`btn${groupBy === by ? " primary" : ""}`}
+                    style={groupBy === by ? "background:#005bb5;border-color:#005bb5;color:#fff" : undefined}
                     onClick={() => setGroupBy(by)}
                   >
-                    {by === "model" ? "By Model" : by === "tab" ? "By Tab" : "By Hook"}
+                    {by === "model" ? "By Model" : by === "tier" ? "By Tier" : by === "tab" ? "By Tab" : "By Hook"}
                   </button>
                 ))}
               </div>
@@ -195,7 +208,23 @@ export function EfficiencySheet(props: { onClose: () => void }): JSX.Element {
                 summary.byModel.map((row) => (
                   <FormRow key={`${row.backend}:${row.model}`} label={`${row.backend} · ${row.model}`}>
                     <span class="sh-value" style="font-variant-numeric:tabular-nums">
-                      {row.turns} turns · cache {formatEfficiencyPercent(row.cacheHitRate) ?? "n/a"} · median {formatEfficiencyDuration(row.medianWallClockMS) ?? "n/a"}
+                      {row.turns} turns · pass {formatEfficiencyPercent(row.passRate) ?? "n/a"} · cache {formatEfficiencyPercent(row.cacheHitRate) ?? "n/a"}
+                      {formatEfficiencyUSD(row.costPerSolvedTurnUSD) ? ` · ${formatEfficiencyUSD(row.costPerSolvedTurnUSD)}/solved` : ""}
+                      {` · median ${formatEfficiencyDuration(row.medianWallClockMS) ?? "n/a"}`}
+                    </span>
+                  </FormRow>
+                ))
+              )
+            ) : groupBy === "tier" ? (
+              (summary.byTier ?? []).length === 0 ? (
+                <FormRow><span class="sh-footnote">No tier telemetry recorded in the last {days} days.</span></FormRow>
+              ) : (
+                (summary.byTier ?? []).map((row) => (
+                  <FormRow key={row.tier} label={row.smartRoutedTurns > 0 ? `${row.label} (${row.smartRoutedTurns} smart)` : row.label}>
+                    <span class="sh-value" style="font-variant-numeric:tabular-nums">
+                      {row.turns} turns · pass {formatEfficiencyPercent(row.passRate) ?? "n/a"} · cache {formatEfficiencyPercent(row.cacheHitRate) ?? "n/a"}
+                      {formatEfficiencyUSD(row.costPerSolvedTurnUSD) ? ` · ${formatEfficiencyUSD(row.costPerSolvedTurnUSD)}/solved` : ""}
+                      {` · median ${formatEfficiencyDuration(row.medianWallClockMS) ?? "n/a"}`}
                     </span>
                   </FormRow>
                 ))

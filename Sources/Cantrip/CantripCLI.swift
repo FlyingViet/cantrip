@@ -160,10 +160,10 @@ enum CantripCLI {
                                   Print Cantrip Home's fenced-block JSON schema and rules on demand (offline)
       cantrip sandbox [status | profile TAB_ID | test | set TAB_ID MODE] [--json]
                                   Inspect, test, or configure macOS Seatbelt workspace sandboxing
-      cantrip telemetry summary [--days N] [--by model|tab|hook] [--json]
-                                  Local harness efficiency scoreboard (tokens, wall time, fallbacks, hooks)
-      cantrip eval run [--suite all|policy|sandbox|hooks|protocol] [--json]
-                                  Run deterministic local regression evals for policy, sandbox, hooks & protocol
+      cantrip telemetry summary [--days N] [--by model|tier|tab|hook] [--json]
+                                  Local harness efficiency scoreboard (pass rate, cache hit, cost/solved, tiers, hooks)
+      cantrip eval run [--suite all|policy|sandbox|hooks|protocol|coding] [--json]
+                                  Run deterministic local regression evals (<2s) or opt-in worktree coding replay (`--suite coding`)
       cantrip gates [plan | run --tier inner|ship | trust | compact] [--json]
                                   Run diff-scoped, SHA-cached two-tier verification gates & failure-only output compaction
       cantrip skills [list | add PATH | edit NAME | enable NAME | disable NAME | sync | check]

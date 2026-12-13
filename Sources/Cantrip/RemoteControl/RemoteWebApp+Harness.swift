@@ -10,7 +10,7 @@ extension RemoteControlServer {
     }
 
     static let harnessEfficiencyHTML = """
-    <dialog id="efficiencyDialog" aria-labelledby="efficiencyTitle"><div class="eff-head"><div class="grow"><strong id="efficiencyTitle">Efficiency &amp; Evals</strong><div id="efficiencyMeta" class="muted">Real local telemetry</div></div><select id="efficiencyDays" aria-label="Telemetry period"><option value="7">7d</option><option value="14">14d</option><option value="30">30d</option></select><button id="efficiencyRunEvals" type="button" class="control primary">Run Evals</button><button id="efficiencyClose" type="button" class="control">Done</button></div><div id="efficiencyError" role="alert" style="color:var(--orange);font-size:12px"></div><div id="efficiencyEmpty" class="eff-empty hidden"></div><div id="efficiencyKPIs" class="eff-kpis"></div><div class="eff-tabs" role="tablist"><button type="button" class="control eff-tab active" data-by="model">By Model</button><button type="button" class="control eff-tab" data-by="tab">By Tab</button><button type="button" class="control eff-tab" data-by="hook">By Hook</button></div><div id="efficiencyBreakdown" class="eff-list"></div><div class="eff-eval-head"><strong>Deterministic Eval Suite</strong><span id="efficiencyEvalSummary" class="muted">Not run yet</span></div><div id="efficiencyEvalCases" class="eff-list"></div></dialog>
+    <dialog id="efficiencyDialog" aria-labelledby="efficiencyTitle"><div class="eff-head"><div class="grow"><strong id="efficiencyTitle">Efficiency &amp; Evals</strong><div id="efficiencyMeta" class="muted">Real local telemetry</div></div><select id="efficiencyDays" aria-label="Telemetry period"><option value="7">7d</option><option value="14">14d</option><option value="30">30d</option></select><button id="efficiencyRunEvals" type="button" class="control primary">Run Evals</button><button id="efficiencyClose" type="button" class="control">Done</button></div><div id="efficiencyError" role="alert" style="color:var(--orange);font-size:12px"></div><div id="efficiencyEmpty" class="eff-empty hidden"></div><div id="efficiencyKPIs" class="eff-kpis"></div><div class="eff-tabs" role="tablist" aria-label="Telemetry breakdown"><button type="button" role="tab" aria-selected="true" class="control eff-tab active" data-by="model">By Model</button><button type="button" role="tab" aria-selected="false" class="control eff-tab" data-by="tier">By Tier</button><button type="button" role="tab" aria-selected="false" class="control eff-tab" data-by="tab">By Tab</button><button type="button" role="tab" aria-selected="false" class="control eff-tab" data-by="hook">By Hook</button></div><div id="efficiencyBreakdown" class="eff-list" role="tabpanel"></div><div class="eff-eval-head"><strong>Deterministic Eval Suite</strong><span id="efficiencyEvalSummary" class="muted">Not run yet</span></div><div id="efficiencyEvalCases" class="eff-list"></div></dialog>
     """
 
     static let harnessSandboxHTML = """
@@ -47,7 +47,8 @@ extension RemoteControlServer {
     .eff-kpi-val{font-size:16px;font-weight:700;font-variant-numeric:tabular-nums}
     .eff-kpi-sub{font-size:11.5px;color:var(--secondary)}
     .eff-tabs{display:flex;gap:6px;margin:10px 0 8px}
-    .eff-tab.active{background:var(--accent);border-color:var(--accent);color:#fff}
+    .eff-tab.active{background:#1d4ed8;border-color:#1d4ed8;color:#fff}
+    @media(prefers-color-scheme:dark){.eff-tab.active{background:#2563eb;border-color:#3b82f6;color:#fff}}
     .eff-list{display:grid;gap:6px;margin-bottom:14px}
     .eff-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);font-size:12.5px}
     .eff-roi{font-size:10.5px;font-weight:700;padding:1px 6px;border-radius:999px;background:rgba(217,119,6,.18);color:var(--orange);margin-left:6px}
@@ -109,6 +110,7 @@ extension RemoteControlServer {
     let effState={days:7,by:"model",summary:null,evalReport:null,running:false,error:""};
     function fmtEffPct(v){return v===null||v===undefined?null:`${(v*100).toFixed(1)}%`}
     function fmtEffMS(v){if(v===null||v===undefined)return null;if(v>=60000)return `${(v/60000).toFixed(1)}m`;if(v>=1000)return `${(v/1000).toFixed(1)}s`;return `${v}ms`}
+    function fmtEffUSD(v){if(v===null||v===undefined)return null;return v<0.1?`$${v.toFixed(3)}`:`$${v.toFixed(2)}`}
     function fmtEffTok(i,o){if(i===null&&o===null||i===undefined&&o===undefined)return"Not recorded";const c=n=>n>=1e6?`${(n/1e6).toFixed(2)}M`:n>=1e3?`${(n/1e3).toFixed(1)}k`:String(n||0);return`${c(i||0)} in / ${c(o||0)} out`}
     function renderEfficiency(){const err=$("efficiencyError"),empty=$("efficiencyEmpty"),kpis=$("efficiencyKPIs"),br=$("efficiencyBreakdown"),es=$("efficiencyEvalSummary"),ec=$("efficiencyEvalCases"),runBtn=$("efficiencyRunEvals"),meta=$("efficiencyMeta");
       if(!kpis)return;if(err)err.textContent=effState.error||"";if(runBtn){runBtn.disabled=effState.running;runBtn.textContent=effState.running?"Running Evals…":"Run Evals"}
@@ -119,6 +121,7 @@ extension RemoteControlServer {
         if(empty){empty.classList.toggle("hidden",!isEmpty);empty.textContent=`No telemetry in this period (last ${s.days} days). Complete turns or run deterministic evals below.`}
         const tiles=[
           ["Tokens & Cache Hit",fmtEffTok(s.totalInputTokens,s.totalOutputTokens),fmtEffPct(s.cacheHitRate)?`${fmtEffPct(s.cacheHitRate)} cached`:(s.turnCount===0?"No telemetry in this period":"Not recorded by this backend")],
+          ["Turn Pass & Cost",fmtEffPct(s.turnPassRate)||"Not enough data",[s.turnCount?`${s.succeededTurnCount||0}/${s.turnCount} solved`:"No turns",fmtEffUSD(s.costPerSolvedTurnUSD)?`${fmtEffUSD(s.costPerSolvedTurnUSD)}/solved`:null,s.smartRoutedTurnCount?`${s.smartRoutedTurnCount} smart`:null].filter(Boolean).join(" · ")],
           ["Median Wall Time",fmtEffMS(s.medianWallClockMS)||"Not enough data",s.p95WallClockMS?`p95 ${fmtEffMS(s.p95WallClockMS)} · ${s.turnCount} turns`:`${s.turnCount} turns recorded`],
           ["Turns / Handoff",s.avgTurnsToDone!=null?s.avgTurnsToDone.toFixed(1):"Not enough data",s.handoffCount?`${s.handoffCount} handoffs`:"No handoffs in period"],
           ["Done-When 1st-Pass",fmtEffPct(s.doneWhenFirstPassRate)||"Not enough data",s.doneWhenCheckedCount?`${s.doneWhenFirstPassCount}/${s.doneWhenCheckedCount} first try`:"No checked handoffs yet"],
@@ -126,10 +129,11 @@ extension RemoteControlServer {
           ["Fallbacks & Consults",fmtEffPct(s.fallbackRate)||"Not enough data",`${s.fallbackTurnCount} fallbacks · ${s.specialistConsultCount} consults`]
         ];
         for(const[l,v,sub]of tiles){const d=document.createElement("div");d.className="eff-kpi";d.innerHTML=`<span class="eff-kpi-label"></span><span class="eff-kpi-val"></span><span class="eff-kpi-sub"></span>`;d.children[0].textContent=l;d.children[1].textContent=v;d.children[2].textContent=sub;kpis.append(d)}
-        const rows=effState.by==="model"?s.byModel:effState.by==="tab"?s.byTab:s.byHook;
+        const rows=effState.by==="model"?s.byModel:effState.by==="tier"?(s.byTier||[]):effState.by==="tab"?s.byTab:s.byHook;
         if(!rows||!rows.length){const p=document.createElement("div");p.className="muted";p.textContent=`No ${effState.by} telemetry recorded in the last ${s.days} days.`;br.append(p)}
         else for(const r of rows){const row=document.createElement("div");row.className="eff-row";const left=document.createElement("div"),right=document.createElement("span");right.className="muted";
-          if(effState.by==="model"){left.textContent=`${r.backend} · ${r.model} — ${r.turns} turns, fallbacks ${r.fallbackCount}, cache ${fmtEffPct(r.cacheHitRate)||"n/a"}`;right.textContent=fmtEffMS(r.medianWallClockMS)||"n/a"}
+          if(effState.by==="model"){const cps=fmtEffUSD(r.costPerSolvedTurnUSD);left.textContent=`${r.backend} · ${r.model} — ${r.turns} turns, pass ${fmtEffPct(r.passRate)||"n/a"}, cache ${fmtEffPct(r.cacheHitRate)||"n/a"}${cps?`, ${cps}/solved`:""}, fallbacks ${r.fallbackCount}`;right.textContent=fmtEffMS(r.medianWallClockMS)||"n/a"}
+          else if(effState.by==="tier"){const cps=fmtEffUSD(r.costPerSolvedTurnUSD);left.textContent=`${r.label} — ${r.turns} turns${r.smartRoutedTurns?` (${r.smartRoutedTurns} smart)`:""}, pass ${fmtEffPct(r.passRate)||"n/a"}, cache ${fmtEffPct(r.cacheHitRate)||"n/a"}${cps?`, ${cps}/solved`:""}`;right.textContent=fmtEffMS(r.medianWallClockMS)||"n/a"}
           else if(effState.by==="tab"){left.textContent=`${r.tabKey} (${r.tabKind}) — ${r.turns} turns, ${r.handoffs} handoffs, 1st-pass ${fmtEffPct(r.doneWhenFirstPassRate)||"n/a"}`;right.textContent=fmtEffMS(r.medianWallClockMS)||"n/a"}
           else{left.textContent=`${r.hookEvent} · ${r.hookKey} — ${r.evaluations} evals, ${r.catches} catches (${fmtEffPct(r.catchRate)||"0%"})`;if(r.lowROI){const b=document.createElement("span");b.className="eff-roi";b.textContent="Low ROI";left.append(b)}right.textContent=fmtEffMS(r.avgDurationMS)||"n/a"}
           row.append(left,right);br.append(row)}}
@@ -146,7 +150,7 @@ extension RemoteControlServer {
     if($("homeEfficiency")){$("homeEfficiency").onclick=()=>{$("efficiencyDialog")?.showModal();loadEfficiency()}}
     if($("efficiencyClose")){$("efficiencyClose").onclick=()=>$("efficiencyDialog")?.close()}
     if($("efficiencyDays")){$("efficiencyDays").onchange=()=>{effState.days=Number($("efficiencyDays").value)||7;loadEfficiency()}}
-    document.querySelectorAll(".eff-tab").forEach(btn=>{btn.onclick=()=>{effState.by=btn.dataset.by||"model";document.querySelectorAll(".eff-tab").forEach(b=>b.classList.toggle("active",b===btn));loadEfficiency()}});
+    document.querySelectorAll(".eff-tab").forEach(btn=>{btn.onclick=()=>{effState.by=btn.dataset.by||"model";document.querySelectorAll(".eff-tab").forEach(b=>{const active=b===btn;b.classList.toggle("active",active);b.setAttribute("aria-selected",active?"true":"false")});loadEfficiency()}});
     if($("efficiencyRunEvals")){$("efficiencyRunEvals").onclick=async()=>{if(effState.running)return;effState.running=true;effState.error="";renderEfficiency();
       try{effState.evalReport=await api("/api/v1/eval/run",{method:"POST",body:JSON.stringify({suite:"all"})})}
       catch(e){effState.error=e.message}finally{effState.running=false;renderEfficiency()}}}

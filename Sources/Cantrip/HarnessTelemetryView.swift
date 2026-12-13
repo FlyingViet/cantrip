@@ -8,6 +8,7 @@ struct HarnessTelemetryView: View {
     @State private var groupBy: HarnessTelemetryGroupBy = .model
     @State private var summary: HarnessTelemetrySummary = HarnessTelemetryStore.shared.summary(days: 7, groupBy: .model)
     @State private var evalReport: HarnessEvalReport? = HarnessEvalRunner.shared.latestReport()
+    @State private var codingEvalReport: HarnessEvalReport? = HarnessEvalRunner.shared.latestCodingReport()
     @State private var runningEvals = false
     @State private var evalError: String?
     @State private var expandedCases: Set<String> = []
@@ -29,6 +30,9 @@ struct HarnessTelemetryView: View {
                     kpiGrid
                     breakdownSection
                     evalSection
+                    if codingEvalReport != nil {
+                        codingEvalSection
+                    }
                 }
                 .padding(.vertical, 2)
             }
@@ -106,6 +110,15 @@ struct HarnessTelemetryView: View {
                 detail: summary.handoffCount == 0 ? "No handoffs in period" : "\(summary.handoffCount) handoffs completed"
             )
             kpiTile(
+                title: "Turn Pass & Cost",
+                value: formatPercent(summary.turnPassRate) ?? "Not enough data",
+                detail: [
+                    summary.turnCount > 0 ? "\(summary.succeededTurnCount)/\(summary.turnCount) solved" : "No turns in period",
+                    summary.costPerSolvedTurnUSD.map { "\(formatUSD($0))/solved" },
+                    summary.smartRoutedTurnCount > 0 ? "\(summary.smartRoutedTurnCount) smart-routed" : nil
+                ].compactMap { $0 }.joined(separator: " · ")
+            )
+            kpiTile(
                 title: "Done-When 1st-Pass",
                 value: formatPercent(summary.doneWhenFirstPassRate) ?? "Not enough data",
                 detail: summary.doneWhenCheckedCount == 0
@@ -153,13 +166,14 @@ struct HarnessTelemetryView: View {
                 Text("Breakdown").font(.subheadline.weight(.semibold))
                 Spacer()
                 Picker("Group by", selection: $groupBy) {
-                    Text("By Model").tag(HarnessTelemetryGroupBy.model)
-                    Text("By Tab").tag(HarnessTelemetryGroupBy.tab)
-                    Text("By Hook").tag(HarnessTelemetryGroupBy.hook)
+                    Text("Model").tag(HarnessTelemetryGroupBy.model)
+                    Text("Tier").tag(HarnessTelemetryGroupBy.tier)
+                    Text("Tab").tag(HarnessTelemetryGroupBy.tab)
+                    Text("Hook").tag(HarnessTelemetryGroupBy.hook)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .frame(width: 240)
+                .frame(width: 280)
                 .onChange(of: groupBy) { _, _ in reload() }
             }
 
@@ -173,13 +187,52 @@ struct HarnessTelemetryView: View {
                         HStack {
                             VStack(alignment: .leading, spacing: 1) {
                                 Text("\(row.backend) · \(row.model)").font(.caption.weight(.semibold))
-                                Text("\(row.turns) turns · fallbacks \(row.fallbackCount) · cache \(formatPercent(row.cacheHitRate) ?? "n/a")")
+                                Text(modelDetailText(row))
                                     .font(.caption2).foregroundStyle(.secondary)
                             }
                             Spacer()
-                            Text(formatMS(row.medianWallClockMS) ?? "n/a")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(formatPercent(row.passRate) ?? "n/a")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                Text(formatMS(row.medianWallClockMS) ?? "n/a")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                        Divider().opacity(0.25)
+                    }
+                }
+            case .tier:
+                if summary.byTier.isEmpty {
+                    Text("No tier telemetry recorded in the last \(days) days.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ForEach(summary.byTier) { row in
+                        HStack {
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(spacing: 6) {
+                                    Text(row.label).font(.caption.weight(.semibold))
+                                    if row.smartRoutedTurns > 0 {
+                                        Text("\(row.smartRoutedTurns) smart")
+                                            .font(.caption2.weight(.semibold))
+                                            .padding(.horizontal, 6)
+                                            .padding(.vertical, 1)
+                                            .background(Color.accentColor.opacity(0.16), in: Capsule())
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                                Text(tierDetailText(row))
+                                    .font(.caption2).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text(formatPercent(row.passRate) ?? "n/a")
+                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                Text(formatMS(row.medianWallClockMS) ?? "n/a")
+                                    .font(.caption2.monospacedDigit())
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                         .padding(.vertical, 4)
                         Divider().opacity(0.25)
@@ -295,9 +348,53 @@ struct HarnessTelemetryView: View {
         .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
     }
 
+    private var codingEvalSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            if let report = codingEvalReport {
+                HStack {
+                    Text("Coding Replay Suite (opt-in)").font(.subheadline.weight(.semibold))
+                    Spacer()
+                    Text("\(report.passed ? "PASS" : "FAIL") · \(report.passedCount)/\(report.cases.count) · \(formatMS(report.durationMS) ?? "\(report.durationMS)ms") · \(report.ranAt.formatted(date: .abbreviated, time: .shortened))")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(report.passed ? Color.green : Color.orange)
+                }
+                if let coding = report.codingSummary {
+                    let parts: [String] = [
+                        coding.avgTurnsToDone.map { String(format: "avg %.1f turns/solved", $0) },
+                        coding.cacheHitRate.map { String(format: "cache %.1f%%", $0 * 100) },
+                        coding.costPerSolvedCaseUSD.map { "\(formatUSD($0))/solved" },
+                        coding.backend.map { coding.model != nil ? "\($0)/\(coding.model!)" : $0 }
+                    ].compactMap { $0 }
+                    if !parts.isEmpty {
+                        Text(parts.joined(separator: " · "))
+                            .font(.caption2.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                ForEach(report.cases) { item in
+                    HStack(spacing: 6) {
+                        Image(systemName: item.passed ? "checkmark.circle.fill" : "xmark.circle.fill")
+                            .foregroundStyle(item.passed ? Color.green : Color.orange)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(item.label).font(.caption.weight(.medium))
+                            Text(item.detail).font(.caption2.monospaced()).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer()
+                        Text(formatMS(item.durationMS) ?? "\(item.durationMS)ms")
+                            .font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.28), in: RoundedRectangle(cornerRadius: 10))
+    }
+
     private func reload() {
         summary = HarnessTelemetryStore.shared.summary(days: days, groupBy: groupBy)
         evalReport = HarnessEvalRunner.shared.latestReport()
+        codingEvalReport = HarnessEvalRunner.shared.latestCodingReport()
     }
 
     private func runEvals() {
@@ -312,6 +409,36 @@ struct HarnessTelemetryView: View {
             }
             runningEvals = false
         }
+    }
+
+    private func modelDetailText(_ row: HarnessModelBreakdown) -> String {
+        var parts = [
+            "\(row.turns) turns",
+            "cache \(formatPercent(row.cacheHitRate) ?? "n/a")",
+            "fallbacks \(row.fallbackCount)"
+        ]
+        if let cps = row.costPerSolvedTurnUSD {
+            parts.append("\(formatUSD(cps))/solved")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func tierDetailText(_ row: HarnessTierBreakdown) -> String {
+        var parts = [
+            "\(row.turns) turns",
+            "cache \(formatPercent(row.cacheHitRate) ?? "n/a")"
+        ]
+        if let cps = row.costPerSolvedTurnUSD {
+            parts.append("\(formatUSD(cps))/solved")
+        }
+        if row.fallbackCount > 0 {
+            parts.append("fallbacks \(row.fallbackCount)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func formatUSD(_ value: Double) -> String {
+        value < 0.1 ? String(format: "$%.3f", value) : String(format: "$%.2f", value)
     }
 
     private func formatPercent(_ value: Double?) -> String? {
