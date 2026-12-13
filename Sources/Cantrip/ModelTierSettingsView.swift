@@ -18,6 +18,13 @@ struct ModelTierSettingsView: View {
             ForEach(ModelTier.allCases, id: \.self) { tier in
                 cell(tier)
             }
+            Toggle("Smart tier routing (opt-in)", isOn: $settings.smartTierRoutingEnabled)
+                .font(.caption)
+                .padding(.top, 4)
+            Text("When on, mechanical turns (gate auto-fix, lint/test-fix retries, quick status summaries) route to Fast tier using real local telemetry pass-rate and cost guardrails, while first-pass architecture, debugging, and complex implementation stay on Standard or Deep.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
             Text("Tabs, Home tasks, child tabs, usage-limit backups and the OpenAI-compatible API can ask for Fast, Standard or Deep instead of a model. Each backend runs its first model here that it offers and that isn't at its own usage limit, so a deep run stays deep when a backup takes over. A change applies everywhere at once.")
                 .font(.caption2)
                 .foregroundStyle(.tertiary)

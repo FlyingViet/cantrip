@@ -4,9 +4,10 @@ import Foundation
 
 // MARK: - Privacy-Safe Telemetry Schema
 
-/// Grouping dimension for `cantrip telemetry summary --by model|tab|hook`.
+/// Grouping dimension for `cantrip telemetry summary --by model|tier|tab|hook`.
 enum HarnessTelemetryGroupBy: String, Codable, CaseIterable, Sendable {
     case model
+    case tier
     case tab
     case hook
 }
@@ -41,6 +42,12 @@ struct HarnessTelemetryRecord: Codable, Equatable, Sendable {
     var tabKind: HarnessTabKind?
     var backend: String?
     var model: String?
+    /// Strictly allowlisted resolved model tier (`"fast"`, `"standard"`, `"deep"`, `"exact"`).
+    var modelTier: String?
+    /// Strictly allowlisted smart-routing classification enum (never free-form prompt text).
+    var routingKind: String?
+    /// True when opt-in smart tier routing selected this turn's tier.
+    var smartRouted: Bool?
 
     // Turn metrics (optional token fields stay nil when unrecorded by backend)
     var inputTokens: Int?
@@ -83,10 +90,33 @@ struct HarnessModelBreakdown: Codable, Equatable, Identifiable, Sendable {
     let model: String
     let backend: String
     let turns: Int
+    let succeededTurns: Int
+    let passRate: Double?
     let inputTokens: Int?
     let cachedTokens: Int?
     let outputTokens: Int?
     let cacheHitRate: Double?
+    let totalCostUSD: Double?
+    let costPerSolvedTurnUSD: Double?
+    let medianWallClockMS: Int?
+    let fallbackCount: Int
+}
+
+struct HarnessTierBreakdown: Codable, Equatable, Identifiable, Sendable {
+    var id: String { tier }
+    /// `"fast"`, `"standard"`, `"deep"`, or `"exact"`.
+    let tier: String
+    let label: String
+    let turns: Int
+    let succeededTurns: Int
+    let passRate: Double?
+    let smartRoutedTurns: Int
+    let inputTokens: Int?
+    let cachedTokens: Int?
+    let outputTokens: Int?
+    let cacheHitRate: Double?
+    let totalCostUSD: Double?
+    let costPerSolvedTurnUSD: Double?
     let medianWallClockMS: Int?
     let fallbackCount: Int
 }
@@ -121,6 +151,8 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     let groupBy: HarnessTelemetryGroupBy
     let generatedAt: Date
     let turnCount: Int
+    let succeededTurnCount: Int
+    let turnPassRate: Double?
     let handoffCount: Int
 
     let totalInputTokens: Int?
@@ -128,6 +160,9 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     let totalOutputTokens: Int?
     let cacheHitRate: Double?
     let turnsWithTokenData: Int
+    let totalCostUSD: Double?
+    let costPerSolvedTurnUSD: Double?
+    let smartRoutedTurnCount: Int
 
     let avgTurnsToDone: Double?
     let medianWallClockMS: Int?
@@ -161,6 +196,7 @@ struct HarnessTelemetrySummary: Codable, Equatable, Sendable {
     let avgShipGateMS: Int?
 
     let byModel: [HarnessModelBreakdown]
+    let byTier: [HarnessTierBreakdown]
     let byTab: [HarnessTabBreakdown]
     let byHook: [HarnessHookBreakdown]
 }
@@ -176,6 +212,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
     private let keyURL: URL
     private let lock = NSLock()
     private var cachedKey: SymmetricKey?
+    private var cachedSummary: (days: Int, groupBy: HarnessTelemetryGroupBy, cachedAt: Date, summary: HarnessTelemetrySummary)?
 
     private static let builtInHookPrefixes: [String] = [
         "builtin.", "cantrip.", "policy.", "sandbox.", "stop.", "pretool.", "posttool."
@@ -272,6 +309,43 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         return "other"
     }
 
+    private static let allowedTiers: Set<String> = ["fast", "standard", "deep", "exact"]
+    private static let allowedRoutingKinds: Set<String> = [
+        "manual", "gate_auto_fix", "lint_test_retry", "status_summary",
+        "complex_implementation", "standard_turn", "coding_eval"
+    ]
+
+    func sanitizeTier(_ raw: String?, model: String? = nil) -> String {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if Self.allowedTiers.contains(trimmed) { return trimmed }
+        let modelTrimmed = (model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if modelTrimmed == "fast" || modelTrimmed == "standard" || modelTrimmed == "deep" {
+            return modelTrimmed
+        }
+        return "exact"
+    }
+
+    func sanitizeRoutingKind(_ raw: String?) -> String? {
+        let trimmed = (raw ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard Self.allowedRoutingKinds.contains(trimmed) else { return nil }
+        return trimmed
+    }
+
+    func sanitizeCostUSD(_ raw: Double?) -> Double? {
+        guard let v = raw, v.isFinite, v >= 0 else { return nil }
+        return v
+    }
+
+    static func tierDisplayLabel(_ tier: String) -> String {
+        switch tier {
+        case "fast": return "Fast"
+        case "standard": return "Standard"
+        case "deep": return "Deep"
+        case "exact": return "Exact model"
+        default: return tier.prefix(1).uppercased() + tier.dropFirst()
+        }
+    }
+
     // MARK: Recording APIs
 
     func recordTurn(
@@ -279,6 +353,9 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         tabKind: HarnessTabKind,
         backend: String,
         model: String?,
+        modelTier: String? = nil,
+        routingKind: String? = nil,
+        smartRouted: Bool? = nil,
         inputTokens: Int?,
         cachedTokens: Int?,
         outputTokens: Int?,
@@ -291,6 +368,7 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         succeeded: Bool,
         timestamp: Date = Date()
     ) {
+        let safeModel = sanitizeModel(model)
         let rec = HarnessTelemetryRecord(
             schemaVersion: 1,
             kind: .turn,
@@ -298,11 +376,14 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             tabKey: anonymizedID(tabID.uuidString, prefix: "tab"),
             tabKind: tabKind,
             backend: sanitizeBackend(backend),
-            model: sanitizeModel(model),
+            model: safeModel,
+            modelTier: sanitizeTier(modelTier, model: safeModel),
+            routingKind: sanitizeRoutingKind(routingKind),
+            smartRouted: smartRouted,
             inputTokens: inputTokens,
             cachedTokens: cachedTokens,
             outputTokens: outputTokens,
-            costUSD: costUSD,
+            costUSD: sanitizeCostUSD(costUSD),
             wallClockMS: max(0, wallClockMS),
             toolCallCount: max(0, toolCallCount),
             fallbackCount: max(0, fallbackCount),
@@ -444,7 +525,11 @@ final class HarnessTelemetryStore: @unchecked Sendable {
                 guard let base = ptr.baseAddress else { return 0 }
                 return write(fd, base, data.count)
             }
-            return written == data.count
+            if written == data.count {
+                cachedSummary = nil
+                return true
+            }
+            return false
         }
     }
 
@@ -509,6 +594,15 @@ final class HarnessTelemetryStore: @unchecked Sendable {
         now: Date = Date()
     ) -> HarnessTelemetrySummary {
         let clampedDays = max(1, min(days, 365))
+        if let hit: HarnessTelemetrySummary = lock.withLock({
+            guard let c = cachedSummary,
+                  c.days == clampedDays,
+                  c.groupBy == groupBy,
+                  abs(now.timeIntervalSince(c.cachedAt)) < 30 else { return nil }
+            return c.summary
+        }) {
+            return hit
+        }
         let cutoff = now.addingTimeInterval(-Double(clampedDays) * 86_400)
         let records = loadRecords(since: cutoff)
 
@@ -528,6 +622,12 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             guard let tin = totalIn, let tc = totalCached, tin > 0 else { return nil }
             return min(1.0, Double(tc) / Double(tin))
         }()
+
+        let judgedTurns = turns.filter { $0.succeeded != nil }
+        let succeededTurns = judgedTurns.filter { $0.succeeded == true }.count
+        let turnPassRate: Double? = judgedTurns.isEmpty ? nil : Double(succeededTurns) / Double(judgedTurns.count)
+        let smartRoutedTurnCount = turns.filter { $0.smartRouted == true }.count
+        let overallCost = costStats(for: turns)
 
         let turnWallMS = turns.compactMap(\.wallClockMS).sorted()
         let medianWall = percentile(turnWallMS, p: 0.50)
@@ -577,18 +677,65 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             let sumOut: Int? = outs.isEmpty ? nil : outs.reduce(0, +)
             let hit: Double? = (sumIn != nil && sumCached != nil && sumIn! > 0) ? min(1.0, Double(sumCached!) / Double(sumIn!)) : nil
             let walls = rows.compactMap(\.wallClockMS).sorted()
+            let judged = rows.filter { $0.succeeded != nil }
+            let passed = judged.filter { $0.succeeded == true }.count
+            let passRate: Double? = judged.isEmpty ? nil : Double(passed) / Double(judged.count)
+            let cost = costStats(for: rows)
             return HarnessModelBreakdown(
                 model: first.model ?? "default",
                 backend: first.backend ?? "other",
                 turns: rows.count,
+                succeededTurns: passed,
+                passRate: passRate,
                 inputTokens: sumIn,
                 cachedTokens: sumCached,
                 outputTokens: sumOut,
                 cacheHitRate: hit,
+                totalCostUSD: cost.total,
+                costPerSolvedTurnUSD: cost.perSolved,
                 medianWallClockMS: percentile(walls, p: 0.50),
                 fallbackCount: rows.filter { ($0.fallbackCount ?? 0) > 0 }.count
             )
         }.sorted { ($0.turns, $0.model) > ($1.turns, $1.model) }
+
+        // By Tier (`fast`, `standard`, `deep`, `exact`)
+        let tierOrder: [String: Int] = ["fast": 0, "standard": 1, "deep": 2, "exact": 3]
+        let tierGroups = Dictionary(grouping: turns) { sanitizeTier($0.modelTier, model: $0.model) }
+        let byTier: [HarnessTierBreakdown] = tierGroups.map { tier, rows in
+            let ins = rows.compactMap(\.inputTokens)
+            let cch = rows.compactMap(\.cachedTokens)
+            let outs = rows.compactMap(\.outputTokens)
+            let sumIn: Int? = ins.isEmpty ? nil : ins.reduce(0, +)
+            let sumCached: Int? = cch.isEmpty ? nil : cch.reduce(0, +)
+            let sumOut: Int? = outs.isEmpty ? nil : outs.reduce(0, +)
+            let hit: Double? = (sumIn != nil && sumCached != nil && sumIn! > 0) ? min(1.0, Double(sumCached!) / Double(sumIn!)) : nil
+            let walls = rows.compactMap(\.wallClockMS).sorted()
+            let judged = rows.filter { $0.succeeded != nil }
+            let passed = judged.filter { $0.succeeded == true }.count
+            let passRate: Double? = judged.isEmpty ? nil : Double(passed) / Double(judged.count)
+            let cost = costStats(for: rows)
+            return HarnessTierBreakdown(
+                tier: tier,
+                label: Self.tierDisplayLabel(tier),
+                turns: rows.count,
+                succeededTurns: passed,
+                passRate: passRate,
+                smartRoutedTurns: rows.filter { $0.smartRouted == true }.count,
+                inputTokens: sumIn,
+                cachedTokens: sumCached,
+                outputTokens: sumOut,
+                cacheHitRate: hit,
+                totalCostUSD: cost.total,
+                costPerSolvedTurnUSD: cost.perSolved,
+                medianWallClockMS: percentile(walls, p: 0.50),
+                fallbackCount: rows.filter { ($0.fallbackCount ?? 0) > 0 }.count
+            )
+        }.sorted {
+            let ra = tierOrder[$0.tier] ?? 99
+            let rb = tierOrder[$1.tier] ?? 99
+            if ra != rb { return ra < rb }
+            return $0.turns > $1.turns
+        }
 
         // By Tab (anonymized tabKey + coarse tabKind)
         let tabTurnGroups = Dictionary(grouping: turns) { $0.tabKey ?? "tab-unknown" }
@@ -637,17 +784,22 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             )
         }.sorted { ($0.evaluations, $0.catches) > ($1.evaluations, $1.catches) }
 
-        return HarnessTelemetrySummary(
+        let result = HarnessTelemetrySummary(
             days: clampedDays,
             groupBy: groupBy,
             generatedAt: now,
             turnCount: turns.count,
+            succeededTurnCount: succeededTurns,
+            turnPassRate: turnPassRate,
             handoffCount: handoffs.count,
             totalInputTokens: totalIn,
             totalCachedTokens: totalCached,
             totalOutputTokens: totalOut,
             cacheHitRate: cacheHitRate,
             turnsWithTokenData: turnsWithInput.count,
+            totalCostUSD: overallCost.total,
+            costPerSolvedTurnUSD: overallCost.perSolved,
+            smartRoutedTurnCount: smartRoutedTurnCount,
             avgTurnsToDone: avgTurnsToDone,
             medianWallClockMS: medianWall,
             p95WallClockMS: p95Wall,
@@ -673,9 +825,23 @@ final class HarnessTelemetryStore: @unchecked Sendable {
             avgInnerGateMS: avgInnerGateMS,
             avgShipGateMS: avgShipGateMS,
             byModel: byModel,
+            byTier: byTier,
             byTab: byTab,
             byHook: byHook
         )
+        lock.withLock {
+            cachedSummary = (clampedDays, groupBy, now, result)
+        }
+        return result
+    }
+
+    private func costStats(for rows: [HarnessTelemetryRecord]) -> (total: Double?, perSolved: Double?) {
+        let costed = rows.filter { $0.costUSD != nil }
+        guard !costed.isEmpty else { return (nil, nil) }
+        let total = costed.compactMap(\.costUSD).reduce(0, +)
+        let solvedCosted = costed.filter { $0.succeeded == true }.count
+        let perSolved: Double? = solvedCosted > 0 ? total / Double(solvedCosted) : nil
+        return (total, perSolved)
     }
 
     private func percentile(_ sorted: [Int], p: Double) -> Int? {

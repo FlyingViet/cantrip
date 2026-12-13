@@ -211,16 +211,72 @@ extension ChatSession {
         return settings.resolveTier(tier, on: kind, effort: own.effort)
     }
 
+    /// Computes and stores the opt-in telemetry-aware smart tier routing decision for the upcoming
+    /// turn. Always returns `nil` (leaving existing selection untouched) when disabled, on private
+    /// or local sessions, on usage-limit backups, or when resuming/running automated jobs.
+    @discardableResult
+    func prepareSmartTierRouting(
+        prompt: String,
+        backend: BackendKind,
+        hasBackup: Bool,
+        isResume: Bool,
+        isAutomated: Bool
+    ) -> SmartTierRoutingDecision? {
+        guard !hasBackup, !isResume, !isAutomated, !councilMode,
+              !isLocalPrivate, !isPrivate, backend != .localModel else {
+            currentRunSmartRouting = nil
+            return nil
+        }
+        let explicitTabSelection = tabMetadata.modelSettings(for: backend)
+        let hasExplicitConcrete = explicitTabSelection.map {
+            !$0.model.isEmpty && ModelTier(model: $0.model) == nil
+        } ?? false
+        let requestedTier = ownModelSelection(for: backend).flatMap { ModelTier(model: $0.model) }
+            ?? ModelTier(model: settings.tabModelDefaults(for: backend).model)
+        let isFirstTurn = !messages.contains { $0.role == .user || $0.role == .assistant }
+        let context = SmartTierTurnContext(
+            prompt: prompt,
+            isFirstTurnInConversation: isFirstTurn,
+            hasAttachments: !attachments.isEmpty,
+            isPrivateOrLocal: isLocalPrivate || isPrivate || backend == .localModel,
+            hasExplicitConcreteTabModel: hasExplicitConcrete
+        )
+        let decision = settings.resolveSmartTier(
+            requestedTier: requestedTier,
+            on: backend,
+            context: context,
+            effort: ownModelSelection(for: backend)?.effort ?? ""
+        )
+        currentRunSmartRouting = decision
+        if decision.smartRouted, let reason = decision.reason {
+            Log.write("smart-routing: \(reason)")
+        }
+        return decision.smartRouted || decision.reason != nil ? decision : nil
+    }
+
     /// What this tab runs `kind` with on its own: a tier as that backend's model for it now.
     func ownRunSelection(for kind: BackendKind) -> SessionModelSelection? {
+        if let smart = currentRunSmartRouting,
+           smart.smartRouted,
+           let resolution = smart.resolution,
+           resolution.backend == kind,
+           !resolution.model.isEmpty {
+            return resolution.selection
+        }
         guard let resolution = ownTierResolution(for: kind) else { return ownModelSelection(for: kind) }
         // None of the tier's models offered: the Mac's own model for the backend.
         return resolution.model.isEmpty ? nil : resolution.selection
     }
 
-    /// The tier the current run is on for `kind`: its backup's, or the tab's own.
+    /// The tier the current run is on for `kind`: its backup's, smart-routed tier, or the tab's own.
     func runningTier(on kind: BackendKind) -> ModelTier? {
         if let fallbackModel, fallbackModel.backend == kind { return fallbackModel.tier }
+        if let smart = currentRunSmartRouting,
+           smart.smartRouted,
+           let resolution = smart.resolution,
+           resolution.backend == kind {
+            return resolution.tier
+        }
         return ownTierResolution(for: kind)?.tier
     }
 
@@ -519,7 +575,12 @@ extension ChatSession {
         networkRetries = 0
         restoredRun = nil
         if currentRunID != nil {
+            let pendingSmart = currentRunSmartRouting
             cancelRun(reason: "superseded by a new run")
+            currentRunSmartRouting = pendingSmart
+            if pendingSmart?.smartRouted == true {
+                applyModelSelection()
+            }
         }
         let runID = UUID()
         remoteCompletion = nil
@@ -532,6 +593,8 @@ extension ChatSession {
         reportedUsageLimit = nil
         currentRunAttempts = []
         currentAttempt = 1
+        currentRunCostUSD = 0
+        currentRunHasCost = false
         promptUsageMessageID = nil
         activityStartedAt.removeAll()
         journaledChildren.removeAll()
@@ -690,6 +753,10 @@ extension ChatSession {
     }
 
     func recordUsage(_ usage: BackendUsage) {
+        if usage.costUSD > 0, usage.costUSD.isFinite {
+            currentRunCostUSD += usage.costUSD
+            currentRunHasCost = true
+        }
         if let backend = BackendKind(rawValue: usage.backend) {
             UsageTracker.shared.recordCost(
                 backend: backend,
@@ -798,16 +865,25 @@ extension ChatSession {
                 : ChildTabStore.shared.isActiveChild(id) ? .child
                 : .project
             let backendKind = runningBackendKind ?? effectiveBackendKind
-            let modelName = currentRunFallback?.model ?? modelSelection.model
+            let effectiveRunModel = runModel(for: backendKind)
+            let modelName = effectiveRunModel.isEmpty
+                ? (currentRunFallback?.model ?? modelSelection.model)
+                : effectiveRunModel
+            let activeTier = runningTier(on: backendKind)?.rawValue ?? "exact"
+            let routingKind = currentRunSmartRouting?.turnKind.rawValue ?? "manual"
+            let smartRouted = currentRunSmartRouting?.smartRouted ?? false
             HarnessTelemetryStore.shared.recordTurn(
                 tabID: id,
                 tabKind: tabKind,
                 backend: backendKind.rawValue,
                 model: modelName.isEmpty ? nil : modelName,
+                modelTier: activeTier,
+                routingKind: routingKind,
+                smartRouted: smartRouted,
                 inputTokens: hasTokens ? usage?.inputTokens : nil,
                 cachedTokens: hasTokens && (usage?.cachedInputTokens ?? 0) > 0 ? usage?.cachedInputTokens : nil,
                 outputTokens: hasTokens ? usage?.outputTokens : nil,
-                costUSD: nil,
+                costUSD: currentRunHasCost ? currentRunCostUSD : nil,
                 wallClockMS: event.durationMS ?? 0,
                 toolCallCount: toolCalls,
                 fallbackCount: max(0, currentRunAttempts.count - 1),
@@ -879,11 +955,15 @@ extension ChatSession {
     }
 
     func clearCurrentRun() {
+        let hadSmartRouting = currentRunSmartRouting?.smartRouted == true
         currentRunID = nil
         currentRunStartedAt = nil
         currentRunMode = nil
         currentRunBackend = nil
         currentRunFallback = nil
+        currentRunSmartRouting = nil
+        currentRunCostUSD = 0
+        currentRunHasCost = false
         reportedUsageLimit = nil
         currentRunAttempts = []
         currentAttempt = 0
@@ -894,6 +974,9 @@ extension ChatSession {
         currentRunPrompt = nil
         canResume = false
         interruptionAwaitsResume = false
+        if hadSmartRouting {
+            applyModelSelection()
+        }
     }
 
     static func loadLastRunOutcome(id: UUID) -> LiveStatusRunOutcome? {

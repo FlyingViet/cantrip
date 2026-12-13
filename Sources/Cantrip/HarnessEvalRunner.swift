@@ -3,11 +3,14 @@ import Foundation
 // MARK: - Deterministic Eval Suite Models
 
 enum HarnessEvalSuite: String, Codable, CaseIterable, Sendable {
+    /// Default deterministic suite (`policy`, `sandbox`, `hooks`, `protocol`): zero-LLM, zero-network, <2s.
     case all
     case policy
     case sandbox
     case hooks
     case `protocol`
+    /// Explicitly opt-in isolated worktree coding regression replay suite. Never run by `.all`.
+    case coding
 }
 
 struct HarnessEvalCaseResult: Codable, Equatable, Identifiable, Sendable {
@@ -17,6 +20,7 @@ struct HarnessEvalCaseResult: Codable, Equatable, Identifiable, Sendable {
     let passed: Bool
     let durationMS: Int
     let detail: String
+    var metrics: CodingReplayCaseMetrics? = nil
 }
 
 struct HarnessEvalReport: Codable, Equatable, Sendable {
@@ -27,29 +31,43 @@ struct HarnessEvalReport: Codable, Equatable, Sendable {
     let failedCount: Int
     let durationMS: Int
     let cases: [HarnessEvalCaseResult]
+    var codingSummary: CodingReplaySummary? = nil
 }
 
 // MARK: - Deterministic Replay & Regression Eval Runner
 
 /// Fast, deterministic, zero-LLM, zero-network regression eval runner for `cantrip eval run` and
 /// the Efficiency Scoreboard. Catches regressions in AgentPolicy, Seatbelt sandboxing, CantripHooks,
-/// and Home protocol/context-bloat rules in < 2 seconds.
+/// and Home protocol/context-bloat rules in < 2 seconds. Also hosts the opt-in worktree-isolated
+/// `--suite coding` regression replay runner (`CodingReplayRunner`).
 final class HarnessEvalRunner: @unchecked Sendable {
     static let shared = HarnessEvalRunner()
 
     let reportURL: URL
+    let codingReportURL: URL
     private let lock = NSLock()
     private var running = false
+    private var codingRunning = false
 
-    init(reportURL: URL? = nil) {
+    init(reportURL: URL? = nil, codingReportURL: URL? = nil) {
         self.reportURL = reportURL ?? CantripPaths.cache("harness-eval-latest.json")
+        self.codingReportURL = codingReportURL ?? CantripPaths.cache("harness-eval-coding-latest.json")
     }
 
     var isRunning: Bool { lock.withLock { running } }
+    var isCodingRunning: Bool { lock.withLock { codingRunning } }
 
     func latestReport() -> HarnessEvalReport? {
+        loadReport(from: reportURL)
+    }
+
+    func latestCodingReport() -> HarnessEvalReport? {
+        loadReport(from: codingReportURL)
+    }
+
+    private func loadReport(from url: URL) -> HarnessEvalReport? {
         lock.withLock {
-            guard let data = try? Data(contentsOf: reportURL) else { return nil }
+            guard let data = HarnessTelemetryStore.safeReadRegularFile(at: url) else { return nil }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             return try? decoder.decode(HarnessEvalReport.self, from: data)
@@ -57,8 +75,14 @@ final class HarnessEvalRunner: @unchecked Sendable {
     }
 
     /// Runs the selected deterministic eval suite and persists the report. Prevents duplicate concurrent runs.
+    /// Note: `.all` strictly runs deterministic zero-LLM suites (`policy`, `sandbox`, `hooks`, `protocol`).
+    /// `.coding` is explicitly opt-in and executes via `runCoding(options:...)`.
     @MainActor
     func run(suite: HarnessEvalSuite = .all, persist: Bool = true) throws -> HarnessEvalReport {
+        if suite == .coding {
+            let repoURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath, isDirectory: true)
+            return try runCoding(options: CodingReplayOptions(repoURL: repoURL), persist: persist)
+        }
         let acquired: Bool = lock.withLock {
             if running { return false }
             running = true
@@ -101,19 +125,47 @@ final class HarnessEvalRunner: @unchecked Sendable {
             cases: results
         )
         if persist {
-            saveReport(report)
+            saveReport(report, to: reportURL)
         }
         return report
     }
 
-    private func saveReport(_ report: HarnessEvalReport) {
+    /// Runs the opt-in isolated-worktree coding regression replay suite off-MainActor safely.
+    func runCoding(
+        options: CodingReplayOptions,
+        executor: CodingReplayExecutor? = nil,
+        telemetryStore: HarnessTelemetryStore = .shared,
+        persist: Bool = true
+    ) throws -> HarnessEvalReport {
+        let acquired: Bool = lock.withLock {
+            if codingRunning { return false }
+            codingRunning = true
+            return true
+        }
+        guard acquired else {
+            throw WorkspaceSandboxError(409, "A coding replay eval run is already in progress.")
+        }
+        defer { lock.withLock { codingRunning = false } }
+
+        let report = try CodingReplayRunner.run(
+            options: options,
+            executor: executor,
+            telemetryStore: telemetryStore
+        )
+        if persist {
+            saveReport(report, to: codingReportURL)
+        }
+        return report
+    }
+
+    private func saveReport(_ report: HarnessEvalReport, to url: URL) {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
         guard let data = try? encoder.encode(report) else { return }
         lock.withLock {
-            try? FileManager.default.createDirectory(at: reportURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-            _ = HarnessTelemetryStore.safeAtomicWrite(data: data, to: reportURL)
+            try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            _ = HarnessTelemetryStore.safeAtomicWrite(data: data, to: url)
         }
     }
 

@@ -527,6 +527,9 @@ final class ChatSession: ObservableObject {
     // MARK: - Domain extension stored state
     var tabPreviewCache: (key: String, value: String?)?
     var fallbackModel: FallbackRun?
+    var currentRunSmartRouting: SmartTierRoutingDecision?
+    var currentRunCostUSD: Double = 0
+    var currentRunHasCost = false
     var journalRetryTask: Task<Void, Never>?
     var journalFailedAt: Date?
     var journalErrorMessageID: UUID?
@@ -1590,6 +1593,17 @@ final class ChatSession: ObservableObject {
             target = fallback
             backendKind = fallbackKind
         }
+        // Opt-in telemetry-aware smart tier routing (mechanical turns -> fast, complex -> standard/deep).
+        let smartDecision = prepareSmartTierRouting(
+            prompt: prompt,
+            backend: backendKind,
+            hasBackup: target != nil,
+            isResume: isResume,
+            isAutomated: automatedRun != nil
+        )
+        if limitNotice == nil, let note = smartDecision?.reason {
+            limitNotice = note
+        }
         // A tier on its own backend skipped a model that isn't offered or is at its own limit.
         if limitNotice == nil, target == nil, let resolution = ownTierResolution(for: backendKind), let note = resolution.note {
             limitNotice = "\(resolution.tier.label) on \(backendKind.rawValue): \(note)."
@@ -1597,7 +1611,7 @@ final class ChatSession: ObservableObject {
         // On a backup, use the model and effort chosen for it in the chain. A tier is resolved
         // again for every run, since a model's limit may have lifted or started.
         let backup = isLocalPrivate ? nil : target.map(backupRun)
-        if backup != fallbackModel || backup?.tier != nil || runTier != nil {
+        if backup != fallbackModel || backup?.tier != nil || runTier != nil || smartDecision != nil {
             fallbackModel = backup
             applyModelSelection()
         }

@@ -903,6 +903,35 @@
           "Home open-tabs roster reports active wait titles and deadlines instead of idle and keeps waiting tabs visible in detailed lists and collapsed sections across macOS Launcher, Home Window, iOS/Duo, Web, and Windows"
         ]
       }
+    },
+    {
+      "id": "macos-coding-evals-and-routing",
+      "platform": "macos",
+      "title": "Worktree Coding Regression Replay Suite & Telemetry-Driven Smart ModelTiers Routing",
+      "ownerPaths": [
+        "Sources/Cantrip/CodingReplayEval.swift",
+        "Sources/Cantrip/HarnessEvalRunner.swift",
+        "Sources/Cantrip/HarnessTelemetry.swift",
+        "Sources/Cantrip/HarnessTelemetryCLI.swift",
+        "Sources/Cantrip/HarnessTelemetryView.swift",
+        "Sources/Cantrip/SmartTierRouter.swift",
+        "Sources/Cantrip/ModelTiers.swift",
+        "Sources/Cantrip/ModelTierSettingsView.swift",
+        "Clients/CantripIOS/Sources/CantripEfficiencyView.swift",
+        ".cantrip/coding-evals.json"
+      ],
+      "navigation": "Run `cantrip eval run --suite coding` (opt-in isolated worktree replay), `cantrip telemetry summary --by tier|model`, toggle Smart tier routing in Settings -> Models, or open Efficiency & Evals across macOS, iOS/Duo, Web, and Windows.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "HarnessTelemetryAndEvalXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "Default deterministic `cantrip eval run` (--suite all) stays zero-LLM, zero-network, and <2s without running coding suite",
+          "`cantrip eval run --suite coding` replays manifest cases in clean ephemeral detached git worktrees, records pass/turns/time/cache/cost scores, and cleans up all worktrees on pass, fail, or error without mutating the live repo",
+          "HarnessTelemetry records strictly privacy-safe allowlisted modelTier and routingKind fields, computes per-model and per-tier passRate/cacheHitRate/costPerSolvedTurnUSD, and feeds opt-in SmartTierRouter (mechanical turns -> fast, complex/first-pass -> standard/deep, guarded by >=70% pass-rate floor)"
+        ]
+      }
     }
   ]
 }

@@ -402,4 +402,176 @@ final class CantripAutonomyTests: XCTestCase {
         XCTAssertEqual(model.homeGoals.first?.latestTelemetrySnapshot?.hasRegression, true)
         XCTAssertEqual(model.homeGoals.first?.tripReason, "telemetryRegression")
     }
+
+    func testEfficiencyTelemetryPerModelTierAndCodingReplayDecoding() async throws {
+        let (model, client) = try await makeModel()
+        defer { client.invalidateAndCancel() }
+
+        let summaryJSON: [String: Any] = [
+            "days": 7,
+            "groupBy": "tier",
+            "generatedAt": "2026-12-13T12:00:00Z",
+            "turnCount": 5,
+            "succeededTurnCount": 4,
+            "turnPassRate": 0.8,
+            "handoffCount": 1,
+            "totalInputTokens": 50_000,
+            "totalCachedTokens": 35_000,
+            "totalOutputTokens": 4_000,
+            "cacheHitRate": 0.7,
+            "turnsWithTokenData": 5,
+            "totalCostUSD": 0.12,
+            "costPerSolvedTurnUSD": 0.03,
+            "smartRoutedTurnCount": 2,
+            "avgTurnsToDone": 1.5,
+            "medianWallClockMS": 2_400,
+            "p95WallClockMS": 8_000,
+            "fallbackTurnCount": 0,
+            "fallbackRate": 0.0,
+            "hookEvaluations": 4,
+            "hookPasses": 3,
+            "hookCatches": 1,
+            "hookCatchRate": 0.25,
+            "specialistConsultCount": 0,
+            "doneWhenCheckedCount": 1,
+            "doneWhenFirstPassCount": 1,
+            "doneWhenFirstPassRate": 1.0,
+            "sandboxedTurnCount": 2,
+            "sandboxViolationTotal": 0,
+            "byModel": [[
+                "model": "claude-haiku-5.5",
+                "backend": "claude",
+                "turns": 3,
+                "succeededTurns": 3,
+                "passRate": 1.0,
+                "inputTokens": 20_000,
+                "cachedTokens": 16_000,
+                "outputTokens": 1_500,
+                "cacheHitRate": 0.8,
+                "totalCostUSD": 0.03,
+                "costPerSolvedTurnUSD": 0.01,
+                "medianWallClockMS": 1_500,
+                "fallbackCount": 0,
+            ]],
+            "byTier": [[
+                "tier": "fast",
+                "label": "Fast",
+                "turns": 3,
+                "succeededTurns": 3,
+                "passRate": 1.0,
+                "smartRoutedTurns": 2,
+                "inputTokens": 20_000,
+                "cachedTokens": 16_000,
+                "outputTokens": 1_500,
+                "cacheHitRate": 0.8,
+                "totalCostUSD": 0.03,
+                "costPerSolvedTurnUSD": 0.01,
+                "medianWallClockMS": 1_500,
+                "fallbackCount": 0,
+            ]],
+            "byTab": [],
+            "byHook": [],
+        ]
+
+        let evalLatestJSON: [String: Any] = [
+            "running": false,
+            "report": [
+                "ranAt": "2026-12-13T12:00:00Z",
+                "suite": "all",
+                "passed": true,
+                "passedCount": 16,
+                "failedCount": 0,
+                "durationMS": 420,
+                "cases": [],
+            ],
+            "codingRunning": false,
+            "codingReport": [
+                "ranAt": "2026-12-13T12:05:00Z",
+                "suite": "coding",
+                "passed": true,
+                "passedCount": 2,
+                "failedCount": 0,
+                "durationMS": 45_000,
+                "cases": [[
+                    "id": "coding.sse-replay-ring-purge",
+                    "suite": "coding",
+                    "label": "Purge SSE replay ring",
+                    "passed": true,
+                    "durationMS": 22_000,
+                    "detail": "turns=2 · verify=exit 0",
+                    "metrics": [
+                        "turns": 2,
+                        "wallClockMS": 22_000,
+                        "verifyDurationMS": 4_000,
+                        "inputTokens": 15_000,
+                        "cachedTokens": 10_000,
+                        "outputTokens": 900,
+                        "costUSD": 0.05,
+                        "toolCallCount": 4,
+                        "backend": "Claude Code",
+                        "model": "claude-sonnet-5.5",
+                        "tier": "standard",
+                        "filesChanged": 3,
+                        "verifyExitCode": 0,
+                    ],
+                ]],
+                "codingSummary": [
+                    "passRate": 1.0,
+                    "avgTurnsToDone": 2.0,
+                    "totalWallClockMS": 45_000,
+                    "medianWallClockMS": 22_000,
+                    "totalInputTokens": 30_000,
+                    "totalCachedTokens": 20_000,
+                    "totalOutputTokens": 1_800,
+                    "cacheHitRate": 0.667,
+                    "totalCostUSD": 0.10,
+                    "costPerSolvedCaseUSD": 0.05,
+                    "backend": "Claude Code",
+                    "model": "claude-sonnet-5.5",
+                    "tier": "standard",
+                    "dryRun": false,
+                ],
+            ],
+        ]
+
+        AutonomyTestURLProtocol.handler = { request in
+            guard let path = request.url?.path else { return .init(status: 500, body: Data()) }
+            if path == "/api/v1/telemetry/summary" {
+                return .init(status: 200, body: try JSONSerialization.data(withJSONObject: summaryJSON))
+            }
+            if path == "/api/v1/eval/latest" {
+                return .init(status: 200, body: try JSONSerialization.data(withJSONObject: evalLatestJSON))
+            }
+            return .init(status: 404, body: Data(#"{"error":"not found"}"#.utf8))
+        }
+
+        let summary = try await model.telemetrySummary(days: 7, by: "tier")
+        XCTAssertEqual(summary.turnPassRate, 0.8)
+        XCTAssertEqual(summary.costPerSolvedTurnUSD, 0.03)
+        XCTAssertEqual(summary.smartRoutedTurnCount, 2)
+        XCTAssertEqual(summary.byModel.first?.passRate, 1.0)
+        XCTAssertEqual(summary.byModel.first?.costPerSolvedTurnUSD, 0.01)
+        XCTAssertEqual(summary.byTier?.first?.tier, "fast")
+        XCTAssertEqual(summary.byTier?.first?.smartRoutedTurns, 2)
+
+        let latest = try await model.latestEvalReport()
+        XCTAssertEqual(latest.report?.passedCount, 16)
+        XCTAssertEqual(latest.codingReport?.suite, "coding")
+        XCTAssertEqual(latest.codingReport?.codingSummary?.costPerSolvedCaseUSD, 0.05)
+        XCTAssertEqual(latest.codingReport?.cases.first?.metrics?.turns, 2)
+
+        // Older Mac payload omitting new optional fields must still decode cleanly.
+        var legacyJSON = summaryJSON
+        legacyJSON.removeValue(forKey: "byTier")
+        legacyJSON.removeValue(forKey: "turnPassRate")
+        legacyJSON.removeValue(forKey: "costPerSolvedTurnUSD")
+        legacyJSON.removeValue(forKey: "smartRoutedTurnCount")
+        let legacyData = try JSONSerialization.data(withJSONObject: legacyJSON)
+        let decodedLegacy = try JSONDecoder().decode(CantripTelemetrySummary.self, from: legacyData)
+        XCTAssertNil(decodedLegacy.byTier)
+        XCTAssertNil(decodedLegacy.costPerSolvedTurnUSD)
+
+        XCTAssertEqual(CantripEfficiencyFormat.usd(0.012), "$0.012")
+        XCTAssertEqual(CantripEfficiencyFormat.usd(0.25), "$0.25")
+    }
 }

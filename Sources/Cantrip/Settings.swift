@@ -556,6 +556,12 @@ final class AppSettings: ObservableObject {
     @Published var modelTiers = ModelTierMap() {
         didSet { d.set(try? JSONEncoder().encode(modelTiers), forKey: "modelTiers") }
     }
+    /// Opt-in telemetry-aware smart tier routing: routes mechanical coding turns (gate auto-fix,
+    /// follow-up lint/test-fix retries, quick status summaries) to `fast` tier while preserving
+    /// `standard`/`deep` for first-pass architecture, debugging, and complex implementation.
+    @Published var smartTierRoutingEnabled: Bool {
+        didSet { d.set(smartTierRoutingEnabled, forKey: "smartTierRoutingEnabled") }
+    }
 
     /// Known backends only, in the order given, without repeating a backend and model.
     static func fallbackEntries(_ raw: [FallbackEntry]) -> [FallbackEntry] {
@@ -940,6 +946,7 @@ final class AppSettings: ObservableObject {
             "copilotMCPApps": copilotMCPApps,
             "agyAuxiliaryRouting": agyAuxiliaryRouting,
             "agyMemoryConsolidation": agyMemoryConsolidation,
+            "smartTierRoutingEnabled": smartTierRoutingEnabled,
             "interfaceMode": interfaceMode.rawValue,
             "childTabsAutoFork": childTabsAutoFork,
             "museEnabled": museEnabled,
@@ -1091,6 +1098,7 @@ final class AppSettings: ObservableObject {
         bool("copilotMCPApps") { self.copilotMCPApps = $0 }
         bool("agyAuxiliaryRouting") { self.agyAuxiliaryRouting = $0 }
         bool("agyMemoryConsolidation") { self.agyMemoryConsolidation = $0 }
+        bool("smartTierRoutingEnabled") { self.smartTierRoutingEnabled = $0 }
         if let raw = dict["interfaceMode"] as? String, let mode = InterfaceMode(rawValue: raw) {
             interfaceMode = mode
             applied.append("interfaceMode")
@@ -1421,6 +1429,7 @@ final class AppSettings: ObservableObject {
         agyAvailableModels = d.stringArray(forKey: "agyAvailableModels") ?? Self.agyDefaultModels
         agyAuxiliaryRouting = d.bool(forKey: "agyAuxiliaryRouting")
         agyMemoryConsolidation = d.bool(forKey: "agyMemoryConsolidation")
+        smartTierRoutingEnabled = d.bool(forKey: "smartTierRoutingEnabled")
         agyModelNames = (d.dictionary(forKey: "agyModelNames") as? [String: String]) ?? Self.agyDefaultModelNames
         localBaseURL = d.string(forKey: "localBaseURL") ?? "http://localhost:8000/v1"
         localModel = d.string(forKey: "localModel") ?? "hermes"

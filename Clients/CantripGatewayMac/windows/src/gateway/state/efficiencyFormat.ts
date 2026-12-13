@@ -10,6 +10,11 @@ export function formatEfficiencyDuration(ms?: number | null): string | null {
   return `${ms}ms`;
 }
 
+export function formatEfficiencyUSD(value?: number | null): string | null {
+  if (value === null || value === undefined) return null;
+  return value < 0.1 ? `$${value.toFixed(3)}` : `$${value.toFixed(2)}`;
+}
+
 export function formatEfficiencyTokens(input?: number | null, output?: number | null): string {
   if ((input === null || input === undefined) && (output === null || output === undefined)) {
     return "Not recorded";
