@@ -48,7 +48,9 @@ final class RemoteControlServer {
     weak var manager: SessionManager?
     let queue = DispatchQueue(label: "com.cantrip.remote-control")
     let encodingQueue: DispatchQueue
-    let detailEncodingQueue = DispatchQueue(label: "cantrip.remote-details", qos: .utility)
+    /// Parallel `.userInitiated` isolated lanes for reasoning, step details, messages, threads,
+    /// and full session snapshots so interactive Inspector loads never stall behind serial `.utility` work.
+    let detailWorkPool = IsolatedWorkPool(label: "cantrip.remote-details", laneCount: 4, qos: .userInitiated)
     let responseWorkPool = IsolatedWorkPool(label: "cantrip.remote-response", laneCount: 4, qos: .userInitiated)
     let downloadWorkPool = IsolatedWorkPool(label: "cantrip.remote-download", laneCount: 4, qos: .userInitiated)
     let memoryQueue = DispatchQueue(label: "cantrip.remote-memory", qos: .utility)
@@ -851,25 +853,39 @@ final class RemoteControlServer {
     }
 
     func sendEncoded(status: Int = 200, on connection: RemoteRequestConnection,
-                             queue: DispatchQueue? = nil,
-                             encode: @escaping () throws -> Data) {
+                     queue: DispatchQueue? = nil,
+                     encode: @escaping () throws -> Data) {
         connection.trace.enter(.encodeWait)
         (queue ?? encodingQueue).async {
-            connection.trace.enter(.encode)
-            do {
-                let data = try encode()
-                self.send(
-                    status: status,
-                    contentType: "application/json; charset=utf-8",
-                    body: data,
-                    on: connection
-                )
-            } catch {
-                self.requestLog("remote-request: id=\(connection.trace.id) outcome=encoding_error")
-                self.send(status: 500, contentType: "application/json; charset=utf-8",
-                          body: Data(#"{"error":"response serialization failed"}"#.utf8),
-                          on: connection)
-            }
+            self.finishSendEncoded(status: status, on: connection, encode: encode)
+        }
+    }
+
+    func sendEncoded(status: Int = 200, on connection: RemoteRequestConnection,
+                     pool: IsolatedWorkPool,
+                     encode: @escaping @Sendable () throws -> Data) {
+        connection.trace.enter(.encodeWait)
+        pool.async { [self] in
+            self.finishSendEncoded(status: status, on: connection, encode: encode)
+        }
+    }
+
+    private func finishSendEncoded(status: Int, on connection: RemoteRequestConnection,
+                                   encode: () throws -> Data) {
+        connection.trace.enter(.encode)
+        do {
+            let data = try encode()
+            self.send(
+                status: status,
+                contentType: "application/json; charset=utf-8",
+                body: data,
+                on: connection
+            )
+        } catch {
+            self.requestLog("remote-request: id=\(connection.trace.id) outcome=encoding_error")
+            self.send(status: 500, contentType: "application/json; charset=utf-8",
+                      body: Data(#"{"error":"response serialization failed"}"#.utf8),
+                      on: connection)
         }
     }
 

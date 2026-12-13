@@ -861,7 +861,7 @@ extension RemoteControlServer {
                 let parentID = session.id
                 let summaries = connection.trace.usesStepSummaries
                 let reasoningSummaries = connection.trace.usesReasoningSummaries
-                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                sendEncoded(on: connection, pool: detailWorkPool) {
                     let encodedMessages = messages.map {
                         self.messageSnapshot($0, sessionID: childID, liveReplyID: liveReplyID,
                                              stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
@@ -1071,15 +1071,16 @@ extension RemoteControlServer {
             return
         }
 
-        // A reply's reasoning in full, for clients that got its step titles only (`reasoningBytes`).
+        // A reply's reasoning in full (or incremental delta via ?afterStep=N), for clients that got titles only.
         if parts.count == 4, parts[1] == "messages", parts[3] == "reasoning", request.method == "GET" {
             guard let messageID = UUID(uuidString: String(parts[2])),
                   let message = session.messages.first(where: { $0.id == messageID }) else {
                 sendError(404, "message no longer available", on: connection)
                 return
             }
-            sendEncoded(on: connection, queue: detailEncodingQueue) {
-                try JSONSerialization.data(withJSONObject: RemoteHistory.reasoning(message), options: [.sortedKeys])
+            let afterStep = request.query("afterStep").flatMap(Int.init)
+            sendEncoded(on: connection, pool: detailWorkPool) {
+                try JSONSerialization.data(withJSONObject: RemoteHistory.reasoning(message, afterStep: afterStep), options: [.sortedKeys])
             }
             return
         }
@@ -1092,7 +1093,7 @@ extension RemoteControlServer {
                 return
             }
             let object = RemoteHistory.step(activity)
-            sendEncoded(on: connection, queue: detailEncodingQueue) {
+            sendEncoded(on: connection, pool: detailWorkPool) {
                 try JSONSerialization.data(withJSONObject: ["step": object], options: [.sortedKeys])
             }
             return
@@ -1107,7 +1108,7 @@ extension RemoteControlServer {
             let tags = ThreadTags.tags(in: session.messages, range: index..<index + 1, sessionID: id)
             let object = messageSnapshot(message, sessionID: id, liveReplyID: session.liveReplyID,
                                          home: HomeReplyView(session), thread: tags[messageID])
-            sendEncoded(on: connection, queue: detailEncodingQueue) {
+            sendEncoded(on: connection, pool: detailWorkPool) {
                 try JSONSerialization.data(withJSONObject: ["message": object], options: [.sortedKeys])
             }
             return
@@ -1138,7 +1139,7 @@ extension RemoteControlServer {
                 sendError(404, "This thread's first message is no longer available.", on: connection)
                 return
             }
-            sendEncoded(on: connection, queue: detailEncodingQueue) {
+            sendEncoded(on: connection, pool: detailWorkPool) {
                 try JSONSerialization.data(withJSONObject: ["thread": thread], options: [.sortedKeys])
             }
             return
@@ -2042,22 +2043,23 @@ extension RemoteControlServer {
         if parts[1] == "messages", parts.count >= 3, let messageID = UUID(uuidString: String(parts[2])),
            let message = messages.first(where: { $0.id == messageID }) {
             if parts.count == 4, parts[3] == "reasoning" {
-                sendEncoded(on: connection, queue: detailEncodingQueue) {
-                    try JSONSerialization.data(withJSONObject: RemoteHistory.reasoning(message), options: [.sortedKeys])
+                let afterStep = request.query("afterStep").flatMap(Int.init)
+                sendEncoded(on: connection, pool: detailWorkPool) {
+                    try JSONSerialization.data(withJSONObject: RemoteHistory.reasoning(message, afterStep: afterStep), options: [.sortedKeys])
                 }
                 return true
             }
             if parts.count == 5, parts[3] == "steps",
                let activity = message.activities.first(where: { $0.id == String(parts[4]) }) {
                 let object = RemoteHistory.step(activity)
-                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                sendEncoded(on: connection, pool: detailWorkPool) {
                     try JSONSerialization.data(withJSONObject: ["step": object], options: [.sortedKeys])
                 }
                 return true
             }
             if parts.count == 3 {
                 let object = messageSnapshot(message, sessionID: childID, liveReplyID: nil)
-                sendEncoded(on: connection, queue: detailEncodingQueue) {
+                sendEncoded(on: connection, pool: detailWorkPool) {
                     try JSONSerialization.data(withJSONObject: ["message": object], options: [.sortedKeys])
                 }
                 return true

@@ -1,5 +1,15 @@
 import SwiftUI
 
+/// Pre-parsed reasoning step ready for zero-parsing SwiftUI rendering.
+struct CantripRenderedReasoningStep: Equatable, Sendable {
+    let number: Int
+    let rawTitle: String
+    let rawBody: String
+    let showHeading: Bool
+    let title: AttributedString
+    let body: AttributedString
+}
+
 enum CantripReasoningFormat {
     private final class CachedAttributedString {
         let value: AttributedString
@@ -18,6 +28,12 @@ enum CantripReasoningFormat {
         return traits.accessibilityContrast == .high ? .label : UIColor(white: 0.38, alpha: 1)
     })
 
+    /// O(1) cache lookup without performing synchronous markdown parsing on the main thread.
+    static func cachedMarkdown(_ text: String) -> AttributedString? {
+        guard !text.isEmpty else { return AttributedString() }
+        return markdownCache.object(forKey: text as NSString)?.value
+    }
+
     /// Inline markdown (code spans, bold) from reasoning; keeps valid spans formatted even when a
     /// trailing token is incomplete mid-stream, and caches parsed results across streaming polls.
     static func markdown(_ text: String) -> AttributedString {
@@ -32,6 +48,76 @@ enum CantripReasoningFormat {
         let parsed = (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
         markdownCache.setObject(CachedAttributedString(parsed), forKey: key)
         return parsed
+    }
+
+    /// Parses all step headings and bodies off the main thread and warms `markdownCache`, so
+    /// SwiftUI `body` evaluation renders pre-parsed `AttributedString`s with zero main-thread stalls.
+    static func prepareRenderedSteps(_ steps: [CantripRemoteReasoningStep]) async -> [CantripRenderedReasoningStep] {
+        await Task.detached(priority: .userInitiated) {
+            steps.enumerated().map { idx, step in
+                let num = step.number ?? (idx + 1)
+                let title = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                let bodyText = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                let showHeading = !title.isEmpty && !(steps.count == 1 && title.lowercased() == "reasoning" && !bodyText.isEmpty)
+                return CantripRenderedReasoningStep(
+                    number: num,
+                    rawTitle: title,
+                    rawBody: bodyText,
+                    showHeading: showHeading,
+                    title: showHeading ? Self.markdown(title) : AttributedString(),
+                    body: bodyText.isEmpty ? AttributedString() : Self.markdown(bodyText)
+                )
+            }
+        }.value
+    }
+
+    /// Returns the 1-based step number up to which `existing` has a contiguous prefix of complete
+    /// non-empty steps strictly before the last step (leaving the last step eligible for live
+    /// tail updates on `?afterStep=`).
+    static func incrementalCursor(for existing: [CantripRemoteReasoningStep]) -> Int {
+        guard existing.count > 1 else { return 0 }
+        var finalized = 0
+        for (idx, step) in existing.dropLast().enumerated() {
+            let expected = idx + 1
+            let number = step.number ?? expected
+            guard number == expected,
+                  !step.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                break
+            }
+            finalized = expected
+        }
+        return finalized
+    }
+
+    /// Merges a full or `?afterStep=` incremental reasoning response into `existing` steps.
+    /// Older hosts ignore `?afterStep=` and omit `incremental: true`, returning all steps from 1,
+    /// which cleanly replaces `existing` without data loss.
+    static func mergeDelta(
+        existing: [CantripRemoteReasoningStep],
+        delta: [CantripRemoteReasoningStep],
+        afterStep: Int,
+        totalSteps: Int?,
+        incremental: Bool
+    ) -> [CantripRemoteReasoningStep] {
+        guard afterStep > 0, (incremental || (delta.first?.number ?? 1) > 1) else {
+            return delta
+        }
+        var byNumber: [Int: CantripRemoteReasoningStep] = [:]
+        for (idx, step) in existing.enumerated() {
+            let num = step.number ?? (idx + 1)
+            if num <= afterStep {
+                byNumber[num] = step
+            }
+        }
+        for (idx, step) in delta.enumerated() {
+            let num = step.number ?? (afterStep + idx + 1)
+            byNumber[num] = step
+        }
+        var merged = byNumber.keys.sorted().compactMap { byNumber[$0] }
+        if let totalSteps, totalSteps >= 0, merged.count > totalSteps {
+            merged = Array(merged.prefix(totalSteps))
+        }
+        return merged
     }
 
     /// `titles` with the text of `loaded` steps, matched by step number; steps with inline text

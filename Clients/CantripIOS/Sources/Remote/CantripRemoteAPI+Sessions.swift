@@ -93,14 +93,27 @@ extension CantripRemoteAPI {
         return response.message
     }
 
-    /// A reply's reasoning steps in full, for a message that came with titles only.
-    func reasoning(sessionID: String, messageID: String) async throws -> [CantripRemoteReasoningStep] {
+    /// Response from `GET /api/v1/sessions/<id>/messages/<msgId>/reasoning` (supports optional
+    /// `?afterStep=N` incremental deltas while staying backward-compatible with older hosts).
+    struct CantripReasoningResponse: Decodable {
+        let reasoning: [CantripRemoteReasoningStep]
+        let reasoningBytes: Int?
+        let totalSteps: Int?
+        let afterStep: Int?
+        let incremental: Bool?
+    }
+
+    /// A reply's reasoning steps in full (or incremental delta after `afterStep`), for a message
+    /// that came with titles only.
+    func reasoning(sessionID: String, messageID: String, afterStep: Int? = nil) async throws -> CantripReasoningResponse {
         guard UUID(uuidString: sessionID) != nil, UUID(uuidString: messageID) != nil else {
             throw CantripRemoteError.invalidResponse
         }
-        struct Response: Decodable { let reasoning: [CantripRemoteReasoningStep] }
-        let response: Response = try await request(path: "/api/v1/sessions/\(sessionID)/messages/\(messageID)/reasoning")
-        return response.reasoning
+        var path = "/api/v1/sessions/\(sessionID)/messages/\(messageID)/reasoning"
+        if let afterStep, afterStep > 0 {
+            path += "?afterStep=\(afterStep)"
+        }
+        return try await request(path: path)
     }
 
     func mcpAppPath(sessionID: String, appID: String) throws -> String {

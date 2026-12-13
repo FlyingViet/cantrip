@@ -200,4 +200,68 @@ final class MCPRelayAndRemoteServerXCTests: XCTestCase {
         }
         wait(for: [exp], timeout: 2.0)
     }
+
+    /// Verifies `GET /api/v1/sessions/<id>/messages/<msgId>/reasoning` supports optional `?afterStep=N`
+    /// incremental deltas while remaining backward-compatible with clients omitting `afterStep`, and
+    /// serves reasoning promptly via `detailWorkPool` (`.userInitiated`).
+    @MainActor
+    func testReasoningEndpointSupportsIncrementalAfterStepAndLegacyFullResponse() async throws {
+        let manager = SessionManager()
+        let chat = manager.active
+        var assistant = ChatMessage(role: .assistant, text: "Working through the problem.")
+        let blocks = [
+            "**Step one**\n\nInspecting MCPRelay socket accept and read path.",
+            "**Step two**\n\nChecking ProcessUpstream pipe FD_CLOEXEC teardown.",
+            "**Step three**\n\nMoving RemoteControlServer gzip/ETag onto IsolatedWorkPool.",
+            "**Step four**\n\nVerifying incremental reasoning delta cursor.",
+        ]
+        assistant.thinking = blocks.joined(separator: "\n\n")
+        chat.messages = [ChatMessage(role: .user, text: "Diagnose stalls"), assistant]
+
+        let server = RemoteControlServer(manager: manager)
+        server.advertisesLANService = false
+        let port = Int.random(in: 22_000...44_000)
+        let token = UUID().uuidString
+        server.start(port: port, token: token, servesLAN: false)
+        defer { server.stop() }
+        try await Task.sleep(for: .milliseconds(250))
+
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 5
+        let client = URLSession(configuration: config)
+        defer { client.invalidateAndCancel() }
+
+        func fetch(_ query: String = "") async throws -> [String: Any] {
+            let url = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)/messages/\(assistant.id.uuidString)/reasoning\(query)")!
+            var req = URLRequest(url: url)
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            let (data, resp) = try await client.data(for: req)
+            XCTAssertEqual((resp as? HTTPURLResponse)?.statusCode, 200)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+
+        // Legacy full fetch (no afterStep)
+        let full = try await fetch()
+        let fullSteps = try XCTUnwrap(full["reasoning"] as? [[String: Any]])
+        XCTAssertEqual(fullSteps.count, 4)
+        XCTAssertEqual(full["totalSteps"] as? Int, 4)
+        XCTAssertNil(full["incremental"])
+        XCTAssertEqual(fullSteps.compactMap { $0["number"] as? Int }, [1, 2, 3, 4])
+
+        // Incremental delta (?afterStep=2 -> only steps 3 & 4)
+        let delta = try await fetch("?afterStep=2")
+        let deltaSteps = try XCTUnwrap(delta["reasoning"] as? [[String: Any]])
+        XCTAssertEqual(delta["incremental"] as? Bool, true)
+        XCTAssertEqual(delta["afterStep"] as? Int, 2)
+        XCTAssertEqual(delta["totalSteps"] as? Int, 4)
+        XCTAssertEqual(deltaSteps.compactMap { $0["number"] as? Int }, [3, 4])
+        XCTAssertTrue((deltaSteps.first?["text"] as? String ?? "").contains("IsolatedWorkPool"))
+
+        // Caught-up delta (?afterStep=4 -> empty delta array)
+        let caughtUp = try await fetch("?afterStep=4")
+        let emptySteps = try XCTUnwrap(caughtUp["reasoning"] as? [[String: Any]])
+        XCTAssertEqual(caughtUp["incremental"] as? Bool, true)
+        XCTAssertEqual(caughtUp["totalSteps"] as? Int, 4)
+        XCTAssertTrue(emptySteps.isEmpty)
+    }
 }

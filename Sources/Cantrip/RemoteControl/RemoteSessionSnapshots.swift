@@ -554,7 +554,7 @@ extension RemoteControlServer {
         let summaries = connection.trace.usesStepSummaries
         let reasoningSummaries = connection.trace.usesReasoningSummaries
         // Full-message sizing and encoding belong off the main actor and tab-list queue.
-        sendEncoded(status: status, on: connection, queue: detailEncodingQueue) {
+        sendEncoded(status: status, on: connection, pool: detailWorkPool) {
             var result = summary
             result["threadReplies"] = replyCounts
             var messages: [[String: Any]] = []

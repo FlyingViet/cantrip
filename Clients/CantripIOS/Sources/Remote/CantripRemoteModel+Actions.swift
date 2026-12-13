@@ -70,16 +70,31 @@ extension CantripRemoteModel {
     }
 
     /// A reply's reasoning in full (it came with titles only); kept for this pairing so reopening it is
-    /// instant. A reply still being written is read again each time, as its reasoning grows.
+    /// instant. While live streaming, requests only the incremental tail via `?afterStep=` (with
+    /// automatic full-list fallback on older hosts) so polling never re-downloads finalized steps.
     func reasoningSteps(sessionID: String, messageID: String, live: Bool) async throws -> [CantripRemoteReasoningStep] {
         let key = sessionID + "/" + messageID
-        if !live, let kept = reasoningCache[key] { return kept }
+        let existing = reasoningCache[key] ?? []
+        if !live, !existing.isEmpty,
+           existing.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+            return existing
+        }
+        let cursor = CantripReasoningFormat.incrementalCursor(for: existing)
         let generation = configurationGeneration
-        let steps = try await performHistoryRead { try await $0.reasoning(sessionID: sessionID, messageID: messageID) }
+        let response = try await performHistoryRead {
+            try await $0.reasoning(sessionID: sessionID, messageID: messageID, afterStep: cursor > 0 ? cursor : nil)
+        }
         guard generation == configurationGeneration else { throw CancellationError() }
+        let merged = CantripReasoningFormat.mergeDelta(
+            existing: existing,
+            delta: response.reasoning,
+            afterStep: response.afterStep ?? cursor,
+            totalSteps: response.totalSteps,
+            incremental: response.incremental == true
+        )
         if reasoningCache.count >= 100 { reasoningCache.removeAll() }
-        reasoningCache[key] = steps
-        return steps
+        reasoningCache[key] = merged
+        return merged
     }
 
     /// For `EnvironmentValues.cantripStepDetails`.

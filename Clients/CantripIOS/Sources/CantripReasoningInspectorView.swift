@@ -250,6 +250,78 @@ struct CantripTurnReasoningChip: View {
     }
 }
 
+/// Serializes and coalesces live reasoning refreshes per message without cancelling in-flight HTTP
+/// requests whenever `reasoningBytes` ticks on a fast streaming poll.
+@MainActor
+final class CantripReasoningRefreshCoalescer {
+    private struct Entry {
+        var desiredRevision: String
+        var fetchedRevision: String?
+        var forcePending: Bool = false
+        var task: Task<Void, Never>?
+    }
+
+    private var entries: [String: Entry] = [:]
+
+    func schedule(
+        messageID: String,
+        revision: String,
+        force: Bool,
+        run: @escaping @MainActor () async -> Bool
+    ) {
+        var entry = entries[messageID] ?? Entry(desiredRevision: revision)
+        entry.desiredRevision = revision
+        if force { entry.forcePending = true }
+
+        // If a fetch is already running for this message, leave it undisturbed — the loop will
+        // issue a single coalesced follow-up fetch as soon as the current request finishes.
+        if entry.task != nil {
+            entries[messageID] = entry
+            return
+        }
+        guard entry.forcePending || entry.fetchedRevision != revision else {
+            entries[messageID] = entry
+            return
+        }
+
+        let task = Task { @MainActor [weak self] in
+            defer {
+                if let self, var current = self.entries[messageID] {
+                    current.task = nil
+                    self.entries[messageID] = current
+                }
+            }
+            while !Task.isCancelled {
+                guard let self, var current = self.entries[messageID] else { break }
+                let targetRevision = current.desiredRevision
+                let shouldRun = current.forcePending || current.fetchedRevision != targetRevision
+                guard shouldRun else { break }
+                current.forcePending = false
+                self.entries[messageID] = current
+
+                let succeeded = await run()
+                guard !Task.isCancelled, var after = self.entries[messageID] else { break }
+                if succeeded {
+                    after.fetchedRevision = targetRevision
+                    self.entries[messageID] = after
+                } else {
+                    break
+                }
+                if !after.forcePending && after.desiredRevision == targetRevision {
+                    break
+                }
+            }
+        }
+        entry.task = task
+        entries[messageID] = entry
+    }
+
+    func cancelAll() {
+        for entry in entries.values { entry.task?.cancel() }
+        entries.removeAll()
+    }
+}
+
 // MARK: - Inspector -> Reasoning Segment (Scoped to Currently Open Tab)
 
 /// Dedicated Inspector -> Reasoning tab scoped to the currently open tab/conversation.
@@ -262,9 +334,14 @@ struct CantripReasoningInspectorSegmentView: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var loadedByMessage: [String: [CantripRemoteReasoningStep]] = [:]
+    @State private var renderedByMessage: [String: [CantripRenderedReasoningStep]] = [:]
+    @State private var renderedKeyByMessage: [String: String] = [:]
+    @State private var latestTurnsByMessage: [String: CantripReasoningTurnModel] = [:]
     @State private var loadingIDs: Set<String> = []
     @State private var errorByMessage: [String: String] = [:]
     @State private var copiedMessageID: String? = nil
+    @State private var fetchCoalescer = CantripReasoningRefreshCoalescer()
+    @State private var renderTasks: [String: Task<Void, Never>] = [:]
 
     private var session: CantripRemoteSession? { remote.selectedSession }
     private var turns: [CantripReasoningTurnModel] { CantripReasoningTurnModel.turns(in: session) }
@@ -303,7 +380,13 @@ struct CantripReasoningInspectorSegmentView: View {
                         scrollToTarget(proxy: proxy, animated: true)
                     }
                     .onChange(of: session?.id) { _, _ in
+                        fetchCoalescer.cancelAll()
+                        for task in renderTasks.values { task.cancel() }
+                        renderTasks.removeAll()
                         loadedByMessage.removeAll()
+                        renderedByMessage.removeAll()
+                        renderedKeyByMessage.removeAll()
+                        latestTurnsByMessage.removeAll()
                         errorByMessage.removeAll()
                         loadingIDs.removeAll()
                         scrollToTarget(proxy: proxy, animated: false)
@@ -315,6 +398,11 @@ struct CantripReasoningInspectorSegmentView: View {
                     }
                 }
             }
+        }
+        .onDisappear {
+            fetchCoalescer.cancelAll()
+            for task in renderTasks.values { task.cancel() }
+            renderTasks.removeAll()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("inspector.reasoning.root")
@@ -517,7 +605,7 @@ struct CantripReasoningInspectorSegmentView: View {
                         .foregroundStyle(.orange)
                     Spacer()
                     Button("Retry") {
-                        Task { await loadFullReasoning(for: turn, force: true) }
+                        scheduleReasoningRefresh(for: turn, force: true)
                     }
                     .font(.caption.weight(.semibold))
                     .buttonStyle(.bordered)
@@ -525,13 +613,24 @@ struct CantripReasoningInspectorSegmentView: View {
                 }
             }
 
-            // Full, untruncated per-step reasoning text with clean visual hierarchy.
+            // Full, untruncated per-step reasoning text rendered from off-main-thread pre-parsed
+            // markdown (or O(1) cache hits) so SwiftUI body evaluation never stalls on markdown parsing.
+            let renderedSteps = renderedByMessage[turn.messageID]
             VStack(alignment: .leading, spacing: 10) {
                 ForEach(Array(steps.enumerated()), id: \.offset) { idx, step in
                     let num = step.number ?? (idx + 1)
                     let title = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
                     let bodyText = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
                     let showHeading = !title.isEmpty && !(steps.count == 1 && title.lowercased() == "reasoning" && !bodyText.isEmpty)
+                    let preRendered = (renderedSteps != nil && idx < renderedSteps!.count && renderedSteps![idx].number == num
+                                       && renderedSteps![idx].rawTitle == title && renderedSteps![idx].rawBody == bodyText)
+                        ? renderedSteps![idx] : nil
+                    let renderedTitle = preRendered?.title
+                        ?? CantripReasoningFormat.cachedMarkdown(title)
+                        ?? AttributedString(title)
+                    let renderedBody = preRendered?.body
+                        ?? CantripReasoningFormat.cachedMarkdown(bodyText)
+                        ?? AttributedString(bodyText)
 
                     VStack(alignment: .leading, spacing: 5) {
                         if showHeading {
@@ -539,14 +638,14 @@ struct CantripReasoningInspectorSegmentView: View {
                                 Text("\(num).")
                                     .font(.caption.weight(.semibold).monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                Text(CantripReasoningFormat.markdown(title))
+                                Text(renderedTitle)
                                     .font(.subheadline.weight(.semibold))
                                     .foregroundStyle(.primary)
                                     .fixedSize(horizontal: false, vertical: true)
                             }
                         }
                         if !bodyText.isEmpty {
-                            Text(CantripReasoningFormat.markdown(bodyText))
+                            Text(renderedBody)
                                 .font(.callout)
                                 .lineSpacing(3.5)
                                 .foregroundStyle(.primary.opacity(colorScheme == .dark ? 0.92 : 0.90))
@@ -565,8 +664,14 @@ struct CantripReasoningInspectorSegmentView: View {
             RoundedRectangle(cornerRadius: 11, style: .continuous)
                 .strokeBorder(border, lineWidth: 1)
         )
-        .task(id: turn.liveRevisionKey) {
-            await loadFullReasoning(for: turn, force: turn.isStreaming)
+        .onAppear {
+            scheduleMarkdownPreRender(messageID: turn.messageID, key: turn.liveRevisionKey, steps: steps)
+            scheduleReasoningRefresh(for: turn, force: turn.isStreaming)
+        }
+        .onChange(of: turn.liveRevisionKey) { _, _ in
+            let currentSteps = CantripReasoningFormat.merged(titles: turn.inlineSteps, loaded: loadedByMessage[turn.messageID])
+            scheduleMarkdownPreRender(messageID: turn.messageID, key: turn.liveRevisionKey, steps: currentSteps)
+            scheduleReasoningRefresh(for: turn, force: turn.isStreaming)
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("inspector.reasoning.turn.\(turn.messageID)")
@@ -604,27 +709,66 @@ struct CantripReasoningInspectorSegmentView: View {
     }
 
     @MainActor
-    private func loadFullReasoning(for turn: CantripReasoningTurnModel, force: Bool) async {
+    private func scheduleMarkdownPreRender(messageID: String, key: String, steps: [CantripRemoteReasoningStep]) {
+        guard !steps.isEmpty, renderedKeyByMessage[messageID] != key else { return }
+        let needsParse = steps.contains { step in
+            let title = step.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let body = step.text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return (!title.isEmpty && CantripReasoningFormat.cachedMarkdown(title) == nil)
+                || (!body.isEmpty && CantripReasoningFormat.cachedMarkdown(body) == nil)
+        }
+        guard needsParse else {
+            renderedKeyByMessage[messageID] = key
+            return
+        }
+        renderTasks[messageID]?.cancel()
+        renderTasks[messageID] = Task {
+            let rendered = await CantripReasoningFormat.prepareRenderedSteps(steps)
+            guard !Task.isCancelled else { return }
+            renderedByMessage[messageID] = rendered
+            renderedKeyByMessage[messageID] = key
+            renderTasks.removeValue(forKey: messageID)
+        }
+    }
+
+    @MainActor
+    private func scheduleReasoningRefresh(for turn: CantripReasoningTurnModel, force: Bool) {
+        latestTurnsByMessage[turn.messageID] = turn
         guard turn.reasoningBytes > 0 else { return }
         if !force, let existing = loadedByMessage[turn.messageID],
            existing.contains(where: { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
             return
         }
-        guard !loadingIDs.contains(turn.messageID) else { return }
-        loadingIDs.insert(turn.messageID)
-        defer { loadingIDs.remove(turn.messageID) }
+        let messageID = turn.messageID
+        fetchCoalescer.schedule(messageID: messageID, revision: turn.liveRevisionKey, force: force) {
+            await loadFullReasoning(messageID: messageID)
+        }
+    }
+
+    @MainActor
+    private func loadFullReasoning(messageID: String) async -> Bool {
+        guard let turn = latestTurnsByMessage[messageID], turn.reasoningBytes > 0 else { return true }
+        loadingIDs.insert(messageID)
+        defer { loadingIDs.remove(messageID) }
         do {
             let full = try await remote.reasoningSteps(
                 sessionID: turn.sessionID,
-                messageID: turn.messageID,
+                messageID: messageID,
                 live: turn.isStreaming
             )
-            loadedByMessage[turn.messageID] = full
-            errorByMessage[turn.messageID] = nil
+            let merged = CantripReasoningFormat.merged(titles: turn.inlineSteps, loaded: full)
+            let rendered = await CantripReasoningFormat.prepareRenderedSteps(merged)
+            guard !Task.isCancelled else { return false }
+            loadedByMessage[messageID] = full
+            renderedByMessage[messageID] = rendered
+            renderedKeyByMessage[messageID] = turn.liveRevisionKey
+            errorByMessage[messageID] = nil
+            return true
         } catch is CancellationError {
-            return
+            return false
         } catch {
-            errorByMessage[turn.messageID] = "Couldn't load full reasoning: \(error.localizedDescription)"
+            errorByMessage[messageID] = "Couldn't load full reasoning: \(error.localizedDescription)"
+            return false
         }
     }
 

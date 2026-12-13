@@ -76,6 +76,98 @@ final class CantripReasoningTests: XCTestCase {
         XCTAssertEqual(mergedNewer[1].text, "Child cards serialize as assistant.", "Title-only steps still inherit loaded text")
     }
 
+    func testIncrementalCursorAndMergeDeltaHandlesStreamingAndLegacyHosts() {
+        let existing = [
+            CantripRemoteReasoningStep(title: "Step 1", text: "Completed step 1.", number: 1),
+            CantripRemoteReasoningStep(title: "Step 2", text: "Completed step 2.", number: 2),
+            CantripRemoteReasoningStep(title: "Step 3", text: "Partial step 3…", number: 3),
+        ]
+        // Cursor stops at step 2 so in-progress tail step 3 is always refreshed.
+        let cursor = CantripReasoningFormat.incrementalCursor(for: existing)
+        XCTAssertEqual(cursor, 2)
+
+        // Incremental response updates step 3 and appends step 4.
+        let delta = [
+            CantripRemoteReasoningStep(title: "Step 3", text: "Completed step 3.", number: 3),
+            CantripRemoteReasoningStep(title: "Step 4", text: "New step 4.", number: 4),
+        ]
+        let merged = CantripReasoningFormat.mergeDelta(
+            existing: existing, delta: delta, afterStep: cursor, totalSteps: 4, incremental: true
+        )
+        XCTAssertEqual(merged.map(\.number), [1, 2, 3, 4])
+        XCTAssertEqual(merged[0].text, "Completed step 1.")
+        XCTAssertEqual(merged[2].text, "Completed step 3.")
+        XCTAssertEqual(merged[3].text, "New step 4.")
+
+        // Older host ignores ?afterStep= and returns full steps without `incremental: true`.
+        let legacyFull = [
+            CantripRemoteReasoningStep(title: "Step 1", text: "Completed step 1.", number: 1),
+            CantripRemoteReasoningStep(title: "Step 2", text: "Completed step 2.", number: 2),
+            CantripRemoteReasoningStep(title: "Step 3", text: "Finalized step 3.", number: 3),
+        ]
+        let mergedLegacy = CantripReasoningFormat.mergeDelta(
+            existing: existing, delta: legacyFull, afterStep: cursor, totalSteps: nil, incremental: false
+        )
+        XCTAssertEqual(mergedLegacy, legacyFull)
+    }
+
+    func testRefreshCoalescerDoesNotCancelInFlightFetchAndCoalescesBurstUpdates() async {
+        let coalescer = CantripReasoningRefreshCoalescer()
+        var startedCount = 0
+        var cancelledCount = 0
+        var firstFetchGate: CheckedContinuation<Void, Never>?
+
+        let runFetch: @MainActor () async -> Bool = {
+            startedCount += 1
+            let callIndex = startedCount
+            if callIndex == 1 {
+                await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+                    firstFetchGate = cont
+                }
+            }
+            if Task.isCancelled {
+                cancelledCount += 1
+                return false
+            }
+            return true
+        }
+
+        // Start fetch #1
+        coalescer.schedule(messageID: "msg-1", revision: "rev-1", force: true, run: runFetch)
+        await Task.yield()
+        XCTAssertEqual(startedCount, 1)
+
+        // Burst 5 live reasoningBytes poll ticks while fetch #1 is still in flight — MUST NOT cancel #1!
+        for tick in 2...6 {
+            coalescer.schedule(messageID: "msg-1", revision: "rev-\(tick)", force: true, run: runFetch)
+        }
+        await Task.yield()
+        XCTAssertEqual(startedCount, 1, "In-flight fetch must never be cancelled or duplicated during live poll bursts")
+
+        // Let fetch #1 finish; coalescer should run exactly ONE follow-up fetch covering rev-2..rev-6.
+        firstFetchGate?.resume()
+        for _ in 0..<20 where startedCount < 2 {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        try? await Task.sleep(for: .milliseconds(30))
+        XCTAssertEqual(startedCount, 2, "Burst of 5 updates during in-flight fetch must coalesce into exactly 1 follow-up fetch")
+        XCTAssertEqual(cancelledCount, 0, "Zero in-flight fetches should be cancelled by live revision ticks")
+    }
+
+    func testPrepareRenderedStepsPreWarmsMarkdownCacheOffMainThread() async {
+        let uniqueBody = "Inspecting **\(UUID().uuidString)** and `IsolatedWorkPool` off main thread."
+        XCTAssertNil(CantripReasoningFormat.cachedMarkdown(uniqueBody), "Uncached text must return nil without synchronous parsing")
+        let steps = [
+            CantripRemoteReasoningStep(title: "Checking `MCPRelay`", text: uniqueBody, number: 1),
+        ]
+        let rendered = await CantripReasoningFormat.prepareRenderedSteps(steps)
+        XCTAssertEqual(rendered.count, 1)
+        XCTAssertEqual(rendered[0].number, 1)
+        XCTAssertTrue(rendered[0].showHeading)
+        XCTAssertNotNil(CantripReasoningFormat.cachedMarkdown(uniqueBody), "Background pre-render must warm markdownCache")
+        XCTAssertFalse(String(rendered[0].body.characters).contains("`IsolatedWorkPool`"))
+    }
+
     func testReasoningScreenshotsAtPhoneWidth() async throws {
         let artifactDirectory = ProcessInfo.processInfo.environment["TEST_RUNNER_REASONING_ARTIFACT_DIR"]
         guard let artifactDirectory, !artifactDirectory.isEmpty else {

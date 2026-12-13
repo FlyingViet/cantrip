@@ -162,13 +162,28 @@ enum RemoteHistory {
     }
 
     /// A reply's reasoning steps in full (`GET …/messages/<id>/reasoning`), for clients that got titles only.
-    static func reasoning(_ message: ChatMessage) -> [String: Any] {
+    /// When `afterStep` is a positive 1-based step number, returns only steps whose 1-based `number > afterStep`
+    /// along with `incremental: true`, `afterStep`, and `totalSteps` (backward-compatible with older clients).
+    static func reasoning(_ message: ChatMessage, afterStep: Int? = nil) -> [String: Any] {
         let steps = ReasoningStep.steps(from: message.reasoningBlocks)
-        return ["reasoning": steps.enumerated().map { idx, step in
-                    let ts = idx < message.reasoningTimes.count ? message.reasoningTimes[idx] : nil
-                    return step.snapshot(number: idx + 1, timestamp: ts)
-                },
-                "reasoningBytes": message.thinking.utf8.count]
+        let totalSteps = steps.count
+        let cursor = max(0, afterStep ?? 0)
+        let slice = cursor > 0
+            ? Array(steps.enumerated().dropFirst(min(cursor, totalSteps)))
+            : Array(steps.enumerated())
+        var result: [String: Any] = [
+            "reasoning": slice.map { idx, step in
+                let ts = idx < message.reasoningTimes.count ? message.reasoningTimes[idx] : nil
+                return step.snapshot(number: idx + 1, timestamp: ts)
+            },
+            "reasoningBytes": message.thinking.utf8.count,
+            "totalSteps": totalSteps,
+        ]
+        if cursor > 0 {
+            result["afterStep"] = cursor
+            result["incremental"] = true
+        }
+        return result
     }
 
     /// A step with its full title, input and output (`GET …/messages/<id>/steps/<step>`).
