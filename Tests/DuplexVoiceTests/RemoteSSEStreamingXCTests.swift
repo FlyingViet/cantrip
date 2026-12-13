@@ -314,4 +314,136 @@ final class RemoteSSEStreamingXCTests: XCTestCase {
         XCTAssertEqual((privResp as? HTTPURLResponse)?.statusCode, 404)
         XCTAssertEqual(broker.subscriberCount, 0)
     }
+
+    @MainActor
+    func testSSERevocationAndReplayPurgeOnPrivateModeDeleteStartFreshCloseAndTokenRotation() async throws {
+        // Use the shared broker so ChatSession / SessionManager production lifecycle hooks exercise directly.
+        let broker = RemoteSSEBroker.shared
+        broker.closeAll(sendTerminator: false)
+        defer { broker.closeAll(sendTerminator: false) }
+
+        let manager = SessionManager()
+        let chat = ChatSession()
+        let userMsg = ChatMessage(role: .user, text: "Confidential prompt")
+        let assistantMsg = ChatMessage(role: .assistant, text: "Confidential answer")
+        chat.messages = [userMsg, assistantMsg]
+        manager.sessions.append(chat)
+
+        let server = RemoteControlServer(manager: manager, sseBroker: broker)
+        server.advertisesLANService = false
+        let port = Int.random(in: 22_000...44_000)
+        let token1 = UUID().uuidString
+        server.start(port: port, token: token1, servesLAN: false)
+        defer { server.stop() }
+        let readyDeadline = Date().addingTimeInterval(5)
+        while !server.isHTTPListenerReady && Date() < readyDeadline {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(server.isHTTPListenerReady)
+
+        // 1. Delete exchange must purge replay ring so Last-Event-ID: 0 cannot recover deleted text.
+        broker.publishTextDelta(sessionID: chat.id, messageID: assistantMsg.id, delta: "secret-before-delete", offset: 0)
+        let replayDeadline1 = Date().addingTimeInterval(2)
+        while broker.replayCount(for: chat.id) == 0 && Date() < replayDeadline1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(broker.replayCount(for: chat.id), 0)
+        try chat.deleteExchange(containing: userMsg.id)
+        XCTAssertEqual(broker.replayCount(for: chat.id), 0, "deleteExchange must purge SSE replay ring immediately")
+
+        // 2. Start Fresh must purge replay ring.
+        let msg2 = ChatMessage(role: .assistant, text: "Before start fresh")
+        chat.messages = [ChatMessage(role: .user, text: "Prompt 2"), msg2]
+        broker.publishTextDelta(sessionID: chat.id, messageID: msg2.id, delta: "pre-fresh-text", offset: 0)
+        let replayDeadline2 = Date().addingTimeInterval(2)
+        while broker.replayCount(for: chat.id) == 0 && Date() < replayDeadline2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertGreaterThan(broker.replayCount(for: chat.id), 0)
+        try chat.startFresh()
+        XCTAssertEqual(broker.replayCount(for: chat.id), 0, "startFresh must purge SSE replay ring immediately")
+
+        // 3. Toggling Private Mode ON must terminate already-open SSE streams and purge replay.
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.timeoutIntervalForRequest = 5
+        let client = URLSession(configuration: cfg)
+        defer { client.invalidateAndCancel() }
+        let url1 = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat.id.uuidString)/events")!
+        var req1 = URLRequest(url: url1)
+        req1.setValue("Bearer \(token1)", forHTTPHeaderField: "Authorization")
+        let (bytes1, resp1) = try await client.bytes(for: req1)
+        XCTAssertEqual((resp1 as? HTTPURLResponse)?.statusCode, 200)
+        let streamTask1 = Task<Void, Never> {
+            do { for try await _ in bytes1 {} } catch {}
+        }
+        defer { streamTask1.cancel() }
+
+        broker.publishTextDelta(sessionID: chat.id, messageID: msg2.id, delta: "before-private", offset: 0)
+        let subDeadline1 = Date().addingTimeInterval(2)
+        while (broker.subscriberCount(for: chat.id) == 0 || broker.replayCount(for: chat.id) == 0) && Date() < subDeadline1 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(broker.subscriberCount(for: chat.id), 1)
+        XCTAssertGreaterThan(broker.replayCount(for: chat.id), 0)
+
+        chat.isPrivate = true
+        XCTAssertEqual(broker.subscriberCount(for: chat.id), 0, "Activating private mode must disconnect active SSE streams")
+        XCTAssertEqual(broker.replayCount(for: chat.id), 0, "Activating private mode must clear buffered replay frames")
+        let (_, privResp) = try await client.data(for: req1)
+        XCTAssertEqual((privResp as? HTTPURLResponse)?.statusCode, 404)
+
+        // 4. Pairing token rotation must terminate already-authenticated SSE streams and purge replay.
+        let chat2 = ChatSession()
+        chat2.messages = [ChatMessage(role: .user, text: "Tab 2"), ChatMessage(role: .assistant, text: "Reply 2")]
+        manager.sessions.append(chat2)
+        let url2 = URL(string: "http://127.0.0.1:\(port)/api/v1/sessions/\(chat2.id.uuidString)/events")!
+        var req2 = URLRequest(url: url2)
+        req2.setValue("Bearer \(token1)", forHTTPHeaderField: "Authorization")
+        let (bytes2, resp2) = try await client.bytes(for: req2)
+        XCTAssertEqual((resp2 as? HTTPURLResponse)?.statusCode, 200)
+        let streamTask2 = Task<Void, Never> {
+            do { for try await _ in bytes2 {} } catch {}
+        }
+        defer { streamTask2.cancel() }
+
+        broker.publishTextDelta(sessionID: chat2.id, messageID: chat2.messages[1].id, delta: "before-rotation", offset: 0)
+        let subDeadline2 = Date().addingTimeInterval(2)
+        while (broker.subscriberCount(for: chat2.id) == 0 || broker.replayCount(for: chat2.id) == 0) && Date() < subDeadline2 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(broker.subscriberCount(for: chat2.id), 1)
+        XCTAssertGreaterThan(broker.replayCount(for: chat2.id), 0)
+
+        let token2 = UUID().uuidString
+        server.start(port: port, token: token2, servesLAN: false)
+        XCTAssertEqual(broker.subscriberCount, 0, "Rotating pairing token must terminate all active SSE streams")
+        XCTAssertEqual(broker.replayCount(for: chat2.id), 0, "Rotating pairing token must clear all buffered replay rings")
+        let rotatedReady = Date().addingTimeInterval(5)
+        while !server.isHTTPListenerReady && Date() < rotatedReady {
+            try await Task.sleep(for: .milliseconds(25))
+        }
+        XCTAssertTrue(server.isHTTPListenerReady)
+
+        // Old token is rejected with 401 after rotation.
+        let (_, staleResp) = try await client.data(for: req2)
+        XCTAssertEqual((staleResp as? HTTPURLResponse)?.statusCode, 401)
+
+        // 5. Closing a session must disconnect active subscribers and clear replay.
+        var req2New = URLRequest(url: url2)
+        req2New.setValue("Bearer \(token2)", forHTTPHeaderField: "Authorization")
+        let (bytes3, resp3) = try await client.bytes(for: req2New)
+        XCTAssertEqual((resp3 as? HTTPURLResponse)?.statusCode, 200)
+        let streamTask3 = Task<Void, Never> {
+            do { for try await _ in bytes3 {} } catch {}
+        }
+        defer { streamTask3.cancel() }
+        broker.publishTextDelta(sessionID: chat2.id, messageID: chat2.messages[1].id, delta: "before-close", offset: 0)
+        let subDeadline3 = Date().addingTimeInterval(2)
+        while (broker.subscriberCount(for: chat2.id) == 0 || broker.replayCount(for: chat2.id) == 0) && Date() < subDeadline3 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        broker.disconnectAndClear(sessionID: chat2.id)
+        XCTAssertEqual(broker.subscriberCount(for: chat2.id), 0)
+        XCTAssertEqual(broker.replayCount(for: chat2.id), 0)
+    }
 }

@@ -362,6 +362,7 @@ final class ChatSession: ObservableObject {
             mcpAppContext.removeAll()
             updateCopilotSessionStorage()
             if isPrivate {
+                RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
                 cancelInputs()
                 deleteTranscript()   // scrub anything already written
                 journalError = nil

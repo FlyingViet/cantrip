@@ -1507,6 +1507,7 @@ extension ChatSession {
                            durable: true)
         }
         clearCurrentRun()
+        RemoteSSEBroker.shared.clearReplay(for: id)
         if !messages.isEmpty, messages.last?.role != .freshStart {
             messages.append(ChatMessage(role: .freshStart, text: Self.freshStartCaption))
             persistTranscript()
@@ -1582,6 +1583,7 @@ extension ChatSession {
         }
         let removed = indexes.map { messages[$0] }
         let removedIDs = Set(removed.map(\.id))
+        RemoteSSEBroker.shared.clearReplay(for: id)
         let remainingRuns = Set(messages.filter { !removedIDs.contains($0.id) }.compactMap(\.runID))
         let ownedRuns = Set(removed.compactMap(\.runID)).subtracting(remainingRuns)
         let prompt = removed.first { $0.role == .user }

@@ -168,6 +168,10 @@ final class RemoteSSEBroker: @unchecked Sendable {
         queue.sync { subscribersBySession[sessionID]?.count ?? 0 }
     }
 
+    func replayCount(for sessionID: UUID) -> Int {
+        queue.sync { replayBySession[sessionID]?.count ?? 0 }
+    }
+
     /// Wraps a complete SSE frame in an HTTP/1.1 chunked-encoding frame.
     static func httpChunk(_ payload: Data) -> Data {
         var out = Data("\(String(payload.count, radix: 16))\r\n".utf8)
@@ -369,11 +373,32 @@ final class RemoteSSEBroker: @unchecked Sendable {
         }
     }
 
+    /// Terminates every active subscriber for `sessionID` and purges its buffered replay ring
+    /// (called on private-mode activation and tab closure so sensitive/closed content cannot stream
+    /// further or be replayed via `Last-Event-ID`).
+    func disconnectAndClear(sessionID: UUID, sendTerminator: Bool = true) {
+        queue.sync {
+            replayBySession.removeValue(forKey: sessionID)
+            guard let subs = subscribersBySession.removeValue(forKey: sessionID) else { return }
+            totalSubscribers = max(0, totalSubscribers - subs.count)
+            if totalSubscribers == 0 {
+                stopKeepaliveTimerLocked()
+            }
+            for sub in subs.values {
+                sub.onClose = nil
+                sub.close(sendTerminator: sendTerminator)
+            }
+        }
+    }
+
     func closeAll(sendTerminator: Bool = true) {
         queue.sync {
             stopKeepaliveTimerLocked()
             let all = subscribersBySession.values.flatMap { $0.values }
             subscribersBySession.removeAll()
+            replayBySession.removeAll()
+            lastThinkingSummaryAt.removeAll()
+            lastThinkingStepKey.removeAll()
             totalSubscribers = 0
             for sub in all {
                 sub.onClose = nil
