@@ -306,34 +306,81 @@ async function fetchDetail(id: string, revision?: string): Promise<void> {
   }
 }
 
+/** Max shown messages kept in the active open tab before rolling trim (`CantripHistoryWindow.maximumShownMessages`). */
+const MAXIMUM_SHOWN_MESSAGES = 150;
+
 /** Index of the first message of the last `groups` exchanges (as the web client and Mac do). */
 function historySuffix(messages: RemoteMessage[], groups: number): RemoteMessage[] {
   const prompts = messages.flatMap((message, index) => (message.role === "user" ? [index] : []));
   return prompts.length > groups ? messages.slice(prompts[prompts.length - groups]) : messages;
 }
 
-/** Merges a session from the Mac into the cache (CantripRemoteModel.apply, CantripRemote.swift:4146). */
+/** Merges a session from the Mac into the cache (matching CantripRemoteModel.apply). */
 export function apply(received: Detail, options: { keepOlder?: boolean } = {}): void {
   const session = plainSession(received);
   const cached = details.value.get(session.id);
+  const startChanged = Boolean(cached && cached.historyStartID !== session.historyStartID);
+  if (startChanged) setHistory(session.id, null);
+
   let next: Detail = session;
-  if (cached && session.historyStartID && cached.historyStartID === session.historyStartID) {
-    const overlap = cached.messages.findIndex((message) => message.id === session.messages[0]?.id);
-    if (overlap > 0) {
-      const incoming = new Set(session.messages.map((message) => message.id));
-      next = {
-        ...session,
-        messages: [...cached.messages.slice(0, overlap).filter((message) => !incoming.has(message.id)), ...session.messages],
-        hasOlderMessages: cached.hasOlderMessages,
-      };
+  let stitched = false;
+  if (cached && session.historyStartID && cached.messages.length > 0) {
+    let prior = cached.messages;
+    let priorOlder = cached.hasOlderMessages;
+    let canMerge = !startChanged;
+    if (startChanged && session.historyStartID !== "empty") {
+      const trimIdx = prior.findIndex((message) => message.id === session.historyStartID);
+      if (trimIdx >= 0) {
+        prior = prior.slice(trimIdx);
+        priorOlder = false;
+        canMerge = true;
+      } else if (session.previousMessageID && prior.some((message) => message.id === session.previousMessageID)) {
+        canMerge = true;
+      }
     }
-  } else if (cached && cached.historyStartID !== session.historyStartID) {
+    if (canMerge) {
+      const firstID = session.messages[0]?.id;
+      const overlap = firstID ? prior.findIndex((message) => message.id === firstID) : -1;
+      let anchor = -1;
+      if (overlap < 0 && session.previousMessageID) {
+        for (let i = prior.length - 1; i >= 0; i--) {
+          if (prior[i].id === session.previousMessageID) {
+            anchor = i;
+            break;
+          }
+        }
+      }
+      const cut = overlap >= 0 ? overlap : (anchor >= 0 ? anchor + 1 : -1);
+      if (cut >= 0) {
+        const incoming = new Set(session.messages.map((message) => message.id));
+        next = {
+          ...session,
+          messages: [...prior.slice(0, cut).filter((message) => !incoming.has(message.id)), ...session.messages],
+          hasOlderMessages: priorOlder,
+        };
+        stitched = true;
+      }
+    }
+  }
+  if (startChanged && !stitched) {
     expanded.delete(session.id);
-    setHistory(session.id, null);
   }
   const deleted = deletedSet(session.deletedMessageIDs);
   next = { ...next, messages: withoutDeleted(next.messages, deleted) };
-  if (!expanded.has(session.id) && !options.keepOlder) {
+  const keepsShownMessages = stitched && session.id === selectedID.value && next.messages.length <= MAXIMUM_SHOWN_MESSAGES;
+  if (stitched && session.id === selectedID.value && !expanded.has(session.id) && !options.keepOlder
+      && next.messages.length > MAXIMUM_SHOWN_MESSAGES) {
+    let start = next.messages.length - MAXIMUM_SHOWN_MESSAGES;
+    if (next.messages[start]?.role !== "user") {
+      for (let i = start - 1; i >= 0; i--) {
+        if (next.messages[i].role === "user") {
+          start = i;
+          break;
+        }
+      }
+    }
+    if (start > 0) next = { ...next, messages: next.messages.slice(start), hasOlderMessages: true };
+  } else if (!expanded.has(session.id) && !options.keepOlder && !keepsShownMessages) {
     const bounded = historySuffix(next.messages, 3);
     if (bounded.length < next.messages.length) next = { ...next, messages: bounded, hasOlderMessages: true };
     if (!next.messages.some((message) => message.role === "user") && next.messages.length > 120) {
@@ -363,7 +410,7 @@ export function apply(received: Detail, options: { keepOlder?: boolean } = {}): 
 }
 
 function summaryOf(session: Detail, previous: RemoteSessionSummary): RemoteSessionSummary {
-  const { messages: _messages, queued: _queued, historyStartID: _start, hasOlderMessages: _older, threadReplies: _replies, ...summary } = session;
+  const { messages: _messages, queued: _queued, historyStartID: _start, hasOlderMessages: _older, previousMessageID: _prev, threadReplies: _replies, ...summary } = session;
   return { ...previous, ...summary };
 }
 
@@ -395,6 +442,26 @@ function setHistory(id: string, value: { loading: boolean; error: string | null 
 const reasoningTexts = new Map<string, RemoteReasoningStep[]>();
 
 /** A reply's reasoning steps in full (it came with titles only); a reply still being written is read again. */
+const stepDetailsCache = new Map<string, { input?: string; output?: string }>();
+
+/** Loads full input/output for a compacted tool step or build log (`GET …/messages/<id>/steps/<step>`). */
+export async function stepDetail(
+  sessionID: string,
+  messageID: string,
+  stepID: string,
+): Promise<{ input?: string; output?: string } | null> {
+  const key = `${sessionID}/${messageID}/${stepID}`;
+  const kept = stepDetailsCache.get(key);
+  if (kept) return kept;
+  const data = await api<{ step?: { input?: string; output?: string } }>(
+    `/api/v1/sessions/${pathComponent(sessionID)}/messages/${pathComponent(messageID)}/steps/${pathComponent(stepID)}`,
+  );
+  if (!data.step) return null;
+  stepDetailsCache.set(key, data.step);
+  if (stepDetailsCache.size > 120) stepDetailsCache.delete(stepDetailsCache.keys().next().value!);
+  return data.step;
+}
+
 export async function reasoningSteps(sessionID: string, messageID: string, live: boolean): Promise<RemoteReasoningStep[]> {
   const key = `${sessionID}/${messageID}`;
   const kept = reasoningTexts.get(key);

@@ -596,6 +596,30 @@ private func runTests() async throws {
         """)
         expect(context.evaluateScript("historyCache.get('b').messages.map(m=>m.id).join(',')")!.toString() == "1,2,3,4,5",
                "latest windows merge with manually loaded history without duplicates")
+        context.evaluateScript("""
+        historyCache.clear();
+        expandedHistory.clear();
+        selected="b";
+        cacheSession({id:"b",historyStartID:"u1",supportsPagedHistory:true,hasOlderMessages:false,
+          messages:[{id:"u1",role:"user"},{id:"a1",role:"assistant"},{id:"u2",role:"user"},{id:"a2",role:"assistant"}]});
+        // Oversized reply (>128KB) causes host to return only [u3, a3] with previousMessageID="a2".
+        cacheSession({id:"b",historyStartID:"u1",supportsPagedHistory:true,hasOlderMessages:true,previousMessageID:"a2",
+          messages:[{id:"u3",role:"user"},{id:"a3",role:"assistant"}]});
+        // Sending a 4th exchange in the open tab preserves exchange 1 without scrolling up first.
+        cacheSession({id:"b",historyStartID:"u1",supportsPagedHistory:true,hasOlderMessages:true,previousMessageID:"a1",
+          messages:[{id:"u2",role:"user"},{id:"a2",role:"assistant"},{id:"u3",role:"user"},{id:"a3",role:"assistant"},{id:"u4",role:"user"},{id:"a4",role:"assistant"}]});
+        """)
+        expect(context.evaluateScript("historyCache.get('b').messages.map(m=>m.id).join(',')")!.toString() == "u1,a1,u2,a2,u3,a3,u4,a4",
+               "Web cacheSession stitches via previousMessageID and keeps shown exchanges in the open tab")
+        expect(context.evaluateScript("historyCache.get('b').hasOlderMessages === false")!.toBool(),
+               "Web cacheSession preserves hasOlderMessages=false across previousMessageID stitching")
+        context.evaluateScript("""
+        // Rolling host trim shifts historyStartID from u1 to u2 while appending [u5, a5].
+        cacheSession({id:"b",historyStartID:"u2",supportsPagedHistory:true,hasOlderMessages:true,previousMessageID:"a4",
+          messages:[{id:"u5",role:"user"},{id:"a5",role:"assistant"}]});
+        """)
+        expect(context.evaluateScript("historyCache.get('b').messages.map(m=>m.id).join(',')")!.toString() == "u2,a2,u3,a3,u4,a4,u5,a5",
+               "Web cacheSession preserves surviving suffix on rolling historyStartID shift")
         context.evaluateScript(#"cacheSession({id:"b",historyStartID:"reset",messages:[{id:"6"}],hasOlderMessages:false})"#)
         expect(context.evaluateScript("historyCache.get('b').messages.length")!.toInt32() == 1,
                "conversation resets cannot retain unrelated older messages")

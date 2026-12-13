@@ -1540,6 +1540,8 @@ export class HostSession {
 
     const firstOverall = this.messages[0]?.id ?? "empty";
     const hasOlderMessages = slice.length > 0 && slice[0].id !== firstOverall;
+    const firstSliceIdx = slice.length > 0 ? this.messages.findIndex((m) => m.id === slice[0].id) : -1;
+    const previousMessageID = firstSliceIdx > 0 ? this.messages[firstSliceIdx - 1].id : undefined;
 
     return {
       ...this.summary(),
@@ -1577,6 +1579,7 @@ export class HostSession {
       }),
       historyStartID: firstOverall,
       hasOlderMessages,
+      ...(previousMessageID ? { previousMessageID } : {}),
     };
   }
 

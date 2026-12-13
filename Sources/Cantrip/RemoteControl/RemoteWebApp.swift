@@ -617,7 +617,7 @@ extension RemoteControlServer {
     const tabDrafts=new Map(),tabMentionLists=new Map(),tabReplyTargets=new Map(),childConversations=new Map();
     function selectTab(id){if(selected)tabDrafts.set(selected,$("draft").value);selected=id;$("draft").value=tabDrafts.get(id)||"";renderPersonalMascot();if(typeof renderReplyBanner==="function")renderReplyBanner();if(typeof syncSlashCommands==="function")syncSlashCommands();if(typeof renderMentionChips==="function"){renderMentionChips();syncMentions()}}
     // historyPaused: tabs whose last older page failed; automatic loading waits for Retry.
-    const historyCache=new Map(),expandedHistory=new Set(),historyPaused=new Map(),initialHistoryGroups=sidebarLayout?3:11;
+    const historyCache=new Map(),expandedHistory=new Set(),historyPaused=new Map(),initialHistoryGroups=sidebarLayout?3:11,maximumShownMessages=150;
     function historySuffix(messages,groups){if(groups<=0)return [];const prompts=messages.flatMap((m,i)=>m.role==="user"?[i]:[]);return prompts.length>groups?messages.slice(prompts[prompts.length-groups]):messages}
     function canAutomaticallyLoadHistory(session){return Boolean(session?.hasOlderMessages&&!historyPaused.has(session.id))}
     // The row keeps its height for paged tabs, so progress or reaching the start never moves the text being read.
@@ -630,16 +630,34 @@ extension RemoteControlServer {
       $("olderHistoryReader").classList.toggle("hidden",!older||Boolean(failure));$("olderHistoryReader").setAttribute("aria-disabled",String(loading))}
     function continueHistoryReading(id){setTimeout(()=>{if(historyReading&&selected===id&&!document.querySelector("dialog[open]")&&nearHistoryTop())loadOlderMessages(true)},120)}
     function cacheSession(session,merge=true){const previous=historyCache.get(session.id);
-      if(previous?.historyStartID!==session.historyStartID){expandedHistory.delete(session.id);historyPaused.delete(session.id)}
-      if(merge&&session.historyStartID&&previous?.historyStartID===session.historyStartID){
-        const overlap=previous.messages.findIndex(m=>m.id===session.messages[0]?.id);
-        if(overlap>=0){const incoming=new Set(session.messages.map(m=>m.id));
-          session={...session,messages:[...previous.messages.slice(0,overlap).filter(m=>!incoming.has(m.id)),...session.messages],hasOlderMessages:previous.hasOlderMessages}}}
+      const startChanged=Boolean(previous&&previous.historyStartID!==session.historyStartID);
+      if(startChanged)historyPaused.delete(session.id);
+      let stitched=false;
+      if(merge&&previous&&session.historyStartID&&Array.isArray(previous.messages)&&previous.messages.length){
+        let prior=previous.messages,priorOlder=previous.hasOlderMessages,canMerge=!startChanged;
+        if(startChanged&&session.historyStartID!=="empty"){
+          const trimIdx=prior.findIndex(m=>m.id===session.historyStartID);
+          if(trimIdx>=0){prior=prior.slice(trimIdx);priorOlder=false;canMerge=true}
+          else if(session.previousMessageID&&prior.some(m=>m.id===session.previousMessageID)){canMerge=true}}
+        if(canMerge){
+          const overlap=session.messages[0]?.id?prior.findIndex(m=>m.id===session.messages[0].id):-1;
+          const anchor=overlap>=0?-1:(session.previousMessageID?prior.findLastIndex(m=>m.id===session.previousMessageID):-1);
+          const cut=overlap>=0?overlap:(anchor>=0?anchor+1:-1);
+          if(cut>=0){const incoming=new Set(session.messages.map(m=>m.id));
+            session={...session,messages:[...prior.slice(0,cut).filter(m=>!incoming.has(m.id)),...session.messages],hasOlderMessages:priorOlder};stitched=true}}}
+      if(startChanged&&!stitched)expandedHistory.delete(session.id);
       // Messages deleted on any device leave older pages loaded earlier too.
       if(session.deletedMessageIDs?.length){const gone=new Set(session.deletedMessageIDs);session={...session,messages:session.messages.filter(m=>!gone.has(m.id))}}
-      if(!expandedHistory.has(session.id)&&session.supportsPagedHistory){const bounded=historySuffix(session.messages,initialHistoryGroups);
+      const maxShown=typeof maximumShownMessages==="number"?maximumShownMessages:150;
+      const isOpenTab=typeof selected!=="undefined"&&session.id===selected;
+      const keepsShownMessages=stitched&&isOpenTab&&session.messages.length<=maxShown;
+      if(stitched&&isOpenTab&&!expandedHistory.has(session.id)&&session.supportsPagedHistory&&session.messages.length>maxShown){
+        let start=session.messages.length-maxShown;
+        if(session.messages[start].role!=="user"){const prompt=session.messages.slice(0,start).findLastIndex(m=>m.role==="user");if(prompt>=0)start=prompt}
+        if(start>0)session={...session,messages:session.messages.slice(start),hasOlderMessages:true}}
+      else if(!expandedHistory.has(session.id)&&!keepsShownMessages&&session.supportsPagedHistory){const bounded=historySuffix(session.messages,initialHistoryGroups);
         if(bounded.length<session.messages.length)session={...session,messages:bounded,hasOlderMessages:true}}
-      if(!expandedHistory.has(session.id)&&session.supportsPagedHistory&&session.messages.length>120&&(!sidebarLayout||!session.messages.some(m=>m.role==="user"))){
+      if(!expandedHistory.has(session.id)&&!keepsShownMessages&&session.supportsPagedHistory&&session.messages.length>120&&(!sidebarLayout||!session.messages.some(m=>m.role==="user"))){
         let start=session.messages.length-120;
         if(session.messages[start].role!=="user"){const prompt=session.messages.slice(0,start).findLastIndex(m=>m.role==="user");if(prompt>=0)start=prompt}
         if(start>0)session={...session,messages:session.messages.slice(start),hasOlderMessages:true}}

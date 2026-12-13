@@ -538,6 +538,9 @@ extension RemoteControlServer {
             candidateStart = prompt
         }
         let candidates = Array(session.messages[candidateStart..<end])
+        let precedingIDs: [String?] = (candidateStart..<end).map { idx in
+            idx > 0 ? session.messages[idx - 1].id.uuidString : nil
+        }
         let includesCompleteExchanges = exchangeStart != nil
         let historyStartID = session.messages.first?.id.uuidString ?? "empty"
         let queued = session.queued
@@ -596,6 +599,11 @@ extension RemoteControlServer {
             result["messages"] = messages
             result["historyStartID"] = historyStartID
             result["hasOlderMessages"] = end > messages.count
+            let firstCandidateIndex = candidates.count - messages.count
+            if !messages.isEmpty, firstCandidateIndex >= 0, firstCandidateIndex < precedingIDs.count,
+               let previousMessageID = precedingIDs[firstCandidateIndex] {
+                result["previousMessageID"] = previousMessageID
+            }
             result["queued"] = queued.map { prompt -> [String: Any] in
                 Self.queuedPromptSnapshot(prompt, sessionID: sessionID, plan: plans[prompt.id],
                                           meta: queuedMeta[prompt.id], includeEmptyImages: true)

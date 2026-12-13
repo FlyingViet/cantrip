@@ -269,27 +269,70 @@ extension CantripRemoteModel {
 
     func apply(_ incoming: CantripRemoteSession, mergeHistory: Bool = true) {
         var session = incoming
-        if detailCache[session.id]?.historyStartID != session.historyStartID {
-            expandedHistory.remove(session.id)
+        let previous = detailCache[session.id]
+        let startChanged = previous != nil && previous?.historyStartID != session.historyStartID
+        if startChanged {
             olderHistoryFailures.removeValue(forKey: session.id)
         }
-        var keepsShownMessages = false
-        if mergeHistory, let previous = detailCache[session.id],
-           let start = session.historyStartID, start == previous.historyStartID,
-           let first = session.transcript.first?.id,
-           let overlap = previous.transcript.firstIndex(where: { $0.id == first }) {
-            let incomingIDs = Set(session.transcript.map(\.id))
-            let prefix = previous.transcript.prefix(overlap).filter { !incomingIDs.contains($0.id) }
-            session.messages = prefix + session.transcript
-            session.hasOlderMessages = previous.hasOlderMessages
-            // New messages in the open tab don't push its oldest ones out of the recent window:
-            // the transcript would shrink above a reader who has scrolled up, moving what they read.
-            keepsShownMessages = session.id == selectedSessionID
-                && session.transcript.count <= CantripHistoryWindow.maximumShownMessages
+        var stitched = false
+        if mergeHistory, let previous, let newStart = session.historyStartID, !previous.transcript.isEmpty {
+            var prior = previous.transcript
+            var priorHasOlder = previous.hasOlderMessages
+            var canMerge = !startChanged
+            if startChanged && newStart != "empty" {
+                if let trimIdx = prior.firstIndex(where: { $0.id == newStart }) {
+                    prior = Array(prior[trimIdx...])
+                    priorHasOlder = false
+                    canMerge = true
+                } else if let prevID = session.previousMessageID,
+                          prior.contains(where: { $0.id == prevID }) {
+                    canMerge = true
+                }
+            }
+            if canMerge {
+                let cut: Int? = {
+                    if let first = session.transcript.first?.id,
+                       let overlap = prior.firstIndex(where: { $0.id == first }) {
+                        return overlap
+                    }
+                    if let prevID = session.previousMessageID,
+                       let anchor = prior.lastIndex(where: { $0.id == prevID }) {
+                        return anchor + 1
+                    }
+                    return nil
+                }()
+                if let cut {
+                    let incomingIDs = Set(session.transcript.map(\.id))
+                    let prefix = prior.prefix(cut).filter { !incomingIDs.contains($0.id) }
+                    session.messages = prefix + session.transcript
+                    session.hasOlderMessages = priorHasOlder
+                    stitched = true
+                }
+            }
+        }
+        if startChanged && !stitched {
+            expandedHistory.remove(session.id)
         }
         // A message deleted on any device leaves every page held here, including older ones.
         CantripDeleteMessage.dropDeleted(from: &session)
-        if !expandedHistory.contains(session.id), !keepsShownMessages, session.supportsPagedHistory == true {
+        // New messages in the open tab don't push its oldest visible ones out of the window:
+        // the transcript would shrink above a reader who has scrolled up, moving what they read.
+        let keepsShownMessages = stitched
+            && session.id == selectedSessionID
+            && session.transcript.count <= CantripHistoryWindow.maximumShownMessages
+        if stitched, session.id == selectedSessionID, !expandedHistory.contains(session.id),
+           session.supportsPagedHistory == true,
+           session.transcript.count > CantripHistoryWindow.maximumShownMessages {
+            var start = session.transcript.count - CantripHistoryWindow.maximumShownMessages
+            if session.transcript[start].role != "user",
+               let prompt = session.transcript[..<start].lastIndex(where: { $0.role == "user" }) {
+                start = prompt
+            }
+            if start > 0 {
+                session.messages = Array(session.transcript[start...])
+                session.hasOlderMessages = true
+            }
+        } else if !expandedHistory.contains(session.id), !keepsShownMessages, session.supportsPagedHistory == true {
             let bounded = Self.historySuffix(session.transcript, groups: CantripHistoryWindow.recentExchanges)
             if bounded.count < session.transcript.count {
                 session.messages = bounded

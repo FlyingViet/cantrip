@@ -304,6 +304,7 @@ export interface RemoteTurnActivityEvent {
   logText?: string;
   stepNumber?: Int;
   activityID?: string;
+  detailBytes?: Int;
 }
 
 /** Subagent monitor card (`RemoteHistory.subagent`). */
@@ -1276,6 +1277,12 @@ export interface RemoteSessionDetail extends RemoteSessionSummary {
   historyStartID?: string;
   /** Paged responses only: older messages exist before `messages[0]`. */
   hasOlderMessages?: boolean;
+  /**
+   * Paged responses only: UUID of the message immediately preceding `messages[0]` on the host
+   * (omitted when `messages[0]` is index 0). Allows gapless stitching even when a large reply
+   * causes `recentExchanges` to drop prior exchanges.
+   */
+  previousMessageID?: string;
   /**
    * Home only: "N Replies" for each prompt whose thread other messages split up, by prompt ID, for the whole
    * conversation (so prompts in older pages stay current). Absent on older hosts.

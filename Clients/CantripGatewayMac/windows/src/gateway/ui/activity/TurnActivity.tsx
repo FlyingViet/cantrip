@@ -89,6 +89,7 @@ export function ActivityInspectorSegment(): JSX.Element {
   const [filter, setFilter] = useState<ActivityFilter>("timeline");
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [loadedReasoning, setLoadedReasoning] = useState<Record<string, RemoteReasoningStep[]>>({});
+  const [loadedStep, setLoadedStep] = useState<Record<string, { input?: string; output?: string }>>({});
   const nowSec = now.value / 1000;
 
   if (!session) {
@@ -158,16 +159,26 @@ export function ActivityInspectorSegment(): JSX.Element {
         setLoadedReasoning((prev) => ({ ...prev, [model.messageID]: steps }));
       } catch { /* fallback to existing detail */ }
     }
+    if ((ev.kind === "step" || ev.kind === "build") && ev.activityID && ev.detailBytes) {
+      const key = `${model.messageID}:${ev.activityID}`;
+      if (!loadedStep[key]) {
+        try {
+          const step = await remote.stepDetail(model.sessionID, model.messageID, ev.activityID);
+          if (step) setLoadedStep((prev) => ({ ...prev, [key]: step }));
+        } catch { /* fallback to existing detail */ }
+      }
+    }
   }
 
   const renderEventCard = (ev: RemoteTurnActivityEvent) => {
     const isOpen = expanded.has(ev.id);
     const active = isTimelineEventActive(ev);
-    const loadedStep = ev.kind === "reasoning"
+    const loadedStepData = ev.activityID ? loadedStep[`${model.messageID}:${ev.activityID}`] : undefined;
+    const loadedStepR = ev.kind === "reasoning"
       ? loadedReasoning[model.messageID]?.find((s) => s.number === ev.stepNumber)
       : undefined;
-    const detail = loadedStep?.text || ev.detail || "";
-    const log = ev.logText || "";
+    const detail = loadedStepR?.text || (ev.kind === "step" ? loadedStepData?.input : undefined) || ev.detail || "";
+    const log = loadedStepData?.output || ev.logText || "";
     const dur = (active || ((ev.finishedAt ?? 0) - (ev.startedAt ?? 0) >= 1))
       ? formatLiveDuration(ev.startedAt, ev.finishedAt, active ? nowSec : undefined)
       : "";
@@ -194,7 +205,7 @@ export function ActivityInspectorSegment(): JSX.Element {
         <div class="insp-act-actions">
           {ev.kind === "consultation" && (ev.fullOutput || ev.detail) && !active ? (
             <button type="button" class="insp-link-btn" onClick={() => openTranscript(ev)}>Read ›</button>
-          ) : (detail || log || (ev.kind === "reasoning" && model.reasoningBytes > 0)) ? (
+          ) : (detail || log || (ev.kind === "reasoning" && model.reasoningBytes > 0) || ((ev.kind === "step" || ev.kind === "build") && Boolean(ev.activityID) && Boolean(ev.detailBytes))) ? (
             <button type="button" class="insp-link-btn" onClick={() => void toggleExpand(ev)}>
               {ev.kind === "build" ? (isOpen ? "Hide logs" : "Logs ›") : (isOpen ? "Hide" : "Details ›")}
             </button>

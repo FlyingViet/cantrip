@@ -1029,4 +1029,96 @@ final class CantripHistoryTests: XCTestCase {
         XCTAssertEqual(model.selectedSession?.transcript.last?.childResult?.state, .merged,
                        "A 409 on a stale child action must immediately reconcile the card from the Mac")
     }
+
+    func testPreviousMessageIDStitchesOversizedReplyAndRollingHistoryTrim() async throws {
+        let model = try await model()
+        let u1: [String: Any] = ["id": messageID(1), "role": "user", "text": "Turn 1", "thinking": "", "activities": []]
+        let a1: [String: Any] = ["id": messageID(2), "role": "assistant", "text": "Reply 1", "thinking": "", "activities": []]
+        let u2: [String: Any] = ["id": messageID(3), "role": "user", "text": "Turn 2", "thinking": "", "activities": []]
+        let a2Huge: [String: Any] = ["id": messageID(4), "role": "assistant", "text": "Oversized reply >128KB", "thinking": "", "activities": []]
+        let u3: [String: Any] = ["id": messageID(5), "role": "user", "text": "Turn 3", "thinking": "", "activities": []]
+        let a3: [String: Any] = ["id": messageID(6), "role": "assistant", "text": "Reply 3", "thinking": "", "activities": []]
+        let u4: [String: Any] = ["id": messageID(7), "role": "user", "text": "Turn 4", "thinking": "", "activities": []]
+        let a4: [String: Any] = ["id": messageID(8), "role": "assistant", "text": "Reply 4", "thinking": "", "activities": []]
+
+        enum Phase { case initial, oversizedDrop, rollingTrim, genuineReset }
+        var phase = Phase.initial
+
+        func makeResponse(list: Bool) throws -> Data {
+            var session: [String: Any] = [
+                "id": id, "title": "Tab", "workdir": "/tmp", "isStreaming": false,
+                "canResume": false, "councilMode": false, "queuedCount": 0,
+                "supportsAutoDelivery": true, "supportsPagedHistory": true,
+            ]
+            switch phase {
+            case .initial:
+                session["historyRevision"] = "r1"
+                if !list {
+                    session["historyStartID"] = messageID(1)
+                    session["hasOlderMessages"] = false
+                    session["messages"] = [u1, a1, u2, a2Huge]
+                }
+            case .oversizedDrop:
+                // Host dropped [u1, a1, u2, a2Huge] because a2Huge > 128 KB and returned only [u3, a3]
+                // with previousMessageID pointing at a2Huge (zero overlap on u3.id).
+                session["historyRevision"] = "r2"
+                if !list {
+                    session["historyStartID"] = messageID(1)
+                    session["hasOlderMessages"] = true
+                    session["previousMessageID"] = messageID(4)
+                    session["messages"] = [u3, a3]
+                }
+            case .rollingTrim:
+                // Host trimmed oldest exchange [u1, a1] so historyStartID shifted to u2 while appending [u4, a4].
+                session["historyRevision"] = "r3"
+                if !list {
+                    session["historyStartID"] = messageID(3)
+                    session["hasOlderMessages"] = true
+                    session["previousMessageID"] = messageID(6)
+                    session["messages"] = [u4, a4]
+                }
+            case .genuineReset:
+                session["historyRevision"] = "r4"
+                if !list {
+                    session["historyStartID"] = messageID(99)
+                    session["hasOlderMessages"] = false
+                    session["messages"] = [["id": messageID(99), "role": "user", "text": "Fresh", "thinking": "", "activities": []]]
+                }
+            }
+            return try JSONSerialization.data(withJSONObject: list ? ["sessions": [session]] : ["session": session])
+        }
+
+        HistoryRequestProtocol.handler = { request in
+            (200, try makeResponse(list: request.url!.path == "/api/v1/sessions"))
+        }
+        model.setAppActive(true)
+        try await waitForRefresh(model)
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [messageID(1), messageID(2), messageID(3), messageID(4)])
+
+        // 1. Oversized drop: stitches via previousMessageID instead of wiping visible history.
+        phase = .oversizedDrop
+        await model.refreshNow()
+        XCTAssertEqual(
+            model.selectedSession?.transcript.map(\.id),
+            [messageID(1), messageID(2), messageID(3), messageID(4), messageID(5), messageID(6)],
+            "previousMessageID bridge must keep all previously visible messages when server drops oversized reply"
+        )
+        XCTAssertEqual(model.selectedSession?.hasOlderMessages, false,
+                       "Original hasOlderMessages=false must be preserved when stitching onto index 0")
+
+        // 2. Rolling oldest-message trim: keeps [u2..a4] instead of wiping everything on historyStartID shift.
+        phase = .rollingTrim
+        await model.refreshNow()
+        XCTAssertEqual(
+            model.selectedSession?.transcript.map(\.id),
+            [messageID(3), messageID(4), messageID(5), messageID(6), messageID(7), messageID(8)],
+            "Rolling historyStartID shift must retain the overlapping suffix and append new turns"
+        )
+        XCTAssertEqual(model.selectedSession?.hasOlderMessages, false)
+
+        // 3. Genuine reset with unrelated historyStartID and no previousMessageID replaces transcript cleanly.
+        phase = .genuineReset
+        await model.refreshNow()
+        XCTAssertEqual(model.selectedSession?.transcript.map(\.id), [messageID(99)])
+    }
 }

@@ -80,6 +80,79 @@ struct TurnActivityEvent: Codable, Equatable, Identifiable {
         return obj
     }
 
+    /// Compact snapshot used under `steps=summary` / `reasoning=summary` so coding turns with large
+    /// build logs, tool outputs, or reasoning blocks stay well under `RemoteHistory.recentPageBytes`.
+    /// Stripped step/build bodies remain fetchable on demand via `GET …/messages/<id>/steps/<stepID>`
+    /// (signaled by `detailBytes`), and stripped reasoning bodies via `GET …/messages/<id>/reasoning`.
+    func summarySnapshot(stripStepBodies: Bool, stripReasoningBodies: Bool) -> [String: Any] {
+        guard stripStepBodies || stripReasoningBodies else { return snapshot }
+        var obj: [String: Any] = [
+            "id": id,
+            "kind": kind.rawValue,
+            "title": stripStepBodies ? RemoteHistory.preview(title, bytes: RemoteHistory.summaryTitleBytes) : title,
+            "state": state,
+            "timelineAt": timelineAt.timeIntervalSince1970,
+            "sequence": sequence,
+        ]
+        if let startedAt { obj["startedAt"] = startedAt.timeIntervalSince1970 }
+        if let finishedAt { obj["finishedAt"] = finishedAt.timeIntervalSince1970 }
+        if let durationSeconds { obj["durationSeconds"] = durationSeconds }
+        if let toolName, !toolName.isEmpty { obj["toolName"] = toolName }
+        if let exitCode { obj["exitCode"] = exitCode }
+        if let project, !project.isEmpty { obj["project"] = project }
+        if let isTransfer { obj["isTransfer"] = isTransfer }
+        if let agentName, !agentName.isEmpty { obj["agentName"] = agentName }
+        if let agentAccent, !agentAccent.isEmpty { obj["agentAccent"] = agentAccent }
+        if let delegationID, !delegationID.isEmpty { obj["delegationID"] = delegationID }
+        if let tabID, !tabID.isEmpty { obj["tabID"] = tabID }
+        if let isAsk { obj["isAsk"] = isAsk }
+        if let stepNumber { obj["stepNumber"] = stepNumber }
+        if let activityID, !activityID.isEmpty { obj["activityID"] = activityID }
+
+        switch kind {
+        case .step:
+            let detailBytes = (detail?.utf8.count ?? 0) + (logText?.utf8.count ?? 0)
+            if stripStepBodies && detailBytes > RemoteHistory.inlineStepBytes {
+                obj["detailBytes"] = detailBytes
+            } else {
+                if let detail, !detail.isEmpty { obj["detail"] = detail }
+                if let logText, !logText.isEmpty { obj["logText"] = logText }
+            }
+        case .build:
+            if let detail, !detail.isEmpty {
+                obj["detail"] = stripStepBodies ? Self.clipped(detail, maxBytes: 256) : detail
+            }
+            let logBytes = logText?.utf8.count ?? 0
+            if stripStepBodies && logBytes > RemoteHistory.inlineStepBytes {
+                obj["detailBytes"] = logBytes
+            } else if let logText, !logText.isEmpty {
+                obj["logText"] = logText
+            }
+        case .reasoning:
+            // All clients already backfill reasoning step text from `message.reasoning` (inline when
+            // `reasoning=summary` is off, or on-demand via `…/reasoning` when on), so never duplicate
+            // full reasoning prose a third time inside `activityTimeline`.
+            if !stripStepBodies && !stripReasoningBodies, let detail, !detail.isEmpty {
+                obj["detail"] = detail
+            }
+        case .consultation:
+            if let detail, !detail.isEmpty {
+                obj["detail"] = stripStepBodies ? Self.clipped(detail, maxBytes: 512) : detail
+            }
+            if let fullOutput, !fullOutput.isEmpty {
+                obj["fullOutput"] = stripStepBodies ? Self.clipped(fullOutput, maxBytes: 4_096) : fullOutput
+            }
+        case .subagent, .note:
+            if let detail, !detail.isEmpty {
+                obj["detail"] = stripStepBodies ? Self.clipped(detail, maxBytes: RemoteHistory.inlineStepBytes) : detail
+            }
+            if let logText, !logText.isEmpty, !stripStepBodies {
+                obj["logText"] = logText
+            }
+        }
+        return obj
+    }
+
     static func clipped(_ text: String?, maxBytes: Int, keepTail: Bool = false) -> String? {
         guard let raw = text?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else { return nil }
         guard raw.utf8.count > maxBytes else { return raw }

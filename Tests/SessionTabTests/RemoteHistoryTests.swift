@@ -257,7 +257,8 @@ extension SessionTabTests {
         precondition(emptyThree["hasOlderMessages"] as? Bool == false && (emptyThree["messages"] as! [Any]).isEmpty)
         try await testRemoteNewestPageBudget(chat: chat, request: request)
         try await testRemoteReasoningSummaries(chat: chat, request: request)
-        print("Remote history: three-exchange opt-in, newest-page budget, reasoning summaries, complete prompt-aligned pages, soft budgets, conditional reads, complete paging with new turns arriving, legacy and private access passed")
+        try await testPreviousMessageIDAndCompactStepSummaries(chat: chat, request: request)
+        print("Remote history: three-exchange opt-in, newest-page budget, previousMessageID + compact steps=summary, reasoning summaries, complete prompt-aligned pages, soft budgets, conditional reads, complete paging with new turns arriving, legacy and private access passed")
     }
 
     typealias HistoryRequest = (_ suffix: String, _ auth: Bool, _ method: String, _ body: [String: Any]?) async throws
@@ -311,6 +312,113 @@ extension SessionTabTests {
         let (renamed, response, _) = try await request("/metadata?history=recent&recentExchanges=3", true, "POST",
                                                        ["customTitle": "Budgeted"])
         precondition(renamed == 200 && ids(response["session"] as! [String: Any]) == ids(page))
+    }
+
+    /// 1) `sendPagedSession` emits `previousMessageID` whenever `messages[0]` is after index 0 (including
+    ///    when a >128 KB prior reply causes `recentExchanges=3` to drop it and return only `[U_new, A_new]`),
+    ///    and omits it when `messages[0]` is index 0.
+    /// 2) `steps=summary` compacts large `builds[].logText` and `activityTimeline` step/build/reasoning bodies
+    ///    (emitting `detailBytes` so full output stays fetchable via `GET …/messages/<id>/steps/<stepID>`).
+    @MainActor
+    private static func testPreviousMessageIDAndCompactStepSummaries(chat: ChatSession, request: HistoryRequest) async throws {
+        func read(_ suffix: String) async throws -> (session: [String: Any], rawBytes: Int) {
+            let (status, response, bytes) = try await request(suffix, true, "GET", nil)
+            precondition(status == 200, "\(suffix) -> \(status)")
+            return (response["session"] as! [String: Any], bytes)
+        }
+        func ids(_ page: [String: Any]) -> [String] { (page["messages"] as! [[String: Any]]).map { $0["id"] as! String } }
+
+        // Index 0 present -> previousMessageID is nil.
+        let u1 = ChatMessage(role: .user, text: "First prompt")
+        let a1 = ChatMessage(role: .assistant, text: "Short reply")
+        chat.messages = [u1, a1]
+        let initial = try await read("?history=recent&recentExchanges=3").session
+        precondition(initial["previousMessageID"] == nil && initial["hasOlderMessages"] as? Bool == false,
+                     "Index 0 page must omit previousMessageID")
+
+        // Previous reply > 128 KB: sending [u3, a3] drops [u2, a2Huge] under recentPageBytes, returning
+        // only [u3, a3] with previousMessageID == a2Huge.id so clients stitch cleanly instead of wiping.
+        let hugeText = String(repeating: "Heavy log output line 0123456789\n", count: 5_000)
+        let u2 = ChatMessage(role: .user, text: "Run big job")
+        let a2Huge = ChatMessage(role: .assistant, text: hugeText)
+        let u3 = ChatMessage(role: .user, text: "Follow-up")
+        let a3 = ChatMessage(role: .assistant, text: "Quick answer")
+        chat.messages = [u1, a1, u2, a2Huge, u3, a3]
+        let dropped = try await read("?history=recent&recentExchanges=3").session
+        precondition(ids(dropped) == [u3.id.uuidString, a3.id.uuidString],
+                     "Oversized prior reply causes recentExchanges=3 to return only the newest exchange")
+        precondition(dropped["previousMessageID"] as? String == a2Huge.id.uuidString,
+                     "Dropped page must emit previousMessageID matching the immediately preceding message")
+        precondition(dropped["hasOlderMessages"] as? Bool == true)
+
+        // steps=summary + reasoning=summary keeps builds[].logText and activityTimeline compact while
+        // preserving full on-demand step/build output at GET .../messages/<id>/steps/<stepID>.
+        let hugeBuildLog = String(repeating: "CompileSwift normal arm64 Example.swift — OK\n", count: 400)
+        let hugeStepOutput = String(repeating: "Test suite line 0123456789\n", count: 400)
+        let bigThinking = String(repeating: "**Step**\n\nDetailed reasoning text. ", count: 160)
+        let buildID = "build-step-1"
+        let toolID = "tool-step-2"
+        let started = Date(timeIntervalSince1970: 1_765_500_000)
+        let finished = started.addingTimeInterval(18)
+        let buildActivity = ToolActivity(id: buildID, title: "xcodebuild", toolName: "bash",
+                                         state: .succeeded, input: "xcodebuild build", output: hugeBuildLog,
+                                         fileChanges: [], startedAt: started, finishedAt: finished)
+        let toolActivity = ToolActivity(id: toolID, title: "run_tests", toolName: "bash",
+                                        state: .succeeded, input: "swift test --filter History", output: hugeStepOutput,
+                                        fileChanges: [], startedAt: started, finishedAt: finished)
+        var buildRun = BuildRun(
+            id: buildID,
+            command: BuildCommand(title: "xcodebuild", verb: "Building", directory: "/tmp/SampleApp", key: "xcodebuild:/tmp/SampleApp"),
+            startedAt: started,
+            estimate: nil
+        )
+        buildRun.finish(.succeeded, exitCode: 0, at: finished)
+        var heavyTurn = ChatMessage(role: .assistant, text: "Build and tests passed.",
+                                    activities: [buildActivity, toolActivity], thinking: bigThinking)
+        heavyTurn.builds = [buildRun]
+        heavyTurn.activityTimeline = [
+            TurnActivityEvent(id: "reasoning:1", kind: .reasoning, title: "Step", detail: bigThinking,
+                              state: "completed", startedAt: started, finishedAt: started,
+                              timelineAt: started, sequence: 1, stepNumber: 1),
+            TurnActivityEvent(id: "build:\(buildID)", kind: .build, title: "xcodebuild", detail: "SampleApp",
+                              state: "succeeded", startedAt: started, finishedAt: finished,
+                              timelineAt: finished, sequence: 2, durationSeconds: 18, exitCode: 0,
+                              project: "SampleApp", isTransfer: false,
+                              logText: TurnActivityEvent.clipped(hugeBuildLog, maxBytes: TurnActivityEvent.maxLogBytes, keepTail: true),
+                              activityID: buildID),
+            TurnActivityEvent(id: "step:\(toolID)", kind: .step, title: "run_tests", detail: "swift test --filter History",
+                              state: "succeeded", startedAt: started, finishedAt: finished,
+                              timelineAt: finished, sequence: 3, durationSeconds: 18, toolName: "bash",
+                              logText: TurnActivityEvent.clipped(hugeStepOutput, maxBytes: TurnActivityEvent.maxLogBytes, keepTail: true),
+                              activityID: toolID),
+        ]
+        let uHeavy = ChatMessage(role: .user, text: "Build and run tests")
+        chat.messages = [u1, a1, uHeavy, heavyTurn]
+        let (summarySession, summaryBytes) = try await read("?history=recent&recentExchanges=3&steps=summary&reasoning=summary")
+        let (fullSession, fullBytes) = try await read("?history=recent&recentExchanges=3")
+        precondition(summaryBytes < fullBytes / 2 && summaryBytes < 16_000,
+                     "steps=summary must keep build logs and activityTimeline compact (got \(summaryBytes) vs full \(fullBytes))")
+        let summaryMsgs = summarySession["messages"] as! [[String: Any]]
+        let summaryTurn = summaryMsgs.last!
+        let summaryBuilds = summaryTurn["builds"] as! [[String: Any]]
+        precondition(summaryBuilds.count == 1 && summaryBuilds[0]["logText"] == nil,
+                     "steps=summary omits builds[].logText")
+        let summaryTimeline = summaryTurn["activityTimeline"] as! [[String: Any]]
+        let tlBuild = summaryTimeline.first { $0["kind"] as? String == "build" }!
+        let tlStep = summaryTimeline.first { $0["kind"] as? String == "step" }!
+        let tlReasoning = summaryTimeline.first { $0["kind"] as? String == "reasoning" }!
+        precondition(tlBuild["logText"] == nil && (tlBuild["detailBytes"] as? Int ?? 0) > RemoteHistory.inlineStepBytes,
+                     "steps=summary replaces large build timeline logText with detailBytes")
+        precondition(tlStep["logText"] == nil && tlStep["detail"] == nil && (tlStep["detailBytes"] as? Int ?? 0) > RemoteHistory.inlineStepBytes,
+                     "steps=summary replaces large step timeline bodies with detailBytes")
+        precondition(tlReasoning["detail"] == nil,
+                     "reasoning=summary omits duplicated reasoning detail inside activityTimeline")
+        _ = fullSession
+
+        // Full build output remains fetchable on demand via GET .../messages/<id>/steps/<buildID>.
+        let (stepStatus, stepResp, _) = try await request("/messages/\(heavyTurn.id.uuidString)/steps/\(buildID)", true, "GET", nil)
+        precondition(stepStatus == 200 && ((stepResp["step"] as? [String: Any])?["output"] as? String) == hugeBuildLog,
+                     "Compacted build log remains fetchable on demand via the step endpoint")
     }
 
     /// `reasoning=summary`: long reasoning comes as step titles with `reasoningBytes` (no `thinking`),

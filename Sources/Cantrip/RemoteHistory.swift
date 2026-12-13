@@ -79,13 +79,16 @@ enum RemoteHistory {
         if summarizesReasoning { result["reasoningBytes"] = message.thinking.utf8.count }
         if !message.builds.isEmpty {
             result["builds"] = message.builds.map { run in
-                let log = message.activities.first(where: { $0.id == run.id }).flatMap { $0.outputTail ?? $0.output }
+                let log = stepSummaries ? nil
+                    : message.activities.first(where: { $0.id == run.id }).flatMap { $0.outputTail ?? $0.output }
                 return run.activitySnapshot(logText: log)
             }
         }
         let timeline = message.orderedActivityTimeline
         if !timeline.isEmpty {
-            result["activityTimeline"] = timeline.map(\.snapshot)
+            result["activityTimeline"] = timeline.map {
+                $0.summarySnapshot(stripStepBodies: stepSummaries, stripReasoningBodies: summarizesReasoning)
+            }
         }
         var subagents = message.activities.flatMap(\.subagentActivities)
         if subagents.isEmpty, message.role == .assistant {

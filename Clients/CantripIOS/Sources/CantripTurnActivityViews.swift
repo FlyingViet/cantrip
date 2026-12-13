@@ -1145,8 +1145,8 @@ struct CantripActivityInspectorSegmentView: View {
         let resolvedDetail = detailText(for: event, in: model)
         let resolvedLog = logText(for: event, in: model)
         let canLoadReasoning = event.kind == "reasoning" && model.reasoningBytes != nil && resolvedDetail == nil
-        let canLoadStep = event.kind == "step" && event.activityID != nil
-            && model.activitiesByID[event.activityID ?? ""]?.detailBytes != nil
+        let canLoadStep = (event.kind == "step" || event.kind == "build") && event.activityID != nil
+            && (event.detailBytes != nil || model.activitiesByID[event.activityID ?? ""]?.detailBytes != nil)
             && loadedStepOutputByKey["\(model.messageID):\(event.activityID ?? "")"] == nil
         let hasBody = !(resolvedDetail ?? "").isEmpty || !(resolvedLog ?? "").isEmpty || canLoadReasoning || canLoadStep
 
@@ -1305,7 +1305,7 @@ struct CantripActivityInspectorSegmentView: View {
             loadingStepKey = key
             Task {
                 defer { if loadingStepKey == key { loadingStepKey = nil } }
-                let bytes = model.activitiesByID[actID]?.detailBytes ?? 0
+                let bytes = event.detailBytes ?? model.activitiesByID[actID]?.detailBytes ?? 0
                 if let loaded = try? await remote.stepDetails(CantripRemoteStepRef(sessionID: sessionID, messageID: model.messageID, stepID: actID, bytes: bytes)) {
                     loadedStepOutputByKey[key] = (loaded.input, loaded.output)
                 }
@@ -1327,7 +1327,7 @@ struct CantripActivityInspectorSegmentView: View {
     }
 
     private func logText(for event: CantripTurnActivityEvent, in model: CantripTurnActivityModel) -> String? {
-        if event.kind == "step", let actID = event.activityID,
+        if (event.kind == "step" || event.kind == "build"), let actID = event.activityID,
            let loaded = loadedStepOutputByKey["\(model.messageID):\(actID)"]?.output, !loaded.isEmpty {
             return loaded
         }

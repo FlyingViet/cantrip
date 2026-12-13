@@ -201,6 +201,7 @@ struct CantripTurnActivityEvent: Decodable, Equatable, Identifiable {
     var logText: String? = nil
     var stepNumber: Int? = nil
     var activityID: String? = nil
+    var detailBytes: Int? = nil
 
     var isActive: Bool {
         state == "running" || state == "working" || state == "needsInput" || state == "queued" || state == "idle"
@@ -974,6 +975,10 @@ struct CantripRemoteSession: Decodable, Equatable, Identifiable {
     var historyRevision: String? = nil
     var historyStartID: String? = nil
     var hasOlderMessages: Bool? = nil
+    /// Paged responses only: UUID of the message immediately preceding `messages[0]` on the host
+    /// (nil when `messages[0]` is index 0). Enables gapless stitching even when a >128 KB reply
+    /// causes `recentExchanges` to drop the prior exchange and return only `[U_new, A_new]`.
+    var previousMessageID: String? = nil
     /// Cantrip Home: "N Replies" for each prompt whose thread other messages split up, by prompt
     /// ID, for the whole conversation. Nil from older Macs.
     var threadReplies: [String: Int]? = nil
