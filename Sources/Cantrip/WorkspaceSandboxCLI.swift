@@ -157,6 +157,24 @@ extension HostControl {
         }
 
         switch action {
+        case "effective-mode":
+            let rawPath = (request["path"] as? String) ?? FileManager.default.currentDirectoryPath
+            let verifiedCaller = request["_verifiedCaller"] as? String
+            if verifiedCaller == "unverified" {
+                return [
+                    "mode": WorkspaceSandboxMode.workspaceWriteOffline.rawValue,
+                    "source": "unverified-fail-closed"
+                ]
+            }
+            let callerTabID = verifiedCaller.flatMap(UUID.init)
+            let parentID = callerTabID.flatMap { ChildTabStore.shared.record($0)?.parentID }
+            let engine = TieredGatesEngine()
+            let mode = engine.effectiveSandboxMode(for: rawPath, tabID: callerTabID, parentTabID: parentID)
+            var out: [String: Any] = ["mode": mode.rawValue]
+            if let callerTabID { out["tabID"] = callerTabID.uuidString }
+            if let parentID { out["parentTabID"] = parentID.uuidString }
+            return out
+
         case "status":
             if let rawTab = request["tab"] as? String {
                 guard let session = findTab(rawTab) else {

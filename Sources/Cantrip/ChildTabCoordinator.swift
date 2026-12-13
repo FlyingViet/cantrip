@@ -1394,7 +1394,13 @@ enum ChildTabMerge {
     /// Runs the repository's pre-merge check inside the child's worktree with a bounded timeout,
     /// composing Autonomy Phase 2's `.cantrip/gate.json` / `make check` with host-owned `PreMerge`
     /// Cantrip Hooks (global + hash-pinned trusted repo hooks).
-    static func runPreMergeCheck(in worktree: String, baseCommit: String?) -> PreMergeCheckResult {
+    static func runPreMergeCheck(
+        in worktree: String,
+        baseCommit: String?,
+        tabID: UUID? = nil,
+        parentTabID: UUID? = nil,
+        sandboxModeOverride: WorkspaceSandboxMode? = nil
+    ) -> PreMergeCheckResult {
         guard preMergeCheckEnabled else { return .skipped }
         if let override = preMergeCheckOverride { return override(worktree, baseCommit) }
         guard FileManager.default.fileExists(atPath: worktree) else { return .skipped }
@@ -1462,7 +1468,10 @@ enum ChildTabMerge {
                         includeSpecialists: false,
                         requireTrust: true,
                         baseCommitForTamperCheck: baseCommit,
-                        verbose: false
+                        verbose: false,
+                        tabID: tabID,
+                        parentTabID: parentTabID,
+                        sandboxModeOverride: sandboxModeOverride
                     ))
                 } catch {
                     box.result = .failure(error)
@@ -1617,7 +1626,7 @@ enum ChildTabMerge {
                 }
             }
             if let worktree = record.worktree,
-               case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: effectiveBase) {
+               case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: effectiveBase, tabID: record.id, parentTabID: record.parentID) {
                 Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
                 record.state = .finished
                 record.lastGateLabel = label
@@ -1747,7 +1756,7 @@ enum ChildTabMerge {
             }
         }
         if let worktree = record.worktree,
-           case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: effectiveBase) {
+           case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: effectiveBase, tabID: record.id, parentTabID: record.parentID) {
             Log.write("child-tabs: pre-merge check (\(label)) failed for \"\(record.title)\": \(detail)")
             record.lastGateLabel = label
             record.lastGateDiagnostic = detail
@@ -1853,7 +1862,7 @@ enum ChildTabMerge {
                     return record
                 }
                 let targetBase = ChildTabGit.commit(worktree, target.trackingRef) ?? base
-                if case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: targetBase) {
+                if case .failed(let label, let detail) = runPreMergeCheck(in: worktree, baseCommit: targetBase, tabID: record.id, parentTabID: record.parentID) {
                     Log.write("child-tabs: pre-merge check (\(label)) failed before remote push for \"\(record.title)\": \(detail)")
                     record.state = .finished
                     record.lastGateLabel = label

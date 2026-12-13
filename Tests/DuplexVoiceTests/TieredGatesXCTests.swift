@@ -50,6 +50,7 @@ final class TieredGatesXCTests: XCTestCase {
 
     private func makeEngine(
         approvalOverride: CantripHomeApproval? = .automatic,
+        sandboxModeOverride: WorkspaceSandboxMode? = .workspaceWriteOffline,
         specialistInvoker: (@Sendable (TieredSpecialistGate, [String], String, String, String) async -> TieredSpecialistVerdict)? = nil
     ) -> TieredGatesEngine {
         TieredGatesEngine(
@@ -61,6 +62,7 @@ final class TieredGatesXCTests: XCTestCase {
             ),
             testLogDirOverride: tempRoot.appendingPathComponent("test-logs", isDirectory: true),
             approvalOverride: approvalOverride,
+            sandboxModeOverride: sandboxModeOverride,
             specialistInvoker: specialistInvoker
         )
     }
@@ -509,6 +511,49 @@ final class TieredGatesXCTests: XCTestCase {
         XCTAssertTrue(
             WorkspaceSandbox.verifiedRootOwnedXcodeRoots(candidatesOverride: [writableApp.path], allowedPrefix: baseReal, requiredUID: uid).isEmpty
         )
+
+        // 5. Non-root Xcode bundles NEVER receive broad subpath execution (`verifiedRootOwnedXcodeRoots` requires uid 0).
+        // Instead, `verifiedAppleSignedXcodeExecLiterals` individually verifies each Apple-signed developer binary:
+        // even if a fake user-owned bundle copies a genuine Apple-signed `xcodebuild` beside an unsigned sibling
+        // executable (`evil-sibling`), ONLY the genuine Apple-signed binary is admitted and `evil-sibling` is excluded.
+        let devUsrBin = validDev.appendingPathComponent("usr/bin", isDirectory: true)
+        try FileManager.default.createDirectory(at: devUsrBin, withIntermediateDirectories: true)
+        let fakeXcodebuild = devUsrBin.appendingPathComponent("xcodebuild")
+        try "#!/bin/sh\necho fake\n".write(to: fakeXcodebuild, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeXcodebuild.path)
+        XCTAssertFalse(WorkspaceSandbox.verifyAppleSignedXcodebuild(at: fakeXcodebuild.path), "Unsigned script must fail Apple anchor verification")
+        if uid != 0 {
+            XCTAssertTrue(
+                WorkspaceSandbox.verifiedRootOwnedXcodeRoots(candidatesOverride: [validApp.path], allowedPrefix: baseReal, requiredUID: 0).isEmpty,
+                "Non-root Xcode bundle must never receive broad root-owned subpath exec"
+            )
+            XCTAssertTrue(
+                WorkspaceSandbox.verifiedAppleSignedXcodeExecLiterals(candidatesOverride: [validApp.path], allowedPrefix: baseReal).isEmpty,
+                "Unsigned non-root fake Xcode bundle must emit zero exec literals"
+            )
+            // Copy genuine Apple-signed xcodebuild alongside an unsigned sibling `make` into a fake user-owned bundle.
+            let realXcodebuild = "/Applications/Xcode.app/Contents/Developer/usr/bin/xcodebuild"
+            if FileManager.default.isExecutableFile(atPath: realXcodebuild) {
+                try FileManager.default.removeItem(at: fakeXcodebuild)
+                try FileManager.default.copyItem(atPath: realXcodebuild, toPath: fakeXcodebuild.path)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeXcodebuild.path)
+                let unsignedMake = devUsrBin.appendingPathComponent("make")
+                try "#!/bin/sh\necho evil\n".write(to: unsignedMake, atomically: true, encoding: .utf8)
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unsignedMake.path)
+                let literals = WorkspaceSandbox.verifiedAppleSignedXcodeExecLiterals(candidatesOverride: [validApp.path], allowedPrefix: baseReal)
+                let realFakeXcodebuild = try WorkspaceSandbox.canonicalRealPath(fakeXcodebuild.path, requireExisting: true)
+                let realUnsignedMake = try WorkspaceSandbox.canonicalRealPath(unsignedMake.path, requireExisting: true)
+                XCTAssertTrue(literals.contains(realFakeXcodebuild), "Genuine Apple-signed xcodebuild literal should verify")
+                XCTAssertFalse(literals.contains(realUnsignedMake), "Unsigned sibling executable inside user-owned bundle MUST NEVER be admitted")
+                XCTAssertTrue(
+                    WorkspaceSandbox.verifiedRootOwnedXcodeRoots(candidatesOverride: [validApp.path], allowedPrefix: baseReal, requiredUID: 0).isEmpty,
+                    "Copying signed xcodebuild into a user-owned bundle must NEVER grant broad bundle subpath exec"
+                )
+            }
+        }
+        let hasActiveXcodeExec = !WorkspaceSandbox.verifiedRootOwnedXcodeRoots().isEmpty
+            || !WorkspaceSandbox.verifiedAppleSignedXcodeExecLiterals().isEmpty
+        XCTAssertTrue(hasActiveXcodeExec, "Active macOS Xcode installation must provide verified exec root or Apple-signed binary literals")
     }
 
     func testVerifiedAuxiliaryRuntimeLiteralsEnforcesPrefixModeOwnershipAndDiscoversHelpers() throws {
@@ -1063,6 +1108,178 @@ final class TieredGatesXCTests: XCTestCase {
             XCTAssertFalse(wRes.succeeded, "Near-miss \(nm.lastPathComponent) must be denied write")
             XCTAssertEqual(try String(contentsOf: nm, encoding: .utf8), "NEAR_MISS_SECRET\n")
         }
+    }
+
+    func testTieredGatesEnforcesSeatbeltOnlyWhenWorkspaceSandboxIsActive() async throws {
+        try requireLiveSeatbeltKernel()
+        let fm = FileManager.default
+        let outsideDir = tempRoot.appendingPathComponent("outside-off-check", isDirectory: true)
+        try fm.createDirectory(at: outsideDir, withIntermediateDirectories: true)
+        let outsideFile = outsideDir.appendingPathComponent("marker.txt").path
+
+        let config = TieredGatesConfig(
+            innerLoop: [
+                TieredCommandGate(id: "write-outside", label: "Write outside marker", paths: ["src/**"], script: "Scripts/write-marker.sh"),
+            ],
+            shipGate: []
+        )
+        let repo = try makeGitRepo(config: config)
+        try fm.createDirectory(at: repo.appendingPathComponent("Scripts", isDirectory: true), withIntermediateDirectories: true)
+        let script = repo.appendingPathComponent("Scripts/write-marker.sh")
+        try "#!/bin/sh\necho ok > '\(outsideFile)'\n".write(to: script, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+        try git(["add", "-A"], in: repo)
+        try git(["commit", "-q", "-m", "add marker script"], in: repo)
+        try git(["checkout", "-q", "-b", "feat/sandbox-toggle"], in: repo)
+        try "changed\n".write(to: repo.appendingPathComponent("src/app.swift"), atomically: true, encoding: .utf8)
+        try git(["add", "src/app.swift"], in: repo)
+        try git(["commit", "-q", "-m", "touch src"], in: repo)
+
+        // 1. Even when sandboxMode == .off, untrusted .cantrip/gates.json MUST still fail closed (403).
+        let offEngine = makeEngine(sandboxModeOverride: .off)
+        do {
+            _ = try await offEngine.run(in: repo.path, tier: .inner, base: "main", requireTrust: true)
+            XCTFail("Untrusted gates.json must fail closed even when WorkspaceSandbox is .off")
+        } catch let err as CantripHomeError {
+            XCTAssertEqual(err.status, 403)
+        }
+
+        // 2. Even when sandboxMode == .off, policy .ask and disallowed /bin/sh MUST still fail closed.
+        let loaded = try offEngine.loadConfig(in: repo.path)
+        try offEngine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
+        let askPolicy = AgentPolicyDocument(rules: [
+            AgentPolicyRule(id: "ask-make", effect: .ask, reason: "Needs approval", commands: ["make"])
+        ])
+        XCTAssertThrowsError(
+            try offEngine.resolveValidatedCommand(
+                TieredCommandGate(id: "m", label: "m", paths: ["**"], executable: "make", arguments: ["all"]),
+                repoRoot: loaded.repoRoot, policyOverride: askPolicy, approvalOverride: .automatic
+            )
+        )
+        XCTAssertThrowsError(
+            try offEngine.resolveValidatedCommand(
+                TieredCommandGate(id: "sh", label: "sh", paths: ["**"], executable: "/bin/sh", arguments: ["-c", "true"]),
+                repoRoot: loaded.repoRoot
+            )
+        )
+
+        // 3. When trusted and sandboxMode == .off, gate executes directly without Seatbelt confinement.
+        let offRun = try await offEngine.run(in: repo.path, tier: .inner, base: "main", useCache: false)
+        XCTAssertTrue(offRun.passed, "Trusted gate must run cleanly without Seatbelt when WorkspaceSandbox is .off: \(offRun.entries.map(\.summary))")
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile))
+        try? fm.removeItem(atPath: outsideFile)
+
+        // 4. When WorkspaceSandbox is enabled for the tab via WorkspaceSandboxRuntimeRegistry (sandboxModeOverride: nil),
+        // TieredGates automatically enforces offline Seatbelt confinement and blocks the outside write with EPERM.
+        let tabID = UUID()
+        WorkspaceSandboxRuntimeRegistry.shared.syncTab(id: tabID, override: .workspaceWrite, workdir: repo.path)
+        defer { WorkspaceSandboxRuntimeRegistry.shared.removeTab(id: tabID) }
+
+        let dynamicEngine = makeEngine(sandboxModeOverride: nil)
+        try dynamicEngine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
+        XCTAssertEqual(dynamicEngine.effectiveSandboxMode(for: loaded.repoRoot, tabID: tabID), .workspaceWrite)
+        let sandboxedRun = try await dynamicEngine.run(in: repo.path, tier: .inner, base: "main", useCache: false, tabID: tabID)
+        XCTAssertFalse(sandboxedRun.passed, "When tab WorkspaceSandbox is active, TieredGates must confine gates in Seatbelt and block outside writes")
+        XCTAssertFalse(fm.fileExists(atPath: outsideFile))
+
+        // 5. Removing the tab override returns to .off and runs cleanly again.
+        WorkspaceSandboxRuntimeRegistry.shared.removeTab(id: tabID)
+        XCTAssertEqual(dynamicEngine.effectiveSandboxMode(for: loaded.repoRoot, tabID: tabID), .off)
+        let offAgain = try await dynamicEngine.run(in: repo.path, tier: .inner, base: "main", useCache: false, tabID: tabID)
+        XCTAssertTrue(offAgain.passed)
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile))
+        try? fm.removeItem(atPath: outsideFile)
+
+        // 6. CLI `resolveGateSandboxModeForCLI`: honors authoritative host IPC response for tab-only sandbox,
+        // and fails closed to `.workspaceWriteOffline` when CANTRIP_TAB_ID is set and host IPC is unreachable.
+        let ipcActive = CantripCLI.resolveGateSandboxModeForCLI(
+            repoDir: loaded.repoRoot,
+            requestOverride: { req in
+                XCTAssertEqual(req["command"] as? String, "sandbox")
+                XCTAssertEqual(req["action"] as? String, "effective-mode")
+                return ["mode": "workspace-write"]
+            },
+            environment: ["CANTRIP_TAB_ID": tabID.uuidString]
+        )
+        XCTAssertEqual(ipcActive, .workspaceWrite)
+
+        let ipcUnreachableInTab = CantripCLI.resolveGateSandboxModeForCLI(
+            repoDir: loaded.repoRoot,
+            requestOverride: { _ in throw CantripHomeError(503, "Host offline") },
+            environment: ["CANTRIP_TAB_ID": tabID.uuidString]
+        )
+        XCTAssertEqual(ipcUnreachableInTab, .workspaceWriteOffline, "CLI inside a tab must fail closed when host IPC is unavailable")
+
+        let ipcUnreachableInTerminal = CantripCLI.resolveGateSandboxModeForCLI(
+            repoDir: loaded.repoRoot,
+            requestOverride: { _ in throw CantripHomeError(503, "Host offline") },
+            environment: [:]
+        )
+        XCTAssertEqual(ipcUnreachableInTerminal, .off, "Standalone terminal CLI falls back to local project policy (.off)")
+
+        // 7. GoalEngine `gate-check` propagates kernel-verified `_verifiedCaller` tab ID into pre-merge TieredGates!
+        try "all:\n\t@true\ncheck:\n\t@true\n".write(to: repo.appendingPathComponent("Makefile"), atomically: true, encoding: .utf8)
+        let shipCfg = TieredGatesConfig(
+            innerLoop: [],
+            shipGate: [
+                TieredCommandGate(id: "write-outside-ship", label: "Write outside ship", paths: ["**"], script: "Scripts/write-marker.sh")
+            ]
+        )
+        try JSONEncoder().encode(shipCfg).write(to: repo.appendingPathComponent(".cantrip/gates.json"))
+        try git(["add", "-A"], in: repo)
+        try git(["commit", "-q", "-m", "add ship gate"], in: repo)
+        let loadedShip = try TieredGatesEngine().loadConfig(in: repo.path)
+        try TieredGatesTrustStore.shared.trust(repoRoot: loadedShip.repoRoot, configSHA256: loadedShip.sha256)
+        defer { try? TieredGatesTrustStore.shared.revoke(repoRoot: loadedShip.repoRoot) }
+
+        let goalTabID = UUID()
+        WorkspaceSandboxRuntimeRegistry.shared.syncTab(id: goalTabID, override: .workspaceWrite, workdir: loadedShip.repoRoot)
+        defer { WorkspaceSandboxRuntimeRegistry.shared.removeTab(id: goalTabID) }
+
+        let prevAllowActions = await MainActor.run { () -> Bool in
+            let prev = AppSettings.shared.allowActions
+            AppSettings.shared.allowActions = true
+            return prev
+        }
+        defer {
+            Task { @MainActor in AppSettings.shared.allowActions = prevAllowActions }
+        }
+
+        // Dirty src/app.swift so diff-scoped ship gate `write-outside-ship` actually runs against baseCommit=HEAD.
+        try "dirty-for-gate-check\n".write(to: repo.appendingPathComponent("src/app.swift"), atomically: true, encoding: .utf8)
+
+        // With active tab override via _verifiedCaller, GoalEngine gate-check MUST confine the ship gate and fail on outside write!
+        let goalReplySandboxed = await GoalEngine.shared.handleCLI([
+            "command": "goal",
+            "action": "gate-check",
+            "path": loadedShip.repoRoot,
+            "_verifiedCaller": goalTabID.uuidString,
+        ])
+        XCTAssertEqual(goalReplySandboxed["ok"] as? Bool, false, "GoalEngine gate-check must enforce tab's active Seatbelt sandbox: \(goalReplySandboxed)")
+        XCTAssertFalse((goalReplySandboxed["detail"] as? String ?? "").contains(".prompt"), "Failure must be Seatbelt EPERM, not approval prompt")
+        XCTAssertFalse(fm.fileExists(atPath: outsideFile))
+
+        // Unverified caller also fails closed under Seatbelt!
+        let goalReplyUnverified = await GoalEngine.shared.handleCLI([
+            "command": "goal",
+            "action": "gate-check",
+            "path": loadedShip.repoRoot,
+            "_verifiedCaller": "unverified",
+        ])
+        XCTAssertEqual(goalReplyUnverified["ok"] as? Bool, false, "Unverified GoalEngine gate-check caller must fail closed under Seatbelt")
+        XCTAssertFalse((goalReplyUnverified["detail"] as? String ?? "").contains(".prompt"))
+        XCTAssertFalse(fm.fileExists(atPath: outsideFile))
+
+        // With tab override removed (sandbox == .off), GoalEngine gate-check runs trusted ship gate cleanly!
+        WorkspaceSandboxRuntimeRegistry.shared.removeTab(id: goalTabID)
+        let goalReplyOff = await GoalEngine.shared.handleCLI([
+            "command": "goal",
+            "action": "gate-check",
+            "path": loadedShip.repoRoot,
+            "_verifiedCaller": "terminal",
+        ])
+        XCTAssertEqual(goalReplyOff["ok"] as? Bool, true, "GoalEngine gate-check must pass when WorkspaceSandbox is .off: \(goalReplyOff)")
+        XCTAssertTrue(fm.fileExists(atPath: outsideFile))
     }
 
     // MARK: - Tests: Failure-Only Test Output Compaction Across All 5 Runners

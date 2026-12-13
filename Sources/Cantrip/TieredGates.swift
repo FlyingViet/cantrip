@@ -397,6 +397,9 @@ final class TieredGatesEngine: @unchecked Sendable {
     let telemetryStore: HarnessTelemetryStore
     let testLogDirOverride: URL?
     let approvalOverride: CantripHomeApproval?
+    /// Explicit sandbox mode override for deterministic testing (`nil` resolves dynamically from
+    /// `WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: repoRoot)`).
+    let sandboxModeOverride: WorkspaceSandboxMode?
 
     /// Injectable specialist invoker for deterministic testing; default queries live local specialist agents.
     var specialistInvoker: @Sendable (
@@ -413,6 +416,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         telemetryStore: HarnessTelemetryStore = .shared,
         testLogDirOverride: URL? = nil,
         approvalOverride: CantripHomeApproval? = nil,
+        sandboxModeOverride: WorkspaceSandboxMode? = nil,
         specialistInvoker: (@Sendable (TieredSpecialistGate, [String], String, String, String) async -> TieredSpecialistVerdict)? = nil
     ) {
         self.trustStore = trustStore
@@ -420,7 +424,37 @@ final class TieredGatesEngine: @unchecked Sendable {
         self.telemetryStore = telemetryStore
         self.testLogDirOverride = testLogDirOverride
         self.approvalOverride = approvalOverride
+        self.sandboxModeOverride = sandboxModeOverride
         self.specialistInvoker = specialistInvoker ?? Self.defaultSpecialistInvoker
+    }
+
+    /// Resolves whether Seatbelt confinement applies to a command gate for `(repoRoot, tabID, parentTabID)`.
+    /// Checks both the worktree path and primary repo root so project-level sandbox policies apply
+    /// consistently to child worktrees as well.
+    func effectiveSandboxMode(
+        for repoRoot: String,
+        tabID: UUID? = nil,
+        parentTabID: UUID? = nil,
+        override: WorkspaceSandboxMode? = nil
+    ) -> WorkspaceSandboxMode {
+        if let explicit = override ?? sandboxModeOverride {
+            return explicit
+        }
+        let direct = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: repoRoot).effectiveMode
+        if direct.isActive { return direct }
+        if let parentTabID {
+            let parentDirect = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: parentTabID, workdir: repoRoot).effectiveMode
+            if parentDirect.isActive { return parentDirect }
+        }
+        if let primary = Self.primaryRepoRoot(for: repoRoot), primary != repoRoot {
+            let primaryRes = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: tabID, workdir: primary).effectiveMode
+            if primaryRes.isActive { return primaryRes }
+            if let parentTabID {
+                let parentPrimary = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: parentTabID, workdir: primary).effectiveMode
+                if parentPrimary.isActive { return parentPrimary }
+            }
+        }
+        return direct
     }
 
     // MARK: Loading & Validation
@@ -555,7 +589,10 @@ final class TieredGatesEngine: @unchecked Sendable {
         includeSpecialists: Bool = true,
         requireTrust: Bool = true,
         baseCommitForTamperCheck: String? = nil,
-        verbose: Bool = false
+        verbose: Bool = false,
+        tabID: UUID? = nil,
+        parentTabID: UUID? = nil,
+        sandboxModeOverride: WorkspaceSandboxMode? = nil
     ) async throws -> TieredGateRunReport {
         let started = Date()
         // Independently enforce 24h raw test-log retention on every gate run even when no new log is written.
@@ -626,7 +663,10 @@ final class TieredGatesEngine: @unchecked Sendable {
                 repoRoot: loaded.repoRoot,
                 tier: tier,
                 baseCommit: baseCommitForTamperCheck,
-                verbose: verbose
+                verbose: verbose,
+                tabID: tabID,
+                parentTabID: parentTabID,
+                sandboxModeOverride: sandboxModeOverride
             )
             // Fail closed if ANY gate mutated HEAD or modified ANY tracked/staged/untracked file
             // (whether the tree started clean OR already dirty), or if state verification itself fails.
@@ -816,12 +856,18 @@ final class TieredGatesEngine: @unchecked Sendable {
     }
 
     /// Scrubbed subprocess environment passed to tiered gate command runners.
-    /// Filters `PATH` down to trusted system, Xcode, `/usr/local`, and canonical `/opt/homebrew/`
-    /// directories so unexecutable user-home/build-queue shims cannot shadow trusted binaries
-    /// under `restrictExecToTrustedRoots: true`.
-    static func commandGateEnvironment(tier: VerificationTier, gateID: String) -> [String: String] {
+    /// When `sandboxActive` is true, filters `PATH` down to trusted system, Xcode, `/usr/local`, and
+    /// canonical `/opt/homebrew/` directories so unexecutable user-home/build-queue shims cannot shadow
+    /// trusted binaries under `restrictExecToTrustedRoots: true`.
+    static func commandGateEnvironment(
+        tier: VerificationTier,
+        gateID: String,
+        sandboxActive: Bool = true
+    ) -> [String: String] {
         var env = GoalPredicateEvaluator.scrubbedCommandEnvironment()
-        env["PATH"] = sanitizedGatePath(from: env["PATH"] ?? "")
+        if sandboxActive {
+            env["PATH"] = sanitizedGatePath(from: env["PATH"] ?? "")
+        }
         env["CANTRIP_GATE_TIER"] = tier.rawValue
         env["CANTRIP_GATE_ID"] = gateID
         env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -842,6 +888,9 @@ final class TieredGatesEngine: @unchecked Sendable {
             "/System/Cryptexes/App/usr/bin", "/Library/Apple/usr/bin"
         ]
         let xcodeRoots = WorkspaceSandbox.verifiedRootOwnedXcodeRoots()
+        let verifiedXcodeLiteralDirs = Set(WorkspaceSandbox.verifiedAppleSignedXcodeExecLiterals().map {
+            ($0 as NSString).deletingLastPathComponent
+        })
 
         func isTrustedPathDir(_ entry: String) -> Bool {
             guard entry.hasPrefix("/"), !entry.contains("\0"), !entry.contains("..") else { return false }
@@ -868,6 +917,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                 }
             }
             if xcodeRoots.contains(where: { resolved.hasPrefix($0 + "/") }) { return true }
+            if verifiedXcodeLiteralDirs.contains(resolved) { return true }
             return false
         }
 
@@ -894,13 +944,25 @@ final class TieredGatesEngine: @unchecked Sendable {
         repoRoot: String,
         tier: VerificationTier,
         baseCommit: String?,
-        verbose: Bool
+        verbose: Bool,
+        tabID: UUID? = nil,
+        parentTabID: UUID? = nil,
+        sandboxModeOverride: WorkspaceSandboxMode? = nil
     ) -> CommandExecOutcome {
         let t0 = Date()
         do {
-            let resolved = try resolveValidatedCommand(gate, repoRoot: repoRoot, baseCommit: baseCommit)
-            var env = Self.commandGateEnvironment(tier: tier, gateID: gate.id)
-            let verifiedRuntimes = Self.verifiedAuxiliaryRuntimeLiterals(environmentPath: env["PATH"])
+            let sandboxMode = effectiveSandboxMode(
+                for: repoRoot,
+                tabID: tabID,
+                parentTabID: parentTabID,
+                override: sandboxModeOverride
+            )
+            let resolved = try resolveValidatedCommand(
+                gate,
+                repoRoot: repoRoot,
+                baseCommit: baseCommit,
+                sandboxMode: sandboxMode
+            )
             // Re-verify executable identity (device/inode/SHA-256) and stage any mutable non-root
             // standalone executable or repo script into an immutable 0500 private snapshot to close TOCTOU.
             let (execPath, stagedTemp) = try stageVerifiedExecutableIfNeeded(resolved)
@@ -908,90 +970,106 @@ final class TieredGatesEngine: @unchecked Sendable {
                 if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) }
             }
 
-            var aug = try Self.toolchainSandboxAugmentation(
-                executable: execPath,
-                arguments: resolved.arguments,
-                repoRoot: repoRoot,
-                workdir: resolved.workdir
-            )
-            for (k, v) in aug.extraEnvironment { env[k] = v }
-
-            // Strictly confine EVERY repository-declared gate inside offline default-deny Seatbelt
-            // with kernel-enforced process-exec allowlisting (root-owned system/Xcode roots +
-            // verified auxiliary runtime literals + exact immutable 0500 staged script literal only;
-            // extraReadOnlyLiterals never receives execute permission) and HOME pinned to private temp.
-            let stagedExecLiterals = stagedTemp != nil ? [execPath] : []
-            var manifestStageDir: String?
-            defer {
-                if let manifestStageDir {
-                    chmod(manifestStageDir, 0o700)
-                    try? FileManager.default.removeItem(atPath: manifestStageDir)
-                }
-            }
-            // Pre-create a per-run 0700 privateTempRoot when staging SWIFT_EXEC_MANIFEST so the
-            // immutable 0500 wrapper references the exact privateTempDir created by WorkspaceSandbox.
-            let launchTabID = UUID()
-            if let modCache = aug.manifestWrapperModuleCache {
-                let expectedTmp = CantripPaths.cache("sandbox-tmp").appendingPathComponent(launchTabID.uuidString, isDirectory: true)
-                try FileManager.default.createDirectory(at: expectedTmp, withIntermediateDirectories: true)
-                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: expectedTmp.path)
-                let realExpectedTmp = try WorkspaceSandbox.canonicalRealPath(expectedTmp.path, requireExisting: true)
-                let staged = try Self.stageManifestSwiftcWrapper(
-                    privateTempDir: realExpectedTmp,
-                    moduleCacheDir: modCache,
-                    repoRoot: repoRoot
+            let res: ProcessRunner.Result
+            if sandboxMode.isActive {
+                var env = Self.commandGateEnvironment(tier: tier, gateID: gate.id, sandboxActive: true)
+                let verifiedRuntimes = Self.verifiedAuxiliaryRuntimeLiterals(environmentPath: env["PATH"])
+                var aug = try Self.toolchainSandboxAugmentation(
+                    executable: execPath,
+                    arguments: resolved.arguments,
+                    repoRoot: repoRoot,
+                    workdir: resolved.workdir
                 )
-                manifestStageDir = staged.stagingDir
-                aug.extraExecLiterals.append(staged.wrapperPath)
-                aug.extraReadOnlyLiterals.append(staged.wrapperPath)
-                env["SWIFT_EXEC_MANIFEST"] = staged.wrapperPath
-            }
-            let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
-                executable: execPath,
-                arguments: aug.arguments,
-                baseEnvironment: env,
-                workspace: repoRoot,
-                mode: .workspaceWriteOffline,
-                tabID: launchTabID,
-                backend: .localModel,
-                extraAllowedEnvKeys: Set(["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"]).union(aug.extraAllowedEnvKeys),
-                extraReadOnlyLiterals: aug.extraReadOnlyLiterals,
-                extraReadOnlySubpaths: aug.extraReadOnlySubpaths,
-                extraWritableLiterals: aug.extraWritableLiterals,
-                extraWritableSubpaths: aug.extraWritableSubpaths,
-                extraWritableRegexes: aug.extraWritableRegexes,
-                restrictExecToTrustedRoots: true,
-                extraExecLiterals: stagedExecLiterals + verifiedRuntimes + aug.extraExecLiterals,
-                extraExecSubpaths: aug.extraExecSubpaths,
-                extraExecRegexes: aug.extraExecRegexes,
-                extraMachLookupNames: aug.extraMachLookupNames,
-                includeDirHelperMachLookup: aug.includeDirHelperMachLookup,
-                allowPrivateTempManifestExec: aug.allowPrivateTempManifestExec
-            )
-            defer {
-                wrapped.materializedProfile.cleanup()
-                try? FileManager.default.removeItem(atPath: wrapped.materializedProfile.profile.privateTempDir)
-            }
-            let privateTemp = wrapped.materializedProfile.profile.privateTempDir
-            for link in aug.tempHomeSymlinks {
-                let dst = (privateTemp as NSString).appendingPathComponent(link.relativePath)
-                let parentDir = (dst as NSString).deletingLastPathComponent
-                try? FileManager.default.createDirectory(atPath: parentDir, withIntermediateDirectories: true)
-                try? FileManager.default.createSymbolicLink(atPath: dst, withDestinationPath: link.target)
-            }
-            var sandboxEnv = wrapped.environment
-            sandboxEnv["HOME"] = privateTemp
-            sandboxEnv["CFFIXED_USER_HOME"] = privateTemp
+                for (k, v) in aug.extraEnvironment { env[k] = v }
 
-            let res = try ProcessRunner.run(
-                wrapped.executableURL.path,
-                wrapped.arguments,
-                environment: sandboxEnv,
-                directory: URL(fileURLWithPath: resolved.workdir),
-                errorOutput: .merge,
-                timeout: gate.effectiveTimeout,
-                outputLimit: 512_000
-            )
+                // Confine gate execution inside offline default-deny Seatbelt whenever WorkspaceSandbox is active
+                // for the tab or project (root-owned/Apple-signed system & Xcode roots + verified auxiliary runtime
+                // literals + exact immutable 0500 staged script literal only) with HOME pinned to private temp.
+                let stagedExecLiterals = stagedTemp != nil ? [execPath] : []
+                var manifestStageDir: String?
+                defer {
+                    if let manifestStageDir {
+                        chmod(manifestStageDir, 0o700)
+                        try? FileManager.default.removeItem(atPath: manifestStageDir)
+                    }
+                }
+                let launchTabID = UUID()
+                if let modCache = aug.manifestWrapperModuleCache {
+                    let expectedTmp = CantripPaths.cache("sandbox-tmp").appendingPathComponent(launchTabID.uuidString, isDirectory: true)
+                    try FileManager.default.createDirectory(at: expectedTmp, withIntermediateDirectories: true)
+                    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: expectedTmp.path)
+                    let realExpectedTmp = try WorkspaceSandbox.canonicalRealPath(expectedTmp.path, requireExisting: true)
+                    let staged = try Self.stageManifestSwiftcWrapper(
+                        privateTempDir: realExpectedTmp,
+                        moduleCacheDir: modCache,
+                        repoRoot: repoRoot
+                    )
+                    manifestStageDir = staged.stagingDir
+                    aug.extraExecLiterals.append(staged.wrapperPath)
+                    aug.extraReadOnlyLiterals.append(staged.wrapperPath)
+                    env["SWIFT_EXEC_MANIFEST"] = staged.wrapperPath
+                }
+                let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
+                    executable: execPath,
+                    arguments: aug.arguments,
+                    baseEnvironment: env,
+                    workspace: repoRoot,
+                    mode: .workspaceWriteOffline,
+                    tabID: launchTabID,
+                    backend: .localModel,
+                    extraAllowedEnvKeys: Set(["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"]).union(aug.extraAllowedEnvKeys),
+                    extraReadOnlyLiterals: aug.extraReadOnlyLiterals,
+                    extraReadOnlySubpaths: aug.extraReadOnlySubpaths,
+                    extraWritableLiterals: aug.extraWritableLiterals,
+                    extraWritableSubpaths: aug.extraWritableSubpaths,
+                    extraWritableRegexes: aug.extraWritableRegexes,
+                    restrictExecToTrustedRoots: true,
+                    extraExecLiterals: stagedExecLiterals + verifiedRuntimes + aug.extraExecLiterals,
+                    extraExecSubpaths: aug.extraExecSubpaths,
+                    extraExecRegexes: aug.extraExecRegexes,
+                    extraMachLookupNames: aug.extraMachLookupNames,
+                    includeDirHelperMachLookup: aug.includeDirHelperMachLookup,
+                    allowPrivateTempManifestExec: aug.allowPrivateTempManifestExec
+                )
+                defer {
+                    wrapped.materializedProfile.cleanup()
+                    try? FileManager.default.removeItem(atPath: wrapped.materializedProfile.profile.privateTempDir)
+                }
+                let privateTemp = wrapped.materializedProfile.profile.privateTempDir
+                for link in aug.tempHomeSymlinks {
+                    let dst = (privateTemp as NSString).appendingPathComponent(link.relativePath)
+                    let parentDir = (dst as NSString).deletingLastPathComponent
+                    try? FileManager.default.createDirectory(atPath: parentDir, withIntermediateDirectories: true)
+                    try? FileManager.default.createSymbolicLink(atPath: dst, withDestinationPath: link.target)
+                }
+                var sandboxEnv = wrapped.environment
+                sandboxEnv["HOME"] = privateTemp
+                sandboxEnv["CFFIXED_USER_HOME"] = privateTemp
+
+                res = try ProcessRunner.run(
+                    wrapped.executableURL.path,
+                    wrapped.arguments,
+                    environment: sandboxEnv,
+                    directory: URL(fileURLWithPath: resolved.workdir),
+                    errorOutput: .merge,
+                    timeout: gate.effectiveTimeout,
+                    outputLimit: 512_000
+                )
+            } else {
+                // WorkspaceSandbox is `.off` for this tab/project: trust (`.cantrip/gates.json` SHA),
+                // executable allowlist, repo-containment, AgentPolicyGate, TOCTOU staging, and clean-tree
+                // tamper checks are still enforced, while running trusted ship gates directly without Seatbelt.
+                let env = Self.commandGateEnvironment(tier: tier, gateID: gate.id, sandboxActive: false)
+                res = try ProcessRunner.run(
+                    execPath,
+                    resolved.arguments,
+                    environment: env,
+                    directory: URL(fileURLWithPath: resolved.workdir),
+                    errorOutput: .merge,
+                    timeout: gate.effectiveTimeout,
+                    outputLimit: 512_000
+                )
+            }
             let ms = max(1, Int(Date().timeIntervalSince(t0) * 1000))
             if res.timedOut {
                 return CommandExecOutcome(
@@ -1044,7 +1122,8 @@ final class TieredGatesEngine: @unchecked Sendable {
         repoRoot: String,
         baseCommit: String? = nil,
         policyOverride: AgentPolicyDocument? = nil,
-        approvalOverride: CantripHomeApproval? = nil
+        approvalOverride: CantripHomeApproval? = nil,
+        sandboxMode: WorkspaceSandboxMode = .workspaceWriteOffline
     ) throws -> ResolvedGateCommand {
         let args = gate.arguments ?? []
         for arg in args {
@@ -1079,7 +1158,7 @@ final class TieredGatesEngine: @unchecked Sendable {
                 try assertMatchesBaseCommit(relativePath: rel, repoRoot: repoRoot, baseCommit: baseCommit)
             }
             try enforceAgentPolicy(executable: canonicalScript, arguments: args, workdir: canonicalCwd,
-                                   policyOverride: policyOverride, approvalOverride: approvalOverride)
+                                   policyOverride: policyOverride, approvalOverride: approvalOverride, sandboxMode: sandboxMode)
             let identity = try inspectGateExecutable(at: canonicalScript)
             return ResolvedGateCommand(
                 executable: canonicalScript,
@@ -1097,7 +1176,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         }
         let resolvedExe = try resolveTrustedExecutable(rawExe)
         try enforceAgentPolicy(executable: resolvedExe, arguments: args, workdir: canonicalCwd,
-                               policyOverride: policyOverride, approvalOverride: approvalOverride)
+                               policyOverride: policyOverride, approvalOverride: approvalOverride, sandboxMode: sandboxMode)
         let identity = try inspectGateExecutable(at: resolvedExe)
         return ResolvedGateCommand(
             executable: resolvedExe,
@@ -1228,12 +1307,13 @@ final class TieredGatesEngine: @unchecked Sendable {
         arguments: [String],
         workdir: String,
         policyOverride: AgentPolicyDocument? = nil,
-        approvalOverride: CantripHomeApproval? = nil
+        approvalOverride: CantripHomeApproval? = nil,
+        sandboxMode: WorkspaceSandboxMode = .workspaceWriteOffline
     ) throws {
         let cmdLine = ([executable] + arguments).joined(separator: " ")
         let req = CantripHomeActionRequest(kind: .shell, command: cmdLine, cwd: workdir)
         var ctx = AgentPolicyContext.current(workdir: workdir)
-        ctx.sandboxMode = .workspaceWriteOffline
+        ctx.sandboxMode = sandboxMode
         let approval: CantripHomeApproval = approvalOverride ?? self.approvalOverride ?? (AppSettings.shared.allowActions ? .automatic : .ask)
         let outcome = AgentPolicyGate.decide(
             req,

@@ -215,9 +215,9 @@ extension TieredGatesEngine {
                 if !arguments.contains("--cache-path") {
                     extraArgs.append(contentsOf: ["--cache-path", realCache])
                 }
-                // Disable swift-frontend's nested macro plugin sandbox and pin Clang/Swift module cache.
+                // Disable swiftc driver + swift-frontend nested macro plugin sandbox and pin Clang/Swift module cache.
                 if !arguments.contains("-Xfrontend") {
-                    extraArgs.append(contentsOf: ["-Xswiftc", "-Xfrontend", "-Xswiftc", "-disable-sandbox"])
+                    extraArgs.append(contentsOf: ["-Xswiftc", "-disable-sandbox", "-Xswiftc", "-Xfrontend", "-Xswiftc", "-disable-sandbox"])
                 }
                 if !arguments.contains("-module-cache-path") {
                     extraArgs.append(contentsOf: [
@@ -353,7 +353,7 @@ extension TieredGatesEngine {
         return aug
     }
 
-    private static func primaryRepoRoot(for repoRoot: String) -> String? {
+    static func primaryRepoRoot(for repoRoot: String) -> String? {
         guard let res = try? ProcessRunner.run("/usr/bin/git", ["-C", repoRoot, "rev-parse", "--git-common-dir"], errorOutput: .discard, timeout: 5),
               res.succeeded else { return nil }
         let raw = res.text.trimmingCharacters(in: .whitespacesAndNewlines)

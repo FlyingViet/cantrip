@@ -1033,9 +1033,19 @@ final class GoalEngine {
                 guard let headCommit = ChildTabGit.head(canonicalRepo), !headCommit.isEmpty else {
                     return ["ok": false, "error": "gate-check requires a valid git repository with a committed HEAD."]
                 }
+                let verifiedCaller = request["_verifiedCaller"] as? String
+                let callerTabID = verifiedCaller.flatMap(UUID.init)
+                let parentTabID = callerTabID.flatMap { ChildTabStore.shared.record($0)?.parentID }
+                let forcedSandbox: WorkspaceSandboxMode? = (verifiedCaller == "unverified") ? .workspaceWriteOffline : nil
                 if let gate = try PreMergeGateLoader.resolve(in: canonicalRepo, baseCommit: headCommit) {
                     let result = await Task.detached(priority: .utility) {
-                        ChildTabMerge.runPreMergeCheck(in: canonicalRepo, baseCommit: headCommit)
+                        ChildTabMerge.runPreMergeCheck(
+                            in: canonicalRepo,
+                            baseCommit: headCommit,
+                            tabID: callerTabID,
+                            parentTabID: parentTabID,
+                            sandboxModeOverride: forcedSandbox
+                        )
                     }.value
                     switch result {
                     case .passed(let label):

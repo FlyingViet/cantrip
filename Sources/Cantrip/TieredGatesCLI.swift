@@ -111,6 +111,7 @@ extension CantripCLI {
             let capturedUseCache = useCache
             let capturedSpecialists = includeSpecialists
             let capturedVerbose = verbose
+            let resolvedSandboxMode = Self.resolveGateSandboxModeForCLI(repoDir: capturedDir)
             let report = try runAsyncSync {
                 try await engine.run(
                     in: capturedDir,
@@ -119,7 +120,8 @@ extension CantripCLI {
                     useCache: capturedUseCache,
                     includeSpecialists: capturedSpecialists,
                     requireTrust: true,
-                    verbose: capturedVerbose
+                    verbose: capturedVerbose,
+                    sandboxModeOverride: resolvedSandboxMode
                 )
             }
             if json {
@@ -229,6 +231,29 @@ extension CantripCLI {
         default:
             throw Failure(message: "Unknown gates action \(first).\n\(gatesUsage)", code: 2)
         }
+    }
+
+    /// Resolves authoritative sandbox mode for `cantrip gates run` by querying the live Cantrip host
+    /// over authenticated Unix-socket IPC (which identifies the calling tab from kernel `peerPID`).
+    /// Fails closed to `.workspaceWriteOffline` when running inside a tab (`CANTRIP_TAB_ID` set) and
+    /// host IPC is unreachable; standalone terminal callers fall back to project-level policy resolution.
+    static func resolveGateSandboxModeForCLI(
+        repoDir: String,
+        requestOverride: (([String: Any]) throws -> [String: Any])? = nil,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> WorkspaceSandboxMode {
+        let sender = requestOverride ?? { try request($0) }
+        if let reply = try? sender(["command": "sandbox", "action": "effective-mode", "path": repoDir]),
+           let rawMode = reply["mode"] as? String,
+           let parsed = WorkspaceSandboxMode(rawValue: rawMode) {
+            return parsed
+        }
+        // Fail closed if this CLI process appears to be running inside a Cantrip tab and could not
+        // verify its tab-specific sandbox state with the host.
+        if let rawTab = environment["CANTRIP_TAB_ID"], !rawTab.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .workspaceWriteOffline
+        }
+        return TieredGatesEngine().effectiveSandboxMode(for: repoDir)
     }
 
     private static func printEncodedJSON<T: Encodable>(_ value: T) {

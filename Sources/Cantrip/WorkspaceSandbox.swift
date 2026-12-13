@@ -600,7 +600,7 @@ enum WorkspaceSandbox {
             execSubpaths = orderedUnique(execSubpaths)
             // Strictly separate read-only literals from execute literals (read-only grants NEVER imply process-exec).
             var execLits: [String] = []
-            for rawLit in extraExecLiterals {
+            for rawLit in extraExecLiterals + verifiedAppleSignedXcodeExecLiterals() {
                 guard let resolved = try? canonicalRealPath(rawLit, requireExisting: true) else { continue }
                 guard resolved != "/",
                       resolved != wsReal,
@@ -1465,79 +1465,13 @@ enum WorkspaceSandbox {
         return out
     }
 
-    private static func orderedUnique(_ values: [String]) -> [String] {
+    static func orderedUnique(_ values: [String]) -> [String] {
         var seen: Set<String> = []
         var result: [String] = []
         for value in values where seen.insert(value).inserted {
             result.append(value)
         }
         return result
-    }
-
-    /// Resolves versioned active Xcode bundles (e.g. `/Applications/Xcode_26.6.app`, `/Applications/Xcode-beta.app`)
-    /// from `DEVELOPER_DIR` and `/var/db/xcode_select_link` for read-only `file-read*` access (`libxcrun.dylib`).
-    /// Strict `process-exec` allowlisting uses `verifiedRootOwnedXcodeRoots()` below instead.
-    private static func activeXcodeReadRoots() -> [String] {
-        var candidates: [String] = []
-        if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
-            candidates.append(devDir)
-        }
-        candidates.append("/var/db/xcode_select_link")
-        var roots: [String] = []
-        for raw in candidates {
-            guard let resolved = try? canonicalRealPath(raw, requireExisting: true) else { continue }
-            let bundleRoot: String
-            if let range = resolved.range(of: ".app/") {
-                bundleRoot = String(resolved[..<range.upperBound].dropLast())
-            } else {
-                bundleRoot = resolved
-            }
-            if bundleRoot.hasPrefix("/Applications/Xcode"), bundleRoot.hasSuffix(".app") {
-                roots.append(bundleRoot)
-            }
-        }
-        return orderedUnique(roots)
-    }
-
-    static func verifiedRootOwnedXcodeRoots(
-        candidatesOverride: [String]? = nil,
-        allowedPrefix: String = "/Applications/Xcode",
-        requiredUID: uid_t = 0
-    ) -> [String] {
-        var candidates: [String]
-        if let candidatesOverride {
-            candidates = candidatesOverride
-        } else {
-            candidates = ["/Applications/Xcode.app"]
-            if let devDir = ProcessInfo.processInfo.environment["DEVELOPER_DIR"], !devDir.isEmpty {
-                candidates.append(devDir)
-            }
-            candidates.append("/var/db/xcode_select_link")
-        }
-        var roots: [String] = []
-        for raw in candidates {
-            guard let resolved = try? canonicalRealPath(raw, requireExisting: true) else { continue }
-            let bundleRoot: String
-            if let range = resolved.range(of: ".app/") {
-                bundleRoot = String(resolved[..<range.upperBound].dropLast())
-            } else {
-                bundleRoot = resolved
-            }
-            guard bundleRoot.hasPrefix(allowedPrefix), bundleRoot.hasSuffix(".app") else { continue }
-            var rootStat = stat()
-            guard lstat(bundleRoot, &rootStat) == 0,
-                  (rootStat.st_mode & S_IFMT) == S_IFDIR,
-                  rootStat.st_uid == requiredUID,
-                  (rootStat.st_mode & 0o022) == 0 else { continue }
-            let devPath = (bundleRoot as NSString).appendingPathComponent("Contents/Developer")
-            var devStat = stat()
-            guard lstat(devPath, &devStat) == 0,
-                  (devStat.st_mode & S_IFMT) == S_IFDIR,
-                  devStat.st_uid == requiredUID,
-                  (devStat.st_mode & 0o022) == 0 else { continue }
-            roots.append(bundleRoot)
-        }
-        return orderedUnique(roots)
     }
 
     private struct SyncProcessResult {
