@@ -302,8 +302,11 @@ enum HomeSpaceValidation {
 
     static func validateRefresh(_ refresh: HomeViewTemplate.Refresh?, tasks: [CantripHomeTask]) throws {
         guard let refresh else { return }
-        if let minutes = refresh.everyMinutes, !(5...1_440).contains(minutes) {
-            throw fail("`refresh.everyMinutes` is 5 to 1440.")
+        if let minutes = refresh.everyMinutes, !(1...1_440).contains(minutes) {
+            throw fail("`refresh.everyMinutes` is 1 to 1440.")
+        }
+        if let seconds = refresh.everySeconds, !(5...86_400).contains(seconds) {
+            throw fail("`refresh.everySeconds` is 5 to 86400.")
         }
         guard (refresh.afterTasks ?? []).count <= 5 else { throw fail("`refresh.afterTasks` lists up to 5 tasks.") }
         for id in refresh.afterTasks ?? [] { _ = try findTask(id, tasks, "refresh.afterTasks") }
@@ -380,6 +383,7 @@ final class HomeSpaces {
     static let shared = HomeSpaces()
     static let refreshAfter = 15
     static let defaultEveryMinutes = 30
+    static let openRevalidateAfter: TimeInterval = 5
     static let outputLimit = 256 * 1024
     static let retryAfter: TimeInterval = 60
 
@@ -387,7 +391,7 @@ final class HomeSpaces {
     private(set) var revision = UUID()
     private(set) var storageError: String?
     private var loaded = false
-    private var refreshing: Set<UUID> = []
+    private var inFlightRefreshes: [UUID: Task<Void, Never>] = [:]
 
     var fileURL: URL { CantripHomeStore.rootDirectory.appendingPathComponent("spaces.json") }
     var bundlesDirectory: URL { CantripHomeStore.rootDirectory.appendingPathComponent("spaces", isDirectory: true) }
@@ -412,12 +416,18 @@ final class HomeSpaces {
         var notice: String
     }
 
+    func isRefreshing(_ id: UUID) -> Bool {
+        inFlightRefreshes[id] != nil
+    }
+
     func reset(loading: Bool = false) {
+        for task in inFlightRefreshes.values { task.cancel() }
+        inFlightRefreshes = [:]
         spaces = []
         loaded = loading
-        refreshing = []
         storageError = nil
         revision = UUID()
+        HomeRelayPool.shared.closeAll()
     }
 
     private func ensureLoaded() {
@@ -583,7 +593,7 @@ final class HomeSpaces {
         }
         onChange?()
         if space.data.values.contains(where: { $0.kind == .tool }) {
-            Task { await self.refresh(space.id) }
+            _ = startRefresh(space.id)
         }
         Log.write("spaces: \(existing == nil ? "saved" : "updated") space \(space.id.uuidString) (\(space.data.count) sources)")
         return Saved(space: space, notice: "\(existing == nil ? "Space ready" : "Space updated"): **\(space.name)**")
@@ -634,6 +644,7 @@ final class HomeSpaces {
             spaces.insert(removed, at: index)
             throw error
         }
+        inFlightRefreshes.removeValue(forKey: id)?.cancel()
         let dir = bundlesDirectory.appendingPathComponent(id.uuidString, isDirectory: true)
         try? FileManager.default.removeItem(at: dir)
         onChange?()
@@ -694,7 +705,7 @@ final class HomeSpaces {
             createdAt: space.createdAt,
             updatedAt: space.updatedAt,
             refreshedAt: fetchedTimes.min(),
-            refreshing: refreshing.contains(space.id),
+            refreshing: isRefreshing(space.id),
             problems: issues
         )
     }
@@ -727,26 +738,64 @@ final class HomeSpaces {
         return result
     }
 
-    func detail(_ id: UUID, now: Date = Date(), compactData: Bool = false) throws -> [String: Any] {
+    func detail(
+        _ id: UUID,
+        now: Date = Date(),
+        compactData: Bool = false,
+        knownBundleRevision: String? = nil,
+        omitBundle: Bool = false,
+        revalidate: Bool = false,
+        maxAgeSeconds: TimeInterval? = nil
+    ) throws -> [String: Any] {
         guard let space = find(id) else { throw CantripHomeError(404, "space not found") }
-        refreshIfStale(space, now: now)
-        return payload(find(id) ?? space, now: now, compactData: compactData)
+        let effectiveMaxAge: TimeInterval?
+        if let maxAgeSeconds {
+            effectiveMaxAge = max(0, maxAgeSeconds)
+        } else if revalidate {
+            effectiveMaxAge = Self.openRevalidateAfter
+        } else {
+            effectiveMaxAge = nil
+        }
+        _ = refreshIfStale(space, now: now, maxAge: effectiveMaxAge)
+        return payload(
+            find(id) ?? space,
+            now: now,
+            compactData: compactData,
+            knownBundleRevision: knownBundleRevision,
+            omitBundle: omitBundle
+        )
     }
 
-    func payload(_ space: HomeSpace, now: Date = Date(), compactData: Bool = false) -> [String: Any] {
+    func payload(
+        _ space: HomeSpace,
+        now: Date = Date(),
+        compactData: Bool = false,
+        knownBundleRevision: String? = nil,
+        omitBundle: Bool = false
+    ) -> [String: Any] {
         let resolvedData = resolveData(for: space, now: now, compact: compactData)
+        let bundleRev = space.bundle.revision.uuidString
+        let trimmedKnown = knownBundleRevision?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let bundleMatches = !trimmedKnown.isEmpty && trimmedKnown.caseInsensitiveCompare(bundleRev) == .orderedSame
         var result: [String: Any] = [
-            "bundle": [
-                "html": space.bundle.html,
-                "css": space.bundle.css,
-                "js": space.bundle.js,
-                "revision": space.bundle.revision.uuidString,
-            ],
             "state": space.state.mapValues(\.any),
             "stateRevision": space.stateRevision.uuidString,
             "data": resolvedData.sources,
-            "refreshAfter": Self.refreshAfter,
+            "refreshAfter": clientRefreshAfter(space),
         ]
+        if bundleMatches || omitBundle {
+            result["bundleRevision"] = bundleRev
+            if bundleMatches {
+                result["bundleUnchanged"] = true
+            }
+        } else {
+            result["bundle"] = [
+                "html": space.bundle.html,
+                "css": space.bundle.css,
+                "js": space.bundle.js,
+                "revision": bundleRev,
+            ]
+        }
         if let data = try? CardDocument.encoder.encode(summary(space, problems: resolvedData.problems)),
            let object = try? JSONSerialization.jsonObject(with: data) {
             result["space"] = object
@@ -847,27 +896,63 @@ final class HomeSpaces {
 
     func everyMinutes(_ space: HomeSpace) -> Int { space.refresh?.everyMinutes ?? Self.defaultEveryMinutes }
 
-    func isStale(_ space: HomeSpace, now: Date) -> Bool {
-        let limit = TimeInterval(everyMinutes(space) * 60)
+    func refreshIntervalSeconds(_ space: HomeSpace) -> TimeInterval {
+        if let seconds = space.refresh?.everySeconds {
+            return TimeInterval(max(5, seconds))
+        }
+        return TimeInterval(max(1, everyMinutes(space)) * 60)
+    }
+
+    func clientRefreshAfter(_ space: HomeSpace) -> Int {
+        if let seconds = space.refresh?.everySeconds {
+            return min(Self.refreshAfter, max(5, seconds))
+        }
+        return Self.refreshAfter
+    }
+
+    func isStale(_ space: HomeSpace, now: Date, maxAge: TimeInterval? = nil) -> Bool {
+        let limit = max(0, maxAge ?? refreshIntervalSeconds(space))
         return space.data.contains { name, source in
             guard source.kind == .tool else { return false }
             let fetched = space.fetched[name]
-            if let attempted = fetched?.attemptedAt, now.timeIntervalSince(attempted) < Self.retryAfter { return false }
+            // Back off only failed attempts for retryAfter; healthy fetches honor maxAge directly.
+            if fetched?.error != nil,
+               let attempted = fetched?.attemptedAt,
+               now.timeIntervalSince(attempted) < Self.retryAfter {
+                return false
+            }
             return now.timeIntervalSince(fetched?.fetchedAt ?? .distantPast) >= limit
         }
     }
 
-    func refreshIfStale(_ space: HomeSpace, now: Date = Date()) {
-        guard !refreshing.contains(space.id), isStale(space, now: now) else { return }
-        Task { await refresh(space.id) }
+    @discardableResult
+    func refreshIfStale(_ space: HomeSpace, now: Date = Date(), maxAge: TimeInterval? = nil) -> Bool {
+        guard !isRefreshing(space.id), isStale(space, now: now, maxAge: maxAge) else { return false }
+        return startRefresh(space.id) != nil
+    }
+
+    @discardableResult
+    func startRefresh(_ id: UUID) -> Task<Void, Never>? {
+        if let existing = inFlightRefreshes[id] { return existing }
+        guard let space = find(id) else { return nil }
+        let calls = space.data.compactMap { name, source in source.tool.map { (name, $0) } }
+        guard !calls.isEmpty else { return nil }
+        revision = UUID()
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            await self.runRefresh(id, calls: calls)
+        }
+        inFlightRefreshes[id] = task
+        return task
     }
 
     func refresh(_ id: UUID) async {
-        guard let space = find(id), !refreshing.contains(id) else { return }
-        let calls = space.data.compactMap { name, source in source.tool.map { (name, $0) } }
-        guard !calls.isEmpty else { return }
-        refreshing.insert(id)
-        revision = UUID()
+        guard let task = startRefresh(id) else { return }
+        await task.value
+    }
+
+    private func runRefresh(_ id: UUID, calls: [(String, HomeViewSource.ToolCall)]) async {
+        defer { inFlightRefreshes.removeValue(forKey: id) }
         let call = callTool
         var unique: [(tool: HomeViewSource.ToolCall, names: [String])] = []
         for (name, tool) in calls.sorted(by: { $0.0 < $1.0 }) {
@@ -891,11 +976,11 @@ final class HomeSpaces {
                 if next < unique.count { start() }
             }
         }
+        guard !Task.isCancelled else { return }
         var results: [String: Result<String, Error>] = [:]
         for (index, entry) in unique.enumerated() {
             for name in entry.names { results[name] = outcomes[index] }
         }
-        refreshing.remove(id)
         guard var current = find(id) else { return }
         let finished = Date()
         for (name, result) in results where current.data[name]?.tool != nil {
@@ -945,7 +1030,7 @@ final class HomeSpaces {
             onChange?()
         }
         for space in spaces where (space.refresh?.afterTasks ?? []).contains(where: { UUID(uuidString: $0) == taskID }) {
-            Task { await refresh(space.id) }
+            _ = startRefresh(space.id)
         }
     }
 
@@ -973,7 +1058,7 @@ final class HomeSpaces {
     "accent":"#4C9DFF","pinned":true,"html":"<body> markup","css":"optional CSS","js":"optional JS",
     "initialState":{},"data":{"src":SOURCE},"actions":[{"id":"slug","kind":"ask|runTask|open|refresh",
     "label":"Button label","prompt":"...","taskID":"...","url":"..."}],
-    "refresh":{"everyMinutes":30,"afterTasks":["task UUID"]}}
+    "refresh":{"everyMinutes":30,"everySeconds":null,"afterTasks":["task UUID"]}}
     Spaces run inside an offline sandboxed WebView with Cantrip's built-in iOS & iPhone Duo kit already loaded \
     (classes: .stack, .row, .between, .grid, .duo-split, .duo-split.sidebar, .stage, .table-wrap, .card, \
     .btn, .btn-primary, .pill, .input, .list, .muted, .kpi; CSS vars --bg, --surface, --text, --muted, \

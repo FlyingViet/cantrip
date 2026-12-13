@@ -53,6 +53,8 @@ final class MCPRelayClient: @unchecked Sendable {
     private var pending: [Int: (Result<[String: Any], Error>) -> Void] = [:]
     private var closed = false
 
+    var isClosed: Bool { lock.withLock { closed } }
+
     init(server: String, tab: UUID?, backend: String, path: String = MCPRelay.socketPath, hostCapability: String? = nil) {
         connection = NWConnection(to: .unix(path: path), using: .tcp)
         var hello = ["server": server, "backend": backend]

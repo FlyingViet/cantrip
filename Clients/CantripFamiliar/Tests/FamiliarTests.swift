@@ -1281,6 +1281,119 @@ final class FamiliarTests: XCTestCase {
         XCTAssertEqual(deleteReg.2["topic"] as? String, CantripNotifications.familiarTopic)
     }
 
+    @MainActor
+    func testFamiliarStoreSpaceImmediateRevalidateAndDataOnlyRefresh() async throws {
+        final class SpaceRefreshProto: URLProtocol {
+            nonisolated(unsafe) static var handler: ((URLRequest) throws -> (Int, Data))?
+            override class func canInit(with request: URLRequest) -> Bool { true }
+            override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+            override func startLoading() {
+                do {
+                    let (status, data) = try (Self.handler?(request) ?? (200, Data("{}".utf8)))
+                    let resp = HTTPURLResponse(
+                        url: request.url!, statusCode: status, httpVersion: nil,
+                        headerFields: ["Content-Type": "application/json"]
+                    )!
+                    client?.urlProtocol(self, didReceive: resp, cacheStoragePolicy: .notAllowed)
+                    client?.urlProtocol(self, didLoad: data)
+                    client?.urlProtocolDidFinishLoading(self)
+                } catch {
+                    client?.urlProtocol(self, didFailWithError: error)
+                }
+            }
+            override func stopLoading() {}
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [SpaceRefreshProto.self]
+        let session = URLSession(configuration: config)
+        let suite = "FamiliarSpaceSWR.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        var creds: [String: String] = [:]
+        let profiles = ServerProfiles(
+            kind: .cantrip,
+            defaults: defaults,
+            credentials: ServerCredentialStore(read: { creds[$0] }, write: { creds[$0] = $1 }, remove: { creds[$0] = nil })
+        )
+        let server = try profiles.add(ServerDraft(
+            name: "Mac", url: "https://cantrip.example", credential: "tok", tailscaleOnly: true
+        ))
+        try profiles.select(server)
+        let remote = CantripRemoteModel(urlSession: session, servers: profiles)
+        let store = FamiliarStore()
+        store.attach(to: remote)
+        store.stopPolling()
+
+        var seenRequests: [(method: String, path: String, bundleRev: String?, revalidate: String?)] = []
+        let refreshApplied = expectation(description: "Background SWR data-only refresh updates activeSpaceDetail")
+        let cancellable = store.$activeSpaceDetail.sink { detail in
+            if case .object(let metrics)? = detail?.data["metrics"],
+               case .object(let root)? = metrics["root"],
+               root["fps"] == .number(60) {
+                refreshApplied.fulfill()
+            }
+        }
+        SpaceRefreshProto.handler = { req in
+            let method = req.httpMethod ?? "GET"
+            let path = URLComponents(url: req.url!, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+            let bundleRev = req.value(forHTTPHeaderField: "X-Cantrip-Bundle-Revision")
+            let revalidate = req.value(forHTTPHeaderField: "X-Cantrip-Space-Revalidate")
+            seenRequests.append((method, path, bundleRev, revalidate))
+            if method == "GET" && path == "/api/v1/home/spaces/tl-1" {
+                return (200, Data("""
+                {
+                  "space": {"id": "tl-1", "name": "Telemetry", "pinned": true, "sources": ["tool"], "bundleRevision": "b1", "stateRevision": "s1", "refreshedAt": "2026-12-12T15:00:00Z", "refreshing": true},
+                  "bundle": {"html": "<main>TL</main>", "css": "", "js": "", "revision": "b1"},
+                  "state": {},
+                  "stateRevision": "s1",
+                  "data": {"metrics": {"root": {"fps": 30}}},
+                  "actions": [],
+                  "refreshAfter": 5
+                }
+                """.utf8))
+            }
+            if method == "POST" && path == "/api/v1/home/spaces/tl-1/refresh" {
+                return (200, Data("""
+                {
+                  "space": {"id": "tl-1", "name": "Telemetry", "pinned": true, "sources": ["tool"], "bundleRevision": "b1", "stateRevision": "s1", "refreshedAt": "2026-12-12T15:00:05Z", "refreshing": false},
+                  "bundleUnchanged": true,
+                  "bundleRevision": "b1",
+                  "state": {},
+                  "stateRevision": "s1",
+                  "data": {"metrics": {"root": {"fps": 60}}},
+                  "actions": [],
+                  "refreshAfter": 5
+                }
+                """.utf8))
+            }
+            return (200, Data(#"{"sessions":[]}"#.utf8))
+        }
+        addTeardownBlock { @MainActor in
+            cancellable.cancel()
+            store.stopPolling()
+            remote.setAppActive(false)
+            session.invalidateAndCancel()
+            SpaceRefreshProto.handler = nil
+            defaults.removePersistentDomain(forName: suite)
+        }
+
+        store.activeSpaceID = "tl-1"
+        await store.reloadActiveSpace(id: "tl-1", silent: false)
+        await fulfillment(of: [refreshApplied], timeout: 3.0)
+
+        let openReq = try XCTUnwrap(seenRequests.first { $0.method == "GET" && $0.path == "/api/v1/home/spaces/tl-1" })
+        XCTAssertEqual(openReq.revalidate, "1", "Opening a Space sends X-Cantrip-Space-Revalidate: 1")
+        let refreshReq = try XCTUnwrap(seenRequests.first { $0.method == "POST" && $0.path == "/api/v1/home/spaces/tl-1/refresh" })
+        XCTAssertEqual(refreshReq.bundleRev, "b1", "Immediate SWR follow-up sends X-Cantrip-Bundle-Revision to omit unchanged bundle")
+        XCTAssertEqual(store.activeSpaceDetail?.bundle.html, "<main>TL</main>", "Cached bundle HTML preserved across data-only refresh")
+        if case .object(let metrics)? = store.activeSpaceDetail?.data["metrics"],
+           case .object(let root)? = metrics["root"] {
+            XCTAssertEqual(root["fps"], .number(60), "Fresh telemetry applied to activeSpaceDetail")
+        } else {
+            XCTFail("Expected refreshed telemetry root on activeSpaceDetail")
+        }
+    }
+
     // MARK: - Chat Transcript Scroll Anchoring
 
     func testTranscriptScrollMetricsAndPolicy() {

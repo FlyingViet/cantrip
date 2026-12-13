@@ -197,6 +197,39 @@ describe("Phase 5 Windows Host: Specialist Agents, Shared Rules, Spaces & Sugges
     });
     expect(blockedAction.status).toBe(400);
 
+    // Data-only refresh & conditional bundle omission when X-Cantrip-Bundle-Revision matches.
+    const fullRefresh = await fetch(`${base}/api/v1/home/spaces/${created.space.id}/refresh`, {
+      method: "POST",
+      headers,
+      body: "{}",
+    });
+    expect(fullRefresh.status).toBe(200);
+    const fullPayload = (await fullRefresh.json()) as { bundle?: { html?: string; revision?: string }; bundleUnchanged?: boolean };
+    expect(fullPayload.bundle?.html).toBeTruthy();
+    const bundleRev = fullPayload.bundle?.revision ?? "";
+    expect(bundleRev).toBeTruthy();
+
+    const dataOnlyRefresh = await fetch(`${base}/api/v1/home/spaces/${created.space.id}/refresh`, {
+      method: "POST",
+      headers: { ...headers, "X-Cantrip-Bundle-Revision": bundleRev },
+      body: "{}",
+    });
+    expect(dataOnlyRefresh.status).toBe(200);
+    const dataOnlyPayload = (await dataOnlyRefresh.json()) as { bundle?: unknown; bundleUnchanged?: boolean; bundleRevision?: string };
+    expect(dataOnlyPayload.bundle).toBeUndefined();
+    expect(dataOnlyPayload.bundleUnchanged).toBe(true);
+    expect(dataOnlyPayload.bundleRevision).toBe(bundleRev);
+
+    const mismatchRefresh = await fetch(`${base}/api/v1/home/spaces/${created.space.id}/refresh`, {
+      method: "POST",
+      headers: { ...headers, "X-Cantrip-Bundle-Revision": "different-rev" },
+      body: "{}",
+    });
+    expect(mismatchRefresh.status).toBe(200);
+    const mismatchPayload = (await mismatchRefresh.json()) as { bundle?: { revision?: string }; bundleUnchanged?: boolean };
+    expect(mismatchPayload.bundle?.revision).toBe(bundleRev);
+    expect(mismatchPayload.bundleUnchanged).toBeUndefined();
+
     // Pin toggle + delete
     const unpin = await fetch(`${base}/api/v1/home/spaces/${created.space.id}/pin`, {
       method: "POST",

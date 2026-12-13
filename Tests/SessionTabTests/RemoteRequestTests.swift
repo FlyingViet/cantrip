@@ -499,8 +499,12 @@ extension SessionTabTests {
             }
             let lanPort = UInt16(lanPortReady!)
 
-            func lanHTTP(method: String, path: String, body: String = "", compact: Bool) async throws -> (wireBodyBytes: Int, json: [String: Any]) {
-                let extra = compact ? "X-Cantrip-Space-Data: compact\r\n" : ""
+            func lanHTTP(method: String, path: String, body: String = "", compact: Bool,
+                         extraHeaders: [String: String] = [:]) async throws -> (wireBodyBytes: Int, json: [String: Any]) {
+                var extra = compact ? "X-Cantrip-Space-Data: compact\r\n" : ""
+                for (k, v) in extraHeaders.sorted(by: { $0.key < $1.key }) {
+                    extra += "\(k): \(v)\r\n"
+                }
                 let bodyData = Data(body.utf8)
                 let req = "\(method) \(path) HTTP/1.1\r\n"
                     + "Host: cantrip.local\r\n"
@@ -553,6 +557,54 @@ extension SessionTabTests {
                          "Compact Space refresh must omit duplicate single-object rows while keeping root")
             precondition(compactRefresh.wireBodyBytes * 10 < legacyRefresh.wireBodyBytes * 7,
                          "Compact wire bytes (\(compactRefresh.wireBodyBytes)) should be substantially smaller than legacy (\(legacyRefresh.wireBodyBytes))")
+            precondition(compactRefresh.json["bundle"] != nil,
+                         "Refresh without X-Cantrip-Bundle-Revision must keep full bundle for older clients")
+
+            // Data-only refresh (`X-Cantrip-Bundle-Revision` matching): omits unchanged HTML/CSS/JS bundle.
+            let currentBundleRev = ((compactRefresh.json["bundle"] as? [String: Any])?["revision"] as? String)!
+            let dataOnlyRefresh = try await lanHTTP(
+                method: "POST",
+                path: "/api/v1/home/spaces/\(spaceID.uuidString)/refresh",
+                body: "{}",
+                compact: true,
+                extraHeaders: ["X-Cantrip-Bundle-Revision": currentBundleRev]
+            )
+            precondition(dataOnlyRefresh.json["bundle"] == nil,
+                         "Matching X-Cantrip-Bundle-Revision must omit bundle HTML/CSS/JS on POST /refresh")
+            precondition(dataOnlyRefresh.json["bundleUnchanged"] as? Bool == true,
+                         "Matching X-Cantrip-Bundle-Revision must set bundleUnchanged=true")
+            precondition(dataOnlyRefresh.json["bundleRevision"] as? String == currentBundleRev,
+                         "Data-only refresh must still include bundleRevision")
+            precondition(((dataOnlyRefresh.json["data"] as? [String: Any])?["metrics"] as? [String: Any])?["root"] != nil,
+                         "Data-only refresh must still return refreshed tool data")
+
+            // Mismatched `X-Cantrip-Bundle-Revision` returns full bundle so clients hot-reload edits.
+            let hotReloadRefresh = try await lanHTTP(
+                method: "POST",
+                path: "/api/v1/home/spaces/\(spaceID.uuidString)/refresh",
+                body: "{}",
+                compact: true,
+                extraHeaders: ["X-Cantrip-Bundle-Revision": UUID().uuidString]
+            )
+            precondition(hotReloadRefresh.json["bundle"] != nil && hotReloadRefresh.json["bundleUnchanged"] == nil,
+                         "Mismatched X-Cantrip-Bundle-Revision must return full bundle")
+
+            // Open stale-while-revalidate over HTTP (`X-Cantrip-Space-Revalidate: 1` + `?maxAge=0`)
+            // returns immediately with refreshing=true and omits unchanged bundle when revision matches.
+            let swrOpen = try await lanHTTP(
+                method: "GET",
+                path: "/api/v1/home/spaces/\(spaceID.uuidString)?maxAge=0",
+                compact: true,
+                extraHeaders: [
+                    "X-Cantrip-Bundle-Revision": currentBundleRev,
+                    "X-Cantrip-Space-Revalidate": "1",
+                ]
+            )
+            precondition(swrOpen.json["bundle"] == nil && swrOpen.json["bundleUnchanged"] as? Bool == true,
+                         "Revalidating GET with matching bundleRevision omits bundle")
+            precondition(((swrOpen.json["space"] as? [String: Any])?["refreshing"] as? Bool) == true,
+                         "Revalidating GET with stale tool data immediately starts background refresh")
+            await spaces.refresh(spaceID)
         }
         print("Large LAN TLS-PSK (>256 KB send/sendStream/Space refresh + graceful drain) tests passed")
     }

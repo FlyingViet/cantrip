@@ -344,6 +344,7 @@ enum FamiliarConnectService {
             if let account = writtenAccount, let value = writtenValue {
                 try secrets.set(value, for: account)
             }
+            HomeRelayPool.shared.invalidate(server: name)
             try hub.updateStrict { snapshot in
                 if let existingIdx = snapshot.servers.firstIndex(where: { $0.name.lowercased() == name }) {
                     snapshot.servers[existingIdx] = server
@@ -375,6 +376,7 @@ enum FamiliarConnectService {
                     do { try secrets.write(stale, prior) } catch { rollbackErrors.append("stale-restore: \(error.localizedDescription)") }
                 }
             }
+            HomeRelayPool.shared.invalidate(server: name)
             if !rollbackErrors.isEmpty {
                 Log.write("familiar-connect: rollback incomplete for '\(name)': \(rollbackErrors.joined(separator: "; "))")
                 throw CantripHomeError(500, "Connection save failed and rollback encountered errors: \(rollbackErrors.joined(separator: "; "))")

@@ -130,6 +130,9 @@ final class CantripRemoteModel: ObservableObject {
     @Published var homeSpacesSupported = true
     @Published var homeSpacesError: String?
     @Published var isLoadingHomeSpaces = false
+    /// In-memory cache of the last loaded Space HTML/CSS/JS bundle per Space ID so re-opens and
+    /// data-only refreshes skip re-downloading unchanged bundles when `bundleRevision` matches.
+    var cachedHomeSpaceBundles: [String: CantripSpaceBundle] = [:]
     /// Each listed view's resolved card for its thumbnail, by view ID (a view's screen keeps it current too).
     @Published var homeViewThumbnails: [String: CantripHomeViewDetail] = [:]
     /// Tasks → Upcoming: everything set to run later, in the Mac's groups and order.
@@ -1057,6 +1060,7 @@ final class CantripRemoteModel: ObservableObject {
             homeSpacesSupported = true
             homeSpacesError = nil
             homeSpacesFetched = nil
+            cachedHomeSpaceBundles = [:]
             isLoadingHomeSpaces = false
             homeViewThumbnails = [:]
             homeViewThumbnailsFetchedAt = [:]
@@ -1202,6 +1206,7 @@ final class CantripRemoteModel: ObservableObject {
             homeSpacesSupported = true
             homeSpacesError = nil
             homeSpacesFetched = nil
+            cachedHomeSpaceBundles = [:]
             isLoadingHomeSpaces = false
             homeViewThumbnails = [:]
             homeViewThumbnailsFetchedAt = [:]

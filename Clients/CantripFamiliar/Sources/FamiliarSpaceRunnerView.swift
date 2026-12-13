@@ -298,7 +298,7 @@ struct FamiliarSpaceRunnerView: View {
                         Task {
                             if let refreshed = await store.refreshActiveSpaceSources() {
                                 let dataMap = refreshed.data.mapValues(\.any)
-                                bridgeEvents.pushData(dataMap)
+                                bridgeEvents.pushData(refreshed.data)
                                 bridgeEvents.resolve(reqID, ok: true, value: dataMap)
                             } else {
                                 bridgeEvents.resolve(reqID, ok: false, value: "Could not refresh data")
@@ -486,35 +486,49 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         context.coordinator.schemeHandler = handler
+        context.coordinator.isDocumentLoaded = false
         context.coordinator.loadedBundleRevision = detail.bundle.revision
         context.coordinator.loadedStateRevision = detail.stateRevision
+        context.coordinator.bakedStateRevision = detail.stateRevision
+        context.coordinator.bakedData = detail.data
+        context.coordinator.latestDetail = detail
         context.coordinator.lastViewport = viewport
         bridge.webView = webView
+        bridge.recordBakedData(detail.data)
         webView.load(URLRequest(url: handler.entryURL))
         return webView
     }
 
     func updateUIView(_ webView: WKWebView, context: Context) {
         context.coordinator.parent = self
+        context.coordinator.latestDetail = detail
         bridge.webView = webView
         if context.coordinator.loadedBundleRevision != detail.bundle.revision {
+            context.coordinator.isDocumentLoaded = false
             context.coordinator.loadedBundleRevision = detail.bundle.revision
             context.coordinator.loadedStateRevision = detail.stateRevision
+            context.coordinator.bakedStateRevision = detail.stateRevision
+            context.coordinator.bakedData = detail.data
             context.coordinator.lastViewport = viewport
+            bridge.recordBakedData(detail.data)
             let html = FamiliarSpaceKit.buildHTML(detail: detail, viewport: viewport)
             context.coordinator.schemeHandler?.update(html: html)
             if let url = context.coordinator.schemeHandler?.entryURL {
                 webView.load(URLRequest(url: url))
             }
         } else {
-            if context.coordinator.loadedStateRevision != detail.stateRevision {
-                context.coordinator.loadedStateRevision = detail.stateRevision
-                bridge.pushState(detail.state.mapValues(\.any))
-                bridge.pushData(detail.data.mapValues(\.any))
+            if context.coordinator.isDocumentLoaded {
+                if context.coordinator.loadedStateRevision != detail.stateRevision {
+                    context.coordinator.loadedStateRevision = detail.stateRevision
+                    bridge.pushState(detail.state.mapValues(\.any))
+                }
+                _ = bridge.pushDataIfChanged(detail.data)
             }
             if context.coordinator.lastViewport != viewport {
                 context.coordinator.lastViewport = viewport
-                bridge.pushViewport(viewport)
+                if context.coordinator.isDocumentLoaded {
+                    bridge.pushViewport(viewport)
+                }
             }
         }
     }
@@ -526,8 +540,12 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKScriptMessageHandler, WKNavigationDelegate, WKUIDelegate {
         var parent: FamiliarSpaceWebView
         var schemeHandler: FamiliarSpaceSchemeHandler?
+        var isDocumentLoaded = false
         var loadedBundleRevision: String = ""
         var loadedStateRevision: String = ""
+        var bakedStateRevision: String = ""
+        var bakedData: [String: CantripAnyJSON] = [:]
+        var latestDetail: CantripSpaceDetail?
         var lastViewport: FamiliarSpaceViewport?
 
         init(parent: FamiliarSpaceWebView) {
@@ -535,8 +553,20 @@ private struct FamiliarSpaceWebView: UIViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if let lastViewport {
-                parent.bridge.pushViewport(lastViewport)
+            Task { @MainActor in
+                isDocumentLoaded = true
+                if let latest = latestDetail {
+                    if latest.stateRevision != bakedStateRevision {
+                        loadedStateRevision = latest.stateRevision
+                        parent.bridge.pushState(latest.state.mapValues(\.any))
+                    }
+                    if latest.data != bakedData {
+                        parent.bridge.pushData(latest.data)
+                    }
+                }
+                if let lastViewport {
+                    parent.bridge.pushViewport(lastViewport)
+                }
             }
         }
 

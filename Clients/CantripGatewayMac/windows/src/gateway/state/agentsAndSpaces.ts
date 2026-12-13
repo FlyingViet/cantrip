@@ -30,7 +30,9 @@ import {
   type AgentDraftTurn,
   type ProactiveSuggestion,
   type SharedRule,
+  type SpaceBundle,
   type SpaceDetail,
+  type SpaceDetailResponse,
   type SpaceSummary,
   type SpecialistAgent,
   type SuggestionConfig,
@@ -190,6 +192,32 @@ export async function refreshSpaces(): Promise<void> {
   }
 }
 
+function mergeSpaceDetail(res: SpaceDetailResponse, existingBundle?: SpaceBundle | null): SpaceDetail {
+  if (!res || !res.space || typeof res.space.id !== "string") {
+    throw new Error("The host sent an incomplete Space payload.");
+  }
+  if (res.bundle && typeof res.bundle.html === "string") {
+    return res as SpaceDetail;
+  }
+  const existingRev = existingBundle?.revision?.trim().toLowerCase() ?? "";
+  const matchedRev =
+    res.bundleUnchanged === true
+    || (Boolean(existingRev) && res.bundleRevision?.trim().toLowerCase() === existingRev)
+    || (Boolean(existingRev) && res.space.bundleRevision?.trim().toLowerCase() === existingRev);
+  if (existingBundle && matchedRev) {
+    return {
+      space: res.space,
+      bundle: existingBundle,
+      state: res.state ?? {},
+      stateRevision: res.stateRevision ?? res.space.stateRevision ?? "",
+      data: res.data ?? {},
+      actions: res.actions ?? [],
+      refreshAfter: res.refreshAfter ?? 15,
+    };
+  }
+  throw new Error("The host sent an incomplete Space bundle.");
+}
+
 export async function loadSpaceDetail(id: string): Promise<SpaceDetail | null> {
   const gen = (spaceLoadGeneration.get(id) ?? 0) + 1;
   spaceLoadGeneration.set(id, gen);
@@ -204,10 +232,10 @@ export async function loadSpaceDetail(id: string): Promise<SpaceDetail | null> {
     spaceDetailLoading.value = nextLoading;
   });
   try {
-    const detail = await fetchHomeSpace(id);
-    if (!detail || !detail.space || typeof detail.space.id !== "string" || !detail.bundle || typeof detail.bundle.html !== "string") {
-      throw new Error("The host sent an incomplete Space bundle.");
-    }
+    const existing = spaceDetails.value.get(id);
+    const knownRev = existing?.bundle?.revision ?? null;
+    const raw = await fetchHomeSpace(id, { knownBundleRevision: knownRev, revalidate: true });
+    const detail = mergeSpaceDetail(raw, existing?.bundle);
     if (spaceLoadGeneration.get(id) !== gen) return detail;
     batch(() => {
       const next = new Map(spaceDetails.value);
@@ -224,6 +252,9 @@ export async function loadSpaceDetail(id: string): Promise<SpaceDetail | null> {
       nextLoading.delete(id);
       spaceDetailLoading.value = nextLoading;
     });
+    if (detail.space.refreshing) {
+      void triggerRefreshSpace(detail.space.id).catch(() => {});
+    }
     return detail;
   } catch (error) {
     if (spaceLoadGeneration.get(id) !== gen) return null;
@@ -361,7 +392,9 @@ export async function saveSpaceState(
 }
 
 export async function triggerRefreshSpace(spaceID: string): Promise<SpaceDetail> {
-  const detail = await apiRefreshSpace(spaceID);
+  const existing = spaceDetails.value.get(spaceID);
+  const raw = await apiRefreshSpace(spaceID, { knownBundleRevision: existing?.bundle?.revision ?? null });
+  const detail = mergeSpaceDetail(raw, existing?.bundle);
   const next = new Map(spaceDetails.value);
   next.set(detail.space.id, detail);
   batch(() => {
