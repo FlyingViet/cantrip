@@ -1408,6 +1408,9 @@ struct ChatView: View {
     var transcriptList: some View {
         ChatTranscriptScrollView(
             scrollRequest: vm.scrollToLatestRequest,
+            sendPromptNonce: vm.sendPromptScrollNonce,
+            sendPromptAnchorID: vm.sendPromptAnchorID,
+            sendPromptWasEmpty: vm.sendPromptWasEmpty,
             scrollToTargetID: jumpToTurnID,
             scrollToTargetNonce: jumpToTurnNonce,
             prependRevision: vm.historyPrependRevision,

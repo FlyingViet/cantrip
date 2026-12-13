@@ -897,6 +897,17 @@ and conversation resets. A missing cursor returns 409, prompting a refresh.
 Authenticated `GET /api/v1/sessions/{id}/messages/{messageID}` returns full
 message details, using a separate host encoding queue.
 
+Session snapshots advertise `supportsSSE` for non-private sessions. Clients can
+open authenticated HTTP/1.1 chunked Server-Sent Events streams at
+`GET /api/v1/sessions/{id}/events`, `GET /api/v1/home/events`, and
+`GET /api/v1/home/familiar/events` (with optional `Last-Event-ID` replay) to
+receive live `textDelta`, compact `thinkingSummary` (step title + byte count
+without raw multi-KB reasoning text), `stepDelta`, `status`, and `turnComplete`
+events plus periodic `: ping` keepalives (`Cache-Control: no-cache, no-store`,
+`X-Accel-Buffering: no`) served on an isolated non-blocking broker queue.
+Clients automatically fall back to `?afterMessageID=<UUID>` incremental delta
+polling if SSE disconnects, stalls, or targets an older host.
+
 Tab-list polling remains single-flight: about 1.5 seconds between active/error refreshes,
 5 seconds while idle, and paused while the client is inactive/hidden. A
 successful tab-list read is applied immediately. A failed conversation read

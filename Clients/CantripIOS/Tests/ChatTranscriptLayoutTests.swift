@@ -10,6 +10,10 @@ private final class TranscriptLayoutModel: ObservableObject {
     @Published var viewportHeight: CGFloat = 500
     @Published var viewportWidth: CGFloat?
     @Published var scrollRequest = 0
+    @Published var sendPromptNonce = 0
+    var sendPromptAnchorID: AnyHashable?
+    var sendPromptWasEmpty = false
+    @Published var sentRows: [HistoryRow] = []
     @Published var markdown = ""
     @Published var prompt = ""
     @Published var history: [HistoryRow] = []
@@ -50,6 +54,9 @@ private struct TranscriptLayoutHarness: View {
 
     var body: some View {
         ChatTranscriptScrollView(scrollRequest: model.scrollRequest,
+                                 sendPromptNonce: model.sendPromptNonce,
+                                 sendPromptAnchorID: model.sendPromptAnchorID,
+                                 sendPromptWasEmpty: model.sendPromptWasEmpty,
                                  prependRevision: model.prependRevision,
                                  prependAnchor: model.prependAnchor,
                                  loadOlder: { model.requestHistory() }) {
@@ -63,6 +70,12 @@ private struct TranscriptLayoutHarness: View {
                 Text("Message \(index)")
                     .frame(maxWidth: .infinity)
                     .frame(height: model.heights[index])
+            }
+            ForEach(model.sentRows) { row in
+                Text("Sent message")
+                    .frame(maxWidth: .infinity)
+                    .frame(height: row.height)
+                    .id(row.id)
             }
             if !model.markdown.isEmpty {
                 Markdown(model.markdown)
@@ -626,6 +639,116 @@ final class ChatTranscriptLayoutTests: XCTestCase {
             beforeOffset + heightDelta,
             accuracy: 4,
             "Rows resizing strictly above a scrolled-up reader must compensate offset so visible content stays pinned"
+        )
+    }
+
+    func testSendTransitionScrollsNewPromptToTopReservesAnswerSpaceAndCollapsesWhenFilled() async throws {
+        for (label, width, height) in [
+            ("Folded iPhone", CGFloat(393), CGFloat(560)),
+            ("Unfolded iPhone Duo", CGFloat(820), CGFloat(440)),
+        ] {
+            let model = TranscriptLayoutModel()
+            model.viewportWidth = width
+            model.viewportHeight = height
+            model.heights = [300, 500, 300]
+            let (window, controller) = try host(model)
+            defer { window.isHidden = true }
+
+            let before = try await settle(controller)
+            let baselineTotalHeight = before.contentSize.height
+            assertAtBottom(before)
+
+            // Trigger user send: append new user prompt row and arm prompt-to-top send stage.
+            let promptRow = TranscriptLayoutModel.HistoryRow(height: 64)
+            model.sentRows = [promptRow]
+            model.sendPromptAnchorID = AnyHashable(promptRow.id)
+            model.sendPromptWasEmpty = false
+            model.sendPromptNonce += 1
+
+            try await Task.sleep(for: .milliseconds(550))
+            controller.view.layoutIfNeeded()
+            let afterSend = try XCTUnwrap(scrollView(in: controller.view))
+
+            // Dynamic trailing space must be reserved below the new exchange so the prompt sits at top.
+            XCTAssertGreaterThan(
+                afterSend.contentSize.height,
+                baselineTotalHeight + 180,
+                "\(label): Send stage should reserve trailing answer space beneath the newly sent prompt"
+            )
+            XCTAssertGreaterThan(
+                afterSend.contentOffset.y,
+                baselineTotalHeight - 90,
+                "\(label): Newly sent prompt must scroll smoothly to the top of the viewport"
+            )
+            let pinnedOffset = afterSend.contentOffset.y
+            let stageContentHeight = afterSend.contentSize.height
+
+            // Stream assistant tokens underneath (+140 pt): trailing spacer shrinks 1:1 so prompt never jumps.
+            let replyRow = TranscriptLayoutModel.HistoryRow(height: 140)
+            model.sentRows = [promptRow, replyRow]
+            let midStream = try await settle(controller)
+            XCTAssertEqual(
+                midStream.contentSize.height,
+                stageContentHeight,
+                accuracy: 16,
+                "\(label): Total scroll height should remain steady as trailing spacer yields to streamed tokens"
+            )
+            XCTAssertEqual(
+                midStream.contentOffset.y,
+                pinnedOffset,
+                accuracy: 16,
+                "\(label): Anchored user prompt must stay steady at top during streaming deltas"
+            )
+
+            // Once streamed reply fills past the viewport height, trailing spacer collapses cleanly to 0.
+            let fullReply = TranscriptLayoutModel.HistoryRow(height: height + 180)
+            model.sentRows = [promptRow, fullReply]
+            let afterFill = try await settle(controller)
+            let expectedUnspaced = baselineTotalHeight + 14 + 64 + 14 + (height + 180)
+            XCTAssertEqual(
+                afterFill.contentSize.height,
+                expectedUnspaced,
+                accuracy: 16,
+                "\(label): Trailing spacer must collapse to 0 once reply fills the viewport"
+            )
+            assertAtBottom(afterFill)
+        }
+    }
+
+    func testSendTransitionRespectsManualScrollAwayWithoutStealingPosition() async throws {
+        let model = TranscriptLayoutModel()
+        model.viewportWidth = 393
+        model.viewportHeight = 560
+        model.heights = [320, 480, 320]
+        let (window, controller) = try host(model)
+        defer { window.isHidden = true }
+
+        _ = try await settle(controller)
+        let promptRow = TranscriptLayoutModel.HistoryRow(height: 64)
+        model.sentRows = [promptRow]
+        model.sendPromptAnchorID = AnyHashable(promptRow.id)
+        model.sendPromptWasEmpty = false
+        model.sendPromptNonce += 1
+        try await Task.sleep(for: .milliseconds(500))
+        controller.view.layoutIfNeeded()
+        let scroll = try XCTUnwrap(scrollView(in: controller.view))
+
+        // User manually scrolls way up to re-read an earlier message.
+        scroll.delegate?.scrollViewWillBeginDragging?(scroll)
+        _ = try await settle(controller)
+        scroll.setContentOffset(CGPoint(x: 0, y: 120), animated: false)
+        scroll.delegate?.scrollViewDidEndDragging?(scroll, willDecelerate: false)
+        _ = try await settle(controller)
+        let readerOffset = scroll.contentOffset.y
+
+        // Streamed assistant reply arrives below: MUST NOT snap or steal the user's scroll position.
+        model.sentRows = [promptRow, TranscriptLayoutModel.HistoryRow(height: 220)]
+        let afterDelta = try await settle(controller)
+        XCTAssertEqual(
+            afterDelta.contentOffset.y,
+            readerOffset,
+            accuracy: 6,
+            "Streaming updates during send stage must never steal a manually scrolled-up user's viewport"
         )
     }
 }

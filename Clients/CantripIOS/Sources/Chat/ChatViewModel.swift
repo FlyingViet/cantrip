@@ -9,9 +9,18 @@ final class ChatViewModel: ObservableObject {
     @Published var remoteIsStreaming = false
     @Published var remoteDeliveryMode: CantripDeliveryMode = .auto
     @Published var scrollToLatestRequest = 0
+    @Published var sendPromptScrollNonce = 0
+    var sendPromptAnchorID: AnyHashable?
+    var sendPromptWasEmpty = false
     @Published var historyPrependRevision = 0
     @Published var tabMetadata = ChatTabMetadata()
     @Published var tabActionError: String?
+
+    func triggerSendPromptScroll(anchorID: AnyHashable?, wasEmpty: Bool) {
+        sendPromptAnchorID = anchorID
+        sendPromptWasEmpty = wasEmpty
+        sendPromptScrollNonce += 1
+    }
 
     var tabTitle: String {
         if activeLane.usesCantripRemote {
@@ -157,14 +166,16 @@ final class ChatViewModel: ObservableObject {
             return
         }
 
-        scrollToLatestRequest += 1
-        turns.append(ChatTurn(role: .user, text: text, executionLane: lane))
+        let wasEmpty = turns.isEmpty
+        let userTurn = ChatTurn(role: .user, text: text, executionLane: lane)
+        turns.append(userTurn)
         let assistant = ChatTurn(
             role: .assistant,
             streaming: true,
             executionLane: lane
         )
         turns.append(assistant)
+        triggerSendPromptScroll(anchorID: AnyHashable(userTurn.id), wasEmpty: wasEmpty)
         let pending = PendingHermesRun(
             idempotencyKey: "ios-\(UUID().uuidString)",
             assistantTurnID: assistant.id,
@@ -232,7 +243,9 @@ final class ChatViewModel: ObservableObject {
         speechTableHeader = nil
         if speakReply { voice.beginReply() }
 
-        scrollToLatestRequest += 1
+        let wasEmpty = turns.isEmpty && remote.outboxItems(forSession: targetSessionID).isEmpty
+        let isQueuedSend = (remoteDeliveryMode == .queue || remoteDeliveryMode == .auto)
+            && remote.selectedSession?.isStreaming == true
         let usesOutbox = images.isEmpty && video == nil && files.isEmpty && macContext == nil
             && !(remoteDeliveryMode == .auto && targetSessionID == remote.selectedSessionID && remote.chatInputRequest != nil)
             && remote.supportsOutbox(forSession: targetSessionID)
@@ -247,25 +260,35 @@ final class ChatViewModel: ObservableObject {
                 replyTo: replyTo,
                 replyPreview: outboxPreview
             )
-            if case .enqueued = outcome {
+            if case .enqueued(let outboxID) = outcome {
                 remoteDeliveryMode = .auto
+                if isQueuedSend {
+                    scrollToLatestRequest += 1
+                } else {
+                    triggerSendPromptScroll(
+                        anchorID: AnyHashable("outbox:\(outboxID.uuidString)"),
+                        wasEmpty: wasEmpty
+                    )
+                }
+                return true
+            }
+            if outcome == .sentImmediately {
                 scrollToLatestRequest += 1
                 return true
             }
-            return outcome == .sentImmediately
+            return false
         }
 
-        let isQueuedSend = (remoteDeliveryMode == .queue || remoteDeliveryMode == .auto)
-            && remote.selectedSession?.isStreaming == true
         if !isQueuedSend {
-            turns.append(ChatTurn(
+            let userTurn = ChatTurn(
                 role: .user,
                 text: text + (video.map { "\n\nVideo: \($0.name)" } ?? "")
                     + files.map { "\n\n📎 \($0.name)" }.joined(),
                 executionLane: activeLane,
                 images: images.map(ChatMessageImage.init),
                 replyTo: replyPreview
-            ))
+            )
+            turns.append(userTurn)
             turns.append(
                 ChatTurn(
                     role: .assistant,
@@ -273,6 +296,9 @@ final class ChatViewModel: ObservableObject {
                     executionLane: activeLane
                 )
             )
+            triggerSendPromptScroll(anchorID: AnyHashable(userTurn.id), wasEmpty: wasEmpty)
+        } else {
+            scrollToLatestRequest += 1
         }
         sending = true
         runStatusText = "Sending to Cantrip…"

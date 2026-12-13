@@ -109,6 +109,9 @@ struct FamiliarChatView: View {
     @State private var showQueue = false
     @State private var chatAvailableHeight: CGFloat = 600
     @State private var scrollToLatestRequest = 0
+    @State private var sendPromptScrollNonce = 0
+    @State private var sendPromptAnchorID: AnyHashable? = nil
+    @State private var sendPromptWasEmpty = false
     @State private var settleIfFollowingRequest = 0
     @FocusState private var composerFocused: Bool
 
@@ -428,6 +431,9 @@ struct FamiliarChatView: View {
     private var transcript: some View {
         FamiliarTranscriptScrollView(
             scrollRequest: scrollToLatestRequest,
+            sendPromptNonce: sendPromptScrollNonce,
+            sendPromptAnchorID: sendPromptAnchorID,
+            sendPromptWasEmpty: sendPromptWasEmpty,
             settleIfFollowingRequest: settleIfFollowingRequest,
             scrollToMessageID: jumpToMessageID,
             scrollToMessageNonce: jumpToMessageNonce,
@@ -705,16 +711,17 @@ struct FamiliarChatView: View {
         guard !text.isEmpty, !isSending else { return }
         let mode = deliveryMode
         let pendingReply = replyDraft
+        let isQueuedSend = (mode == .queue || mode == .auto) && isStreaming
         draft = ""
         replyDraft = nil
         isSending = true
-        scrollToLatestRequest += 1
         Task {
             defer { isSending = false }
             if remote.selectedSession == nil && !remote.isFamiliarSelected && !remote.isHomeSelected {
                 await remote.selectFamiliar()
             }
             let targetID = remote.selectedSession?.id ?? remote.selectedSessionID ?? CantripFamiliarIdentity.sessionID
+            let wasEmpty = messages.isEmpty && remote.outboxItems(forSession: targetID).isEmpty
             let replyPreview = pendingReply.map {
                 CantripOutboxReplyPreview(author: $0.displayAuthor, excerpt: $0.excerpt)
             }
@@ -726,11 +733,18 @@ struct FamiliarChatView: View {
                 replyPreview: replyPreview
             )
             switch outcome {
-            case .enqueued:
+            case .enqueued(let outboxID):
                 deliveryMode = .auto
-                scrollToLatestRequest += 1
+                if isQueuedSend {
+                    scrollToLatestRequest += 1
+                } else {
+                    sendPromptAnchorID = AnyHashable("outbox:\(outboxID.uuidString)")
+                    sendPromptWasEmpty = wasEmpty
+                    sendPromptScrollNonce += 1
+                }
             case .sentImmediately:
                 deliveryMode = .auto
+                scrollToLatestRequest += 1
                 await store.refreshAll(silent: true)
             case .failed:
                 if draft.isEmpty { draft = text }

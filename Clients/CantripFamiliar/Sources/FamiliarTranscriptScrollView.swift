@@ -154,6 +154,9 @@ enum FamiliarTranscriptScrollPolicy {
 struct FamiliarTranscriptScrollView<Content: View>: View {
     /// Increment to force-follow and jump to the latest message (user send, push notification, Ask Familiar).
     var scrollRequest = 0
+    var sendPromptNonce = 0
+    var sendPromptAnchorID: AnyHashable? = nil
+    var sendPromptWasEmpty = false
     /// Increment when Chat becomes visible again (tab switch, Space close) to settle at bottom ONLY if following.
     var settleIfFollowingRequest = 0
     var scrollToMessageID: String? = nil
@@ -165,11 +168,13 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     @Environment(\.cantripTranscriptWidthFreeze) private var widthFreeze
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var followsBottom = true
     @State private var userIsScrolling = false
     @State private var scrollPhase = ScrollPhase.idle
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var prependAnchorState = HistoryPrependAnchor()
+    @State private var sendStage = TranscriptSendStageState()
     @State private var tracker = FamiliarTranscriptFollowTracker()
     @State private var layoutState = CantripAdaptiveTranscriptState()
 
@@ -194,6 +199,12 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
                     state: layoutState,
                     content: content
                 )
+                if sendStage.spacerHeight > 0 {
+                    Color.clear
+                        .frame(height: sendStage.spacerHeight)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
                 Color.clear
                     .frame(height: 1)
                     .id(Self.endID)
@@ -215,7 +226,10 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
         }
         .scrollPosition($position)
         .defaultScrollAnchor(.bottom, for: .initialOffset)
-        .defaultScrollAnchor(followsBottom ? .bottom : .top, for: .sizeChanges)
+        .defaultScrollAnchor(
+            sendStage.isHoldingPromptAtTop ? .top : (followsBottom ? .bottom : .top),
+            for: .sizeChanges
+        )
         .defaultScrollAnchor(.top, for: .alignment)
         .scrollDismissesKeyboard(.interactively)
         .onUpwardHistoryScroll(prependRevision: prependRevision, perform: loadOlder)
@@ -225,6 +239,11 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             let previousOffsetY = tracker.lastOffsetY
             tracker.lastOffsetY = metrics.contentOffsetY
             tracker.latestMetrics = metrics
+            let realContentHeight = max(0, metrics.contentHeight - sendStage.spacerHeight - 1)
+            let viewportHeight = max(0, metrics.containerHeight - metrics.topInset - metrics.bottomInset)
+            let visibleMaxY = metrics.contentOffsetY + metrics.containerHeight
+            tracker.lastRealContentHeight = realContentHeight
+            tracker.lastViewportHeight = viewportHeight
             layoutState.visibleRect = CGRect(
                 x: 0,
                 y: metrics.contentOffsetY,
@@ -232,15 +251,46 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
                 height: metrics.containerHeight
             )
             layoutState.topInset = metrics.topInset
-            guard userIsScrolling else { return }
-            let next = TranscriptFollowPolicy.followsBottomWhileScrolling(
-                currentFollows: followsBottom,
-                previousOffsetY: previousOffsetY,
-                currentOffsetY: metrics.contentOffsetY,
-                distanceFromBottom: metrics.distanceFromBottom
-            )
-            if next != followsBottom {
-                followsBottom = next
+
+            if let pending = tracker.pendingSendScroll,
+               sendStage.isActive, !sendStage.userScrolledAway, !userIsScrolling,
+               metrics.contentHeight >= sendStage.baselineContentHeight + sendStage.spacerHeight - 1 {
+                tracker.pendingSendScroll = nil
+                performSendPromptScroll(proxy, anchor: pending.anchor, animated: pending.animated)
+            }
+
+            if userIsScrolling {
+                let movedUp = previousOffsetY.map { metrics.contentOffsetY < $0 - 1 } ?? false
+                if sendStage.isActive,
+                   movedUp || metrics.distanceFromBottom > TranscriptFollowPolicy.upwardDisengageDistance {
+                    var nextStage = sendStage
+                    nextStage.handleUserScroll(visibleMaxY: visibleMaxY, realContentHeight: realContentHeight)
+                    applySendStageWithoutAnimation(nextStage)
+                }
+                let next = TranscriptFollowPolicy.followsBottomWhileScrolling(
+                    currentFollows: followsBottom,
+                    previousOffsetY: previousOffsetY,
+                    currentOffsetY: metrics.contentOffsetY,
+                    distanceFromBottom: metrics.distanceFromBottom
+                )
+                if next != followsBottom {
+                    followsBottom = next
+                }
+                return
+            }
+
+            if sendStage.isActive {
+                var nextStage = sendStage
+                nextStage.updateLayout(
+                    realContentHeight: realContentHeight,
+                    viewportHeight: viewportHeight,
+                    visibleMaxY: visibleMaxY
+                )
+                if abs(nextStage.spacerHeight - sendStage.spacerHeight) > 0.5
+                    || nextStage.isActive != sendStage.isActive
+                    || nextStage.userScrolledAway != sendStage.userScrolledAway {
+                    applySendStageWithoutAnimation(nextStage)
+                }
             }
         }
         .onScrollPhaseChange { oldPhase, newPhase, context in
@@ -253,6 +303,10 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
                 || newPhase == .decelerating
             if userIsScrolling {
                 tracker.userInteracted = true
+                if tracker.pendingSendScroll != nil {
+                    tracker.pendingSendScroll = nil
+                    tracker.sendScrollGeneration += 1
+                }
             }
             scrollPhase = newPhase
 
@@ -269,13 +323,26 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             }
 
             if endedUserScroll {
+                if sendStage.userScrolledAway {
+                    let realHeight = max(0, metrics.contentHeight - sendStage.spacerHeight - 1)
+                    let viewportHeight = max(0, metrics.containerHeight - metrics.topInset - metrics.bottomInset)
+                    var nextStage = sendStage
+                    nextStage.updateLayout(
+                        realContentHeight: realHeight,
+                        viewportHeight: viewportHeight,
+                        visibleMaxY: metrics.contentOffsetY + metrics.containerHeight
+                    )
+                    if nextStage != sendStage {
+                        applySendStageWithoutAnimation(nextStage)
+                    }
+                }
                 followsBottom = TranscriptFollowPolicy.followsBottomAfterScrollEnded(
                     currentFollows: followsBottom,
                     distanceFromBottom: metrics.distanceFromBottom
                 )
             }
 
-            if newPhase == .idle,
+            if newPhase == .idle, !sendStage.isHoldingPromptAtTop,
                FamiliarTranscriptScrollPolicy.actionOnScrollIdle(
                    metrics: metrics,
                    followsBottom: followsBottom,
@@ -289,7 +356,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             FamiliarTranscriptLayoutSample($0)
         } action: { _, sample in
             tracker.latestMetrics = sample.metrics
-            guard widthFreeze?.isFrozen != true else { return }
+            guard widthFreeze?.isFrozen != true, !sendStage.isHoldingPromptAtTop else { return }
             if FamiliarTranscriptScrollPolicy.actionOnLayoutChange(
                 metrics: sample.metrics,
                 followsBottom: followsBottom,
@@ -315,14 +382,23 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
         .onChange(of: scrollRequest) { _, _ in
             scrollToLatest(proxy)
         }
+        .onChange(of: sendPromptNonce) { _, _ in
+            beginSendPromptTransition(proxy)
+        }
         .onChange(of: scrollToMessageNonce) { _, _ in
             guard let target = scrollToMessageID else { return }
+            applySendStageWithoutAnimation(TranscriptSendStageState())
             followsBottom = false
-            withAnimation(.easeOut(duration: 0.2)) {
+            if reduceMotion {
                 proxy.scrollTo(target, anchor: .center)
+            } else {
+                withAnimation(.easeOut(duration: 0.2)) {
+                    proxy.scrollTo(target, anchor: .center)
+                }
             }
         }
         .onChange(of: settleIfFollowingRequest) { _, _ in
+            guard !sendStage.isHoldingPromptAtTop else { return }
             if canFollow {
                 followToLatest(proxy, metrics: tracker.latestMetrics)
             } else if !userIsScrolling, !prependAnchorState.isRestoring,
@@ -335,7 +411,8 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
             // without ever disturbing a user who has already scrolled up.
             for delay in [150, 400, 900] {
                 guard (try? await Task.sleep(for: .milliseconds(delay))) != nil else { return }
-                guard canFollow, !tracker.userInteracted, let metrics = tracker.latestMetrics, metrics.needsBottomCorrection else { continue }
+                guard canFollow, !sendStage.isActive, !tracker.userInteracted,
+                      let metrics = tracker.latestMetrics, metrics.needsBottomCorrection else { continue }
                 toLatest(proxy, metrics: metrics)
             }
         }
@@ -366,7 +443,79 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
         followsBottom && !userIsScrolling && !prependAnchorState.isRestoring
     }
 
+    private func applySendStageWithoutAnimation(_ next: TranscriptSendStageState) {
+        var instant = Transaction(animation: nil)
+        instant.disablesAnimations = true
+        withTransaction(instant) {
+            sendStage = next
+        }
+    }
+
+    private func beginSendPromptTransition(_ proxy: ScrollViewProxy) {
+        followsBottom = true
+        tracker.userInteracted = true
+        tracker.generation += 1
+        tracker.sendScrollGeneration += 1
+
+        var nextStage = TranscriptSendStageState()
+        nextStage.beginSend(
+            priorRealContentHeight: tracker.lastRealContentHeight,
+            viewportHeight: tracker.lastViewportHeight,
+            wasEmpty: sendPromptWasEmpty,
+            anchorID: sendPromptAnchorID
+        )
+        applySendStageWithoutAnimation(nextStage)
+
+        let generation = tracker.sendScrollGeneration
+        let anchor = sendPromptAnchorID
+        let shouldAnimate = !reduceMotion
+        tracker.pendingSendScroll = (generation: generation, anchor: anchor, animated: shouldAnimate)
+
+        Task { @MainActor in
+            await Task.yield()
+            guard generation == tracker.sendScrollGeneration,
+                  let pending = tracker.pendingSendScroll,
+                  pending.generation == generation,
+                  !userIsScrolling, !sendStage.userScrolledAway else { return }
+            if sendStage.spacerHeight == 0 {
+                tracker.pendingSendScroll = nil
+                performSendPromptScroll(proxy, anchor: pending.anchor, animated: pending.animated)
+            }
+        }
+    }
+
+    private func performSendPromptScroll(
+        _ proxy: ScrollViewProxy,
+        anchor: AnyHashable?,
+        animated: Bool
+    ) {
+        let perform = {
+            if let anchor {
+                proxy.scrollTo(anchor, anchor: .top)
+            } else {
+                let targetY = max(0, sendStage.baselineContentHeight - TranscriptSendStagePolicy.topMargin)
+                position.scrollTo(y: targetY)
+            }
+        }
+        if let animation = TranscriptSendStagePolicy.scrollAnimation(reduceMotion: !animated) {
+            withAnimation(animation) {
+                perform()
+            }
+        } else {
+            var instant = Transaction(animation: nil)
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                perform()
+            }
+        }
+    }
+
     private func scrollToLatest(_ proxy: ScrollViewProxy) {
+        tracker.pendingSendScroll = nil
+        tracker.sendScrollGeneration += 1
+        if sendStage.isActive || sendStage.spacerHeight > 0 {
+            applySendStageWithoutAnimation(TranscriptSendStageState())
+        }
         followsBottom = true
         followToLatest(proxy, metrics: tracker.latestMetrics)
     }
@@ -399,6 +548,7 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
                 guard (try? await Task.sleep(for: .milliseconds(delay))) != nil,
                       generation == tracker.generation,
                       !userIsScrolling,
+                      !sendStage.isHoldingPromptAtTop,
                       !prependAnchorState.isRestoring,
                       let current = tracker.latestMetrics else { return }
                 let shouldCorrect = (followsBottom && current.needsBottomCorrection) || current.isOverscrolledPastBottom
@@ -414,6 +564,10 @@ struct FamiliarTranscriptScrollView<Content: View>: View {
 private final class FamiliarTranscriptFollowTracker {
     var latestMetrics: FamiliarTranscriptScrollMetrics?
     var lastOffsetY: CGFloat?
+    var lastRealContentHeight: CGFloat = 0
+    var lastViewportHeight: CGFloat = 0
     var userInteracted = false
     var generation = 0
+    var sendScrollGeneration = 0
+    var pendingSendScroll: (generation: Int, anchor: AnyHashable?, animated: Bool)?
 }
