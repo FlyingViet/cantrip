@@ -304,15 +304,15 @@ final class RemoteSSEBroker: @unchecked Sendable {
             if let statusFrame = Self.sseFrame(id: statusID, event: "status", jsonObject: statusPayload) {
                 initialChunks.append(Subscriber.PendingItem(data: statusFrame.chunk, broadcastKey: nil))
             }
-            for broadcast in initialBroadcasts {
-                if let chunk = Self.broadcastChunk(event: broadcast.event, payloadJSON: broadcast.payloadJSON) {
-                    initialChunks.append(Subscriber.PendingItem(data: chunk, broadcastKey: broadcast.event))
-                }
-            }
             if let lastEventID {
                 let missed = replayFramesLocked(sessionID: sessionID, afterSeq: lastEventID)
                 for frame in missed {
                     initialChunks.append(Subscriber.PendingItem(data: frame.chunk, broadcastKey: nil))
+                }
+            }
+            for broadcast in initialBroadcasts {
+                if let chunk = Self.broadcastChunk(event: broadcast.event, payloadJSON: broadcast.payloadJSON) {
+                    initialChunks.append(Subscriber.PendingItem(data: chunk, broadcastKey: broadcast.event))
                 }
             }
             subscriber.start(headers: headers, initialChunks: initialChunks)
