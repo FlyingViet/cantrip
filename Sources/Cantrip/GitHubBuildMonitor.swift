@@ -53,6 +53,48 @@ struct GitHubBuildRepository: Codable {
     var warning: String?
 }
 
+struct GitHubFailedCheck: Codable, Equatable, Sendable {
+    let id: String
+    let repository: String
+    let app: String
+    let runID: Int64
+    let jobID: Int64
+    let workflow: String
+    let title: String
+    let jobName: String
+    let failedStep: String?
+    let branch: String
+    let commit: String
+    let prNumber: Int?
+    let conclusion: String
+    let completedAt: String
+    let url: String
+    var rawLogTail: String?
+    /// True ONLY when GitHub reported `head_repository.full_name` matching `repository` (never fork PRs).
+    var isSameRepository: Bool = false
+    var actor: String? = nil
+}
+
+struct GitHubPRReviewComment: Codable, Equatable, Sendable {
+    let id: String
+    let commentID: Int64
+    let repository: String
+    let app: String
+    let prNumber: Int
+    let prTitle: String
+    let branch: String
+    let commit: String
+    let author: String
+    let authorAssociation: String
+    let path: String?
+    let line: Int?
+    let body: String
+    let createdAt: String
+    let url: String
+    /// True ONLY when the PR head branch belongs to `repository` (never an external fork).
+    var isSameRepository: Bool = false
+}
+
 struct GitHubBuildSnapshot: Codable {
     var repositories: [GitHubBuildRepository] = []
     var isRefreshing = false
@@ -68,6 +110,15 @@ enum GitHubBuildError: LocalizedError {
 
 struct GitHubActionsAPI {
     let get: (String) async throws -> Data
+    let getLog: ((String) async throws -> String?)?
+
+    init(
+        get: @escaping (String) async throws -> Data,
+        getLog: ((String) async throws -> String?)? = nil
+    ) {
+        self.get = get
+        self.getLog = getLog
+    }
 
     private static let session: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -76,9 +127,62 @@ struct GitHubActionsAPI {
         return URLSession(configuration: configuration)
     }()
 
+    private final class LogNoRedirectDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        static let shared = LogNoRedirectDelegate()
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping (URLRequest?) -> Void
+        ) {
+            completionHandler(nil)
+        }
+    }
+
+    private static let logSession: URLSession = {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.timeoutIntervalForRequest = 10
+        configuration.timeoutIntervalForResource = 15
+        return URLSession(configuration: configuration, delegate: LogNoRedirectDelegate.shared, delegateQueue: nil)
+    }()
+
+    /// Maximum raw bytes streamed from a GitHub job log download (strictly capped before buffering).
+    static let maxLogDownloadBytes = 256_000
+
+    static func isAllowedLogRedirectURL(_ url: URL) -> Bool {
+        guard url.scheme?.lowercased() == "https",
+              url.user == nil, url.password == nil,
+              let host = url.host?.lowercased(), !host.isEmpty else {
+            return false
+        }
+        return host == "github.com"
+            || host == "api.github.com"
+            || host.hasSuffix(".githubusercontent.com")
+            || host.hasSuffix(".blob.core.windows.net")
+    }
+
+    /// Streams at most `maxBytes` from `request` on `logSession`, cancelling immediately at the cap.
+    private static func streamBoundedText(for request: URLRequest, maxBytes: Int) async throws -> String? {
+        let (bytes, response) = try await logSession.bytes(for: request)
+        guard let http = response as? HTTPURLResponse, (200...299).contains(http.statusCode) else {
+            return nil
+        }
+        var buffer = Data()
+        buffer.reserveCapacity(min(maxBytes, 32_768))
+        for try await byte in bytes {
+            buffer.append(byte)
+            if buffer.count >= maxBytes { break }
+        }
+        return String(decoding: buffer, as: UTF8.self)
+    }
+
     static func authenticated() async throws -> Self {
         let token = try await tokenFromCLI()
-        return Self { path in
+        let getClosure: (String) async throws -> Data = { path in
             guard let url = URL(string: "https://api.github.com/\(path)") else {
                 throw GitHubBuildError.message("Invalid GitHub API path.")
             }
@@ -103,6 +207,35 @@ struct GitHubActionsAPI {
             }
             return data
         }
+        let getLogClosure: (String) async throws -> String? = { path in
+            guard let url = URL(string: "https://api.github.com/\(path)") else { return nil }
+            var request = URLRequest(url: url)
+            request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+            request.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+            request.setValue("Cantrip-Build-Monitor", forHTTPHeaderField: "User-Agent")
+            // Do not auto-follow redirects with Authorization attached; validate Location explicitly.
+            let (initialBytes, initialResponse) = try await logSession.bytes(for: request)
+            guard let http = initialResponse as? HTTPURLResponse else { return nil }
+            if (300...399).contains(http.statusCode),
+               let location = http.value(forHTTPHeaderField: "Location"),
+               let redirectURL = URL(string: location),
+               isAllowedLogRedirectURL(redirectURL) {
+                var signedReq = URLRequest(url: redirectURL)
+                signedReq.setValue("Cantrip-Build-Monitor", forHTTPHeaderField: "User-Agent")
+                signedReq.setValue("bytes=0-\(maxLogDownloadBytes - 1)", forHTTPHeaderField: "Range")
+                return try await streamBoundedText(for: signedReq, maxBytes: maxLogDownloadBytes)
+            }
+            guard (200...299).contains(http.statusCode) else { return nil }
+            var buf = Data()
+            buf.reserveCapacity(min(maxLogDownloadBytes, 32_768))
+            for try await byte in initialBytes {
+                buf.append(byte)
+                if buf.count >= maxLogDownloadBytes { break }
+            }
+            return String(decoding: buf, as: UTF8.self)
+        }
+        return Self(get: getClosure, getLog: getLogClosure)
     }
 
     private static func tokenFromCLI() async throws -> String {
@@ -257,6 +390,158 @@ struct GitHubActionsAPI {
             let required = Set(labels.map { $0.lowercased() })
             return !required.isEmpty && required.isSubset(of: Set(runner.labels.map { $0.name.lowercased() }))
         }
+    }
+
+    // MARK: - CI Failure & PR Review Comment Collection (Auto-Heal)
+
+    private struct CompletedRunEnvelope: Decodable {
+        let workflow_runs: [CompletedRun]?
+    }
+
+    private struct CompletedRun: Decodable {
+        struct PRRef: Decodable { let number: Int }
+        struct RepoRef: Decodable { let full_name: String? }
+        struct ActorRef: Decodable { let login: String? }
+        let id: Int64
+        let name: String?
+        let display_title: String
+        let run_attempt: Int
+        let head_branch: String?
+        let head_sha: String
+        let head_repository: RepoRef?
+        let actor: ActorRef?
+        let status: String
+        let conclusion: String?
+        let updated_at: String?
+        let created_at: String
+        let html_url: String
+        let pull_requests: [PRRef]?
+    }
+
+    private struct CompletedJobsEnvelope: Decodable {
+        let jobs: [CompletedJob]?
+    }
+
+    private struct CompletedJob: Decodable {
+        struct Step: Decodable { let name: String; let conclusion: String? }
+        let id: Int64
+        let name: String
+        let conclusion: String?
+        let completed_at: String?
+        let html_url: String
+        let steps: [Step]?
+    }
+
+    private struct PullRequestItem: Decodable {
+        struct RepoRef: Decodable { let full_name: String? }
+        struct RefInfo: Decodable { let ref: String; let sha: String; let repo: RepoRef? }
+        let number: Int
+        let title: String
+        let head: RefInfo
+    }
+
+    private struct ReviewCommentItem: Decodable {
+        struct User: Decodable { let login: String }
+        let id: Int64
+        let path: String?
+        let line: Int?
+        let original_line: Int?
+        let body: String
+        let user: User?
+        let author_association: String?
+        let created_at: String
+        let html_url: String
+    }
+
+    /// Collects the latest failed CI job(s) per branch for `target` (ignoring branches whose newest
+    /// completed run already recovered to success).
+    func collectFailedChecks(_ target: GitHubBuildTarget, maxFailures: Int = 5) async throws -> [GitHubFailedCheck] {
+        let data = try await get("repos/\(target.repository)/actions/runs?status=completed&per_page=20")
+        let envelope = try JSONDecoder().decode(CompletedRunEnvelope.self, from: data)
+        let runs = envelope.workflow_runs ?? []
+
+        // Keep only branches whose newest completed run for a workflow failed (skip already-healed branches).
+        var seenWorkflowBranch = Set<String>()
+        var failingRuns: [CompletedRun] = []
+        for run in runs {
+            let branch = run.head_branch ?? "Detached HEAD"
+            let key = "\(run.name ?? "Workflow")::\(branch)"
+            guard seenWorkflowBranch.insert(key).inserted else { continue }
+            if run.conclusion == "failure" || run.conclusion == "timed_out" {
+                failingRuns.append(run)
+                if failingRuns.count >= maxFailures { break }
+            }
+        }
+
+        var failures: [GitHubFailedCheck] = []
+        for run in failingRuns {
+            let jobsData = try await get("repos/\(target.repository)/actions/runs/\(run.id)/attempts/\(run.run_attempt)/jobs?per_page=50")
+            let jobsEnvelope = try JSONDecoder().decode(CompletedJobsEnvelope.self, from: jobsData)
+            let failedJobs = (jobsEnvelope.jobs ?? []).filter { $0.conclusion == "failure" || $0.conclusion == "timed_out" }
+            for job in failedJobs.prefix(2) {
+                let failedStep = job.steps?.first(where: { $0.conclusion == "failure" || $0.conclusion == "timed_out" })?.name
+                let rawLog = try? await getLog?("repos/\(target.repository)/actions/jobs/\(job.id)/logs")
+                let sameRepo = run.head_repository?.full_name?.lowercased() == target.repository.lowercased()
+                failures.append(GitHubFailedCheck(
+                    id: "ci:\(target.repository)/run/\(run.id)/job/\(job.id)",
+                    repository: target.repository,
+                    app: target.app,
+                    runID: run.id,
+                    jobID: job.id,
+                    workflow: run.name ?? "Workflow",
+                    title: run.display_title,
+                    jobName: job.name,
+                    failedStep: failedStep,
+                    branch: run.head_branch ?? "Detached HEAD",
+                    commit: run.head_sha,
+                    prNumber: run.pull_requests?.first?.number,
+                    conclusion: job.conclusion ?? run.conclusion ?? "failure",
+                    completedAt: job.completed_at ?? run.updated_at ?? run.created_at,
+                    url: job.html_url,
+                    rawLogTail: rawLog,
+                    isSameRepository: sameRepo,
+                    actor: run.actor?.login
+                ))
+                if failures.count >= maxFailures { return failures }
+            }
+        }
+        return failures
+    }
+
+    /// Collects recent actionable PR inline review comments across open PRs for `target`.
+    func collectPRReviewComments(_ target: GitHubBuildTarget, maxPRs: Int = 6, maxComments: Int = 10) async throws -> [GitHubPRReviewComment] {
+        let pullsData = try await get("repos/\(target.repository)/pulls?state=open&sort=updated&direction=desc&per_page=\(maxPRs)")
+        let pulls = try JSONDecoder().decode([PullRequestItem].self, from: pullsData)
+        var results: [GitHubPRReviewComment] = []
+        for pr in pulls.prefix(maxPRs) {
+            let sameRepo = pr.head.repo?.full_name?.lowercased() == target.repository.lowercased()
+            let commentsData = try await get("repos/\(target.repository)/pulls/\(pr.number)/comments?sort=created&direction=desc&per_page=15")
+            let comments = try JSONDecoder().decode([ReviewCommentItem].self, from: commentsData)
+            for comment in comments {
+                let trimmedBody = comment.body.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !trimmedBody.isEmpty else { continue }
+                results.append(GitHubPRReviewComment(
+                    id: "pr:\(target.repository)/pr/\(pr.number)/comment/\(comment.id)",
+                    commentID: comment.id,
+                    repository: target.repository,
+                    app: target.app,
+                    prNumber: pr.number,
+                    prTitle: pr.title,
+                    branch: pr.head.ref,
+                    commit: pr.head.sha,
+                    author: comment.user?.login ?? "reviewer",
+                    authorAssociation: comment.author_association ?? "NONE",
+                    path: comment.path,
+                    line: comment.line ?? comment.original_line,
+                    body: trimmedBody,
+                    createdAt: comment.created_at,
+                    url: comment.html_url,
+                    isSameRepository: sameRepo
+                ))
+                if results.count >= maxComments { return results }
+            }
+        }
+        return results
     }
 }
 

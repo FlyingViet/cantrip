@@ -35,6 +35,12 @@ struct SessionTabMetadata: Equatable {
     var mergeChildTabsWhenIdle = false
     /// Per-tab OS-level Seatbelt sandbox override; nil inherits the matching project default (or off).
     var sandboxMode: WorkspaceSandboxMode?
+    /// Per-tab opt-in override for running `.cantrip/gate.json` post-turn verification on main coding tabs.
+    /// `nil` inherits `.cantrip/gate.json` `runOnMainTab` (default false).
+    var postTurnGateEnabled: Bool?
+    /// Per-tab opt-in override for bounded auto-fix (clamped `<= 2`) when the main-tab post-turn gate fails.
+    /// `nil` inherits `.cantrip/gate.json` `autoFixOnFailure`.
+    var postTurnGateAutoFix: Bool?
 
     mutating func rename(_ name: String) throws {
         let normalized = name.split(whereSeparator: \.isWhitespace).joined(separator: " ")
@@ -65,6 +71,8 @@ struct SessionTabMetadata: Equatable {
             .flatMap { AppSettings.tabBackends.contains($0) ? $0 : nil }
         result.mergeChildTabsWhenIdle = value["mergeChildTabsWhenIdle"] as? Bool ?? false
         result.sandboxMode = (value["sandboxMode"] as? String).flatMap(WorkspaceSandboxMode.init(rawValue:))
+        result.postTurnGateEnabled = value["postTurnGateEnabled"] as? Bool
+        result.postTurnGateAutoFix = value["postTurnGateAutoFix"] as? Bool
         return result
     }
 
@@ -93,6 +101,8 @@ struct SessionTabMetadata: Equatable {
         if let backend { value["backend"] = backend.rawValue }
         if mergeChildTabsWhenIdle { value["mergeChildTabsWhenIdle"] = true }
         if let sandboxMode { value["sandboxMode"] = sandboxMode.rawValue }
+        if let postTurnGateEnabled { value["postTurnGateEnabled"] = postTurnGateEnabled }
+        if let postTurnGateAutoFix { value["postTurnGateAutoFix"] = postTurnGateAutoFix }
         for (key, selection) in [("modelSettings", modelSettings), ("claudeModelSettings", claudeModelSettings),
                                  ("antigravityModelSettings", antigravityModelSettings),
                                  ("codexModelSettings", codexModelSettings)] {

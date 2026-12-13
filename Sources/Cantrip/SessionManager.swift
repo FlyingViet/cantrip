@@ -560,12 +560,15 @@ final class SessionManager: ObservableObject {
             return
         }
         let selectedID = active.id
+        let closedWorkdir = session.workdir
         // A question this tab just answered is collected while the tab can still be read.
         tabAsks?.refresh()
         RemoteSSEBroker.shared.disconnectAndClear(sessionID: session.id)
         session.cancel()
         if session.isPrivate { session.deleteTranscript() }
         sessions.remove(at: index)
+        MainTabGateRuntimeStore.shared.clear(sessionID: session.id)
+        LSPManager.shared.workspaceClosed(closedWorkdir, remainingOpenWorkdirs: sessions.map(\.workdir))
         childTabs?.sessionClosed(session.id)
         if sessions.isEmpty { adopt(ChatSession()) }
         activeIndex = sessions.firstIndex(where: { $0.id == selectedID }) ?? min(index, sessions.count - 1)

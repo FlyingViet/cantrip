@@ -51,6 +51,7 @@ enum HomeMCPScope {
         "xcode",
         "xcodebuild",
         "revenuecat",
+        "cantrip-lsp",
     ]
 
     static func overrideDefaultsKey(for role: MCPRole) -> String {
@@ -63,10 +64,13 @@ enum HomeMCPScope {
 
     /// Built-in default enablement before user overrides.
     static func defaultEnabled(serverName: String, for role: MCPRole) -> Bool {
+        let key = normalize(serverName)
         switch role {
         case .homeChat:
-            return !defaultHomeExcludedServers.contains(normalize(serverName))
-        case .specialistAgents, .projectTabs:
+            return !defaultHomeExcludedServers.contains(key)
+        case .specialistAgents:
+            return key != LSPBridge.serverName
+        case .projectTabs:
             return true
         }
     }

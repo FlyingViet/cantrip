@@ -77,6 +77,9 @@ final class CantripHookEngine: @unchecked Sendable {
 
     /// Injectable webhook transport for deterministic unit tests.
     var webhookSender: (@Sendable (URL, Data, Int) -> (ok: Bool, detail: String?))?
+    /// Injectable post-edit LSP diagnostics collector & manager for deterministic unit tests.
+    var lspDiagnostics: LSPPostEditDiagnostics = .shared
+    var lspManager: LSPManager = .shared
 
     init(store: CantripHooksStore = .shared) {
         self.store = store
@@ -368,6 +371,47 @@ final class CantripHookEngine: @unchecked Sendable {
             }
         }
         return feedback.isEmpty ? nil : feedback.joined(separator: "\n")
+    }
+
+    /// Async `PostToolUse` runner that combines user/repo hooks with automatic post-edit LSP
+    /// diagnostics without blocking any GCD thread.
+    func runPostToolUseAsync(
+        context: CantripHookContext,
+        tool: String,
+        command: String?,
+        files: [String]?,
+        arguments: [String: Any]? = nil,
+        exitCode: Int?,
+        summary: String?,
+        skipDuplicateLSP: Bool = false
+    ) async -> String? {
+        guard !Self.isPrivateContext(context) else { return nil }
+        var sections: [String] = []
+        if let hookFeedback = runPostToolUse(
+            context: context,
+            tool: tool,
+            command: command,
+            files: files,
+            exitCode: exitCode,
+            summary: summary
+        ), !hookFeedback.isEmpty {
+            sections.append(hookFeedback)
+        }
+        if exitCode == nil || exitCode == 0 {
+            if let lspFeedback = await lspDiagnostics.collect(
+                workspace: context.workdir,
+                tabKind: context.tabKind,
+                tool: tool,
+                files: files,
+                arguments: arguments,
+                tabID: UUID(uuidString: context.tabID),
+                manager: lspManager,
+                skipRecentDuplicate: skipDuplicateLSP
+            ), !lspFeedback.isEmpty {
+                sections.append("[Cantrip LSP] \(lspFeedback)")
+            }
+        }
+        return sections.isEmpty ? nil : sections.joined(separator: "\n")
     }
 
     // MARK: - 4. Stop & PreMerge Deterministic Gates

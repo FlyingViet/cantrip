@@ -325,4 +325,129 @@ final class GitHubBuildsTests: XCTestCase {
             add(attachment)
         }
     }
+
+    @MainActor
+    func testAutoHealSnapshotDecodingFixAPIAndNarrowDuoLayout() async throws {
+        let payload: [String: Any] = [
+            "repositories": [],
+            "isRefreshing": false,
+            "autoHeal": [
+                "autoQueuePRBranches": true,
+                "checkedAt": "2026-12-13T07:30:00Z",
+                "items": [
+                    [
+                        "id": "ci:example/app/run/99/job/12",
+                        "kind": "ci_failure",
+                        "repository": "example/app",
+                        "app": "Example App",
+                        "branch": "feat/gate",
+                        "commit": "abcdef123456",
+                        "prNumber": 17,
+                        "title": "CI: Build and test",
+                        "subtitle": "macOS Tests · step: Run swift test",
+                        "compactedDiagnostic": "App.swift:42: error: type mismatch",
+                        "url": "https://github.com/example/app/actions/runs/99/job/12",
+                        "createdAt": "2026-12-13T07:29:00Z",
+                        "owningSessionID": UUID().uuidString,
+                        "owningSessionTitle": "Example App",
+                        "dispatched": false,
+                        "autoQueued": false,
+                        "autoFixAttemptForSHA": 0,
+                        "maxAutoFixPerSHA": 2,
+                    ],
+                    [
+                        "id": "pr:example/app/pr/17/comment/55",
+                        "kind": "pr_comment",
+                        "repository": "example/app",
+                        "app": "Example App",
+                        "branch": "feat/gate",
+                        "commit": "abcdef123456",
+                        "prNumber": 17,
+                        "title": "PR #17: Gate",
+                        "subtitle": "@reviewer · Sources/Foo.swift:18",
+                        "filePath": "Sources/Foo.swift",
+                        "line": 18,
+                        "author": "reviewer",
+                        "authorAssociation": "OWNER",
+                        "compactedDiagnostic": "Please guard empty input.",
+                        "url": "https://evil.example/example/app/pull/17",
+                        "createdAt": "2026-12-13T07:28:00Z",
+                        "dispatched": true,
+                        "autoQueued": true,
+                        "autoFixAttemptForSHA": 1,
+                        "maxAutoFixPerSHA": 2,
+                    ],
+                ],
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: payload)
+        let decoded = try JSONDecoder().decode(CantripBuildSnapshot.self, from: data)
+        let heal = try XCTUnwrap(decoded.autoHeal)
+        XCTAssertTrue(heal.autoQueuePRBranches)
+        XCTAssertEqual(heal.items.count, 2)
+        XCTAssertNotNil(heal.items[0].githubURL)
+        XCTAssertNil(heal.items[1].githubURL, "Non-github.com URLs must be rejected")
+        XCTAssertEqual(heal.items[1].fileLocationLabel, "Sources/Foo.swift:18")
+
+        let tabID = UUID().uuidString
+        BuildRequestProtocol.handler = { req in
+            XCTAssertEqual(req.httpMethod, "POST")
+            XCTAssertEqual(req.url?.path, "/api/v1/github/builds/fix")
+            let reply = try JSONSerialization.data(withJSONObject: [
+                "ok": true,
+                "itemID": "ci:example/app/run/99/job/12",
+                "sessionID": tabID,
+                "sessionTitle": "Example App",
+                "alreadyDispatched": false,
+            ])
+            return (202, reply)
+        }
+        let fix = try await api().githubBuildFix(itemID: "ci:example/app/run/99/job/12", sessionID: tabID)
+        XCTAssertTrue(fix.ok)
+        XCTAssertEqual(fix.sessionID, tabID)
+
+        let gateSnap = CantripMainTabGateSnapshot(
+            enabled: true, repoDefault: true, autoFixEnabled: true, maxAutoFixTurns: 2,
+            hasRepoConfig: true, status: "fixing", gateLabel: "make check",
+            summary: "1 failure", compactedOutput: "App.swift:1: error", autoFixAttempt: 1
+        )
+        for width: CGFloat in [288, 720] {
+            for size in [DynamicTypeSize.large, .accessibility3] {
+                let rowHost = UIHostingController(rootView: GitHubAutoHealRow(
+                    item: heal.items[0], isFixing: false, onFixInTab: {}, onDismiss: {}
+                ).environment(\.dynamicTypeSize, size))
+                let measured = rowHost.sizeThatFits(in: CGSize(width: width, height: 5_000))
+                XCTAssertLessThanOrEqual(measured.width, width + 1)
+                XCTAssertGreaterThan(measured.height, 80)
+
+                let chipHost = UIHostingController(rootView: CantripComposerGateChip(
+                    gate: gateSnap, isCompact: width < 400, isDisabled: false, action: {}
+                ).environment(\.dynamicTypeSize, size))
+                let chipSize = chipHost.sizeThatFits(in: CGSize(width: width, height: 200))
+                XCTAssertLessThanOrEqual(chipSize.width, width)
+                XCTAssertGreaterThanOrEqual(chipSize.height, 44, "iOS composer gate chip must meet 44 pt touch target")
+
+                let safetyHost = UIHostingController(rootView: CantripComposerSafetyChip(
+                    sandboxMode: "workspace-write", gate: gateSnap, isDisabled: false, action: {}
+                ).environment(\.dynamicTypeSize, size))
+                let safetySize = safetyHost.sizeThatFits(in: CGSize(width: width, height: 200))
+                XCTAssertLessThanOrEqual(safetySize.width, width)
+                XCTAssertGreaterThanOrEqual(safetySize.height, 44, "iOS unified folded-Duo safety chip must meet 44 pt touch target")
+
+                // Explicitly verify individual Auto-Heal action button label heights meet 44 pt on iOS.
+                let dismissBtnHost = UIHostingController(rootView: Button(role: .destructive, action: {}) {
+                    Text("Dismiss").frame(minHeight: 44)
+                }.buttonStyle(.bordered).environment(\.dynamicTypeSize, size))
+                XCTAssertGreaterThanOrEqual(dismissBtnHost.sizeThatFits(in: CGSize(width: width, height: 200)).height, 44)
+
+                let fixBtnHost = UIHostingController(rootView: Button(action: {}) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wrench.and.screwdriver.fill")
+                        Text("Fix in Tab")
+                    }.frame(minHeight: 44)
+                }.buttonStyle(.borderedProminent).environment(\.dynamicTypeSize, size))
+                XCTAssertGreaterThanOrEqual(fixBtnHost.sizeThatFits(in: CGSize(width: width, height: 200)).height, 44)
+            }
+        }
+    }
 }

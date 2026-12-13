@@ -4,6 +4,20 @@ struct CantripBuildSnapshot: Decodable {
     var repositories: [CantripBuildRepository]
     var isRefreshing: Bool
     var error: String?
+    /// Actionable CI failures and PR review comments for one-tap `Fix in Tab` & opt-in PR auto-queue.
+    var autoHeal: CantripGitHubAutoHealSnapshot? = nil
+
+    init(
+        repositories: [CantripBuildRepository],
+        isRefreshing: Bool,
+        error: String? = nil,
+        autoHeal: CantripGitHubAutoHealSnapshot? = nil
+    ) {
+        self.repositories = repositories
+        self.isRefreshing = isRefreshing
+        self.error = error
+        self.autoHeal = autoHeal
+    }
 
     var entries: [CantripBuildEntry] {
         repositories.flatMap { repository in
@@ -160,12 +174,28 @@ struct GitHubBuildsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @ObservedObject var remote: CantripRemoteModel
     @StateObject private var model = GitHubBuildsModel()
+    @State private var fixingItemID: String?
+    @State private var actionNotice: String?
+    @State private var actionError: String?
+    @State private var updatingAutoQueue = false
 
     var body: some View {
         NavigationStack {
             List {
                 statusSection
                 if let snapshot = model.snapshot {
+                    if let autoHeal = snapshot.autoHeal {
+                        GitHubAutoHealSection(
+                            autoHeal: autoHeal,
+                            fixingItemID: fixingItemID,
+                            updatingAutoQueue: updatingAutoQueue,
+                            actionNotice: actionNotice,
+                            actionError: actionError,
+                            onFixInTab: { item in Task { await fixInTab(item) } },
+                            onDismiss: { item in Task { await dismissHealItem(item) } },
+                            onToggleAutoQueue: { enabled in Task { await toggleAutoQueue(enabled) } }
+                        )
+                    }
                     let entries = snapshot.entries
                     buildSection("Building now", entries: entries.filter { $0.job.isRunning })
                     GitHubBuildQueueSection(snapshot: snapshot, hasLoadError: model.error != nil)
@@ -282,6 +312,240 @@ struct GitHubBuildsView: View {
 
     private func refresh() async {
         await model.refresh { try await remote.githubBuilds() }
+    }
+
+    private func fixInTab(_ item: CantripGitHubAutoHealItem) async {
+        fixingItemID = item.id
+        actionError = nil
+        actionNotice = nil
+        defer { fixingItemID = nil }
+        do {
+            let res = try await remote.fixGitHubItem(itemID: item.id, sessionID: item.owningSessionID)
+            actionNotice = "Queued fix in “\(res.sessionTitle)”."
+            await refresh()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func dismissHealItem(_ item: CantripGitHubAutoHealItem) async {
+        actionError = nil
+        actionNotice = nil
+        do {
+            _ = try await remote.dismissGitHubItem(itemID: item.id)
+            await refresh()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func toggleAutoQueue(_ enabled: Bool) async {
+        updatingAutoQueue = true
+        actionError = nil
+        actionNotice = nil
+        defer { updatingAutoQueue = false }
+        do {
+            _ = try await remote.setGitHubAutoQueuePR(enabled)
+            await refresh()
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+}
+
+struct GitHubAutoHealSection: View {
+    let autoHeal: CantripGitHubAutoHealSnapshot
+    let fixingItemID: String?
+    let updatingAutoQueue: Bool
+    let actionNotice: String?
+    let actionError: String?
+    let onFixInTab: (CantripGitHubAutoHealItem) -> Void
+    let onDismiss: (CantripGitHubAutoHealItem) -> Void
+    let onToggleAutoQueue: (Bool) -> Void
+
+    var body: some View {
+        Section {
+            Toggle(
+                "Auto-queue non-main PR fixes (this Mac)",
+                isOn: Binding(
+                    get: { autoHeal.autoQueuePRBranches },
+                    set: { onToggleAutoQueue($0) }
+                )
+            )
+            .disabled(updatingAutoQueue)
+            .accessibilityIdentifier("githubBuilds.autoQueuePRToggle")
+
+            if let actionNotice {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(.green)
+                    Text(actionNotice)
+                        .foregroundStyle(.primary)
+                }
+                .font(.caption)
+            }
+            if let actionError {
+                HStack(alignment: .top, spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                    Text(actionError)
+                        .foregroundStyle(.primary)
+                }
+                .font(.caption)
+            }
+
+            if autoHeal.items.isEmpty {
+                Text("No failed CI checks or open PR review comments waiting for action.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(autoHeal.items) { item in
+                    GitHubAutoHealRow(
+                        item: item,
+                        isFixing: fixingItemID == item.id,
+                        onFixInTab: { onFixInTab(item) },
+                        onDismiss: { onDismiss(item) }
+                    )
+                }
+            }
+        } header: {
+            Text(autoHeal.items.isEmpty ? "CI & PR Auto-Heal" : "Needs attention (\(autoHeal.items.count))")
+        } footer: {
+            Text("Applies across all monitored repositories on this Mac. Fix in Tab queues compacted diagnostics in the owning project tab. Auto-queueing only targets same-repository non-main PR branches checked out at the failing commit (trusted collaborator comments, max 2 attempts per SHA).")
+        }
+    }
+}
+
+struct GitHubAutoHealRow: View {
+    let item: CantripGitHubAutoHealItem
+    let isFixing: Bool
+    let onFixInTab: () -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.colorScheme) private var colorScheme
+
+    private var buttonMinHeight: CGFloat {
+        #if os(iOS)
+        return 44
+        #else
+        return 32
+        #endif
+    }
+
+    private var badgeTint: Color {
+        if item.isCIFailure {
+            return colorScheme == .light
+                ? Color(red: 0.72, green: 0.14, blue: 0.14)
+                : Color(red: 0.98, green: 0.46, blue: 0.46)
+        }
+        return colorScheme == .light
+            ? Color(red: 0.08, green: 0.36, blue: 0.78)
+            : Color(red: 0.48, green: 0.72, blue: 1.0)
+    }
+
+    private var fixButton: some View {
+        Button(action: onFixInTab) {
+            HStack(spacing: 6) {
+                if isFixing {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "wrench.and.screwdriver.fill")
+                }
+                Text(item.dispatched ? "Queue Again" : "Fix in Tab")
+            }
+            .frame(minHeight: buttonMinHeight)
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(isFixing || item.owningSessionID == nil)
+        .accessibilityIdentifier("githubBuilds.fixInTab.\(item.id)")
+    }
+
+    private var dismissButton: some View {
+        Button(role: .destructive, action: onDismiss) {
+            Text("Dismiss")
+                .frame(minHeight: buttonMinHeight)
+        }
+        .buttonStyle(.bordered)
+        .disabled(isFixing)
+        .accessibilityIdentifier("githubBuilds.dismiss.\(item.id)")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Label(
+                    item.isCIFailure ? "CI Failure" : "PR Review",
+                    systemImage: item.isCIFailure ? "xmark.octagon.fill" : "text.bubble.fill"
+                )
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(badgeTint)
+                Spacer()
+                if item.dispatched {
+                    Text(item.autoQueued ? "Auto-queued (\(item.autoFixAttemptForSHA)/\(item.maxAutoFixPerSHA))" : "Queued")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Text(item.app).font(.headline)
+            Text(item.title).font(.subheadline.weight(.medium))
+            Text(item.subtitle).font(.caption).foregroundStyle(.secondary)
+            Text("\(item.branch) · \(String(item.commit.prefix(7)))"
+                 + (item.prNumber.map { " · PR #\($0)" } ?? ""))
+                .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
+
+            Text(item.compactedDiagnostic)
+                .font(.caption2.monospaced())
+                .lineLimit(5)
+                .padding(8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 8))
+                .textSelection(.enabled)
+
+            if let tabTitle = item.owningSessionTitle {
+                Label("Tab: \(tabTitle)", systemImage: "macwindow")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(alignment: .top, spacing: 6) {
+                    Image(systemName: "folder.badge.questionmark")
+                        .foregroundStyle(.orange)
+                    Text("Open a project tab in \(item.repository) to fix directly.")
+                        .foregroundStyle(.primary)
+                }
+                .font(.caption)
+            }
+
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    fixButton
+                    dismissButton
+                    Spacer(minLength: 4)
+                    if let url = item.githubURL {
+                        Link(destination: url) {
+                            Image(systemName: "arrow.up.right.square")
+                                .frame(minWidth: buttonMinHeight, minHeight: buttonMinHeight)
+                        }
+                        .accessibilityLabel("Open in GitHub")
+                    }
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    fixButton
+                    HStack(spacing: 10) {
+                        dismissButton
+                        if let url = item.githubURL {
+                            Link(destination: url) {
+                                Label("Open in GitHub", systemImage: "arrow.up.right.square")
+                                    .frame(minHeight: buttonMinHeight)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
+        .padding(.vertical, 4)
     }
 }
 

@@ -599,6 +599,7 @@ extension ChatSession {
         activityStartedAt.removeAll()
         journaledChildren.removeAll()
         recordedArtifacts.removeAll()
+        captureMainTabGateBaselineIfNeeded(prompt: prompt, mode: mode)
 
         var event = RunJournal.Event(
             sessionID: id,

@@ -347,6 +347,10 @@ final class ChatSession: ObservableObject {
         didSet {
             UserDefaults.standard.set(workdir, forKey: TabDefaults.workdir(id))
             syncSandboxRegistry()
+            if oldValue != workdir {
+                let openWorkdirs = LSPMCPHost.sessionManager?.sessions.map(\.workdir) ?? [workdir]
+                LSPManager.shared.workspaceClosed(oldValue, remainingOpenWorkdirs: openWorkdirs)
+            }
         }
     }
     /// Private mode: nothing this session touches disk on our side — no

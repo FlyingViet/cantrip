@@ -31,10 +31,13 @@ enum CopilotRuntime {
     }
 
     function copilotSessionOptions(sdk, options) {
-      if (!copilotGroupedSDK(sdk)) return options;
+      if (!copilotGroupedSDK(sdk)) {
+        const { hookHandlers, ...rest } = options;
+        return hookHandlers ? { ...rest, hooks: hookHandlers } : rest;
+      }
       const { reasoningEffort, contextTier, streaming, remoteSession, memory, enableMcpApps, mcpOAuthTokenStorage,
         availableTools, excludedTools, disabledMcpServers, toolSearch, includeSubAgentStreamingEvents,
-        enableFileHooks, onPermissionRequest, onUserInputRequest, onEvent, ...base } = options;
+        enableFileHooks, hookHandlers, onPermissionRequest, onUserInputRequest, onEvent, ...base } = options;
       return {
         ...base,
         inference: { reasoningEffort, contextTier },
@@ -42,7 +45,9 @@ enum CopilotRuntime {
         state: { memory },
         mcp: { enableApps: enableMcpApps, oauthTokenStorage: mcpOAuthTokenStorage,
           disabledServers: disabledMcpServers },
-        hooks: { enableRepositoryHooks: enableFileHooks },
+        hooks: hookHandlers
+          ? { enableRepositoryHooks: enableFileHooks, handlers: hookHandlers }
+          : { enableRepositoryHooks: enableFileHooks },
         permissions: { onRequest: onPermissionRequest },
         interaction: { onUserInputRequest },
         events: { streaming, includeSubAgentStreamingEvents, onEvent }

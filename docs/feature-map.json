@@ -69,6 +69,53 @@
       }
     },
     {
+      "id": "macos-main-tab-gates-ci-heal",
+      "platform": "macos",
+      "title": "Main-Tab Post-Turn Gates & GitHub CI/PR Auto-Heal",
+      "ownerPaths": [
+        "Sources/Cantrip/MainTabGate.swift",
+        "Sources/Cantrip/PreMergeGate.swift",
+        "Sources/Cantrip/GitHubAutoHeal.swift",
+        "Sources/Cantrip/GitHubBuildMonitor.swift",
+        "Sources/Cantrip/RemoteControl/RemoteGitHubHealRoutes.swift",
+        "Clients/CantripIOS/Sources/CantripMainTabGateViews.swift",
+        "Clients/CantripIOS/Sources/GitHubBuildsView.swift"
+      ],
+      "navigation": "Open Tab Settings -> Post-Turn Verification Gate (or tap the composer Gate chip) to configure/run .cantrip/gate.json on main coding tabs; open GitHub Builds for CI failures, PR review comments, one-tap Fix in Tab, and opt-in non-main PR auto-queue.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "MainTabGateAndCIAutoHealXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "MainTabGateAndCIAutoHealXCTests passes (clean-turn skip, TestOutputCompactor compaction & secret redaction, anti-tamper & symlink rejection, AgentPolicyGate & Offline Seatbelt enforcement, <=2 bounded auto-fix & duplicate halt, GitHub CI/PR collection, prompt-injection fencing, non-main PR auto-queue caps, and Remote routes)"
+        ]
+      }
+    },
+    {
+      "id": "macos-lsp-bridge",
+      "platform": "macos",
+      "title": "Host LSP Bridge, 4-Tool cantrip-lsp MCP & Post-Edit Diagnostics",
+      "ownerPaths": [
+        "Sources/Cantrip/LSP/LSPFraming.swift",
+        "Sources/Cantrip/LSP/LSPModels.swift",
+        "Sources/Cantrip/LSP/LSPClient.swift",
+        "Sources/Cantrip/LSP/LSPManager.swift",
+        "Sources/Cantrip/LSP/LSPMCPHost.swift",
+        "Sources/Cantrip/LSP/LSPPostEditDiagnostics.swift"
+      ],
+      "navigation": "Open any coding Project Tab or worktree child tab -> agents automatically get `cantrip-lsp` (`definition`, `references`, `symbols`, `diagnostics`) and compact post-edit compiler diagnostics; kept off in Cantrip Home.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["swift", "test", "--filter", "LSPBridgeXCTests"]
+      },
+      "proof": {
+        "assertions": [
+          "LSPBridgeXCTests passes (JSON-RPC framing, single-flight multiplexing, idle/workspace-close/host-shutdown reaping + SIGKILL, WorkspaceSandbox & AgentPolicy boundaries, 4-tool cantrip-lsp relay & Home exclusion, post-edit diagnostic compaction, and live clangd smoke)"
+        ]
+      }
+    },
+    {
       "id": "macos-cantrip-hooks",
       "platform": "macos",
       "title": "Cantrip Hooks (Host-Owned, Backend-Agnostic Lifecycle Hooks & Hash-Pinned Repo Trust)",

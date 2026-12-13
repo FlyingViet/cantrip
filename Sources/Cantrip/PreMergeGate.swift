@@ -17,8 +17,12 @@ struct RepoPreMergeGateConfig: Codable, Equatable, Sendable {
     /// Strictly opt-in: when the pre-merge gate fails on a new commit, queue a single bounded
     /// fix turn in the child tab with the exact failing diagnostic.
     var autoFixOnFailure: Bool?
-    /// Hard ceiling on automatic fix turns per child tab (clamped to `0...2`).
+    /// Hard ceiling on automatic fix turns per child tab or main-tab turn chain (clamped to `0...2`).
     var maxAutoFixTurns: Int?
+    /// Opt-in: automatically run this `.cantrip/gate.json` gate after file-mutating turns on main coding tabs.
+    var runOnMainTab: Bool?
+    /// Opt-in: when `.cantrip/gates.json` is hash-pinned and trusted, execute `TieredGates` `.inner` loop on main tabs.
+    var useTieredInnerLoop: Bool?
 
     static let minimumTimeoutSeconds = 5
     static let maximumTimeoutSeconds = 300
@@ -39,7 +43,7 @@ struct RepoPreMergeGateConfig: Codable, Equatable, Sendable {
     }
 }
 
-/// Resolved, policy-verified command ready to execute inside a child worktree.
+/// Resolved, policy-verified command ready to execute inside a child worktree or main coding tab.
 struct ResolvedPreMergeGate: Equatable, Sendable {
     let gateID: String
     let label: String
@@ -49,6 +53,8 @@ struct ResolvedPreMergeGate: Equatable, Sendable {
     let configFingerprint: String
     let autoFixOnFailure: Bool
     let maxAutoFixTurns: Int
+    var runOnMainTab: Bool = false
+    var useTieredInnerLoop: Bool = false
 }
 
 enum PreMergeGateLoader {
@@ -88,6 +94,8 @@ enum PreMergeGateLoader {
         var fallbackToMake = true
         var autoFix = false
         var maxFixTurns = 0
+        var runOnMainTab = false
+        var useTieredInnerLoop = false
         var timeout = ChildTabMerge.preMergeCheckTimeout
         var gateID = "default"
 
@@ -118,6 +126,8 @@ enum PreMergeGateLoader {
             fallbackToMake = config.fallbackToMakeCheck ?? true
             autoFix = config.effectiveAutoFixEnabled
             maxFixTurns = config.effectiveMaxAutoFixTurns
+            runOnMainTab = config.runOnMainTab == true
+            useTieredInnerLoop = config.useTieredInnerLoop == true
             timeout = config.effectiveTimeout
 
             if let rawScript = config.script?.trimmingCharacters(in: .whitespacesAndNewlines), !rawScript.isEmpty {
@@ -142,7 +152,9 @@ enum PreMergeGateLoader {
                     timeout: timeout,
                     configFingerprint: digest,
                     autoFixOnFailure: autoFix,
-                    maxAutoFixTurns: maxFixTurns
+                    maxAutoFixTurns: maxFixTurns,
+                    runOnMainTab: runOnMainTab,
+                    useTieredInnerLoop: useTieredInnerLoop
                 )
             }
             if let rawExe = config.executable?.trimmingCharacters(in: .whitespacesAndNewlines), !rawExe.isEmpty {
@@ -158,7 +170,9 @@ enum PreMergeGateLoader {
                     timeout: timeout,
                     configFingerprint: digest,
                     autoFixOnFailure: autoFix,
-                    maxAutoFixTurns: maxFixTurns
+                    maxAutoFixTurns: maxFixTurns,
+                    runOnMainTab: runOnMainTab,
+                    useTieredInnerLoop: useTieredInnerLoop
                 )
             }
             if !fallbackToMake { return nil }
@@ -189,7 +203,9 @@ enum PreMergeGateLoader {
                 timeout: timeout,
                 configFingerprint: "script",
                 autoFixOnFailure: autoFix,
-                maxAutoFixTurns: maxFixTurns
+                maxAutoFixTurns: maxFixTurns,
+                runOnMainTab: runOnMainTab,
+                useTieredInnerLoop: useTieredInnerLoop
             )
         }
 
@@ -222,7 +238,9 @@ enum PreMergeGateLoader {
                     timeout: timeout,
                     configFingerprint: "make-check",
                     autoFixOnFailure: autoFix,
-                    maxAutoFixTurns: maxFixTurns
+                    maxAutoFixTurns: maxFixTurns,
+                    runOnMainTab: runOnMainTab,
+                    useTieredInnerLoop: useTieredInnerLoop
                 )
             }
             break

@@ -712,8 +712,9 @@ struct CantripModelSettingsView: View {
                 backendSection
                 modelSection
                 effortSection
-                advancedSection
                 CantripTabSandboxSection(model: model, session: session)
+                CantripTabMainGateSection(model: model, session: session)
+                advancedSection
                 if let message {
                     Section { Text(message).foregroundStyle(.orange).accessibilityIdentifier("modelSettings.error") }
                 }

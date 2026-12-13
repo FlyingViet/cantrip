@@ -170,7 +170,20 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                 return DuplexVoiceToolPolicy.denial(for: req) == nil
             }
         } else {
-            tools = settings.allowActions && !readOnly ? Self.tools() : []
+            if settings.allowActions && !readOnly {
+                var base = Self.tools()
+                if CopilotBackend.enablesPostEditDiagnostics(
+                    allowTools: true,
+                    readOnly: readOnly,
+                    guardrail: guardrail,
+                    tabID: tabID
+                ) {
+                    base += LSPBridge.openAITools
+                }
+                tools = base
+            } else {
+                tools = []
+            }
         }
         if shadow?.run.config.recordsTool == true { tools.append(CantripHomeShadowRun.recordsToolSchema) }
         if shadow?.run.config.memoryTools == true { tools += CantripHomeShadowRun.memoryToolSchemas }
@@ -350,7 +363,7 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
         }
         history.append(assistantMessage)
 
-        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        Task.detached(priority: .utility) { [weak self] in
             guard let self else { return }
             for call in calls {
                 let command = (try? JSONSerialization.jsonObject(
@@ -387,11 +400,44 @@ final class OpenAICompatibleBackend: NSObject, Backend, URLSessionDataDelegate, 
                 } else {
                     let sandboxMode = WorkspaceSandboxRuntimeRegistry.shared.resolution(for: self.tabID, workdir: self.currentWorkdir).effectiveMode
                     let check = self.guardrailAndHookCheck(for: call.name, command: command, arguments: call.arguments, sandboxMode: sandboxMode)
+                    let lspPrefix = "mcp__\(LSPBridge.serverName)__"
                     if let refusal = check.refusal {
                         (output, success) = (refusal, false)
+                    } else if call.name.hasPrefix(lspPrefix) {
+                        let toolName = String(call.name.dropFirst(lspPrefix.count))
+                        let args = (try? JSONSerialization.jsonObject(
+                            with: Data(call.arguments.utf8)) as? [String: Any]) ?? [:]
+                        let hello = MCPRelay.Hello(
+                            server: LSPBridge.serverName,
+                            tab: self.tabID?.uuidString,
+                            backend: BackendKind.localModel.rawValue
+                        )
+                        let (lspText, isError) = await LSPMCPHost.shared.callTool(toolName, arguments: args, hello: hello)
+                        output = check.additionalContext.map { "\(lspText)\n\n[Cantrip hook]\n\($0)" } ?? lspText
+                        success = !isError
                     } else if call.name == "run_shell", let effectiveCmd = check.updatedCommand ?? command, !effectiveCmd.isEmpty {
                         let (rawOut, ok) = Self.runShell(effectiveCmd, cwd: self.currentWorkdir, tabID: self.tabID, sandboxMode: sandboxMode)
-                        output = check.additionalContext.map { "\(rawOut)\n\n[Cantrip hook]\n\($0)" } ?? rawOut
+                        var combined = check.additionalContext.map { "\(rawOut)\n\n[Cantrip hook]\n\($0)" } ?? rawOut
+                        if ok, CopilotBackend.enablesPostEditDiagnostics(
+                            allowTools: true,
+                            readOnly: self.readOnly,
+                            guardrail: self.guardrail,
+                            tabID: self.tabID
+                        ) {
+                            let touched = LSPPostEditDiagnostics.extractShellModifiedSourcePaths(command: effectiveCmd)
+                            if !touched.isEmpty,
+                               let lspNotes = await LSPPostEditDiagnostics.shared.collect(
+                                   workspace: self.currentWorkdir,
+                                   tabKind: "regular",
+                                   tool: "edit",
+                                   files: touched,
+                                   tabID: self.tabID,
+                                   sandboxMode: sandboxMode
+                               ) {
+                                combined += "\n\n[Cantrip LSP]\n\(lspNotes)"
+                            }
+                        }
+                        output = combined
                         success = ok
                     } else if call.name.hasPrefix("mcp__") {
                         let args = (try? JSONSerialization.jsonObject(

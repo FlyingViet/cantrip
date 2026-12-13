@@ -1051,6 +1051,7 @@ enum ChildTabGit {
     static func cleanup(repo: String, worktree: String?, branch: String?, force: Bool, landed: Bool = false) -> Bool {
         if let worktree, FileManager.default.fileExists(atPath: worktree) {
             if !force, isDirty(worktree) { return false }
+            LSPManager.shared.workspaceClosed(worktree)
             if !force { removeUntrackedBytecode(in: worktree) }
             run(repo, ["worktree", "unlock", worktree], timeout: 15)
             if run(repo, ["worktree", "remove", worktree], timeout: 120)?.succeeded != true {

@@ -62,6 +62,9 @@ enum MCPBackendConfig {
         if CodeMode.isEnabled, !excluded.contains(CodeMode.serverName), !servers.contains(where: { $0.name == CodeMode.serverName }) {
             servers.append(CodeMode.virtualServer)
         }
+        if LSPBridge.isEnabled, !excluded.contains(LSPBridge.serverName), !servers.contains(where: { $0.name == LSPBridge.serverName }) {
+            servers.append(LSPBridge.virtualServer)
+        }
         return servers
     }
 
@@ -101,8 +104,9 @@ enum MCPBackendConfig {
         var servers: [String: Any] = [:]
         for server in included(snapshot, backend: .claudeCode, excluded: excluded) {
             var entry = command(server, backend: .claudeCode, relay: relay)
-            // The config is this tab's own: code mode learns the tab from it, not only from the environment.
-            if server.name == CodeMode.serverName, let tab, var args = entry["args"] as? [String] {
+            // The config is this tab's own: built-in host MCPs learn the tab from it, not only from the environment.
+            if (server.name == CodeMode.serverName || server.name == LSPBridge.serverName),
+               let tab, var args = entry["args"] as? [String] {
                 args += ["--tab", tab.uuidString]
                 entry["args"] = args
             }
