@@ -2614,6 +2614,7 @@ extension ChatSession {
         let taskModelsLine = "Task models: \(modelList)."
         let index = store.tasks.prefix(30).map(CantripHomeTaskContext.indexLine).joined(separator: "\n")
         let matchedTasks = CantripHomeTaskContext.relevantTasks(for: query, in: store.tasks)
+        lastMatchedHomeTaskIDs = Set(matchedTasks.map(\.id))
         let mentioned = CantripHomeTaskContext.mentionedWorkspaces(matchedTasks)
         let openTabs = CantripHomeDelegations.shared.homeOpenTabsRosterData
         let handoffs = CantripHomeDelegations.shared.homeRecentHandoffsData

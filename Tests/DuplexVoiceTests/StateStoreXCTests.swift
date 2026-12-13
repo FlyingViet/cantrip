@@ -77,11 +77,28 @@ final class StateStoreXCTests: XCTestCase {
         XCTAssertEqual(reloaded.count, 1)
         XCTAssertEqual(reloaded[0].text, bigText)
 
-        // Delete session and prune unreferenced blobs.
-        try store.deleteSession(sessionID)
+        // Replacing the oversized message with a compact message orphans the old blob until pruned.
+        try store.saveMessages(
+            sessionID: sessionID,
+            messages: [ChatMessage(role: .assistant, text: "compact")],
+            sessionTitle: "Blob test"
+        )
         let pruned = try store.database.pruneUnreferencedBlobs()
         XCTAssertEqual(pruned, 1)
         XCTAssertFalse(FileManager.default.fileExists(atPath: blobFile.path))
+
+        // Deleting a session also immediately scrubs any >64 KB blob files it owned.
+        let msg2 = ChatMessage(role: .assistant, text: bigText + "-session-delete")
+        try store.saveMessages(sessionID: sessionID, messages: [msg2], sessionTitle: "Blob test")
+        var blobHash2: String?
+        try store.database.query("SELECT payload_blob_hash FROM messages WHERE id = ?", [.text(msg2.id.uuidString)]) { row in
+            blobHash2 = StateDatabase.columnOptionalText(row, 0)
+        }
+        let hash2 = try XCTUnwrap(blobHash2)
+        let blobFile2 = store.blobsDirectory.appendingPathComponent("\(String(hash2.prefix(2)))/\(hash2).blob")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: blobFile2.path))
+        try store.deleteSession(sessionID)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: blobFile2.path))
     }
 
     // MARK: - 3. Coalesced Streaming Writes & Immediate Boundary Flush

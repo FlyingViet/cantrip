@@ -538,13 +538,35 @@ extension StateStore {
         return records
     }
 
+    /// Backfills `handoffs_fts` once after a schema v1 -> v2 upgrade through the filtered and
+    /// secret-redacted application path (deferred until `SecretRedaction.isLoaded` so Keychain
+    /// secret masking is active before indexing). Also prunes any orphaned Private Local blobs.
+    func syncHandoffsFTSIfNeeded(requireMaskingReady: Bool = true) throws {
+        // Always attempt orphaned blob cleanup first even if masking is unavailable or backfill ran.
+        do {
+            _ = try database.pruneUnreferencedBlobs()
+        } catch {
+            Log.write("state-store: handoff blob prune deferred for retry: \(error.localizedDescription)")
+        }
+        guard !requireMaskingReady || SecretRedaction.isLoaded else { return }
+        guard (try? database.meta("handoffs_fts_v2_synced")) != "1" else { return }
+        let existing = try loadHandoffs()
+        try saveHandoffs(existing)
+        try database.setMeta("handoffs_fts_v2_synced", value: "1")
+        _ = try database.pruneUnreferencedBlobs()
+    }
+
     func saveHandoffs(_ records: [HandoffRecord]) throws {
         try database.inTransaction {
+            try database.run("DELETE FROM handoffs_fts")
             try database.run("DELETE FROM handoffs")
             for record in records {
-                guard !Self.isExcludedSession(record.targetID),
-                      !(record.childID.map(Self.isExcludedSession) ?? false) else { continue }
-                let data = try Self.domainEncoder.encode(record)
+                guard !isWriteBlocked(record.targetID),
+                      !(record.childID.map(isWriteBlocked) ?? false) else { continue }
+                let redactedSummary = SecretRedaction.redact(record.summary)
+                var cleanRecord = record
+                cleanRecord.summary = redactedSummary
+                let data = try Self.domainEncoder.encode(cleanRecord)
                 let enc = try database.encodePayload(data, mimeType: "application/json")
                 try database.run(
                     """
@@ -559,14 +581,30 @@ extension StateStore {
                         .text(record.targetID.uuidString),
                         .optionalText(record.childID?.uuidString),
                         .text(record.status.rawValue),
-                        .text(record.summary),
+                        .text(redactedSummary),
                         .double(record.createdAt.timeIntervalSince1970),
                         .optionalDouble(record.finishedAt?.timeIntervalSince1970),
                         .text(enc.inline),
                         .optionalText(enc.blobHash),
                     ]
                 )
+                try database.run(
+                    """
+                    INSERT INTO handoffs_fts(summary, status, source_kind, handoff_id, target_id, child_id, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    [
+                        .text(redactedSummary),
+                        .text(record.status.rawValue),
+                        .text(record.source.kind.rawValue),
+                        .text(record.id.uuidString),
+                        .text(record.targetID.uuidString),
+                        .text(record.childID?.uuidString ?? ""),
+                        .double(record.createdAt.timeIntervalSince1970),
+                    ]
+                )
             }
+            try database.setMeta("handoffs_fts_v2_synced", value: "1")
         }
     }
 }

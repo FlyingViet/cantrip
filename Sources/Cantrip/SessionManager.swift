@@ -254,6 +254,12 @@ final class SessionManager: ObservableObject {
             guard let session = self?.managedSession(id: id), !session.isPrivate else { return nil }
             return session.messages
         }
+        ChatSession.activePrivateSessionIDsProvider = { [weak self] in
+            guard let self else { return [ChatSession.privateLocalID] }
+            var ids = Set(self.managedSessions.filter { $0.isPrivate || $0.isLocalPrivate }.map(\.id))
+            ids.insert(ChatSession.privateLocalID)
+            return ids
+        }
     }
 
     /// Loads an archived (closed) non-private tab's saved transcript without restoring

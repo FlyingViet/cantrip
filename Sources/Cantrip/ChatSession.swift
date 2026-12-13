@@ -101,6 +101,13 @@ final class ChatSession: ObservableObject {
     /// Reads an open non-private session's live messages by ID (used when replying to a message
     /// inside an open child tab). Nil if the session is closed or private.
     static var openSessionMessagesProvider: ((UUID) -> [ChatMessage]?)?
+    /// Returns all currently open `isPrivate` / `isLocalPrivate` session IDs so Home FTS5 retrieval
+    /// strictly excludes private sessions in addition to `StateStore` revocation checks.
+    static var activePrivateSessionIDsProvider: (() -> Set<UUID>)?
+    /// Workspace task IDs already expanded in full for the current Home turn (deduped in FTS5 suffix).
+    var lastMatchedHomeTaskIDs: Set<UUID> = []
+    /// Optional isolated `StateStore` injection for deterministic unit tests (nil uses `.shared`).
+    var stateStoreOverride: StateStore?
     @Published var pendingInputs: [InputRequestSnapshot] = [] {
         didSet {
             remoteMessageRevision = UUID()
@@ -1875,6 +1882,11 @@ final class ChatSession: ObservableObject {
             let compacted = homeRepeated.compact(request.prompt, sections: (memory.map { [$0] } ?? []) + homeDataSections)
             if compacted.saved > 0 {
                 Log.write("home: \(compacted.saved) characters of unchanged data sent as short notes")
+                updatePromptUsage { usage, _ in
+                    var metrics = usage.retrieval ?? PromptUsage.RetrievalMetrics()
+                    metrics.compactedSavedCharacters += compacted.saved
+                    usage.retrieval = metrics
+                }
                 request = BackendRequest(prompt: compacted.message, userMessage: request.userMessage,
                                          previousTurns: request.previousTurns, replay: request.replay)
             }

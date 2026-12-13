@@ -917,6 +917,9 @@
         "Sources/Cantrip/State/StatePortability.swift",
         "Sources/Cantrip/State/StateBackup.swift",
         "Sources/Cantrip/State/StateCLI.swift",
+        "Sources/Cantrip/State/HomeFTS5Retrieval.swift",
+        "Sources/Cantrip/MemoryStore.swift",
+        "Sources/Cantrip/PromptUsage.swift",
         "Sources/Cantrip/CantripPaths.swift",
         "Sources/Cantrip/StorageUpkeep.swift",
         "Sources/Cantrip/RunJournal.swift",
@@ -938,7 +941,8 @@
           "Coalesced streaming checkpoints (~300ms + immediate boundary flush) and monotonic per-session seq power restart-safe SSE Last-Event-ID and ?afterSeq= while keeping ?afterMessageID= backward-compatible",
           "Private Local and ephemeral isPrivate sessions stay strictly excluded from SQLite, FTS5, MVCC snapshots, SSE, and exports; legacy JSON/RunJournal auto-migration creates 0600 timestamped backups and rejects symlinks",
           "Remote HTTP GET/SSE reads serve immutable off-@MainActor MVCC snapshots (0ms main_wait_ms even while @MainActor is blocked) over bounded HTTP/1.1 Keep-Alive connections with Slowloris deadlines, 64 KiB header cap, connection caps, and immediate token revocation",
-          "Durable state lives under ~/Library/Application Support/Cantrip with automatic zero-loss upgrade migration and anchored sqlite3_backup_* online backups, while ~/.cache/Cantrip disposable caches enforce TTL + LRU size pruning"
+          "Durable state lives under ~/Library/Application Support/Cantrip with automatic zero-loss upgrade migration and anchored sqlite3_backup_* online backups, while ~/.cache/Cantrip disposable caches enforce TTL + LRU size pruning",
+          "Home/Familiar/Specialist/task turns use SQLite FTS5 BM25 top-K retrieval (memory_fts, workspace_records_fts, handoffs_fts, non-private messages_fts) in a bounded per-turn suffix while preserving byte-identical static system/protocol/CORE prefixes and recording PromptUsage retrieval telemetry"
         ]
       }
     }

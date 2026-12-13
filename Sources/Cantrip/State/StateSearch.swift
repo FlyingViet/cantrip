@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 import SQLite3
 
@@ -40,25 +41,37 @@ extension StateStore {
         let root = vault.standardizedFileURL.resolvingSymlinksInPath()
         let fm = FileManager.default
         guard fm.fileExists(atPath: root.path) else { return .init() }
-        let keys: [URLResourceKey] = [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
+        let keys: [URLResourceKey] = [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey, .fileSizeKey]
         var sources: [(relative: String, url: URL)] = []
 
+        func isSafeVaultFile(_ url: URL) -> Bool {
+            var st = stat()
+            guard lstat(url.path, &st) == 0, (st.st_mode & S_IFMT) == S_IFREG else { return false }
+            let resolved = url.standardizedFileURL.resolvingSymlinksInPath().path
+            return resolved.hasPrefix(root.path + "/")
+        }
+
         for url in (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: keys)) ?? []
-        where url.pathExtension.lowercased() == "md" {
+        where url.pathExtension.lowercased() == "md" && isSafeVaultFile(url) {
             sources.append((url.lastPathComponent, url))
         }
         let sessions = root.appendingPathComponent("sessions", isDirectory: true)
-        for url in (try? fm.contentsOfDirectory(at: sessions, includingPropertiesForKeys: keys)) ?? []
-        where url.pathExtension.lowercased() == "md" {
-            sources.append(("sessions/" + url.lastPathComponent, url))
+        var sessStat = stat()
+        if lstat(sessions.path, &sessStat) == 0, (sessStat.st_mode & S_IFMT) == S_IFDIR {
+            for url in (try? fm.contentsOfDirectory(at: sessions, includingPropertiesForKeys: keys)) ?? []
+            where url.pathExtension.lowercased() == "md" && isSafeVaultFile(url) {
+                sources.append(("sessions/" + url.lastPathComponent, url))
+            }
         }
         let archive = root.appendingPathComponent("archive", isDirectory: true)
-        if let found = fm.enumerator(
+        var archStat = stat()
+        if lstat(archive.path, &archStat) == 0, (archStat.st_mode & S_IFMT) == S_IFDIR,
+           let found = fm.enumerator(
             at: archive,
             includingPropertiesForKeys: keys,
             options: [.skipsHiddenFiles, .skipsPackageDescendants]
         ) {
-            for case let url as URL in found where url.pathExtension.lowercased() == "md" {
+            for case let url as URL in found where url.pathExtension.lowercased() == "md" && isSafeVaultFile(url) {
                 let path = url.standardizedFileURL.resolvingSymlinksInPath().path
                 guard path.hasPrefix(archive.path + "/") else { continue }
                 sources.append(("archive/" + path.dropFirst(archive.path.count + 1), url))
@@ -156,7 +169,7 @@ extension StateStore {
             bindings.append(.int(perScopeLimit))
             try database.query(sql, bindings) { row in
                 let sid = StateDatabase.columnText(row, 0)
-                if let uuid = UUID(uuidString: sid), Self.isExcludedSession(uuid) { return }
+                if let uuid = UUID(uuidString: sid), isWriteBlocked(uuid) { return }
                 let mid = StateDatabase.columnText(row, 1)
                 let role = StateDatabase.columnText(row, 2)
                 let author = StateDatabase.columnText(row, 3)

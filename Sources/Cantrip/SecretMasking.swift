@@ -110,10 +110,35 @@ struct SecretMasker {
 enum SecretRedaction {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var masker = SecretMasker([])
+    nonisolated(unsafe) private static var _isLoaded = false
+    nonisolated(unsafe) private static var _onLoaded: (() -> Void)?
 
     static func update(_ values: [(label: String, value: String)]) {
         let next = SecretMasker(values)
-        lock.withLock { masker = next }
+        let callback: (() -> Void)? = lock.withLock {
+            masker = next
+            _isLoaded = true
+            return _onLoaded
+        }
+        callback?()
+    }
+
+    static var isLoaded: Bool { lock.withLock { _isLoaded } }
+
+    /// Resets loaded state for deterministic tests verifying deferred Keychain masking behavior.
+    static func resetLoadedForTesting() {
+        lock.withLock {
+            masker = SecretMasker([])
+            _isLoaded = false
+        }
+    }
+
+    static func setOnLoaded(_ handler: (() -> Void)?) {
+        let alreadyLoaded: Bool = lock.withLock {
+            _onLoaded = handler
+            return _isLoaded
+        }
+        if alreadyLoaded { handler?() }
     }
 
     static var isActive: Bool { lock.withLock { !masker.isEmpty } }

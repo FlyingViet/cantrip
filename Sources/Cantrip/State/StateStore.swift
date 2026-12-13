@@ -21,15 +21,22 @@ final class StateStore: @unchecked Sendable {
 
     static let shared: StateStore = {
         CantripPaths.migrateDurableStateIfNeeded()
+        let store: StateStore
         do {
-            return try StateStore(url: CantripPaths.stateDatabase)
+            store = try StateStore(url: CantripPaths.stateDatabase)
         } catch {
             // Fallback to a scratch DB so a corrupt/read-only path never crashes launch;
             // individual operations report errors cleanly.
             let fallback = FileManager.default.temporaryDirectory
                 .appendingPathComponent("cantrip-state-fallback-\(ProcessInfo.processInfo.processIdentifier).sqlite")
-            return try! StateStore(url: fallback)
+            store = try! StateStore(url: fallback)
         }
+        SecretRedaction.setOnLoaded {
+            DispatchQueue.global(qos: .utility).async {
+                _ = try? store.syncHandoffsFTSIfNeeded(requireMaskingReady: true)
+            }
+        }
+        return store
     }()
 
     static func isExcludedSession(_ id: UUID) -> Bool {
@@ -169,6 +176,9 @@ final class StateStore: @unchecked Sendable {
             blobInlineLimit: blobInlineLimit
         )
         self.streamCoalesceInterval = max(0.01, streamCoalesceInterval)
+        if SecretRedaction.isLoaded {
+            try? syncHandoffsFTSIfNeeded(requireMaskingReady: true)
+        }
     }
 
     func close() {
@@ -390,10 +400,19 @@ final class StateStore: @unchecked Sendable {
         let sid = sessionID.uuidString
         try database.inTransaction {
             try database.run("DELETE FROM messages_fts WHERE session_id = ?", [.text(sid)])
+            try database.run("DELETE FROM handoffs_fts WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
+            try database.run("DELETE FROM handoffs WHERE target_id = ? OR child_id = ?", [.text(sid), .text(sid)])
             try database.run("DELETE FROM idempotency_keys WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM session_events WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM messages WHERE session_id = ?", [.text(sid)])
             try database.run("DELETE FROM sessions WHERE id = ?", [.text(sid)])
+        }
+        // Scrub any >64 KB external blob files orphaned by deleting this private/revoked session.
+        // Metadata stays intact for retry if an unlink fails.
+        do {
+            _ = try database.pruneUnreferencedBlobs()
+        } catch {
+            fputs("cantrip-state: deleteSession blob prune failed (retained for retry): \(error)\n", stderr)
         }
     }
 

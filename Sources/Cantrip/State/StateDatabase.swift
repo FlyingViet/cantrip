@@ -55,7 +55,7 @@ final class StateDatabase: @unchecked Sendable {
     }
 
     /// Current schema version stored in `PRAGMA user_version`.
-    static let currentSchemaVersion: Int32 = 1
+    static let currentSchemaVersion: Int32 = 2
 
     /// Payloads larger than 64 KB are offloaded to content-addressed files on disk.
     static let blobInlineLimit = 64 * 1024
@@ -275,6 +275,30 @@ final class StateDatabase: @unchecked Sendable {
                     kind UNINDEXED,
                     tokenize='porter unicode61'
                 )
+                """,
+            ]
+        ),
+        Migration(
+            version: 2,
+            statements: [
+                """
+                CREATE VIRTUAL TABLE IF NOT EXISTS handoffs_fts USING fts5(
+                    summary,
+                    status,
+                    source_kind,
+                    handoff_id UNINDEXED,
+                    target_id UNINDEXED,
+                    child_id UNINDEXED,
+                    created_at UNINDEXED,
+                    tokenize='porter unicode61'
+                )
+                """,
+                // Purge any legacy Private Local handoff rows; safe redacted FTS backfill runs in
+                // `StateStore.syncHandoffsFTSIfNeeded()` through the filtered application path.
+                """
+                DELETE FROM handoffs
+                WHERE target_id = '91A48C51-6D58-4B56-972C-F81A93701E73'
+                   OR child_id = '91A48C51-6D58-4B56-972C-F81A93701E73'
                 """,
             ]
         ),
@@ -730,10 +754,14 @@ final class StateDatabase: @unchecked Sendable {
         return data
     }
 
-    /// Removes blob metadata and files no longer referenced by any table.
+    /// Removes unreferenced external blob files FIRST, deleting each blob's SQLite metadata row
+    /// only after `unlink` succeeds (or returns `ENOENT`). Any unlink failure retains its metadata
+    /// row for retry on a future prune and throws an error so callers never fail silently.
     @discardableResult
     func pruneUnreferencedBlobs() throws -> Int {
         var orphans: [(hash: String, relativePath: String)] = []
+        var removed = 0
+        var firstFailure: (path: String, code: Int32)?
         try inTransaction {
             try query(
                 """
@@ -752,13 +780,22 @@ final class StateDatabase: @unchecked Sendable {
                 orphans.append((Self.columnText(row, 0), Self.columnText(row, 1)))
             }
             for item in orphans {
-                try run("DELETE FROM blobs WHERE hash = ?", [.text(item.hash)])
+                let filePath = blobsDirectory.appendingPathComponent(item.relativePath).path
+                if unlink(filePath) == 0 || errno == ENOENT {
+                    try run("DELETE FROM blobs WHERE hash = ?", [.text(item.hash)])
+                    removed += 1
+                } else if firstFailure == nil {
+                    firstFailure = (item.relativePath, errno)
+                }
             }
         }
-        for item in orphans {
-            try? FileManager.default.removeItem(at: blobsDirectory.appendingPathComponent(item.relativePath))
+        if let fail = firstFailure {
+            throw Failure.sqlite(
+                code: SQLITE_IOERR,
+                message: "Could not unlink unreferenced blob \(fail.path) (errno \(fail.code)); metadata retained for retry."
+            )
         }
-        return orphans.count
+        return removed
     }
 
     // MARK: - Column Helpers
@@ -806,12 +843,23 @@ final class StateDatabase: @unchecked Sendable {
         if current > Self.currentSchemaVersion {
             throw Failure.unsupportedFutureSchema(version: current, supported: Self.currentSchemaVersion)
         }
+        var appliedAny = false
         for migration in Self.migrations where migration.version > current {
             try inTransaction {
                 for sql in migration.statements {
                     try execute(sql)
                 }
                 try execute("PRAGMA user_version = \(migration.version)")
+            }
+            appliedAny = true
+        }
+        // Unconditionally scrub any external blobs orphaned by a schema migration (e.g., v2 Private
+        // Local handoff purge), regardless of whether Keychain secret masking has loaded yet.
+        if appliedAny && current > 0 {
+            do {
+                _ = try pruneUnreferencedBlobs()
+            } catch {
+                fputs("cantrip-state: migration blob prune deferred for retry: \(error)\n", stderr)
             }
         }
     }
