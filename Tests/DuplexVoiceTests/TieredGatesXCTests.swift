@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import XCTest
 @testable import Cantrip
@@ -64,6 +65,17 @@ final class TieredGatesXCTests: XCTestCase {
         )
     }
 
+    private func requireLiveSeatbeltKernel() throws {
+        guard WorkspaceSandbox.isAvailableOnHost else {
+            throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
+        }
+        guard ProcessInfo.processInfo.environment["CANTRIP_GATE_TIER"] != nil else { return }
+        let probe = try ProcessRunner.run("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], errorOutput: .merge, timeout: 5)
+        if !probe.succeeded && probe.text.contains("sandbox_apply") {
+            throw XCTSkip("Already running inside outer Seatbelt gate sandbox (macOS forbids nested sandbox_apply)")
+        }
+    }
+
     // MARK: - Tests: Glob Matching & Config Validation
 
     func testGlobMatchingCoversNestedWildcardsAndExactFiles() {
@@ -127,6 +139,7 @@ final class TieredGatesXCTests: XCTestCase {
     // MARK: - Tests: Path-Scoped Planning, SHA Pass Stamps & Telemetry
 
     func testDiffScopedSelectionAndSHAPassStampReuseAndInvalidation() async throws {
+        try requireLiveSeatbeltKernel()
         let config = TieredGatesConfig(
             innerLoop: [
                 TieredCommandGate(id: "src-fast", label: "Fast src check", paths: ["src/**"], executable: "true"),
@@ -188,6 +201,7 @@ final class TieredGatesXCTests: XCTestCase {
     // MARK: - Tests: Parallel Specialist Ship Gates & Verdict Handling
 
     func testParallelSpecialistShipGatesFireOnceInParallelAndRespectGoNoGo() async throws {
+        try requireLiveSeatbeltKernel()
         let config = TieredGatesConfig(
             innerLoop: [],
             shipGate: [
@@ -279,9 +293,7 @@ final class TieredGatesXCTests: XCTestCase {
     }
 
     func testGateRunsInsideOfflineSeatbeltRejectsPolicyAskAndRevalidatesCleanTree() async throws {
-        guard WorkspaceSandbox.isAvailableOnHost else {
-            throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
-        }
+        try requireLiveSeatbeltKernel()
         let outside = tempRoot.appendingPathComponent("outside-gate-target", isDirectory: true)
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         let outsideReal = try WorkspaceSandbox.canonicalRealPath(outside.path)
@@ -673,9 +685,7 @@ final class TieredGatesXCTests: XCTestCase {
     }
 
     func testSandboxedCommandGatesExecuteHomebrewPythonNodeGitAndStillBlockWorkspaceExec() async throws {
-        guard WorkspaceSandbox.isAvailableOnHost else {
-            throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
-        }
+        try requireLiveSeatbeltKernel()
         let fm = FileManager.default
         let hasNode = fm.isExecutableFile(atPath: "/opt/homebrew/bin/node") || fm.isExecutableFile(atPath: "/usr/local/bin/node")
         let hasNpm = fm.isExecutableFile(atPath: "/opt/homebrew/bin/npm") || fm.isExecutableFile(atPath: "/usr/local/bin/npm")
@@ -784,6 +794,275 @@ final class TieredGatesXCTests: XCTestCase {
         let evilReport = try await engine.run(in: repo.path, tier: .inner, base: "main", verbose: true)
         XCTAssertFalse(evilReport.passed, "Arbitrary workspace binary execution must stay blocked by Seatbelt process-exec allowlist")
         XCTAssertEqual(evilReport.failedCount, 1)
+    }
+
+    func testToolchainSandboxAugmentationIsolatesSwiftAndXcodebuildGatesWithoutWeakeningWorkspaceExec() async throws {
+        let repo = try makeGitRepo(config: TieredGatesConfig(innerLoop: [], shipGate: []))
+        let spmDir = repo.appendingPathComponent("Clients/SampleMac/.spm", isDirectory: true)
+        try FileManager.default.createDirectory(at: spmDir, withIntermediateDirectories: true)
+
+        // 1. Swift test augmentation injects --disable-sandbox, isolated scratch/cache paths, and frontend macro flag.
+        let testCacheRoot = tempRoot.appendingPathComponent("isolated-gate-caches", isDirectory: true)
+        let repoReal = try WorkspaceSandbox.canonicalRealPath(repo.path, requireExisting: true)
+        let darwinTmpRaw = try WorkspaceSandbox.canonicalRealPath(NSTemporaryDirectory(), requireExisting: true)
+        let darwinTmp = darwinTmpRaw.hasSuffix("/") ? String(darwinTmpRaw.dropLast()) : darwinTmpRaw
+        let swiftAug = try TieredGatesEngine.toolchainSandboxAugmentation(
+            executable: "/usr/bin/swift",
+            arguments: ["test", "--filter", "SampleTests"],
+            repoRoot: repo.path,
+            workdir: repo.path,
+            cacheBaseOverride: testCacheRoot
+        )
+        XCTAssertEqual(swiftAug.arguments.first, "test")
+        XCTAssertTrue(swiftAug.arguments.contains("--build-system"))
+        XCTAssertTrue(swiftAug.arguments.contains("--disable-sandbox"))
+        XCTAssertTrue(swiftAug.arguments.contains("--scratch-path"))
+        XCTAssertTrue(swiftAug.arguments.contains("--cache-path"))
+        XCTAssertTrue(swiftAug.arguments.contains("-Xfrontend"))
+        XCTAssertFalse(swiftAug.includeDirHelperMachLookup, "Toolchain gates must disable dirhelper so Foundation falls back to per-run TMPDIR")
+        XCTAssertTrue(swiftAug.allowPrivateTempManifestExec)
+        XCTAssertFalse(swiftAug.extraWritableSubpaths.contains(darwinTmp), "Broad darwinTmp must NEVER be granted writable/readable")
+        XCTAssertTrue(swiftAug.extraWritableRegexes.isEmpty, "Swift gates must not require any global shared-temp regex")
+        XCTAssertTrue(swiftAug.extraExecRegexes.isEmpty, "Manifest exec regex must be scoped exclusively to per-run privateTempDir")
+        XCTAssertTrue(swiftAug.extraExecSubpaths.allSatisfy { $0 != repoReal && !$0.hasPrefix(repoReal + "/") && !repoReal.hasPrefix($0 + "/") },
+                      "extraExecSubpaths must never equal or descend into workspace")
+
+        // 2. Xcodebuild augmentation isolates DerivedData/package cache, reuses pre-cloned .spm read-only, and disables nested manifest sandbox.
+        let xcodeAug = try TieredGatesEngine.toolchainSandboxAugmentation(
+            executable: "/usr/bin/xcodebuild",
+            arguments: ["-project", "Clients/SampleMac/SampleMac.xcodeproj", "-scheme", "SampleMac", "build-for-testing"],
+            repoRoot: repo.path,
+            workdir: repo.path,
+            cacheBaseOverride: testCacheRoot
+        )
+        XCTAssertTrue(xcodeAug.arguments.contains("-derivedDataPath"))
+        XCTAssertTrue(xcodeAug.arguments.contains("-packageCachePath"))
+        XCTAssertTrue(xcodeAug.arguments.contains("-clonedSourcePackagesDirPath"))
+        XCTAssertTrue(xcodeAug.arguments.contains("-disableAutomaticPackageResolution"))
+        XCTAssertTrue(xcodeAug.arguments.contains("-IDEPackageSupportDisableManifestSandbox=YES"))
+        XCTAssertTrue(xcodeAug.arguments.contains("OTHER_SWIFT_FLAGS=$(inherited) -Xfrontend -disable-sandbox"))
+        XCTAssertFalse(xcodeAug.includeDirHelperMachLookup)
+        XCTAssertNotNil(xcodeAug.manifestWrapperModuleCache)
+        XCTAssertFalse(xcodeAug.extraWritableSubpaths.contains(darwinTmp), "Broad darwinTmp must NEVER be granted for xcodebuild")
+        XCTAssertFalse(xcodeAug.extraWritableRegexes.contains(where: { $0.contains("TemporaryDirectory") }),
+                       "Shared TemporaryDirectory.* prefix must NEVER be granted outside per-run privateTempDir")
+        XCTAssertTrue(xcodeAug.extraExecSubpaths.allSatisfy { $0 != repoReal && !$0.hasPrefix(repoReal + "/") && !repoReal.hasPrefix($0 + "/") })
+
+        // 2b. Security negative tests: pre-existing symlink inside gate cache pointing into workspace MUST fail closed,
+        // and WorkspaceSandbox.generateProfile MUST refuse any extraExecSubpaths inside workspace descendants!
+        let symlinkCacheRoot = tempRoot.appendingPathComponent("symlink-gate-caches", isDirectory: true)
+        try FileManager.default.createDirectory(at: symlinkCacheRoot, withIntermediateDirectories: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: symlinkCacheRoot.path)
+        let repoHash = String(SHA256.hash(data: Data(repoReal.utf8)).map { String(format: "%02x", $0) }.joined().prefix(16))
+        let poisonedLink = symlinkCacheRoot.appendingPathComponent("swift-\(repoHash)")
+        try FileManager.default.createSymbolicLink(at: poisonedLink, withDestinationURL: repo.appendingPathComponent("src"))
+        XCTAssertThrowsError(
+            try TieredGatesEngine.toolchainSandboxAugmentation(
+                executable: "/usr/bin/swift",
+                arguments: ["test"],
+                repoRoot: repo.path,
+                workdir: repo.path,
+                cacheBaseOverride: symlinkCacheRoot
+            ),
+            "Symlinked gate cache pointing into workspace must fail closed"
+        )
+        XCTAssertThrowsError(
+            try WorkspaceSandbox.generateProfile(
+                mode: .workspaceWriteOffline,
+                workspace: repo.path,
+                restrictExecToTrustedRoots: true,
+                extraExecSubpaths: [repo.appendingPathComponent("src").path]
+            ),
+            "WorkspaceSandbox must refuse extraExecSubpaths overlapping any workspace descendant"
+        )
+        XCTAssertThrowsError(
+            try WorkspaceSandbox.generateProfile(
+                mode: .workspaceWriteOffline,
+                workspace: repo.path,
+                restrictExecToTrustedRoots: true,
+                extraExecLiterals: [repo.appendingPathComponent("src/app.swift").path]
+            ),
+            "WorkspaceSandbox must refuse extraExecLiterals inside workspace"
+        )
+        let poisonedStageParent = tempRoot.appendingPathComponent("poisoned-stage-parent")
+        try FileManager.default.createSymbolicLink(at: poisonedStageParent, withDestinationURL: repo.appendingPathComponent("src"))
+        XCTAssertThrowsError(
+            try TieredGatesEngine.stageManifestSwiftcWrapper(
+                privateTempDir: tempRoot.path,
+                moduleCacheDir: testCacheRoot.path,
+                repoRoot: repo.path,
+                stageParentOverride: poisonedStageParent
+            ),
+            "Symlinked gate-staging root overlapping workspace must fail closed"
+        )
+        let nestedCacheParent = repo.appendingPathComponent("nested-stage", isDirectory: true)
+        XCTAssertThrowsError(
+            try TieredGatesEngine.stageManifestSwiftcWrapper(
+                privateTempDir: tempRoot.path,
+                moduleCacheDir: testCacheRoot.path,
+                repoRoot: repo.path,
+                stageParentOverride: nestedCacheParent
+            ),
+            "Staging root inside workspace must fail closed"
+        )
+
+        // 3. Live Seatbelt execution of `swift --version` succeeds AND cannot read or write another process's
+        // `TemporaryDirectory.<nonce>/secret` inside darwinTmp or /private/tmp!
+        try requireLiveSeatbeltKernel()
+        let nonce = String(UUID().uuidString.prefix(6))
+        let canaryDir = URL(fileURLWithPath: darwinTmp).appendingPathComponent("TemporaryDirectory.\(nonce)", isDirectory: true)
+        try FileManager.default.createDirectory(at: canaryDir, withIntermediateDirectories: true)
+        let canary = canaryDir.appendingPathComponent("secret")
+        try "OTHER_APP_TEMP_DATA\n".write(to: canary, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: canaryDir) }
+
+        let swiftConfig = TieredGatesConfig(
+            innerLoop: [
+                TieredCommandGate(id: "swift-ver", label: "Swift version", paths: ["src/**"], executable: "swift", arguments: ["--version"]),
+            ],
+            shipGate: []
+        )
+        try JSONEncoder().encode(swiftConfig).write(to: repo.appendingPathComponent(".cantrip/gates.json"))
+        try git(["add", ".cantrip/gates.json"], in: repo)
+        try git(["commit", "-q", "-m", "add swift-ver gate"], in: repo)
+        try git(["checkout", "-q", "-b", "feat/swift-ver"], in: repo)
+        try "edit\n".write(to: repo.appendingPathComponent("src/app.swift"), atomically: true, encoding: .utf8)
+        try git(["add", "src/app.swift"], in: repo)
+        try git(["commit", "-q", "-m", "touch src"], in: repo)
+
+        let engine = makeEngine()
+        let loaded = try engine.loadConfig(in: repo.path)
+        try engine.trustStore.trust(repoRoot: loaded.repoRoot, configSHA256: loaded.sha256)
+        let run = try await engine.run(in: repo.path, tier: .inner, base: "main", verbose: true)
+        XCTAssertTrue(run.passed, "swift --version must pass inside TieredGates offline Seatbelt: \(run.entries.map(\.summary))")
+
+        // Prove the exact Seatbelt profile generated for BOTH swift and xcodebuild blocks BOTH reads AND writes
+        // against another process's `TemporaryDirectory.<nonce>/secret` in darwinTmp!
+        for aug in [swiftAug, xcodeAug] {
+            let wrappedRead = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: "/bin/cat",
+                arguments: [canary.path],
+                baseEnvironment: ["PATH": "/usr/bin:/bin"],
+                workspace: repo.path,
+                mode: .workspaceWriteOffline,
+                backend: .localModel,
+                extraReadOnlyLiterals: aug.extraReadOnlyLiterals,
+                extraReadOnlySubpaths: aug.extraReadOnlySubpaths,
+                extraWritableLiterals: aug.extraWritableLiterals,
+                extraWritableSubpaths: aug.extraWritableSubpaths,
+                extraWritableRegexes: aug.extraWritableRegexes,
+                restrictExecToTrustedRoots: true,
+                extraExecLiterals: aug.extraExecLiterals,
+                extraExecSubpaths: aug.extraExecSubpaths,
+                extraExecRegexes: aug.extraExecRegexes,
+                extraMachLookupNames: aug.extraMachLookupNames,
+                includeDirHelperMachLookup: aug.includeDirHelperMachLookup,
+                allowPrivateTempManifestExec: aug.allowPrivateTempManifestExec
+            )
+            defer {
+                wrappedRead.materializedProfile.cleanup()
+                try? FileManager.default.removeItem(atPath: wrappedRead.materializedProfile.profile.privateTempDir)
+            }
+            let readRes = try ProcessRunner.run(wrappedRead.executableURL.path, wrappedRead.arguments, environment: wrappedRead.environment, directory: repo, errorOutput: .merge, timeout: 10)
+            XCTAssertFalse(readRes.succeeded, "Toolchain gate sandbox must deny reading TemporaryDirectory.<nonce>/secret in darwinTmp")
+            XCTAssertFalse(readRes.text.contains("OTHER_APP_TEMP_DATA"))
+
+            let wrappedWrite = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: "/bin/sh",
+                arguments: ["-c", "echo pwn >> \"\(canary.path)\""],
+                baseEnvironment: ["PATH": "/usr/bin:/bin"],
+                workspace: repo.path,
+                mode: .workspaceWriteOffline,
+                backend: .localModel,
+                extraReadOnlyLiterals: aug.extraReadOnlyLiterals,
+                extraReadOnlySubpaths: aug.extraReadOnlySubpaths,
+                extraWritableLiterals: aug.extraWritableLiterals,
+                extraWritableSubpaths: aug.extraWritableSubpaths,
+                extraWritableRegexes: aug.extraWritableRegexes,
+                restrictExecToTrustedRoots: true,
+                extraExecLiterals: aug.extraExecLiterals,
+                extraExecSubpaths: aug.extraExecSubpaths,
+                extraExecRegexes: aug.extraExecRegexes,
+                extraMachLookupNames: aug.extraMachLookupNames,
+                includeDirHelperMachLookup: aug.includeDirHelperMachLookup,
+                allowPrivateTempManifestExec: aug.allowPrivateTempManifestExec
+            )
+            defer {
+                wrappedWrite.materializedProfile.cleanup()
+                try? FileManager.default.removeItem(atPath: wrappedWrite.materializedProfile.profile.privateTempDir)
+            }
+            let writeRes = try ProcessRunner.run(wrappedWrite.executableURL.path, wrappedWrite.arguments, environment: wrappedWrite.environment, directory: repo, errorOutput: .merge, timeout: 10)
+            XCTAssertFalse(writeRes.succeeded, "Toolchain gate sandbox must deny writing TemporaryDirectory.<nonce>/secret in darwinTmp")
+            XCTAssertEqual(try String(contentsOf: canary, encoding: .utf8), "OTHER_APP_TEMP_DATA\n")
+        }
+
+        // Prove near-miss /private/tmp files (`Untitled-secret.txt` and short hex `A-B-C-D-E`) are
+        // denied for BOTH read and write under the xcodebuild actool regexes.
+        let nearMisses = [
+            URL(fileURLWithPath: "/private/tmp/Untitled-\(nonce).txt"),
+            URL(fileURLWithPath: "/private/tmp/A-B-C-D-E"),
+        ]
+        for nm in nearMisses {
+            try "NEAR_MISS_SECRET\n".write(to: nm, atomically: true, encoding: .utf8)
+        }
+        defer { for nm in nearMisses { try? FileManager.default.removeItem(at: nm) } }
+        for nm in nearMisses {
+            let wrappedRead = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: "/bin/cat",
+                arguments: [nm.path],
+                baseEnvironment: ["PATH": "/usr/bin:/bin"],
+                workspace: repo.path,
+                mode: .workspaceWriteOffline,
+                backend: .localModel,
+                extraReadOnlyLiterals: xcodeAug.extraReadOnlyLiterals,
+                extraReadOnlySubpaths: xcodeAug.extraReadOnlySubpaths,
+                extraWritableLiterals: xcodeAug.extraWritableLiterals,
+                extraWritableSubpaths: xcodeAug.extraWritableSubpaths,
+                extraWritableRegexes: xcodeAug.extraWritableRegexes,
+                restrictExecToTrustedRoots: true,
+                extraExecLiterals: xcodeAug.extraExecLiterals,
+                extraExecSubpaths: xcodeAug.extraExecSubpaths,
+                extraExecRegexes: xcodeAug.extraExecRegexes,
+                extraMachLookupNames: xcodeAug.extraMachLookupNames,
+                includeDirHelperMachLookup: xcodeAug.includeDirHelperMachLookup,
+                allowPrivateTempManifestExec: xcodeAug.allowPrivateTempManifestExec
+            )
+            defer {
+                wrappedRead.materializedProfile.cleanup()
+                try? FileManager.default.removeItem(atPath: wrappedRead.materializedProfile.profile.privateTempDir)
+            }
+            let rRes = try ProcessRunner.run(wrappedRead.executableURL.path, wrappedRead.arguments, environment: wrappedRead.environment, directory: repo, errorOutput: .merge, timeout: 10)
+            XCTAssertFalse(rRes.succeeded, "Near-miss \(nm.lastPathComponent) must be denied read")
+            XCTAssertFalse(rRes.text.contains("NEAR_MISS_SECRET"))
+
+            let wrappedWrite = try WorkspaceSandbox.prepareWrappedLaunch(
+                executable: "/bin/sh",
+                arguments: ["-c", "echo pwn >> \"\(nm.path)\""],
+                baseEnvironment: ["PATH": "/usr/bin:/bin"],
+                workspace: repo.path,
+                mode: .workspaceWriteOffline,
+                backend: .localModel,
+                extraReadOnlyLiterals: xcodeAug.extraReadOnlyLiterals,
+                extraReadOnlySubpaths: xcodeAug.extraReadOnlySubpaths,
+                extraWritableLiterals: xcodeAug.extraWritableLiterals,
+                extraWritableSubpaths: xcodeAug.extraWritableSubpaths,
+                extraWritableRegexes: xcodeAug.extraWritableRegexes,
+                restrictExecToTrustedRoots: true,
+                extraExecLiterals: xcodeAug.extraExecLiterals,
+                extraExecSubpaths: xcodeAug.extraExecSubpaths,
+                extraExecRegexes: xcodeAug.extraExecRegexes,
+                extraMachLookupNames: xcodeAug.extraMachLookupNames,
+                includeDirHelperMachLookup: xcodeAug.includeDirHelperMachLookup,
+                allowPrivateTempManifestExec: xcodeAug.allowPrivateTempManifestExec
+            )
+            defer {
+                wrappedWrite.materializedProfile.cleanup()
+                try? FileManager.default.removeItem(atPath: wrappedWrite.materializedProfile.profile.privateTempDir)
+            }
+            let wRes = try ProcessRunner.run(wrappedWrite.executableURL.path, wrappedWrite.arguments, environment: wrappedWrite.environment, directory: repo, errorOutput: .merge, timeout: 10)
+            XCTAssertFalse(wRes.succeeded, "Near-miss \(nm.lastPathComponent) must be denied write")
+            XCTAssertEqual(try String(contentsOf: nm, encoding: .utf8), "NEAR_MISS_SECRET\n")
+        }
     }
 
     // MARK: - Tests: Failure-Only Test Output Compaction Across All 5 Runners

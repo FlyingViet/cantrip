@@ -899,7 +899,7 @@ final class TieredGatesEngine: @unchecked Sendable {
         let t0 = Date()
         do {
             let resolved = try resolveValidatedCommand(gate, repoRoot: repoRoot, baseCommit: baseCommit)
-            let env = Self.commandGateEnvironment(tier: tier, gateID: gate.id)
+            var env = Self.commandGateEnvironment(tier: tier, gateID: gate.id)
             let verifiedRuntimes = Self.verifiedAuxiliaryRuntimeLiterals(environmentPath: env["PATH"])
             // Re-verify executable identity (device/inode/SHA-256) and stage any mutable non-root
             // standalone executable or repo script into an immutable 0500 private snapshot to close TOCTOU.
@@ -908,30 +908,80 @@ final class TieredGatesEngine: @unchecked Sendable {
                 if let stagedTemp { try? FileManager.default.removeItem(at: stagedTemp) }
             }
 
+            var aug = try Self.toolchainSandboxAugmentation(
+                executable: execPath,
+                arguments: resolved.arguments,
+                repoRoot: repoRoot,
+                workdir: resolved.workdir
+            )
+            for (k, v) in aug.extraEnvironment { env[k] = v }
+
             // Strictly confine EVERY repository-declared gate inside offline default-deny Seatbelt
             // with kernel-enforced process-exec allowlisting (root-owned system/Xcode roots +
             // verified auxiliary runtime literals + exact immutable 0500 staged script literal only;
             // extraReadOnlyLiterals never receives execute permission) and HOME pinned to private temp.
             let stagedExecLiterals = stagedTemp != nil ? [execPath] : []
+            var manifestStageDir: String?
+            defer {
+                if let manifestStageDir {
+                    chmod(manifestStageDir, 0o700)
+                    try? FileManager.default.removeItem(atPath: manifestStageDir)
+                }
+            }
+            // Pre-create a per-run 0700 privateTempRoot when staging SWIFT_EXEC_MANIFEST so the
+            // immutable 0500 wrapper references the exact privateTempDir created by WorkspaceSandbox.
+            let launchTabID = UUID()
+            if let modCache = aug.manifestWrapperModuleCache {
+                let expectedTmp = CantripPaths.cache("sandbox-tmp").appendingPathComponent(launchTabID.uuidString, isDirectory: true)
+                try FileManager.default.createDirectory(at: expectedTmp, withIntermediateDirectories: true)
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: expectedTmp.path)
+                let realExpectedTmp = try WorkspaceSandbox.canonicalRealPath(expectedTmp.path, requireExisting: true)
+                let staged = try Self.stageManifestSwiftcWrapper(
+                    privateTempDir: realExpectedTmp,
+                    moduleCacheDir: modCache,
+                    repoRoot: repoRoot
+                )
+                manifestStageDir = staged.stagingDir
+                aug.extraExecLiterals.append(staged.wrapperPath)
+                aug.extraReadOnlyLiterals.append(staged.wrapperPath)
+                env["SWIFT_EXEC_MANIFEST"] = staged.wrapperPath
+            }
             let wrapped = try WorkspaceSandbox.prepareWrappedLaunch(
                 executable: execPath,
-                arguments: resolved.arguments,
+                arguments: aug.arguments,
                 baseEnvironment: env,
                 workspace: repoRoot,
                 mode: .workspaceWriteOffline,
-                tabID: nil,
+                tabID: launchTabID,
                 backend: .localModel,
-                extraAllowedEnvKeys: ["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"],
-                extraReadOnlyLiterals: [],
+                extraAllowedEnvKeys: Set(["CANTRIP_GATE_TIER", "CANTRIP_GATE_ID", "PYTHONDONTWRITEBYTECODE"]).union(aug.extraAllowedEnvKeys),
+                extraReadOnlyLiterals: aug.extraReadOnlyLiterals,
+                extraReadOnlySubpaths: aug.extraReadOnlySubpaths,
+                extraWritableLiterals: aug.extraWritableLiterals,
+                extraWritableSubpaths: aug.extraWritableSubpaths,
+                extraWritableRegexes: aug.extraWritableRegexes,
                 restrictExecToTrustedRoots: true,
-                extraExecLiterals: stagedExecLiterals + verifiedRuntimes
+                extraExecLiterals: stagedExecLiterals + verifiedRuntimes + aug.extraExecLiterals,
+                extraExecSubpaths: aug.extraExecSubpaths,
+                extraExecRegexes: aug.extraExecRegexes,
+                extraMachLookupNames: aug.extraMachLookupNames,
+                includeDirHelperMachLookup: aug.includeDirHelperMachLookup,
+                allowPrivateTempManifestExec: aug.allowPrivateTempManifestExec
             )
             defer {
                 wrapped.materializedProfile.cleanup()
                 try? FileManager.default.removeItem(atPath: wrapped.materializedProfile.profile.privateTempDir)
             }
+            let privateTemp = wrapped.materializedProfile.profile.privateTempDir
+            for link in aug.tempHomeSymlinks {
+                let dst = (privateTemp as NSString).appendingPathComponent(link.relativePath)
+                let parentDir = (dst as NSString).deletingLastPathComponent
+                try? FileManager.default.createDirectory(atPath: parentDir, withIntermediateDirectories: true)
+                try? FileManager.default.createSymbolicLink(atPath: dst, withDestinationPath: link.target)
+            }
             var sandboxEnv = wrapped.environment
-            sandboxEnv["HOME"] = wrapped.materializedProfile.profile.privateTempDir
+            sandboxEnv["HOME"] = privateTemp
+            sandboxEnv["CFFIXED_USER_HOME"] = privateTemp
 
             let res = try ProcessRunner.run(
                 wrapped.executableURL.path,

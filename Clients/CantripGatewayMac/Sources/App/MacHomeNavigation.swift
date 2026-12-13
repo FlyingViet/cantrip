@@ -141,20 +141,31 @@ final class MacHomeNavigation: ObservableObject {
         }
     }
 
-    /// Leaves an open tab for Home, optionally on one section.
+    /// Leaves an open tab (or any non-Home session such as Familiar) for Cantrip Home, optionally on one section.
     func showHome(_ section: CantripHomeSection? = nil) {
         switchedWithListKeys = Self.isListNavigation(NSApp.currentEvent)
         showingFamiliar = false
         showingDirectLocal = false
         if let section { self.section = section }
-        guard let env, env.executionLane != .home else { return }
+        guard let env else { return }
+        let needsHomeSession = env.executionLane != .home
+            || remote?.isFamiliarSelected == true
+            || remote?.isHomeSelected == false
+        guard needsHomeSession else { return }
         if let remote, let chat, !chat.sending, chat.activeLane == env.executionLane {
             let load = remote.showHome()
-            env.select(.home)
-            chat.switchLane(to: .home)
+            if env.executionLane != .home {
+                env.select(.home)
+                chat.switchLane(to: .home)
+            } else {
+                chat.syncRemoteTranscript()
+            }
             if let load { Task { await remote.loadHome(load) } }
         } else {
             env.select(.home)
+            if let remote, let load = remote.showHome() {
+                Task { await remote.loadHome(load) }
+            }
         }
     }
 

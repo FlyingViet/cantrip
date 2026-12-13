@@ -265,6 +265,31 @@ final class MacHomeWindowSmokeTests: XCTestCase {
         XCTAssertGreaterThan(content.fittingSize.width, 0)
         window.close()
     }
+
+    func testShowHomeRecoversCantripHomeEvenWhenExecutionLaneIsAlreadyHomeAndFamiliarWasSelected() async {
+        let env = HermesEnv()
+        env.select(.home)
+        let defaults = UserDefaults(suiteName: "MacHomeFamiliarRecoveryTests.\(UUID().uuidString)")!
+        let profiles = ServerProfiles(kind: .cantrip, defaults: defaults,
+                                      credentials: ServerCredentialStore(read: { _ in nil }, write: { _, _ in }, remove: { _ in }))
+        let remote = CantripRemoteModel(servers: profiles)
+        let vm = ChatViewModel(env: env, remote: remote, voice: VoiceController())
+        let navigation = MacHomeNavigation()
+        navigation.attach(env: env, remote: remote)
+        navigation.chat = vm
+
+        // Simulate a stale Familiar selection while env.executionLane is still `.home`.
+        await remote.selectFamiliar()
+        XCTAssertTrue(remote.isFamiliarSelected)
+        XCTAssertFalse(remote.isHomeSelected)
+        XCTAssertEqual(env.executionLane, .home)
+
+        // Switching to Home chat must always clear Familiar and re-select Cantrip Home.
+        navigation.showHome(.chat)
+        XCTAssertFalse(navigation.showingFamiliar)
+        XCTAssertFalse(remote.isFamiliarSelected, "showHome must clear stale Familiar selection even when executionLane is already .home")
+        XCTAssertTrue(remote.isHomeSelected, "showHome must restore Cantrip Home selection")
+    }
 }
 
 /// A stray key never picks a tab: switching or typing in the sidebar puts it in the composer,

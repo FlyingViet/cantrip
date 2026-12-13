@@ -458,8 +458,17 @@ enum WorkspaceSandbox {
         localEndpointPort: Int? = nil,
         privateTempRootOverride: URL? = nil,
         extraReadOnlyLiterals: [String] = [],
+        extraReadOnlySubpaths: [String] = [],
+        extraWritableLiterals: [String] = [],
+        extraWritableSubpaths: [String] = [],
+        extraWritableRegexes: [String] = [],
         restrictExecToTrustedRoots: Bool = false,
         extraExecLiterals: [String] = [],
+        extraExecSubpaths: [String] = [],
+        extraExecRegexes: [String] = [],
+        extraMachLookupNames: [String] = [],
+        includeDirHelperMachLookup: Bool = true,
+        allowPrivateTempManifestExec: Bool = false,
         extraUnixSocketLiterals: [String] = []
     ) throws -> WorkspaceSandboxProfile {
         guard mode.isActive else {
@@ -471,12 +480,22 @@ enum WorkspaceSandbox {
         try verifyNoMultiLinkFiles(in: wsReal, label: "workspace")
         let homeReal = try canonicalRealPath(FileManager.default.homeDirectoryForCurrentUser.path, requireExisting: true)
         let privateTmp = try ensurePrivateTempDir(tabID: tabID, rootOverride: privateTempRootOverride)
-        let darwinTmp = (try? canonicalRealPath(NSTemporaryDirectory(), requireExisting: true)) ?? "/private/tmp"
+        let darwinTmpRaw = (try? canonicalRealPath(NSTemporaryDirectory(), requireExisting: true)) ?? "/private/tmp"
+        let darwinTmp = darwinTmpRaw.hasSuffix("/") && darwinTmpRaw.count > 1 ? String(darwinTmpRaw.dropLast()) : darwinTmpRaw
 
         var writableSubpaths: [String] = [wsReal, privateTmp]
+        for extra in extraWritableSubpaths {
+            if let resolved = try? canonicalRealPath(extra, requireExisting: true), resolved != "/" {
+                writableSubpaths.append(resolved)
+            }
+        }
         var writableLiterals: [String] = [
             "/dev/null", "/dev/tty", "/dev/zero", "/dev/ptmx", "/dev/dtracehelper"
         ]
+        for lit in extraWritableLiterals where lit.hasPrefix("/") && lit != "/" {
+            writableLiterals.append(lit)
+        }
+        let writableRegexes = orderedUnique(extraWritableRegexes.filter { !$0.isEmpty })
         var gitGrants: [String] = []
         if let grant = scopedGitWorktreeGrant(for: wsReal) {
             writableSubpaths.append(contentsOf: grant.subpathWrites)
@@ -568,11 +587,34 @@ enum WorkspaceSandbox {
             var execSubpaths = [
                 "/bin", "/usr/bin", "/sbin", "/usr/sbin", "/System"
             ] + verifiedRootOwnedXcodeRoots()
+            for sp in extraExecSubpaths {
+                let resolved = try canonicalRealPath(sp, requireExisting: true)
+                guard resolved != "/",
+                      resolved != wsReal,
+                      !resolved.hasPrefix(wsReal + "/"),
+                      !wsReal.hasPrefix(resolved + "/") else {
+                    throw WorkspaceSandboxError(403, "Refusing process-exec grant that overlaps workspace: \(sp)")
+                }
+                execSubpaths.append(resolved)
+            }
             execSubpaths = orderedUnique(execSubpaths)
             // Strictly separate read-only literals from execute literals (read-only grants NEVER imply process-exec).
-            let execLits = orderedUnique(extraExecLiterals.compactMap {
-                try? canonicalRealPath($0, requireExisting: true)
-            })
+            var execLits: [String] = []
+            for rawLit in extraExecLiterals {
+                guard let resolved = try? canonicalRealPath(rawLit, requireExisting: true) else { continue }
+                guard resolved != "/",
+                      resolved != wsReal,
+                      !resolved.hasPrefix(wsReal + "/") else {
+                    throw WorkspaceSandboxError(403, "Refusing process-exec literal inside workspace: \(rawLit)")
+                }
+                execLits.append(resolved)
+            }
+            execLits = orderedUnique(execLits)
+            var execRegexes = orderedUnique(extraExecRegexes.filter { !$0.isEmpty })
+            if allowPrivateTempManifestExec {
+                let escapedTmp = escapeSBPLRegex(privateTmp)
+                execRegexes.append("^\(escapedTmp)/TemporaryDirectory\\.[^/]+/[^/]+-manifest$")
+            }
             lines.append(";; Kernel-enforced child process-exec allowlist (root-owned system/Xcode roots + explicit verified exec literals only)")
             lines.append("(allow process-exec")
             for sp in execSubpaths {
@@ -580,6 +622,9 @@ enum WorkspaceSandbox {
             }
             for lit in execLits {
                 lines.append("  (literal \"\(escapeSBPLString(lit))\")")
+            }
+            for rx in execRegexes {
+                lines.append("  (regex #\"\(rx)\")")
             }
             lines.append(")")
         } else {
@@ -596,13 +641,26 @@ enum WorkspaceSandbox {
             "",
             ";; Minimal non-credential Mach services",
             "(allow mach-lookup",
-            "  (global-name \"com.apple.system.logger\")",
-            "  (global-name \"com.apple.system.opendirectoryd.libinfo\")",
-            "  (global-name \"com.apple.bsd.dirhelper\")",
-            "  (global-name \"com.apple.cfprefsd.daemon\")",
-            "  (global-name \"com.apple.cfprefsd.agent\"))",
-            ""
         ]
+        var machNames = [
+            "com.apple.system.logger",
+            "com.apple.system.opendirectoryd.libinfo",
+        ]
+        if includeDirHelperMachLookup {
+            machNames.append("com.apple.bsd.dirhelper")
+        }
+        machNames.append(contentsOf: [
+            "com.apple.cfprefsd.daemon",
+            "com.apple.cfprefsd.agent",
+        ])
+        for extra in extraMachLookupNames where !extra.isEmpty {
+            machNames.append(extra)
+        }
+        for name in orderedUnique(machNames) {
+            lines.append("  (global-name \"\(escapeSBPLString(name))\")")
+        }
+        lines.append(")")
+        lines.append("")
 
         if mode == .workspaceWrite {
             lines.append(";; Online workspace-write network, DNS, and Cantrip/MCP Unix socket access (no Keychain unless cloud backend)")
@@ -646,6 +704,11 @@ enum WorkspaceSandbox {
         for xcodeRoot in activeXcodeReadRoots() {
             systemReadSubpaths.append(xcodeRoot)
         }
+        for sp in extraReadOnlySubpaths {
+            if let resolved = try? canonicalRealPath(sp, requireExisting: true), resolved != "/" {
+                systemReadSubpaths.append(resolved)
+            }
+        }
         systemReadSubpaths = orderedUnique(systemReadSubpaths)
         lines.append(";; Read-only system, toolchain, and explicit workspace/cache roots")
         lines.append("(allow file-read-metadata)")
@@ -664,7 +727,13 @@ enum WorkspaceSandbox {
         for path in uniqueWritableLiterals where !path.hasPrefix("/dev/") {
             lines.append("  (literal \"\(escapeSBPLString(path))\")")
         }
-        lines.append("  (regex #\"^\(escapeSBPLRegex(darwinTmp))/xcrun_db\"))")
+        for rx in writableRegexes {
+            lines.append("  (regex #\"\(rx)\")")
+        }
+        if includeDirHelperMachLookup {
+            lines.append("  (regex #\"^\(escapeSBPLRegex(darwinTmp))/xcrun_db\")")
+        }
+        lines.append(")")
         lines.append("")
 
         // Write allowlist: strictly workspace, scoped worktree gitdir, private temp, and explicit build caches.
@@ -678,7 +747,13 @@ enum WorkspaceSandbox {
         for path in uniqueWritableSubpaths {
             lines.append("  (subpath \"\(escapeSBPLString(path))\")")
         }
-        lines.append("  (regex #\"^\(escapeSBPLRegex(darwinTmp))/xcrun_db\"))")
+        for rx in writableRegexes {
+            lines.append("  (regex #\"\(rx)\")")
+        }
+        if includeDirHelperMachLookup {
+            lines.append("  (regex #\"^\(escapeSBPLRegex(darwinTmp))/xcrun_db\")")
+        }
+        lines.append(")")
         lines.append("")
         lines.append(";; Prevent hardlink creation to close link-alias escapes")
         lines.append("(deny file-link)")
@@ -801,8 +876,17 @@ enum WorkspaceSandbox {
         extraAllowedEnvKeys: Set<String> = [],
         localEndpointPort: Int? = nil,
         extraReadOnlyLiterals: [String] = [],
+        extraReadOnlySubpaths: [String] = [],
+        extraWritableLiterals: [String] = [],
+        extraWritableSubpaths: [String] = [],
+        extraWritableRegexes: [String] = [],
         restrictExecToTrustedRoots: Bool = false,
-        extraExecLiterals: [String] = []
+        extraExecLiterals: [String] = [],
+        extraExecSubpaths: [String] = [],
+        extraExecRegexes: [String] = [],
+        extraMachLookupNames: [String] = [],
+        includeDirHelperMachLookup: Bool = true,
+        allowPrivateTempManifestExec: Bool = false
     ) throws -> WrappedLaunch {
         let profile = try generateProfile(
             mode: mode,
@@ -812,8 +896,17 @@ enum WorkspaceSandbox {
             includeBuildCaches: true,
             localEndpointPort: localEndpointPort,
             extraReadOnlyLiterals: extraReadOnlyLiterals,
+            extraReadOnlySubpaths: extraReadOnlySubpaths,
+            extraWritableLiterals: extraWritableLiterals,
+            extraWritableSubpaths: extraWritableSubpaths,
+            extraWritableRegexes: extraWritableRegexes,
             restrictExecToTrustedRoots: restrictExecToTrustedRoots,
-            extraExecLiterals: extraExecLiterals
+            extraExecLiterals: extraExecLiterals,
+            extraExecSubpaths: extraExecSubpaths,
+            extraExecRegexes: extraExecRegexes,
+            extraMachLookupNames: extraMachLookupNames,
+            includeDirHelperMachLookup: includeDirHelperMachLookup,
+            allowPrivateTempManifestExec: allowPrivateTempManifestExec
         )
         let materialized = try materializeProfile(profile)
         let env = sanitizedEnvironment(

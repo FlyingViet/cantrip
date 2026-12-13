@@ -17,10 +17,22 @@ final class WorkspaceSandboxXCTests: XCTestCase {
         }
     }
 
-    func testLiveKernelSelfTestOfflineEnforcesEPERM() throws {
+    /// Skips ONLY live-kernel `sandbox-exec` tests when the test runner itself is already confined
+    /// inside an outer `TieredGates` Seatbelt sandbox (macOS forbids nested `sandbox_apply`).
+    /// Direct `swift test` runs (developer shell / CI) have `CANTRIP_GATE_TIER == nil` and ALWAYS run them.
+    private func requireLiveSeatbeltKernel() throws {
         guard WorkspaceSandbox.isAvailableOnHost else {
             throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
         }
+        guard ProcessInfo.processInfo.environment["CANTRIP_GATE_TIER"] != nil else { return }
+        let probe = try ProcessRunner.run("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"], errorOutput: .merge, timeout: 5)
+        if !probe.succeeded && probe.text.contains("sandbox_apply") {
+            throw XCTSkip("Already running inside outer Seatbelt gate sandbox (macOS forbids nested sandbox_apply)")
+        }
+    }
+
+    func testLiveKernelSelfTestOfflineEnforcesEPERM() throws {
+        try requireLiveSeatbeltKernel()
         let report = WorkspaceSandbox.runSelfTest(mode: .workspaceWriteOffline)
         XCTAssertTrue(report.passed, "Self-test failed: \(report.checks)")
         let ids = Set(report.checks.map(\.id))
@@ -35,9 +47,7 @@ final class WorkspaceSandboxXCTests: XCTestCase {
     }
 
     func testLiveKernelSelfTestWorkspaceWriteEnforcesFilesystemEPERM() throws {
-        guard WorkspaceSandbox.isAvailableOnHost else {
-            throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
-        }
+        try requireLiveSeatbeltKernel()
         let ws = tempRoot.appendingPathComponent("repo", isDirectory: true)
         try FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
         let report = WorkspaceSandbox.runSelfTest(workspace: ws.path, mode: .workspaceWrite)
@@ -393,9 +403,7 @@ final class WorkspaceSandboxXCTests: XCTestCase {
     }
 
     func testLocalModelRunShellEnforcesOfflineSeatbeltEPERM() throws {
-        guard WorkspaceSandbox.isAvailableOnHost else {
-            throw XCTSkip("/usr/bin/sandbox-exec is unavailable")
-        }
+        try requireLiveSeatbeltKernel()
         let ws = tempRoot.appendingPathComponent("local-ws", isDirectory: true)
         let outside = tempRoot.appendingPathComponent("local-out", isDirectory: true)
         try FileManager.default.createDirectory(at: ws, withIntermediateDirectories: true)
