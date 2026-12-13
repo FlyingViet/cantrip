@@ -123,7 +123,7 @@ extension SessionTabTests {
         precondition(homeGuidance.contains(
             "- Automated Bass Compass Ingestion Incident: Investigating the timeout.\n"
                 + "- Daily interview tracker: Tracker refreshed.")
-                     && homeGuidance.contains(CantripHomeStore.tasksFile.path)
+                     && homeGuidance.contains("records <TASK_UUID>")
                      && homeGuidance.contains("hidden background sessions")
                      && homeGuidance.contains("Project tabs —")
                      && !homeGuidance.contains("Never emit this block for scheduled task runs"),
@@ -1148,14 +1148,14 @@ extension SessionTabTests {
                      && monthEnd.prompt == "Sync this month's expenses." && monthEnd.enabled
                      && monthEnd.nextRunAt == local(2026, 8, 31, 21, 30),
                      "A queued task edit switches the task to the month's last day")
-        let saved = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: CantripHomeStore.tasksFile)
-        ) as? [[String: Any]] ?? []
+        let persistedTasks = try StateStore.shared.loadTasks()
+        let savedData = try JSONEncoder().encode(persistedTasks)
+        let saved = try JSONSerialization.jsonObject(with: savedData) as? [[String: Any]] ?? []
         let savedSchedule = saved.first { $0["id"] as? String == created.id.uuidString }?["schedule"]
             as? [String: Any]
         precondition(savedSchedule?["kind"] as? String == "weekdays"
                      && savedSchedule?["monthDay"] as? String == "last",
-                     "tasks.json keeps a kind older builds read, plus monthDay")
+                     "Persisted schedule keeps a kind older builds read, plus monthDay")
         precondition(homeChat.cantripHomeInstructions.contains(
             "Last day of every month at 9:30 PM (times 21:30; monthDay last; America/Los_Angeles)"
         ) && (CantripHomeProtocolRegistry.guidance(for: "task")?.contains(#""monthDay":1-31 or "last" or null"#) == true),

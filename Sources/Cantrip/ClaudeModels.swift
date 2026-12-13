@@ -102,16 +102,16 @@ struct TabModelCatalog {
 }
 
 extension AppSettings {
-    /// Backends whose tabs can pick their own model and effort.
-    static let tabModelBackends: Set<BackendKind> = [.copilot, .claudeCode, .antigravity, .codex]
+    /// Backends whose tabs can pick their own model and effort (ACP picks its agent profile).
+    static let tabModelBackends: Set<BackendKind> = [.copilot, .claudeCode, .antigravity, .codex, .acp]
 
     /// Backends a tab can run on instead of the Mac's, in the order pickers list them.
-    static let tabBackends: [BackendKind] = [.copilot, .claudeCode, .codex, .antigravity]
+    static let tabBackends: [BackendKind] = [.copilot, .claudeCode, .codex, .antigravity, .acp]
 
     /// The backend whose model list a tab on `backend` uses (Copilot for the others).
     static func tabModelBackend(for backend: BackendKind) -> BackendKind {
         switch backend {
-        case .claudeCode, .antigravity, .codex: return backend
+        case .claudeCode, .antigravity, .codex, .acp: return backend
         default: return .copilot
         }
     }
@@ -149,6 +149,12 @@ extension AppSettings {
                                    fileDefaultModel: macModel.isEmpty ? codexAvailableModels.first { $0.isDefault }?.id : macModel,
                                    fileDefaultContextTier: nil, refreshError: codexModelRefreshError,
                                    isRefreshing: codexRefreshInFlight)
+        case .acp:
+            let defaultProfile = ACPAgentProfileStore.shared.profile(id: nil, defaultID: acpDefaultProfileID)?.id
+            return TabModelCatalog(backend: backend, models: acpModelCatalog,
+                                   fileDefaultModel: defaultProfile,
+                                   fileDefaultContextTier: nil, refreshError: nil,
+                                   isRefreshing: false)
         default:
             return TabModelCatalog(backend: backend, models: copilotModelCatalog, fileDefaultModel: copilotFileDefaultModel,
                                    fileDefaultContextTier: copilotFileContextTier, refreshError: copilotModelRefreshError,
@@ -165,6 +171,8 @@ extension AppSettings {
             return SessionModelSelection(model: agyModel, effort: agyEffort, contextTier: "")
         case .codex:
             return SessionModelSelection(model: codexModel, effort: codexEffort, contextTier: "")
+        case .acp:
+            return SessionModelSelection(model: acpDefaultProfileID, effort: "", contextTier: "")
         default:
             return SessionModelSelection(model: copilotModel, effort: copilotEffort, contextTier: copilotContextTier)
         }
@@ -175,6 +183,7 @@ extension AppSettings {
         case .claudeCode: refreshClaudeModels()
         case .antigravity: refreshAntigravityModels()
         case .codex: refreshCodexModels()
+        case .acp: reloadACPProfiles()
         default: refreshCopilotModels()
         }
     }
@@ -184,6 +193,7 @@ extension AppSettings {
         case .claudeCode: refreshClaudeModelsIfNeeded()
         case .antigravity: refreshAntigravityModelsIfNeeded()
         case .codex: refreshCodexModelsIfNeeded()
+        case .acp: reloadACPProfiles()
         default: refreshCopilotModelsIfNeeded()
         }
     }

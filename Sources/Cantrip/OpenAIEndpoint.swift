@@ -30,6 +30,7 @@ enum OpenAIEndpointModel: Equatable {
         case .claudeCode: return "claude"
         case .antigravity: return "antigravity"
         case .codex: return "codex"
+        case .acp: return "acp"
         case .localModel: return "local"
         case .copilotRemote: return "copilot-remote"
         }

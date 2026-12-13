@@ -46,6 +46,10 @@ enum PluginPanelData {
             model = settings.codexModel.isEmpty ? "CLI default" : settings.codexModelLabel(settings.codexModel)
             effort = settings.codexEffort.isEmpty ? "Default" : settings.codexEffort
             context = "CLI default"
+        case .acp:
+            model = ACPAgentProfileStore.shared.profile(id: nil, defaultID: settings.acpDefaultProfileID)?.name ?? "Not configured"
+            effort = "Agent default"
+            context = "Agent default"
         case .antigravity:
             model = settings.agyModel.isEmpty ? "CLI default" : settings.agyModel
             effort = settings.agyEffort.isEmpty ? "Default" : settings.agyEffort

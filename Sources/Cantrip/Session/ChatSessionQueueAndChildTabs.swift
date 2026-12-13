@@ -144,6 +144,7 @@ extension ChatSession {
         (copilot as? CopilotBackend)?.childPolicy = policy
         claudeCode.childPolicy = policy
         codex.childPolicy = policy
+        acp.childPolicy = policy
     }
 
     func clearChildTabPolicy() {
@@ -154,6 +155,7 @@ extension ChatSession {
         (copilot as? CopilotBackend)?.childPolicy = nil
         claudeCode.childPolicy = nil
         codex.childPolicy = nil
+        acp.childPolicy = nil
     }
 
     /// After a child tab's merge held the queue.

@@ -436,6 +436,8 @@ enum CantripHomeApproval: String {
             return (settings.allowActions || settings.agyPermissionMode == "bypassPermissions") ? .automatic : .ask
         case .codex:
             return (settings.allowActions || settings.codexPermissionMode == "bypassPermissions") ? .automatic : .ask
+        case .acp:
+            return settings.allowActions ? .automatic : .ask
         case .copilotRemote, .localModel:
             return .ask
         }
@@ -495,6 +497,8 @@ enum CantripHomeActionPolicy {
         /// Deliverables Home may freely replace or delete.
         var artifactRoot: String
         var cacheRoot: String
+        /// Durable state root (`~/Library/Application Support/Cantrip`): state.sqlite, blobs, Home state.
+        var appSupportRoot: String? = nil
         /// Cantrip's own process ID: a `kill` aimed at it would end every Home run.
         var cantripPIDs: Set<Int32> = []
         /// What `ps` shows for Cantrip, so pkill/killall/grep patterns can be tested against it.
@@ -514,7 +518,8 @@ enum CantripHomeActionPolicy {
                 temporaryRoots: ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", temporary],
                 protectedRoot: CantripHomeStore.rootDirectory.standardizedFileURL.path,
                 artifactRoot: CantripHomeStore.artifactDirectory.standardizedFileURL.path,
-                cacheRoot: CantripPaths.cache.standardizedFileURL.path
+                cacheRoot: CantripPaths.cache.standardizedFileURL.path,
+                appSupportRoot: CantripPaths.appSupport.standardizedFileURL.path
             )
             environment.cantripPIDs = [ProcessInfo.processInfo.processIdentifier]
             if let executable = Bundle.main.executablePath { environment.cantripProcess.append(executable) }
@@ -1359,20 +1364,28 @@ enum CantripHomeActionPolicy {
     }
 
     static func isProtected(_ path: String, _ environment: Environment) -> Bool {
-        contains(environment.protectedRoot, path) && !contains(environment.artifactRoot, path)
+        if contains(environment.artifactRoot, path) { return false }
+        if contains(environment.protectedRoot, path) { return true }
+        let legacyCacheHome = environment.cacheRoot + "/home"
+        if contains(legacyCacheHome, path) && !contains(legacyCacheHome + "/artifacts", path) { return true }
+        if let appSupport = environment.appSupportRoot, contains(appSupport, path) { return true }
+        return false
     }
 
     private static func isDisposable(_ path: String, _ environment: Environment) -> Bool {
         if environment.temporaryRoots.contains(where: { contains($0, path) && path != $0 }) { return true }
         if contains(environment.artifactRoot, path) && path != environment.artifactRoot { return true }
         if contains(environment.cacheRoot, path), path != environment.cacheRoot,
-           !contains(environment.protectedRoot, path) { return true }
+           !isProtected(path, environment) { return true }
         return false
     }
 
     /// A folder above Home's state: removing it removes every task, record and run.
     static func containsProtected(_ path: String, _ environment: Environment) -> Bool {
-        environment.protectedRoot.hasPrefix(path == "/" ? "/" : path + "/")
+        let prefix = path == "/" ? "/" : path + "/"
+        if environment.protectedRoot.hasPrefix(prefix) { return true }
+        if let appSupport = environment.appSupportRoot, appSupport.hasPrefix(prefix) { return true }
+        return false
     }
 
     private static func isSystemRoot(_ path: String) -> Bool {

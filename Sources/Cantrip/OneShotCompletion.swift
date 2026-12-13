@@ -142,6 +142,7 @@ struct OneShotCompletion: OneShotRunning {
         switch backend {
         case .copilot, .claudeCode, .antigravity, .localModel: return nil
         case .codex: return "Codex can't run without its shell tool, so it can't answer tool-free requests."
+        case .acp: return "Generic ACP agents don't expose a stateless tool-free one-shot mode."
         case .copilotRemote: return "Copilot Remote runs sessions on another machine and has no one-shot mode."
         }
     }

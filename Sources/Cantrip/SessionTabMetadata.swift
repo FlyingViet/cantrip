@@ -25,6 +25,8 @@ struct SessionTabMetadata: Equatable {
     var antigravityModelSettings: SessionModelSelection?
     /// Codex's (`model/list` IDs such as `gpt-6-luna`), kept apart likewise.
     var codexModelSettings: SessionModelSelection?
+    /// Generic ACP agent profile selection (`model` holds the chosen `ACPAgentProfile.id`).
+    var acpModelSettings: SessionModelSelection?
     /// The sidebar section this tab is filed under; nil (or a deleted section) shows it under Tabs.
     var sectionID: UUID?
     /// The backend this tab runs on; nil follows the Mac's (Settings › Backend).
@@ -67,6 +69,7 @@ struct SessionTabMetadata: Equatable {
         result.claudeModelSettings = selection("claudeModelSettings")
         result.antigravityModelSettings = selection("antigravityModelSettings")
         result.codexModelSettings = selection("codexModelSettings")
+        result.acpModelSettings = selection("acpModelSettings")
         result.backend = (value["backend"] as? String).flatMap(BackendKind.init(rawValue:))
             .flatMap { AppSettings.tabBackends.contains($0) ? $0 : nil }
         result.mergeChildTabsWhenIdle = value["mergeChildTabsWhenIdle"] as? Bool ?? false
@@ -81,6 +84,7 @@ struct SessionTabMetadata: Equatable {
         case .claudeCode: return claudeModelSettings
         case .antigravity: return antigravityModelSettings
         case .codex: return codexModelSettings
+        case .acp: return acpModelSettings
         default: return modelSettings
         }
     }
@@ -90,6 +94,7 @@ struct SessionTabMetadata: Equatable {
         case .claudeCode: claudeModelSettings = selection
         case .antigravity: antigravityModelSettings = selection
         case .codex: codexModelSettings = selection
+        case .acp: acpModelSettings = selection
         default: modelSettings = selection
         }
     }
@@ -105,7 +110,8 @@ struct SessionTabMetadata: Equatable {
         if let postTurnGateAutoFix { value["postTurnGateAutoFix"] = postTurnGateAutoFix }
         for (key, selection) in [("modelSettings", modelSettings), ("claudeModelSettings", claudeModelSettings),
                                  ("antigravityModelSettings", antigravityModelSettings),
-                                 ("codexModelSettings", codexModelSettings)] {
+                                 ("codexModelSettings", codexModelSettings),
+                                 ("acpModelSettings", acpModelSettings)] {
             guard let selection else { continue }
             value[key] = ["model": selection.model, "effort": selection.effort, "contextTier": selection.contextTier]
         }

@@ -41,6 +41,12 @@ extension ChatSession {
                 readOnly: true,
                 modelOverride: member.model.isEmpty ? nil : member.model
             )
+        case .acp:
+            fresh = ACPBackend(
+                persistKey: TabDefaults.councilACP(id, seat: index, model: member.model),
+                readOnly: true,
+                modelOverride: member.model.isEmpty ? nil : member.model
+            )
         case .localModel:
             let b = OpenAICompatibleBackend()
             b.modelOverride = member.model.isEmpty ? nil : member.model
@@ -796,8 +802,9 @@ extension ChatSession {
                 }
                 let priorOffset = messages[idx].text.count
                 messages[idx].text += delta
-                if !isPrivate {
-                    RemoteSSEBroker.shared.publishTextDelta(
+                var eventSeq: UInt64?
+                if !isPrivate && !isLocalPrivate {
+                    eventSeq = RemoteSSEBroker.shared.publishTextDelta(
                         sessionID: id,
                         messageID: messages[idx].id,
                         delta: delta,
@@ -807,7 +814,9 @@ extension ChatSession {
                 recordOutput(
                     delta,
                     messageID: messages[idx].id,
-                    author: messages[idx].author
+                    author: messages[idx].author,
+                    offset: priorOffset,
+                    seq: isLocalPrivate ? nil : eventSeq
                 )
             }
             statusText = currentActivity?.title
@@ -818,7 +827,7 @@ extension ChatSession {
                !(messages[idx].thinking.isEmpty
                  && delta.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty) {
                 messages[idx].appendThinking(delta)
-                if !isPrivate {
+                if !isPrivate && !isLocalPrivate {
                     let steps = ReasoningStep.steps(from: messages[idx].reasoningBlocks)
                     let title = steps.last?.title ?? "Thinking…"
                     RemoteSSEBroker.shared.publishThinkingSummary(
@@ -833,7 +842,7 @@ extension ChatSession {
             statusText = currentActivity?.title ?? "Thinking…"
         case .status(let status):
             statusText = status
-            if !isPrivate {
+            if !isPrivate && !isLocalPrivate {
                 RemoteSSEBroker.shared.publishStatus(
                     sessionID: id,
                     isStreaming: isStreaming,

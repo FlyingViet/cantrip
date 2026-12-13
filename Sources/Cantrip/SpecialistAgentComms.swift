@@ -45,6 +45,7 @@ extension ChatSession {
         let taskModelsLine = "Task models: \(modelList)."
         let index = store.tasks.prefix(30).map(CantripHomeTaskContext.indexLine).joined(separator: "\n")
         let matchedTasks = CantripHomeTaskContext.relevantTasks(for: query, in: store.tasks)
+        lastMatchedHomeTaskIDs = Set(matchedTasks.map(\.id))
         let mentioned = CantripHomeTaskContext.mentionedWorkspaces(matchedTasks)
         let spaces = HomeSpaces.shared.index()
         let views = HomeViews.shared.index()

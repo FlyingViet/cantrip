@@ -485,6 +485,7 @@ final class CLIServer {
         case .copilotRemote: fresh = CopilotACPBackend()
         case .codex: fresh = CodexBackend(persistKey: "cli-fallback-codex-\(UUID().uuidString)")
         case .antigravity: fresh = AntigravityBackend(persistKey: "cli-fallback-agy-\(UUID().uuidString)")
+        case .acp: fresh = ACPBackend(persistKey: "cli-fallback-acp-\(UUID().uuidString)")
         case .localModel: fresh = OpenAICompatibleBackend()
         }
         let selection = AppSettings.shared.fallbackRun(for: entry).selection
@@ -508,6 +509,10 @@ final class CLIServer {
             if let b = fresh as? CodexBackend {
                 b.modelOverride = selection.flatMap { $0.model.isEmpty ? nil : $0.model }
                 b.effortOverride = selection.flatMap { $0.effort.isEmpty ? nil : $0.effort }
+            }
+        case .acp:
+            if let b = fresh as? ACPBackend {
+                b.modelOverride = selection.flatMap { $0.model.isEmpty ? nil : $0.model }
             }
         case .copilotRemote, .localModel:
             break
@@ -795,6 +800,7 @@ final class CLIServer {
         case .copilotRemote: fresh = CopilotACPBackend()
         case .codex: fresh = CodexBackend(persistKey: "cli-codexSession")
         case .antigravity: fresh = AntigravityBackend(persistKey: "cli-agySession")
+        case .acp: fresh = ACPBackend(persistKey: "cli-acpSession")
         case .localModel: fresh = OpenAICompatibleBackend()
         }
         backends[kind] = fresh

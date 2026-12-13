@@ -131,8 +131,8 @@ extension ChatSession {
         if isLocalPrivate { return "Use Private Local Settings. This tab cannot use Copilot or Mac model defaults." }
         if !AppSettings.tabModelBackends.contains(backend) {
             return supportsTabBackend
-                ? "\(backend.rawValue) has no per-tab models. Choose Copilot, Claude Code, Codex or Antigravity for this tab."
-                : "Per-tab model settings require the Mac's Copilot, Claude Code, Codex or Antigravity backend with Council mode off."
+                ? "\(backend.rawValue) has no per-tab models. Choose Copilot, Claude Code, Codex, Antigravity or ACP for this tab."
+                : "Per-tab model settings require the Mac's Copilot, Claude Code, Codex, Antigravity or ACP backend with Council mode off."
         }
         return tabSettingsBusyReason
     }
@@ -141,6 +141,14 @@ extension ChatSession {
     var tabBackendChoices: [TabBackendChoice] {
         guard supportsTabBackend else { return [] }
         return AppSettings.tabBackends.map { kind in
+            if kind == .acp {
+                let profiles = settings.effectiveACPProfiles
+                let available = profiles.contains { ACPAgentProfileStore.resolveExecutable($0.executable) != nil }
+                let note: String? = profiles.isEmpty
+                    ? "Add an ACP agent in Settings"
+                    : (available ? nil : "Configured ACP executable not found")
+                return TabBackendChoice(id: kind.rawValue, label: kind.rawValue, available: available, note: note)
+            }
             let status = MonitoredBackend(kind: kind).flatMap { BackendStatusMonitor.shared.status($0) }
             let note: String?
             switch status?.state {
@@ -162,6 +170,7 @@ extension ChatSession {
         case .claudeCode: path = settings.claudePath
         case .antigravity: path = settings.agyPath
         case .codex: path = settings.codexPath
+        case .acp: path = settings.effectiveACPProfiles.map(\.id).joined(separator: ",")
         default: path = settings.copilotPath
         }
         let fields = [settings.backend.rawValue, tabMetadata.backend?.rawValue ?? "mac", String(councilMode),
@@ -209,7 +218,7 @@ extension ChatSession {
         case .mac: updated.backend = nil
         case .backend(let kind):
             guard AppSettings.tabBackends.contains(kind) else {
-                throw SessionModelSettingsError(400, "A tab can run on Copilot, Claude Code, Codex or Antigravity.")
+                throw SessionModelSettingsError(400, "A tab can run on Copilot, Claude Code, Codex, Antigravity or ACP.")
             }
             updated.backend = kind
         }

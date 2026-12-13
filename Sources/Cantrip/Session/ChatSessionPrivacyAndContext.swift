@@ -40,6 +40,7 @@ extension ChatSession {
         }
         claudeCode.excludedMcpServers = excluded
         codex.excludedMcpServers = excluded
+        acp.excludedMcpServers = excluded
     }
 
     /// Compiles and registers the latest soft/hard policy and MCP server scope for a Specialist Agent
@@ -132,9 +133,9 @@ extension ChatSession {
         let tasksLines = ownedTasks.isEmpty
             ? "- none"
             : ownedTasks.map(CantripHomeTaskContext.indexLine).joined(separator: "\n")
-        let mentioned = CantripHomeTaskContext.mentionedWorkspaces(
-            CantripHomeTaskContext.relevantTasks(for: query, in: ownedTasks)
-        )
+        let matchedOwned = CantripHomeTaskContext.relevantTasks(for: query, in: ownedTasks)
+        lastMatchedHomeTaskIDs = Set(matchedOwned.map(\.id))
+        let mentioned = CantripHomeTaskContext.mentionedWorkspaces(matchedOwned)
         return """
 
 
@@ -355,7 +356,7 @@ extension ChatSession {
     /// (refused per call); nil gives back what the last cloud run took away.
     func applyPrivacyCloudRestriction(_ restriction: PrivacyCloudRestriction?) {
         let backends: [AnyObject] = [copilot as AnyObject, copilotRemote as AnyObject, claudeCode, codex, antigravity,
-                                     localModel, privateLocalModel]
+                                     acp, localModel, privateLocalModel]
         for backend in backends { PrivacyRunRestrictions.set(restriction, for: backend) }
         let copilotBackend = copilot as? CopilotBackend
         let added = privacyAddedExclusions
@@ -446,6 +447,9 @@ extension ChatSession {
 
     /// With `taskHead`, memory goes between that static head and `prompt`, and retrieved
     /// snippets go last, so a scheduled-task run's message starts with a shared prefix.
+    /// Attended Home, Familiar, Specialist Agent, and Home task turns use `HomeFTS5Retrieval`
+    /// (SQLite WAL FTS5 BM25) strictly in the per-turn suffix while keeping the static system,
+    /// protocol, and CORE memory prefix 100% byte-identical across turns.
     func prepareMemory(onto prompt: String, query: String, previous: ConversationTurn? = nil,
                                backendKind: BackendKind?,
                                generation: Int, includeMemory: Bool = true, taskHead: String? = nil,
@@ -456,6 +460,38 @@ extension ChatSession {
         let privacy = isPrivate
         let directory = workdir
         let configuredBackend = effectiveBackendKind
+        let usesHomeFTS5 = !isLocalPrivate && !privacy && includeMemory
+            && (isAttendedHomeOrFamiliar || isSpecialistAgent || (isCantripHomeBackground && cantripHomeTask != nil))
+        let retrievalStore = stateStoreOverride ?? StateStore.shared
+        let retrievalScopes: Set<HomeFTS5Retrieval.Scope>
+        let retrievalBudget: HomeFTS5Retrieval.Budget
+        var excludedSessions = ChatSession.activePrivateSessionIDsProvider?() ?? [ChatSession.privateLocalID]
+        excludedSessions.insert(id)
+        var includedTasks = lastMatchedHomeTaskIDs
+        if let runningTaskID = cantripHomeTask?.id {
+            includedTasks.insert(runningTaskID)
+        }
+        if taskHead != nil {
+            var s: Set<HomeFTS5Retrieval.Scope> = [.records, .handoffs]
+            if memoryEnabled { s.insert(.memory) }
+            retrievalScopes = s
+            retrievalBudget = .scheduledTask
+        } else if isFamiliar || (isSpecialistAgent && specialistAgent?.canAccessCodingProjects != true) {
+            // Personal agent / Familiar firewall: never pull coding project tab transcripts.
+            var s: Set<HomeFTS5Retrieval.Scope> = [.records, .handoffs]
+            if memoryEnabled { s.insert(.memory) }
+            retrievalScopes = s
+            retrievalBudget = .default
+        } else {
+            var s: Set<HomeFTS5Retrieval.Scope> = [.records, .handoffs, .messages]
+            if memoryEnabled { s.insert(.memory) }
+            retrievalScopes = s
+            retrievalBudget = .default
+        }
+        let memoryVaultURL: URL? = memoryEnabled && !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? URL(fileURLWithPath: path)
+            : nil
+
         statusText = "Preparing context..."
         preparationTask = Task { [weak self] in
             guard let self else { return }
@@ -468,7 +504,34 @@ extension ChatSession {
             }
             var block = ""
             var parts = (stable: "", retrieved: "")
-            if memoryEnabled, taskHead != nil {
+            var ftsResult: HomeFTS5Retrieval.Result?
+            if usesHomeFTS5 {
+                let stableMemory = memoryEnabled
+                    ? await MemoryStore.stableContextBlock(
+                        path: path, isPrivate: privacy, isLocal: backendKind == .localModel && taskHead == nil
+                    )
+                    : ""
+                let retrieved = await Task.detached(priority: .userInitiated) {
+                    HomeFTS5Retrieval.retrieve(
+                        query: query,
+                        previous: previous,
+                        store: retrievalStore,
+                        memoryVault: memoryVaultURL,
+                        scopes: retrievalScopes,
+                        excludedSessionIDs: excludedSessions,
+                        alreadyIncludedTaskIDs: includedTasks,
+                        budget: retrievalBudget
+                    )
+                }.value
+                ftsResult = retrieved
+                let notePaths = retrieved.snippets.filter { $0.scope == .memory }.map(\.sourceID)
+                if !notePaths.isEmpty { MemoryStore.recordNoteUsage(notePaths) }
+                if taskHead != nil {
+                    parts = (stable: stableMemory, retrieved: retrieved.formattedSuffix)
+                } else {
+                    block = stableMemory + retrieved.formattedSuffix
+                }
+            } else if memoryEnabled, taskHead != nil {
                 parts = await MemoryStore.contextParts(query: query, path: path, searchIndex: searchIndex,
                                                        previous: previous)
             } else if memoryEnabled {
@@ -487,6 +550,15 @@ extension ChatSession {
                 self.cancel(keepQueue: true)
                 self.deliveryStatus = "Preparation cancelled because session settings changed. Send again to use the new settings."
                 return
+            }
+            if let ftsResult {
+                self.updatePromptUsage { usage, _ in
+                    var metrics = ftsResult.metrics
+                    if let existing = usage.retrieval {
+                        metrics.compactedSavedCharacters += existing.compactedSavedCharacters
+                    }
+                    usage.retrieval = metrics
+                }
             }
             self.statusText = "Thinking…"
             if let taskHead {

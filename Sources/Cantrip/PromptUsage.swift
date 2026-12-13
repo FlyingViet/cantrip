@@ -3,6 +3,33 @@ import Foundation
 /// How much a prompt put in the model's context, and what its run used.
 /// Shown as a line under the prompt; the same fields go to Remote clients.
 struct PromptUsage: Codable, Equatable {
+    /// Per-turn SQLite FTS5 BM25 retrieval and `HomeRepeatedData` compaction telemetry.
+    struct RetrievalMetrics: Codable, Equatable, Sendable {
+        var durationMs: Double = 0
+        var snippets: Int = 0
+        var characters: Int = 0
+        var estimatedTokens: Int = 0
+        var memoryHits: Int = 0
+        var recordHits: Int = 0
+        var handoffHits: Int = 0
+        var messageHits: Int = 0
+        var compactedSavedCharacters: Int = 0
+
+        var snapshot: [String: Any] {
+            [
+                "durationMs": (durationMs * 100).rounded() / 100,
+                "snippets": snippets,
+                "characters": characters,
+                "estimatedTokens": estimatedTokens,
+                "memoryHits": memoryHits,
+                "recordHits": recordHits,
+                "handoffHits": handoffHits,
+                "messageHits": messageHits,
+                "compactedSavedCharacters": compactedSavedCharacters,
+            ]
+        }
+    }
+
     /// Tokens in the root agent's context when the prompt was sent.
     var contextTokens: Int?
     var contextLimit: Int?
@@ -13,6 +40,8 @@ struct PromptUsage: Codable, Equatable {
     /// Estimated tokens of the message as sent, and the part Cantrip added (memory, context, earlier turns).
     var messageTokens: Int?
     var addedTokens: Int?
+    /// Per-turn FTS5 BM25 retrieval + compaction telemetry (nil when unused).
+    var retrieval: RetrievalMetrics?
     /// Context at the run's latest root model call.
     var latestContextTokens: Int?
     /// Every model call the run made, subagents included.
@@ -100,6 +129,19 @@ struct PromptUsage: Codable, Equatable {
                 sent.append(Row(label: "Added by Cantrip", value: "≈ " + Self.full(addedTokens)))
             }
         }
+        if let retrieval {
+            if retrieval.snippets > 0 {
+                let msText = String(format: "%.1f ms", retrieval.durationMs)
+                sent.append(Row(
+                    label: "Retrieved (FTS5)",
+                    value: "\(retrieval.snippets) snippet\(retrieval.snippets == 1 ? "" : "s") · ≈ \(Self.full(retrieval.estimatedTokens)) tok (\(msText))"
+                ))
+            }
+            if retrieval.compactedSavedCharacters > 0 {
+                let savedTok = Self.estimatedTokens(characters: retrieval.compactedSavedCharacters)
+                sent.append(Row(label: "Compacted repeated data", value: "Saved ≈ \(Self.full(savedTok)) tok"))
+            }
+        }
         var run: [Row] = []
         if modelCalls > 0 {
             run.append(Row(label: "Model calls", value: modelCalls.formatted()))
@@ -150,6 +192,7 @@ struct PromptUsage: Codable, Equatable {
         result["messageTokens"] = messageTokens
         result["addedTokens"] = addedTokens
         result["latestContextTokens"] = latestContextTokens
+        if let retrieval { result["retrieval"] = retrieval.snapshot }
         return result
     }
 }

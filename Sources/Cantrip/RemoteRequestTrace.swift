@@ -142,15 +142,60 @@ final class RemoteRequestConnection {
     }
 
     let socket: NWConnection
-    let trace: RemoteRequestTrace
+    private(set) var trace: RemoteRequestTrace
     private let queue: DispatchQueue
     private let sendTimeout: TimeInterval
     private let drainTimeout: TimeInterval
+    private let log: (String) -> Void
+    private static let queueIdentityKey = DispatchSpecificKey<ObjectIdentifier>()
     private var watchdog: DispatchSourceTimer?
     private var sendDeadline: DispatchWorkItem?
     private var drainTimer: DispatchSourceTimer?
+    private var idleTimer: DispatchSourceTimer?
+    private var requestReadTimer: DispatchSourceTimer?
     private var state: State = .active
     private var peerReadClosed = false
+    private var closeRequested = false
+    /// Set synchronously on `queue` when a terminal error/timeout fires so late receive callbacks
+    /// cannot parse or route a timed-out request while the error reply is being encoded.
+    private(set) var isTerminated = false
+
+    func markTerminated() {
+        isTerminated = true
+        closeRequested = true
+        keepAliveLock.withLock { _allowsKeepAlive = false }
+        onKeepAliveCycleComplete = nil
+        cancelIdleTimeout()
+        cancelRequestReadDeadline()
+    }
+
+    /// Per-request HTTP/1.1 Keep-Alive negotiation state (read from response pools under lock).
+    private let keepAliveLock = NSLock()
+    private var _allowsKeepAlive = false
+    private var _keepAliveRemaining = 0
+    private var _keepAliveIdleSeconds = 45
+    /// Number of HTTP requests parsed on this persistent connection (confined to `queue`).
+    var requestsServed = 0
+    /// Invoked on `queue` after a keep-alive response finishes sending so the server can read the
+    /// next request on the same socket.
+    var onKeepAliveCycleComplete: (() -> Void)?
+    /// Invoked on `queue` once the connection transitions to `.closed` so connection tables stay exact.
+    var onClosed: (() -> Void)?
+
+    var allowsKeepAlive: Bool {
+        keepAliveLock.withLock { _allowsKeepAlive }
+    }
+
+    var keepAliveRemainingRequests: Int {
+        keepAliveLock.withLock { _keepAliveRemaining }
+    }
+
+    var keepAliveIdleTimeoutSeconds: Int {
+        keepAliveLock.withLock { _keepAliveIdleSeconds }
+    }
+
+    var isPeerReadClosed: Bool { peerReadClosed }
+    var hasRequestReadDeadline: Bool { requestReadTimer != nil }
 
     init(socket: NWConnection, queue: DispatchQueue, sendTimeout: TimeInterval = 15,
          drainTimeout: TimeInterval = 3,
@@ -159,23 +204,35 @@ final class RemoteRequestConnection {
         self.queue = queue
         self.sendTimeout = sendTimeout
         self.drainTimeout = drainTimeout
+        self.log = log
+        queue.setSpecific(key: Self.queueIdentityKey, value: ObjectIdentifier(queue))
         trace = RemoteRequestTrace(log: log)
+    }
+
+    private func onQueueSync<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: Self.queueIdentityKey) == ObjectIdentifier(queue) {
+            return body()
+        }
+        return queue.sync(execute: body)
+    }
+
+    func configureKeepAlive(allowed: Bool, remaining: Int, idleTimeoutSeconds: Int) {
+        keepAliveLock.withLock {
+            _allowsKeepAlive = allowed
+            _keepAliveRemaining = max(0, remaining)
+            _keepAliveIdleSeconds = max(1, idleTimeoutSeconds)
+        }
     }
 
     /// Notes that the peer already sent EOF while transmitting its request, so post-send
     /// draining cannot rely on an immediate receive EOF to tell when the peer finished reading.
     func markPeerReadClosed() {
         peerReadClosed = true
+        keepAliveLock.withLock { _allowsKeepAlive = false }
     }
 
     func start() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 1, repeating: 5)
-        timer.setEventHandler { [weak self] in
-            self?.trace.report(outcome: "slow", terminal: false)
-        }
-        watchdog = timer
-        timer.resume()
+        armWatchdog()
         socket.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
             if case .failed(let error) = state {
@@ -185,29 +242,121 @@ final class RemoteRequestConnection {
         socket.start(queue: queue)
     }
 
-    func send(_ response: Data, status: Int, bodyBytes: Int, wireBytes: Int? = nil) {
-        trace.response(status: status, bytes: bodyBytes, wireBytes: wireBytes)
-        trace.enter(.sendWait)
+    /// Arms a bounded idle timeout between keep-alive requests on `queue`.
+    func armIdleTimeout(_ timeout: TimeInterval) {
+        idleTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + max(0.05, timeout))
+        timer.setEventHandler { [weak self] in
+            self?.closeImmediately()
+        }
+        idleTimer = timer
+        timer.resume()
+    }
+
+    func cancelIdleTimeout() {
+        idleTimer?.cancel()
+        idleTimer = nil
+    }
+
+    /// Arms an absolute deadline for receiving one complete HTTP request (headers + body).
+    /// Unlike `idleTimer`, this is NOT cancelled on partial bytes, preventing pre-auth Slowloris stalls.
+    func armRequestReadDeadline(_ timeout: TimeInterval, onTimeout: @escaping () -> Void) {
+        requestReadTimer?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + max(0.05, timeout))
+        timer.setEventHandler { [weak self] in
+            guard let self, self.state == .active else { return }
+            self.requestReadTimer = nil
+            onTimeout()
+        }
+        requestReadTimer = timer
+        timer.resume()
+    }
+
+    func cancelRequestReadDeadline() {
+        requestReadTimer?.setEventHandler {}
+        requestReadTimer?.cancel()
+        requestReadTimer = nil
+    }
+
+    /// Closes an idle or shutting-down socket immediately without logging a request error.
+    func closeImmediately() {
+        queue.async { [weak self] in
+            guard let self else { return }
+            self.closeRequested = true
+            self.keepAliveLock.withLock { self._allowsKeepAlive = false }
+            self.onKeepAliveCycleComplete = nil
+            self.closeSocket()
+        }
+    }
+
+    private func armWatchdog() {
+        watchdog?.cancel()
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + 1, repeating: 5)
+        timer.setEventHandler { [weak self] in
+            self?.trace.report(outcome: "slow", terminal: false)
+        }
+        watchdog = timer
+        timer.resume()
+    }
+
+    private func beginNextRequest() {
+        trace = RemoteRequestTrace(log: log)
+        configureKeepAlive(allowed: false, remaining: 0, idleTimeoutSeconds: 45)
+        onKeepAliveCycleComplete = nil
+        armWatchdog()
+    }
+
+    func send(_ response: Data, status: Int, bodyBytes: Int, wireBytes: Int? = nil, keepAlive: Bool = false) {
+        let currentTrace = trace
+        currentTrace.response(status: status, bytes: bodyBytes, wireBytes: wireBytes)
+        currentTrace.enter(.sendWait)
         queue.async { [self] in
             guard self.state == .active else { return }
-            self.trace.enter(.send)
+            self.cancelIdleTimeout()
+            self.cancelRequestReadDeadline()
+            currentTrace.enter(.send)
             let deadline = DispatchWorkItem { [weak self] in
                 self?.finish("send_timeout")
             }
             self.sendDeadline = deadline
             self.queue.asyncAfter(deadline: .now() + self.sendTimeout, execute: deadline)
+            let persist = keepAlive && !self.closeRequested && !self.peerReadClosed
+            // `isComplete: true` flushes the full HTTP message immediately on TCP & TLS;
+            // `.defaultMessage` keeps the socket open while `.finalMessage` sends TCP FIN.
             self.socket.send(
                 content: response,
-                contentContext: .finalMessage,
+                contentContext: persist ? .defaultMessage : .finalMessage,
                 isComplete: true,
                 completion: .contentProcessed { error in
                     if let error {
                         self.finish("send_error_\(RemoteRequestTrace.errorCode(error))")
+                    } else if persist {
+                        self.finishKeepAliveSent(trace: currentTrace)
                     } else {
-                        self.finishSent()
+                        self.finishSent(trace: currentTrace)
                     }
                 }
             )
+        }
+    }
+
+    private func finishKeepAliveSent(trace currentTrace: RemoteRequestTrace) {
+        guard state == .active else { return }
+        watchdog?.cancel()
+        watchdog = nil
+        sendDeadline?.cancel()
+        sendDeadline = nil
+        currentTrace.report(outcome: "sent", terminal: true)
+        let nextCycle = onKeepAliveCycleComplete
+        onKeepAliveCycleComplete = nil
+        if let nextCycle, !closeRequested, !peerReadClosed {
+            beginNextRequest()
+            nextCycle()
+        } else {
+            closeSocket()
         }
     }
 
@@ -285,7 +434,7 @@ final class RemoteRequestConnection {
     }
 
     private func detachForStreaming(status: Int, outcome: String) -> NWConnection? {
-        queue.sync {
+        onQueueSync {
             guard state == .active else { return nil }
             state = .closed
             watchdog?.cancel()
@@ -294,9 +443,17 @@ final class RemoteRequestConnection {
             sendDeadline = nil
             drainTimer?.cancel()
             drainTimer = nil
+            idleTimer?.cancel()
+            idleTimer = nil
+            requestReadTimer?.cancel()
+            requestReadTimer = nil
+            onKeepAliveCycleComplete = nil
+            let closedHandler = onClosed
+            onClosed = nil
             socket.stateUpdateHandler = nil
             trace.response(status: status, bytes: 0)
             trace.report(outcome: outcome, terminal: true)
+            closedHandler?()
             return socket
         }
     }
@@ -304,14 +461,17 @@ final class RemoteRequestConnection {
     /// Final write has entered the TLS/TCP stack with `.finalMessage`. Report `"sent"` immediately
     /// so latency metrics are not inflated, then let the peer finish reading and close its side
     /// (bounded by `drainTimeout`) before cancelling `socket`.
-    private func finishSent() {
+    private func finishSent(trace currentTrace: RemoteRequestTrace? = nil) {
         guard state == .active else { return }
         state = .draining
         watchdog?.cancel()
         watchdog = nil
         sendDeadline?.cancel()
         sendDeadline = nil
-        trace.report(outcome: "sent", terminal: true)
+        idleTimer?.cancel()
+        idleTimer = nil
+        onKeepAliveCycleComplete = nil
+        (currentTrace ?? trace).report(outcome: "sent", terminal: true)
 
         socket.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -358,9 +518,17 @@ final class RemoteRequestConnection {
         sendDeadline = nil
         drainTimer?.cancel()
         drainTimer = nil
+        idleTimer?.cancel()
+        idleTimer = nil
+        requestReadTimer?.cancel()
+        requestReadTimer = nil
+        onKeepAliveCycleComplete = nil
+        let closedHandler = onClosed
+        onClosed = nil
         trace.report(outcome: outcome, terminal: true)
         socket.stateUpdateHandler = nil
         socket.cancel()
+        closedHandler?()
     }
 
     private func closeSocket() {
@@ -373,13 +541,25 @@ final class RemoteRequestConnection {
         drainTimer?.setEventHandler {}
         drainTimer?.cancel()
         drainTimer = nil
+        idleTimer?.setEventHandler {}
+        idleTimer?.cancel()
+        idleTimer = nil
+        requestReadTimer?.setEventHandler {}
+        requestReadTimer?.cancel()
+        requestReadTimer = nil
+        onKeepAliveCycleComplete = nil
+        let closedHandler = onClosed
+        onClosed = nil
         socket.stateUpdateHandler = nil
         socket.cancel()
+        closedHandler?()
     }
 
     deinit {
         watchdog?.cancel()
         sendDeadline?.cancel()
         drainTimer?.cancel()
+        idleTimer?.cancel()
+        requestReadTimer?.cancel()
     }
 }

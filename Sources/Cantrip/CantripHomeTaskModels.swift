@@ -92,6 +92,7 @@ enum CantripHomeTaskModels {
         case .claudeCode: defaultName = "Claude Code's default model"
         case .antigravity: defaultName = "Antigravity's default model"
         case .codex: defaultName = "Codex's default model"
+        case .acp: defaultName = ACPAgentProfileStore.shared.profile(id: nil, defaultID: settings.acpDefaultProfileID)?.name ?? "Default ACP agent"
         default: defaultName = settings.copilotFileDefaultModel ?? "Copilot's default model"
         }
         var homeModel = home.model.isEmpty ? defaultName : home.model

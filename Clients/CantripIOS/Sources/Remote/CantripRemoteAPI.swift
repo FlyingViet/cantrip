@@ -643,14 +643,17 @@ struct CantripRemoteAPI {
         return response.data
     }
 
-    func session(id: String, afterMessageID: String? = nil) async throws -> CantripRemoteSession {
+    func session(id: String, afterMessageID: String? = nil, afterSeq: UInt64? = nil) async throws -> CantripRemoteSession {
         let part = CantripSavedCopy.Part.tab(id)
         let anchor = afterMessageID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
+        var items: [URLQueryItem] = []
+        if let afterSeq { items.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
+        if let anchor { items.append(URLQueryItem(name: "afterMessageID", value: anchor)) }
         let path: String
-        if let anchor {
+        if !items.isEmpty {
             var components = URLComponents()
             components.path = "/api/v1/sessions/\(id)"
-            components.queryItems = [URLQueryItem(name: "afterMessageID", value: anchor)]
+            components.queryItems = items
             guard let target = components.string else { throw CantripRemoteError.invalidResponse }
             path = target
         } else {
@@ -658,7 +661,7 @@ struct CantripRemoteAPI {
         }
         let response: CantripSessionResponse = try await request(
             path: path, includeRecentExchanges: true,
-            revalidating: anchor == nil ? part : nil,
+            revalidating: (anchor == nil && afterSeq == nil) ? part : nil,
             keepAs: { $0.session.isDelta == true ? nil : Self.savedPart(for: $0.session) }
         )
         return response.session
@@ -672,13 +675,16 @@ struct CantripRemoteAPI {
         return CantripSavedCopy.Part.tab(session.id)
     }
 
-    func homeSession(afterMessageID: String? = nil) async throws -> CantripRemoteSession {
+    func homeSession(afterMessageID: String? = nil, afterSeq: UInt64? = nil) async throws -> CantripRemoteSession {
         let anchor = afterMessageID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
+        var items: [URLQueryItem] = []
+        if let afterSeq { items.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
+        if let anchor { items.append(URLQueryItem(name: "afterMessageID", value: anchor)) }
         let path: String
-        if let anchor {
+        if !items.isEmpty {
             var components = URLComponents()
             components.path = "/api/v1/home"
-            components.queryItems = [URLQueryItem(name: "afterMessageID", value: anchor)]
+            components.queryItems = items
             guard let target = components.string else { throw CantripRemoteError.invalidResponse }
             path = target
         } else {
@@ -686,7 +692,7 @@ struct CantripRemoteAPI {
         }
         let response: CantripSessionResponse = try await request(
             path: path, includeRecentExchanges: true,
-            revalidating: anchor == nil ? CantripSavedCopy.Part.home : nil,
+            revalidating: (anchor == nil && afterSeq == nil) ? CantripSavedCopy.Part.home : nil,
             keepAs: { ($0.session.isCantripHome == true && $0.session.isDelta != true) ? CantripSavedCopy.Part.home : nil }
         )
         guard response.session.isCantripHome == true else {
@@ -695,11 +701,12 @@ struct CantripRemoteAPI {
         return response.session
     }
 
-    func homeSessionUpdate(revision: String?, afterMessageID: String? = nil) async throws -> CantripRemoteSession? {
+    func homeSessionUpdate(revision: String?, afterMessageID: String? = nil, afterSeq: UInt64? = nil) async throws -> CantripRemoteSession? {
         var path = "/api/v1/home"
         let anchor = afterMessageID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
         var items: [URLQueryItem] = []
         if let revision { items.append(URLQueryItem(name: "revision", value: revision)) }
+        if let afterSeq { items.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
         if let anchor { items.append(URLQueryItem(name: "afterMessageID", value: anchor)) }
         if !items.isEmpty {
             var components = URLComponents()
@@ -710,7 +717,7 @@ struct CantripRemoteAPI {
         }
         let response: CantripSessionUpdate = try await request(
             path: path, includeRecentExchanges: true,
-            revalidating: (revision == nil && anchor == nil) ? CantripSavedCopy.Part.home : nil,
+            revalidating: (revision == nil && anchor == nil && afterSeq == nil) ? CantripSavedCopy.Part.home : nil,
             keepAs: { ($0.session?.isCantripHome == true && $0.session?.isDelta != true) ? CantripSavedCopy.Part.home : nil }
         )
         if let session = response.session {
@@ -723,13 +730,16 @@ struct CantripRemoteAPI {
         return nil
     }
 
-    func familiarSession(afterMessageID: String? = nil) async throws -> CantripRemoteSession {
+    func familiarSession(afterMessageID: String? = nil, afterSeq: UInt64? = nil) async throws -> CantripRemoteSession {
         let anchor = afterMessageID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
+        var items: [URLQueryItem] = []
+        if let afterSeq { items.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
+        if let anchor { items.append(URLQueryItem(name: "afterMessageID", value: anchor)) }
         let path: String
-        if let anchor {
+        if !items.isEmpty {
             var components = URLComponents()
             components.path = "/api/v1/home/familiar"
-            components.queryItems = [URLQueryItem(name: "afterMessageID", value: anchor)]
+            components.queryItems = items
             guard let target = components.string else { throw CantripRemoteError.invalidResponse }
             path = target
         } else {
@@ -737,7 +747,7 @@ struct CantripRemoteAPI {
         }
         let response: CantripSessionResponse = try await request(
             path: path, includeRecentExchanges: true,
-            revalidating: anchor == nil ? CantripSavedCopy.Part.familiar : nil,
+            revalidating: (anchor == nil && afterSeq == nil) ? CantripSavedCopy.Part.familiar : nil,
             keepAs: { ($0.session.isFamiliar == true && $0.session.isDelta != true) ? CantripSavedCopy.Part.familiar : nil }
         )
         guard response.session.isFamiliar == true else {
@@ -746,11 +756,12 @@ struct CantripRemoteAPI {
         return response.session
     }
 
-    func familiarSessionUpdate(revision: String?, afterMessageID: String? = nil) async throws -> CantripRemoteSession? {
+    func familiarSessionUpdate(revision: String?, afterMessageID: String? = nil, afterSeq: UInt64? = nil) async throws -> CantripRemoteSession? {
         var path = "/api/v1/home/familiar"
         let anchor = afterMessageID.flatMap { UUID(uuidString: $0) != nil ? $0 : nil }
         var items: [URLQueryItem] = []
         if let revision { items.append(URLQueryItem(name: "revision", value: revision)) }
+        if let afterSeq { items.append(URLQueryItem(name: "afterSeq", value: String(afterSeq))) }
         if let anchor { items.append(URLQueryItem(name: "afterMessageID", value: anchor)) }
         if !items.isEmpty {
             var components = URLComponents()
@@ -761,7 +772,7 @@ struct CantripRemoteAPI {
         }
         let response: CantripSessionUpdate = try await request(
             path: path, includeRecentExchanges: true,
-            revalidating: (revision == nil && anchor == nil) ? CantripSavedCopy.Part.familiar : nil,
+            revalidating: (revision == nil && anchor == nil && afterSeq == nil) ? CantripSavedCopy.Part.familiar : nil,
             keepAs: { ($0.session?.isFamiliar == true && $0.session?.isDelta != true) ? CantripSavedCopy.Part.familiar : nil }
         )
         if let session = response.session {

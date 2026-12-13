@@ -387,6 +387,10 @@ struct CodingReplayCLIExecutor: CodingReplayExecutor {
             return try runAntigravity(evalCase: evalCase, worktreeURL: worktreeURL, model: model, tier: tierName, options: options)
         case .copilotRemote:
             return try runACP(evalCase: evalCase, worktreeURL: worktreeURL, model: model, tier: tierName)
+        case .acp:
+            throw CodingReplayError.backendUnavailable(
+                "Generic ACP stdio profiles are not yet wired into `--suite coding`; pass --backend copilot|claude|codex|antigravity|copilot-remote."
+            )
         case .localModel:
             throw CodingReplayError.backendUnavailable(
                 "Local Model does not provide an autonomous file-editing CLI for `--suite coding`; pass --backend copilot|claude|codex|antigravity|acp."

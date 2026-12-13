@@ -979,6 +979,77 @@
           "HarnessTelemetry records strictly privacy-safe allowlisted modelTier and routingKind fields, computes per-model and per-tier passRate/cacheHitRate/costPerSolvedTurnUSD, and feeds opt-in SmartTierRouter (mechanical turns -> fast, complex/first-pass -> standard/deep, guarded by >=70% pass-rate floor)"
         ]
       }
+    },
+    {
+      "id": "macos-state-engine",
+      "platform": "macos",
+      "title": "Embedded SQLite WAL + FTS5 State Engine, Lock-Free MVCC, Keep-Alive & Durable Storage",
+      "ownerPaths": [
+        "Sources/Cantrip/State/StateDatabase.swift",
+        "Sources/Cantrip/State/StateStore.swift",
+        "Sources/Cantrip/State/StateStore+Domain.swift",
+        "Sources/Cantrip/State/StateSearch.swift",
+        "Sources/Cantrip/State/StateMigration.swift",
+        "Sources/Cantrip/State/StatePortability.swift",
+        "Sources/Cantrip/State/StateBackup.swift",
+        "Sources/Cantrip/State/StateCLI.swift",
+        "Sources/Cantrip/State/HomeFTS5Retrieval.swift",
+        "Sources/Cantrip/MemoryStore.swift",
+        "Sources/Cantrip/PromptUsage.swift",
+        "Sources/Cantrip/CantripPaths.swift",
+        "Sources/Cantrip/StorageUpkeep.swift",
+        "Sources/Cantrip/RunJournal.swift",
+        "Sources/Cantrip/HTTPRequest.swift",
+        "Sources/Cantrip/RemoteRequestTrace.swift",
+        "Sources/Cantrip/RemoteControlServer.swift",
+        "Sources/Cantrip/RemoteControl/RemoteMVCCSnapshots.swift",
+        "Sources/Cantrip/RemoteControl/RemoteSSEBroker.swift",
+        "Sources/Cantrip/RemoteControl/RemoteSessionSnapshots.swift"
+      ],
+      "navigation": "Run `cantrip search <query>`, `cantrip records [TASK_UUID]`, `cantrip backup [DIR]`, `cantrip export <path>`, `cantrip import <path>`, or verify lock-free MVCC GET/SSE reads and HTTP/1.1 Keep-Alive reuse.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-state-store"]
+      },
+      "proof": {
+        "assertions": [
+          "Embedded libsqlite3 WAL + FTS5 store (PRAGMA user_version migrations, >64 KB external blobs) unifies sessions, messages, session_events, Home tasks/workspace_records, handoffs, background runs/jobs, idempotency keys, and derived plain-file Cantrip Memory FTS5 indexing",
+          "Coalesced streaming checkpoints (~300ms + immediate boundary flush) and monotonic per-session seq power restart-safe SSE Last-Event-ID and ?afterSeq= while keeping ?afterMessageID= backward-compatible",
+          "Private Local and ephemeral isPrivate sessions stay strictly excluded from SQLite, FTS5, MVCC snapshots, SSE, and exports; legacy JSON/RunJournal auto-migration creates 0600 timestamped backups and rejects symlinks",
+          "Remote HTTP GET/SSE reads serve immutable off-@MainActor MVCC snapshots (0ms main_wait_ms even while @MainActor is blocked) over bounded HTTP/1.1 Keep-Alive connections with Slowloris deadlines, 64 KiB header cap, connection caps, and immediate token revocation",
+          "Durable state lives under ~/Library/Application Support/Cantrip with automatic zero-loss upgrade migration and anchored sqlite3_backup_* online backups, while ~/.cache/Cantrip disposable caches enforce TTL + LRU size pruning",
+          "Home/Familiar/Specialist/task turns use SQLite FTS5 BM25 top-K retrieval (memory_fts, workspace_records_fts, handoffs_fts, non-private messages_fts) in a bounded per-turn suffix while preserving byte-identical static system/protocol/CORE prefixes and recording PromptUsage retrieval telemetry"
+        ]
+      }
+    },
+    {
+      "id": "macos-acp-backend",
+      "platform": "macos",
+      "title": "Generic Agent Client Protocol (ACP) JSON-RPC 2.0 Stdio Backend Adapter & Cross-Client Profile Management",
+      "ownerPaths": [
+        "Sources/Cantrip/Backends/ACPAgentProfiles.swift",
+        "Sources/Cantrip/Backends/ACPClient.swift",
+        "Sources/Cantrip/Backends/ACPBackend.swift",
+        "Sources/Cantrip/RemoteControl/RemoteACPRoutes.swift",
+        "Sources/Cantrip/RemoteControl/RemoteWebApp+Settings.swift",
+        "Sources/Cantrip/Launcher/LauncherSettingsView.swift",
+        "Clients/CantripIOS/Sources/CantripACPProfiles.swift",
+        "Clients/CantripIOS/Sources/Settings/SettingsModelsPage.swift",
+        "Clients/CantripIOS/Sources/CantripModelSettings.swift"
+      ],
+      "navigation": "Open Settings › Models › ACP Agents on Mac Launcher, Cantrip Home Window, Cantrip Agent iOS, or Web Remote -> auto-detect presets (OpenCode, Gemini CLI, Cursor Agent, Kiro) or add/edit a custom ACP stdio profile, then select Backend = ACP and any profile in a tab's Model Settings with mid-chat backend switching.",
+      "driver": "shell-test",
+      "spec": {
+        "command": ["make", "test-acp"]
+      },
+      "proof": {
+        "assertions": [
+          "Non-blocking O_NONBLOCK + DispatchSourceRead JSON-RPC 2.0 stdio transport executes initialize, session/new, session/load resume + fallback, session/prompt streaming (text, thoughts, tools, unified diffs, plan, slash commands, usage), in-band session/cancel, and crash recovery",
+          "Fail-closed AgentPolicyGate + WorkspaceSandbox + CantripHomeGuardrail + read-only council enforcement gates session/request_permission (never auto-selecting allow_always), workspace-contained O_NOFOLLOW + kernel F_GETPATH fs/* callbacks, and process-group-isolated safe-env-allowlisted terminal/* callbacks",
+          "Strict allowlisted child environment blocks DYLD_*/LD_*/unrelated host secrets, clears hidden profile env secrets when executable identity changes, and restarts subprocesses via environmentDigest on secret rotation",
+          "Per-tab backend/profile switching preserves Continue-where-you-left-off transcript continuity across Copilot, Claude Code, Codex, Antigravity, and ACP across Mac, Home Window, iOS/iPad/Duo, and Web"
+        ]
+      }
     }
   ]
 }

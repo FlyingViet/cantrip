@@ -144,11 +144,15 @@ final class RemoteSSEBroker: @unchecked Sendable {
         }
     }
 
+    private let stateStore: StateStore?
     private let queue = DispatchQueue(label: "cantrip.remote-sse", qos: .userInitiated)
+    private let persistQueue = DispatchQueue(label: "cantrip.remote-sse.persist", qos: .utility)
+    private let fallbackSeqLock = NSLock()
     private var subscribersBySession: [UUID: [UUID: Subscriber]] = [:]
     private var totalSubscribers = 0
     private var replayBySession: [UUID: [Frame]] = [:]
-    private var nextEventID: UInt64 = 1
+    private var revocationGenerations: [UUID: UInt64] = [:]
+    private var fallbackEventID: UInt64 = 1
     private var keepaliveTimer: DispatchSourceTimer?
     private var lastThinkingSummaryAt: [UUID: Date] = [:]
     private var lastThinkingStepKey: [UUID: String] = [:]
@@ -159,6 +163,10 @@ final class RemoteSSEBroker: @unchecked Sendable {
     var maxBufferedBytesPerSubscriber: Int = 512 * 1024
     var maxReplayFramesPerSession: Int = 64
     var maxReplayBytesPerSession: Int = 128 * 1024
+
+    init(stateStore: StateStore? = .shared) {
+        self.stateStore = stateStore
+    }
 
     var subscriberCount: Int {
         queue.sync { totalSubscribers }
@@ -193,8 +201,19 @@ final class RemoteSSEBroker: @unchecked Sendable {
     static let pingChunk: Data = httpChunk(Data(": ping\n\n".utf8))
     static let connectedChunk: Data = httpChunk(Data(": connected\n\n".utf8))
 
+    private func isBlocked(_ sessionID: UUID) -> Bool {
+        if StateStore.isExcludedSession(sessionID) { return true }
+        return stateStore?.isRevoked(sessionID) == true
+    }
+
+    private func currentRevocationGeneration(for sessionID: UUID) -> UInt64 {
+        fallbackSeqLock.lock()
+        defer { fallbackSeqLock.unlock() }
+        return revocationGenerations[sessionID, default: 0]
+    }
+
     /// Attaches a detached HTTP `NWConnection` as a live SSE subscriber for `sessionID`.
-    /// Returns `false` if the global subscriber cap is reached.
+    /// Returns `false` if the global subscriber cap is reached or the session is private/excluded.
     @discardableResult
     func subscribe(
         sessionID: UUID,
@@ -203,6 +222,7 @@ final class RemoteSSEBroker: @unchecked Sendable {
         lastEventID: UInt64? = nil,
         initialStatus: [String: Any]
     ) -> Bool {
+        guard !isBlocked(sessionID) else { return false }
         let headerLines = [
             "HTTP/1.1 200 OK",
             "Content-Type: text/event-stream; charset=utf-8",
@@ -235,12 +255,17 @@ final class RemoteSSEBroker: @unchecked Sendable {
             ensureKeepaliveTimerLocked()
 
             var initialChunks: [Data] = [Self.connectedChunk]
-            let statusID = allocateEventIDLocked()
-            if let statusFrame = Self.sseFrame(id: statusID, event: "status", jsonObject: initialStatus) {
+            var statusPayload = initialStatus
+            if statusPayload["latestSeq"] == nil, let store = stateStore, !StateStore.isExcludedSession(sessionID) {
+                statusPayload["latestSeq"] = store.latestSeq(for: sessionID)
+            }
+            let statusID: UInt64 = lastEventID ?? allocateEventID(for: sessionID)
+            if let statusFrame = Self.sseFrame(id: statusID, event: "status", jsonObject: statusPayload) {
                 initialChunks.append(statusFrame.chunk)
             }
-            if let lastEventID, let replay = replayBySession[sessionID] {
-                for frame in replay where frame.id > lastEventID {
+            if let lastEventID {
+                let missed = replayFramesLocked(sessionID: sessionID, afterSeq: lastEventID)
+                for frame in missed {
                     initialChunks.append(frame.chunk)
                 }
             }
@@ -251,13 +276,29 @@ final class RemoteSSEBroker: @unchecked Sendable {
 
     // MARK: - Typed Session Event Emitters
 
+    /// Publishes a raw streamed `textDelta` immediately over SSE with a unified monotonic `seq`.
+    /// Returns the allocated `seq` so callers can associate their coalesced SQLite checkpoint with it.
+    @discardableResult
     func publishTextDelta(
         sessionID: UUID,
         messageID: UUID,
         delta: String,
-        offset: Int
-    ) {
-        guard !delta.isEmpty else { return }
+        offset: Int,
+        persistCoalescedRunID: UUID? = nil
+    ) -> UInt64 {
+        guard !delta.isEmpty, !isBlocked(sessionID) else { return 0 }
+        let seq = allocateEventID(for: sessionID)
+        guard seq > 0 else { return 0 }
+        if let runID = persistCoalescedRunID, let store = stateStore, !store.isWriteBlocked(sessionID) {
+            store.bufferStreamedText(
+                sessionID: sessionID,
+                runID: runID,
+                messageID: messageID,
+                delta: delta,
+                offset: max(0, offset),
+                seq: seq
+            )
+        }
         publish(
             sessionID: sessionID,
             event: "textDelta",
@@ -266,8 +307,11 @@ final class RemoteSSEBroker: @unchecked Sendable {
                 "messageID": messageID.uuidString,
                 "delta": delta,
                 "offset": max(0, offset),
-            ]
+                "seq": seq,
+            ],
+            explicitID: seq
         )
+        return seq
     }
 
     /// Emits ONLY compact reasoning progress (latest step number, step title <= 160 chars, and
@@ -279,9 +323,13 @@ final class RemoteSSEBroker: @unchecked Sendable {
         title: String,
         reasoningBytes: Int
     ) {
+        guard !isBlocked(sessionID) else { return }
+        let capturedGen = currentRevocationGeneration(for: sessionID)
         let trimmed = String(title.trimmingCharacters(in: .whitespacesAndNewlines).prefix(160))
         let stepKey = "\(stepNumber)|\(trimmed)"
         queue.async { [self] in
+            guard self.currentRevocationGeneration(for: sessionID) == capturedGen,
+                  !self.isBlocked(sessionID) else { return }
             let now = Date()
             let sameStep = self.lastThinkingStepKey[messageID] == stepKey
             if sameStep, let last = self.lastThinkingSummaryAt[messageID], now.timeIntervalSince(last) < 0.5 {
@@ -289,6 +337,8 @@ final class RemoteSSEBroker: @unchecked Sendable {
             }
             self.lastThinkingStepKey[messageID] = stepKey
             self.lastThinkingSummaryAt[messageID] = now
+            let seq = self.allocateEventID(for: sessionID)
+            guard seq > 0 else { return }
             self.publishLocked(
                 sessionID: sessionID,
                 event: "thinkingSummary",
@@ -298,11 +348,15 @@ final class RemoteSSEBroker: @unchecked Sendable {
                     "stepNumber": max(1, stepNumber),
                     "title": trimmed,
                     "reasoningBytes": max(0, reasoningBytes),
-                ]
+                    "seq": seq,
+                ],
+                explicitID: seq,
+                expectedGeneration: capturedGen
             )
         }
     }
 
+    @discardableResult
     func publishStepDelta(
         sessionID: UUID,
         messageID: UUID,
@@ -310,19 +364,29 @@ final class RemoteSSEBroker: @unchecked Sendable {
         title: String,
         toolName: String,
         state: String
-    ) {
-        publish(
+    ) -> UInt64 {
+        guard !isBlocked(sessionID) else { return 0 }
+        let seq = allocateEventID(for: sessionID)
+        guard seq > 0 else { return 0 }
+        let obj: [String: Any] = [
+            "sessionID": sessionID.uuidString,
+            "messageID": messageID.uuidString,
+            "id": activityID,
+            "title": String(title.prefix(240)),
+            "toolName": toolName,
+            "state": state,
+            "seq": seq,
+        ]
+        persistDurableSSEEvent(
             sessionID: sessionID,
-            event: "stepDelta",
-            jsonObject: [
-                "sessionID": sessionID.uuidString,
-                "messageID": messageID.uuidString,
-                "id": activityID,
-                "title": String(title.prefix(240)),
-                "toolName": toolName,
-                "state": state,
-            ]
+            seq: seq,
+            kind: "sse_step_delta",
+            sseEvent: "stepDelta",
+            messageID: messageID,
+            jsonObject: obj
         )
+        publish(sessionID: sessionID, event: "stepDelta", jsonObject: obj, explicitID: seq)
+        return seq
     }
 
     func publishStatus(
@@ -332,16 +396,22 @@ final class RemoteSSEBroker: @unchecked Sendable {
         queuedCount: Int,
         historyRevision: String? = nil
     ) {
+        guard !isBlocked(sessionID) else { return }
+        let seq = allocateEventID(for: sessionID)
+        guard seq > 0 else { return }
         var obj: [String: Any] = [
             "sessionID": sessionID.uuidString,
             "isStreaming": isStreaming,
             "queuedCount": max(0, queuedCount),
+            "seq": seq,
+            "latestSeq": seq,
         ]
         if let status, !status.isEmpty { obj["status"] = String(status.prefix(240)) }
         if let historyRevision, !historyRevision.isEmpty { obj["historyRevision"] = historyRevision }
-        publish(sessionID: sessionID, event: "status", jsonObject: obj)
+        publish(sessionID: sessionID, event: "status", jsonObject: obj, explicitID: seq)
     }
 
+    @discardableResult
     func publishTurnComplete(
         sessionID: UUID,
         messageID: UUID?,
@@ -349,34 +419,68 @@ final class RemoteSSEBroker: @unchecked Sendable {
         isStreaming: Bool,
         queuedCount: Int,
         historyRevision: String? = nil
-    ) {
+    ) -> UInt64 {
+        guard !isBlocked(sessionID) else { return 0 }
+        let capturedGen = currentRevocationGeneration(for: sessionID)
+        let seq = allocateEventID(for: sessionID)
+        guard seq > 0 else { return 0 }
         var obj: [String: Any] = [
             "sessionID": sessionID.uuidString,
             "outcome": outcome,
             "isStreaming": isStreaming,
             "queuedCount": max(0, queuedCount),
+            "seq": seq,
+            "latestSeq": seq,
         ]
         if let messageID { obj["messageID"] = messageID.uuidString }
         if let historyRevision, !historyRevision.isEmpty { obj["historyRevision"] = historyRevision }
+        persistDurableSSEEvent(
+            sessionID: sessionID,
+            seq: seq,
+            kind: "sse_turn_complete",
+            sseEvent: "turnComplete",
+            messageID: messageID,
+            jsonObject: obj
+        )
         queue.async { [self] in
             if let messageID {
                 self.lastThinkingSummaryAt.removeValue(forKey: messageID)
                 self.lastThinkingStepKey.removeValue(forKey: messageID)
             }
-            self.publishLocked(sessionID: sessionID, event: "turnComplete", jsonObject: obj)
+            self.publishLocked(
+                sessionID: sessionID,
+                event: "turnComplete",
+                jsonObject: obj,
+                explicitID: seq,
+                expectedGeneration: capturedGen
+            )
         }
+        return seq
     }
 
-    func publish(sessionID: UUID, event: String, jsonObject: [String: Any]) {
+    func publish(sessionID: UUID, event: String, jsonObject: [String: Any], explicitID: UInt64? = nil) {
+        guard !isBlocked(sessionID) else { return }
+        let capturedGen = currentRevocationGeneration(for: sessionID)
+        let seq = explicitID ?? allocateEventID(for: sessionID)
+        guard seq > 0 else { return }
         queue.async { [self] in
-            self.publishLocked(sessionID: sessionID, event: event, jsonObject: jsonObject)
+            self.publishLocked(
+                sessionID: sessionID,
+                event: event,
+                jsonObject: jsonObject,
+                explicitID: seq,
+                expectedGeneration: capturedGen
+            )
         }
     }
 
-    /// Terminates every active subscriber for `sessionID` and purges its buffered replay ring
-    /// (called on private-mode activation and tab closure so sensitive/closed content cannot stream
-    /// further or be replayed via `Last-Event-ID`).
+    /// Terminates every active subscriber for `sessionID`, bumps its revocation generation so no
+    /// queued durable SSE write can recreate rows, drains `persistQueue`, and purges its buffered
+    /// replay ring (called on private-mode activation and tab closure).
     func disconnectAndClear(sessionID: UUID, sendTerminator: Bool = true) {
+        fallbackSeqLock.lock()
+        revocationGenerations[sessionID, default: 0] &+= 1
+        fallbackSeqLock.unlock()
         queue.sync {
             replayBySession.removeValue(forKey: sessionID)
             guard let subs = subscribersBySession.removeValue(forKey: sessionID) else { return }
@@ -389,6 +493,8 @@ final class RemoteSSEBroker: @unchecked Sendable {
                 sub.close(sendTerminator: sendTerminator)
             }
         }
+        // Drain any in-flight durable SSE writes before caller scrubs SQLite.
+        persistQueue.sync {}
     }
 
     func closeAll(sendTerminator: Bool = true) {
@@ -419,18 +525,91 @@ final class RemoteSSEBroker: @unchecked Sendable {
         }
     }
 
-    // MARK: - Internals (queue-confined)
+    // MARK: - Internals
 
-    private func allocateEventIDLocked() -> UInt64 {
-        let id = nextEventID
-        nextEventID &+= 1
-        if nextEventID == 0 { nextEventID = 1 }
+    private func allocateEventID(for sessionID: UUID) -> UInt64 {
+        if let store = stateStore, !StateStore.isExcludedSession(sessionID) {
+            return store.allocateSeq(for: sessionID)
+        }
+        fallbackSeqLock.lock()
+        defer { fallbackSeqLock.unlock() }
+        let id = fallbackEventID
+        fallbackEventID &+= 1
+        if fallbackEventID == 0 { fallbackEventID = 1 }
         return id
     }
 
-    private func publishLocked(sessionID: UUID, event: String, jsonObject: [String: Any]) {
-        let id = allocateEventIDLocked()
-        guard let frame = Self.sseFrame(id: id, event: event, jsonObject: jsonObject) else { return }
+    private func persistDurableSSEEvent(
+        sessionID: UUID,
+        seq: UInt64,
+        kind: String,
+        sseEvent: String,
+        messageID: UUID?,
+        jsonObject: [String: Any]
+    ) {
+        guard let store = stateStore, !store.isWriteBlocked(sessionID),
+              let data = try? JSONSerialization.data(withJSONObject: jsonObject, options: [.sortedKeys]),
+              let sseJSON = String(data: data, encoding: .utf8) else { return }
+        fallbackSeqLock.lock()
+        let capturedGen = revocationGenerations[sessionID, default: 0]
+        fallbackSeqLock.unlock()
+        // Keep SSE broker non-blocking while preserving strict FIFO durability order and revocation safety.
+        persistQueue.async { [weak self] in
+            guard let self else { return }
+            self.fallbackSeqLock.lock()
+            let currentGen = self.revocationGenerations[sessionID, default: 0]
+            self.fallbackSeqLock.unlock()
+            guard currentGen == capturedGen, !store.isWriteBlocked(sessionID) else { return }
+            _ = try? store.appendSessionEvent(
+                sessionID: sessionID,
+                runID: sessionID,
+                kind: kind,
+                messageID: messageID,
+                payloadData: data,
+                sseEvent: sseEvent,
+                sseJSON: sseJSON,
+                explicitSeq: seq,
+                flushPendingStream: true
+            )
+        }
+    }
+
+    /// Blocks until any in-flight durable SSE markers have been committed to SQLite (tests/shutdown).
+    func flushDurablePersistence() {
+        persistQueue.sync {}
+    }
+
+    /// Merges durable SQLite `session_events` (restart-safe) with the live in-memory replay ring
+    /// so `Last-Event-ID` recovers missed frames both within a process and across host restarts.
+    private func replayFramesLocked(sessionID: UUID, afterSeq: UInt64) -> [Frame] {
+        guard !isBlocked(sessionID) else { return [] }
+        var byID: [UInt64: Frame] = [:]
+        if let store = stateStore, !store.isWriteBlocked(sessionID),
+           let stored = try? store.sessionEvents(sessionID: sessionID, afterSeq: afterSeq, limit: 128) {
+            for ev in stored {
+                guard let sseEvent = ev.sseEvent, let sseJSON = ev.sseJSON else { continue }
+                let body = Data("id: \(ev.seq)\nevent: \(sseEvent)\ndata: \(sseJSON)\n\n".utf8)
+                byID[ev.seq] = Frame(id: ev.seq, event: sseEvent, payload: body, chunk: Self.httpChunk(body))
+            }
+        }
+        if let ring = replayBySession[sessionID] {
+            for frame in ring where frame.id > afterSeq {
+                byID[frame.id] = frame
+            }
+        }
+        return byID.values.sorted { $0.id < $1.id }
+    }
+
+    private func publishLocked(
+        sessionID: UUID,
+        event: String,
+        jsonObject: [String: Any],
+        explicitID: UInt64,
+        expectedGeneration: UInt64
+    ) {
+        guard currentRevocationGeneration(for: sessionID) == expectedGeneration,
+              !isBlocked(sessionID) else { return }
+        guard let frame = Self.sseFrame(id: explicitID, event: event, jsonObject: jsonObject) else { return }
 
         // Keep a bounded replay ring so brief Last-Event-ID reconnects recover missed deltas.
         var ring = replayBySession[sessionID] ?? []

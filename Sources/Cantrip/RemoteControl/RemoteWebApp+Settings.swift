@@ -189,6 +189,24 @@ extension RemoteControlServer {
       catch(err){if(macSettingsState!==state)return;state.usage=null;state.usageError=err?.message||"Usage limits unavailable"}
       finally{if(macSettingsState===state){state.usageLoading=false;renderMacSettings()}}
     }
+    async function loadMacACPProfiles(state){
+      if(state.acpLoading)return;
+      state.acpLoading=true;
+      try{const p=await api("/api/v1/acp/profiles");if(macSettingsState!==state)return;state.acp=p;state.acpError=""}
+      catch(err){if(macSettingsState!==state)return;state.acp=null;state.acpError=err?.message||"ACP profiles unavailable"}
+      finally{if(macSettingsState===state){state.acpLoading=false;renderMacSettings()}}
+    }
+    async function mutateMacACPProfiles(state,payload,onSuccess){
+      state.acpBusy=true;state.acpError="";renderMacSettings();
+      try{
+        const res=await api("/api/v1/acp/profiles",{method:"POST",body:JSON.stringify(payload)});
+        if(macSettingsState!==state)return;
+        state.acp=res;state.acpMessage=res.message||"";
+        if(typeof onSuccess==="function")onSuccess(res);
+        await loadMacSettings();
+      }catch(err){if(macSettingsState!==state)return;state.acpError=err?.message||"Could not update ACP profiles"}
+      finally{if(macSettingsState===state){state.acpBusy=false;renderMacSettings()}}
+    }
     function selectMacSettingsDestination(state,id,options={}){
       state.activeDest=id;saveWebSettingsPage(id);state.mobileView="detail";
       state.highlightKey=options.fieldKey||null;
@@ -284,6 +302,120 @@ extension RemoteControlServer {
       }
       for(const item of bucket.primary)pageNode.append(renderMacSettingsSectionBox(state,item,data.mac));
       // Native Web tool shortcuts inside their canonical destinations (never duplicating manifest fields).
+      if(destMeta.id==="models"){
+        if(!state.acp&&!state.acpError&&!state.acpLoading)loadMacACPProfiles(state);
+        const aBox=el("div","settings-section"),aHead=el("div","settings-section-head");
+        aHead.append(el("h4","","ACP Agent Profiles (JSON-RPC stdio)"),el("span","settings-scope",macSettingsScopeLabel("allTabs",data.mac)));
+        aBox.append(aHead);
+        if(state.acpError)aBox.append(el("p","settings-problem",state.acpError));
+        if(state.acpMessage)aBox.append(el("p","settings-help",state.acpMessage));
+        const resetACPDraft=()=>{state.acpEditID=null;state.acpEditPresetID=null;state.acpDraftName="";state.acpDraftExe="";state.acpDraftArgs="";state.acpDraftWorkdir="";state.acpDraftEnv="";state.acpExistingEnvKeys=[];state.acpRemoveEnvKeys=new Set()};
+        const list=state.acp?.profiles||[];
+        if(!list.length){
+          aBox.append(el("p","settings-help","No ACP profiles configured yet. Detect OpenCode, Gemini CLI, Cursor Agent, or Kiro, or add any custom ACP CLI below."));
+        }else{
+          for(const prof of list){
+            const row=el("div","settings-field"),line=el("div","settings-row");
+            const badge=prof.available?"Ready":"Not found";
+            const isDef=state.acp?.defaultProfileID===prof.id;
+            const envNote=prof.envKeys?.length?` · Env: ${prof.envKeys.join(", ")}`:"";
+            line.append(el("strong","",prof.name),el("span","muted",`${prof.commandSummary||prof.executable} · ${badge}${envNote}`));
+            const editBtn=el("button","control","Edit");editBtn.type="button";editBtn.disabled=state.acpBusy;
+            editBtn.setAttribute("aria-label",`Edit ${prof.name}`);
+            editBtn.onclick=()=>{
+              state.acpEditID=prof.id;state.acpEditPresetID=prof.presetID||null;
+              state.acpDraftName=prof.name;state.acpDraftExe=prof.executable;
+              state.acpDraftArgs=(prof.arguments||[]).join(" ");
+              state.acpDraftWorkdir=prof.workingDirectory||"";
+              state.acpDraftEnv="";state.acpExistingEnvKeys=prof.envKeys||[];state.acpRemoveEnvKeys=new Set();
+              state.acpError="";renderMacSettings();
+            };
+            const defBtn=el("button","control",isDef?"Default":"Set Default");
+            defBtn.type="button";defBtn.disabled=state.acpBusy||isDef;
+            defBtn.setAttribute("aria-label",isDef?`${prof.name} is default`:`Set ${prof.name} as default`);
+            defBtn.onclick=()=>mutateMacACPProfiles(state,{action:"setDefault",id:prof.id});
+            const delBtn=el("button","control destructive","Remove");delBtn.type="button";delBtn.disabled=state.acpBusy;
+            delBtn.setAttribute("aria-label",`Remove ${prof.name}`);
+            delBtn.onclick=()=>{
+              const note=isDef?` Because "${prof.name}" is your default ACP agent, new ACP tabs will return to Automatic.`:"";
+              if(!confirm(`Remove ACP agent "${prof.name}" from this Mac?${note}`))return;
+              mutateMacACPProfiles(state,{action:"delete",id:prof.id},()=>{if(state.acpEditID===prof.id)resetACPDraft()});
+            };
+            line.append(editBtn,defBtn,delBtn);row.append(line);aBox.append(row);
+          }
+        }
+        const formBox=el("div","settings-field");
+        const mkInput=(id,labelText,val,placeholder,onVal)=>{
+          const wrap=el("div","settings-row"),lbl=document.createElement("label");lbl.htmlFor=id;lbl.textContent=labelText;
+          const inp=document.createElement("input");inp.id=id;inp.placeholder=placeholder;inp.value=val||"";inp.oninput=()=>onVal(inp.value);
+          wrap.append(lbl,inp);return wrap;
+        };
+        formBox.append(
+          mkInput("acpDraftName","Display name",state.acpDraftName,"OpenCode",v=>{state.acpDraftName=v}),
+          mkInput("acpDraftExe","Executable",state.acpDraftExe,"opencode or /usr/local/bin/agent",v=>{state.acpDraftExe=v}),
+          mkInput("acpDraftArgs","Arguments",state.acpDraftArgs,"acp",v=>{state.acpDraftArgs=v}),
+          mkInput("acpDraftWorkdir","Working directory (optional)",state.acpDraftWorkdir,"/path/to/project",v=>{state.acpDraftWorkdir=v})
+        );
+        if((state.acpExistingEnvKeys||[]).length){
+          const envKeep=el("div","settings-row");envKeep.append(el("span","muted","Saved env (uncheck to remove): "));
+          for(const key of state.acpExistingEnvKeys){
+            const lbl=document.createElement("label"),cb=document.createElement("input");cb.type="checkbox";
+            cb.checked=!(state.acpRemoveEnvKeys&&state.acpRemoveEnvKeys.has(key));
+            cb.onchange=()=>{if(!state.acpRemoveEnvKeys)state.acpRemoveEnvKeys=new Set();if(cb.checked)state.acpRemoveEnvKeys.delete(key);else state.acpRemoveEnvKeys.add(key)};
+            lbl.append(cb,document.createTextNode(" "+key));envKeep.append(lbl);
+          }
+          formBox.append(envKeep);
+        }
+        const envRow=el("div","settings-row"),envLbl=document.createElement("label");envLbl.htmlFor="acpDraftEnv";envLbl.textContent="Environment (KEY=VALUE, one per line)";
+        const envTa=document.createElement("textarea");envTa.id="acpDraftEnv";envTa.rows=2;envTa.placeholder="API_KEY=...";envTa.value=state.acpDraftEnv||"";
+        envTa.oninput=()=>{state.acpDraftEnv=envTa.value};
+        envRow.append(envLbl,envTa);formBox.append(envRow);
+        const btnRow=el("div","settings-row");
+        const saveBtn=el("button","control",state.acpEditID?"Save Changes":"Add Profile");saveBtn.type="button";saveBtn.disabled=state.acpBusy;
+        saveBtn.onclick=()=>{
+          const n=(state.acpDraftName||"").trim(),e=(state.acpDraftExe||"").trim(),a=(state.acpDraftArgs||"").trim(),w=(state.acpDraftWorkdir||"").trim();
+          if(!n||!e){state.acpError="Enter both display name and executable.";renderMacSettings();return}
+          const envMap={};
+          for(const rawLine of String(state.acpDraftEnv||"").split(/\r?\n/)){
+            const line=rawLine.trim();if(!line||line.startsWith("#"))continue;
+            const idx=line.indexOf("=");if(idx<=0){state.acpError="Environment lines must use KEY=VALUE format.";renderMacSettings();return}
+            envMap[line.slice(0,idx).trim()]=line.slice(idx+1);
+          }
+          const prof={name:n,executable:e,arguments:a?a.split(/\s+/):[]};
+          if(state.acpEditID)prof.id=state.acpEditID;
+          if(state.acpEditPresetID)prof.presetID=state.acpEditPresetID;
+          if(w)prof.workingDirectory=w;
+          if(Object.keys(envMap).length)prof.environment=envMap;
+          if(state.acpRemoveEnvKeys&&state.acpRemoveEnvKeys.size)prof.removeEnvKeys=Array.from(state.acpRemoveEnvKeys);
+          mutateMacACPProfiles(state,{action:"upsert",profile:prof},()=>resetACPDraft());
+        };
+        btnRow.append(saveBtn);
+        if(state.acpEditID){
+          const cancelBtn=el("button","control","Cancel Edit");cancelBtn.type="button";cancelBtn.disabled=state.acpBusy;
+          cancelBtn.onclick=()=>{resetACPDraft();renderMacSettings()};btnRow.append(cancelBtn);
+        }
+        const detBtn=el("button","control","Auto-Detect Presets");detBtn.type="button";detBtn.disabled=state.acpBusy;
+        detBtn.onclick=()=>mutateMacACPProfiles(state,{action:"detect"});
+        btnRow.append(detBtn);formBox.append(btnRow);aBox.append(formBox);
+        const presets=state.acp?.presets||[];
+        if(presets.length){
+          const pRow=el("div","settings-field");pRow.append(el("p","settings-help","Known presets (click to review/edit before saving):"));
+          const pLine=el("div","settings-row");
+          for(const pre of presets){
+            const b=el("button","control",pre.installed?`Use ${pre.name} (Detected)`:`Use ${pre.name}`);
+            b.type="button";b.disabled=state.acpBusy;b.setAttribute("aria-label",`Use ${pre.name} preset`);
+            b.onclick=()=>{
+              state.acpEditID=pre.id;state.acpEditPresetID=pre.id;state.acpDraftName=pre.name;
+              state.acpDraftExe=pre.resolvedExecutable||pre.executable||pre.id;
+              state.acpDraftArgs=(pre.arguments||[]).join(" ");state.acpDraftWorkdir="";state.acpDraftEnv="";
+              state.acpExistingEnvKeys=[];state.acpRemoveEnvKeys=new Set();state.acpError="";renderMacSettings();
+            };
+            pLine.append(b);
+          }
+          pRow.append(pLine);aBox.append(pRow);
+        }
+        pageNode.append(aBox);
+      }
       const shortcuts=[];
       if(destMeta.id==="models")shortcuts.push(["Backends & Sign-ins","backends"]);
       if(destMeta.id==="tools")shortcuts.push(["MCP Servers","mcp"],["Skills & Rules","skills"]);

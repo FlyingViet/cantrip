@@ -344,6 +344,9 @@ extension LauncherView {
         case .antigravity:
             let model = settings.agyModel.trimmingCharacters(in: .whitespaces)
             return model.isEmpty ? "Antigravity" : "Antigravity · \(model)"
+        case .acp:
+            let profile = ACPAgentProfileStore.shared.profile(id: nil, defaultID: settings.acpDefaultProfileID)
+            return profile.map { "ACP · \($0.name)" } ?? "ACP"
         case .localModel:
             return "Local · \(settings.localModel)"
         }
@@ -374,6 +377,10 @@ extension LauncherView {
         case .antigravity:
             let model = own.isEmpty ? settings.agyModel.trimmingCharacters(in: .whitespaces) : own
             return model.isEmpty ? "Antigravity" : "Antigravity · \(model)"
+        case .acp:
+            let id = own.isEmpty ? settings.acpDefaultProfileID : own
+            let profile = ACPAgentProfileStore.shared.profile(id: id.isEmpty ? nil : id, defaultID: settings.acpDefaultProfileID)
+            return profile.map { "ACP · \($0.name)" } ?? "ACP"
         case .localModel: return settings.localModel
         }
     }

@@ -39,6 +39,7 @@ extension AppSettings {
         switch kind {
         case .antigravity: return agyModelLabel(id)
         case .codex: return codexModelLabel(id)
+        case .acp: return acpProfileLabel(id)
         default: return id
         }
     }

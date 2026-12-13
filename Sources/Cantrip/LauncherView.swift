@@ -838,6 +838,7 @@ struct LauncherView: View {
         case .copilotRemote: return "antenna.radiowaves.left.and.right"
         case .codex: return "chevron.left.forwardslash.chevron.right"
         case .antigravity: return "sparkles"
+        case .acp: return "bolt.horizontal.circle"
         case .localModel: return "cpu"
         }
     }

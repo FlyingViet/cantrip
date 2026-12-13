@@ -12,6 +12,7 @@ not sign in its CLI**.
 | Copilot | Installed `copilot` CLI and an account with Copilot CLI access; macOS also needs Node.js and the CLI's bundled SDK/runtime |
 | Codex | Installed `codex` CLI and an authorized account |
 | Antigravity | Installed Google Antigravity `agy` CLI and an authorized account |
+| ACP (Mac only) | Any Agent Client Protocol (JSON-RPC 2.0 over stdio) coding CLI — OpenCode (`opencode acp`), Gemini CLI (`gemini --experimental-acp`), Cursor Agent (`cursor-agent acp`), Kiro (`kiro-cli acp`), or a custom ACP binary |
 | Local Model (Mac only) | A running OpenAI-compatible server and its exact model ID |
 
 ## Install and sign in to a cloud backend
@@ -109,14 +110,33 @@ be approved by the current action policy are denied rather than left hanging.
 5. Apply the choice to your next request; changing a picker does not rewrite
    an answer already being generated.
 
+On macOS, **ACP** runs any [Agent Client Protocol](https://agentclientprotocol.com/)
+coding CLI as a persistent JSON-RPC 2.0 over newline-delimited stdio subprocess
+(`initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`,
+and `session/update` streaming for text, thoughts, tool calls, unified diffs,
+plans, slash commands, and token usage). Configure one or more ACP agent
+profiles (display name, executable, arguments, optional working directory, and
+optional environment variables) or auto-detect installed presets (OpenCode,
+Gemini CLI, Cursor Agent, Kiro) from **Settings › Models › ACP Agents** on Mac,
+Home Window, Cantrip Agent iOS, or the Web Remote (`GET/POST /api/v1/acp/profiles`).
+Every `session/request_permission` prompt and every host-handled `fs/*` or
+`terminal/*` callback is fail-closed gated through Cantrip's Agent Policy,
+Workspace Sandbox (Seatbelt), workspace-root containment (`O_NOFOLLOW` + kernel
+`F_GETPATH`), read-only council rules, and interactive approval cards; Cantrip
+never auto-selects `allow_always`, restricts `terminal/create` environment keys
+to a safe display/locale allowlist, runs terminals in isolated process groups
+with `SIGTERM`→`SIGKILL` cleanup, and forwards only an allowlisted child
+environment (never unrelated host secrets or `DYLD_*`/`LD_*` overrides).
+
 On macOS, the backend and its defaults are shared app settings. A tab can run on
-a backend of its own instead: pick **Copilot**, **Claude Code**, **Codex** or
-**Antigravity** under **Backend** in the tab's **Model Settings** (Cantrip Home
-always uses the Mac's). Its next message runs there and continues the same
-conversation with the recent history; at a usage limit it moves to the Mac's
-backend first, then the backups. Copilot,
-Claude Code, Codex and Antigravity tabs can override the model and effort
-(Copilot also the context tier) through **Model Settings** in
+a backend of its own instead: pick **Copilot**, **Claude Code**, **Codex**,
+**Antigravity**, or **ACP** under **Backend** in the tab's **Model Settings**
+(for **ACP**, the Model picker chooses which ACP agent profile runs on that tab;
+Cantrip Home always uses the Mac's). Its next message runs there and continues
+the same conversation with the recent history; at a usage limit it moves to the
+Mac's backend first, then the backups. Copilot,
+Claude Code, Codex, Antigravity and ACP tabs can override their model/profile
+(and effort/context tier where supported) through **Model Settings** in
 the tab's context menu, Mac/browser Remote or Cantrip Agent. Overrides persist
 per tab, require idle work and Council mode off, and can be removed with
 **Use Mac defaults**. Each backend keeps its own override, since their model

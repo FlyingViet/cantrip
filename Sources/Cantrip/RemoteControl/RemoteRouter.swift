@@ -174,6 +174,7 @@ extension RemoteControlServer {
                 || request.path == "/api/v1/model-tiers"
                 || request.path == "/api/v1/mcp"
                 || request.path == "/api/v1/backends"
+                || request.path == "/api/v1/acp/profiles"
                 || request.path == "/api/v1/skills"
                 || request.path == "/api/v1/secrets"
                 || request.path == "/api/v1/settings"
@@ -243,6 +244,10 @@ extension RemoteControlServer {
         }
         if request.path == "/api/v1/backends" {
             handleBackends(request, on: connection)
+            return
+        }
+        if request.path == "/api/v1/acp/profiles" {
+            handleACPProfiles(request, json: json, on: connection)
             return
         }
         if request.path == "/api/v1/skills" {
@@ -1462,9 +1467,13 @@ extension RemoteControlServer {
                 let afterMessageID = request.query("before") == nil
                     ? request.query("afterMessageID").flatMap(UUID.init(uuidString:))
                     : nil
+                let afterSeq = request.query("before") == nil
+                    ? request.query("afterSeq").flatMap(UInt64.init)
+                    : nil
                 sendPagedSession(session, summary: summary, end: end,
                                  recentExchanges: request.query("before") == nil ? recentExchanges : nil,
                                  afterMessageID: afterMessageID,
+                                 afterSeq: afterSeq,
                                  on: connection)
                 return
             }

@@ -483,9 +483,11 @@ extension RemoteControlServer {
                     return
                 }
                 let afterMessageID = request.query("afterMessageID").flatMap(UUID.init(uuidString:))
+                let afterSeq = request.query("afterSeq").flatMap(UInt64.init)
                 sendPagedSession(
                     session, summary: summary, end: session.messages.endIndex,
                     recentExchanges: recentExchanges, afterMessageID: afterMessageID,
+                    afterSeq: afterSeq,
                     on: connection
                 )
             } else {
@@ -534,9 +536,11 @@ extension RemoteControlServer {
                     return
                 }
                 let afterMessageID = request.query("afterMessageID").flatMap(UUID.init(uuidString:))
+                let afterSeq = request.query("afterSeq").flatMap(UInt64.init)
                 sendPagedSession(
                     session, summary: summary, end: session.messages.endIndex,
                     recentExchanges: recentExchanges, afterMessageID: afterMessageID,
+                    afterSeq: afterSeq,
                     on: connection
                 )
             } else {

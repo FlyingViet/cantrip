@@ -83,6 +83,8 @@ struct ModelTierMap: Codable, Equatable {
             return deriveCodexDefaults(tier, pool: pool, defaultModelID: defaultModelID)
         case .claudeCode:
             return deriveClaudeDefaults(tier, pool: pool)
+        case .acp:
+            return pool.map { ModelTierChoice(model: $0.id, effort: "") }
         default:
             return []
         }

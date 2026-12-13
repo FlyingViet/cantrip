@@ -724,6 +724,7 @@ extension RemoteControlServer {
             if(!cached?.historyRevision||cached.historyRevision!==summary.historyRevision){
               const q=[];if(cached?.historyRevision)q.push(`revision=${encodeURIComponent(cached.historyRevision)}`);
               const tailID=cached?.messages?.length?cached.messages[cached.messages.length-1]?.id:null;
+              if(cached?.supportsSeqSync&&typeof cached?.latestSeq==="number")q.push(`afterSeq=${encodeURIComponent(String(cached.latestSeq))}`);
               if(tailID&&cached?.supportsPagedHistory)q.push(`afterMessageID=${encodeURIComponent(tailID)}`);
               const suffix=q.length?`?${q.join("&")}`:"";
               const data=await api(`/api/v1/sessions/${detailID}${suffix}`);if(token!==requestToken||orderRevision!==tabOrderRevision||mascotEpoch!==personalConnectionEpoch)continue;if(selected!==detailID){refreshRequested=true;continue}
@@ -927,8 +928,8 @@ extension RemoteControlServer {
       const runsOn=state.backend==="mac"?state.data?.macBackend:backends.find(choice=>choice.id===state.backend)?.label||state.backend;
       $("modelBackendNote").textContent=changed?`The next message runs on ${runsOn} and continues this conversation with the recent history.`:"";$("modelBackendNote").classList.toggle("hidden",!changed);
       $("modelDefaults").checked=state.usesDefaults;$("modelDefaults").disabled=disabled||!state.data||Boolean(reason);
-      if(state.data){modelOptions("modelChoice",state.data.models.map(m=>m.id),state.draft.model,`CLI default (${state.data.fileDefaultModel||"Auto"})`,
-          id=>{const tier=state.data.tiers?.find(item=>item.id===id);return tier?`${tier.label} — ${tier.modelLabel}${tier.effort?" · "+tier.effort:""}`:id});
+      if(state.data){const modelLabel=id=>{const tier=state.data.tiers?.find(item=>item.id===id);if(tier)return `${tier.label} — ${tier.modelLabel}${tier.effort?" · "+tier.effort:""}`;const m=state.data.models.find(item=>item.id===id);return m?.displayName||id};
+        modelOptions("modelChoice",state.data.models.map(m=>m.id),state.draft.model,`CLI default (${state.data.fileDefaultModel?modelLabel(state.data.fileDefaultModel):"Auto"})`,modelLabel);
         modelOptions("modelEffort",info?.reasoningEfforts,state.draft.effort,"Model default");
         modelOptions("modelContext",info?.contextTiers,state.draft.contextTier,"CLI default",tier=>{const name=tier==="default"?"Standard":tier==="long_context"?"Long":tier;
           const budget=tier==="default"?info?.defaultContextPromptTokens:tier==="long_context"?info?.longContextPromptTokens:null;return budget?`${name} - ${modelTokens(budget)} input`:name})}

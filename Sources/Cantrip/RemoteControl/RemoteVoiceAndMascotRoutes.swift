@@ -168,6 +168,7 @@ extension RemoteControlServer {
             }
             do {
                 _ = try mascotLibrary.updateProfile(name: name, activeMascotID: activeID)
+                publishMVCCSnapshot()
                 let catalog = mascotLibrary.catalog()
                 sendEncoded(on: connection) { try JSONEncoder().encode(catalog) }
             } catch let failure as MascotLibrary.Failure {
@@ -217,6 +218,7 @@ extension RemoteControlServer {
                         let fallbackReason: String?
                     }
                     await MainActor.run {
+                        self?.publishMVCCSnapshot()
                         self?.sendEncoded(on: connection) {
                             try JSONEncoder().encode(Response(
                                 pack: result.pack,
@@ -281,6 +283,7 @@ extension RemoteControlServer {
                         let catalog: MascotLibrary.CatalogSnapshot
                         let removedBackground: Bool
                     }
+                    self?.publishMVCCSnapshot()
                     self?.sendEncoded(on: connection) {
                         try JSONEncoder().encode(Response(
                             pack: result.pack,
@@ -322,6 +325,7 @@ extension RemoteControlServer {
                     }
                 }
                 let pack = try mascotLibrary.installPack(manifest: manifest, frames: frames, activate: activate)
+                publishMVCCSnapshot()
                 let catalog = mascotLibrary.catalog()
                 struct Response: Encodable {
                     let pack: MascotLibrary.PackSummary
@@ -364,6 +368,7 @@ extension RemoteControlServer {
             }
             do {
                 try mascotLibrary.deletePack(id: id)
+                publishMVCCSnapshot()
                 let catalog = mascotLibrary.catalog()
                 sendEncoded(on: connection) { try JSONEncoder().encode(catalog) }
             } catch let failure as MascotLibrary.Failure {

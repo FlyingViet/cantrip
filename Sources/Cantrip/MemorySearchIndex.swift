@@ -39,7 +39,7 @@ final class MemorySearchIndex {
         let stamp: Double
     }
 
-    struct RefreshResult: Equatable {
+    struct RefreshResult: Equatable, Sendable {
         var indexed = 0
         var removed = 0
         var chunks = 0

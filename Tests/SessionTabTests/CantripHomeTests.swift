@@ -366,11 +366,7 @@ extension SessionTabTests {
                      && resultCard(handoff.id)?.detail == "Headliners now sort first."
                      && finishedQueued.map { resultCard($0.id)?.detail } == "Past sets now collapse.",
                      "Each finished handoff posts its outcome into Home's chat")
-        let savedHome = try JSONDecoder().decode(
-            [ChatMessage].self,
-            from: Data(contentsOf: SessionManager.chatsDir
-                .appendingPathComponent("\(ChatSession.cantripHomeID.uuidString).json"))
-        )
+        let savedHome = try StateStore.shared.loadMessages(sessionID: ChatSession.cantripHomeID)
         precondition(savedHome.first { $0.id == handoffID }?.delegations.first?.status == .completed,
                      "Finished handoffs must persist with the Home transcript")
         precondition(manager.homeSession.cantripHomeInstructions
@@ -500,10 +496,7 @@ extension SessionTabTests {
                      && movedOrder == store.tasks.map(\.id.uuidString)
                      && moved.1["supportsReordering"] as? Bool == true,
                      "Moving a task must return the reordered snapshot")
-        let persistedOrder = try JSONDecoder().decode(
-            [CantripHomeTask].self,
-            from: Data(contentsOf: CantripHomeStore.rootDirectory.appendingPathComponent("tasks.json"))
-        ).map(\.id.uuidString)
+        let persistedOrder = try StateStore.shared.loadTasks().map(\.id.uuidString)
         precondition(persistedOrder == movedOrder, "Task order must persist across host restarts")
         let badPlacement = try await call(
             "/api/v1/home/tasks/\(tracker.id.uuidString)/move", method: "POST",
@@ -686,14 +679,10 @@ extension SessionTabTests {
                      "A top-level list edit replaces only the list presentation")
         precondition(manager.homeSession.messages.last?.text.contains("Task updated: **Job applications**") == true
                      && !manager.homeSession.messages.last!.text.contains("cantrip-task"))
-        let saved = try JSONSerialization.jsonObject(
-            with: Data(contentsOf: CantripHomeStore.tasksFile)
-        ) as? [[String: Any]]
-        let savedList = (saved?.first { ($0["id"] as? String) == tracker.id.uuidString }?["workspace"]
-            as? [String: Any])?["list"] as? [String: Any]
-        precondition(savedList?["groupField"] as? String == "status"
-                     && (savedList?["groups"] as? [[String: Any]])?.count == 3,
-                     "Groups persist in tasks.json")
+        let persistedTracker = try StateStore.shared.loadTasks().first { $0.id == tracker.id }
+        precondition(persistedTracker?.workspace?.list.groupField == "status"
+                     && persistedTracker?.workspace?.list.groups?.count == 3,
+                     "Groups persist in state.sqlite")
 
         let instructions = manager.homeSession.cantripHomeInstructions
         let taskSchema = CantripHomeProtocolRegistry.guidance(for: "task") ?? ""

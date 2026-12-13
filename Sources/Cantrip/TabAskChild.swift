@@ -677,6 +677,16 @@ final class TabAskChild {
             antigravity.guardrail = spec.guardrail
             antigravity.guardrailLabel = spec.label
             return antigravity
+        case .acp:
+            let acp = ACPBackend(
+                persistKey: spec.persistKey,
+                modelOverride: selection.flatMap { $0.model.isEmpty ? nil : $0.model }
+            )
+            acp.tabID = spec.id
+            if !excludedMCP.isEmpty { acp.excludedMcpServers = excludedMCP }
+            acp.guardrail = spec.guardrail
+            acp.guardrailLabel = spec.label
+            return acp
         case .localModel:
             let local = OpenAICompatibleBackend()
             local.tabID = spec.id
@@ -783,7 +793,7 @@ enum TabAskChildCleanup {
                     paths.append(roots.antigravity.appendingPathComponent("conversations/\(session)\(suffix)"))
                 }
                 paths.append(roots.antigravity.appendingPathComponent("annotations/\(session).pbtxt"))
-            case .localModel:
+            case .localModel, .acp:
                 break
             }
         }

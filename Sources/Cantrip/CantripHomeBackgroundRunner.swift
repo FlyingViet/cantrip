@@ -112,9 +112,7 @@ final class CantripHomeBackgroundRunner {
     var stallLimit: TimeInterval = 20
     /// Tests swap in sessions with fixture backends.
     var makeSession: (UUID) -> ChatSession = { id in
-        ChatSession(id: id, cantripHomeRun: true, makeJournal: {
-            try RunJournal(sessionID: $0, directory: CantripHomeStore.runsDirectory)
-        })
+        ChatSession(id: id, cantripHomeRun: true)
     }
 
     private var jobsURL: URL {
@@ -123,11 +121,21 @@ final class CantripHomeBackgroundRunner {
 
     init(store: CantripHomeStore) {
         self.store = store
+        do {
+            let sqliteJobs = try StateStore.shared.loadBackgroundJobs()
+            if !sqliteJobs.isEmpty {
+                jobs = sqliteJobs
+                return
+            }
+        } catch {
+            Log.write("home: SQLite background queue unreadable: \(error.localizedDescription)")
+        }
         guard FileManager.default.fileExists(atPath: jobsURL.path) else { return }
         do {
             jobs = try JSONDecoder().decode(
                 [CantripHomeBackgroundJob].self, from: Data(contentsOf: jobsURL)
             )
+            try? StateStore.shared.saveBackgroundJobs(jobs)
         } catch {
             Log.write("home: background queue unreadable, starting empty: \(error.localizedDescription)")
         }
@@ -841,23 +849,44 @@ final class CantripHomeBackgroundRunner {
     }
 
     /// Hidden sessions left by a quit: keep their transcripts (or what their journals
-    /// recorded) in the background log, then delete their files.
+    /// recorded) in the background log, then delete their state.
     private func retireOrphanedRuns(into log: ChatSession) {
         let directory = CantripHomeStore.runsDirectory
-        guard let files = try? FileManager.default.contentsOfDirectory(
-            at: directory, includingPropertiesForKeys: nil
-        ) else { return }
         let liveIDs = Set(live.values.map(\.id))
-        let orphans = Set(files.compactMap { url -> UUID? in
-            guard ["json", "jsonl"].contains(url.pathExtension) else { return nil }
-            return UUID(uuidString: url.deletingPathExtension().lastPathComponent)
-        }).subtracting(liveIDs)
+        var orphans = Set<UUID>()
+        if let files = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: nil
+        ) {
+            for url in files where ["json", "jsonl"].contains(url.pathExtension) {
+                if let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent) {
+                    orphans.insert(id)
+                }
+            }
+        }
+        // Also collect orphaned home-run sessions recorded in state.sqlite.
+        var sqliteHomeRuns: [UUID] = []
+        try? StateStore.shared.database.query("SELECT id FROM sessions WHERE is_home_run = 1") { row in
+            if let id = UUID(uuidString: StateDatabase.columnText(row, 0)) {
+                sqliteHomeRuns.append(id)
+            }
+        }
+        orphans.formUnion(sqliteHomeRuns)
+        orphans.subtract(liveIDs)
+
         for id in orphans.sorted(by: { $0.uuidString < $1.uuidString }) {
             let transcript = directory.appendingPathComponent("\(id.uuidString).json")
-            var messages = (try? Data(contentsOf: transcript))
-                .flatMap { try? JSONDecoder().decode([ChatMessage].self, from: $0) } ?? []
-            let journal = try? RunJournal(sessionID: id, directory: directory)
-            if messages.isEmpty, let run = journal?.recoveryState()?.activeRun {
+            var messages = (try? StateStore.shared.loadMessages(sessionID: id)) ?? []
+            if messages.isEmpty {
+                messages = (try? Data(contentsOf: transcript))
+                    .flatMap { try? JSONDecoder().decode([ChatMessage].self, from: $0) } ?? []
+            }
+            let sqliteEvents = RunJournal.loadSQLiteEvents(sessionID: id)
+            let legacyJournal = FileManager.default.fileExists(
+                atPath: directory.appendingPathComponent("\(id.uuidString).jsonl").path
+            ) ? (try? RunJournal(sessionID: id, directory: directory)) : nil
+            if messages.isEmpty,
+               let run = (RunJournal.recoveryState(from: sqliteEvents)?.activeRun
+                          ?? legacyJournal?.recoveryState()?.activeRun) {
                 messages = run.messages.map {
                     ChatMessage(
                         id: $0.id, role: ChatMessage.Role(rawValue: $0.role) ?? .assistant,
@@ -871,7 +900,8 @@ final class CantripHomeBackgroundRunner {
                     role: .error, text: "Cantrip quit before this background run finished."
                 )])
             }
-            try? journal?.remove()
+            try? StateStore.shared.deleteSession(id)
+            try? legacyJournal?.remove()
             try? FileManager.default.removeItem(at: transcript)
             try? FileManager.default.removeItem(
                 at: directory.appendingPathComponent("\(id.uuidString).jsonl")
@@ -884,9 +914,7 @@ final class CantripHomeBackgroundRunner {
     private func persist() {
         store.touchBackground()
         do {
-            let encoder = JSONEncoder()
-            encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try encoder.encode(jobs).write(to: jobsURL, options: [.atomic])
+            try StateStore.shared.saveBackgroundJobs(jobs)
         } catch {
             Log.write("home: background queue save failed: \(error.localizedDescription)")
         }

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Obsidian-style memory vault: a folder of markdown notes the CLI backends
@@ -49,6 +50,49 @@ final class MemoryStore {
                 }
                 continuation.resume(returning: result)
             }
+        }
+    }
+
+    /// Purely static, byte-identical memory block (CORE + NOTES index + SESSIONS pointer + rule)
+    /// without per-turn `RETRIEVED` snippets, so Home prompts keep their prefix 100% cache-stable
+    /// while dynamic FTS5 retrieval goes strictly in the per-turn suffix.
+    static func stableContextBlock(path: String, isPrivate: Bool, isLocal: Bool) async -> String {
+        await withCheckedContinuation { continuation in
+            preparationQueue.async {
+                let store = MemoryStore(directory: URL(fileURLWithPath: path))
+                if !isPrivate { store.ensureVault() }
+                let result: String
+                if isLocal {
+                    result = "\n\n(Memory from previous sessions:\n\(store.coreMemoryBlock()))"
+                } else {
+                    result = """
+
+
+                    (Persistent memory — three layers, all in \(path):
+
+                    CORE — always loaded, maintain within caps:
+                    \(store.coreMemoryBlock())
+
+                    NOTES — procedures that worked; read relevant ones BEFORE acting: \(store.stableIndexLine())
+
+                    SESSIONS — past conversations logged in \(path)/sessions/ as daily markdown; grep them when I reference something from before.
+
+                    \(isPrivate
+                        ? "PRIVATE MODE: treat the memory vault as READ-ONLY this conversation. Do NOT create, update, or delete any notes, core memory files, or session logs, and don't record anything about this conversation anywhere."
+                        : "Maintain memory silently as you work: new environment facts/conventions → edit MEMORY.md; new facts or preferences about me → edit USER.md; both must stay under their caps, so consolidate rather than append. After a task that took trial-and-error, write/update a concise procedure note. Don't mention the vault unless asked."))
+                    """
+                }
+                continuation.resume(returning: result)
+            }
+        }
+    }
+
+    /// Records usage of top-level note filenames surfaced by `HomeFTS5Retrieval` so `indexLine()`
+    /// stays ordered by recency without re-scanning files.
+    static func recordNoteUsage(_ paths: [String]) {
+        let store = MemoryStore.shared
+        for path in paths where !path.contains("/") && path.hasSuffix(".md") {
+            store.noteUsed(path)
         }
     }
 
@@ -106,12 +150,13 @@ final class MemoryStore {
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         let dir = URL(fileURLWithPath: trimmed)
-        let memory = (try? String(contentsOf: dir.appendingPathComponent("MEMORY.md"), encoding: .utf8))?
+        let store = MemoryStore(directory: dir)
+        let memory = store.readVerifiedVaultFile(dir.appendingPathComponent("MEMORY.md"))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let user = (try? String(contentsOf: dir.appendingPathComponent("USER.md"), encoding: .utf8))?
+        let user = store.readVerifiedVaultFile(dir.appendingPathComponent("USER.md"))?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !memory.isEmpty || !user.isEmpty else { return nil }
-        return MemoryStore(directory: dir).coreMemoryBlock(includeCapWarning: false)
+        return store.coreMemoryBlock(includeCapWarning: false)
     }
 
     /// Compact read-only index of recent memory note filenames and titles for voice sessions,
@@ -134,12 +179,63 @@ final class MemoryStore {
         return clipped.trimmingCharacters(in: .whitespaces) + "…"
     }
 
+    /// Reads a UTF-8 regular file strictly inside `dirURL` using an anchored directory descriptor
+    /// (`openat(..., O_RDONLY | O_NOFOLLOW | O_CLOEXEC)` + `fstat(S_IFREG)` + fail-closed `F_GETPATH`
+    /// containment check) so a symlink inside the memory vault can never expose an outside file.
+    private func readVerifiedVaultFile(_ url: URL, maxBytes: Int = 2 * 1024 * 1024) -> String? {
+        let dirFD = open(dirURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard dirFD >= 0 else { return nil }
+        defer { Darwin.close(dirFD) }
+        var rootBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(dirFD, F_GETPATH, &rootBuf) == 0 else { return nil }
+        let rootPath = String(cString: rootBuf)
+
+        let name = url.lastPathComponent
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return nil }
+        let fd = openat(dirFD, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { Darwin.close(fd) }
+        var st = stat()
+        guard fstat(fd, &st) == 0,
+              (st.st_mode & S_IFMT) == S_IFREG,
+              st.st_size >= 0,
+              Int(st.st_size) <= maxBytes else { return nil }
+        var fileBuf = [CChar](repeating: 0, count: Int(MAXPATHLEN))
+        guard fcntl(fd, F_GETPATH, &fileBuf) == 0 else { return nil }
+        let realPath = String(cString: fileBuf)
+        guard realPath.hasPrefix(rootPath + "/") else { return nil }
+
+        let size = Int(st.st_size)
+        if size == 0 { return "" }
+        var data = Data(count: size)
+        let bytesRead = data.withUnsafeMutableBytes { buf -> Int in
+            guard let base = buf.baseAddress else { return -1 }
+            var total = 0
+            while total < size {
+                let n = read(fd, base.advanced(by: total), size - total)
+                if n <= 0 { break }
+                total += n
+            }
+            return total
+        }
+        guard bytesRead == size else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private func isVerifiedRegularNote(_ url: URL) -> Bool {
+        let dirFD = open(dirURL.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard dirFD >= 0 else { return false }
+        defer { Darwin.close(dirFD) }
+        let name = url.lastPathComponent
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else { return false }
+        var st = stat()
+        return fstatat(dirFD, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && (st.st_mode & S_IFMT) == S_IFREG
+    }
+
     /// Core memory (always injected): MEMORY.md + USER.md with cap status.
     func coreMemoryBlock(includeCapWarning: Bool = true) -> String {
-        let memory = (try? String(contentsOf: dirURL.appendingPathComponent("MEMORY.md"),
-                                  encoding: .utf8)) ?? "(empty)"
-        let user = (try? String(contentsOf: dirURL.appendingPathComponent("USER.md"),
-                                encoding: .utf8)) ?? "(empty)"
+        let memory = readVerifiedVaultFile(dirURL.appendingPathComponent("MEMORY.md")) ?? "(empty)"
+        let user = readVerifiedVaultFile(dirURL.appendingPathComponent("USER.md")) ?? "(empty)"
         var block = """
         MEMORY.md (environment & conventions — cap \(Self.memoryCap) chars, now \(memory.count)):
         \(memory)
@@ -208,6 +304,7 @@ final class MemoryStore {
             at: dirURL, includingPropertiesForKeys: nil)) ?? [])
             .filter { $0.pathExtension == "md" }
             .filter { !["MEMORY.md", "USER.md"].contains($0.lastPathComponent) }
+            .filter { isVerifiedRegularNote($0) }
     }
 
     /// Record that a note was surfaced by retrieval (recency/frequency).
@@ -219,6 +316,20 @@ final class MemoryStore {
         entry["last"] = Date().timeIntervalSince1970
         dict[name] = entry
         UserDefaults.standard.set(dict, forKey: Self.usageKey)
+    }
+
+    /// Deterministic alphabetical one-line notes index for cache-stable prefixes (never reorders on
+    /// per-turn retrieval usage so provider prompt caching and `HomeRepeatedData.memory` stay 100% stable).
+    func stableIndexLine() -> String {
+        let files = noteFiles().sorted { $0.lastPathComponent < $1.lastPathComponent }
+        guard !files.isEmpty else { return "none yet" }
+        return files.prefix(50).map { url in
+            let name = url.lastPathComponent
+            let firstLine = readVerifiedVaultFile(url, maxBytes: 16_384)?
+                .split(separator: "\n", omittingEmptySubsequences: true).first
+                .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ")) } ?? nil
+            return (firstLine?.isEmpty == false) ? "\(name) (\(firstLine!))" : name
+        }.joined(separator: ", ")
     }
 
     /// One-line index: recently-used notes first, stale ones flagged.
@@ -236,7 +347,7 @@ final class MemoryStore {
         }
         return sorted.prefix(50).map { url in
             let name = url.lastPathComponent
-            let firstLine = (try? String(contentsOf: url, encoding: .utf8))?
+            let firstLine = readVerifiedVaultFile(url, maxBytes: 16_384)?
                 .split(separator: "\n", omittingEmptySubsequences: true).first
                 .map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "# ")) } ?? nil
             var label = (firstLine?.isEmpty == false) ? "\(name) (\(firstLine!))" : name

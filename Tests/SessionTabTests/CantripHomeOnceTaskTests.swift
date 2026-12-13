@@ -33,9 +33,8 @@ extension SessionTabTests {
             return runID
         }
         func saved(_ id: UUID) -> Bool {
-            let data = try! Data(contentsOf: CantripHomeStore.tasksFile)
-            let list = try! JSONSerialization.jsonObject(with: data) as? [[String: Any]] ?? []
-            return list.contains { ($0["id"] as? String).flatMap(UUID.init(uuidString:)) == id }
+            let list = (try? StateStore.shared.loadTasks()) ?? []
+            return list.contains { $0.id == id }
         }
         func task(_ id: UUID) -> CantripHomeTask? { store.tasks.first { $0.id == id } }
         let workspace = try JSONDecoder().decode(CantripHomeTaskWorkspaceProposal.self, from: Data(#"""

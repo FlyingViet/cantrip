@@ -6,15 +6,23 @@ import Combine
 @MainActor
 final class ChatSession: ObservableObject {
     @Published var messages: [ChatMessage] = [] {
-        didSet { remoteMessageRevision = UUID() }
+        didSet {
+            remoteMessageRevision = UUID()
+            RemoteControlServer.notifySessionMutated(self)
+        }
     }
     var remoteMessageRevision = UUID()
     var remoteQueueRevision = UUID()
     @Published var isStreaming = false {
-        didSet { if oldValue, !isStreaming { releaseSimulatorsWhenIdle() } }
+        didSet {
+            if oldValue, !isStreaming { releaseSimulatorsWhenIdle() }
+            RemoteControlServer.notifySessionMutated(self)
+        }
     }
     @Published var isWaitingOnBackgroundWatchers = false
-    @Published var statusText: String?
+    @Published var statusText: String? {
+        didSet { RemoteControlServer.notifySessionMutated(self) }
+    }
     @Published var focusRequested = false
     /// Image file paths pasted (⌘V) to attach to the next query.
     @Published var attachments: [String] = []
@@ -25,6 +33,7 @@ final class ChatSession: ObservableObject {
             guard queuePaused != oldValue else { return }
             remoteQueueRevision = UUID()
             UserDefaults.standard.set(queuePaused, forKey: TabDefaults.queuePaused(id))
+            RemoteControlServer.notifySessionMutated(self)
         }
     }
     /// Messages queued while a response is streaming (run in order after).
@@ -35,6 +44,7 @@ final class ChatSession: ObservableObject {
             if !autoDeliveredItemIDs.isEmpty { autoDeliveredItemIDs.formIntersection(queued.map(\.id)) }
             scheduleQueueGrouping()
             scheduleQueuePlanning()
+            RemoteControlServer.notifySessionMutated(self)
         }
     }
     /// Queued messages sent with Auto delivery (not commands, councils or very long messages), or
@@ -91,8 +101,18 @@ final class ChatSession: ObservableObject {
     /// Reads an open non-private session's live messages by ID (used when replying to a message
     /// inside an open child tab). Nil if the session is closed or private.
     static var openSessionMessagesProvider: ((UUID) -> [ChatMessage]?)?
+    /// Returns all currently open `isPrivate` / `isLocalPrivate` session IDs so Home FTS5 retrieval
+    /// strictly excludes private sessions in addition to `StateStore` revocation checks.
+    static var activePrivateSessionIDsProvider: (() -> Set<UUID>)?
+    /// Workspace task IDs already expanded in full for the current Home turn (deduped in FTS5 suffix).
+    var lastMatchedHomeTaskIDs: Set<UUID> = []
+    /// Optional isolated `StateStore` injection for deterministic unit tests (nil uses `.shared`).
+    var stateStoreOverride: StateStore?
     @Published var pendingInputs: [InputRequestSnapshot] = [] {
-        didSet { remoteMessageRevision = UUID() }
+        didSet {
+            remoteMessageRevision = UUID()
+            RemoteControlServer.notifySessionMutated(self)
+        }
     }
     var inputRequests: [UUID: BackendInputRequest] = [:]
     @Published var inputReplyID: UUID?
@@ -259,8 +279,12 @@ final class ChatSession: ObservableObject {
     var specialistAgentNameOverride: String?
     /// Set once a finished background run is torn down, so nothing writes its files again.
     var cantripHomeRunDiscarded = false
-    @Published var automaticTitle = "New chat"
-    @Published var tabMetadata = SessionTabMetadata()
+    @Published var automaticTitle = "New chat" {
+        didSet { RemoteControlServer.notifySessionMutated(self) }
+    }
+    @Published var tabMetadata = SessionTabMetadata() {
+        didSet { RemoteControlServer.notifySessionMutated(self) }
+    }
     @Published var tabActionError: String?
     /// The scheduled task or incident the Home background conversation is running.
     var cantripHomeRunLabel: String?
@@ -366,6 +390,8 @@ final class ChatSession: ObservableObject {
             mcpAppContext.removeAll()
             updateCopilotSessionStorage()
             if isPrivate {
+                StateStore.shared.revokeSession(id)
+                RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(id)
                 RemoteSSEBroker.shared.disconnectAndClear(sessionID: id)
                 cancelInputs()
                 deleteTranscript()   // scrub anything already written
@@ -373,6 +399,8 @@ final class ChatSession: ObservableObject {
                 journalRetryTask?.cancel()
                 Log.write("session \(id.uuidString.prefix(8)): private mode ON")
             } else {
+                StateStore.shared.unrevokeSession(id)
+                RemoteControlServer.notifySessionMutated(self, unrevoke: true)
                 do {
                     journal = try makeJournal(id)
                     journalError = nil
@@ -394,6 +422,7 @@ final class ChatSession: ObservableObject {
     let copilotRemote = CopilotACPBackend()
     let codex: CodexBackend
     let antigravity: AntigravityBackend
+    let acp: ACPBackend
     let localModel = OpenAICompatibleBackend()
     /// Tests stand in for backends other than Copilot here.
     let backendOverrides: [BackendKind: Backend]
@@ -442,6 +471,7 @@ final class ChatSession: ObservableObject {
         case .copilotRemote: return copilotRemote
         case .codex: return codex
         case .antigravity: return antigravity
+        case .acp: return acp
         case .localModel: return localModel
         }
     }
@@ -463,11 +493,13 @@ final class ChatSession: ObservableObject {
         self.claudeCode = ClaudeCodeBackend(persistKey: TabDefaults.claudeSession(id))
         self.codex = CodexBackend(persistKey: TabDefaults.codexSession(id))
         self.antigravity = AntigravityBackend(persistKey: TabDefaults.antigravitySession(id))
+        self.acp = ACPBackend(persistKey: TabDefaults.acpSession(id))
         (copilotBackend as? CopilotBackend)?.tabID = id
         copilotRemote.tabID = id
         claudeCode.tabID = id
         codex.tabID = id
         antigravity.tabID = id
+        acp.tabID = id
         localModel.tabID = id
         do {
             journal = try makeJournal(id)
@@ -509,7 +541,7 @@ final class ChatSession: ObservableObject {
             // A child tab keeps Cantrip's blocked list too (it must not quit Cantrip, for one).
             : ChildTabStore.shared.isActiveChild(id) ? .attended : nil
         let guarded: [CantripHomeGuardedBackend?] = [
-            copilotBackend as? CantripHomeGuardedBackend, copilotRemote, claudeCode, antigravity, codex, localModel
+            copilotBackend as? CantripHomeGuardedBackend, copilotRemote, claudeCode, antigravity, codex, acp, localModel
         ]
         for backend in guarded { backend?.guardrail = guardrail }
         // Remember which agent files folders this session used (Home runs hand them to the log).
@@ -529,6 +561,11 @@ final class ChatSession: ObservableObject {
 
 
     // MARK: - Domain extension stored state
+    var hasOlderArchivedMessagesInSQLite = false
+    /// Unified monotonic per-session sequence cursor backed by `state.sqlite` (0 for private tabs).
+    var latestSeq: UInt64 {
+        (isPrivate || isLocalPrivate) ? 0 : StateStore.shared.latestSeq(for: id)
+    }
     var tabPreviewCache: (key: String, value: String?)?
     var fallbackModel: FallbackRun?
     var currentRunSmartRouting: SmartTierRoutingDecision?
@@ -798,7 +835,7 @@ final class ChatSession: ObservableObject {
         case .localModel:
             return .local(baseURL: settings.localBaseURL, model: settings.localModel,
                           apiKey: settings.localAPIKey)
-        case .codex, .copilotRemote, .antigravity:
+        case .codex, .copilotRemote, .antigravity, .acp:
             return .unavailable("this backend does not expose isolated tool-free routing; use a manual override.")
         }
     }
@@ -1565,6 +1602,7 @@ final class ChatSession: ObservableObject {
             let excluded = cantripHomeTask != nil ? Set(CantripHomeTaskTools.disabledServers()) : []
             claudeCode.excludedMcpServers = excluded
             codex.excludedMcpServers = excluded
+            acp.excludedMcpServers = excluded
             if cantripHomeTask != nil { MCPHost.taskRunTabs.insert(id.uuidString) } else { MCPHost.taskRunTabs.remove(id.uuidString) }
             resetBackendConversations()
         }
@@ -1692,6 +1730,7 @@ final class ChatSession: ObservableObject {
             (copilot as? CantripHomeProtocolCarrier)?.homeProtocol = nil
             claudeCode.homeProtocol = nil
             codex.homeProtocol = nil
+            acp.homeProtocol = nil
         }
         if isSpecialistAgent {
             homeCarrier?.homeProtocol = specialistAgentChatProtocol(compiled: activeAgentPolicy)
@@ -1867,6 +1906,11 @@ final class ChatSession: ObservableObject {
             let compacted = homeRepeated.compact(request.prompt, sections: (memory.map { [$0] } ?? []) + homeDataSections)
             if compacted.saved > 0 {
                 Log.write("home: \(compacted.saved) characters of unchanged data sent as short notes")
+                updatePromptUsage { usage, _ in
+                    var metrics = usage.retrieval ?? PromptUsage.RetrievalMetrics()
+                    metrics.compactedSavedCharacters += compacted.saved
+                    usage.retrieval = metrics
+                }
                 request = BackendRequest(prompt: compacted.message, userMessage: request.userMessage,
                                          previousTurns: request.previousTurns, replay: request.replay)
             }

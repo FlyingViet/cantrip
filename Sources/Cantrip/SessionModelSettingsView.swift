@@ -37,14 +37,18 @@ struct SessionModelSettingsView: View {
     private var isClaude: Bool { modelBackend == .claudeCode }
     private var isAntigravity: Bool { modelBackend == .antigravity }
     private var isCodex: Bool { modelBackend == .codex }
+    private var isACP: Bool { modelBackend == .acp }
     /// Only Copilot has context-window tiers.
-    private var showsContextTiers: Bool { !isClaude && !isAntigravity && !isCodex }
+    private var showsContextTiers: Bool { !isClaude && !isAntigravity && !isCodex && !isACP }
 
     private func modelLabel(_ id: String) -> String {
         if let tier = ModelTier(model: id), let option = tierOptions.first(where: { $0.id == tier.rawValue }) {
             return "\(option.label) — \(option.modelLabel)" + (option.effort.isEmpty ? "" : " · \(option.effort)")
         }
-        return isAntigravity ? settings.agyModelLabel(id) : isCodex ? settings.codexModelLabel(id) : id
+        return isAntigravity ? settings.agyModelLabel(id)
+            : isCodex ? settings.codexModelLabel(id)
+            : isACP ? settings.acpProfileLabel(id)
+            : id
     }
 
     /// Fast, Standard and Deep first, then the backend's models.

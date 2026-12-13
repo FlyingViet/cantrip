@@ -40,13 +40,28 @@ enum PrivacyRules {
     /// The message without the always-loaded memory (core files, the notes list and the protocol),
     /// and the retrieved snippets on their own.
     static func split(message: String) -> (withoutMemory: String, retrieved: String) {
+        var working = message
+        var suffixRetrieved = ""
+        // Extract end-anchored per-turn retrieved suffix FIRST so it is always classified under
+        // `.memory` even when `memoryEnabled == false` (no `(Persistent memory` block present).
+        if working.hasSuffix(")"),
+           let suffix = working.range(of: "(RETRIEVED — ", options: .backwards) {
+            let candidate = working[suffix.lowerBound...]
+            if candidate.contains("\n</cantrip-fts5-data>\n)")
+                || candidate.hasPrefix("(RETRIEVED — memory snippets auto-matched to this task") {
+                suffixRetrieved = String(candidate)
+                working = String(working[..<suffix.lowerBound])
+            }
+        }
         let ends = ["Don't mention the vault unless asked.)", "about this conversation anywhere.)"]
-        guard let start = message.range(of: "(Persistent memory — three layers")
-                ?? message.range(of: "(Memory from previous sessions:\n") else { return (message, "") }
-        let end = ends.compactMap { message.range(of: $0, range: start.upperBound..<message.endIndex)?.upperBound }
-            .min() ?? message.endIndex
-        let block = message[start.lowerBound..<end]
-        var rest = String(message[..<start.lowerBound]) + message[end...]
+        guard let start = working.range(of: "(Persistent memory — three layers")
+                ?? working.range(of: "(Memory from previous sessions:\n") else {
+            return (working, suffixRetrieved)
+        }
+        let end = ends.compactMap { working.range(of: $0, range: start.upperBound..<working.endIndex)?.upperBound }
+            .min() ?? working.endIndex
+        let block = working[start.lowerBound..<end]
+        let rest = String(working[..<start.lowerBound]) + working[end...]
         var retrieved = ""
         // Attended memory carries its snippets inside the block, before the closing instruction.
         if let snippets = block.range(of: "RETRIEVED — ") {
@@ -55,10 +70,8 @@ enum PrivacyRules {
                 .compactMap { tail.range(of: $0)?.lowerBound }.min() ?? tail.endIndex
             retrieved = String(tail[..<stop])
         }
-        // A scheduled task's snippets come after its prompt in their own parentheses.
-        if let task = rest.range(of: "(RETRIEVED — memory snippets auto-matched to this task") {
-            retrieved += (retrieved.isEmpty ? "" : "\n") + rest[task.lowerBound...]
-            rest = String(rest[..<task.lowerBound])
+        if !suffixRetrieved.isEmpty {
+            retrieved += (retrieved.isEmpty ? "" : "\n") + suffixRetrieved
         }
         return (rest, retrieved)
     }

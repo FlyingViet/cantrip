@@ -9,6 +9,7 @@ enum BackendKind: String, CaseIterable, Identifiable {
     case copilotRemote = "Copilot Remote"
     case codex = "Codex"
     case antigravity = "Antigravity"
+    case acp = "ACP"
     case localModel = "Local Model"
     var id: String { rawValue }
 }
@@ -123,6 +124,24 @@ final class AppSettings: ObservableObject {
             d.set(storageSessionRetentionDays, forKey: "storageSessionRetentionDays")
         }
     }
+    /// Optional local or mounted folder for periodic online SQLite backups (`sqlite3_backup_*`).
+    /// Empty string disables backups by default (never hardcoded to any external path).
+    @Published var stateBackupDirectory: String {
+        didSet {
+            let trimmed = stateBackupDirectory.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed != stateBackupDirectory { stateBackupDirectory = trimmed }
+            d.set(stateBackupDirectory, forKey: "stateBackupDirectory")
+        }
+    }
+    /// Hours between automatic online SQLite backups when `stateBackupDirectory` is set.
+    @Published var stateBackupIntervalHours: Int {
+        didSet {
+            let range = StateBackup.intervalHoursRange
+            let clamped = min(max(stateBackupIntervalHours, range.lowerBound), range.upperBound)
+            if clamped != stateBackupIntervalHours { stateBackupIntervalHours = clamped }
+            d.set(stateBackupIntervalHours, forKey: "stateBackupIntervalHours")
+        }
+    }
 
     /// Cantrip's OpenAI-compatible API on loopback (`OpenAIEndpoint`). Off until turned on.
     @Published var openAIEndpointEnabled: Bool {
@@ -231,18 +250,23 @@ final class AppSettings: ObservableObject {
     static func makePairingToken() -> String? { RemoteControlCredentials.generate() }
 
     /// Saves `token` as the pairing token (a new one, or the previous one when a paired device's
-    /// replacement is undone) and restarts the server with it.
+    /// replacement is undone) and immediately revokes the old token on the active remote server.
     @discardableResult
-    func replaceRemoteControlToken(with token: String) -> Bool {
+    func replaceRemoteControlToken(with token: String, except keeping: RemoteRequestConnection? = nil) -> Bool {
         PairingTicketStore.shared.revokeAll()
         let status = RemoteControlCredentials.store(token)
         if status == errSecSuccess {
             remoteControlError = nil
+            RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping)
             remoteControlCredentialRevision += 1
             return true
         }
         if HostMode.isHeadless, !RemoteTokenFile.inUse {
-            return useRemoteTokenFile(because: "Keychain save failed (OSStatus \(status))", token: token) != nil
+            let saved = useRemoteTokenFile(because: "Keychain save failed (OSStatus \(status))", token: token) != nil
+            if saved {
+                RemoteControlServer.activeServer?.revokeTokenImmediately(newToken: token, except: keeping)
+            }
+            return saved
         }
         remoteControlError = RemoteTokenFile.inUse
             ? "Could not save the pairing token file at \(RemoteTokenFile.url.path)."
@@ -334,6 +358,29 @@ final class AppSettings: ObservableObject {
     /// tunnel lands, e.g. 127.0.0.1:3000.
     @Published var acpAddress: String {
         didSet { d.set(acpAddress, forKey: "acpAddress") }
+    }
+    /// Default Agent Client Protocol (ACP) profile ID for new tabs using the generic ACP backend.
+    @Published var acpDefaultProfileID: String {
+        didSet { d.set(acpDefaultProfileID, forKey: "acpDefaultProfileID") }
+    }
+    /// Saved + auto-detected ACP agent profiles (`ACPAgentProfileStore`).
+    @Published var acpProfiles: [ACPAgentProfile] = []
+    var effectiveACPProfiles: [ACPAgentProfile] {
+        ACPAgentProfileStore.shared.effectiveProfiles()
+    }
+    var acpModelCatalog: [CopilotModelInfo] {
+        effectiveACPProfiles.map { profile in
+            CopilotModelInfo(id: profile.id, displayName: profile.name, contextWindow: nil, reasoningEfforts: [], contextTiers: [])
+        }
+    }
+    func acpProfileLabel(_ id: String) -> String {
+        if let match = effectiveACPProfiles.first(where: { $0.id == id }) {
+            return match.name
+        }
+        return id
+    }
+    func reloadACPProfiles() {
+        acpProfiles = ACPAgentProfileStore.shared.loadProfiles()
     }
     /// Optional model override passed as --model.
     @Published var copilotModel: String {
@@ -897,6 +944,11 @@ final class AppSettings: ObservableObject {
         case .antigravity:
             let model = agyModel.trimmingCharacters(in: .whitespaces)
             return model.isEmpty ? "Antigravity" : "Antigravity · \(agyModelLabel(model))"
+        case .acp:
+            if let profile = ACPAgentProfileStore.shared.profile(id: nil, defaultID: acpDefaultProfileID) {
+                return "ACP · \(profile.name)"
+            }
+            return "ACP"
         case .localModel:
             return "Local · \(localModel)"
         }
@@ -918,6 +970,7 @@ final class AppSettings: ObservableObject {
             "claudeEffort": claudeEffort,
             "copilotPath": copilotPath, "copilotModel": copilotModel,
             "acpAddress": acpAddress,
+            "acpDefaultProfileID": acpDefaultProfileID,
             "copilotAllowTools": copilotAllowTools, "copilotEffort": copilotEffort,
             "copilotContextTier": copilotContextTier,
             "codexPath": codexPath, "codexModel": codexModel, "codexEffort": codexEffort,
@@ -962,6 +1015,8 @@ final class AppSettings: ObservableObject {
             "storageUpkeepEnabled": storageUpkeepEnabled,
             "storageSessionRetentionDays": storageSessionRetentionDays,
             "storageSimulatorCleanup": storageSimulatorCleanup,
+            "stateBackupDirectory": stateBackupDirectory,
+            "stateBackupIntervalHours": stateBackupIntervalHours,
             "simulatorPoolPhone": simulatorPoolPhone,
             "simulatorPoolPhoneOS": simulatorPoolPhoneOS,
             "simulatorPoolDuoOS": simulatorPoolDuoOS,
@@ -1030,6 +1085,7 @@ final class AppSettings: ObservableObject {
         str("claudeEffort") { self.claudeEffort = $0 }
         str("copilotPath") { self.copilotPath = $0 }
         str("acpAddress") { self.acpAddress = $0 }
+        str("acpDefaultProfileID") { self.acpDefaultProfileID = $0 }
         str("copilotModel") { self.copilotModel = $0 }
         bool("copilotAllowTools") { self.copilotAllowTools = $0 }
         str("copilotEffort") { self.copilotEffort = $0 }
@@ -1122,6 +1178,8 @@ final class AppSettings: ObservableObject {
             self.storageSessionRetentionDays = $0
         }
         bool("storageSimulatorCleanup") { self.storageSimulatorCleanup = $0 }
+        str("stateBackupDirectory") { self.stateBackupDirectory = $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        int("stateBackupIntervalHours", StateBackup.intervalHoursRange) { self.stateBackupIntervalHours = $0 }
         if let phone = (dict["simulatorPoolPhone"] as? String)?.trimmingCharacters(in: .whitespaces), !phone.isEmpty {
             simulatorPoolPhone = phone
             applied.append("simulatorPoolPhone")
@@ -1331,6 +1389,9 @@ final class AppSettings: ObservableObject {
         storageUpkeepEnabled = d.object(forKey: "storageUpkeepEnabled") == nil ? true : d.bool(forKey: "storageUpkeepEnabled")
         storageSessionRetentionDays = StorageUpkeep.Configuration.retentionDays(d)
         storageSimulatorCleanup = d.bool(forKey: "storageSimulatorCleanup")
+        stateBackupDirectory = (d.string(forKey: "stateBackupDirectory") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let savedBackupInterval = d.integer(forKey: "stateBackupIntervalHours")
+        stateBackupIntervalHours = savedBackupInterval == 0 ? 24 : min(max(savedBackupInterval, StateBackup.intervalHoursRange.lowerBound), StateBackup.intervalHoursRange.upperBound)
         let simulatorPolicy = SimulatorPool.Policy.standard(d)
         simulatorPoolPhone = simulatorPolicy.phone
         simulatorPoolPhoneOS = simulatorPolicy.phoneOS
@@ -1357,6 +1418,8 @@ final class AppSettings: ObservableObject {
         claudeEffort = d.string(forKey: "claudeEffort") ?? ""
         copilotPath = d.string(forKey: "copilotPath") ?? ""
         acpAddress = d.string(forKey: "acpAddress") ?? "127.0.0.1:3000"
+        acpDefaultProfileID = d.string(forKey: "acpDefaultProfileID") ?? ""
+        acpProfiles = ACPAgentProfileStore.shared.loadProfiles()
         copilotModel = d.string(forKey: "copilotModel") ?? ""
         copilotAllowTools = d.bool(forKey: "copilotAllowTools")
         copilotEffort = d.string(forKey: "copilotEffort") ?? ""

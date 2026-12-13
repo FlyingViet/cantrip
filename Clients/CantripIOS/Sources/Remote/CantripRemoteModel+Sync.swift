@@ -137,6 +137,7 @@ extension CantripRemoteModel {
                     confirmSaved(Self.savedPart(forSession: chosenID))
                 } else {
                     let anchorID = deltaAnchorMessageID(for: chosenID)
+                    let afterSeq = deltaAfterSeq(for: chosenID)
                     let key = "\(generation):\(revision):\(selection):\(chosenID)"
                     if detailRefreshKey != key {
                         cancelDetailRefresh()
@@ -154,15 +155,15 @@ extension CantripRemoteModel {
                                 let detail: CantripRemoteSession?
                                 if isHomeChoice {
                                     detail = try await self.performHistoryRead { api in
-                                        try await api.homeSessionUpdate(revision: cachedRevision, afterMessageID: anchorID)
+                                        try await api.homeSessionUpdate(revision: cachedRevision, afterMessageID: anchorID, afterSeq: afterSeq)
                                     }
                                 } else if isFamiliarChoice {
                                     detail = try await self.performHistoryRead { api in
-                                        try await api.familiarSessionUpdate(revision: cachedRevision, afterMessageID: anchorID)
+                                        try await api.familiarSessionUpdate(revision: cachedRevision, afterMessageID: anchorID, afterSeq: afterSeq)
                                     }
                                 } else {
                                     detail = try await self.performHistoryRead { api in
-                                        try await api.sessionUpdate(id: chosenID, revision: cachedRevision, afterMessageID: anchorID)
+                                        try await api.sessionUpdate(id: chosenID, revision: cachedRevision, afterMessageID: anchorID, afterSeq: afterSeq)
                                     }
                                 }
                                 guard !Task.isCancelled, generation == self.configurationGeneration,
@@ -302,11 +303,25 @@ extension CantripRemoteModel {
         return lastID
     }
 
+    /// Unified durable sequence cursor for `?afterSeq=` delta polls when the host advertises
+    /// `supportsSeqSync == true` and we hold a live-synced transcript.
+    func deltaAfterSeq(for sessionID: String) -> UInt64? {
+        guard !showsSavedCopy,
+              let cached = detailCache[sessionID],
+              cached.supportsSeqSync == true,
+              let seq = cached.latestSeq,
+              !cached.transcript.isEmpty else {
+            return nil
+        }
+        return seq
+    }
+
     func apply(_ incoming: CantripRemoteSession, mergeHistory: Bool = true) {
         let incomingWasDelta = incoming.isDelta == true
         var session = incoming
         session.isDelta = nil
         session.deltaAnchorID = nil
+        session.afterSeq = nil
         let previous = detailCache[session.id]
         let startChanged = previous != nil && previous?.historyStartID != session.historyStartID
         if startChanged {

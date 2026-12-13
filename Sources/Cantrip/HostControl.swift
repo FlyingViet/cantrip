@@ -263,6 +263,8 @@ final class HostControl {
         case .claudeCode: return "claude"
         case .codex: return "codex"
         case .antigravity: return "agy"
+        case .acp:
+            return ACPAgentProfileStore.shared.profile(id: nil, defaultID: AppSettings.shared.acpDefaultProfileID)?.executable
         case .localModel: return nil
         }
     }

@@ -1129,7 +1129,7 @@ final class CantripHomeStore: ObservableObject {
     private var tasksLoaded = false
 
     nonisolated static var rootDirectory: URL {
-        CantripPaths.cache("home", isDirectory: true)
+        CantripPaths.homeDirectory
     }
 
     nonisolated static var artifactDirectory: URL {
@@ -1169,6 +1169,7 @@ final class CantripHomeStore: ObservableObject {
     private init() {
         LiveCards.shared.onRefresh = { [weak self] in self?.liveCardsRefreshed() }
         do {
+            CantripPaths.migrateDurableStateIfNeeded()
             try FileManager.default.createDirectory(
                 at: Self.artifactDirectory, withIntermediateDirectories: true
             )
@@ -1181,8 +1182,25 @@ final class CantripHomeStore: ObservableObject {
                     attributes: [.posixPermissions: 0o700]
                 )
             }
-            tasks = try load([CantripHomeTask].self, from: tasksURL) ?? []
-            artifacts = try load([CantripHomeArtifact].self, from: artifactsURL) ?? []
+            _ = try? StateMigration.migrateIfNeeded()
+            let loadedTasks = try StateStore.shared.loadTasks()
+            if !loadedTasks.isEmpty {
+                tasks = loadedTasks
+            } else if let legacy = try load([CantripHomeTask].self, from: tasksURL) {
+                tasks = legacy
+                try StateStore.shared.saveTasks(legacy)
+            } else {
+                tasks = []
+            }
+            let loadedArtifacts = try StateStore.shared.loadArtifacts()
+            if !loadedArtifacts.isEmpty {
+                artifacts = loadedArtifacts
+            } else if let legacy = try load([CantripHomeArtifact].self, from: artifactsURL) {
+                artifacts = legacy
+                try StateStore.shared.saveArtifacts(legacy)
+            } else {
+                artifacts = []
+            }
             tasksLoaded = true
         } catch {
             storageError = "Cantrip Home could not load its state. Scheduled work is paused until storage is readable."
@@ -1190,8 +1208,15 @@ final class CantripHomeStore: ObservableObject {
             return
         }
         do {
-            backgroundRuns = try load([CantripHomeBackgroundRun].self, from: backgroundRunsURL)
-                ?? Self.seededBackgroundRuns(from: tasks)
+            let loadedRuns = try StateStore.shared.loadBackgroundRuns()
+            if !loadedRuns.isEmpty || StateStore.shared.hasBackgroundRuns() {
+                backgroundRuns = loadedRuns
+            } else if let legacy = try load([CantripHomeBackgroundRun].self, from: backgroundRunsURL) {
+                backgroundRuns = legacy
+                try StateStore.shared.saveBackgroundRuns(legacy)
+            } else {
+                backgroundRuns = Self.seededBackgroundRuns(from: tasks)
+            }
         } catch {
             // A damaged run list is only history; rebuild it instead of pausing work.
             Log.write("home: background run list unreadable: \(error.localizedDescription)")
@@ -1553,8 +1578,11 @@ final class CantripHomeStore: ObservableObject {
         guard reordered.map(\.id) != tasks.map(\.id) else { return }
         let previous = tasks
         tasks = reordered
-        do { try persistTasks() }
-        catch {
+        do {
+            try StateStore.shared.reorderTasks(ids: reordered.map(\.id))
+            storageError = nil
+            revision = UUID()
+        } catch {
             tasks = previous
             throw error
         }
@@ -1642,7 +1670,17 @@ final class CantripHomeStore: ObservableObject {
         }
         tasks[taskIndex].workspace = workspace
         tasks[taskIndex].updatedAt = Date()
-        try persistTasks()
+        let savedRecord = workspace.records[0]
+        try StateStore.shared.upsertWorkspaceRecord(
+            taskID: taskID,
+            taskTitle: tasks[taskIndex].title,
+            titleField: workspace.list.titleField,
+            record: savedRecord,
+            moveToFront: true,
+            taskUpdatedAt: tasks[taskIndex].updatedAt
+        )
+        storageError = nil
+        revision = UUID()
         return tasks[taskIndex]
     }
 
@@ -1658,7 +1696,13 @@ final class CantripHomeStore: ObservableObject {
         workspace.records.remove(at: recordIndex)
         tasks[taskIndex].workspace = workspace
         tasks[taskIndex].updatedAt = Date()
-        try persistTasks()
+        try StateStore.shared.deleteWorkspaceRecord(
+            taskID: taskID,
+            recordID: recordID,
+            taskUpdatedAt: tasks[taskIndex].updatedAt
+        )
+        storageError = nil
+        revision = UUID()
         return tasks[taskIndex]
     }
 
@@ -1746,7 +1790,7 @@ final class CantripHomeStore: ObservableObject {
         guard !recovered.isEmpty else { return }
         artifacts.append(contentsOf: recovered)
         artifacts.sort { $0.createdAt > $1.createdAt }
-        try save(artifacts, to: artifactsURL)
+        try persistArtifacts()
         recoveredArtifacts.append(contentsOf: recovered)
     }
 
@@ -2155,7 +2199,7 @@ final class CantripHomeStore: ObservableObject {
             }
         }
         backgroundRevision = UUID()
-        do { try save(backgroundRuns, to: backgroundRunsURL) }
+        do { try StateStore.shared.saveBackgroundRuns(backgroundRuns) }
         catch { Log.write("home: background run list save failed: \(error.localizedDescription)") }
     }
 
@@ -2176,13 +2220,13 @@ final class CantripHomeStore: ObservableObject {
     }
 
     private func persistTasks() throws {
-        try save(tasks, to: tasksURL)
+        try StateStore.shared.saveTasks(tasks)
         storageError = nil
         revision = UUID()
     }
 
     private func persistArtifacts() throws {
-        try save(artifacts, to: artifactsURL)
+        try StateStore.shared.saveArtifacts(artifacts)
         storageError = nil
         revision = UUID()
     }
@@ -2555,8 +2599,9 @@ extension ChatSession {
         an automated incident in a project an open tab owns is handed to that tab instead. The
         user follows them through notifications, the Background list, the Tasks screen and run
         summaries. Use the results below when the user asks about one; full reports are in
-        \(transcript). When the user asks you to run a task now, read that task's saved `prompt`
-        by its id from \(CantripHomeStore.tasksFile.path) and carry it out here.
+        \(transcript) (or queryable via `\(TabInsight.command) search`). When the user asks you to
+        run a task now, inspect its saved workspace records with `\(TabInsight.command) records <TASK_UUID>`
+        and carry it out here.
         """
     }
 
@@ -2569,6 +2614,7 @@ extension ChatSession {
         let taskModelsLine = "Task models: \(modelList)."
         let index = store.tasks.prefix(30).map(CantripHomeTaskContext.indexLine).joined(separator: "\n")
         let matchedTasks = CantripHomeTaskContext.relevantTasks(for: query, in: store.tasks)
+        lastMatchedHomeTaskIDs = Set(matchedTasks.map(\.id))
         let mentioned = CantripHomeTaskContext.mentionedWorkspaces(matchedTasks)
         let openTabs = CantripHomeDelegations.shared.homeOpenTabsRosterData
         let handoffs = CantripHomeDelegations.shared.homeRecentHandoffsData

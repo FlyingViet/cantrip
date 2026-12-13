@@ -159,6 +159,19 @@ final class SessionManager: ObservableObject {
     private static let activeIDKey = "activeSessionID"
 
     init(homeSession: ChatSession? = nil, familiarSession: ChatSession? = nil, homeBackgroundSession: ChatSession? = nil) {
+        // Run zero-friction automatic JSON/JSONL -> state.sqlite migration once before restoring tabs.
+        do {
+            let report = try StateMigration.migrateIfNeeded()
+            if !report.alreadyMigrated && report.totalItems > 0 {
+                Log.write(
+                    "state-store: migrated \(report.sessionsMigrated) sessions, \(report.messagesMigrated) messages, "
+                    + "\(report.eventsMigrated) events, \(report.tasksMigrated) tasks (\(report.workspaceRecordsMigrated) records) "
+                    + "to state.sqlite (backup: \(report.backupDirectory?.lastPathComponent ?? "none"))"
+                )
+            }
+        } catch {
+            Log.write("state-store: automatic migration failed: \(error.localizedDescription)")
+        }
         self.homeSession = homeSession ?? ChatSession(id: ChatSession.cantripHomeID)
         self.familiarSession = familiarSession ?? ChatSession(id: ChatSession.familiarID)
         self.homeBackgroundSession = homeBackgroundSession
@@ -180,26 +193,32 @@ final class SessionManager: ObservableObject {
                     .contentModificationDate) ?? .distantPast
                 return ma < mb
             }
+        let sqliteSessionIDs = StateStore.shared.listSessionIDs(includeHomeRuns: false)
         if let saved = CantripPaths.defaults.stringArray(forKey: Self.openIDsKey) {
             // Restore exactly the tabs that were open, in tab order —
             // skipping any whose transcript has since been deleted.
-            let onDisk = Set(files.map {
+            var known = Set(files.map {
                 $0.deletingPathExtension().lastPathComponent.uppercased()
             })
+            for id in sqliteSessionIDs { known.insert(id.uuidString.uppercased()) }
             for idString in saved {
                 guard let id = UUID(uuidString: idString),
                       !Self.isCantripHomeReserved(id),
-                      onDisk.contains(id.uuidString.uppercased()) else { continue }
+                      known.contains(id.uuidString.uppercased()) else { continue }
                 adopt(ChatSession(id: id))
             }
         } else {
-            // First launch after this change: no saved tab list yet, so
-            // fall back once to the old recent-files behavior.
-            for file in files.suffix(6) {
+            // First launch with no saved tab list yet: restore newest non-reserved sessions.
+            var orderedIDs = sqliteSessionIDs.filter { !Self.isCantripHomeReserved($0) }
+            let seen = Set(orderedIDs)
+            for file in files {
                 if let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
-                   !Self.isCantripHomeReserved(id) {
-                    adopt(ChatSession(id: id))
+                   !Self.isCantripHomeReserved(id), !seen.contains(id) {
+                    orderedIDs.append(id)
                 }
+            }
+            for id in orderedIDs.suffix(6) {
+                adopt(ChatSession(id: id))
             }
         }
         if sessions.isEmpty { adopt(ChatSession()) }
@@ -235,11 +254,22 @@ final class SessionManager: ObservableObject {
             guard let session = self?.managedSession(id: id), !session.isPrivate else { return nil }
             return session.messages
         }
+        ChatSession.activePrivateSessionIDsProvider = { [weak self] in
+            guard let self else { return [ChatSession.privateLocalID] }
+            var ids = Set(self.managedSessions.filter { $0.isPrivate || $0.isLocalPrivate }.map(\.id))
+            ids.insert(ChatSession.privateLocalID)
+            return ids
+        }
     }
 
-    /// Loads an archived (closed) non-private tab's saved transcript from disk without restoring
+    /// Loads an archived (closed) non-private tab's saved transcript without restoring
     /// the tab into the open tab list.
     static func loadArchivedMessages(id: UUID) -> [ChatMessage]? {
+        if !StateStore.isExcludedSession(id),
+           let messages = try? StateStore.shared.loadMessages(sessionID: id),
+           !messages.isEmpty {
+            return messages
+        }
         let url = chatsDir.appendingPathComponent("\(id.uuidString).json")
         guard let data = try? Data(contentsOf: url),
               let messages = try? JSONDecoder().decode([ChatMessage].self, from: data) else { return nil }
@@ -563,6 +593,7 @@ final class SessionManager: ObservableObject {
         let closedWorkdir = session.workdir
         // A question this tab just answered is collected while the tab can still be read.
         tabAsks?.refresh()
+        RemoteMVCCSnapshotHub.revokeSessionAcrossAllHubs(session.id)
         RemoteSSEBroker.shared.disconnectAndClear(sessionID: session.id)
         session.cancel()
         if session.isPrivate { session.deleteTranscript() }
@@ -598,17 +629,33 @@ final class SessionManager: ObservableObject {
 
     func archivedSessions() -> [ArchivedSession] {
         let openIDs = Set(sessions.map(\.id))
+        var byID: [UUID: ArchivedSession] = [:]
+
+        // Primary source: SQLite sessions table.
+        for item in StateStore.shared.listArchivedSessions(excluding: openIDs) {
+            guard !Self.isCantripHomeReserved(item.id) else { continue }
+            let metadata = SessionTabMetadata.load(id: item.id)
+            guard item.messageCount > 0 || metadata.customTitle != nil || metadata.isLocked else { continue }
+            let title = metadata.customTitle ?? item.customTitle ?? item.firstUserText ?? (item.title.isEmpty ? "Untitled" : item.title)
+            byID[item.id] = ArchivedSession(
+                id: item.id,
+                title: title,
+                date: item.updatedAt,
+                messageCount: item.messageCount
+            )
+        }
+
+        // Legacy fallback: unmigrated JSON files in chats/.
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
         let files = ((try? FileManager.default.contentsOfDirectory(
             at: Self.chatsDir, includingPropertiesForKeys: Array(keys))) ?? [])
             .filter { $0.pathExtension == "json" }
-        var result: [ArchivedSession] = []
         var present = Set<UUID>()
         for file in files {
             guard let id = UUID(uuidString: file.deletingPathExtension().lastPathComponent),
                   !Self.isCantripHomeReserved(id) else { continue }
             present.insert(id)
-            guard !openIDs.contains(id) else { continue }
+            guard !openIDs.contains(id), byID[id] == nil else { continue }
             let values = try? file.resourceValues(forKeys: keys)
             let date = values?.contentModificationDate ?? .distantPast
             let size = values?.fileSize ?? -1
@@ -627,11 +674,10 @@ final class SessionManager: ObservableObject {
             let metadata = SessionTabMetadata.load(id: id)
             guard messageCount > 0 || metadata.customTitle != nil || metadata.isLocked else { continue }
             let title = metadata.customTitle ?? summary.firstUserText ?? "Untitled"
-            result.append(ArchivedSession(id: id, title: title,
-                                          date: date, messageCount: messageCount))
+            byID[id] = ArchivedSession(id: id, title: title, date: date, messageCount: messageCount)
         }
         transcriptSummaries = transcriptSummaries.filter { present.contains($0.key) }
-        return result.sorted { $0.date > $1.date }
+        return byID.values.sorted { $0.date > $1.date }
     }
 
     /// Reopen an archived session as a tab (or select it if already open).

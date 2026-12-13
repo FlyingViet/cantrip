@@ -105,7 +105,7 @@ enum WorkspaceSandbox {
     /// Cloud CLI backends require outbound HTTPS to remote LLM APIs and are refused in offline mode.
     static func isCloudBackend(_ backend: BackendKind) -> Bool {
         switch backend {
-        case .copilot, .copilotRemote, .claudeCode, .codex, .antigravity: return true
+        case .copilot, .copilotRemote, .claudeCode, .codex, .antigravity, .acp: return true
         case .localModel: return false
         }
     }
@@ -565,7 +565,7 @@ enum WorkspaceSandbox {
                 // Antigravity requires reading its hook configuration so preventive hooks stay enforced.
                 let agyHookCfg = AntigravityHook.configFile.path
                 if let r = try? canonicalRealPath(agyHookCfg, requireExisting: true) { extraReadLiterals.append(r) }
-            case .localModel:
+            case .acp, .localModel:
                 break
             }
         }

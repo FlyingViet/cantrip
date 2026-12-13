@@ -248,6 +248,12 @@ struct SettingsView: View {
                 Text("Requires the Google Antigravity CLI (`agy`). \"Act on my behalf\" maps to --dangerously-skip-permissions. Either way Cantrip checks each tool call through a hook it adds to ~/.gemini/config/hooks.json; agy runs Cantrip didn't start get only the agent policy's deny rules.")
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
+            case .acp:
+                MacACPProfilesSettingsSection(settings: settings)
+                labeledField("Working directory", text: $settings.claudeWorkdir, prompt: NSHomeDirectory())
+                Text("Connects to any Agent Client Protocol (JSON-RPC 2.0 over stdio) coding CLI. Every permission, file access, and terminal callback is enforced through Cantrip's Agent Policy and Seatbelt Sandbox.")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
             case .localModel:
                 labeledField("Base URL", text: $settings.localBaseURL, prompt: "http://hermes.local:8000/v1")
                 labeledField("Model", text: $settings.localModel, prompt: "hermes")
@@ -806,5 +812,240 @@ struct ChildTabAlerts: ViewModifier {
             } message: {
                 Text(error ?? "")
             }
+    }
+}
+
+/// Full native ACP profile CRUD inside the Mac Launcher Settings pane (works on macOS 14–25+
+/// without requiring the macOS 26 Home Window).
+private struct MacACPProfilesSettingsSection: View {
+    @ObservedObject var settings: AppSettings
+    @State private var editID: String?
+    @State private var editPresetID: String?
+    @State private var showEditor = false
+    @State private var draftName = ""
+    @State private var draftExecutable = ""
+    @State private var draftArgs = ""
+    @State private var draftWorkdir = ""
+    @State private var draftEnvLines = ""
+    @State private var existingEnvKeys: [String] = []
+    @State private var removeEnvKeys: Set<String> = []
+    @State private var statusMessage: String?
+    @State private var errorMessage: String?
+    @State private var pendingDelete: ACPAgentProfile?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Default ACP agent").font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Picker("Default ACP agent", selection: $settings.acpDefaultProfileID) {
+                    Text("Automatic (first available)").tag("")
+                    ForEach(settings.effectiveACPProfiles) { profile in
+                        Text("\(profile.name) (\(profile.commandSummary))").tag(profile.id)
+                    }
+                }
+                .labelsHidden()
+                .accessibilityLabel("Default ACP agent")
+                Button("Detect") {
+                    do {
+                        let res = try ACPAgentProfileStore.shared.mergeDetectedPresets()
+                        settings.reloadACPProfiles()
+                        errorMessage = nil
+                        statusMessage = res.added == 0
+                            ? "Checked PATH — no new ACP presets found."
+                            : "Added \(res.added) detected ACP agent profile(s)."
+                    } catch {
+                        errorMessage = error.localizedDescription
+                    }
+                }
+                .controlSize(.small)
+                Button(showEditor ? "Close Form" : "Add…") {
+                    if showEditor {
+                        resetDraft()
+                    } else {
+                        resetDraft()
+                        showEditor = true
+                    }
+                }
+                .controlSize(.small)
+            }
+
+            if let errorMessage {
+                Text(errorMessage).font(.caption2).foregroundStyle(.red)
+            } else if let statusMessage {
+                Text(statusMessage).font(.caption2).foregroundStyle(.secondary)
+            }
+
+            if settings.effectiveACPProfiles.isEmpty {
+                Text("No ACP agents configured or detected yet (OpenCode, Gemini CLI, Cursor Agent, Kiro). Click Detect or Add… to configure a custom stdio ACP agent.")
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(settings.effectiveACPProfiles) { profile in
+                    HStack(spacing: 6) {
+                        Image(systemName: ACPAgentProfileStore.resolveExecutable(profile.executable) != nil ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                            .font(.caption)
+                            .foregroundStyle(ACPAgentProfileStore.resolveExecutable(profile.executable) != nil ? .green : .orange)
+                        Text(profile.name).font(.caption.weight(.medium))
+                        Text(profile.commandSummary).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer()
+                        Button("Edit") { beginEdit(profile) }
+                            .controlSize(.mini)
+                            .accessibilityLabel("Edit \(profile.name)")
+                        Button("Remove", role: .destructive) { pendingDelete = profile }
+                            .controlSize(.mini)
+                            .accessibilityLabel("Remove \(profile.name)")
+                    }
+                }
+            }
+
+            if showEditor {
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(editID == nil ? "Add ACP Agent Profile" : "Edit ACP Agent Profile")
+                        .font(.caption.weight(.semibold))
+                    TextField("Display name (e.g. OpenCode)", text: $draftName)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("ACP agent display name")
+                    TextField("Executable (e.g. opencode or /usr/local/bin/agent)", text: $draftExecutable)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("ACP agent executable")
+                    TextField("Arguments (e.g. acp)", text: $draftArgs)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("ACP agent arguments")
+                    TextField("Working directory override (optional project folder)", text: $draftWorkdir)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("ACP agent working directory")
+                    if !existingEnvKeys.isEmpty {
+                        HStack(spacing: 8) {
+                            Text("Saved env (uncheck to remove):").font(.caption2).foregroundStyle(.secondary)
+                            ForEach(existingEnvKeys, id: \.self) { key in
+                                Toggle(key, isOn: Binding(
+                                    get: { !removeEnvKeys.contains(key) },
+                                    set: { keep in
+                                        if keep { removeEnvKeys.remove(key) }
+                                        else { removeEnvKeys.insert(key) }
+                                    }
+                                ))
+                                .toggleStyle(.checkbox)
+                                .font(.caption2.monospaced())
+                            }
+                        }
+                    }
+                    TextField("Environment (KEY=VALUE, comma or newline separated)", text: $draftEnvLines)
+                        .textFieldStyle(.roundedBorder)
+                        .accessibilityLabel("ACP agent environment variables")
+                    HStack(spacing: 6) {
+                        Button(editID == nil ? "Save Profile" : "Update Profile") { saveDraft() }
+                            .controlSize(.small)
+                            .disabled(draftName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                      || draftExecutable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("Cancel") { resetDraft() }
+                            .controlSize(.small)
+                    }
+                }
+                .padding(8)
+                .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: 6))
+            }
+        }
+        .alert(
+            pendingDelete.map { "Remove “\($0.name)”?" } ?? "Remove ACP Agent?",
+            isPresented: Binding(
+                get: { pendingDelete != nil },
+                set: { if !$0 { pendingDelete = nil } }
+            ),
+            presenting: pendingDelete
+        ) { target in
+            Button("Remove", role: .destructive) {
+                do {
+                    _ = try ACPAgentProfileStore.shared.delete(id: target.id)
+                    if settings.acpDefaultProfileID == target.id {
+                        settings.acpDefaultProfileID = ""
+                    }
+                    settings.reloadACPProfiles()
+                    if editID == target.id { resetDraft() }
+                    errorMessage = nil
+                    statusMessage = "Removed “\(target.name)”."
+                } catch {
+                    errorMessage = error.localizedDescription
+                }
+                pendingDelete = nil
+            }
+            Button("Cancel", role: .cancel) { pendingDelete = nil }
+        } message: { target in
+            Text(settings.acpDefaultProfileID == target.id
+                 ? "Deletes this saved ACP agent profile from your Mac. Because “\(target.name)” is your default ACP agent, new ACP tabs will return to Automatic."
+                 : "Deletes this saved ACP agent profile from your Mac.")
+        }
+    }
+
+    private func beginEdit(_ profile: ACPAgentProfile) {
+        editID = profile.id
+        editPresetID = profile.presetID
+        draftName = profile.name
+        draftExecutable = profile.executable
+        draftArgs = profile.arguments.joined(separator: " ")
+        draftWorkdir = profile.workingDirectory ?? ""
+        draftEnvLines = ""
+        existingEnvKeys = profile.environment.keys.sorted()
+        removeEnvKeys = []
+        errorMessage = nil
+        showEditor = true
+    }
+
+    private func resetDraft() {
+        editID = nil
+        editPresetID = nil
+        draftName = ""
+        draftExecutable = ""
+        draftArgs = ""
+        draftWorkdir = ""
+        draftEnvLines = ""
+        existingEnvKeys = []
+        removeEnvKeys = []
+        showEditor = false
+    }
+
+    private func saveDraft() {
+        let trimmedName = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedExe = draftExecutable.trimmingCharacters(in: .whitespacesAndNewlines)
+        let parsedArgs = draftArgs.split(whereSeparator: \.isWhitespace).map(String.init)
+        let id = editID ?? UUID().uuidString
+        let existing = ACPAgentProfileStore.shared.loadProfiles().first(where: { $0.id == id })
+        let identityChanged = existing.map { $0.executable != trimmedExe || $0.arguments != parsedArgs } ?? false
+        var env = identityChanged ? [:] : (existing?.environment ?? [:])
+        for key in removeEnvKeys { env.removeValue(forKey: key) }
+        for raw in draftEnvLines.components(separatedBy: CharacterSet(charactersIn: "\n,")) {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            guard let eq = line.firstIndex(of: "=") else {
+                errorMessage = "Environment entries must use KEY=VALUE format."
+                return
+            }
+            let k = String(line[..<eq]).trimmingCharacters(in: .whitespaces)
+            let v = String(line[line.index(after: eq)...])
+            if !k.isEmpty { env[k] = v }
+        }
+        let workdir = draftWorkdir.trimmingCharacters(in: .whitespacesAndNewlines)
+        let profile = ACPAgentProfile(
+            id: id,
+            name: trimmedName,
+            executable: trimmedExe,
+            arguments: parsedArgs,
+            environment: env,
+            workingDirectory: workdir.isEmpty ? nil : workdir,
+            presetID: editPresetID,
+            enabled: true
+        )
+        do {
+            _ = try ACPAgentProfileStore.shared.upsert(profile)
+            settings.reloadACPProfiles()
+            if settings.acpDefaultProfileID.isEmpty { settings.acpDefaultProfileID = profile.id }
+            errorMessage = nil
+            statusMessage = identityChanged && !(existing?.environment.isEmpty ?? true)
+                ? "Saved “\(profile.name)” (previous hidden env vars cleared due to command change)."
+                : "Saved “\(profile.name)”."
+            resetDraft()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
     }
 }

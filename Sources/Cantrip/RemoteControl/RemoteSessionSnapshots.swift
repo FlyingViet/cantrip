@@ -27,6 +27,7 @@ extension RemoteControlServer {
                         return
                     }
                     let section = try manager.createSection(named: name)
+                    publishMVCCSnapshot()
                     Log.write("remote-control: tab section added")
                     reply(201, extra: ["section": section.json])
                 default:
@@ -50,9 +51,11 @@ extension RemoteControlServer {
                 }
                 if let name = json["name"] as? String { try manager.renameSection(id, to: name) }
                 if let position = json["position"] as? NSNumber { try manager.moveSection(id, to: position.intValue) }
+                publishMVCCSnapshot()
                 reply()
             case "DELETE":
                 try manager.deleteSection(id)
+                publishMVCCSnapshot()
                 Log.write("remote-control: tab section removed")
                 let sessions = manager.sessions.filter { !$0.isPrivate }
                     .map { snapshot($0, includeMessages: false, on: connection) }
@@ -83,6 +86,7 @@ extension RemoteControlServer {
                     sendError(404, "session not found", on: connection)
                     return
                 }
+                publishMVCCSnapshot()
                 if connection.trace.usesPagedHistory {
                     let summary = snapshot(session, includeMessages: false, on: connection)
                     sendPagedSession(session, summary: summary, end: session.messages.endIndex,
@@ -116,6 +120,7 @@ extension RemoteControlServer {
                     sendError(404, "session not found", on: connection)
                     return
                 }
+                publishMVCCSnapshot()
                 let summary = snapshot(session, includeMessages: false, on: connection)
                 var payload: [String: Any] = [
                     "ok": true,
@@ -125,6 +130,7 @@ extension RemoteControlServer {
                     "queued": queued,
                     "isStreaming": session.isStreaming,
                     "queuedCount": session.queued.count,
+                    "latestSeq": session.latestSeq,
                 ]
                 if let clientMessageID { payload["clientMessageID"] = clientMessageID.uuidString }
                 if let messageID { payload["messageID"] = messageID.uuidString }
@@ -154,7 +160,9 @@ extension RemoteControlServer {
             }
             Task { @MainActor in
                 do {
-                    sendJSON(try await SettingsManifest.handle(json, local: local), on: connection)
+                    let reply = try await SettingsManifest.handle(json, local: local, connection: connection)
+                    publishMVCCSnapshot()
+                    sendJSON(reply, on: connection)
                 } catch let error as SettingsManifestError {
                     var body: [String: Any] = ["error": error.message]
                     if !error.fields.isEmpty { body["fields"] = error.fields }
@@ -204,6 +212,21 @@ extension RemoteControlServer {
     ) -> [String: Any] {
         connection.trace.enter(.snapshot)
         defer { connection.trace.enter(.handler) }
+        return snapshotFields(
+            session,
+            includeMessages: includeMessages,
+            stepSummaries: connection.trace.usesStepSummaries,
+            reasoningSummaries: connection.trace.usesReasoningSummaries
+        )
+    }
+
+    @MainActor
+    func snapshotFields(
+        _ session: ChatSession,
+        includeMessages: Bool = true,
+        stepSummaries: Bool = false,
+        reasoningSummaries: Bool = false
+    ) -> [String: Any] {
         var result: [String: Any] = [
             "id": session.id.uuidString,
             "title": session.title,
@@ -360,7 +383,10 @@ extension RemoteControlServer {
         // cached copies of every message listed in deletedMessageIDs.
         result["supportsDeleteMessage"] = !session.isCantripHomeRun
         // GET …/events exposes authenticated Server-Sent Events live token/status streaming.
-        result["supportsSSE"] = !session.isPrivate
+        result["supportsSSE"] = !session.isPrivate && !session.isLocalPrivate
+        // Unified durable monotonic per-session sequence cursor shared by SSE Last-Event-ID and ?afterSeq=.
+        result["supportsSeqSync"] = !session.isPrivate && !session.isLocalPrivate
+        result["latestSeq"] = session.latestSeq
         // POST …/messages takes {"location": {latitude, longitude, label?, accuracy?, precise?,
         // timeZone?, age?, device?}}; without it, the model is told to use the Mac's location.
         result["supportsClientLocation"] = !session.isLocalPrivate && !session.isMuseTab
@@ -419,11 +445,9 @@ extension RemoteControlServer {
             let home = HomeReplyView(session)
             let live = session.liveReplyID
             let tags = ThreadTags.tags(in: session.messages, range: session.messages.indices, sessionID: session.id)
-            let summaries = connection.trace.usesStepSummaries
-            let reasoningSummaries = connection.trace.usesReasoningSummaries
             result["messages"] = session.messages.map {
                 messageSnapshot($0, sessionID: session.id, liveReplyID: live, home: home, thread: tags[$0.id],
-                                stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
+                                stepSummaries: stepSummaries, reasoningSummaries: reasoningSummaries)
             }
             result["threadReplies"] = ThreadTags.replyCountsObject(in: session.messages, sessionID: session.id)
         }
@@ -530,6 +554,7 @@ extension RemoteControlServer {
     func sendPagedSession(_ session: ChatSession, summary: [String: Any], end: Int,
                           status: Int = 200, recentExchanges: Int? = nil,
                           afterMessageID: UUID? = nil,
+                          afterSeq: UInt64? = nil,
                           on connection: RemoteRequestConnection) {
         let sessionID = session.id
         var exchangeStart: Int?
@@ -546,10 +571,72 @@ extension RemoteControlServer {
             fallbackStart = prompt
         }
         let live = session.liveReplyID
+        let currentSeq = session.latestSeq
+
+        struct SeqDeltaInfo {
+            let start: Int
+            let anchorID: UUID?
+            let afterSeq: UInt64
+            let latestSeq: UInt64
+            let events: [[String: Any]]
+        }
+
+        // Resolve optional `?afterSeq=` durable monotonic cursor when polling the live tail.
+        // Future/reset/deleted/overflow cursors fall back cleanly to `?afterMessageID=` or full recent page.
+        let seqDeltaInfo: SeqDeltaInfo? = {
+            guard let afterSeq, end == session.messages.endIndex,
+                  !session.isPrivate, !session.isLocalPrivate,
+                  afterSeq <= currentSeq else {
+                return nil
+            }
+            let maxEvents = 256
+            let stored = (try? StateStore.shared.sessionEvents(
+                sessionID: sessionID,
+                afterSeq: afterSeq,
+                limit: maxEvents
+            )) ?? []
+            if stored.count >= maxEvents { return nil }
+            if stored.contains(where: { $0.kind == "conversation_reset" || $0.kind == "sse_message_deleted" }) {
+                return nil
+            }
+            let eventObjects: [[String: Any]] = stored.map { ev in
+                var obj: [String: Any] = [
+                    "seq": ev.seq,
+                    "kind": ev.kind,
+                    "timestamp": ev.timestamp.timeIntervalSince1970,
+                ]
+                if let mid = ev.messageID { obj["messageID"] = mid.uuidString }
+                if let sseEvent = ev.sseEvent { obj["sseEvent"] = sseEvent }
+                return obj
+            }
+            if afterSeq == currentSeq {
+                return SeqDeltaInfo(
+                    start: end,
+                    anchorID: session.messages.last?.id,
+                    afterSeq: afterSeq,
+                    latestSeq: currentSeq,
+                    events: []
+                )
+            }
+            var touchedMessageIDs = Set(stored.compactMap(\.messageID))
+            if let live { touchedMessageIDs.insert(live) }
+            let earliestTouched = session.messages[..<end].firstIndex { touchedMessageIDs.contains($0.id) }
+            let deltaStart = earliestTouched ?? end
+            guard end - deltaStart <= RemoteHistory.pageSize else { return nil }
+            let anchorID = deltaStart < end ? session.messages[deltaStart].id : session.messages.last?.id
+            return SeqDeltaInfo(
+                start: deltaStart,
+                anchorID: anchorID,
+                afterSeq: afterSeq,
+                latestSeq: currentSeq,
+                events: eventObjects
+            )
+        }()
+
         // Resolve optional `?afterMessageID=` delta anchor when polling the live tail (`end == endIndex`).
         // Unknown, deleted, compacted, or overly stale (> pageSize) anchors fall back cleanly to normal recent history.
         let deltaInfo: (start: Int, anchorID: UUID)? = {
-            guard let afterMessageID, end == session.messages.endIndex,
+            guard seqDeltaInfo == nil, let afterMessageID, end == session.messages.endIndex,
                   let anchorIndex = session.messages[..<end].lastIndex(where: { $0.id == afterMessageID }) else {
                 return nil
             }
@@ -561,12 +648,14 @@ extension RemoteControlServer {
             return (start: deltaStart, anchorID: afterMessageID)
         }()
 
-        let candidateStart = deltaInfo.map { min(fallbackStart, $0.start) } ?? fallbackStart
+        let activeDeltaStart = seqDeltaInfo?.start ?? deltaInfo?.start
+        let candidateStart = activeDeltaStart.map { min(fallbackStart, $0) } ?? fallbackStart
         let candidates = Array(session.messages[candidateStart..<end])
         let fallbackOffset = fallbackStart - candidateStart
         let precedingIDs: [String?] = (candidateStart..<end).map { idx in
             idx > 0 ? session.messages[idx - 1].id.uuidString : nil
         }
+        let tailPrecedingID = end > 0 ? session.messages[end - 1].id.uuidString : nil
         let includesCompleteExchanges = exchangeStart != nil
         let historyStartID = session.messages.first?.id.uuidString ?? "empty"
         let queued = session.queued
@@ -585,6 +674,37 @@ extension RemoteControlServer {
             let queuedSnapshot = queued.map { prompt -> [String: Any] in
                 Self.queuedPromptSnapshot(prompt, sessionID: sessionID, plan: plans[prompt.id],
                                           meta: queuedMeta[prompt.id], includeEmptyImages: true)
+            }
+            if let seqDelta = seqDeltaInfo {
+                let deltaOffset = seqDelta.start - candidateStart
+                let deltaCandidates = deltaOffset < candidates.count ? Array(candidates[deltaOffset...]) : []
+                let deltaMessages = deltaCandidates.map {
+                    self.messageSnapshot($0, sessionID: sessionID, liveReplyID: live, home: home, thread: tags[$0.id],
+                                         stepSummaries: summaries, reasoningSummaries: reasoningSummaries)
+                }
+                let deltaBytes = try deltaMessages.reduce(0) {
+                    try $0 + JSONSerialization.data(withJSONObject: $1).count
+                }
+                if deltaMessages.count <= 1 || deltaBytes <= RemoteHistory.recentPageBytes {
+                    result["messages"] = deltaMessages
+                    result["isDelta"] = true
+                    result["afterSeq"] = seqDelta.afterSeq
+                    result["latestSeq"] = seqDelta.latestSeq
+                    result["events"] = seqDelta.events
+                    if let anchorID = seqDelta.anchorID {
+                        result["deltaAnchorID"] = anchorID.uuidString
+                    }
+                    result["historyStartID"] = historyStartID
+                    result["hasOlderMessages"] = seqDelta.start > 0
+                    if deltaOffset >= 0, deltaOffset < precedingIDs.count,
+                       let previousMessageID = precedingIDs[deltaOffset] {
+                        result["previousMessageID"] = previousMessageID
+                    } else if deltaMessages.isEmpty, let tailPrecedingID {
+                        result["previousMessageID"] = tailPrecedingID
+                    }
+                    result["queued"] = queuedSnapshot
+                    return try JSONSerialization.data(withJSONObject: ["session": result], options: [.sortedKeys])
+                }
             }
             if let deltaInfo {
                 let deltaOffset = deltaInfo.start - candidateStart
@@ -665,7 +785,7 @@ extension RemoteControlServer {
         }
     }
 
-    private struct QueuedItemMetadata: Sendable {
+    struct QueuedItemMetadata: Sendable {
         let handoffID: String?
         let handoffSummary: String?
         let mergedCount: Int?
@@ -673,7 +793,7 @@ extension RemoteControlServer {
     }
 
     @MainActor
-    private static func queuedMetadata(for session: ChatSession) -> [UUID: QueuedItemMetadata] {
+    static func queuedMetadata(for session: ChatSession) -> [UUID: QueuedItemMetadata] {
         let batchIDs: Set<UUID>
         let batchCount: Int
         if let group = session.groupingPlan?.group, group.count >= 2 {
@@ -708,7 +828,7 @@ extension RemoteControlServer {
         return count
     }
 
-    private nonisolated static func queuedPromptSnapshot(
+    nonisolated static func queuedPromptSnapshot(
         _ prompt: QueuedPrompt,
         sessionID: UUID,
         plan: [String: Any]?,

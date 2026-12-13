@@ -746,6 +746,8 @@ enum DuplexVoiceBrainPlanner {
             return ToolLocator.shared.copilot(configured: settings.copilotPath) != nil
         case .localModel:
             return !settings.localBaseURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        case .acp:
+            return settings.effectiveACPProfiles.contains { ACPAgentProfileStore.resolveExecutable($0.executable) != nil }
         case .copilotRemote:
             return false
         }
@@ -986,6 +988,7 @@ enum DuplexVoiceBrainPlanner {
         case .localModel: backendShort = "Local"
         case .copilot: backendShort = "Copilot"
         case .copilotRemote: backendShort = "Remote"
+        case .acp: backendShort = "ACP"
         }
         let compactModel = modelName
             .replacingOccurrences(of: "claude-", with: "")
@@ -1478,6 +1481,20 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
             agy.guardrailLabel = "Cantrip Voice"
             return agy
 
+        case .acp:
+            let acp = ACPBackend(
+                persistKey: "duplexVoice.acp.\(voiceSessionID.uuidString)",
+                readOnly: false,
+                modelOverride: target.model.isEmpty ? nil : target.model,
+                persistsSession: false
+            )
+            acp.tabID = voiceSessionID
+            acp.guardrail = guardrail
+            acp.guardrailLabel = "Cantrip Voice"
+            acp.homeProtocol = systemPrompt
+            acp.excludedMcpServers = excludedMCP
+            return acp
+
         case .localModel:
             let local = OpenAICompatibleBackend()
             local.modelOverride = target.model.isEmpty ? nil : target.model
@@ -1627,7 +1644,7 @@ final class CantripDuplexVoiceBrain: DuplexVoiceBrain, @unchecked Sendable {
 
         if let tasksSummary, !tasksSummary.isEmpty {
             sections.append("""
-            Cantrip Home tasks & trackers (read-only snapshot — for full workspace records, read \(CantripHomeStore.tasksFile.path) or run `cantrip schedule list`; hand off task edits or runs via [[DELEGATE: ...]]):
+            Cantrip Home tasks & trackers (read-only snapshot — for full workspace records, run `cantrip records` or `cantrip schedule list`; hand off task edits or runs via [[DELEGATE: ...]]):
             \(tasksSummary)
             """)
         }

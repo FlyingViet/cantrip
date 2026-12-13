@@ -280,6 +280,8 @@ extension ChatSession {
         case .codex:
             let m = codex.modelOverride ?? settings.codexModel
             return m.isEmpty ? (settings.codexAvailableModels.first { $0.isDefault }?.id ?? "codex") : m
+        case .acp:
+            return acp.resolvedProfile()?.name ?? "acp"
         default:
             return nil
         }
@@ -670,7 +672,7 @@ extension ChatSession {
     var backendKeepsSession: Bool {
         if isLocalPrivate { return false }
         switch currentRunBackend ?? effectiveBackendKind {
-        case .claudeCode, .codex, .antigravity: return true
+        case .claudeCode, .codex, .antigravity, .acp: return true
         // copilotRemote keeps its ACP session while the app runs, but an
         // interrupted turn's context isn't replayable — inject like the
         // other stateless backends.
@@ -958,7 +960,7 @@ extension ChatSession {
         }
         let finishedConsolidationSourceID = activeConsolidationSourceMessageID
         let finishedConsolidationLocalOnly = activeConsolidationRequiresLocalOnly
-        if !isPrivate {
+        if !isPrivate && !isLocalPrivate {
             RemoteSSEBroker.shared.publishTurnComplete(
                 sessionID: id,
                 messageID: messages.last(where: { $0.role == .assistant })?.id,
@@ -1333,6 +1335,7 @@ extension ChatSession {
         copilotRemote.reset()
         codex.reset()
         antigravity.reset()
+        acp.reset()
         localModel.reset()
         privateLocalModel.reset()
     }
@@ -1399,6 +1402,7 @@ extension ChatSession {
         clearQueue()
         clearCurrentRun()
         clearLastRunOutcome()
+        hasOlderArchivedMessagesInSQLite = false
         persistTranscript()
     }
 
@@ -1628,6 +1632,20 @@ extension ChatSession {
         for backend in councilInstances.values { backend.reset() }
         councilInstances = [:]
         TabDefaults.removeCouncilSeats(for: id)
+        if !isPrivate, !isLocalPrivate {
+            try? StateStore.shared.deleteMessages(sessionID: id, ids: removed.map(\.id))
+            if let payload = try? JSONSerialization.data(
+                withJSONObject: ["deletedMessageIDs": removed.map(\.id.uuidString)],
+                options: [.sortedKeys]
+            ) {
+                _ = try? StateStore.shared.appendSessionEvent(
+                    sessionID: id,
+                    runID: lastJournalRunID ?? id,
+                    kind: "sse_message_deleted",
+                    payloadData: payload
+                )
+            }
+        }
         persistTranscript()
 
         let sessionTag = id.uuidString.prefix(8)
@@ -1834,7 +1852,7 @@ extension ChatSession {
             }
         }
         attachApp(from: activity, toMessageAt: messageIndex)
-        if !isPrivate {
+        if !isPrivate && !isLocalPrivate {
             let stateName: String
             switch activity.state {
             case .running: stateName = "running"

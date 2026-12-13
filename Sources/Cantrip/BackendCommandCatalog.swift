@@ -36,7 +36,7 @@ final class BackendCommandCatalog {
         case .claudeCode: return .claudeCode
         case .codex: return .codex
         case .antigravity: return .antigravity
-        case .localModel: return nil
+        case .acp, .localModel: return nil
         }
     }
 
@@ -56,6 +56,8 @@ final class BackendCommandCatalog {
             discovered = await discover(backend: backend, workdir: workdir, refresh: refresh)
         case .copilotRemote:
             discovered = Self.acpResult(session.copilotRemoteCommands)
+        case .acp:
+            discovered = Self.acpResult(session.acp.availableCommands.map { (commands: $0.commands, endpoint: $0.profileID) })
         case .localModel:
             discovered = .init(commands: [], status: "Local Model has no slash commands of its own.")
         }
@@ -74,6 +76,8 @@ final class BackendCommandCatalog {
             discovered = entry.result
         case .copilotRemote:
             discovered = Self.acpResult(session.copilotRemoteCommands)
+        case .acp:
+            discovered = Self.acpResult(session.acp.availableCommands.map { (commands: $0.commands, endpoint: $0.profileID) })
         case .localModel:
             discovered = .init(commands: [], status: nil)
         }
